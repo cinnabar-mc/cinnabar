@@ -15,6 +15,7 @@ pub(super) fn hud_model(
     sidebar: Option<Sidebar>,
     icons: &mut Vec<IconRef>,
     settings: &launcher::menu::settings_options::SettingsOptions,
+    chat_decorators: &[ui::mod_presentation::ChatDecorator],
 ) -> HudModel {
     let seconds = |millis: u64| millis as f64 / 1_000.0;
     let mode = player_runtime.facts.player_game_mode();
@@ -110,6 +111,10 @@ pub(super) fn hud_model(
         .filter(|line| seconds(line.received_millis) > horizon)
         .map(|line| {
             let text = resolve_chat_line(line, |key| runtime.translation(key));
+            let text = match ui::mod_presentation::chat_prefix(chat_decorators, line) {
+                Some(prefix) => std::borrow::Cow::Owned(format!("{prefix}{text}")),
+                None => text,
+            };
             Timed {
                 text: text.into_owned(),
                 // Rows stamped ahead of the local clock stay fresh.

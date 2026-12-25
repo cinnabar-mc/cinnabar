@@ -1,6 +1,6 @@
 //! Import-free event handlers: each call receives a context and returns it changed.
 use super::*;
-use crate::{SoundContext, TeleportContext, TeleportRotation};
+use crate::{ChatMessageContext, SoundContext, TeleportContext, TeleportRotation};
 
 impl Instance {
     /// Only running, audio-authorized components exporting `handle-sound` receive sounds.
@@ -8,6 +8,13 @@ impl Instance {
         self.status == InstanceStatus::Running
             && self.store.data().grants.audio
             && self.exports.has_sound_handler()
+    }
+
+    /// Only running, chat-authorized components exporting `handle-chat-message` receive rows.
+    pub(crate) fn has_chat_handler(&self) -> bool {
+        self.status == InstanceStatus::Running
+            && self.store.data().grants.chat
+            && self.exports.has_chat_handler()
     }
 
     /// Only running, camera-authorized components exporting `handle-teleport` receive moves.
@@ -33,6 +40,37 @@ impl Instance {
             self.run_handler(|exports, store| exports.handle_sound(store, ctx.clone()))?;
         Ok(SoundContext {
             cancelled: ctx.cancelled || returned.cancelled,
+            ..ctx
+        })
+    }
+
+    /// Returns the incoming chat row with only `text` and `suppressed` taken from the handler;
+    /// once suppressed, a row stays suppressed.
+    pub(crate) fn handle_chat_message(
+        &mut self,
+        ctx: ChatMessageContext,
+    ) -> Result<ChatMessageContext> {
+        anyhow::ensure!(
+            self.has_chat_handler(),
+            "chat handler authority denied"
+        );
+        anyhow::ensure!(
+            ctx.text.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES
+                && ctx.source.as_ref().is_none_or(|name| name.len() <= 256)
+                && !ctx.text.chars().any(|c| c.is_control()),
+            "invalid chat message context"
+        );
+        let returned =
+            self.run_handler(|exports, store| exports.handle_chat_message(store, ctx.clone()))?;
+        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES
+            || returned.text.chars().any(|c| c.is_control())
+        {
+            self.quarantine();
+            anyhow::bail!("chat message text is not bounded single-line text");
+        }
+        Ok(ChatMessageContext {
+            text: returned.text,
+            suppressed: ctx.suppressed || returned.suppressed,
             ..ctx
         })
     }
@@ -91,4 +129,5 @@ fn valid_rotation(rotation: &TeleportRotation) -> bool {
 }
 
 impl cinnabar::extension::sound_handling::Host for State {}
+impl cinnabar::extension::chat_handling::Host for State {}
 impl cinnabar::extension::teleport_handling::Host for State {}

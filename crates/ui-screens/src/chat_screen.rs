@@ -117,6 +117,8 @@ pub struct ChatInput<'a> {
     pub selected_suggestion: Option<usize>,
     /// Chat text the personal HUD turns into extension actions.
     pub annotations: &'a [ui::mod_presentation::ChatAction],
+    /// Per-line chat prefixes the personal HUD prepends to matching rows.
+    pub decorators: &'a [ui::mod_presentation::ChatDecorator],
     pub clocks: &'a BTreeMap<String, f64>,
     pub now_millis: u64,
 }
@@ -686,6 +688,10 @@ fn chat_data(
         .filter(|_| settings.value(SettingId::HideChat) == 0)
         .map(|(index, line)| {
             let text = resolve_chat_line(line, translate);
+            let text = match ui::mod_presentation::chat_prefix(input.decorators, line) {
+                Some(prefix) => std::borrow::Cow::Owned(format!("{prefix}{text}")),
+                None => text,
+            };
             FactoryItem::new("chat_screen_messages", 0.0)
                 .named(format!(
                     "{MESSAGE_ROW_PREFIX}{}",

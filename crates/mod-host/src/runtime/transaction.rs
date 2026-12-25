@@ -55,6 +55,7 @@ impl State {
             calls: 0,
             output: 0,
             inventory: Default::default(),
+            chat: Default::default(),
             events: player_mod::EventContext {
                 modifiers: self.events.modifiers,
                 started: self.events.started,
@@ -80,6 +81,7 @@ impl State {
         state.output = 0;
         state.pending_screens = None;
         state.inventory.begin();
+        state.chat.begin();
         state.hud.begin_callback();
         state.render.begin_callback();
         state.touch.begin_callback();
@@ -143,6 +145,7 @@ impl State {
             calls: _,
             output: _,
             inventory,
+            chat,
             events: _,
             touch,
             clock: _,
@@ -160,6 +163,7 @@ impl State {
         self.world
             .accept(world, current_frame, self.exclusive.camera);
         self.inventory.accept(inventory, current_frame);
+        self.chat.accept(chat, current_frame);
         self.environment
             .accept(environment, self.exclusive.environment);
         self.player_state.accept_reads(player_state);
@@ -243,6 +247,7 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
     state.controls.commit();
     state.touch.commit();
     state.inventory.commit();
+    state.chat.commit();
     state.environment.commit();
     if let Some(text) = state.pending.take() {
         state.label = (!text.is_empty()).then_some(text);

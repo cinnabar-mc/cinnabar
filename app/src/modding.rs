@@ -37,6 +37,7 @@ pub(crate) mod anchors;
 pub(crate) mod bindings;
 pub(crate) mod block_geometry;
 mod block_search;
+pub(crate) mod chat_handler;
 pub(crate) mod drawing_policy;
 mod drive;
 
@@ -97,6 +98,11 @@ impl ModRuntime {
     /// Borrows teleport handlers only while personal components are running and opted in.
     pub(crate) fn teleport_handlers(&mut self) -> Option<&mut ModHosts> {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
+    }
+
+    /// Borrows chat handlers only while personal components are running and opted in.
+    pub(crate) fn chat_handlers(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended && self.hosts.has_chat_handlers()).then_some(&mut self.hosts)
     }
 
     /// Whether a running mod's grants let it outline any drawn actor.

@@ -40,6 +40,14 @@ pub const TOTAL_SOUND_HANDLER_FUEL: u64 = 400_000;
 pub const MAX_SOUND_NAME_BYTES: usize = 128;
 /// Guest fuel shared by all teleport handlers in one frame.
 pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
+/// Guest fuel shared by all chat handlers in one frame.
+pub const TOTAL_CHAT_HANDLER_FUEL: u64 = 400_000;
+/// Maximum UTF-8 bytes of one received chat row's stored message offered to handlers and
+/// accepted by `chat.update-chat-row`; larger rows pass through unhandled.
+pub const MAX_CHAT_MESSAGE_BYTES: usize = 8 * 1024;
+/// Most `chat.update-chat-row` updates waiting for the next drain; a callback stages them
+/// within the shared import-write allowance.
+pub const MAX_PENDING_CHAT_ROW_UPDATES: usize = 64;
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
 /// Guest fuel for one event-handler call; a handler is skipped when its event family's

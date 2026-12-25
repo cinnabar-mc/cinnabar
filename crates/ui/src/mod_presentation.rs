@@ -2,7 +2,8 @@
 //!
 //! Each mod retains one [`ModPresentation`]. The client merges every active mod's output in load
 //! order into one [`Presentation`]: the earliest mod that sets a single policy (nametag style,
-//! nametag rules, the tint rules of one actor state, chat actions) owns it; annotations are
+//! nametag rules, the tint rules of one actor state, chat actions, chat decorators) owns it;
+//! annotations are
 //! owned per runtime ID and surface by the earliest mod whose grants admit that actor's kind;
 //! tooltip lines are appended in load order.
 
@@ -35,6 +36,10 @@ pub const MAX_TOOLTIP_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_CHAT_ACTIONS: usize = 32;
 /// Most UTF-8 bytes of chat text one action matches.
 pub const MAX_CHAT_ACTION_TEXT_BYTES: usize = 96;
+/// Most chat decorators one mod retains.
+pub const MAX_CHAT_DECORATORS: usize = 16;
+/// Most UTF-8 bytes in one chat decorator's prefix.
+pub const MAX_CHAT_DECORATOR_PREFIX_BYTES: usize = 64;
 
 /// Colour channels in 0–1, with alpha last.
 pub type Rgba = [f32; 4];
@@ -224,6 +229,53 @@ impl ChatAction {
     }
 }
 
+/// A per-line chat prefix: the first decorator matching a retained row prepends `prefix` to
+/// its resolved text. `kind` none matches every kind; `source` none matches every row, some
+/// matches rows whose sender equals it exactly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatDecorator {
+    pub kind: Option<crate::ChatMessageKind>,
+    pub source: Option<Arc<str>>,
+    pub prefix: String,
+}
+
+impl ChatDecorator {
+    /// Requires a bounded single-line prefix; style codes are allowed.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.prefix.is_empty()
+            || self.prefix.len() > MAX_CHAT_DECORATOR_PREFIX_BYTES
+            || self.prefix.chars().any(char::is_control)
+            || self
+                .source
+                .as_ref()
+                .is_some_and(|source| source.len() > MAX_CHAT_ACTION_TEXT_BYTES)
+        {
+            return Err("invalid chat decorator".into());
+        }
+        Ok(())
+    }
+
+    /// Whether this decorator prefixes a retained row of this kind and sender.
+    pub fn matches(&self, kind: crate::ChatMessageKind, source: Option<&str>) -> bool {
+        self.kind.is_none_or(|expected| expected == kind)
+            && self
+                .source
+                .as_deref()
+                .is_none_or(|expected| source == Some(expected))
+    }
+}
+
+/// The first decorator prefixing `line`, or none.
+pub fn chat_prefix<'a>(
+    decorators: &'a [ChatDecorator],
+    line: &crate::ChatMessage,
+) -> Option<&'a str> {
+    decorators
+        .iter()
+        .find(|decorator| decorator.matches(line.kind, line.source.as_deref()))
+        .map(|decorator| decorator.prefix.as_str())
+}
+
 /// One mod's retained presentation parameters.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ModPresentation {
@@ -233,6 +285,7 @@ pub struct ModPresentation {
     pub tint_rules: Vec<TintRule>,
     pub tooltip_lines: Vec<TooltipLine>,
     pub chat_actions: Vec<ChatAction>,
+    pub chat_decorators: Vec<ChatDecorator>,
 }
 
 impl ModPresentation {
@@ -308,6 +361,7 @@ pub struct Presentation {
     pub tint_rules: [(ActorGrants, Vec<TintRule>); 2],
     pub tooltip_lines: Vec<TooltipLine>,
     pub chat_actions: Vec<ChatAction>,
+    pub chat_decorators: Vec<ChatDecorator>,
 }
 
 impl Presentation {
@@ -353,6 +407,9 @@ impl Presentation {
                 .extend(output.tooltip_lines.iter().cloned());
             if merged.chat_actions.is_empty() {
                 merged.chat_actions.clone_from(&output.chat_actions);
+            }
+            if merged.chat_decorators.is_empty() {
+                merged.chat_decorators.clone_from(&output.chat_decorators);
             }
         }
         merged
@@ -501,6 +558,7 @@ mod tests {
                 text: "Help".into(),
                 action: "help".into(),
             }],
+            ..Default::default()
         };
         let both = ActorGrants {
             players: true,

@@ -25,6 +25,8 @@ const INVENTORY_ENV: &str = "CINNABAR_MOD_INVENTORY";
 const COMMANDS_ENV: &str = "CINNABAR_MOD_COMMANDS";
 const PACKET_DELAY_ENV: &str = "CINNABAR_MOD_PACKET_DELAY";
 const PACKET_DELAY_VISUAL_ENV: &str = "CINNABAR_MOD_PACKET_DELAY_VISUAL";
+/// A package's received-chat handling and row edits, which its manifest must also ask for.
+const CHAT_ENV: &str = "CINNABAR_MOD_CHAT";
 
 /// A packet mod component or core module selected on its own; it gets the packets grant.
 pub const PACKET_MOD_ENV: &str = "CINNABAR_PACKET_MOD";
@@ -84,6 +86,7 @@ pub fn environment_grants() -> ModGrants {
             .unwrap_or_default(),
         packet_delay: std::env::var(PACKET_DELAY_ENV).is_ok_and(|value| value == "1")
             || std::env::var(PACKET_DELAY_VISUAL_ENV).is_ok_and(|value| value == "1"),
+        chat: std::env::var(CHAT_ENV).is_ok_and(|value| value == "1"),
         ..ModGrants::default()
     }
 }

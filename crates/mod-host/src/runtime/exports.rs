@@ -71,6 +71,7 @@ pub(super) struct Exports {
     events: Events,
     filter: Option<TypedFunc<(super::ActionFrame,), (super::ActionVerdict,)>>,
     sound_handler: Option<Handler<crate::SoundContext>>,
+    chat_handler: Option<Handler<crate::ChatMessageContext>>,
     teleport_handler: Option<Handler<crate::TeleportContext>>,
 }
 
@@ -81,6 +82,11 @@ impl Exports {
         check::<()>(pre, FRAME, true)?;
         Events::check(pre)?;
         check_result::<(crate::SoundContext,), (crate::SoundContext,)>(pre, "handle-sound", false)?;
+        check_result::<(crate::ChatMessageContext,), (crate::ChatMessageContext,)>(
+            pre,
+            "handle-chat-message",
+            false,
+        )?;
         check_result::<(crate::TeleportContext,), (crate::TeleportContext,)>(
             pre,
             "handle-teleport",
@@ -108,6 +114,7 @@ impl Exports {
                 events,
                 filter: typed(store, instance, "filter-actions")?,
                 sound_handler: typed(store, instance, "handle-sound")?,
+                chat_handler: typed(store, instance, "handle-chat-message")?,
                 teleport_handler: typed(store, instance, "handle-teleport")?,
             },
         ))
@@ -116,6 +123,11 @@ impl Exports {
     /// Whether this component explicitly exports `handle-sound`.
     pub(super) fn has_sound_handler(&self) -> bool {
         self.sound_handler.is_some()
+    }
+
+    /// Whether this component explicitly exports `handle-chat-message`.
+    pub(super) fn has_chat_handler(&self) -> bool {
+        self.chat_handler.is_some()
     }
 
     /// Whether this component explicitly exports `handle-teleport`.
@@ -130,6 +142,20 @@ impl Exports {
         ctx: crate::SoundContext,
     ) -> Result<crate::SoundContext> {
         call_handler(self.sound_handler.as_ref(), store, ctx, "handle-sound")
+    }
+
+    /// Calls `handle-chat-message` without publishing ordinary frame output.
+    pub(super) fn handle_chat_message(
+        &self,
+        store: &mut Store<State>,
+        ctx: crate::ChatMessageContext,
+    ) -> Result<crate::ChatMessageContext> {
+        call_handler(
+            self.chat_handler.as_ref(),
+            store,
+            ctx,
+            "handle-chat-message",
+        )
     }
 
     /// Calls `handle-teleport` without publishing ordinary frame output.
@@ -195,7 +221,10 @@ impl Exports {
 
     /// A shared decision store must remain available for immediate native decisions.
     pub(super) fn requires_synchronous_frames(&self) -> bool {
-        self.has_filter() || self.has_sound_handler() || self.has_teleport_handler()
+        self.has_filter()
+            || self.has_sound_handler()
+            || self.has_chat_handler()
+            || self.has_teleport_handler()
     }
 
     pub(super) fn event(&self, store: &mut Store<State>, event: &ModEvent) -> Result<()> {

@@ -67,7 +67,7 @@ use protocol::{ActorAttribute, BlockCrackEvent, EquipmentEvent, InventoryAuthori
 use semantic_input::InputContext;
 use ui::{
     BossBarStore, ChatAutocompleteRequest, ChatClipboard, ChatEditor, ChatEditorError, ChatHistory,
-    ChatPasteError, ChatStore, HudStore, ScoreboardStore,
+    ChatMessage, ChatPasteError, ChatStore, HudStore, ScoreboardStore,
 };
 
 use self::gameplay_hud::GameplayHudState;
@@ -106,6 +106,10 @@ pub struct SequencedLocalAttributes {
 }
 
 use inventory::SequencedLocalEquipment;
+
+/// Intercepts one retained received chat row before display, mutating it in place; returning
+/// false suppresses the row.
+pub type ChatRowIntercept<'a> = dyn FnMut(&mut ChatMessage) -> bool + 'a;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiApplyOutcome {
@@ -285,6 +289,12 @@ impl UiRuntime {
     /// Clears displayed chat while preserving server ordering, input and pending sends.
     pub fn clear_chat_messages(&mut self) {
         self.session.chat.clear_messages();
+    }
+
+    /// Replaces the stored text of one retained received chat row; `false` when the sequence
+    /// names no retained row or the update would exceed the retained-byte bound.
+    pub fn update_chat_row(&mut self, sequence: u64, text: Arc<str>) -> bool {
+        self.session.chat.update_message(sequence, text)
     }
 
     pub const fn scoreboards(&self) -> &ScoreboardStore {

@@ -11,7 +11,8 @@ use ui::{
 };
 
 use super::{
-    SequencedUiEvent, UiApplyOutcome, UiRuntime, UiRuntimeError, hud_adapter, scoreboard_adapter,
+    ChatRowIntercept, SequencedUiEvent, UiApplyOutcome, UiRuntime, UiRuntimeError, hud_adapter,
+    scoreboard_adapter,
 };
 
 impl UiRuntime {
@@ -20,6 +21,17 @@ impl UiRuntime {
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         envelope: SequencedUiEvent,
+    ) -> Result<UiApplyOutcome, UiRuntimeError> {
+        self.apply_with_chat(player_runtime, envelope, None)
+    }
+
+    /// Applies one event, offering each retained chat row to `intercept` before display;
+    /// the intercept mutates the row in place and returns false to suppress it.
+    pub fn apply_with_chat(
+        &mut self,
+        player_runtime: &mut player_state::PlayerState,
+        envelope: SequencedUiEvent,
+        mut intercept: Option<&mut ChatRowIntercept<'_>>,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
         self.validate_identity(
             envelope.session_id,
@@ -50,6 +62,7 @@ impl UiRuntime {
                 event,
                 envelope.fifo_sequence,
                 envelope.local_millis,
+                intercept.as_deref_mut(),
             )?,
         };
         self.session.last_fifo_sequence = Some(envelope.fifo_sequence);
@@ -72,6 +85,7 @@ impl UiRuntime {
         event: UiEvent,
         fifo_sequence: u64,
         event_millis: u64,
+        mut intercept: Option<&mut ChatRowIntercept<'_>>,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
         Ok(match event {
             UiEvent::Locator(events) => {
@@ -89,7 +103,9 @@ impl UiRuntime {
                 self.apply_death_info(event);
                 UiApplyOutcome::Applied
             }
-            UiEvent::Text(event) => self.apply_text(event, fifo_sequence, event_millis)?,
+            UiEvent::Text(event) => {
+                self.apply_text(event, fifo_sequence, event_millis, intercept.as_deref_mut())?
+            }
             UiEvent::CommandOutput(event) => {
                 self.apply_command_output(event, fifo_sequence, event_millis)?
             }
@@ -100,10 +116,20 @@ impl UiRuntime {
                 let resolved = self.resolve_raw_text(&event.document);
                 let mut text = event.text;
                 text.message = Arc::from(resolved.text);
-                self.apply_resolved_text(text, fifo_sequence, event_millis)?
+                self.apply_resolved_text(
+                    text,
+                    fifo_sequence,
+                    event_millis,
+                    intercept.as_deref_mut(),
+                )?
             }
             UiEvent::RawText(event) => {
-                self.apply_resolved_text(event.text, fifo_sequence, event_millis)?
+                self.apply_resolved_text(
+                    event.text,
+                    fifo_sequence,
+                    event_millis,
+                    intercept.as_deref_mut(),
+                )?
             }
             UiEvent::Title(mut event)
                 if event
@@ -205,6 +231,7 @@ impl UiRuntime {
         mut event: TextEvent,
         fifo_sequence: u64,
         event_millis: u64,
+        intercept: Option<&mut ChatRowIntercept<'_>>,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
         if event.kind == TextKind::Chat
             && self.control_settings.value(SettingId::FilterProfanity) != 0
@@ -229,7 +256,7 @@ impl UiRuntime {
             event.message = Arc::from(protocol::format_translation_chars(template, &parameters));
             event.parameters = Arc::from([]);
         }
-        self.apply_resolved_text(event, fifo_sequence, event_millis)
+        self.apply_resolved_text(event, fifo_sequence, event_millis, intercept)
     }
 
     /// Routes resolved component text without repeating packet localization.
@@ -238,6 +265,7 @@ impl UiRuntime {
         event: TextEvent,
         fifo_sequence: u64,
         event_millis: u64,
+        mut intercept: Option<&mut ChatRowIntercept<'_>>,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
         // Text-packet popup channels must not replace SetTitle's action bar.
         let slot = match event.kind {
@@ -253,7 +281,12 @@ impl UiRuntime {
             | TextKind::JsonWhisper
             | TextKind::Json
             | TextKind::JsonAnnouncement => {
-                return self.push_chat(event, fifo_sequence, event_millis);
+                return self.push_chat(
+                    event,
+                    fifo_sequence,
+                    event_millis,
+                    intercept.as_deref_mut(),
+                );
             }
         };
         slot(
@@ -271,6 +304,7 @@ impl UiRuntime {
         event: TextEvent,
         fifo_sequence: u64,
         event_millis: u64,
+        mut intercept: Option<&mut ChatRowIntercept<'_>>,
     ) -> Result<UiApplyOutcome, UiRuntimeError> {
         let kind = match event.kind {
             TextKind::Chat => ChatMessageKind::Chat,
@@ -289,7 +323,7 @@ impl UiRuntime {
             parameters: event.parameters,
         };
         // Vanilla shows raw text as a client message, which keeps its placeholders.
-        let row = if event.kind == TextKind::Raw {
+        let mut row = if event.kind == TextKind::Raw {
             row
         } else {
             match self.expand_chat_placeholders(row) {
@@ -300,6 +334,11 @@ impl UiRuntime {
                 }
             }
         };
+        if let Some(intercept) = intercept.as_deref_mut()
+            && !intercept(&mut row)
+        {
+            return Ok(UiApplyOutcome::IgnoredByReceiveStore);
+        }
         match self.session.chat.push(row) {
             ChatApplyResult::Applied { .. } => Ok(UiApplyOutcome::Applied),
             // An oversized server row is odd data, not a wire fault: skip the

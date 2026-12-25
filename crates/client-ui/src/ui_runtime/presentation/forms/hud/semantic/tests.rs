@@ -20,6 +20,7 @@ struct Fixture {
     hide_sidebar: bool,
     hide_effects: bool,
     hide_position: bool,
+    decorators: Vec<ui::mod_presentation::ChatDecorator>,
     bindings: HudBindings,
 }
 
@@ -43,6 +44,7 @@ impl Default for Fixture {
             hide_sidebar: false,
             hide_effects: false,
             hide_position: false,
+            decorators: Vec::new(),
             bindings: Default::default(),
         }
     }
@@ -71,6 +73,7 @@ impl Fixture {
             self.hide_effects,
             self.hide_position,
             &self.catalog,
+            &self.decorators,
         );
         let mut icons = Vec::new();
         let mut expected = super::super::reference::hud_model(
@@ -81,6 +84,7 @@ impl Fixture {
             sidebar.map(super::super::reference::sidebar_model),
             &mut icons,
             &self.settings,
+            &self.decorators,
         );
         if self.hide_effects {
             expected.effects_visible = false;

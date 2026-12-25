@@ -59,6 +59,7 @@ fn long_multiline_chat_history_preserves_raw_and_translated_message_tails() {
             usage: None,
             selected_suggestion: None,
             annotations: &[],
+            decorators: &[],
             clocks: &clocks,
             now_millis: 100,
         };
@@ -111,6 +112,7 @@ fn only_chat_history_background_follows_opacity_on_rebind() {
         usage: None,
         selected_suggestion: None,
         annotations: &[],
+        decorators: &[],
         clocks: &clocks,
         now_millis: 0,
     };
@@ -438,6 +440,7 @@ fn bedrock_chat_input_draws_vanilla_chat_screen_content() {
                     usage: None,
                     selected_suggestion: None,
                     annotations: &[],
+            decorators: &[],
                     clocks: &clocks,
                     now_millis: 0,
                 };

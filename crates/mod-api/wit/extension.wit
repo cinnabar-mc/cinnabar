@@ -115,6 +115,7 @@ interface clock {
 /// Grants: `hud`; actor rows additionally require `players` or `entities` for their kind.
 interface presentation {
     use render.{rgba};
+    use chat-handling.{chat-line-kind};
     /// Parameters of the native nametag renderer: opacity 0–1, scale 0.5–3, border width 0–8.
     /// Text colours replace the native ones when present; annotation spans keep their own.
     record nametag-style {
@@ -187,6 +188,20 @@ interface presentation {
     /// Retained; replaces every chat action from this mod, at most `MAX_CHAT_ACTIONS`. The
     /// earliest mod with chat actions owns every clickable span and receives every click.
     set-chat-actions: func(actions: list<chat-action>) -> result<_, string>;
+    /// A per-line chat decorator: the first decorator matching a retained row prepends `prefix`
+    /// to its resolved text. `kind` none matches every kind; `source` none matches every row,
+    /// some matches rows whose sender equals it exactly. `prefix` is single-line text of at
+    /// most `MAX_CHAT_DECORATOR_PREFIX_BYTES` without control characters; style codes are
+    /// allowed.
+    record chat-decorator {
+        kind: option<chat-line-kind>,
+        source: option<string>,
+        prefix: string,
+    }
+    /// Retained; replaces every chat decorator from this mod, at most `MAX_CHAT_DECORATORS`.
+    /// The earliest mod with decorators owns them all; each row takes the first decorator in
+    /// list order that matches its kind and source.
+    set-chat-decorators: func(decorators: list<chat-decorator>) -> result<_, string>;
 }
 
 /// Read-only, session-bound facts about the local player's presented inventory and effects.
@@ -680,6 +695,42 @@ interface teleport-handling {
     }
 }
 
+/// A received chat row before it is retained for display, for `handle-chat-message`.
+/// Grants: `chat` to run handle-chat-message; this interface only defines handler types.
+interface chat-handling {
+    /// The kind of a retained received chat row.
+    enum chat-line-kind { chat, system, whisper, announcement, translation }
+    /// One incoming received chat row offered to handlers in load order before display.
+    /// Rows whose stored text exceeds `MAX_CHAT_MESSAGE_BYTES` are never offered. Only `text`
+    /// and `suppressed` are changeable; `suppressed` is sticky once any handler sets it.
+    record chat-message-context {
+        kind: chat-line-kind,
+        /// The sender's name on authored chat rows; none otherwise.
+        source: option<string>,
+        /// The row's stored message text after the client's own placeholder expansion, which
+        /// `player-state.read-chat` also reports. Rewriting it replaces the stored text; a
+        /// translation row keeps its parameters.
+        text: string,
+        /// Whether the row is dropped instead of displayed; false unless an earlier handler
+        /// suppressed it.
+        suppressed: bool,
+    }
+}
+
+/// Retained received chat rows addressed by the monotonic sequence `player-state.read-chat`
+/// reports for the same row. Changes commit after a successful callback and apply at the next
+/// mod frame.
+/// Grants: `chat`.
+interface chat {
+    /// Replaces the stored message text of one retained received chat row. The row keeps its
+    /// kind, source, parameters and position; an unknown or evicted sequence is an error.
+    /// Text is at most `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes on one line, without control
+    /// characters; it may be empty. A callback may stage row updates within the shared
+    /// import-write allowance, and at most `MAX_PENDING_CHAT_ROW_UPDATES` updates wait for
+    /// the next drain, oldest first.
+    update-chat-row: func(sequence: u64, text: string) -> result<_, string>;
+}
+
 /// Local presentation only; no world mutation or outbound packets.
 /// Grants: `environment` for weather and time; `fullbright` for lighting.
 interface environment {
@@ -1148,6 +1199,7 @@ world extension {
     import cinnabar:world-draw/assets@0.2.0;
     import terrain;
     import player-state;
+    import chat;
     import inventory;
     import item-use;
     import camera;
@@ -1350,6 +1402,16 @@ world sound-handler {
 }
 
 /// See `sound-handler` for the shared handler contract.
+world chat-handler {
+    use chat-handling.{chat-message-context};
+    /// One call per incoming received chat row before display, in load order, each receiving
+    /// the previous handler's text and suppression. Rows larger than `MAX_CHAT_MESSAGE_BYTES`
+    /// and client-generated lines are never offered. Handlers are skipped once the frame's
+    /// shared `TOTAL_CHAT_HANDLER_FUEL` allowance cannot cover a full call.
+    export handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+}
+
+/// See `sound-handler` for the shared handler contract.
 world teleport-handler {
     use teleport-handling.{teleport-context};
     /// One call per committed local-player MovePlayer with a finite rotation, before it applies.
@@ -1364,5 +1426,6 @@ world teleport-handler {
 world handled-player-mod {
     include filtered-player-mod;
     include sound-handler;
+    include chat-handler;
     include teleport-handler;
 }

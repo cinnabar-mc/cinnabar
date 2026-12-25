@@ -8,9 +8,10 @@ use super::{
 use anyhow::{Result, bail};
 use std::{collections::BTreeMap, sync::Arc};
 use ui::mod_presentation::{
-    ActorSelector, Annotation, ChatAction, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS, MAX_NAMETAG_RULES,
-    MAX_TINT_RULES, MAX_TOOLTIP_LINES, ModPresentation, NametagRule, NametagStyle,
-    NametagVisibility, Span, SpanPosition, Spans, Tint, TintRule, TintState, TooltipLine,
+    ActorSelector, Annotation, ChatAction, ChatDecorator, MAX_ANNOTATIONS, MAX_CHAT_ACTIONS,
+    MAX_CHAT_DECORATORS, MAX_NAMETAG_RULES, MAX_TINT_RULES, MAX_TOOLTIP_LINES, ModPresentation,
+    NametagRule, NametagStyle, NametagVisibility, Span, SpanPosition, Spans, Tint, TintRule,
+    TintState, TooltipLine,
 };
 
 // The guest-facing limits in `mod-api` are the ones the shared presentation types enforce.
@@ -31,6 +32,9 @@ const _: () = assert!(
         && mod_api::presentation::MAX_CHAT_ACTION_TEXT_BYTES
             == ui::mod_presentation::MAX_CHAT_ACTION_TEXT_BYTES
         && mod_api::presentation::MAX_CHAT_ACTION_ID_BYTES == ui::mod_panel::MAX_PANEL_ID_BYTES
+        && mod_api::presentation::MAX_CHAT_DECORATORS == MAX_CHAT_DECORATORS
+        && mod_api::presentation::MAX_CHAT_DECORATOR_PREFIX_BYTES
+            == ui::mod_presentation::MAX_CHAT_DECORATOR_PREFIX_BYTES
 );
 
 /// One mod's committed presentation, its callback's staged copy and its write allowance.
@@ -365,6 +369,38 @@ impl wit::Host for State {
         }
         self.presentation
             .replace(|output| &mut output.chat_actions, actions);
+        Ok(Ok(()))
+    }
+
+    fn set_chat_decorators(
+        &mut self,
+        decorators: Vec<wit::ChatDecorator>,
+    ) -> Result<Result<(), String>> {
+        if let Err(error) = admit(self, false)? {
+            return Ok(Err(error));
+        }
+        if decorators.len() > MAX_CHAT_DECORATORS {
+            return Ok(Err("too many chat decorators".into()));
+        }
+        let decorators: Vec<_> = decorators
+            .into_iter()
+            .map(|decorator| ChatDecorator {
+                kind: decorator.kind.map(|kind| match kind {
+                    wit::ChatLineKind::Chat => ui::ChatMessageKind::Chat,
+                    wit::ChatLineKind::System => ui::ChatMessageKind::System,
+                    wit::ChatLineKind::Whisper => ui::ChatMessageKind::Whisper,
+                    wit::ChatLineKind::Announcement => ui::ChatMessageKind::Announcement,
+                    wit::ChatLineKind::Translation => ui::ChatMessageKind::Translation,
+                }),
+                source: decorator.source.map(Into::into),
+                prefix: decorator.prefix,
+            })
+            .collect();
+        if let Err(error) = decorators.iter().try_for_each(ChatDecorator::validate) {
+            return Ok(Err(error));
+        }
+        self.presentation
+            .replace(|output| &mut output.chat_decorators, decorators);
         Ok(Ok(()))
     }
 }

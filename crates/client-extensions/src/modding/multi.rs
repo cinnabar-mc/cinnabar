@@ -32,6 +32,8 @@ pub struct ModHosts {
     label_metrics: Option<std::sync::Arc<LabelWidths>>,
     /// Teleport-handler fuel left in this frame.
     teleport_fuel: u64,
+    /// Chat-handler fuel left in this frame.
+    chat_fuel: u64,
 }
 
 /// Measures `measure-text` widths with the presenter's label metrics.
@@ -182,6 +184,7 @@ impl ModHosts {
             presentation: Default::default(),
             label_metrics: None,
             teleport_fuel: mod_api::TOTAL_TELEPORT_HANDLER_FUEL,
+            chat_fuel: mod_api::TOTAL_CHAT_HANDLER_FUEL,
         }
     }
 
@@ -204,6 +207,7 @@ impl ModHosts {
             .collect();
         self.budget.schedule_frames(&runnable);
         self.teleport_fuel = mod_api::TOTAL_TELEPORT_HANDLER_FUEL;
+        self.chat_fuel = mod_api::TOTAL_CHAT_HANDLER_FUEL;
         for index in 0..self.host_count() {
             self.host_mut(index).begin_frame();
         }
@@ -453,6 +457,35 @@ impl ModHosts {
     /// Avoids constructing teleport contexts when no active component handles moves.
     pub fn has_teleport_handlers(&self) -> bool {
         self.hosts.iter().any(ModHost::has_teleport_handler)
+    }
+
+    /// Offers one incoming received chat row to every chat handler in load order, each
+    /// receiving the previous handler's text and suppression, and returns the row to retain.
+    /// A failing handler is quarantined and leaves the row as it received it; handlers are
+    /// skipped once this frame's shared allowance cannot cover a full call.
+    pub fn handle_chat_message(
+        &mut self,
+        mut ctx: mod_host::ChatMessageContext,
+    ) -> mod_host::ChatMessageContext {
+        for host in &mut self.hosts {
+            if self.chat_fuel < mod_api::HANDLER_CALL_FUEL {
+                break;
+            }
+            if !host.has_chat_handler() {
+                continue;
+            }
+            match host.handle_chat_message(ctx.clone()) {
+                Ok(handled) => ctx = handled,
+                Err(error) => bevy::log::warn!("Mod chat handler failed: {error:#}"),
+            }
+            self.chat_fuel = self.chat_fuel.saturating_sub(host.last_fuel_used());
+        }
+        ctx
+    }
+
+    /// Avoids constructing chat contexts when no active component handles rows.
+    pub fn has_chat_handlers(&self) -> bool {
+        self.hosts.iter().any(ModHost::has_chat_handler)
     }
 
     /// Only the earliest active, granted, explicitly exporting component filters actions.

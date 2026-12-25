@@ -150,6 +150,7 @@ fn check_message_tooltip(expected_caption: &str, color: i32) {
                         usage: None,
                         selected_suggestion: None,
                         annotations: &[],
+                        decorators: &[],
                         clocks: &BTreeMap::new(),
                         now_millis: 0,
                     },

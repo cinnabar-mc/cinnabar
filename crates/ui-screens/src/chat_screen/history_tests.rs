@@ -117,6 +117,7 @@ fn paint(
                 usage: None,
                 selected_suggestion: None,
                 annotations: &[],
+                decorators: &[],
                 clocks: &BTreeMap::new(),
                 now_millis: 0,
             },

@@ -194,6 +194,11 @@ impl ModHost {
         self.instance.take_inventory_requests()
     }
 
+    /// Consumes the committed received chat row updates once.
+    pub fn take_chat_updates(&mut self) -> Vec<crate::ChatRowUpdate> {
+        self.instance.take_chat_updates()
+    }
+
     /// Cues the next callback can poll, typically last frame's from every loaded mod.
     pub fn deliver_cues(&mut self, cues: Vec<ModCue>) {
         self.instance.deliver_cues(cues);
