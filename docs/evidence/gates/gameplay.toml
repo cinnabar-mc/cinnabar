@@ -368,7 +368,7 @@ id = "gameplay-container-close"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/control.rs"]
-summary = "Close-handshake causes, duplicate sessions and live servers are unverified for virtual containers, and a timed-out personal open or close may need a new session because late replies carry no attempt identity."
+summary = "Close-handshake causes, duplicate sessions and live servers are unverified for virtual containers; a timed-out personal open or close may need a new session because late replies carry no attempt identity; and closing the inventory before the server opens it, which native cannot do because it shows the screen only then, has no live check."
 closes_when = "Live servers close and reopen in each order."
 
 [[gap]]
