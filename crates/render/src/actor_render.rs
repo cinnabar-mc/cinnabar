@@ -17,6 +17,7 @@ pub(crate) mod pipeline;
 #[cfg(feature = "publication-test-support")]
 pub(crate) mod publication_test_support;
 pub(crate) mod shaderpack_source;
+mod skin_faces;
 mod skins;
 use crate::gpu_allocation;
 use artwork::{GpuArtwork, draw_spans};
@@ -70,6 +71,8 @@ use render_model::ActorRigVertex;
 use {render_model::ActorGpuInstance, render_scene::ActorRenderFrame};
 
 const ACTOR_SHADER_HANDLE: Handle<Shader> = uuid_handle!("09d34708-6fd4-4c65-b27e-ce22f172cc73");
+const ACTOR_SOLID_SHADER_HANDLE: Handle<Shader> =
+    uuid_handle!("1a1e7940-9824-4402-b0bd-00e934943ae2");
 const ACTOR_RIG_SHADER_HANDLE: Handle<Shader> =
     uuid_handle!("5b1f0c6e-2f4e-4c55-9a43-7c1d2e8b9f30");
 
@@ -134,6 +137,14 @@ fn install_actor_render(app: &mut App) {
         app,
         ACTOR_SHADER_HANDLE,
         "actor.wesl",
+        crate::shader_safety::from_actor_wesl,
+        render_model::ACTOR_GPU_INSTANCE_WORDS,
+        render_model::ACTOR_RIG_VERTEX_WORDS
+    );
+    load_internal_asset!(
+        app,
+        ACTOR_SOLID_SHADER_HANDLE,
+        "actor_solid.wesl",
         crate::shader_safety::from_actor_wesl,
         render_model::ACTOR_GPU_INSTANCE_WORDS,
         render_model::ACTOR_RIG_VERTEX_WORDS
@@ -209,6 +220,7 @@ pub(crate) struct ActorGpu {
     geometry_spans: crate::actor::gpu::SpanBuffer,
     instance_count: u32,
     skins: GpuSkinArrays,
+    skin_faces: skin_faces::SkinFaceDraws,
     sampler: Sampler,
     glint_sampler: Sampler,
     /// The frame's buffers; [`GpuArtwork`] holds the artwork groups drawn with it.
@@ -317,6 +329,7 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
         geometry_spans: default(),
         instance_count: 0,
         skins: GpuSkinArrays::new(render_device)?,
+        skin_faces: default(),
         glint_sampler: gpu_allocation::checked(render_device, "actor glint sampler", 0, || {
             render_device.create_sampler(&SamplerDescriptor {
                 label: Some("repeat actor glint sampler"),
@@ -505,11 +518,14 @@ fn prepare_actor_resources(
             gpu.instances = prepared.instances;
             let ActorGpu {
                 sorted,
+                skin_faces,
                 spans,
                 manifest,
+                instances,
                 ..
             } = &mut *gpu;
             sorted.prepare(spans, manifest);
+            skin_faces.prepare(&frame, instances, &uploads.device, &uploads.queue);
         } else {
             gpu.bones.clear();
             gpu.instance_count = 0;
