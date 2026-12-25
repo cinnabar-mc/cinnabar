@@ -24,9 +24,7 @@ impl LocalPhysicsController {
     /// Whether the retained simulation is ordinary walking outside liquids.
     pub fn jump_pulse_eligible(&self) -> bool {
         self.is_active()
-            && self.modes.mode().is_walking()
-            && !self.last_environment.in_water
-            && !self.last_environment.in_lava
+            && walking_on_land(self.modes.mode(), &self.last_environment)
             && !self.dimension_waiting
     }
 
@@ -47,6 +45,7 @@ impl LocalPhysicsController {
     ) {
         let locks = context.input.locks;
         if locks.blocks(ClientInputLock::Jump) {
+            context.touch_auto_jump = false;
             input.jumping = false;
             input.jump_pressed = false;
             input.fly_up_slow = false;
@@ -57,6 +56,14 @@ impl LocalPhysicsController {
             context.input.sneak_down = false;
         }
     }
+}
+
+/// Only ordinary land movement accepts a one-tick jump request.
+pub(super) fn walking_on_land(
+    mode: sim::MovementMode,
+    environment: &sim::MovementEnvironment,
+) -> bool {
+    mode.is_walking() && !environment.in_water && !environment.in_lava
 }
 
 /// Vanilla's per-input-mode request to descend through a climbable block:

@@ -373,6 +373,14 @@ closes_when = "Each desktop recaptures without moving the view."
 
 # Touch and aim
 [[gap]]
+id = "movement-touch-auto-jump"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/ledge.rs", "crates/gameplay/src/movement/physics/advance.rs"]
+summary = "Touch auto-jump covers dry single-block ledges, with trigger timing and liquid transitions unverified."
+closes_when = "A retail comparison confirms jump timing and liquid transitions."
+
+[[gap]]
 id = "movement-touch-third-person-picks"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"

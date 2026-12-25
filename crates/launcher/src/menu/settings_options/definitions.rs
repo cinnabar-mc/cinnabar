@@ -669,5 +669,7 @@ settings! {
         [(SettingPanel::Touch, 3)], [], None, None;
     TouchToggleSneak => "touch_toggle_sneak", toggle("Tap to toggle crouch", false),
         [(SettingPanel::Touch, 4)], [], None, None;
+    TouchAutoJump => "touch_auto_jump", toggle("Auto-jump", false),
+        [(SettingPanel::Touch, 5)], [], None, None;
 
 }

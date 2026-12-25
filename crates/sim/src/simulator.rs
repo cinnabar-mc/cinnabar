@@ -10,6 +10,7 @@ mod geyser;
 mod immobile;
 mod input;
 mod inside;
+mod ledge;
 mod mode;
 mod move_limits;
 #[cfg(test)]
