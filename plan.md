@@ -20,9 +20,10 @@ the [workspace map](docs/architecture/workspace.md) explains code ownership.
 ## Current priorities
 
 1. Resolve confirmed terrain, actor, movement and UI gaps with version-matched evidence. Bedrock
-   26.70 terrain parity is incomplete for disc presses and icicles. Ice crystals project through the
-   amethyst-cluster twin; their retail rendering and interaction acceptance is incomplete. Brittle
-   ice needs a movement parity check.
+   26.70 terrain parity is incomplete for disc presses. Ice crystals and icicles project through
+   reviewed twins; their retail rendering and interaction acceptance is incomplete.
+   Unverified against retail Bedrock: icicles' liquid-flow material and their random horizontal
+   offset, which is inherited from pointed dripstone. Brittle ice needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
    - Vulkan has no GPU admission, unlike Metal and DX12. Open on hardware: displayed cadence, input
      latency, surface-reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence.
@@ -76,15 +77,16 @@ comes from [the target manifest](assets/bedrock-target.json).
   packets are decoded, counted and skipped until their features exist.
 - Fire and wire connection states have empty collision. Open: their collision, selection and
   connection-rendering acceptance.
-- Disc presses and icicles stay reserved because their new state geometry is unverified. Open: their
+- Disc presses stay reserved because their new state geometry is unverified. Open: their
   collision, selection and rendering acceptance. Reserved states, including education blocks such as
   underwater TNT, draw full cubes of the pack's `missing_tile`; their real art in packs that
   describe them is not mapped.
 - Open: native acceptance of the combined hotbar-slot renderer, retail resource-pack and full-client
   acceptance, and, until their native dispositions are verified, Frostbite presentation, freezing
   potion facts and ice-ball targeting and use. Aux-state item routing retains the legacy owner
-  catalog and needs current-version acceptance. Brittle ice, ice balls, ice crystals and icicles
-  keep missing-item presentation until their pack routes are verified.
+  catalog and needs current-version acceptance. Brittle ice and ice balls keep missing-item
+  presentation until their pack routes are verified. Ice crystals and icicles use their item-atlas
+  sprites; retail acceptance is open.
 - A saved sign-in whose refresh fails is kept and refreshed again on its next use; only Microsoft's
   rejection asks for a new sign-in. Open: live Windows acceptance of recovering invalid saved tokens
   through device sign-in.

@@ -48,7 +48,14 @@ domain!(PackTexture {
     MyceliumSide,
     ResinClump,
     PowderSnow,
-    StrawBed
+    StrawBed,
+    IcicleTop,
+    IcicleSide,
+    IcicleTip,
+    IcicleFrustum,
+    IcicleMiddle,
+    IcicleBase,
+    IcicleTipMerge,
 });
 domain!(PackBlock {
     RedstoneTorch,
@@ -73,6 +80,7 @@ domain!(PackBlock {
     CarvedPumpkin,
     ChorusFlower,
     PointedDripstone,
+    Icicle,
     SulfurSpike,
     WeepingVines,
     TwistingVines,
