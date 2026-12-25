@@ -1,5 +1,6 @@
 //! Read-only native body, arm and item-parent poses retained for unchanged captured frames.
 use super::*;
+use crate::presentation::entity_layers;
 use std::borrow::Cow;
 
 type RenderPose = Arc<[render_model::RenderBoneTransform]>;
@@ -66,6 +67,7 @@ pub(in super::super) struct NativePoseCache {
     sampled: Option<SampledLayers>,
     render_scratch: Vec<actor_animation::RenderTextureLayer>,
     pose: Option<[RenderPose; 2]>,
+    layer_poses: entity_layers::LayerPoseCache,
     skin_layers: Option<Arc<[actor_animation::SkinRenderLayer]>>,
     pub(in super::super) held_item_scale: Option<f32>,
     #[cfg(test)]
@@ -175,6 +177,33 @@ impl NativePoseCache {
             });
         self.sample_key = Some(key);
         self.sampled.as_ref().map(|_| ())
+    }
+
+    /// What a pack's own player controllers draw at the captured frame, at the sampled pose;
+    /// `None` leaves the built-in arms.
+    pub(super) fn pack_layers(
+        &mut self,
+        inputs: &HandInputs<'_>,
+    ) -> Option<entity_layers::FirstPersonLayers> {
+        let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
+        let rig = inputs.stream.authority().actor_rig(runtime_id)?;
+        if !rig.render.iter().any(|layer| layer.pack) {
+            return None;
+        }
+        let mut inputs = inputs.clone();
+        self.apply(&mut inputs);
+        let layers = self
+            .sampled
+            .as_ref()
+            .and_then(|sampled| sampled.render.as_deref())
+            .unwrap_or(rig.render);
+        self.layer_poses.begin_frame();
+        entity_layers::first_person_layers(
+            &inputs.presentation.submission,
+            layers,
+            inputs.artwork,
+            &mut self.layer_poses,
+        )
     }
 
     /// Converts immutable rest geometry once for the bare-arm camera stack.

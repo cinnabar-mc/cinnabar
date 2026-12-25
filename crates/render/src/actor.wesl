@@ -10,6 +10,18 @@ struct GeometrySpan {
     vertex_count: u32,
 }
 
+// What every draw of one bound page shares. Player layers drawn with the first-person hand are
+// posed in the camera's space: `w` projects them from there with the hand's field of view and
+// places them in the world for lighting and fog only.
+struct ActorMaterialClass {
+    x: u32,
+    y: u32,
+    z: u32,
+    w: u32,
+    world_from_hand: array<vec4<f32>, 3>,
+    clip_scale: vec4<f32>,
+}
+
 // ActorGpuInstance is read as packed words; the loader substitutes its Rust layout stride.
 // A WGSL struct containing vec4 rows would pad the array differently.
 // Group 0 holds the frame's buffers, 1 lighting, 2 the drawn page's artwork and 3 the pass's own.
@@ -22,7 +34,7 @@ struct GeometrySpan {
 @group(0) @binding(5) var<storage, read> current_bones: array<BoneMatrix>;
 @group(2) @binding(6) var skins: texture_2d_array<f32>;
 @group(2) @binding(7) var skin_sampler: sampler;
-@group(2) @binding(8) var<uniform> material_class: vec4<u32>;
+@group(2) @binding(8) var<uniform> material_class: ActorMaterialClass;
 @group(2) @binding(9) var skins_64: texture_2d_array<f32>;
 @group(2) @binding(10) var skins_128: texture_2d_array<f32>;
 @group(2) @binding(11) var skins_256: texture_2d_array<f32>;
@@ -243,10 +255,21 @@ fn actor_vertex(
         instance_row(instance_base, 1u),
         instance_row(instance_base, 2u),
     );
-    var world = vec4(placed_point(placement, posed), 1.0);
+    let placed = vec4(placed_point(placement, posed), 1.0);
+    var world = placed;
+    var world_normal = placed_normal(placement, bone_normal);
+    if (material_class.w != 0u) {
+        let world_from_hand = BoneMatrix(material_class.world_from_hand[0], material_class.world_from_hand[1], material_class.world_from_hand[2]);
+        world = vec4(placed_point(world_from_hand, placed.xyz), 1.0);
+        world_normal = placed_normal(world_from_hand, world_normal);
+    }
     @if(ACTOR_MASK)
     { world = vec4(world.xyz + mask_displacement.xyz, 1.0); }
     out.position = view.clip_from_world * world;
+    if (material_class.w != 0u) {
+        // World coordinates far from spawn are too coarse to hold a hand's detail.
+        out.position = view.clip_from_view * placed * material_class.clip_scale;
+    }
     @if(ACTOR_MOTION)
     {
         let motion = actor_motion[instance_index];
@@ -258,7 +281,6 @@ fn actor_vertex(
         }
     }
     out.world_position = world.xyz;
-    let world_normal = placed_normal(placement, bone_normal);
     @if(!ACTOR_MOTION)
     out.world_normal = world_normal;
     out.native_lighting = actor_lighting(out.light, world_normal, out.overlay.a) * light_color_multiplier;
