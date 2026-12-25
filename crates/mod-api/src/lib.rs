@@ -32,10 +32,16 @@ pub fn bedrock_view_angles(yaw: f32, pitch: f32) -> [f32; 2] {
 
 pub use guest::PlayerMod;
 
+mod audio_limits;
+pub use audio_limits::{
+    MAX_HANDLED_SOUNDS, MAX_PLAYED_SOUND_PITCH, MAX_PLAYED_SOUND_VOLUME, MAX_SOUND_NAME_BYTES,
+    MAX_SOUNDS_PER_FRAME, MIN_PLAYED_SOUND_PITCH, TOTAL_SOUND_HANDLER_FUEL, TOTAL_SOUNDS_PER_FRAME,
+};
+
 mod handler_limits;
 pub use handler_limits::{
-    HANDLER_CALL_FUEL, MAX_HANDLED_SOUNDS, MAX_HANDLER_RESULT_BYTES, MAX_SOUND_NAME_BYTES,
-    TOTAL_CHAT_SEND_HANDLER_FUEL, TOTAL_SOUND_HANDLER_FUEL, TOTAL_TELEPORT_HANDLER_FUEL,
+    HANDLER_CALL_FUEL, MAX_HANDLER_RESULT_BYTES, TOTAL_CHAT_SEND_HANDLER_FUEL,
+    TOTAL_TELEPORT_HANDLER_FUEL,
 };
 
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.

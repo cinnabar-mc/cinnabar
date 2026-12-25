@@ -13,7 +13,7 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_api::MAX_HANDLER_RESULT_BYTES` | 4096 | Bytes copied from one handler's returned context; a larger result quarantines the mod. |
 | `mod_api::TOTAL_SOUND_HANDLER_FUEL` | 400000 | Guest fuel shared by all sound handlers per audio frame. |
 | `mod_api::MAX_HANDLED_SOUNDS` | 256 | New playback requests offered per audio frame; excess requests play unhandled. |
-| `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in one offered sound-definition name. |
+| `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in a sound definition name for playback or filtering. |
 | `mod_api::TOTAL_TELEPORT_HANDLER_FUEL` | 400000 | Guest fuel shared by all teleport handlers per frame. |
 | `mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat-send handlers per submitted line. |
 
@@ -152,6 +152,11 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_CUE_NAME_BYTES` | 32 | Cue name bytes. |
 | `mod_api::MAX_CUE_VALUES` | 8 | Scalar values per cue. |
 | `mod_api::MAX_INCOMING_CUES` | 64 | Incoming cues per callback. |
+| `mod_api::MAX_SOUNDS_PER_FRAME` | 4 | Playback attempts per frame, including rejected calls. |
+| `mod_api::TOTAL_SOUNDS_PER_FRAME` | 16 | Playback requests shared across all mods per audio frame. |
+| `mod_api::MAX_PLAYED_SOUND_VOLUME` | 1 | Loudest volume a requested sound may have. |
+| `mod_api::MIN_PLAYED_SOUND_PITCH` | 0.5 | Lowest pitch a requested sound may have. |
+| `mod_api::MAX_PLAYED_SOUND_PITCH` | 2 | Highest pitch a requested sound may have. |
 
 ## Drawing, masks and shaders
 

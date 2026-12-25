@@ -4,11 +4,12 @@ use super::drop_swing::DropSwing;
 use crate::ui_runtime::input_owner::InputOwner;
 use bevy::ecs::message::{MessageCursor, Messages};
 use bevy::input::gamepad::Gamepad;
-use bevy::prelude::{KeyCode, Local, Query, Res, ResMut, Single, With};
+use bevy::prelude::{KeyCode, Local, MessageReader, Query, Res, ResMut, Single, With};
 use bevy::window::PrimaryWindow;
 use bevy::{
     input::{
         ButtonState,
+        keyboard::KeyboardInput,
         mouse::{MouseButtonInput, MouseScrollUnit, MouseWheel},
     },
     prelude::{ButtonInput, MouseButton, Time},
@@ -17,8 +18,9 @@ use bevy::{
 };
 use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
-use client_shell::menu::settings_options::control_bindings::binding_keyboard_key;
-use client_shell::menu::settings_options::control_bindings::{binding_gamepad, binding_pressed};
+use client_shell::menu::settings_options::control_bindings::{
+    binding_gamepad, binding_key, binding_keyboard_key, binding_mouse, binding_pressed,
+};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::interaction::dispatch_inventory_key;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
@@ -66,14 +68,15 @@ pub(super) fn handle_menu_cancel(
 /// Transport and aim facts that decide whether a Use press opens the held book.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct HeldBookUse<'w> {
-    movement: Option<Res<'w, client_interaction::movement::MovementTicker>>,
     network: Option<Res<'w, NetworkHandle<PackApplication>>>,
     press_target: crate::block_use::UsePressTarget<'w>,
 }
 
 /// In-world inventory keys: Q drops one item from the selected hotbar cell
-/// (Control+Q the whole stack) and a right-click with a book in hand opens it unless an
-/// interactive block in front takes the press.
+/// (Control+Q the whole stack), F flags the next movement input with an off-hand swap, and a
+/// right-click with a book in hand opens it unless an interactive block in front takes the press.
+/// Vanilla 1.26.70 sends the swap flag for any held item, predicts nothing and lets the server
+/// answer with both slots.
 #[allow(
     clippy::too_many_arguments,
     reason = "Player authority is borrowed separately from UI state."
@@ -83,6 +86,7 @@ pub(crate) fn drive_world_inventory_keys(
     gamepads: Query<&Gamepad>,
     window: Single<&Window, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
+    keyboard: Option<MessageReader<KeyboardInput>>,
     mouse: Res<ButtonInput<MouseButton>>,
     menu: Option<Res<client_shell::menu::MenuRuntime>>,
     presentation: Option<Res<UiPresentationResource>>,
@@ -91,31 +95,43 @@ pub(crate) fn drive_world_inventory_keys(
     swing: DropSwing,
     touch: Option<Res<crate::semantic_controls::SemanticTouchTargets>>,
     book: HeldBookUse,
+    mut movement: Option<ResMut<client_interaction::movement::MovementTicker>>,
 ) {
+    // A screen resets held keys, so an OS repeat can look like a new button edge.
+    let mut swap_key = false;
+    if let Some(mut keyboard) = keyboard {
+        for event in keyboard.read() {
+            swap_key |= event.state == ButtonState::Pressed
+                && !event.repeat
+                && keys.just_pressed(event.key_code)
+                && binding_key(menu.as_deref(), BindingId::SwapOffhand, event.key_code);
+        }
+    }
     if emote_input.is_some_and(|consumed| consumed.0) {
         return;
     }
+    let swap = swap_key
+        || binding_mouse(menu.as_deref(), BindingId::SwapOffhand, &mouse)
+        || binding_gamepad(menu.as_deref(), BindingId::SwapOffhand, &gamepads);
     let drop = binding_pressed(menu.as_deref(), BindingId::Drop, &keys, &mouse)
         || binding_gamepad(menu.as_deref(), BindingId::Drop, &gamepads);
     let use_book = binding_pressed(menu.as_deref(), BindingId::Use, &keys, &mouse)
         || touch.is_some_and(|touch| touch.pressed(semantic_input::touch::USE));
-    if !window.focused
-        || client_shell::screen_policy::absorbs_input(
+    if !(swap || drop || use_book)
+        || !accepts_world_keys(
+            &window,
             &player_runtime,
             Some(&runtime),
             menu.as_deref(),
             presentation.as_deref().map(|presentation| &*presentation.0),
         )
-        || !(drop || use_book)
-        || player_runtime
-            .facts
-            .player_game_mode()
-            .is_some_and(|mode| !mode.shows_hotbar())
     {
         return;
     }
+    if swap && let Some(movement) = movement.as_deref_mut() {
+        movement.mark_offhand_swap();
+    }
     let HeldBookUse {
-        movement,
         network,
         press_target,
     } = book;
@@ -152,8 +168,24 @@ pub(crate) fn drive_world_inventory_keys(
         .begin_world_drop(slot, (!control).then_some(1))
         .is_ok()
     {
-        swing.swing(&player_runtime);
+        swing.swing(&player_runtime, movement.as_deref());
     }
+}
+
+/// Whether in-world inventory keys act: a focused window, no screen taking input and a hotbar.
+fn accepts_world_keys(
+    window: &Window,
+    player_runtime: &client_state::PlayerRuntime,
+    runtime: Option<&UiRuntime>,
+    menu: Option<&client_shell::menu::MenuRuntime>,
+    presentation: Option<&UiPresentationRuntime>,
+) -> bool {
+    window.focused
+        && !client_shell::screen_policy::absorbs_input(player_runtime, runtime, menu, presentation)
+        && player_runtime
+            .facts
+            .player_game_mode()
+            .is_none_or(|mode| mode.shows_hotbar())
 }
 
 /// Applies the mouse and controllers to the open container, or lets go of it when another screen

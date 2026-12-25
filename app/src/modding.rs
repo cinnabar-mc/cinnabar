@@ -89,9 +89,9 @@ pub(crate) struct ModRuntime {
 }
 
 impl ModRuntime {
-    /// Borrows sound handlers only while personal components are running and opted in.
-    pub(crate) fn sound_handlers(&mut self) -> Option<&mut ModHosts> {
-        (!self.suspended && self.hosts.has_sound_handlers()).then_some(&mut self.hosts)
+    /// A suspended runtime neither requests nor filters playback.
+    pub(crate) fn audio_hosts(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended).then_some(&mut self.hosts)
     }
 
     /// Borrows teleport handlers only while personal components are running and opted in.

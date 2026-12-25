@@ -9,6 +9,28 @@ use ui::RetainedDraw;
 pub(super) const OBFUSCATION_STEP_MILLIS: u64 = 10;
 
 impl UiPresentationRuntime {
+    /// Covers the previous scene while the loading panel stays inside the safe area.
+    fn append_loading_backdrop(
+        &self,
+        nodes: &mut Vec<UiNode>,
+        next: &mut u32,
+        viewport: UiRect,
+    ) -> Result<(), UiPresentationError> {
+        let bounds = viewport
+            .translated([-self.safe_area.left(), -self.safe_area.top()])
+            .map_err(UiPresentationError::Geometry)?;
+        nodes.push(
+            UiNode::new(UiNodeId::new(*next), None, bounds)
+                .with_viewport_clip(viewport)
+                .with_visual(UiVisual::Solid {
+                    texture_page: self.images.solid_texture_page,
+                    color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
+                }),
+        );
+        *next = next.saturating_add(1);
+        Ok(())
+    }
+
     /// The Java-look surfaces outside the engine HUD, over the safe HUD geometry.
     fn append_java_hud(
         &self,
@@ -284,15 +306,7 @@ impl UiPresentationRuntime {
                     Scene::Loading => {
                         if let Some(stage) = self.loading_stage {
                             if !stage.is_world_entry() {
-                                nodes.push(
-                                    UiNode::new(UiNodeId::new(*next), None, viewport).with_visual(
-                                        UiVisual::Solid {
-                                            texture_page: self.images.solid_texture_page,
-                                            color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
-                                        },
-                                    ),
-                                );
-                                *next = next.saturating_add(1);
+                                self.append_loading_backdrop(nodes, next, viewport)?;
                             }
                             self.append_loading_screen(
                                 runtime, stage, nodes, next, metrics, content,
@@ -300,15 +314,7 @@ impl UiPresentationRuntime {
                         }
                     }
                     Scene::ResourcePackLoading => {
-                        nodes.push(
-                            UiNode::new(UiNodeId::new(*next), None, viewport).with_visual(
-                                UiVisual::Solid {
-                                    texture_page: self.images.solid_texture_page,
-                                    color: oreui::loading_screen::RESOURCE_PACK_BACKGROUND,
-                                },
-                            ),
-                        );
-                        *next = next.saturating_add(1);
+                        self.append_loading_backdrop(nodes, next, viewport)?;
                         self.append_oreui_loading(
                             LoadingStage::BuildingTerrain,
                             oreui::loading_screen::RESOURCE_PACK_WORDS,
