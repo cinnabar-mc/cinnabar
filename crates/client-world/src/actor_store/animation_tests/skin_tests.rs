@@ -378,6 +378,42 @@ fn a_ready_crowd_never_defers_the_local_appearance() {
     assert_eq!(store.actor_rigs().count(), count);
 }
 
+/// Only a changed local swing evaluates again, so an idle hand admits no extra appearances.
+#[test]
+fn an_unchanged_local_swing_refreshes_nothing() {
+    let mut store = player_store();
+    let limit = MAX_APPEARANCES_PUBLISHED_PER_FRAME;
+    let count = 2 * limit + 1;
+    for id in 1..=count as u8 {
+        add_player(&mut store, id, ready_standard_skin(id));
+    }
+    store.exclude_remote_state_for(1);
+    store.advance_interpolation_frame(0);
+    let idle = actor_animation::LocalSwingProgress::default();
+    store.sync_local_swing(1, idle);
+    store.advance_interpolation_frame(0);
+    assert_eq!(store.actor_rigs().count(), 2 * limit);
+    store.sync_local_swing(
+        1,
+        actor_animation::LocalSwingProgress {
+            frame_alpha: Some(0.5),
+            ..idle
+        },
+    );
+    store.refresh_local_view();
+    assert_eq!(store.actor_rigs().count(), 2 * limit);
+    store.sync_local_swing(
+        1,
+        actor_animation::LocalSwingProgress {
+            bedrock: [0.0, 0.25],
+            java: [0.0, 0.25],
+            frame_alpha: Some(0.5),
+        },
+    );
+    store.refresh_local_view();
+    assert_eq!(store.actor_rigs().count(), count);
+}
+
 /// A crowd whose batches finish together is admitted without waiting for earlier batches, then
 /// becomes drawable a bounded number of players per frame rather than all in one frame.
 #[test]

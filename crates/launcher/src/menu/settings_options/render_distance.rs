@@ -25,10 +25,12 @@ impl SettingsOptions {
 
     /// Resolves device-sensitive defaults for untouched options and resets.
     pub(super) fn option_default(&self, option: &SettingDefinition) -> i32 {
-        if option.id == SettingId::RenderDistance {
-            self.render_distance_defaults.recommended as i32
-        } else {
-            option.default
+        match option.id {
+            SettingId::RenderDistance => self.render_distance_defaults.recommended as i32,
+            SettingId::RenderResolution => self
+                .render_resolution_default
+                .map_or(option.default, i32::from),
+            _ => option.default,
         }
     }
 }

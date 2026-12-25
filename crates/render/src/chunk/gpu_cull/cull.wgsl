@@ -1,5 +1,5 @@
-// Terrain cull: frustum, enabled bit, current-frame occlusion and facing runs into compacted,
-// rank-ordered indirect args. `count` decides, `scan` offsets workgroups, `emit` writes.
+// Terrain cull: frustum, opaque fog, enabled bit, current-frame occlusion and facing runs into
+// compacted, rank-ordered indirect args. `count` decides, `scan` offsets workgroups, `emit` writes.
 // Ranks follow the CPU's nearest-first slot order, so early depth rejects farther terrain.
 // `cull_occlusion` instead writes one occluded bit per slot for CPU readback.
 //
@@ -64,6 +64,10 @@ struct CullView {
     region_draws: vec4<u32>,
     // x: word of `enabled` where the slot visited at each rank begins, after the slot bits.
     order: vec4<u32>,
+    // Eye and distance past which terrain is pure fog; a zero distance culls nothing.
+    fog: vec4<f32>,
+    // x: highest top of a box with only fog colour behind it.
+    fog_limit: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> view: CullView;
@@ -121,6 +125,18 @@ fn unpack_bound(word: u32) -> vec3<f32> {
         i32((word >> 8u) & 0xffu),
         i32((word >> 16u) & 0xffu),
     ) - vec3(BOUNDS_BIAS));
+}
+
+// Whether opaque fog hides every point the record draws, as `CullFog::hides` decides.
+fn fogged_out(record: CullRecord) -> bool {
+    if (view.fog.w <= 0.0) {
+        return false;
+    }
+    let origin = vec3<f32>(record_origin(record));
+    let low = origin + unpack_bound(record.bounds_min);
+    let high = origin + unpack_bound(record.bounds_max);
+    let gap = max(max(low - view.fog.xyz, view.fog.xyz - high), vec3(0.0));
+    return high.y <= view.fog_limit.x && dot(gap, gap) > view.fog.w * view.fog.w;
 }
 
 // Visible unless every point of the padded box lies behind the farthest pyramid depth it covers.
@@ -291,7 +307,8 @@ fn unpack_draws(draws: u32) -> vec4<u32> {
 fn record_decision(slot: u32) -> u32 {
     let record = records[slot];
     let late = view.params.z == PHASE_LATE;
-    let visible = record.live != 0u && slot_enabled(slot) && in_frustum(record_origin(record));
+    let visible = record.live != 0u && slot_enabled(slot) && in_frustum(record_origin(record))
+        && !fogged_out(record);
     var draw = false;
     var feedback = 0u;
     if (late) {

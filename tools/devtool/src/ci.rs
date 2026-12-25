@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use workspace_declarations::{MACOS, PLATFORMS, WINDOWS, within};
 
 use crate::{
@@ -60,9 +62,8 @@ pub fn plan_ci(changed_paths: &[&str], packages: &[Package]) -> CiPlan {
 }
 
 impl CiPlan {
-    /// Renders `key=value` lines for `$GITHUB_OUTPUT`. Tests are selected with nextest
-    /// filtersets rather than `-p`, because Cargo unifies features only across the selected
-    /// packages and a subset would miss the cache built for the whole workspace.
+    /// Renders `key=value` lines for `$GITHUB_OUTPUT`. Tests are nextest filtersets, which
+    /// `.github/scripts/test_packages.py` turns into packages that reuse the workspace's cache.
     #[must_use]
     pub fn outputs(&self, packages: &[Package]) -> String {
         let (scope, affected): (_, Vec<&Package>) = match &self.selection {
@@ -99,6 +100,18 @@ impl CiPlan {
             outputs.push_str(&format!("{platform}_tests={}\n", filterset(declared, true)));
         }
         outputs
+    }
+
+    /// Whether the change can move a performance budget: it affects a budgeted crate, or this
+    /// crate, which owns the runner and the budget files.
+    pub(crate) fn affects_budgets(&self, budgeted: &BTreeSet<String>) -> bool {
+        match &self.selection {
+            Selection::Workspace => true,
+            Selection::Packages(names) => names
+                .iter()
+                .any(|name| name == env!("CARGO_PKG_NAME") || budgeted.contains(name)),
+            Selection::NoPackages => false,
+        }
     }
 }
 
@@ -238,6 +251,22 @@ mod tests {
             ),
             "{leaf}"
         );
+    }
+
+    #[test]
+    fn performance_budgets_run_for_budgeted_crates_and_the_runner() {
+        let packages = workspace();
+        let budgeted = BTreeSet::from(["render".to_owned()]);
+        for (path, affected) in [
+            ("crates/world/src/lib.rs", true),
+            ("tools/devtool/instruction-budgets/render.json", true),
+            ("Cargo.toml", true),
+            ("crates/launcher/src/lib.rs", false),
+            ("docs/guide.md", false),
+        ] {
+            let plan = plan_ci(&[path], &packages);
+            assert_eq!(plan.affects_budgets(&budgeted), affected, "{path}");
+        }
     }
 
     /// The client's integration tests skip without carriers, so Linux still runs them.

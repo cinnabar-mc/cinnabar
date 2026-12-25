@@ -479,12 +479,27 @@ pub(crate) fn mesh_liquids<L: crate::lighting::LightingInputs + ?Sized>(
                 let Some(cell) = sampler.liquid(neighbourhood, block) else {
                     continue;
                 };
-                let heights = corner_heights(&mut sampler, neighbourhood, block, cell.identity);
+                let above = add(block, [0, 1, 0]);
+                let covered = compatible(&mut sampler, neighbourhood, above, cell.identity);
+                if covered
+                    && Face::ALL.into_iter().all(|face| {
+                        let adjacent = add(block, face_offset(face));
+                        compatible(&mut sampler, neighbourhood, adjacent, cell.identity)
+                            || sampler.solid(neighbourhood, adjacent, opposite_face(face))
+                    })
+                {
+                    continue;
+                }
+                // The cell above is a sample of every corner, so covering liquid fills all four.
+                let heights = if covered {
+                    [LiquidLevel::FULL_HEIGHT; 4]
+                } else {
+                    corner_heights(&mut sampler, neighbourhood, block, cell.identity)
+                };
                 let gradient = flow_gradient(&mut sampler, neighbourhood, block, cell);
                 let origin = [x as u8, y as u8, z as u8];
-                let above = add(block, [0, 1, 0]);
                 // A roof only covers surfaces raised to its bottom boundary.
-                let top_emitted = !compatible(&mut sampler, neighbourhood, above, cell.identity)
+                let top_emitted = !covered
                     && (cell.depth_writing
                         || !sampler.water_filled(neighbourhood, above, water_filled))
                     && (heights != [LiquidLevel::FULL_HEIGHT; 4]

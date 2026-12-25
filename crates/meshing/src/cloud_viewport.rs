@@ -18,8 +18,7 @@ pub const MAX_VIEWPORT_CLOUD_BYTES: usize =
     MAX_VIEWPORT_CLOUD_QUADS * size_of::<ViewportCloudQuad>();
 
 /// Six vertices reconstruct a single native texel face. Signed sampling cells
-/// preserve negative coordinates and the256th boundary without truncating an
-/// axis to the old periodic record's eight bits.
+/// preserve negative coordinates and the 256th boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
 pub struct ViewportCloudQuad {

@@ -22,7 +22,7 @@ use budget::DrawCounts;
 #[cfg(test)]
 mod budget_tests;
 
-use draw::{emit_visual, is_empty};
+use draw::{DrawSpace, emit_visual, is_empty};
 pub use mesh::{UiMesh, UiMeshBatch, UiMeshError, UiMeshVertex};
 pub use projection::UiWorldProjection;
 pub use retained::{DrawUpdate, RetainedDraw};
@@ -652,7 +652,7 @@ impl UiTree {
             synthetic = self.synthetic_frame()?;
             &synthetic
         };
-        let (batch_capacity, vertex_count, index_count) = self.draw_budget()?;
+        let (batch_capacity, vertex_count, index_count) = self.draw_budget(frame)?;
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
         let mut batches = Vec::new();
@@ -687,15 +687,7 @@ impl UiTree {
                 emit_visual(
                     &node.visual,
                     bounds,
-                    draw::DrawSpace {
-                        clip,
-                        projection: node.world_projection.as_ref(),
-                        node: id,
-                        transform: node.transform.as_ref().map(|transform| {
-                            draw::FrameAffine::for_node(transform, bounds, frame.scale)
-                        }),
-                        filter: node.filter_group,
-                    },
+                    DrawSpace::for_node(node, bounds, clip, frame.scale),
                     effects,
                     &mut vertices,
                     &mut indices,
@@ -777,15 +769,30 @@ impl UiTree {
     }
 
     /// The `(batch, vertex, index)` capacities this tree's draw list reserves, within limits.
-    fn draw_budget(&self) -> Result<(usize, usize, usize), UiError> {
-        Self::visual_budget(self.nodes.values().map(|node| &node.visual))
+    fn draw_budget(&self, frame: &UiFrame) -> Result<(usize, usize, usize), UiError> {
+        let mut total = DrawCounts::default();
+        for (id, node) in &self.nodes {
+            let placed = frame.bounds(*id).zip(frame.effective_clips.get(id));
+            let placed = placed.map(|(bounds, clip)| {
+                (
+                    bounds,
+                    DrawSpace::for_node(node, bounds, *clip, frame.scale),
+                )
+            });
+            total = total.add(DrawCounts::of(&node.visual, placed)?)?;
+        }
+        total.budget()
     }
 
     /// Checks a complete frame's visual reservations without allocating a tree or draw list.
     pub fn check_visual_budget<'a>(
         visuals: impl IntoIterator<Item = &'a UiVisual>,
     ) -> Result<(), UiError> {
-        Self::visual_budget(visuals).map(|_| ())
+        let mut total = DrawCounts::default();
+        for visual in visuals {
+            total = total.add(DrawCounts::of(visual, None)?)?;
+        }
+        total.budget().map(|_| ())
     }
 
     /// Checks surrounding visuals and repeated meshes, returning the batch bound before coalescing.
@@ -808,21 +815,10 @@ impl UiTree {
             ..Default::default()
         };
         for visual in surrounding {
-            total = total.add(DrawCounts::of(visual)?)?;
+            total = total.add(DrawCounts::of(visual, None)?)?;
         }
         total.budget()?;
         total.batch_upper_bound()
-    }
-
-    /// Uses the same reservation contract for prospective visuals and installed tree nodes.
-    fn visual_budget<'a>(
-        visuals: impl IntoIterator<Item = &'a UiVisual>,
-    ) -> Result<(usize, usize, usize), UiError> {
-        let mut total = DrawCounts::default();
-        for visual in visuals {
-            total = total.add(DrawCounts::of(visual)?)?;
-        }
-        total.budget()
     }
 }
 

@@ -283,13 +283,6 @@ pub fn multi_recipe_update(identifier: u128, network_id: u32) -> RecipeUpdate {
     decode_recipe_update(&packet.encode_to_vec().unwrap()).unwrap()
 }
 
-/// `packet` with its subclient header set, for comparing against captured wire.
-pub fn with_subclients(mut packet: Packet, from_subclient: u32, to_subclient: u32) -> Packet {
-    packet.header.from_subclient = from_subclient;
-    packet.header.to_subclient = to_subclient;
-    packet
-}
-
 /// A slot an outbound stack request action names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StackSlotObservation {

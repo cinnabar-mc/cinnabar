@@ -90,6 +90,7 @@ impl UiRenderHarness {
             stats.uploaded_vertices = input.vertices.len() as u32;
             stats.uploaded_indices = input.indices.len() as u32;
             stats.draw_calls = input.batches.len() as u32;
+            stats.drawn_vertices = input.vertices.len() as u32;
             stats.vertex_arena_capacity = self.vertex_capacity as u32;
             stats.index_arena_capacity = self.index_capacity as u32;
             stats.per_node_gpu_allocations = 0;

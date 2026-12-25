@@ -90,7 +90,7 @@ fn unreadable_large_local_extension_reveals_small_fallback_and_settles_missing_k
     let mut atlas = ServerAtlas::new(&[], None, 1).with_fallbacks(Some(root.clone()), None);
     assert_eq!(atlas.fallback_size(key), None);
     assert!(
-        !atlas.extra.borrow().contains_key(key),
+        !atlas.fallbacks.extra.borrow().contains_key(key),
         "queued images are not terminal misses"
     );
     test_time::eventually(
@@ -108,9 +108,9 @@ fn unreadable_large_local_extension_reveals_small_fallback_and_settles_missing_k
     assert_eq!(atlas.fallback_size(missing), None);
     test_time::eventually("invalid local source becomes a terminal miss", || {
         atlas.poll_native_images();
-        atlas.extra.borrow().contains_key(missing)
+        atlas.fallbacks.extra.borrow().contains_key(missing)
     });
-    assert!(atlas.extra.borrow()[missing].is_none());
+    assert!(atlas.fallbacks.extra.borrow()[missing].is_none());
 }
 
 #[test]
@@ -126,6 +126,7 @@ fn local_and_archive_sources_share_the_large_encoded_budget() {
         .borrow_mut()
         .extend((0..10).map(|i| (format!("pack_{i}"), Some(large.clone()))));
     atlas
+        .fallbacks
         .extra
         .borrow_mut()
         .extend((0..8).map(|i| (format!("local_{i}"), Some(large.clone()))));
@@ -152,7 +153,7 @@ fn local_and_archive_sources_share_the_large_encoded_budget() {
         },
     );
     assert!(
-        atlas.extra.borrow()["textures/budget"]
+        atlas.fallbacks.extra.borrow()["textures/budget"]
             .as_ref()
             .unwrap()
             .bytes

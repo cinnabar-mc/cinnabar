@@ -100,3 +100,42 @@ fn settings_from_pause_keep_mods_and_command_macro_editors() {
     let (words, _) = paint(&mut presentation, view);
     assert!(words.contains("session popup"), "{words}");
 }
+
+/// A presentation whose JSON-UI engine never loaded, so no session screen can paint.
+fn without_engine() -> UiPresentationRuntime {
+    UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap()
+}
+
+// An invite the pack leaves unpaintable hands the player the pause menu, not a stale frame.
+#[test]
+fn an_unpaintable_invite_falls_back_to_the_pause_menu() {
+    for mut presentation in [presentation(), without_engine()] {
+        let mut view = MenuView::new(true, "Player".into());
+        view.screen = MenuScreen::Invite;
+        view.over_world = true;
+        let (_, actions) = paint(&mut presentation, view);
+        for action in [MenuAction::PauseResume, MenuAction::PauseDisconnect] {
+            assert!(actions.contains(&action), "{action:?}: {actions:?}");
+        }
+    }
+}
+
+// The same holds for a disconnect over the session, and the join progress that covers it.
+#[test]
+fn an_unpaintable_session_disconnect_falls_back_to_the_launcher_flows() {
+    let mut presentation = without_engine();
+    let mut view = MenuView::new(true, "Player".into());
+    view.screen = MenuScreen::Invite;
+    view.over_world = true;
+    view.disconnect_message = Some(launcher::menu::disconnect::from_server("Closed early"));
+    view.can_reconnect = true;
+    let (words, actions) = paint(&mut presentation, view.clone());
+    assert!(words.contains("Closed early"), "{words}");
+    for action in [MenuAction::Reconnect, MenuAction::DismissDialog] {
+        assert!(actions.contains(&action), "{action:?}: {actions:?}");
+    }
+    assert!(!actions.contains(&MenuAction::PauseResume), "{actions:?}");
+    view.connecting = true;
+    let (words, _) = paint(&mut presentation, view);
+    assert!(!words.contains("Closed early"), "{words}");
+}

@@ -14,7 +14,7 @@ use client_state::SemanticInputSnapshot;
 use gameplay::ordered_interactions::{InteractionScope, Invalidation, OrderedInteractions};
 use semantic_input::{Action, ActionEvent, ActionSnapshot};
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 
 /// The resolved edge and the frame geometry used during its immediate dispatch.
 #[derive(Clone)]
@@ -139,10 +139,7 @@ fn maintenance_carrier_pending(world: &World) -> bool {
         || world
             .resource::<NetworkHandle<PackApplication>>()
             .closed_command_has_pending_control()
-        || world
-            .resource::<crate::runtime::shutdown::FatalError>()
-            .0
-            .is_some()
+        || world.resource::<session_world::FatalError>().0.is_some()
 }
 
 /// The primary-window query each dispatch reads focus through, kept by its producer system so
@@ -296,9 +293,8 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
         session: authority.0,
         position: authority.1,
         dimension: world
-            .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
+            .resource::<session_world::ClientWorld>()
+            .stream()
             .map_or(0, |stream| stream.current_dimension()),
         input: snapshot.authority_generation,
     };
@@ -322,9 +318,8 @@ pub(crate) fn drain(world: &mut World, phase: DispatchPhase, windows: &mut Prima
             .player_game_mode()
             != Some(protocol::PlayerGameMode::Spectator)
         && !world
-            .resource::<crate::runtime::world::ClientWorld>()
-            .respawn
-            .input_held();
+            .resource::<session_world::ClientWorld>()
+            .respawn_holds_input();
     let invalidation = runtime
         .frames
         .synchronize(scope, (new_frame && snapshot.authority_released) || !active);

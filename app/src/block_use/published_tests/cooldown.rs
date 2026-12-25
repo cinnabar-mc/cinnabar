@@ -34,8 +34,8 @@ fn fixture() -> (
         entries: [entry].into(),
     };
     let cooldown = {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         assert!(stream.seed_item_registry(registry.clone()));
         stream.authority().item_use_profile(15000).cooldown.unwrap()
     };
@@ -83,6 +83,59 @@ fn an_admitted_placement_starts_its_item_category_cooldown() {
     let runtime = world.resource::<client_interaction::item_use::ItemUseRuntime>();
     assert!(!runtime.cooldown_ready(cooldown, tick + 8));
     assert!(runtime.cooldown_ready(cooldown, tick + 9));
+}
+
+fn drain_server_cooldowns(
+    mut world: ResMut<session_world::ClientWorld>,
+    movement: Res<MovementTicker>,
+    mut item_use: ResMut<client_interaction::item_use::ItemUseRuntime>,
+    mut melee: ResMut<client_interaction::melee::MeleeRuntime>,
+) {
+    crate::item_use::server_cooldowns::apply(
+        world.stream_mut().unwrap(),
+        movement.completed_tick(),
+        Some(&mut item_use),
+        Some(&mut melee),
+    );
+}
+
+/// A server-started timer gates uses and attacks of its category and reports its own length.
+#[test]
+fn a_server_cooldown_gates_its_category_until_it_expires_or_is_cleared() {
+    let (mut world, _captured, cooldown) = fixture();
+    let attack = protocol::ItemAttackCooldown {
+        category: "fixture:shared".into(),
+        ticks: 9,
+    };
+    let tick = world.resource::<MovementTicker>().completed_tick();
+    let send = |world: &mut World, ticks| {
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
+        stream
+            .submit(
+                stream.committed_sequence() + 1,
+                protocol::WorldEvent::ItemCooldown(protocol::ItemCooldownEvent {
+                    category: "fixture:shared".into(),
+                    ticks,
+                }),
+            )
+            .unwrap();
+        world.run_system_cached(drain_server_cooldowns).unwrap();
+    };
+
+    send(&mut world, 40);
+    let item_use = world.resource::<client_interaction::item_use::ItemUseRuntime>();
+    let melee = world.resource::<client_interaction::melee::MeleeRuntime>();
+    assert!(!item_use.cooldown_ready(cooldown, tick + 39));
+    assert!(item_use.cooldown_ready(cooldown, tick + 40));
+    assert_eq!(item_use.cooldown_progress(cooldown, tick + 10), 0.75);
+    assert_eq!(melee.cooldown_progress(&attack, tick + 10), 0.75);
+
+    send(&mut world, 0);
+    let item_use = world.resource::<client_interaction::item_use::ItemUseRuntime>();
+    let melee = world.resource::<client_interaction::melee::MeleeRuntime>();
+    assert!(item_use.cooldown_ready(cooldown, tick));
+    assert_eq!(melee.cooldown_progress(&attack, tick), 0.0);
 }
 
 /// Even a fresh placement press cannot consume a block while its category is cooling down.

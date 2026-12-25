@@ -3,6 +3,8 @@
 //!
 //! The NBT pose encoding and the model's facing offset need native measurement.
 
+use glam::Mat4;
+
 use super::{
     atlas::BlockEntityAtlas,
     heads::HeadModels,
@@ -84,6 +86,13 @@ pub struct StatueModel {
     pub facing: Facing,
 }
 
+impl StatueModel {
+    /// Maps statue sixteenths, feet on the origin, to `block`.
+    pub(super) fn world_from_model(self, block: [i32; 3]) -> Mat4 {
+        model_matrix(block, [0.5, 0.0, 0.5], self.facing.yaw_degrees())
+    }
+}
+
 pub(super) fn emit(
     builder: &mut MeshBuilder,
     atlas: &BlockEntityAtlas,
@@ -96,7 +105,7 @@ pub(super) fn emit(
     };
     let [body_path, eyes_path] =
         assets::block_entity_geometry::heads::statue_textures(model.oxidation.age());
-    let matrix = model_matrix(block, [0.5, 0.0, 0.5], model.facing.yaw_degrees());
+    let matrix = model.world_from_model(block);
     let body = atlas.texture(&body_path, geometry.texture);
     let eyes = atlas.texture(&eyes_path, geometry.texture);
     for (texture, bright) in [(body, false), (eyes, true)] {

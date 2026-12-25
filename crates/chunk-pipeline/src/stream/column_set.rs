@@ -21,14 +21,43 @@ pub(super) struct ColumnSubChunkSet {
     len: usize,
     hash: OnceLock<u64>,
     changes: ColumnChanges,
+    /// The same changes for the render target, which reads them on its own schedule.
+    target_changes: ColumnChanges,
 }
 
 /// Coalesces unread column changes only while a publication consumer owns the cursor.
 #[derive(Debug, Default)]
-struct ColumnChanges {
+pub(super) struct ColumnChanges {
     owner: Weak<()>,
     columns: HashSet<ChunkKey>,
     reset: bool,
+}
+
+impl ColumnChanges {
+    /// Records one changed column, keeping no history without a live consumer.
+    pub(super) fn note(&mut self, column: ChunkKey) {
+        if self.owner.strong_count() == 0 {
+            *self = Self::default();
+        } else if !self.reset {
+            self.columns.insert(column);
+        }
+    }
+
+    /// Replaces unread changes with a request for a full snapshot.
+    pub(super) fn reset(&mut self) {
+        self.columns.clear();
+        self.reset = true;
+    }
+
+    /// Drains `owner`'s changed columns; a new owner or a reset needs a full snapshot.
+    pub(super) fn take(&mut self, owner: &Arc<()>) -> Option<HashSet<ChunkKey>> {
+        let owner = Arc::downgrade(owner);
+        let reset = self.reset || !Weak::ptr_eq(&self.owner, &owner);
+        self.owner = owner;
+        self.reset = false;
+        let columns = std::mem::take(&mut self.columns);
+        (!reset).then_some(columns)
+    }
 }
 
 impl Clone for ColumnChanges {
@@ -121,25 +150,22 @@ impl ColumnSubChunkSet {
         self.membership_changed(column);
     }
 
-    /// Advances membership witnesses and coalesces delivery for the current live consumer.
+    /// Advances membership witnesses and coalesces delivery for each live consumer.
     fn membership_changed(&mut self, column: ChunkKey) {
         self.membership_revision += 1;
         self.hash.take();
-        if self.changes.owner.strong_count() == 0 {
-            self.changes = ColumnChanges::default();
-        } else if !self.changes.reset {
-            self.changes.columns.insert(column);
-        }
+        self.changes.note(column);
+        self.target_changes.note(column);
     }
 
     /// Drains this consumer's changed columns; a new owner or bulk reset needs a full snapshot.
     pub(super) fn take_changed_columns(&mut self, owner: &Arc<()>) -> Option<HashSet<ChunkKey>> {
-        let owner = Arc::downgrade(owner);
-        let reset = self.changes.reset || !Weak::ptr_eq(&self.changes.owner, &owner);
-        self.changes.owner = owner;
-        self.changes.reset = false;
-        let columns = std::mem::take(&mut self.changes.columns);
-        (!reset).then_some(columns)
+        self.changes.take(owner)
+    }
+
+    /// Drains the render target's changed columns, independently of receipt delivery.
+    pub(super) fn take_target_changes(&mut self, owner: &Arc<()>) -> Option<HashSet<ChunkKey>> {
+        self.target_changes.take(owner)
     }
 
     /// Visits all keys in column order; callers needing public key order must sort.
@@ -197,9 +223,10 @@ impl ColumnSubChunkSet {
         self.column_generation = retired.column_generation;
         self.membership_revision = retired.membership_revision + u64::from(retired.len != 0);
         self.changes = std::mem::take(&mut retired.changes);
+        self.target_changes = std::mem::take(&mut retired.target_changes);
         if retired.len != 0 {
-            self.changes.columns.clear();
-            self.changes.reset = true;
+            self.changes.reset();
+            self.target_changes.reset();
         }
         retired
     }

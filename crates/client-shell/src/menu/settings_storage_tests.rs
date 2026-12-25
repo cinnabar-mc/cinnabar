@@ -61,7 +61,7 @@ fn deleting_without_selection_preserves_every_cached_pack() {
     menu.activate_storage(StorageAction::Select(0));
     menu.activate_storage(StorageAction::Select(0));
     menu.activate_storage(StorageAction::RequestDelete);
-    assert_ne!(menu.dialog, Some(MenuDialog::StorageDelete));
+    assert_ne!(menu.nav.dialog, Some(MenuDialog::StorageDelete));
     menu.activate_storage(StorageAction::ConfirmDelete);
     wait_storage(&mut menu);
     assert_eq!(entries(&cache).unwrap().len(), 2);
@@ -79,7 +79,7 @@ fn individual_delete_keeps_the_requested_target_after_selection_changes() {
         fs::write(cache.join(name), name).unwrap();
     }
     refresh(&mut menu);
-    let requested = menu.storage.cached[0].path.clone();
+    let requested = menu.preferences.storage.cached[0].path.clone();
     menu.activate_storage(StorageAction::Select(0));
     menu.activate_storage(StorageAction::RequestDelete);
     menu.activate_storage(StorageAction::Select(0));
@@ -105,25 +105,25 @@ fn pack_delete_and_clear_all_preserve_imports_and_cache_housekeeping() {
         fs::write(cache.join(name), name).unwrap();
     }
     refresh(&mut menu);
-    let requested = menu.storage.cached[1].path.clone();
+    let requested = menu.preferences.storage.cached[1].path.clone();
     menu.activate_storage(StorageAction::DeletePack(1));
-    let summary = menu.storage.delete_summary.clone();
-    assert!(summary.contains(&menu.storage.cached[1].name));
+    let summary = menu.preferences.storage.delete_summary.clone();
+    assert!(summary.contains(&menu.preferences.storage.cached[1].name));
     assert!(requested.exists());
-    menu.storage_query.set_text("different search");
+    menu.text.storage_query.set_text("different search");
     menu.activate_storage(StorageAction::ConfirmDelete);
     wait_storage(&mut menu);
     assert!(!requested.exists());
-    assert_eq!(menu.storage.cached.len(), 1);
+    assert_eq!(menu.preferences.storage.cached.len(), 1);
     menu.activate_storage(StorageAction::RequestClear);
-    assert!(menu.storage.delete_summary.contains("All 1"));
+    assert!(menu.preferences.storage.delete_summary.contains("All 1"));
     menu.activate_storage(StorageAction::ConfirmDelete);
     wait_storage(&mut menu);
-    assert!(menu.storage.cached.is_empty());
+    assert!(menu.preferences.storage.cached.is_empty());
     assert!(cache.join(".packcache.lock").exists());
     assert!(imported.join("keep.mcpack").exists());
     menu.activate_storage(StorageAction::RequestClear);
-    assert_ne!(menu.dialog, Some(MenuDialog::StorageDelete));
+    assert_ne!(menu.nav.dialog, Some(MenuDialog::StorageDelete));
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -136,13 +136,13 @@ fn connected_session_refuses_pack_deletion() {
     fs::create_dir_all(&cache).unwrap();
     fs::write(cache.join("pack.mcpack"), b"pack").unwrap();
     refresh(&mut menu);
-    menu.session.owns_directory = true;
+    menu.play.session.owns_directory = true;
     menu.activate_storage(StorageAction::DeletePack(0));
-    assert_eq!(menu.dialog, Some(MenuDialog::StorageError));
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::StorageError));
     menu.activate_storage(StorageAction::ConfirmDelete);
     wait_storage(&mut menu);
     assert!(cache.join("pack.mcpack").exists());
-    menu.session.owns_directory = false;
+    menu.play.session.owns_directory = false;
     menu.activate_storage(StorageAction::DeletePack(0));
     menu.activate(launcher::menu::MenuAction::DismissDialog);
     menu.activate_storage(StorageAction::ConfirmDelete);
@@ -155,7 +155,7 @@ fn connected_session_refuses_pack_deletion() {
 fn wait_storage(menu: &mut MenuRuntime) {
     test_time::eventually("storage inventory", || {
         menu.poll_storage();
-        !menu.storage.loading
+        !menu.preferences.storage.loading
     });
 }
 
@@ -170,13 +170,13 @@ fn returning_from_world_storage_consumes_the_transition_before_scan_completion()
     let root = fixture();
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.layout.user_data_root = root.clone();
-    Arc::make_mut(&mut menu.storage).return_from_world = true;
+    Arc::make_mut(&mut menu.preferences.storage).return_from_world = true;
     menu.finish_storage_world(launcher::local_worlds::Screen::List);
-    assert!(!menu.storage.return_from_world);
-    assert!(menu.storage.loading);
+    assert!(!menu.preferences.storage.return_from_world);
+    assert!(menu.preferences.storage.loading);
     menu.finish_storage_world(launcher::local_worlds::Screen::List);
     wait_storage(&mut menu);
     menu.finish_storage_world(launcher::local_worlds::Screen::List);
-    assert!(!menu.storage.loading);
+    assert!(!menu.preferences.storage.loading);
     fs::remove_dir_all(root).unwrap();
 }

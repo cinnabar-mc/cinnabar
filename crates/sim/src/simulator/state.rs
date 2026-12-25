@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use super::depenetration::Depenetration;
 use crate::{Aabb, SurfaceResponse, Vec3, WorldCollisionIdentity, WorldQueryError};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -9,6 +10,9 @@ pub struct PlayerState {
     /// Completed ticks in the current spin attack; absence means the pose is inactive.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spin_attack_ticks: Option<u8>,
+    /// Ticks an ended spin still counts until the next tick clears them.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub(super) stopped_spin_ticks: u8,
     pub tick: u64,
     pub position: Vec3,
     pub velocity: Vec3,
@@ -26,11 +30,8 @@ pub struct PlayerState {
     /// this tick's local swim/pose trigger applies its new choice.
     #[serde(default)]
     pub swim_pose_active: bool,
-    /// Axis collisions resolved by the previous tick. Bedrock reads these one
-    /// tick late — `bedsim v0.1.3` `simulateMovement` consults `state.CollideX`
-    /// and `state.CollideZ` before the current tick resolves motion — so they
-    /// are retained state, not a derived output. Traces recorded before this
-    /// field existed default to "no retained collision".
+    /// Axis collisions of the latest move, kept through ticks that do not move.
+    /// Traces recorded before this field existed default to no collision.
     #[serde(default)]
     pub collisions: AxisCollisions,
     /// Previous tick's `[pitch, yaw]` in degrees. Glide steering reads the
@@ -55,6 +56,12 @@ pub struct PlayerState {
     /// direction. Unreadable terrain keeps the last measurement.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) on_climbable: bool,
+    #[serde(default, skip_serializing_if = "Depenetration::is_default")]
+    pub(super) depenetration: Depenetration,
+    /// Slowing blocks touched after the previous tick's move, which this tick's move consumes.
+    /// Absence measures them at the start of the tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) stuck: Option<super::environment::StuckContact>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -68,12 +75,7 @@ pub(super) struct CollisionShape {
 impl PlayerState {
     /// Uses the compact collision pose throughout a spin attack.
     pub(super) fn hitbox_height(&self, input: super::MovementInput) -> f64 {
-        let launching = input
-            .riptide
-            .is_some_and(super::RiptideLaunch::is_supported)
-            && input.mode != super::MovementMode::Riding
-            && !input.spectator;
-        if self.spin_attack_ticks.is_some() || launching || input.horizontal_pose {
+        if self.spin_attack_ticks.is_some() || input.horizontal_pose {
             crate::PLAYER_WIDTH
         } else {
             input
@@ -85,6 +87,7 @@ impl PlayerState {
     pub const fn new(position: Vec3) -> Self {
         Self {
             spin_attack_ticks: None,
+            stopped_spin_ticks: 0,
             tick: 0,
             position,
             velocity: Vec3::ZERO,
@@ -104,6 +107,8 @@ impl PlayerState {
             fall_distance: 0.0,
             climber: None,
             on_climbable: false,
+            depenetration: Depenetration::NONE,
+            stuck: None,
         }
     }
 
@@ -157,11 +162,52 @@ impl PlayerState {
         self.climber = previous.climber;
     }
 
+    /// Keeps `previous`'s slowing contact, which a placement leaves for the next move.
+    pub fn keep_stuck_contact(&mut self, previous: &PlayerState) {
+        self.stuck = previous.stuck;
+    }
+
+    pub fn keep_depenetration(&mut self, previous: &PlayerState) {
+        self.depenetration = previous.depenetration;
+    }
+
     /// Applies an external placement, rebuilding contact faces even at the same
-    /// position. Retained climber contact is kept.
+    /// position. Retained climber contact and body height are kept.
     pub fn set_position(&mut self, position: Vec3) {
         self.position = position;
-        self.collision_shape = None;
+        if let Some(shape) = self.collision_shape {
+            self.reset_collision_box(shape.height);
+        }
+    }
+
+    /// Keeps `previous`'s body height, which a placement leaves for the next move to change.
+    pub fn keep_body_height(&mut self, previous: &PlayerState) {
+        if let Some(shape) = previous.collision_shape {
+            self.reset_collision_box(shape.height);
+        }
+    }
+
+    /// Height of the box that moves this tick.
+    ///
+    /// A pose change reshapes the box only after the move, so the move still uses the retained
+    /// height. A body that never moved takes `pose_height` at once.
+    pub(super) fn moving_height(&self, pose_height: f64) -> f64 {
+        self.collision_shape
+            .map_or(pose_height, |shape| shape.height)
+    }
+
+    /// Rebuilds a moved box around the position when the pose changed its height.
+    pub(super) fn reshape_collision_box(&mut self, height: f64) {
+        if self
+            .collision_shape
+            .is_some_and(|shape| shape.height != height)
+        {
+            self.reset_collision_box(height);
+        }
+    }
+
+    fn reset_collision_box(&mut self, height: f64) {
+        self.retain_collision_box(Aabb::player_with_height_at(self.position, height), height);
     }
 
     /// Returns retained contact faces, rebuilding after a position correction.
@@ -282,6 +328,10 @@ pub enum SimulationError {
     TickOverflow,
 }
 
+fn is_zero_ticks(value: &u8) -> bool {
+    *value == 0
+}
+
 /// Omits a zero fall distance from serialized states.
 fn is_zero_distance(value: &f32) -> bool {
     *value == 0.0
@@ -325,13 +375,6 @@ pub(super) fn validate(state: &PlayerState) -> Result<(), SimulationError> {
         .any(|value| value < min_position || value > max_position)
     {
         return Err(WorldQueryError::CoordinateOutOfRange.into());
-    }
-    let max_sweep_component = crate::world::MAX_COLLISION_QUERY_EXTENT - crate::PLAYER_HEIGHT;
-    if [state.velocity.x, state.velocity.y, state.velocity.z]
-        .into_iter()
-        .any(|value| value.abs() > max_sweep_component)
-    {
-        return Err(WorldQueryError::QueryExtentExceeded.into());
     }
     Ok(())
 }

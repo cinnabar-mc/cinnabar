@@ -11,7 +11,7 @@ fn mutation_fixture() -> (WorldStream, Vec<super::super::super::BlockMutationBat
                 .authority
                 .commit_sub_chunk(key, uniform_sub_chunk(2))
                 .unwrap();
-            stream.resident.insert(key);
+            stream.residency.resident.insert(key);
             super::super::super::BlockMutationBatch {
                 key,
                 previous: stream.authority.terrain().sub_chunk(key),
@@ -90,7 +90,7 @@ fn worker_light_summary_matches_direct_prediction_commit() {
                     .authority
                     .commit_sub_chunk(key, uniform_sub_chunk(id))
                     .unwrap();
-                stream.resident.insert(key);
+                stream.residency.resident.insert(key);
             }
         }
         let updates = vec![BlockUpdate::new(15, 15, 15, layer, next_id)];
@@ -112,7 +112,7 @@ fn worker_light_summary_matches_direct_prediction_commit() {
             key,
             direct.authority.terrain().sub_chunk(key).as_deref(),
             &updates,
-            direct.classifier.air_network_id(),
+            direct.mesh_inputs.classifier.air_network_id(),
         )
         .unwrap();
         assert!(direct.commit_block_mutations(vec![direct_mutation]));
@@ -126,8 +126,18 @@ fn worker_light_summary_matches_direct_prediction_commit() {
             worker.lighting.jobs.pending.keys().collect::<BTreeSet<_>>()
         );
         assert_eq!(
-            direct.mesh_jobs.pending.keys().collect::<BTreeSet<_>>(),
-            worker.mesh_jobs.pending.keys().collect::<BTreeSet<_>>()
+            direct
+                .mesh
+                .mesh_jobs
+                .pending
+                .keys()
+                .collect::<BTreeSet<_>>(),
+            worker
+                .mesh
+                .mesh_jobs
+                .pending
+                .keys()
+                .collect::<BTreeSet<_>>()
         );
     }
 }
@@ -135,7 +145,7 @@ fn worker_light_summary_matches_direct_prediction_commit() {
 /// A queued packet burst prepares one replacement and keeps every actor transition ordered.
 #[test]
 fn synced_packet_burst_shares_one_worker_and_one_mesh_fence() {
-    use client_world::ingestion::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
+    use protocol::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
     let mut stream = lit_stream(0);
     stream.set_custom_block_ids(4..5);
     let key = SubChunkKey::new(0, 0, 0, 0);
@@ -143,8 +153,8 @@ fn synced_packet_burst_shares_one_worker_and_one_mesh_fence() {
         .authority
         .commit_sub_chunk(key, uniform_sub_chunk(2))
         .unwrap();
-    stream.resident.insert(key);
-    stream.poll_deadline = Some(Instant::now());
+    stream.residency.resident.insert(key);
+    stream.budget.poll_deadline = Some(Instant::now());
     for sequence in 1..=3 {
         let events = (0..128)
             .map(|cell| SyncedBlockUpdateEvent {
@@ -165,13 +175,13 @@ fn synced_packet_burst_shares_one_worker_and_one_mesh_fence() {
             .submit(sequence, WorldEvent::SyncedBlockUpdates(events))
             .unwrap();
     }
-    assert!(stream.pending_decode.is_empty());
-    stream.poll_deadline = None;
-    stream.polling = true;
+    assert!(stream.decode.pending_decode.is_empty());
+    stream.budget.poll_deadline = None;
+    stream.budget.polling = true;
     stream.apply_ready();
-    assert_eq!(stream.pending_decode.len(), 1);
+    assert_eq!(stream.decode.pending_decode.len(), 1);
     assert_eq!(stream.order.heavy_count(), 3);
-    let job = stream.pending_decode.pop_front().unwrap();
+    let job = stream.decode.pending_decode.pop_front().unwrap();
     stream.accept_decode_completion(job.job.run(job.queued_at));
     assert_eq!(stream.committed_sequence(), 3);
     assert_eq!(stream.order.heavy_count(), 0);
@@ -185,7 +195,7 @@ fn synced_packet_burst_shares_one_worker_and_one_mesh_fence() {
         Some(4)
     );
     assert!(stream.lighting.jobs.pending.is_empty());
-    assert_eq!(stream.mesh_jobs.pending.len(), 1);
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 1);
     let fences = stream.actor_block_sync_fences();
     assert_eq!(fences.len(), 3 * 128);
     for (index, fence) in fences.iter().enumerate() {

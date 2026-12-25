@@ -4,9 +4,11 @@
 //! through a parallel ECS query, then sorts each visible list. Chunk entities opt out with
 //! [`NoCpuCulling`]; [`ChunkVisibilitySet`] keeps their section origins in dense blocks sorted by
 //! entity, and [`publish_chunk_visibility`] writes each camera's `ChunkRenderInstance` list from
-//! one pass over them. An f32 plane test with a bounded rounding error decides almost every
+//! one pass over them, repeating the last pass's list while neither the frustum nor any shown
+//! section changed. An f32 plane test with a bounded rounding error decides almost every
 //! section; sections within that bound of a plane repeat Bevy's own sphere-then-box test, so each
-//! list equals the one Bevy would publish, already in entity order.
+//! list equals the one Bevy would publish, already in entity order. Sections that [`fog`] hides
+//! from the camera are then left out.
 
 use std::any::TypeId;
 
@@ -21,13 +23,20 @@ use bevy::{
     },
     math::Vec3,
     prelude::{
-        App, Changed, Entity, GlobalTransform, Has, InheritedVisibility, Insert,
-        IntoScheduleConfigs, Local, On, PostUpdate, Query, Remove, ResMut, Resource, With,
+        App, DetectChanges, Entity, GlobalTransform, Has, InheritedVisibility, Insert,
+        IntoScheduleConfigs, Local, On, PostUpdate, Query, Ref, Remove, Res, ResMut, Resource,
+        With,
     },
-    shape::ViewFrustum,
+    shape::{HalfSpace, ViewFrustum},
 };
 use render_scene::ChunkRenderInstance;
 
+use super::gpu_cull::model::CullFog;
+use fog::FogCulledViews;
+
+#[cfg(feature = "publication-test-support")]
+pub(in crate::chunk) mod benchmark;
+pub(in crate::chunk) mod fog;
 #[cfg(test)]
 mod tests;
 
@@ -35,6 +44,8 @@ mod tests;
 const BLOCK_CAPACITY: usize = 512;
 /// Planes Bevy tests chunk bounds against: every plane but the far one.
 const PLANE_COUNT: usize = ViewFrustum::NEAR_PLANE_IDX + 1;
+/// Change ticks tested together before any entity's own tick is looked at.
+const TICK_RUN: usize = 64;
 /// Entry state bit: the entity's `InheritedVisibility` is true.
 const SHOWN: u8 = 1;
 /// Entry state bit: the entity no longer has a `ChunkRenderInstance`.
@@ -54,6 +65,8 @@ const ROUNDING_PER_MAGNITUDE: f64 = 32.0 * (f32::EPSILON as f64 / 2.0);
 pub(in crate::chunk) struct ChunkVisibilitySet {
     /// Non-empty blocks in entity order; every entity in a block precedes the next block's.
     blocks: Vec<Block>,
+    /// Counts the changes that can alter a culled list.
+    revision: u64,
 }
 
 /// One run of entries in structure-of-arrays form, so the plane test vectorises.
@@ -152,7 +165,12 @@ impl ChunkVisibilitySet {
         let block = &mut self.blocks[index];
         match position {
             Ok(at) => {
-                if block.state[at] & REMOVED != 0 {
+                let previous = block.state[at];
+                let moved = block.origin(at) != Vec3::from(origin) || block.models[at] != models;
+                if state != previous & SHOWN || (state == SHOWN && moved) {
+                    self.revision += 1;
+                }
+                if previous & REMOVED != 0 {
                     block.removed -= 1;
                 }
                 [block.x[at], block.y[at], block.z[at]] = origin;
@@ -160,6 +178,7 @@ impl ChunkVisibilitySet {
                 block.state[at] = state;
             }
             Err(at) => {
+                self.revision += u64::from(shown);
                 block.insert(at, entity, origin, models, state);
                 if block.entities.len() >= BLOCK_CAPACITY {
                     let tail = block.split_off(BLOCK_CAPACITY / 2);
@@ -178,6 +197,7 @@ impl ChunkVisibilitySet {
         if block.state[at] & REMOVED != 0 {
             return;
         }
+        self.revision += u64::from(block.state[at] == SHOWN);
         block.state[at] = REMOVED;
         block.removed += 1;
         if block.removed * 2 >= block.entities.len() {
@@ -193,9 +213,11 @@ impl ChunkVisibilitySet {
         let (index, Ok(at)) = self.find(entity) else {
             return;
         };
+        let next = if shown { SHOWN } else { 0 };
         let state = &mut self.blocks[index].state[at];
-        if *state & REMOVED == 0 {
-            *state = if shown { SHOWN } else { 0 };
+        if *state & REMOVED == 0 && *state != next {
+            *state = next;
+            self.revision += 1;
         }
     }
 
@@ -214,10 +236,12 @@ impl ChunkVisibilitySet {
         }
     }
 
-    /// Appends, in entity order, every shown entity Bevy's CPU culling finds in `frustum`.
+    /// Appends, in entity order, every shown entity Bevy's CPU culling finds in `frustum` and
+    /// `fog` does not hide.
     pub(in crate::chunk) fn cull_into(
         &self,
         frustum: &Frustum,
+        fog: Option<&CullFog>,
         out: &mut Vec<Entity>,
         scratch: &mut CullScratch,
     ) {
@@ -229,6 +253,9 @@ impl ChunkVisibilitySet {
             let count = block.entities.len();
             let classes = &mut scratch.classes[..count];
             planes.classify(block, classes);
+            if let Some(fog) = fog {
+                reject_fogged(fog, block, classes);
+            }
             // Every entry is written and only kept ones advance, so a random mix of visible
             // and hidden sections costs no mispredicted branch.
             let mut kept = 0;
@@ -254,6 +281,34 @@ impl ChunkVisibilitySet {
 pub(in crate::chunk) struct CullScratch {
     classes: Vec<u8>,
     kept: Vec<Entity>,
+}
+
+/// The latest culled list, kept because Bevy clears the published one every frame.
+#[derive(Default)]
+struct CulledList {
+    /// Planes, fog and [`ChunkVisibilitySet::revision`] the list was culled from.
+    source: Option<([HalfSpace; 6], Option<CullFog>, u64)>,
+    entities: Vec<Entity>,
+    scratch: CullScratch,
+}
+
+impl CulledList {
+    /// What [`ChunkVisibilitySet::cull_into`] lists for `frustum` and `fog`, culling only when
+    /// they or the set differ from the last call's.
+    fn update(
+        &mut self,
+        set: &ChunkVisibilitySet,
+        frustum: &Frustum,
+        fog: Option<CullFog>,
+    ) -> &[Entity] {
+        let source = Some((frustum.half_spaces, fog, set.revision));
+        if self.source != source {
+            self.entities.clear();
+            set.cull_into(frustum, fog.as_ref(), &mut self.entities, &mut self.scratch);
+            self.source = source;
+        }
+        &self.entities
+    }
 }
 
 /// Bevy's `check_visibility_cpu_culling` frustum test for an entity with `bounds` translated to
@@ -357,6 +412,20 @@ impl CullPlanes {
     }
 }
 
+/// Marks [`REJECT`] each section of `block` whose whole bounds `fog` hides.
+fn reject_fogged(fog: &CullFog, block: &Block, classes: &mut [u8]) {
+    let bounds = [super::bounds::FULL_BOUNDS, super::bounds::MODEL_BOUNDS]
+        .map(|bounds| bounds.map(|corner| corner.map(|value| value as f32)));
+    for (index, class) in classes.iter_mut().enumerate() {
+        let origin = [block.x[index], block.y[index], block.z[index]];
+        let [low, high] = bounds[usize::from(block.models[index])]
+            .map(|corner| std::array::from_fn(|axis| origin[axis] + corner[axis]));
+        if fog.hides(low, high) {
+            *class = REJECT;
+        }
+    }
+}
+
 /// `f32::max` without its NaN handling, which keeps the plane test vectorised.
 fn larger(a: f32, b: f32) -> f32 {
     if a > b { a } else { b }
@@ -366,11 +435,13 @@ fn larger(a: f32, b: f32) -> f32 {
 /// [`publish_chunk_visibility`].
 pub(in crate::chunk) fn install(app: &mut App) {
     app.init_resource::<ChunkVisibilitySet>()
+        .init_resource::<FogCulledViews>()
         .add_observer(track_inserted_chunk)
         .add_observer(forget_removed_chunk)
         .add_systems(
             PostUpdate,
-            publish_chunk_visibility
+            (fog::find_fog_culls, publish_chunk_visibility)
+                .chain()
                 .in_set(VisibilitySystems::CheckVisibility)
                 // Bevy's pass clears every active camera's lists first.
                 .after(check_visibility_cpu_culling),
@@ -402,11 +473,48 @@ fn forget_removed_chunk(
     set.remove(remove.entity);
 }
 
-/// Chunk entities whose `InheritedVisibility` changed since the last publication.
-type ShownChanged = (With<ChunkRenderInstance>, Changed<InheritedVisibility>);
+/// Every chunk entity's `InheritedVisibility` and when it changed.
+type ShownChunks<'w, 's> =
+    Query<'w, 's, (Entity, Ref<'static, InheritedVisibility>), With<ChunkRenderInstance>>;
 
-/// What Bevy's CPU culling reads from each view.
+/// Applies the `InheritedVisibility` changes since the calling system last ran.
+fn track_shown_chunks(set: &mut ChunkVisibilitySet, shown: &ShownChunks) {
+    // A host's sparse disabling component leaves the query without contiguous tables.
+    let Ok(tables) = shown.contiguous_iter() else {
+        for (entity, inherited) in shown {
+            if inherited.is_changed() {
+                set.set_shown(entity, inherited.get());
+            }
+        }
+        return;
+    };
+    for (entities, inherited) in tables {
+        let (last_run, this_run) = (inherited.last_run_tick(), inherited.this_run_tick());
+        let ticks = inherited.changed_ticks_slice().chunks(TICK_RUN);
+        for ((entities, inherited), ticks) in entities
+            .chunks(TICK_RUN)
+            .zip(inherited.chunks(TICK_RUN))
+            .zip(ticks)
+        {
+            // Without a branch per entity, the test of a run vectorises.
+            let changed = ticks.iter().fold(false, |changed, tick| {
+                changed | tick.is_newer_than(last_run, this_run)
+            });
+            if !changed {
+                continue;
+            }
+            for ((&entity, inherited), tick) in entities.iter().zip(inherited).zip(ticks) {
+                if tick.is_newer_than(last_run, this_run) {
+                    set.set_shown(entity, inherited.get());
+                }
+            }
+        }
+    }
+}
+
+/// The view, then what Bevy's CPU culling reads from it.
 type CullView = (
+    Entity,
     &'static mut VisibleEntities,
     &'static Frustum,
     Option<&'static RenderLayers>,
@@ -418,16 +526,15 @@ type CullView = (
 /// place of Bevy's CPU culling.
 fn publish_chunk_visibility(
     mut set: ResMut<ChunkVisibilitySet>,
-    shown: Query<(Entity, &InheritedVisibility), ShownChanged>,
+    shown: ShownChunks,
     mut views: Query<CullView>,
-    mut scratch: Local<CullScratch>,
+    fog: Option<Res<FogCulledViews>>,
+    mut culled: Local<CulledList>,
 ) {
-    for (entity, inherited) in &shown {
-        set.set_shown(entity, inherited.get());
-    }
+    track_shown_chunks(&mut set, &shown);
     let set = &*set;
     let class = TypeId::of::<ChunkRenderInstance>();
-    for (mut visible, frustum, layers, camera, no_cpu_culling) in &mut views {
+    for (view, mut visible, frustum, layers, camera, no_cpu_culling) in &mut views {
         if !camera.is_active {
             continue;
         }
@@ -440,7 +547,8 @@ fn publish_chunk_visibility(
         if no_cpu_culling {
             set.shown_into(list);
         } else {
-            set.cull_into(frustum, list, &mut scratch);
+            let fog = fog.as_deref().and_then(|culls| culls.of(view));
+            list.extend_from_slice(culled.update(set, frustum, fog));
         }
     }
 }

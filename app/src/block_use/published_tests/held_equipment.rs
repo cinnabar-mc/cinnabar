@@ -241,7 +241,7 @@ fn retry_boundary(available: usize, first: &[RetryEvent], retry: &[RetryEvent]) 
     );
     assert!(
         app.world()
-            .resource::<crate::runtime::shutdown::FatalError>()
+            .resource::<session_world::FatalError>()
             .0
             .is_none(),
     );

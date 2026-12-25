@@ -72,6 +72,9 @@ pub(in super::super) struct NativePoseCache {
     pub(super) sample_work: (u64, u64),
     #[cfg(test)]
     pub(super) layer_samples: u64,
+    /// The part of `layer_samples` that also posed the body.
+    #[cfg(test)]
+    pub(super) pose_samples: u64,
 }
 
 /// Only changed layers need ownership beyond the authority borrow.
@@ -83,15 +86,16 @@ struct SampledLayers {
 }
 
 impl NativePoseCache {
-    /// Reads visibility from the same retained sample later used by the native pose.
+    /// Reads visibility from the same retained sample later used by the native pose, or from the
+    /// visibility gates alone when `unposed` promises that no later consumer needs that pose.
     pub(in super::super) fn visibility(
         &mut self,
         inputs: &HandInputs<'_>,
-        java_mode: bool,
+        unposed: bool,
     ) -> Option<actor_animation::RenderVisibility> {
         let runtime_id = inputs.presentation.submission.input.identity.runtime_id;
         let rig = inputs.stream.authority().actor_rig(runtime_id)?;
-        let visibility_only = java_mode
+        let visibility_only = unposed
             || (inputs.equipment_input.main.is_none()
                 && inputs.equipment_input.off.is_none()
                 && inputs
@@ -139,6 +143,7 @@ impl NativePoseCache {
         #[cfg(test)]
         {
             self.layer_samples += 1;
+            self.pose_samples += u64::from(!input.visibility_only);
         }
         if let Some(render) = self
             .sampled
@@ -237,12 +242,14 @@ impl NativePoseCache {
     pub(in super::super) fn apply_frame_body(
         frame: &mut actor_animation::ActorRenderFrame<'_>,
         presentation: &mut ActorRigPresentation,
+        poses: &mut crate::presentation::actors::PoseConversions,
     ) -> Option<Arc<[actor_animation::SkinRenderLayer]>> {
         let runtime_id = presentation.submission.input.identity.runtime_id;
+        let layers = frame.layers_with_skin(runtime_id)?;
         let NativeBodyPose {
             bones: [previous, current],
             skin,
-        } = body_pose(presentation, frame.layers_with_skin(runtime_id)?)?;
+        } = body_pose(presentation, &layers, poses)?;
         presentation.submission.input.previous_bones = previous;
         presentation.submission.input.current_bones = current;
         skin
@@ -307,17 +314,36 @@ impl NativePoseCache {
 /// Converts sampled native endpoints only when they match the runtime body's skeleton.
 fn body_pose(
     presentation: &ActorRigPresentation,
-    sampled: actor_animation::ActorRenderLayers<'_>,
+    sampled: &actor_animation::ActorRenderLayers<'_>,
+    poses: &mut crate::presentation::actors::PoseConversions,
 ) -> Option<NativeBodyPose> {
-    let Cow::Owned(layers) = sampled.render else {
+    let Cow::Owned(layers) = &sampled.render else {
         return None;
     };
-    let bones = body_bones(presentation, &layers)?;
-    let skin = match sampled.skin {
-        Cow::Owned(skin) => Some(skin.into()),
+    let layer = body_layer(presentation, layers)?;
+    let bones = poses.convert_sampled(
+        presentation.submission.input.identity.runtime_id,
+        [&layer.previous_pose, &layer.pose],
+    )?;
+    let skin = match &sampled.skin {
+        // Skin layers outlive the frame's sample, so their one consumer owns them.
+        Cow::Owned(skin) => Some(skin.as_slice().into()),
         Cow::Borrowed(_) => None,
     };
     Some(NativeBodyPose { bones, skin })
+}
+
+/// The sampled layer posing the presented body's own skeleton.
+fn body_layer<'a>(
+    presentation: &ActorRigPresentation,
+    layers: &'a [actor_animation::RenderTextureLayer],
+) -> Option<&'a actor_animation::RenderTextureLayer> {
+    layers.iter().find(|layer| {
+        layer.geometry.is_none()
+            && layer.pose.len() == presentation.submission.input.current_bones.len()
+            && layer.previous_pose.len() == presentation.submission.input.previous_bones.len()
+            && !layer.pose.is_empty()
+    })
 }
 
 /// Converts only a matching runtime body's endpoints, borrowing sampled texture layers.
@@ -325,12 +351,7 @@ fn body_bones(
     presentation: &ActorRigPresentation,
     layers: &[actor_animation::RenderTextureLayer],
 ) -> Option<[RenderPose; 2]> {
-    let layer = layers.iter().find(|layer| {
-        layer.geometry.is_none()
-            && layer.pose.len() == presentation.submission.input.current_bones.len()
-            && layer.previous_pose.len() == presentation.submission.input.previous_bones.len()
-            && !layer.pose.is_empty()
-    })?;
+    let layer = body_layer(presentation, layers)?;
     let current = crate::presentation::actors::convert_bones(&layer.pose)?;
     let previous = if Arc::ptr_eq(&layer.previous_pose, &layer.pose) {
         Arc::clone(&current)

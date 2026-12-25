@@ -108,13 +108,14 @@ pub(super) fn prepare(
                 sampling_camera,
                 aspect,
             };
-            let visibility = java_hand.native_pose.visibility(&inputs, java_mode);
+            // The ready source keeps its own pose, so reusing it reads only the visibility gates.
+            // A physics fraction that readiness did not see would otherwise sample a second pose
+            // only to discard it.
             if key == *ready_hand_key
                 && !samples_item_scale
                 && !holds_map
-                && ready_hand_source
-                    .as_ref()
-                    .is_some_and(|source| Some(source.visibility) == visibility)
+                && let Some(ready) = ready_hand_source.as_ref()
+                && java_hand.native_pose.visibility(&inputs, true) == Some(ready.visibility)
             {
                 reused_hand = true;
                 final_keyed = ready_keyed

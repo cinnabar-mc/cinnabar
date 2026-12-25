@@ -135,8 +135,11 @@ pub fn derive_profiled_atmosphere_frame(
         // Air fog profiles use the adjusted render distance in the
         // ordinary above-water route, not the raw packet.
         // The separate native submerged distance admission remains incomplete.
-        let render_distance =
-            render_scene::adjusted_player_render_distance_blocks(context.render_distance_blocks?)?;
+        let mut confirmed = context.render_distance_blocks?;
+        if matches!(requested, FogMedium::Air | FogMedium::Weather) {
+            confirmed = confirmed.max(context.far_horizon_blocks.unwrap_or(0.0));
+        }
+        let render_distance = render_scene::adjusted_player_render_distance_blocks(confirmed)?;
         let camera = [Some(camera_fog?)];
         let layer = samples.as_ref().map_or(&camera[..], |samples| &samples[..]);
         let biome_only = [layer];

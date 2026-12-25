@@ -157,7 +157,7 @@ impl UiPresentationRuntime {
         let item = self.gui_models.trim_icons.item(identifier)?;
         Some(WorldTrimArtwork {
             icon,
-            startup: Arc::clone(self.equipment_catalog.as_ref()?),
+            startup: Arc::clone(self.preview.equipment_catalog.as_ref()?),
             active: self.gui_models.pack_equipment.source.clone(),
             identifier: Arc::clone(identifier),
             // Icons use the slot's item mask, so the pattern never changes their pixels.

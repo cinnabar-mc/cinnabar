@@ -152,8 +152,8 @@ fn assetc_compiles_a_v2259_triple_whose_air_sits_at_an_arbitrary_identity() {
 }
 
 #[test]
-fn assetc_rejects_a_mixed_version_triple_naming_both_files() {
-    let directory = TempDir::new().expect("create mixed-version fixture");
+fn assetc_rejects_a_registry_from_another_protocol_naming_its_file() {
+    let directory = TempDir::new().expect("create foreign-protocol fixture");
     let resource_pack = directory.path().join("pack");
     write_minimal_pack(&resource_pack);
 
@@ -161,25 +161,26 @@ fn assetc_rejects_a_mixed_version_triple_naming_both_files() {
         arbitrary_air(0, 0x00a1_7e57),
         arbitrary_stone(1, 0x00b1_6c7b),
     ];
-    let block_registry_bytes = registry_bytes_for_protocol(2259, &records);
-    // The light leg claims protocol 1001 while its BREG binding is 2259.
-    let light_fixture =
-        light_registry_bytes_for_protocol(1001, &block_registry_bytes, records.len());
-    let registry = directory.path().join("block-registry-v2259.bin");
-    let light_registry = directory.path().join("light-registry-v1001.bin");
-    fs::write(&registry, &block_registry_bytes).expect("write block registry fixture");
-    fs::write(&light_registry, &light_fixture).expect("write light registry fixture");
+    let registry = directory.path().join("block-registry.bin");
+    let light_registry = directory.path().join("light-registry.bin");
+    for (block_protocol, light_protocol, stale) in [
+        (1001, 2259, "block-registry.bin"),
+        (2259, 1001, "light-registry.bin"),
+    ] {
+        let block_fixture = registry_bytes_for_protocol(block_protocol, &records);
+        let light_fixture =
+            light_registry_bytes_for_protocol(light_protocol, &block_fixture, records.len());
+        fs::write(&registry, &block_fixture).expect("write block registry fixture");
+        fs::write(&light_registry, &light_fixture).expect("write light registry fixture");
 
-    let output = run_assetc_compile(directory.path(), &resource_pack, &registry, &light_registry);
-    assert!(
-        !output.status.success(),
-        "a mixed-version triple must fail closed"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("block-registry-v2259.bin"), "{stderr}");
-    assert!(stderr.contains("light-registry-v1001.bin"), "{stderr}");
-    assert!(
-        stderr.contains("2259") && stderr.contains("1001"),
-        "{stderr}"
-    );
+        let output =
+            run_assetc_compile(directory.path(), &resource_pack, &registry, &light_registry);
+        assert!(!output.status.success(), "{stale} must be rejected");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(stale), "{stderr}");
+        assert!(
+            stderr.contains("2259") && stderr.contains("1001"),
+            "{stderr}"
+        );
+    }
 }

@@ -1,18 +1,10 @@
-//! The launcher and container text boxes' caret glyph, after vanilla's text edit component as the engine
+//! The container and book text boxes' caret glyph, after vanilla's text edit component as the engine
 //! models it: the `CARET_GLYPH` at the caret while the blink shows it.
 
 use std::borrow::Cow;
 
-use launcher::menu::{MenuCaret, MenuField, MenuView};
+use launcher::menu::MenuCaret;
 use ui_engine::caret::caret_byte;
-
-/// `text` with the caret glyph at the caret while `field` is focused and the blink shows it.
-pub fn with_caret<'a>(view: &MenuView, field: MenuField, text: &'a str) -> Cow<'a, str> {
-    if view.field != Some(field) {
-        return Cow::Borrowed(text);
-    }
-    insert_caret(&view.caret, text)
-}
 
 /// `text` with the caret glyph at `caret` while the blink shows it and nothing is selected.
 pub fn insert_caret<'a>(caret: &MenuCaret, text: &'a str) -> Cow<'a, str> {

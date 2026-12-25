@@ -13,51 +13,59 @@ impl MenuRuntime {
                 launcher::menu::MenuAction::SettingsFullscreen(defaults.fullscreen),
             ),
             SettingId::GuiScale => {
-                self.gui_scale_preference = None;
-                self.gui_scale_offset = defaults.gui_scale_offset;
-                self.gui_scale_display_offset = defaults.gui_scale_offset;
+                self.display.gui_scale_preference = None;
+                self.display.gui_scale_offset = defaults.gui_scale_offset;
+                self.display.gui_scale_display_offset = defaults.gui_scale_offset;
             }
             _ => {
-                let before = self.session_overrides.len();
-                self.session_overrides.retain(|p| p.index() != id.index());
-                if std::sync::Arc::make_mut(&mut self.settings_options).reset_one(id)
-                    || before != self.session_overrides.len()
+                let before = self.preferences.session_overrides.len();
+                self.preferences
+                    .session_overrides
+                    .retain(|p| p.index() != id.index());
+                if std::sync::Arc::make_mut(&mut self.preferences.settings_options).reset_one(id)
+                    || before != self.preferences.session_overrides.len()
                 {
-                    self.settings_dirty = true;
-                    self.settings_apply = true;
+                    self.preferences.settings_dirty = true;
+                    self.preferences.settings_apply = true;
                 }
             }
         }
-        self.settings.slider_selected = None;
-        self.settings.dropdown = None;
+        self.preferences.settings.slider_selected = None;
+        self.preferences.settings.dropdown = None;
     }
 
-    /// Applies a section reset only after its matching confirmation remains open.
-    pub(in crate::menu) fn confirm_settings_reset(&mut self, group: SettingsGroup) {
-        if self.dialog != Some(MenuDialog::SettingsResetGroup(group)) {
-            return;
-        }
-        self.dialog = None;
-        let overrides = self.session_overrides.len();
-        self.session_overrides.retain(|preference| {
+    /// Clears a group's saved choices and session overrides, saving when either changed.
+    pub(super) fn clear_settings_group(&mut self, group: SettingsGroup) {
+        let overrides = self.preferences.session_overrides.len();
+        self.preferences.session_overrides.retain(|preference| {
             !SETTINGS_OPTIONS[preference.index()]
                 .reset_group
                 .contains(&group)
         });
-        let changed = std::sync::Arc::make_mut(&mut self.settings_options).reset_group(group);
-        if changed || overrides != self.session_overrides.len() {
-            self.settings_dirty = true;
-            self.settings_apply = true;
+        let changed =
+            std::sync::Arc::make_mut(&mut self.preferences.settings_options).reset_group(group);
+        if changed || overrides != self.preferences.session_overrides.len() {
+            self.preferences.settings_dirty = true;
+            self.preferences.settings_apply = true;
         }
+    }
+
+    /// Applies a section reset only after its matching confirmation remains open.
+    pub(in crate::menu) fn confirm_settings_reset(&mut self, group: SettingsGroup) {
+        if self.nav.dialog != Some(MenuDialog::SettingsResetGroup(group)) {
+            return;
+        }
+        self.nav.dialog = None;
+        self.clear_settings_group(group);
         if SettingId::GuiScale
             .definition()
             .reset_group
             .contains(&group)
         {
             let defaults = launcher_host::video_settings::SavedVideoSettings::default();
-            self.gui_scale_preference = None;
-            self.gui_scale_offset = defaults.gui_scale_offset;
-            self.gui_scale_display_offset = defaults.gui_scale_offset;
+            self.display.gui_scale_preference = None;
+            self.display.gui_scale_offset = defaults.gui_scale_offset;
+            self.display.gui_scale_display_offset = defaults.gui_scale_offset;
             if SettingId::FullScreen
                 .definition()
                 .reset_group
@@ -68,7 +76,7 @@ impl MenuRuntime {
                 ));
             }
         }
-        self.settings.dropdown = None;
+        self.preferences.settings.dropdown = None;
     }
 }
 
@@ -96,24 +104,58 @@ mod tests {
     fn reset_cancel_and_mismatched_confirmation_preserve_values() {
         let mut menu = MenuRuntime::new(true, 2, "Steve".into());
         let value = change(
-            std::sync::Arc::make_mut(&mut menu.settings_options),
+            std::sync::Arc::make_mut(&mut menu.preferences.settings_options),
             "field_of_view",
         );
         menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::Video));
-        assert_eq!(menu.settings_options.value(SettingId::FieldOfView), value);
+        assert_eq!(
+            menu.preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
+            value
+        );
         menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Audio));
-        assert_eq!(menu.settings_options.value(SettingId::FieldOfView), value);
+        assert_eq!(
+            menu.preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
+            value
+        );
         menu.activate(MenuAction::DismissDialog);
         menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Video));
-        assert_eq!(menu.settings_options.value(SettingId::FieldOfView), value);
+        assert_eq!(
+            menu.preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
+            value
+        );
         menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::Video));
         menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Video));
-        assert!(menu.dialog.is_none());
+        assert!(menu.nav.dialog.is_none());
         assert_eq!(
-            menu.settings_options.value(SettingId::FieldOfView),
+            menu.preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
             SettingsOptions::default().value(SettingId::FieldOfView)
         );
-        assert!(menu.settings_dirty && menu.settings_apply);
+        assert!(menu.preferences.settings_dirty && menu.preferences.settings_apply);
+    }
+
+    /// The chat popup's reset must not save today's defaults as player choices.
+    #[test]
+    fn chat_popup_reset_clears_saved_choices() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".into());
+        let id = SettingId::ChatFontSize;
+        menu.set_named_option(id, id.definition().max);
+        menu.preferences.settings_dirty = false;
+        menu.activate(MenuAction::SettingsResetChat);
+        assert!(menu.preferences.settings_dirty);
+        assert_eq!(
+            menu.preferences
+                .settings_options
+                .option_preference(id.index()),
+            SettingsOptions::default().option_preference(id.index())
+        );
     }
 
     #[test]
@@ -132,23 +174,39 @@ mod tests {
             menu.flush_user_settings().unwrap();
             menu.set_session_option(SettingId::Gamma, Some(effective));
             menu.set_session_option(SettingId::MainVolume, Some(40));
-            menu.settings_dirty = false;
-            menu.settings_apply = false;
+            menu.preferences.settings_dirty = false;
+            menu.preferences.settings_apply = false;
 
             menu.activate(MenuAction::SettingsResetGroup(SettingsGroup::Video));
             menu.activate(MenuAction::SettingsConfirmResetGroup(SettingsGroup::Video));
-            assert!(menu.settings_dirty && menu.settings_apply);
-            assert_eq!(menu.settings_options.value(SettingId::Gamma), default);
-            assert_eq!(menu.settings_options.value(SettingId::MainVolume), 40);
+            assert!(menu.preferences.settings_dirty && menu.preferences.settings_apply);
+            assert_eq!(
+                menu.preferences.settings_options.value(SettingId::Gamma),
+                default
+            );
+            assert_eq!(
+                menu.preferences
+                    .settings_options
+                    .value(SettingId::MainVolume),
+                40
+            );
             menu.flush_user_settings().unwrap();
             let loaded = SettingsOptions::load(&path);
             assert_eq!(loaded.value(SettingId::Gamma), default);
             assert_eq!(loaded.value(SettingId::MainVolume), 30);
 
             menu.set_session_option(SettingId::Gamma, None);
-            assert_eq!(menu.settings_options.value(SettingId::Gamma), default);
+            assert_eq!(
+                menu.preferences.settings_options.value(SettingId::Gamma),
+                default
+            );
             menu.set_session_option(SettingId::MainVolume, None);
-            assert_eq!(menu.settings_options.value(SettingId::MainVolume), 30);
+            assert_eq!(
+                menu.preferences
+                    .settings_options
+                    .value(SettingId::MainVolume),
+                30
+            );
             std::fs::remove_file(path).unwrap();
         }
     }

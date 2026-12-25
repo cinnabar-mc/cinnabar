@@ -4,7 +4,7 @@ use crate::shader_source;
 
 use gpu_snapshot::{Draw, Gpu};
 
-const TEXELS: [[u8; 4]; 10] = [
+const TEXELS: [[u8; 4]; 11] = [
     [128, 192, 64, 255],
     [128, 192, 64, 128],
     [64, 96, 224, 128],
@@ -15,6 +15,8 @@ const TEXELS: [[u8; 4]; 10] = [
     [255, 255, 255, 255],
     [204, 204, 204, 255],
     [51, 204, 255, 255],
+    // Undyed leather straps store the lowest visible dye weight.
+    [128, 192, 64, 1],
 ];
 
 /// Original two-dimensional foil pixels distinguish rotation, origin and repeat wrap.
@@ -556,7 +558,7 @@ fn legacy_fragment_keeps_leather_dye_red_lighting_and_untinted_glint_after_fog()
                     ..Default::default()
                 });
             }
-            for texture in [0, 1, 3, 4] {
+            for texture in [0, 1, 3, 4, 10] {
                 cases.push(Case {
                     name: "leather dye before red",
                     normal,
@@ -603,7 +605,7 @@ fn legacy_fragment_keeps_leather_dye_red_lighting_and_untinted_glint_after_fog()
                 ..Default::default()
             });
         }
-        for texture in [0, 1, 3, 4] {
+        for texture in [0, 1, 3, 4, 10] {
             cases.push(Case {
                 name: "enchanted leather keeps mask and foil",
                 texture,
@@ -699,14 +701,16 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
     // production actor_fragment unchanged, including its actual imported helpers.
     let source = shader_source::standalone(&format!("{actor}\n{VERTEX}"), &[])
         .replace("@group(1) @binding(0)", "@group(0) @binding(20)")
-        .replace("@group(1) @binding(1)", "@group(0) @binding(21)");
+        .replace("@group(1) @binding(1)", "@group(0) @binding(21)")
+        .replace("@group(2) @binding(", "@group(0) @binding(");
     let view = gpu.buffer(
         &gpu_snapshot::view(bevy::math::Mat4::IDENTITY, bevy::math::Vec3::ZERO),
         wgpu::BufferUsages::UNIFORM,
     );
     let fog = [0.5, 0.6, 0.7];
-    let mut atmosphere = [0.0; 32];
+    let mut atmosphere = [0.0; 40];
     atmosphere[16..19].copy_from_slice(&fog.map(linear));
+    atmosphere[36..39].copy_from_slice(&fog);
     atmosphere[20] = 100.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);
     // The fragment reads instance words and the glint image only for glint materials.
@@ -845,7 +849,6 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
         let pixels = gpu.render_srgb_with_state(&source, "actor_witness_vertex", &draws, state);
         let offset = (128 * 256 + 128) * 4;
         let alpha = f32::from(TEXELS[case.texture as usize][3]) / 255.0;
-        let legacy = case.material_word & render_model::LEGACY_COMBAT_MATERIAL_FLAG != 0;
         let mask = case.material_word & render_model::ACTOR_COLOR_MASK_MATERIAL_FLAG != 0;
         let enchanted = case.material_word & assets::EntityRenderMaterialState::KIND_MASK
             == assets::EntityRenderMaterial::Glint as u32;
@@ -854,15 +857,14 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
                 | assets::EntityRenderMaterialState::ALPHA_TEST)
             == (assets::EntityRenderMaterialState::AUTHORED
                 | assets::EntityRenderMaterialState::ALPHA_TEST);
-        let discard =
-            (authored_cutout && !(legacy && mask) && alpha < assets::ENTITY_ALPHA_TEST_THRESHOLD)
-                || (legacy && mask && alpha == 0.0)
-                || (enchanted && !(legacy && mask) && alpha < assets::ENTITY_ALPHA_TEST_THRESHOLD)
-                || (case.material_word & assets::EntityRenderMaterialState::COLOR_MASK == 0
-                    && !mask
-                    && case.material[2] == 0
-                    && ((case.material[0] == 0 && alpha < 0.1)
-                        || (case.material[0] == 1 && alpha == 0.0)));
+        let discard = (authored_cutout && !mask && alpha < assets::ENTITY_ALPHA_TEST_THRESHOLD)
+            || (mask && alpha == 0.0)
+            || (enchanted && !mask && alpha < assets::ENTITY_ALPHA_TEST_THRESHOLD)
+            || (case.material_word & assets::EntityRenderMaterialState::COLOR_MASK == 0
+                && !mask
+                && case.material[2] == 0
+                && ((case.material[0] == 0 && alpha < 0.1)
+                    || (case.material[0] == 1 && alpha == 0.0)));
         let expected = if discard {
             if case.depth_probe {
                 [0.0, 0.0, 1.0, 1.0]

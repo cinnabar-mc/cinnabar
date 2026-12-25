@@ -65,56 +65,63 @@ fn expanded_private_font_installs_without_reallocating_and_rejects_overflow() {
         Arc::new(source.with_glyphs(&glyphs, |_| true))
     };
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let budget = runtime.textures.plan().bytes();
+    let budget = runtime.images.textures.plan().bytes();
     let source = font(ui::mod_panel::MAX_FONT_GLYPHS);
     runtime
         .set_mod_panel_font(Some(Arc::clone(&source)))
         .unwrap();
-    assert_eq!(runtime.textures.plan().bytes(), budget);
+    assert_eq!(runtime.images.textures.plan().bytes(), budget);
     assert_eq!(
         runtime
+            .text
             .font
             .font_named(ui::mod_panel::FONT_NAME)
             .glyphs()
             .len(),
         ui::mod_panel::MAX_FONT_GLYPHS
     );
-    let installed = Arc::clone(&runtime.textures);
+    let installed = Arc::clone(&runtime.images.textures);
     runtime.set_mod_panel_font(Some(source)).unwrap();
-    assert!(Arc::ptr_eq(&runtime.textures, &installed));
+    assert!(Arc::ptr_eq(&runtime.images.textures, &installed));
     assert!(
         runtime
             .set_mod_panel_font(Some(font(ui::mod_panel::MAX_FONT_GLYPHS + 1)))
             .is_err()
     );
-    assert!(Arc::ptr_eq(&runtime.textures, &installed));
+    assert!(Arc::ptr_eq(&runtime.images.textures, &installed));
 }
 
 /// Dense coverage can replace and unload from the same slot without moving game or server pages.
 #[test]
 fn dense_private_coverage_replaces_one_slot_with_the_same_byte_budget() {
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let before = runtime.textures.clone();
+    let before = runtime.images.textures.clone();
     let font = private_font_page(19, UI_LOCAL_ICON_FONT_PAGE_SIDE, true);
     runtime.set_mod_panel_font(Some(font)).unwrap();
     let target = before.dynamic_start() + UI_LOCAL_FONT_PAGE_OFFSET;
-    assert_eq!(runtime.textures.plan().bytes(), before.plan().bytes());
     assert_eq!(
-        runtime.textures.fixed_budget_bytes(),
+        runtime.images.textures.plan().bytes(),
+        before.plan().bytes()
+    );
+    assert_eq!(
+        runtime.images.textures.fixed_budget_bytes(),
         before.fixed_budget_bytes()
     );
-    assert_eq!(runtime.textures.static_identity(), before.static_identity());
+    assert_eq!(
+        runtime.images.textures.static_identity(),
+        before.static_identity()
+    );
     for (index, (old, new)) in before
         .pages()
         .iter()
-        .zip(runtime.textures.pages())
+        .zip(runtime.images.textures.pages())
         .enumerate()
     {
         if index != target {
             assert_eq!(old.identity(), new.identity());
         }
     }
-    let installed = runtime.textures.clone();
+    let installed = runtime.images.textures.clone();
     assert!(
         runtime
             .set_mod_panel_font(Some(private_font_page(
@@ -124,27 +131,31 @@ fn dense_private_coverage_replaces_one_slot_with_the_same_byte_budget() {
             )))
             .is_err()
     );
-    assert!(Arc::ptr_eq(&runtime.textures, &installed));
+    assert!(Arc::ptr_eq(&runtime.images.textures, &installed));
     runtime.set_mod_panel_font(None).unwrap();
-    assert_eq!(runtime.textures.identity(), before.identity());
+    assert_eq!(runtime.images.textures.identity(), before.identity());
 }
 
 #[test]
 fn late_font_replaces_one_page_without_reallocating_static_or_server_slots() {
     let base = fixture_font();
     let mut runtime = UiPresentationRuntime::new(Arc::clone(&base)).unwrap();
-    let textures = runtime.textures.clone();
-    let built_in = Arc::clone(&runtime.base_font);
+    let textures = runtime.images.textures.clone();
+    let built_in = Arc::clone(&runtime.text.base_font);
     let font = private_font(19);
     runtime.set_mod_panel_font(Some(font.clone())).unwrap();
     let target = textures.dynamic_start() + UI_LOCAL_FONT_PAGE_OFFSET;
     assert_eq!(
-        runtime.textures.static_identity(),
+        runtime.images.textures.static_identity(),
         textures.static_identity()
     );
-    assert_eq!(runtime.textures.plan(), textures.plan());
-    assert_eq!(runtime.textures.pages().len(), textures.pages().len());
+    assert_eq!(runtime.images.textures.plan(), textures.plan());
+    assert_eq!(
+        runtime.images.textures.pages().len(),
+        textures.pages().len()
+    );
     let changed = runtime
+        .images
         .textures
         .pages()
         .iter()
@@ -155,19 +166,19 @@ fn late_font_replaces_one_page_without_reallocating_static_or_server_slots() {
         })
         .collect::<Vec<_>>();
     assert_eq!(changed, [target]);
-    assert_eq!(runtime.font.glyphs(), base.glyphs());
-    let alias = runtime.font.font_named(ui::mod_panel::FONT_NAME);
+    assert_eq!(runtime.text.font.glyphs(), base.glyphs());
+    let alias = runtime.text.font.font_named(ui::mod_panel::FONT_NAME);
     assert_eq!(usize::from(alias.glyph('A').unwrap().page), target);
     assert_eq!(alias.draw_size_64('A'), font.draw_size_64('A'));
     assert!(alias.linear_sampling());
-    assert!(!runtime.font.linear_sampling());
-    let installed = runtime.textures.clone();
+    assert!(!runtime.text.font.linear_sampling());
+    let installed = runtime.images.textures.clone();
     runtime.set_mod_panel_font(Some(font)).unwrap();
-    assert!(Arc::ptr_eq(&runtime.textures, &installed));
+    assert!(Arc::ptr_eq(&runtime.images.textures, &installed));
     runtime.set_mod_panel_font(None).unwrap();
-    assert_eq!(runtime.textures.identity(), textures.identity());
-    assert_eq!(runtime.font.identity(), built_in.identity());
-    assert!(Arc::ptr_eq(&runtime.base_font, &built_in));
+    assert_eq!(runtime.images.textures.identity(), textures.identity());
+    assert_eq!(runtime.text.font.identity(), built_in.identity());
+    assert!(Arc::ptr_eq(&runtime.text.base_font, &built_in));
 }
 
 #[test]
@@ -190,31 +201,53 @@ fn late_font_and_unload_keep_live_server_glyphs_and_other_named_fonts() {
         ]),
     ));
     session_glyphs::observe(&mut runtime, Some(&sheets));
-    let default = *runtime.font.glyph('A').unwrap();
-    let server = runtime.font.font_named("server-font").identity();
-    let overridden = runtime.font.font_named(ui::mod_panel::FONT_NAME).identity();
-    let page = runtime.session_glyphs.pages[0].clone();
+    let default = *runtime.text.font.glyph('A').unwrap();
+    let server = runtime.text.font.font_named("server-font").identity();
+    let overridden = runtime
+        .text
+        .font
+        .font_named(ui::mod_panel::FONT_NAME)
+        .identity();
+    let page = runtime.images.session_glyphs.pages[0].clone();
     runtime.set_mod_panel_font(Some(private_font(23))).unwrap();
-    assert_eq!(*runtime.font.glyph('A').unwrap(), default);
-    assert_eq!(runtime.font.font_named("server-font").identity(), server);
+    assert_eq!(*runtime.text.font.glyph('A').unwrap(), default);
+    assert_eq!(
+        runtime.text.font.font_named("server-font").identity(),
+        server
+    );
     assert_ne!(
-        runtime.font.font_named(ui::mod_panel::FONT_NAME).identity(),
+        runtime
+            .text
+            .font
+            .font_named(ui::mod_panel::FONT_NAME)
+            .identity(),
         overridden
     );
-    assert_eq!(runtime.session_glyphs.pages[0].identity(), page.identity());
+    assert_eq!(
+        runtime.images.session_glyphs.pages[0].identity(),
+        page.identity()
+    );
     session_glyphs::observe(&mut runtime, None);
     assert!(
         runtime
+            .text
             .font
             .named_fonts()
             .contains_key(ui::mod_panel::FONT_NAME)
     );
     session_glyphs::observe(&mut runtime, Some(&sheets));
     runtime.set_mod_panel_font(None).unwrap();
-    assert_eq!(*runtime.font.glyph('A').unwrap(), default);
-    assert_eq!(runtime.font.font_named("server-font").identity(), server);
+    assert_eq!(*runtime.text.font.glyph('A').unwrap(), default);
     assert_eq!(
-        runtime.font.font_named(ui::mod_panel::FONT_NAME).identity(),
+        runtime.text.font.font_named("server-font").identity(),
+        server
+    );
+    assert_eq!(
+        runtime
+            .text
+            .font
+            .font_named(ui::mod_panel::FONT_NAME)
+            .identity(),
         overridden
     );
 }
@@ -223,8 +256,8 @@ fn late_font_and_unload_keep_live_server_glyphs_and_other_named_fonts() {
 fn invalid_late_font_retains_the_installed_catalog_and_pixels() {
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
     runtime.set_mod_panel_font(Some(private_font(37))).unwrap();
-    let font = runtime.font.clone();
-    let textures = runtime.textures.clone();
+    let font = runtime.text.font.clone();
+    let textures = runtime.images.textures.clone();
     assert!(runtime.set_mod_panel_font(Some(fixture_font())).is_err());
     let source = private_font(41);
     let mut metrics = *source.glyph('A').unwrap();
@@ -237,6 +270,6 @@ fn invalid_late_font_retains_the_installed_catalog_and_pixels() {
         |_| true,
     ));
     assert!(runtime.set_mod_panel_font(Some(invalid)).is_err());
-    assert!(Arc::ptr_eq(&runtime.font, &font));
-    assert!(Arc::ptr_eq(&runtime.textures, &textures));
+    assert!(Arc::ptr_eq(&runtime.text.font, &font));
+    assert!(Arc::ptr_eq(&runtime.images.textures, &textures));
 }

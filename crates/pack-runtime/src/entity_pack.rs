@@ -11,53 +11,39 @@ pub mod collect;
 use collect::collect_files;
 mod equipment_artwork;
 
-static BASE_EQUIPMENT: std::sync::OnceLock<Arc<RuntimeEquipmentCatalog>> =
-    std::sync::OnceLock::new();
-
-/// Installs the validated startup artwork paths before any stack is compiled.
-pub fn set_base_equipment_catalog(catalog: Arc<RuntimeEquipmentCatalog>) {
-    let _ = BASE_EQUIPMENT.set(catalog);
-}
-
 use crate::pack_textures::parse_pack_json;
 use resource_pack::StackFingerprint;
 
 use assets::SessionEntityPack;
 
-/// Vanilla definitions server-pack entities may reference; replaced whenever a carrier loads.
-static VANILLA_REFS: std::sync::RwLock<Option<Arc<assets::VanillaEntityRefs>>> =
-    std::sync::RwLock::new(None);
-
-/// Replaces the fallback definitions used by subsequent entity compiles.
-pub fn set_vanilla_refs(refs: assets::VanillaEntityRefs) {
-    *VANILLA_REFS
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(refs));
+/// Startup carriers an entity compile resolves a pack stack against.
+#[derive(Clone, Debug, Default)]
+pub struct CompileContext {
+    /// Vanilla definitions server-pack entities may reference.
+    pub vanilla_refs: Option<Arc<assets::VanillaEntityRefs>>,
+    /// The installed vanilla layer, which supplies rasters omitted by server packs.
+    pub vanilla_pack_dir: Option<PathBuf>,
+    /// The validated startup equipment, whose artwork paths packs may override.
+    pub base_equipment: Option<Arc<RuntimeEquipmentCatalog>>,
 }
 
-/// The vanilla definitions entity compiles currently resolve against.
-pub fn vanilla_refs() -> Option<Arc<assets::VanillaEntityRefs>> {
-    VANILLA_REFS
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-}
-
-static VANILLA_PACK_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
-
-/// The installed vanilla layer supplies rasters omitted by server packs.
-pub fn set_vanilla_pack_dir(path: PathBuf) {
-    *VANILLA_PACK_DIR
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path);
-}
-
-/// The installed vanilla layer entity compiles currently read rasters from.
-pub fn vanilla_pack_dir() -> Option<PathBuf> {
-    VANILLA_PACK_DIR
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+impl PartialEq for CompileContext {
+    /// Loaded texture-path identities keep rebuilt artwork tables out of stale cache entries.
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            vanilla_refs,
+            vanilla_pack_dir,
+            base_equipment,
+        } = self;
+        let paths = |catalog: &Option<Arc<RuntimeEquipmentCatalog>>| {
+            catalog
+                .as_ref()
+                .map(|catalog| catalog.texture_paths_sha256())
+        };
+        vanilla_refs == &other.vanilla_refs
+            && vanilla_pack_dir == &other.vanilla_pack_dir
+            && paths(base_equipment) == paths(&other.base_equipment)
+    }
 }
 
 mod cache;
@@ -65,18 +51,17 @@ mod cache;
 pub use cache::stores_idle;
 use cache::{Compiled, ENTITY_CACHE, EntityInputs};
 
-/// Compiles the stack's entity files: the inner `None` when it defines no usable entity, the
-/// outer `None` once `cancelled` stopped the compile between its steps.
+/// Compiles the stack's entity files against `context`: the inner `None` when it defines no
+/// usable entity, the outer `None` once `cancelled` stopped the compile between its steps.
 pub fn compile_session_entities(
     fingerprint: &StackFingerprint,
     view: &LayeredPackView,
+    context: &CompileContext,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Option<Arc<SessionEntityPack>>> {
     let inputs = EntityInputs {
         stack: fingerprint.clone(),
-        vanilla: vanilla_refs(),
-        vanilla_pack_dir: vanilla_pack_dir(),
-        equipment: BASE_EQUIPMENT.get().cloned(),
+        context: context.clone(),
         fancy_graphics: crate::graphics::fancy_graphics(),
     };
     ENTITY_CACHE.get_or_compile(
