@@ -1144,6 +1144,7 @@ this does not establish full vanilla world-generation parity.
   world on Android. Pack file size and entry limits are ours, not known vanilla limits. Unverified:
   delivery of a world's resource packs to the local client, and retail's handling of nested add-on
   archives, pack dependencies and list order.
+- World export to `.mcworld` is desktop only and unverified against a retail import.
 - The offline Android join report lacks a reproduced failure or session log.
 - Confirmed gap: without a non-loopback network interface, native BDS (unlike Android's translated
   runtime) offers no NetherNet route, so offline play fails with an explanation.

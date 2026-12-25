@@ -30,6 +30,14 @@ const WORLD_FILES: Filter = Filter {
     max_bytes: None,
 };
 
+const WORLD_EXPORT_FILES: Filter = Filter {
+    title: "Export world",
+    name: "Minecraft worlds",
+    extensions: &[WORLD_ARCHIVE_EXTENSION],
+    unavailable_hint: "Cannot open file save dialog.",
+    max_bytes: None,
+};
+
 /// The picker for packs of `kind`.
 const fn pack_files(kind: PackKind) -> Filter {
     Filter {
@@ -219,7 +227,7 @@ fn prefs_event(manager: &Manager, route: &CoreRoute, update: PrefsUpdate) -> Eve
 }
 
 /// Runs one effect; reported statuses hold a running world at starting until the core routes it.
-/// `cancelled` reports a detach, which an import in progress obeys by publishing nothing.
+/// `cancelled` reports a detach, which an import or export in progress obeys, publishing nothing.
 fn execute(
     manager: &Manager,
     route: &CoreRoute,
@@ -284,6 +292,24 @@ fn execute(
                 errors: vec![error],
             },
         },
+        Effect::Export(id) => match manager.get(&id) {
+            Ok(world) => {
+                let default_name = sanitize_export_name(&world.name);
+                match picker::pick_save(&WORLD_EXPORT_FILES, &default_name) {
+                    Ok(Some(path)) => match manager.export(&id, &path, cancelled) {
+                        Ok(()) => Event::Exported(Some(path)),
+                        Err(error) => {
+                            bevy::log::warn!(%error, "could not export a world");
+                            Event::Failed(capitalized(error.public_message()))
+                        }
+                    },
+                    // The answer ends the menu's wait.
+                    Ok(None) => Event::Exported(None),
+                    Err(error) => Event::Failed(error),
+                }
+            }
+            Err(error) => failed(error),
+        },
         Effect::LoadPacks(id) => packs_event(id.clone(), manager.packs(&id)),
         // Android's picked file is a private copy removed once this request ends, before the world
         // is created.
@@ -343,6 +369,30 @@ fn execute(
     })
 }
 
+/// The longest file name common file systems accept, in UTF-8 bytes.
+const MAX_FILE_NAME_BYTES: usize = 255;
+
+/// Sanitizes a world name into a valid export filename with .mcworld extension.
+fn sanitize_export_name(name: &str) -> String {
+    let suffix = format!(".{WORLD_ARCHIVE_EXTENSION}");
+    let sanitized: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = sanitized.trim();
+    let stem = trimmed.strip_suffix(&suffix).unwrap_or(trimmed);
+    let longest = stem.floor_char_boundary(MAX_FILE_NAME_BYTES - suffix.len());
+    let stem = match stem[..longest].trim_end() {
+        "" => "world",
+        stem => stem,
+    };
+    format!("{stem}{suffix}")
+}
+
 /// The menu's answer to a pack request on world `id`.
 fn packs_event(id: String, result: Result<WorldPacks, WorldError>) -> Event {
     match result {
@@ -391,7 +441,7 @@ fn import_files(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{thumbnail_tests::queued_worlds, *};
     use launcher::local_worlds::world::{Generator, NewWorld};
 
     /// A metadata write failure restores the saved selection without leaving world settings.
@@ -479,6 +529,89 @@ mod tests {
             )
         });
         assert_eq!(manager.status().state, bridge::WorldState::Idle);
+    }
+
+    /// An archive saved before a detach is reported as saved; an export it cuts off has failed.
+    #[test]
+    fn a_detach_fails_only_an_unfinished_export() {
+        use launcher::local_worlds::{
+            model::{Input, Screen},
+            world::World,
+        };
+        let dir = tempfile::tempdir().expect("worlds folder");
+        let manager =
+            launcher_host::local_worlds::open_store(dir.path().join("worlds")).expect("manager");
+        let world = manager
+            .create(&NewWorld {
+                name: "Home".into(),
+                ..NewWorld::default()
+            })
+            .expect("create");
+        let renamed = World {
+            name: "Renamed".into(),
+            ..world.clone()
+        };
+        let saved = dir.path().join("Home.mcworld");
+        for (name, answer, screen, exported) in [
+            (
+                "Home",
+                Event::Exported(Some(saved.clone())),
+                Screen::ExportSucceeded,
+                Some(saved),
+            ),
+            // Only the save ahead of the export finished.
+            ("Renamed", Event::Updated(renamed), Screen::Error, None),
+        ] {
+            let (mut worlds, _requests, replies) =
+                queued_worlds(manager.clone(), dir.path().join("no-core-here"));
+            worlds.menu.apply(Event::Listed(vec![world.clone()]));
+            worlds.menu.update(Input::BeginEdit(0));
+            worlds.menu.update(Input::SetEditName(name.to_owned()));
+            worlds.menu.update(Input::Export);
+            assert!(worlds.menu.exporting());
+            replies
+                .send(Reply {
+                    event: answer,
+                    thumbnails: Vec::new(),
+                })
+                .expect("queue the answer");
+            worlds.detach();
+            assert_eq!(worlds.menu.screen(), screen);
+            assert_eq!(worlds.menu.view().exported, exported);
+            assert!(!worlds.menu.busy() && !worlds.menu.exporting());
+        }
+    }
+
+    /// A world that finished opening just before a detach is closed by it, so it is not joined.
+    #[test]
+    fn a_detach_never_hands_off_the_world_it_closes() {
+        use launcher::local_worlds::{model::Input, world::WorldStatus};
+        let dir = tempfile::tempdir().expect("worlds folder");
+        let manager =
+            launcher_host::local_worlds::open_store(dir.path().join("worlds")).expect("manager");
+        let world = manager
+            .create(&NewWorld {
+                name: "Home".into(),
+                ..NewWorld::default()
+            })
+            .expect("create");
+        let (mut worlds, _requests, replies) =
+            queued_worlds(manager.clone(), dir.path().join("no-core-here"));
+        worlds.menu.apply(Event::Listed(vec![world.clone()]));
+        worlds.menu.update(Input::Play);
+        let event = Event::Status(WorldStatus {
+            state: bridge::WorldState::Running,
+            world_id: Some(world.id),
+            ..manager.status()
+        });
+        replies
+            .send(Reply {
+                event,
+                thumbnails: Vec::new(),
+            })
+            .expect("queue the answer");
+        worlds.detach();
+        assert_eq!(worlds.take_ready(), None);
     }
 
     /// A pending poll must not hold a later settings request until its timeout.
@@ -602,6 +735,21 @@ mod tests {
             !events.is_empty()
         });
         assert!(matches!(&events[0].event, Event::Listed(worlds) if worlds.is_empty()));
+    }
+
+    #[test]
+    fn export_filename_sanitizes_illegal_characters_and_appends_mcworld() {
+        assert_eq!(sanitize_export_name("My World"), "My World.mcworld");
+        assert_eq!(sanitize_export_name("Cool/World:1"), "Cool_World_1.mcworld");
+        assert_eq!(sanitize_export_name("World.mcworld"), "World.mcworld");
+        assert_eq!(sanitize_export_name("   "), "world.mcworld");
+        assert_eq!(sanitize_export_name("Test*<>?|"), "Test_____.mcworld");
+        // A 64-character name can take 256 bytes, more than file systems accept.
+        for name in ["\u{1f30d}".repeat(64), "\u{1f30d}".repeat(62) + ".mcworld"] {
+            let file = sanitize_export_name(&name);
+            assert_eq!(file, "\u{1f30d}".repeat(61) + ".mcworld");
+            assert!(file.len() <= MAX_FILE_NAME_BYTES);
+        }
     }
 }
 

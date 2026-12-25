@@ -28,7 +28,8 @@ with a **Conversion required** label. Opening one reports that BDS cannot open i
 its files unchanged. Renaming and deleting remain available. There is no conversion or fallback
 server in this version. On desktop, use Settings → Storage to open the local-worlds folder and
 copy a backup before using an external conversion tool. Android keeps these saves in the app's
-private storage; in-app export and conversion are unavailable. Compatibility of converted chunks,
+private storage; in-app export and conversion are unavailable. A desktop export copies their
+`resources/` packs without activating them. Compatibility of converted chunks,
 actors and player data is unverified.
 Existing BDS worlds continue to open normally.
 
@@ -104,6 +105,16 @@ the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest
   as a path until Create installs it with the new world; a file that has since gone makes Create fail
   and keeps no world. Android lists no create-time picks because its picked copy is removed first.
 - A dependency the file does not hold is not reported. Legacy Dragonfly worlds are not managed.
+
+## World export
+
+On desktop, Edit world saves a closed world to a `.mcworld` file. Unsaved edits are saved first. The
+archive takes its name, game mode, difficulty and options from the saved settings, and leaves the
+world's own files alone. A `level.dat` larger than 1 MiB is copied unpatched, so it can hold older
+settings and only `levelname.txt` carries the current name. A world that is open or saving is
+refused, and nothing opens or changes it until the export ends. The file is replaced whole or not at
+all; a file that cannot be read fails the export. Importing the result into retail Minecraft is
+unverified.
 
 ## BDS acquisition
 
