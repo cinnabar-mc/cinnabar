@@ -21,7 +21,10 @@ pub use adapt::packet_mod_component;
 pub use component::bindings::cinnabar::extension::packet_relay::{
     Direction, Outbound, SessionIdentity, SessionPack,
 };
-pub(crate) use component::bindings::cinnabar::extension::{packet_clock, packet_link};
+pub(crate) use component::{
+    OrdinaryPart,
+    bindings::cinnabar::extension::{packet_clock, packet_link},
+};
 pub(crate) use link::FrameEnd;
 pub use link::PacketLink;
 
@@ -43,6 +46,7 @@ pub const PACKET_MOD_LOAD_DEADLINE: Duration = Duration::from_secs(60);
 pub const PACKET_MOD_START_DEADLINE: Duration = Duration::from_secs(5);
 /// Wall-clock budget for one relayed batch, tick or stop.
 pub const PACKET_MOD_CALL_DEADLINE: Duration = Duration::from_millis(250);
+
 /// Links what both instances of a component with ordinary and packet callbacks may import.
 pub(crate) fn link_imports<T: packet_link::Host + packet_clock::Host + 'static>(
     linker: &mut wasmtime::component::Linker<T>,
@@ -50,11 +54,6 @@ pub(crate) fn link_imports<T: packet_link::Host + packet_clock::Host + 'static>(
     use wasmtime::component::HasSelf;
     packet_link::add_to_linker::<_, HasSelf<T>>(linker, |state| state)?;
     packet_clock::add_to_linker::<_, HasSelf<T>>(linker, |state| state)
-}
-
-/// Whole milliseconds since an instance started.
-pub(crate) fn elapsed_ms(started: std::time::Instant) -> u64 {
-    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Characters of a guest error kept in the quarantine log.
@@ -149,6 +148,14 @@ impl CompiledPacketMod {
     /// The exchange this program's session instances share with its ordinary instance.
     pub fn link(&self) -> &Arc<PacketLink> {
         &self.link
+    }
+
+    /// Whether the same component may also run as an ordinary mod.
+    pub(crate) fn ordinary_part(&self) -> OrdinaryPart {
+        match &self.program {
+            Program::Component(program) => program.ordinary,
+            Program::Core(_) => OrdinaryPart::Absent,
+        }
     }
 
     /// The stable identifier servers address this mod by, as [`crate::ModHost::id`] gives for a

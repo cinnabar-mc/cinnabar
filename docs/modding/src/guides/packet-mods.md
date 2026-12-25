@@ -28,16 +28,16 @@ mod_api::bindings::export!(MyMod with_types_in mod_api::bindings);
 mod_api::packet_handler::export_packet_handler!(MyMod with_types_in mod_api::packet_handler);
 ```
 
-The ordinary callbacks always run. The four packet callbacks run only while the player grants `packets`; without it, the mod sees no packets.
+The ordinary callbacks always run. The four packet callbacks run only while the player grants `packets`; without it, the mod sees no packets. A file handles packets only if it exports all four with the signatures above.
 
 **The two kinds of callbacks run in separate instances with separate memory.** A `static` set in `frame` is never visible in `on_batch`. They run on different threads under different limits, so a slow frame cannot hold up the session's packets. Share state through `packet_link`:
 
-- `publish` replaces the bytes the other instance reads, up to 64 KiB. It returns false when nothing can read them, so publish again later.
+- `publish` replaces the bytes the other instance reads, up to 64 KiB. It returns false when it did not take them. In `frame`, that means there are too many or another mod is selected to handle packets, so publish again later.
 - `read` returns the other instance's bytes if they changed since the last read.
 
-What `frame` publishes appears once its callback succeeds, and stays for the next session, so `start` can already read settings. What the packet callbacks publish ends with the session: `frame` then reads an empty list once. Joining a server starts a fresh ordinary instance, which reads the running session's state again. It must publish its own state again too.
+What `frame` publishes appears once its callback succeeds, and stays for the next session, so `start` can already read settings. What the packet callbacks publish ends with the session: `frame` then reads an empty list once. Joining a server starts a fresh ordinary instance, which reads the running session's state again. It must publish its own state again too. If the same file is loaded twice, only the selected copy shares state with the packet callbacks.
 
-For timed work in `tick`, `packet_clock::elapsed_ms` counts milliseconds since the instance started. Only `packet_link` and `packet_clock` work in the packet callbacks. Any other ordinary import, such as `hud` or `gameplay`, traps there and ends packet handling for that session, while the ordinary callbacks continue. An ordinary mod cannot import WASI, and keeps the ordinary component size limit.
+For timed work in `tick`, `packet_clock::elapsed_ms` counts milliseconds since the instance started. In an ordinary callback it stays the same until the callback returns, like `screen::elapsed_seconds`. Only `packet_link` and `packet_clock` work in the packet callbacks. Any other ordinary import, such as `hud` or `gameplay`, traps there and ends packet handling for that session, while the ordinary callbacks continue. An ordinary mod cannot import WASI, and keeps the ordinary component size limit.
 
 Granting `packets` or replacing the file during a session takes effect at the next join. After a replacement, the new ordinary callbacks start at once, while the session's packets keep going to the old file's packet callbacks. The two share no state. Withdrawing the grant, disabling or removing the mod stops packet handling at once.
 

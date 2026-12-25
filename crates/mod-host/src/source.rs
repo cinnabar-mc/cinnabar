@@ -1,13 +1,12 @@
 //! Source admission shared by mod imports, metadata reads and instance preparation.
 
 use crate::{
-    MAX_COMPONENT_SOURCE_BYTES, ModGrants, ModHost, local_files, packet_mod,
-    runtime::exports::FRAME,
+    MAX_COMPONENT_SOURCE_BYTES, ModGrants, ModHost, local_files,
+    packet_mod::{self, OrdinaryPart},
 };
 use anyhow::{Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Instant};
-use wasmparser::{Parser, Payload};
 
 /// The binary forms accepted by the library; core reactors run on the packet host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,55 +34,13 @@ impl SourceKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ComponentKind {
     Frame,
     Packet,
     /// Ordinary callbacks and packet callbacks in one component.
     Both,
     Invalid,
-}
-
-/// The exports that together make a component handle packets; one alone is an unrelated name.
-const PACKET_CALLBACKS: [&str; 4] = ["start", "on-batch", "tick", "stop"];
-
-/// The callbacks a component exports at its top level, read without compiling it.
-pub(crate) struct Callbacks {
-    pub(crate) ordinary: bool,
-    packets: bool,
-}
-
-impl Callbacks {
-    pub(crate) fn of(bytes: &[u8]) -> Self {
-        let mut callbacks = Self {
-            ordinary: false,
-            packets: false,
-        };
-        let mut found = [false; PACKET_CALLBACKS.len()];
-        let mut depth = 0usize;
-        for payload in Parser::new(0).parse_all(bytes) {
-            match payload {
-                Ok(Payload::ModuleSection { .. } | Payload::ComponentSection { .. }) => depth += 1,
-                Ok(Payload::End(_)) => depth = depth.saturating_sub(1),
-                Ok(Payload::ComponentExportSection(exports)) if depth == 0 => {
-                    for export in exports.into_iter().flatten() {
-                        callbacks.ordinary |= export.name.0 == FRAME;
-                        for (found, name) in found.iter_mut().zip(PACKET_CALLBACKS) {
-                            *found |= export.name.0 == name;
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        callbacks.packets = found == [true; PACKET_CALLBACKS.len()];
-        callbacks
-    }
-
-    fn both(&self) -> bool {
-        self.ordinary && self.packets
-    }
 }
 
 /// Retains bounded admission facts to avoid recompiling unchanged registrations.
@@ -101,18 +58,13 @@ fn component_kind(bytes: &[u8]) -> ComponentKind {
     {
         return *kind;
     }
-    let kind = if Callbacks::of(bytes).both() {
-        if validate_source(bytes).is_ok() {
-            ComponentKind::Both
-        } else {
-            ComponentKind::Invalid
-        }
-    } else if validate_packet_source(bytes).is_ok() {
-        ComponentKind::Packet
-    } else if ModHost::validate_component(bytes).is_ok() {
-        ComponentKind::Frame
-    } else {
-        ComponentKind::Invalid
+    let ordinary = || ModHost::validate_component(bytes).is_ok();
+    let kind = match packet_ordinary_part(bytes) {
+        Ok(OrdinaryPart::Absent) => ComponentKind::Packet,
+        Ok(_) if ordinary() => ComponentKind::Both,
+        Ok(OrdinaryPart::Optional) => ComponentKind::Packet,
+        Err(_) if ordinary() => ComponentKind::Frame,
+        Ok(OrdinaryPart::Required) | Err(_) => ComponentKind::Invalid,
     };
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if cache.len() >= mod_api::MAX_LOADED_MODS {
@@ -157,22 +109,26 @@ impl local_files::ObservationCache {
 /// Validates a source without running it; larger reactors use the packet host's ABI and cache.
 pub fn validate_source(bytes: &[u8]) -> Result<()> {
     check_size(bytes)?;
-    if Callbacks::of(bytes).both() {
-        ModHost::validate_component(bytes)?;
-        return validate_packet_source(bytes);
-    }
     match SourceKind::of(bytes) {
-        SourceKind::Component => ModHost::validate_component(bytes).or_else(|component_error| {
-            validate_packet_source(bytes).map_err(|packet_error| {
-                component_error.context(format!("packet mod validation: {packet_error:#}"))
-            })
-        }),
-        SourceKind::Packet => validate_packet_source(bytes),
+        SourceKind::Component => {
+            ModHost::validate_component(bytes).or_else(
+                |component_error| match packet_ordinary_part(bytes) {
+                    Ok(OrdinaryPart::Required) => Err(component_error),
+                    Ok(OrdinaryPart::Absent | OrdinaryPart::Optional) => Ok(()),
+                    Err(packet_error) => {
+                        Err(component_error
+                            .context(format!("packet mod validation: {packet_error:#}")))
+                    }
+                },
+            )
+        }
+        SourceKind::Packet => packet_ordinary_part(bytes).map(drop),
     }
 }
 
-/// Checks the packet world's ABI without executing guest code or granting a live instance.
-fn validate_packet_source(bytes: &[u8]) -> Result<()> {
+/// Checks the packet world's ABI without executing guest code or granting a live instance, and
+/// returns what the source says about ordinary callbacks.
+fn packet_ordinary_part(bytes: &[u8]) -> Result<OrdinaryPart> {
     packet_mod::CompiledPacketMod::compile(
         bytes,
         &ModGrants {
@@ -181,7 +137,7 @@ fn validate_packet_source(bytes: &[u8]) -> Result<()> {
             ..Default::default()
         },
     )
-    .map(|_| ())
+    .map(|program| program.ordinary_part())
 }
 
 /// Applies the owning host's source ceiling even when bytes came from a captured snapshot.
@@ -238,6 +194,80 @@ mod tests {
         .unwrap();
         validate_source(&bytes).unwrap();
         assert!(is_frame_source(&bytes) && !handles_packets(&bytes));
+    }
+
+    /// The combined fixture with each `(from, to)` edit applied.
+    fn combined(edits: &[(&str, &str)]) -> Vec<u8> {
+        let mut source = include_str!("packet_mod/tests/both.wat").to_owned();
+        for (from, to) in edits {
+            assert_eq!(source.matches(from).count(), 1, "{from}");
+            source = source.replace(from, to);
+        }
+        wat::parse_str(source).unwrap()
+    }
+
+    #[test]
+    fn a_component_runs_wherever_one_of_its_callback_contracts_is_complete() {
+        let no_init = (
+            r#"(func (export "init") (canon lift (core func $main "init")))"#,
+            "",
+        );
+        let other_frame = (
+            r#"(func (export "frame") (canon lift (core func $main "frame")))"#,
+            r#"(func (export "frame") (result u32) (canon lift (core func $main "tick")))"#,
+        );
+        let no_tick = (
+            r#"(func (export "tick") (result (result"#,
+            r#"(func (export "tock") (result (result"#,
+        );
+        let unknown_import = (
+            "cinnabar:extension/hud@0.1.0",
+            "cinnabar:extension/gone@0.1.0",
+        );
+        let own_label = [
+            (
+                r#"(import "cinnabar:extension/hud@0.1.0" (instance $hud
+    (export "set-label" (func (param "text" string) (result (result (error string)))))))"#,
+                "",
+            ),
+            (
+                r#"(core func $set-label (canon lower (func $hud "set-label")
+    (memory $mem) (realloc $realloc)))"#,
+                r#"(core module $Label (func (export "set-label") (param i32 i32 i32)))
+  (core instance $label (instantiate $Label))
+  (alias core export $label "set-label" (core func $set-label))"#,
+            ),
+        ];
+        for (name, edits, expected) in [
+            ("both", vec![], Some(ComponentKind::Both)),
+            (
+                "both without ordinary imports",
+                own_label.to_vec(),
+                Some(ComponentKind::Both),
+            ),
+            (
+                "no init",
+                [&own_label[..], &[no_init]].concat(),
+                Some(ComponentKind::Packet),
+            ),
+            (
+                "another frame",
+                [&own_label[..], &[other_frame]].concat(),
+                Some(ComponentKind::Packet),
+            ),
+            ("no tick", vec![no_tick], Some(ComponentKind::Frame)),
+            ("an ordinary import without frame", vec![other_frame], None),
+            ("an unknown import", vec![unknown_import], None),
+        ] {
+            let bytes = combined(&edits);
+            assert_eq!(
+                validate_source(&bytes).is_ok(),
+                expected.is_some(),
+                "{name}"
+            );
+            let kind = component_kind(&bytes);
+            assert_eq!(kind, expected.unwrap_or(ComponentKind::Invalid), "{name}");
+        }
     }
 
     #[test]

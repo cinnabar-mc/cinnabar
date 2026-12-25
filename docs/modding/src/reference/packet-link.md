@@ -22,11 +22,12 @@ globals set by one are never visible to the other, and only bytes published here
 publish: func(state: list<u8>) -> bool;
 ```
 
-Replaces the state the other instance reads; unread earlier state is dropped. The
-ordinary instance publishes when its callback succeeds, and its state stays for later
-sessions, so `start` can read settings. False when the state exceeds 65536 bytes or this
-mod is not the one selected to handle packets, and for a packet instance whose session
-ended.
+Replaces the state the other instance reads; unread earlier state is dropped. What an
+ordinary callback publishes appears once it succeeds and stays for later sessions, so
+`start` can read settings. If another mod is selected first, it waits until this one is
+selected again. False when the state exceeds 65536 bytes. Also false in an ordinary
+callback while this copy of the mod is not the one selected to handle packets, and in a
+packet callback whose session ended.
 
 <a id="read"></a>
 

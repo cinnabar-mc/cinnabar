@@ -20,4 +20,6 @@ A clock for timed work in packet callbacks, which cannot read the ordinary `cloc
 elapsed-ms: func() -> u64;
 ```
 
-Milliseconds since this instance started. It never goes back.
+Whole milliseconds since this instance started, which never go back. The time advances
+during a packet callback. During an ordinary callback it stays frozen, as
+`screen.elapsed-seconds` does.

@@ -51,20 +51,24 @@ impl PacketLink {
 pub(crate) struct FrameEnd {
     link: Option<Arc<PacketLink>>,
     seen: u64,
+    /// Accepted output no link has received yet.
     pending: Option<Arc<[u8]>>,
     /// The guest read a link that is gone, and has not been told yet.
     ended: bool,
 }
 
 impl FrameEnd {
-    /// Joins `link`, reading its current value again unless it is already joined.
+    /// Joins `link`, reading its current value again and giving it the output an earlier link
+    /// missed, unless it is already joined.
     pub(crate) fn attach(&mut self, link: Option<Arc<PacketLink>>) {
         if !self.joined(&link) {
             *self = Self {
                 link,
+                seen: 0,
+                pending: self.pending.take(),
                 ended: self.ended || self.seen != 0,
-                ..Self::default()
             };
+            self.commit();
         }
     }
 
@@ -102,15 +106,20 @@ impl FrameEnd {
         self.pending = None;
     }
 
-    /// Takes a suspended callback's reads and output, unless the link changed meanwhile.
+    /// Takes a suspended callback's output, and its reads unless the link changed meanwhile.
     pub(crate) fn accept(&mut self, transaction: Self) {
         if self.joined(&transaction.link) {
             *self = transaction;
+        } else if transaction.pending.is_some() {
+            self.pending = transaction.pending;
         }
     }
 
+    /// Publishes the staged output, or keeps it for the next link while there is none.
     pub(crate) fn commit(&mut self) {
-        if let (Some(link), Some(state)) = (&self.link, self.pending.take()) {
+        if let Some(link) = &self.link
+            && let Some(state) = self.pending.take()
+        {
             link.shared().from_frame.replace(state);
         }
     }
@@ -284,6 +293,29 @@ mod tests {
     }
 
     #[test]
+    fn output_accepted_before_a_link_went_away_reaches_the_next_one() {
+        for reused in [true, false] {
+            let link = Arc::default();
+            let next = if reused {
+                Arc::clone(&link)
+            } else {
+                Arc::default()
+            };
+            let mut packets = PacketEnd::open(&link);
+            let mut owner = frame(&link);
+            let mut suspended = owner.clone();
+            assert!(suspended.publish(vec![4]));
+            owner.attach(None);
+            owner.accept(suspended);
+            owner.commit();
+            assert_eq!(packets.read(), None, "a detached guest cannot publish");
+            assert!(!owner.publish(vec![5]));
+            owner.attach(Some(Arc::clone(&next)));
+            assert_eq!(PacketEnd::open(&next).read(), Some(vec![4]));
+        }
+    }
+
+    #[test]
     fn a_detached_or_replaced_guest_starts_over() {
         let link = Arc::default();
         let mut packets = PacketEnd::open(&link);
@@ -292,12 +324,9 @@ mod tests {
         assert_eq!(frame.read(), Some(vec![1]));
         frame.restart_guest();
         assert_eq!(frame.read(), Some(vec![1]));
-        let mut suspended = frame.clone();
-        suspended.publish(vec![4]);
         frame.attach(None);
         assert!(!frame.publish(vec![2]));
         assert_eq!(frame.read(), Some(Vec::new()));
-        frame.accept(suspended);
         frame.commit();
         assert_eq!(packets.read(), None, "a detached guest cannot publish");
     }
