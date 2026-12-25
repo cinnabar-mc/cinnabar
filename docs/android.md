@@ -151,6 +151,9 @@ outside the inventory. Swipe Settings content or drag its scrollbar to scroll. T
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
 
+Menus account for display cutouts on Android 9 and newer and rounded corners on Android 12
+and newer. The game world still fills the screen.
+
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
 A skin PNG imports without its separate geometry JSON; import a skin pack to keep custom geometry.
 

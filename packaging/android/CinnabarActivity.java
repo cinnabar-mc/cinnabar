@@ -210,7 +210,7 @@ public final class CinnabarActivity extends NativeActivity {
             bottomObstruction = Math.max(0, location[1] + decor.getHeight() - visible.bottom);
             immersiveMode.keyboardVisibilityChanged(bottomObstruction > insets.getStableInsetBottom());
         }
-        safeAreaInsets = WindowGeometry.safeAreaInsetsPixels(insets, bottomObstruction);
+        safeAreaInsets = WindowGeometry.safeAreaInsetsPixels(insets, decor.getWidth(), decor.getHeight(), bottomObstruction);
     }
 
     /** Returns a left, top, right, bottom snapshot in physical surface pixels. */

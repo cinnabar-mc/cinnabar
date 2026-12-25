@@ -56,9 +56,16 @@ closes_when = "Each works on a phone."
 [[gap]]
 id = "platform-ios-support"
 kind = "defect"
-paths = ["docs/ios.md", "crates/client-shell/src/ios_scene.rs"]
-summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), safe-area insets and a render-scale option; shader faults can terminate the app, and 120 Hz, Game Mode, input and the device-code page lack device evidence."
+paths = ["docs/ios.md"]
+summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
 closes_when = "Each works on a device."
+
+[[gap]]
+id = "platform-mobile-safe-area"
+kind = "unverified"
+paths = ["crates/client-shell/src/ios_scene.rs", "packaging/android/WindowGeometry.java", "crates/client-ui/src/ui_runtime/presentation/frame.rs"]
+summary = "Insets from the hidden iOS UIWindow and menu rendering around Android 12+ rounded corners remain unverified on physical devices."
+closes_when = "Phone captures show inset controls and edge-to-edge backdrops at launch, after rotation and after iOS scene reconnection."
 
 [[gap]]
 id = "platform-android-display"
