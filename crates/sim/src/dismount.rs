@@ -5,7 +5,9 @@
 //! fits the rider among the block shapes there. Liquids have no shape, so they make no floor.
 //! Without one the rider's feet rise to the middle of the box it sat in, clear of a boat's hull.
 
-use crate::{Aabb, CollisionWorld, PLAYER_NETWORK_OFFSET, Vec3};
+use crate::{
+    Aabb, CollisionWorld, MAX_COLLISION_QUERY_EXTENT, PLAYER_NETWORK_OFFSET, Vec3, WorldQueryError,
+};
 
 /// Lifts the placed feet clear of the floor under them.
 const FLOOR_CLEARANCE: f32 = 0.001;
@@ -16,6 +18,10 @@ const MAX_TEST_WIDTH: f32 = 1.0;
 const STILL_MOTION_SQUARED: f32 = 9.801e-5;
 /// Levels tried for each position, relative to the vehicle's block.
 const LEVELS: [f32; 3] = [0.0, 1.0, -1.0];
+/// Cells of a rider's height tested by one collision query.
+const SLICE_HEIGHT: i32 = MAX_COLLISION_QUERY_EXTENT as i32;
+/// Tallest stack of blocks a column holds; nothing further above a floor can block a rider.
+const MAX_COLUMN_HEIGHT: i32 = (world::MAX_COLUMN_SUB_CHUNKS * world::SUB_CHUNK_SIDE) as i32;
 
 /// The vehicle and rider a dismount places.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,8 +53,8 @@ impl Dismount {
             (vehicle.y as f32).floor(),
             (vehicle.z as f32).floor() + 0.5,
         ];
-        // The search, and the rider's first steps from where it stands, stay within two
-        // blocks of the vehicle's block. Columns arrive whole, so the rider's height adds none.
+        // The floors, and the rider's first steps from where it stands, stay within two blocks
+        // of the vehicle's block. Sections arrive one by one, so `fits` waits for higher ones.
         let around = Aabb::new(
             vec3([base[0] - 2.5, base[1] - 2.0, base[2] - 2.5]),
             vec3([base[0] + 2.5, base[1] + 2.0, base[2] + 2.5]),
@@ -76,7 +82,7 @@ impl Dismount {
                 let Some(floor) = floor_height(world, cell) else {
                     continue;
                 };
-                if self.fits(world, [probe[0], probe[1] + floor, probe[2]]) {
+                if self.fits(world, [probe[0], probe[1] + floor, probe[2]])? {
                     // Vanilla tests the block-centred probe but places the rider relative to
                     // its seat, so a seat off its block's centre lands off the tested spot.
                     return Some([
@@ -128,10 +134,10 @@ impl Dismount {
         ]
     }
 
-    /// Whether the rider's box standing at `feet` overlaps no solid block shape. Each block
-    /// counts as one box around all its shapes, and only blocks whose cells the rider's box
-    /// covers are tested.
-    fn fits(&self, world: &impl CollisionWorld, feet: [f32; 3]) -> bool {
+    /// Whether the rider's box standing at `feet` overlaps no solid block shape, or `None` until
+    /// the sections it reaches arrive. Each block counts as one box around all its shapes, and
+    /// only blocks whose cells the rider's box covers are tested.
+    fn fits(&self, world: &impl CollisionWorld, feet: [f32; 3]) -> Option<bool> {
         let half_width = (self.rider_width as f32).min(MAX_TEST_WIDTH) * 0.5;
         let rider = Aabb::new(
             vec3([feet[0] - half_width, feet[1], feet[2] - half_width]),
@@ -143,18 +149,33 @@ impl Dismount {
         );
         let first = [rider.min.x, rider.min.y, rider.min.z].map(|axis| axis.floor() as i32);
         let last = [rider.max.x, rider.max.y, rider.max.z].map(|axis| axis.floor() as i32);
-        let Some(blocks) = block_shapes(world, first, last) else {
-            return false;
-        };
-        !blocks.iter().any(|(_, shape)| {
-            !shape.passable
-                && rider.min.x < shape.bounds.max.x
-                && shape.bounds.min.x < rider.max.x
-                && rider.min.y < shape.bounds.max.y
-                && shape.bounds.min.y < rider.max.y
-                && rider.min.z < shape.bounds.max.z
-                && shape.bounds.min.z < rider.max.z
-        })
+        let top = last[1].min(first[1].saturating_add(MAX_COLUMN_HEIGHT));
+        for bottom in (first[1]..=top).step_by(SLICE_HEIGHT as usize) {
+            let slice_top = top.min(bottom.saturating_add(SLICE_HEIGHT - 1));
+            let blocks = match block_shapes(
+                world,
+                [first[0], bottom, first[2]],
+                [last[0], slice_top, last[2]],
+            ) {
+                Ok(blocks) => blocks,
+                Err(WorldQueryError::UnloadedChunk(_)) => return None,
+                // Blocks the world cannot describe count as solid.
+                Err(_) => return Some(false),
+            };
+            let blocked = blocks.iter().any(|(_, shape)| {
+                !shape.passable
+                    && rider.min.x < shape.bounds.max.x
+                    && shape.bounds.min.x < rider.max.x
+                    && rider.min.y < shape.bounds.max.y
+                    && shape.bounds.min.y < rider.max.y
+                    && rider.min.z < shape.bounds.max.z
+                    && shape.bounds.min.z < rider.max.z
+            });
+            if blocked {
+                return Some(false);
+            }
+        }
+        Some(true)
     }
 }
 
@@ -170,7 +191,7 @@ struct BlockShape {
 /// block there, or the top of a full-height block below an empty cell.
 fn floor_height(world: &impl CollisionWorld, cell: [i32; 3]) -> Option<f32> {
     let below = [cell[0], cell[1] - 1, cell[2]];
-    let blocks = block_shapes(world, below, cell)?;
+    let blocks = block_shapes(world, below, cell).ok()?;
     let shape = |at| {
         blocks
             .iter()
@@ -192,18 +213,17 @@ fn floor_height(world: &impl CollisionWorld, cell: [i32; 3]) -> Option<f32> {
     (top >= 0.0).then_some(top)
 }
 
-/// The shapes of each block in the cells from `first` to `last`, or `None` when the world
-/// cannot answer.
+/// The shapes of each block in the cells from `first` to `last`.
 fn block_shapes(
     world: &impl CollisionWorld,
     first: [i32; 3],
     last: [i32; 3],
-) -> Option<Vec<([i32; 3], BlockShape)>> {
+) -> Result<Vec<([i32; 3], BlockShape)>, WorldQueryError> {
     let query = Aabb::new(
         vec3(first.map(|axis| axis as f32)),
         vec3(last.map(|axis| (axis + 1) as f32)),
     );
-    let colliders = world.collision_boxes_with_provenance(query).ok()?.value;
+    let colliders = world.collision_boxes_with_provenance(query)?.value;
     let mut blocks: Vec<([i32; 3], BlockShape)> = Vec::new();
     for collider in colliders {
         let Some(block) = collider.block else {
@@ -230,7 +250,7 @@ fn block_shapes(
             )),
         }
     }
-    Some(blocks)
+    Ok(blocks)
 }
 
 fn vec3([x, y, z]: [f32; 3]) -> Vec3 {

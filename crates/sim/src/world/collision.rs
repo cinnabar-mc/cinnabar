@@ -418,6 +418,91 @@ mod tests {
         assert!(giant.exit_position(&world).is_some(), "a giant gets off");
     }
 
+    const STONE: u32 = 1;
+    const SLAB: u32 = 2;
+
+    /// Ground whose top is Y 11, in a column holding only the section below Y 16.
+    fn ground_section() -> (ChunkStore, CollisionRegistry) {
+        let (_, mut registry) = terrain();
+        let shape = |height| Aabb::new(Vec3::ZERO, Vec3::new(1.0, height, 1.0));
+        registry.register(STONE, [shape(1.0)]).unwrap();
+        registry.register(SLAB, [shape(0.5)]).unwrap();
+        let mut store = ChunkStore::new();
+        store
+            .mark_sub_chunk_loaded(SubChunkKey::new(0, 0, 0, 0))
+            .unwrap();
+        for x in 0..16 {
+            for z in 0..16 {
+                place(&mut store, [x, 10, z], STONE);
+            }
+        }
+        (store, registry)
+    }
+
+    /// Places a block in the column at the origin.
+    fn place(store: &mut ChunkStore, [x, y, z]: [u8; 3], runtime_id: u32) {
+        let section = SubChunkKey::new(0, 0, i32::from(y / 16), 0);
+        let update = world::BlockUpdate::new(x, y % 16, z, 0, runtime_id);
+        store.update_block(section, update, 0).unwrap();
+    }
+
+    /// Where the feet of a rider `height` tall land when it gets off a still boat at `y` over
+    /// the middle of the column.
+    fn exit_feet(
+        store: &ChunkStore,
+        registry: &CollisionRegistry,
+        y: f64,
+        height: f64,
+    ) -> Option<[f32; 3]> {
+        let [x, y, z] = crate::Dismount {
+            vehicle: Vec3::new(8.5, y + 0.375, 8.5),
+            vehicle_motion: Vec3::ZERO,
+            seat: Vec3::new(8.5, y, 8.5),
+            rider_width: crate::PLAYER_WIDTH,
+            rider_height: height,
+        }
+        .exit_position(&PaletteWorld::for_movement(store, registry, 0))?;
+        Some([x, y - crate::PLAYER_NETWORK_OFFSET, z])
+    }
+
+    fn assert_near(actual: Option<[f32; 3]>, expected: [f32; 3]) {
+        let near = actual.is_some_and(|actual| {
+            (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 1.0e-4)
+        });
+        assert!(near, "{actual:?} != {expected:?}");
+    }
+
+    /// Sections of a column arrive one by one. While the one above a ledge to the north is
+    /// missing, the rider waits instead of taking the ledge for blocked and going south.
+    #[test]
+    fn a_dismount_waits_for_the_section_its_head_reaches() {
+        let (mut store, registry) = ground_section();
+        place(&mut store, [8, 12, 7], STONE);
+        place(&mut store, [8, 13, 7], SLAB);
+        assert_eq!(exit_feet(&store, &registry, 12.0, 2.7), None);
+        store
+            .mark_sub_chunk_loaded(SubChunkKey::new(0, 0, 1, 0))
+            .unwrap();
+        assert_near(exit_feet(&store, &registry, 12.0, 2.7), [8.5, 13.501, 7.5]);
+    }
+
+    /// A rider taller than one collision query stands beside its vehicle on clear ground, and a
+    /// block high up its box still sends it to another side.
+    #[test]
+    fn a_rider_taller_than_a_query_finds_the_ground_beside_it() {
+        let (mut store, registry) = ground_section();
+        store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+        let tall = 2.0 * crate::MAX_COLLISION_QUERY_EXTENT;
+        for height in [tall, f64::from(f32::MAX)] {
+            assert_near(
+                exit_feet(&store, &registry, 11.0, height),
+                [8.5, 11.001, 7.5],
+            );
+        }
+        place(&mut store, [8, 211, 7], STONE);
+        assert_near(exit_feet(&store, &registry, 11.0, tall), [8.5, 11.001, 9.5]);
+    }
+
     #[test]
     fn unloaded_boundaries_block_travel_past_the_previous_vertical_limits() {
         let (store, registry) = terrain();
