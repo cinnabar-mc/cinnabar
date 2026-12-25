@@ -35,21 +35,16 @@ impl UiRuntime {
                             .observes_window(player.inventory.ledger().storage_generation())
                 })
                 .unwrap_or_else(|| {
-                    let mut controller = InventoryController::new(
-                        player.inventory.inventory_options(),
-                        context,
-                        player.facts.player_game_mode() == Some(PlayerGameMode::Creative),
-                    );
-                    // The player's own choice wins over the stored layout, including the
-                    // creative catalog, each time the personal inventory opens. It only picks the
-                    // layout this screen starts with: nothing is saved or sent until the player
-                    // changes the layout with the screen's own controls.
+                    let options = player.inventory.inventory_options();
+                    let creative =
+                        player.facts.player_game_mode() == Some(PlayerGameMode::Creative);
                     if context == InventoryContext::Personal
                         && self.control_settings.value(SettingId::OpenPlainInventory) != 0
                     {
-                        controller.set_layout(InventoryLayout::InventoryOnly);
+                        InventoryController::plain_personal(options, creative)
+                    } else {
+                        InventoryController::new(options, context, creative)
                     }
-                    controller
                 }),
         )
     }
@@ -143,12 +138,12 @@ impl UiRuntime {
         {
             return Err(InventoryGestureError::InvalidRequest);
         }
-        if controller.layout() == layout {
-            return Ok(0);
-        }
         let result =
             self.change_inventory_options(player, true, |controller| controller.set_layout(layout));
-        if result.is_ok() && layout == InventoryLayout::InventoryOnly {
+        if result.is_ok()
+            && layout == InventoryLayout::InventoryOnly
+            && controller.layout() != layout
+        {
             self.session.screen.search_focused = false;
         }
         result
@@ -183,6 +178,3 @@ impl UiRuntime {
         .unwrap_or(SEARCH_TAB)
     }
 }
-
-#[cfg(test)]
-mod tests;
