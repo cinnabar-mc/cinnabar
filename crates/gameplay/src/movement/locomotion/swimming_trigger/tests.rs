@@ -9,7 +9,8 @@ struct Pool {
     top: i32,
     depth: u8,
     ceiling: Option<f64>,
-    secondary_water: bool,
+    /// Fills the water with a plant such as kelp, which moves the water to the second layer.
+    planted: bool,
 }
 
 impl Pool {
@@ -18,7 +19,7 @@ impl Pool {
             top: 4,
             depth: 0,
             ceiling: None,
-            secondary_water: false,
+            planted: false,
         }
     }
 
@@ -51,9 +52,7 @@ impl CollisionWorld for Pool {
         &self,
         block: [i32; 3],
     ) -> Result<Option<CollisionQuery<bool>>, WorldQueryError> {
-        Ok(Some(CollisionQuery::synthetic(
-            block[1] >= self.top || self.secondary_water,
-        )))
+        Ok(Some(CollisionQuery::synthetic(block[1] >= self.top)))
     }
 
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
@@ -68,7 +67,7 @@ impl CollisionWorld for Pool {
 
     fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
         let water = block[1] < self.top;
-        let layers = if self.secondary_water {
+        let layers = if self.planted {
             vec![self.facts(false), self.facts(water)]
         } else {
             vec![self.facts(water)]
@@ -227,23 +226,29 @@ fn shallow_flowing_water_uses_its_native_level_boundary() {
     assert!(!head_in_water(&pool, above).unwrap());
 }
 
+/// Swimming starts, continues and restarts among seagrass or kelp as in open water.
 #[test]
-fn secondary_water_does_not_assert_the_primary_head_material() {
-    let pool = Pool {
-        secondary_water: true,
+fn plants_in_water_neither_stop_a_swim_nor_keep_one_from_starting() {
+    let planted = Pool {
+        planted: true,
         ..Pool::deep()
     };
-    assert!(!head_in_water(&pool, observed()).unwrap());
-    assert!(
-        !select(
-            false,
-            PLAYER_HEIGHT,
-            ModeIntent::default(),
-            observed(),
-            &pool
-        )
-        .unwrap()
-    );
+    assert!(head_in_water(&planted, observed()).unwrap());
+    let mut tracker = super::super::ModeTracker::default();
+    let mut swim = |input, pool: &Pool| {
+        let choice = tracker.select(ModeIntent::default(), input, pool).unwrap();
+        (choice.mode, choice.sprinting)
+    };
+    let swimming = (MovementMode::Swimming, true);
+    assert_eq!(swim(observed(), &Pool::deep()), swimming);
+    assert_eq!(swim(observed(), &planted), swimming, "swam into plants");
+    let idle = ModeObservation {
+        sprinting: false,
+        move_forward: 0.0,
+        ..observed()
+    };
+    assert_eq!(swim(idle, &planted).0, MovementMode::Walking);
+    assert_eq!(swim(observed(), &planted), swimming, "restarted in plants");
 }
 
 #[test]
