@@ -4,7 +4,9 @@ pub mod writer;
 
 use super::{
     SettingId,
+    control_bindings::decode_control,
     favorites::{Favorite, Favorites},
+    keybindings::row_accepts,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -98,6 +100,10 @@ impl SettingsOptions {
         }
         validated.graphics_api_revision = saved.graphics_api_revision;
         validated.keys = saved.keys;
+        // A refused control returns its row to the default and keeps the rest of the layout.
+        validated.keys.retain(|name, code| {
+            decode_control(*code).is_none_or(|control| row_accepts(name, control))
+        });
         validated.server_list = saved.server_list;
         validated.set_touch_layout(saved.touch_layout);
         if let Some(slots) = saved.emote_slots {
