@@ -182,11 +182,11 @@ fn ui_import_keeps_local_values_and_the_random_stream() {
         temp_count: 1,
         ..Default::default()
     };
-    let mut before = layout.fresh(7);
-    before.set(Some(1), 1.0);
-    let mut world = before.clone();
-    let mut ui = before.clone();
+    let mut world = layout.fresh(7);
+    world.set(Some(1), 1.0);
+    let mut ui = world.clone();
     ui.set(Some(1), 8.0);
+    ui.set(Some(3), 4.0);
     let seed = ui.random_state();
     world.capture_writes();
     world.next_random();
@@ -199,10 +199,14 @@ fn ui_import_keeps_local_values_and_the_random_stream() {
     ] {
         world.store(place, value).unwrap();
     }
-    world.retain_world_changes(&before);
-    ui.import_world_changes(&world);
-    assert_eq!(ui.get(Some(1)), Some(8.0));
-    assert_eq!(ui.variable(2), None);
+    ui.import_script_writes(&world);
+    assert_eq!(
+        ui.get(Some(1)),
+        Some(1.0),
+        "an unchanged world write still replaces the UI's value"
+    );
+    assert_eq!(ui.variable(2), None, "engine inputs stay local");
+    assert_eq!(ui.get(Some(3)), Some(4.0));
     assert_eq!(ui.variable(65), world.variable(65));
     assert_eq!(ui.variable(99), world.variable(99));
     assert_eq!(ui.read(Place::Temporary(0)), None);

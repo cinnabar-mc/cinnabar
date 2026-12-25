@@ -7,7 +7,6 @@ pub(super) mod controller;
 pub(super) mod equip;
 pub(super) mod scale;
 pub(super) mod selection;
-mod variables;
 use controller::ControllerWalk;
 pub use equip::{SlotItems, StackVariant, WornArmor};
 mod weighted;
@@ -470,9 +469,18 @@ pub(super) fn evaluate_state(
         .rig_bindings()
         .get(state.rig_binding)
         .ok_or(EvalError::Invalid)?;
-    let (mut variables, ui_baseline) =
-        variables::prepare(&evaluator, state, replay, rig.initialize, budget)?;
+    let mut variables = replay
+        .map_or(&state.variables, |replay| &replay.variables)
+        .clone();
     let engine = &layout.engine;
+    if !replay.map_or(state.initialized, |replay| replay.initialized) {
+        for &(slot, value) in &engine.seeded {
+            variables.set(Some(slot), value);
+        }
+        if let Some(script) = rig.initialize {
+            evaluator.run(script as usize, &mut variables, 0.0, budget)?;
+        }
+    }
     apply_engine_variables(engine, &mut variables, actor, context, &observed, &motion);
     super::skin_layers::seed(state, &evaluator, &mut variables);
     if let Some(inheritance) = inheritance {
@@ -550,7 +558,12 @@ pub(super) fn evaluate_state(
         motion_layers: BTreeMap::new(),
         swelling: [actor.creeper_swell_amount(context.frame_alpha); 2],
     });
-    if ui_baseline.is_some() {
+    // The UI evaluations copy what the local world's scripts write.
+    if context.is_local
+        && !context.is_in_ui
+        && !context.is_paperdoll
+        && context.attachable.is_none()
+    {
         variables.capture_writes();
     }
     let held_item_scale = scale::evaluate_held_item(&evaluator, rig, &mut variables, budget)?;
@@ -823,9 +836,6 @@ pub(super) fn evaluate_state(
                 )
             })
             .collect();
-    }
-    if let Some(baseline) = ui_baseline {
-        variables.retain_world_changes(&baseline);
     }
     Ok(EvaluatedState {
         pose,
