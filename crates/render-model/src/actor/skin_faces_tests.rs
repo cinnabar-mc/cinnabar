@@ -60,8 +60,9 @@ fn a_players_opaque_faces_are_solid_and_its_empty_outer_faces_are_dropped() {
     // A brim across the hat's front leaves its other five faces empty.
     paint(&mut texels, [40, 8], [8, 2], 255);
     let faces = SkinFaces::sort(&head_and_hat(), &texels).unwrap();
-    assert_eq!(faces.solid, (0..36).collect::<Vec<_>>());
-    assert_eq!(faces.cutout, (36..42).collect::<Vec<_>>());
+    // Model parts draw in lowercased bone-name order, so hat (0..36) precedes head (36..72).
+    assert_eq!(faces.solid, (36..72).collect::<Vec<_>>());
+    assert_eq!(faces.cutout, (0..6).collect::<Vec<_>>());
 }
 
 #[test]
@@ -153,7 +154,12 @@ fn faces_that_only_share_corners_stay_solid() {
     let mut texels = blank();
     paint(&mut texels, [0, 0], [SIDE, SIDE], 255);
     paint(&mut texels, [10, 10], [1, 1], 0);
-    let faces = SkinFaces::sort(&head_and_hat()[..36], &texels).unwrap();
+    let head: Vec<_> = head_and_hat()
+        .into_iter()
+        .filter(|vertex| vertex.bone_index == 0)
+        .collect();
+    assert_eq!(head.len(), 36);
+    let faces = SkinFaces::sort(&head, &texels).unwrap();
     assert_eq!((faces.solid.len(), faces.cutout.len()), (30, 6));
 }
 
