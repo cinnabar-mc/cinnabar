@@ -570,3 +570,11 @@ gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
 summary = "On macOS, purely horizontal wheel motion, which Shift with a notched wheel produces, does not change the hotbar slot as native does."
 closes_when = "Shift with the wheel selects the same slots as retail on macOS."
+
+[[gap]]
+id = "gameplay-wheel-selection"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/semantic_controls/physical/ordered.rs", "crates/client-interaction/src/hotbar.rs"]
+summary = "In Bedrock 26.30 any hotbar selection, digit keys included, uses up the frame's wheel step, but the one-step limit here counts wheel events only."
+closes_when = "A wheel event after a digit key in the same frame leaves the digit's slot selected."

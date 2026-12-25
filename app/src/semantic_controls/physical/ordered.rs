@@ -118,9 +118,9 @@ pub(super) fn collect(
                 )
             }),
             WindowEvent::MouseWheel(event) => {
-                if let Some(step) = wheel.step(event.y, event.unit, now)
-                    && wheel_enabled
+                if wheel_enabled
                     && !wheel_stepped
+                    && let Some(step) = wheel.step(event.y, event.unit, now)
                 {
                     wheel_stepped = true;
                     output.push(DesktopEvent::Scroll {

@@ -187,10 +187,6 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "color.dark_blue" => "Bleu foncé",
         "color.black" => "Noir",
         "options.on" | "On" | "gui.yes" | "True" | "true" => "Oui",
-        "mouse_wheel_hotbar_scrolling" => "Défilement de la barre d'outils avec la molette",
-        "mouse_wheel_hotbar_scrolling.description" => {
-            "Alterne les emplacements de la barre d'outils avec la molette. Désactivez cette option pour ignorer la molette pendant le jeu."
-        }
         "options.off" | "Off" | "gui.no" | "False" | "false" => "Non",
         "Automatic" => "Automatique",
         "Latest Bedrock" => "Dernière version de Bedrock",
@@ -320,6 +316,10 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
             "Exécutez une commande avec la touche assignée et le modificateur de macro sélectionné."
         }
         "options.commandMacro.placeholder" => "Commande à exécuter",
+        "mouse_wheel_hotbar_scrolling" => "Défilement de la barre d'outils avec la molette",
+        "mouse_wheel_hotbar_scrolling.description" => {
+            "Alterne les emplacements de la barre d'outils avec la molette. Désactivez cette option pour ignorer la molette pendant le jeu."
+        }
 
         "menu.controller.tab.title" | "options.controller" => "Manette",
         "menu.controller.tab.description" => {

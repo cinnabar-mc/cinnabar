@@ -18,12 +18,17 @@ use super::*;
 #[derive(Resource)]
 struct TestRouter(SemanticInputRouter);
 
-/// Builds an app at slot 0 that collects real window events, without a renderer or server.
-fn wheel_app(wheel_enabled: bool) -> App {
+/// Returns default settings with the wheel turned on or off.
+fn wheel_settings(wheel_enabled: bool) -> RuntimeSettings {
     let mut user_settings = ui::UserSettings::default();
     user_settings.gameplay.mouse_wheel_hotbar_scrolling = wheel_enabled;
     let mut settings = RuntimeSettings::default();
     settings.replace_user_settings(user_settings);
+    settings
+}
+
+/// Builds an app at slot 0 that collects real window events, without a renderer or server.
+fn wheel_app(wheel_enabled: bool) -> App {
     let mut player = PlayerRuntime(player_state::PlayerState::new(1));
     player.inventory.set_local_selected_slot(0);
 
@@ -37,7 +42,7 @@ fn wheel_app(wheel_enabled: bool) -> App {
         .init_resource::<PendingDeviceFrame>()
         .init_resource::<ItemUseRuntime>()
         .init_resource::<Time<Real>>()
-        .insert_resource(settings)
+        .insert_resource(wheel_settings(wheel_enabled))
         .insert_resource(player)
         .insert_resource(TestRouter(SemanticInputRouter::default()))
         .add_systems(Update, collect_raw_input);
@@ -164,6 +169,29 @@ fn a_trackpad_gesture_selects_one_slot_per_interval() {
     advance(&mut app, PRECISE_WHEEL_INTERVAL - almost);
     turn_wheel(&mut app, MouseScrollUnit::Pixel, -0.5);
     assert_eq!(frame(&mut app), Some(2), "after the interval");
+}
+
+/// The clock never moves here, so an interval started by the ignored motion would hold the next
+/// frame back.
+#[test]
+fn motion_ignored_while_the_wheel_is_off_does_not_start_the_interval() {
+    let mut app = wheel_app(false);
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -4.0);
+    assert_eq!(frame(&mut app), Some(0), "the wheel is off");
+    app.insert_resource(wheel_settings(true));
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -4.0);
+    assert_eq!(frame(&mut app), Some(1), "the wheel is on");
+}
+
+/// Precise motion dropped behind a notch in the same frame must not hold the next frame back.
+#[test]
+fn precise_motion_dropped_after_a_notch_does_not_start_the_interval() {
+    let mut app = wheel_app(true);
+    turn_wheel(&mut app, MouseScrollUnit::Line, -1.0);
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -4.0);
+    assert_eq!(frame(&mut app), Some(1), "only the notch");
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -4.0);
+    assert_eq!(frame(&mut app), Some(2), "the next frame");
 }
 
 /// Touch frames publish no ordered events, so the wheel reaches selection only through the
