@@ -57,7 +57,7 @@ require (
 )
 
 replace (
-	github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261225024337-af709099152d
+	github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261225031231-8ef2b195e413
 	github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261222212546-c8bf836f11a7
 )
 
