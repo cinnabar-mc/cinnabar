@@ -12,6 +12,7 @@ import unittest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows/ci.yml"
 CACHE_WORKFLOW = WORKFLOW.with_name("ci-cache.yml")
+CANCEL_WORKFLOW = WORKFLOW.with_name("ci-cancel.yml")
 
 
 def jobs():
@@ -36,6 +37,16 @@ class AggregatorTests(unittest.TestCase):
                   if not re.search(r"^    continue-on-error: true$", lines, re.MULTILINE)]
         self.assertTrue(gating)
         self.assertCountEqual(needed, gating)
+
+
+class CancelTests(unittest.TestCase):
+    def test_closing_a_pull_request_joins_its_ci_group(self):
+        """A different group would leave the closed pull request's run going."""
+        number = "github.event.pull_request.number"
+        [ci] = re.findall(r"^  group: ci-\$\{\{ ([^}]+) \}\}$", WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(ci.split(" || ")[0], number)
+        [cancel] = re.findall(r"^  group: (.+)$", CANCEL_WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(cancel, f"ci-${{{{ {number} }}}}")
 
 
 class GuardrailTests(unittest.TestCase):
