@@ -53,6 +53,14 @@ zip = { version = "7", default-features = false, features = ["deflate-flate2-zli
 [build-dependencies]
 sha2.workspace = true
 
+# ARM hardware dispatch keeps identical digests and falls back on CPUs without SHA2.
+# The build script matches so native builds share one sha2 feature set.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sha2 = { workspace = true, features = ["asm"] }
+
+[target.'cfg(target_arch = "aarch64")'.build-dependencies]
+sha2 = { workspace = true, features = ["asm"] }
+
 [dev-dependencies]
 image.workspace = true
 
