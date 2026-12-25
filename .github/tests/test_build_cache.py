@@ -335,7 +335,7 @@ class BudgetTests(unittest.TestCase):
     def test_observed_ci_archives_fit_their_budgets(self):
         """The largest observed Rust and Go archives must survive retention."""
         self.assertLessEqual(3_663_641_777, cache.budget("artifact", "build-v1-rust-Linux-X64-ci-"))
-        self.assertLessEqual(2_555_389_355, cache.budget("artifact", "build-v1-rust-Windows-X64-ci-"))
+        self.assertLessEqual(3_565_271_741, cache.budget("artifact", "build-v1-rust-Windows-X64-ci-"))
         self.assertLessEqual(2_173_649_337, cache.budget("cache", "build-v1-rust-macOS-ARM64-ci-"))
         self.assertLessEqual(857_488_115, cache.budget("artifact", "build-v1-go-Linux-X64-ci-"))
 
@@ -512,6 +512,28 @@ class ArchiveTests(unittest.TestCase):
                 restored = {path.relative_to(profile).as_posix()
                             for path in profile.rglob("*") if path.is_file()}
                 self.assertEqual(restored, set(kept))
+
+    def test_checkouts_no_lockfile_pins_are_left_out(self):
+        """Every update of a forked dependency would otherwise stay in each cache saved after it."""
+        pinned, fuzz, old = "94c588b" + "a" * 33, "3fa4120" + "b" * 33, "1234567"
+        kept = ["db/bevy-0123/packed-refs", "checkouts/bevy-0123/94c588b/Cargo.toml",
+                "checkouts/wgpu-4567/3fa4120/Cargo.toml"]
+        with tempfile.TemporaryDirectory() as temp:
+            root, home = Path(temp) / "source", Path(temp) / "home/git"
+            (root / "fuzz").mkdir(parents=True)
+            for lock, revision in (("Cargo.lock", pinned), ("fuzz/Cargo.lock", fuzz)):
+                (root / lock).write_text(f'source = "git+https://example.invalid/x?rev={revision}#{revision}"\n')
+            cache.command("git", "init", "-q", cwd=root)
+            self.assertIsNone(cache.pinned_revisions(root), "without tracked lockfiles nothing is stale")
+            cache.command("git", "add", ".", cwd=root)
+            for name in [*kept, f"checkouts/bevy-0123/{old}/Cargo.toml"]:
+                (home / name).parent.mkdir(parents=True, exist_ok=True)
+                (home / name).write_text("x")
+            entries = list(cache.cache_entries([str(home)], None, cache.pinned_revisions(root)))
+            files = {path.relative_to(home).as_posix() for _, _, path, keep in entries if keep and path.is_file()}
+            self.assertEqual(files, set(kept))
+            everything = {path for _, _, path, keep in cache.cache_entries([str(home)]) if keep}
+            self.assertIn(home / f"checkouts/bevy-0123/{old}/Cargo.toml", everything)
 
     def test_missing_or_failed_cargo_messages_keep_every_unit(self):
         """Without a complete record of the build's units, nothing may be pruned."""
@@ -692,7 +714,7 @@ class ArtifactRetentionTests(unittest.TestCase):
             env = {"RUNNER_TEMP": temporary, "CACHE_PREFIX": "compiler-", "CACHE_BUCKET": "linux-ci-",
                    "CACHE_PATHS": "source", "GITHUB_RUN_ID": "123"}
             names = []
-            def pack(paths, archive, live=None):
+            def pack(paths, archive, live=None, pinned=None):
                 """Create a small compressed archive without invoking a compiler."""
                 archive.write_bytes(b"archive")
             for attempt in ("1", "2"):
@@ -708,7 +730,7 @@ class ArtifactRetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             env = {"RUNNER_TEMP": temporary, "CACHE_PREFIX": "linux-ci-compiler-", "CACHE_BUCKET": "linux-ci-",
                    "CACHE_PATHS": "source"}
-            def pack(paths, archive, live=None):
+            def pack(paths, archive, live=None, pinned=None):
                 """Write an already compressed fixture archive that exceeds the allocation."""
                 archive.write_bytes(b"x" * 31)
             with patch.object(cache, "pack", side_effect=pack), patch.object(cache, "budget", return_value=30), \
