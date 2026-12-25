@@ -15,7 +15,7 @@ forbidden_artifacts = [
     "*.mcpack",
     "*.mcworld",
     "docs/*.csv",
-    "docs/*-build-timings.json",
+    "docs/*build-timings.json",
 ]
 
 # The only crates that may reach Bevy or wgpu, directly or through another crate, tests included.

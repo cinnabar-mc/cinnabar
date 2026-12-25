@@ -162,7 +162,9 @@ first, then deletes the new one and fails, with a job summary line, if it is ove
 budget. The JSON-UI editor site has its own bucket. Release buckets, used once a day,
 would be the first evicted there, so `package.yml` stores them as workflow artifacts
 instead, kept for three days with their own budgets; CI artifact buckets are kept for seven.
-A save warns from 90% of its budget. A failed save fails its CI job: fix it, never mask it.
+A save warns from 90% of its budget. A failed Rust or Go save in `ci.yml` or `ci-cache.yml` fails
+its job on every platform: fix it, never mask it. Only the `perf-ci`, `package.yml` and
+`jsonui-editor-pages.yml` saves are best-effort, so they can fail without failing their job.
 
 Linked test binaries are never cached, so pull requests build only the affected packages' tests.
 A bare `-p` subset unifies features differently and rebuilds cached dependencies, so
