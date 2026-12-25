@@ -851,9 +851,9 @@ fn a_rider_that_left_on_the_client_collides_with_its_vehicle() {
     );
 }
 
-/// A rider drawn from the staged or live mount lands where the same rider seated by the live
-/// tick draws, `alpha` of the way through the frame, so the local rider glides with its mount
-/// instead of holding the seat of the tick the mount last completed.
+/// A rider on the staged or live mount lands where the same rider seated by the live tick draws,
+/// `alpha` of the way through the frame, so the local rider glides with its mount instead of
+/// holding the seat of the tick the mount last completed.
 #[test]
 fn a_streamed_rider_draws_on_the_mount_s_eased_pose() {
     let mut store = player_on_boat(Some([1.0, 2.0, 0.5]), false);
@@ -897,105 +897,40 @@ fn a_rider_on_a_seated_mount_has_no_render_seat() {
     assert!(store.rider_render_seat(10, 0.5).is_none());
 }
 
-/// What a frame loop saw of a cart streaming one position per server tick while the local
-/// player rides it.
-struct CartRide {
-    /// The rider's drawn seat along x, per frame.
-    seat: Vec<f32>,
-    /// The cart's drawn position along x, per frame.
-    drawn: Vec<f32>,
-    /// The seat of the last completed tick and the staged cart pose, which picks read.
-    ticked: Vec<([f32; 3], Option<[f32; 3]>)>,
-}
-
-const FRAMES_PER_TICK: u32 = 6;
-
-/// Frames between consecutive position packets of a powered-rail cart, as a headless client
-/// at 120 frames per second received them from a local server: 50 ms apart on average, a frame
-/// or two early or late, and settled right at an actor tick's boundary, so each packet falls on
-/// one side of the boundary or the other.
-const PACKET_GAPS: [u32; 28] = [
-    6, 6, 5, 8, 5, 6, 5, 6, 8, 5, 6, 5, 8, 5, 6, 6, 5, 6, 7, 6, 6, 5, 8, 5, 6, 6, 5, 8,
-];
-
-/// Rides a minecart that moves 0.4 blocks per server tick, one packet per tick, arriving
-/// [`PACKET_GAPS`] frames apart from the frame after the first actor tick. `play_back` is
-/// whether the frame loop asks for the ridden cart's playback, as the client does every frame.
-fn ride_cart(play_back: bool) -> CartRide {
+/// Carts have no playback of their own: like every streamed mount, their three-tick easing keeps
+/// the rider at the server's pace while up to two packets in a row are lost.
+#[test]
+fn a_ridden_cart_keeps_its_pace_through_lost_packets() {
+    const FRAMES_PER_TICK: u16 = 4;
+    const BLOCKS_PER_TICK: f32 = 0.4;
     let mut store = player_on_boat(Some([0.0; 3]), false);
     store.actors.get_mut(&20).unwrap().entity_fact.native_class =
         assets::facts::entity::NativeEntityClass::Minecart;
-    let mut ride = CartRide {
-        seat: Vec::new(),
-        drawn: Vec::new(),
-        ticked: Vec::new(),
-    };
-    let mut arrival = FRAMES_PER_TICK;
-    let mut sequence = 10;
-    let mut sent = 0_usize;
-    let mut previous_ticks = 0;
-    for frame in 0..(160 * FRAMES_PER_TICK) {
-        while frame >= arrival {
+    let mut previous = None;
+    for tick in 1..120_u16 {
+        if !matches!(tick % 10, 4 | 5 | 8) {
             let mut movement = super::tests::network_move(20, 5.0, false);
             let ActorEvent::Move(ref mut event) = movement else {
                 unreachable!()
             };
-            event.position[0] = Some(10.0 + 0.4 * sent as f32);
-            sequence += 1;
-            store.apply(1, sequence, movement);
-            arrival += PACKET_GAPS[sent % PACKET_GAPS.len()];
-            sent += 1;
+            event.position[0] = Some(10.0 + BLOCKS_PER_TICK * f32::from(tick));
+            store.apply(1, 10 + u64::from(tick), movement);
         }
-        let elapsed = f64::from(frame + 1) / f64::from(FRAMES_PER_TICK);
-        let ticks = elapsed as u32 - previous_ticks;
-        previous_ticks = elapsed as u32;
-        let alpha = elapsed.fract() as f32;
-        store.predict_remote_motion(ticks);
-        if play_back {
-            store.play_back_mounts(alpha, 10);
+        for frame in 0..FRAMES_PER_TICK {
+            let ticks = u32::from(frame == 0);
+            let alpha = f32::from(frame) / f32::from(FRAMES_PER_TICK);
+            store.predict_remote_motion(ticks);
+            let seat = store.rider_render_seat(10, alpha).unwrap().into_inner()[0];
+            store.advance_interpolation_frame(ticks);
+            let step = previous
+                .replace(seat)
+                .map_or(0.0, |previous| seat - previous);
+            let pace = BLOCKS_PER_TICK / f32::from(FRAMES_PER_TICK);
+            // The easing needs a few seconds of travel to settle at its steady lag.
+            assert!(
+                tick < 60 || (step - pace).abs() < pace * 0.001,
+                "tick {tick}, frame {frame}: {step} against {pace}"
+            );
         }
-        let seat = store.rider_render_seat(10, alpha).unwrap().into_inner();
-        ride.ticked.push((
-            store.rider_seat_pose(10).unwrap().0,
-            store.pick_pose(20).map(|pose| pose.position),
-        ));
-        store.advance_interpolation_frame(ticks);
-        ride.seat.push(seat[0]);
-        ride.drawn.push(
-            store
-                .get(20)
-                .unwrap()
-                .interpolated_position(alpha)
-                .unwrap()
-                .into_inner()[0],
-        );
     }
-    ride
-}
-
-/// The rider and the cart it rides draw at the cart's steady pace however the packets'
-/// arrivals fall against the actor ticks, and the rider stays on its cart.
-#[test]
-fn a_ridden_cart_draws_at_a_steady_pace_despite_arrival_jitter() {
-    let ride = ride_cart(true);
-    let pace = 0.4 / FRAMES_PER_TICK as f32;
-    for frame in 60..150 {
-        let seat_step = ride.seat[frame] - ride.seat[frame - 1];
-        let drawn_step = ride.drawn[frame] - ride.drawn[frame - 1];
-        assert!(
-            (seat_step - pace).abs() < pace * 0.15,
-            "frame {frame}: seat step {seat_step} against {pace}"
-        );
-        assert!(
-            (seat_step - drawn_step).abs() < 0.00001,
-            "frame {frame}: seat {seat_step} and cart {drawn_step} move apart"
-        );
-    }
-}
-
-/// The playback changes what is drawn, never the seat a rider sends or the staged cart pose
-/// picks read: those keep the vanilla actor ticks.
-#[test]
-fn cart_playback_leaves_ticked_seats_and_picks_alone() {
-    assert_eq!(ride_cart(true).ticked, ride_cart(false).ticked);
 }

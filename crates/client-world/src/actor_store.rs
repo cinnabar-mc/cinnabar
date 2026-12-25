@@ -238,9 +238,6 @@ impl ActorSnapshot {
     /// or `None` when a component is not finite.
     #[must_use]
     pub fn interpolated_position(&self, alpha: f32) -> Option<Presented<[f32; 3]>> {
-        if self.status.render_position.is_some() {
-            return self.status.render_position;
-        }
         let mut position = std::array::from_fn(|axis| {
             self.previous_pose.position[axis]
                 + (self.position[axis] - self.previous_pose.position[axis]) * alpha
@@ -822,7 +819,6 @@ pub(crate) struct ActorStore {
     /// Staged vehicle and collision motion, sorted by runtime id and reused across frames.
     pick_states: Vec<movement_interpolation::PickState>,
     picks_ahead: bool,
-    mount_playback: mount_playback::MountPlaybacks,
     hands: LocalHands,
     view: ActorView,
     notices: ActorNotices,
@@ -858,7 +854,6 @@ mod unspawned_local;
 pub use movement_flags::MovementFlagUpdate;
 mod lightning;
 mod mount;
-mod mount_playback;
 mod movement_interpolation;
 #[cfg(test)]
 mod painting_tests;

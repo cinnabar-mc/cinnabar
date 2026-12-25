@@ -155,7 +155,7 @@ pub fn advance_presentation_state(
                     .is_none_or(|health| health.current > 0.0)
         },
     );
-    bob.advance(view.render_eye_translation(), on_ground, alive, dt);
+    bob.advance(view.eye_translation(), on_ground, alive, dt);
     hand.legacy_effect = None;
     let subject = client_world
         .as_ref()
@@ -312,7 +312,7 @@ pub fn update_screen_overlays(
             collisions.registry(stream.network_id_mode()),
             registry_changed,
             stream.current_dimension(),
-            view.render_eye_translation(),
+            view.eye_translation(),
         ),
         _ => HeadMedium::Air,
     };
@@ -423,7 +423,7 @@ pub fn apply_camera_presentation(
     let context = ViewContext {
         base,
         subject: Transform {
-            translation: view.render_eye_translation(),
+            translation: view.eye_translation(),
             rotation: view.player_camera_rotation(),
             ..Transform::IDENTITY
         },

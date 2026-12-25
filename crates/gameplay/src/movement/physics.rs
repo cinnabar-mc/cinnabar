@@ -276,10 +276,6 @@ struct RetainedTicks {
 #[derive(Debug, Clone)]
 struct ViewOffsets {
     previous_position: Vec3,
-    /// Where the rider draws on its streamed mount this frame, set after the mount's staged
-    /// motion; presentation only, so neither the seat the ticks report nor the interpolated
-    /// feet and eye that picks and interactions read are touched.
-    ride_render_feet: Option<[f32; 3]>,
     eye_offset: eye::LocalEyeOffset,
     visual_correction: visual_correction::VisualCorrection,
 }
@@ -407,7 +403,6 @@ impl Default for LocalPhysicsController {
             state: None,
             view: ViewOffsets {
                 previous_position: Vec3::ZERO,
-                ride_render_feet: None,
                 eye_offset: eye::LocalEyeOffset::default(),
                 visual_correction: visual_correction::VisualCorrection::default(),
             },

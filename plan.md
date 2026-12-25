@@ -455,6 +455,9 @@ Vehicles:
   paddling input flags from the keyboard, and how it handles server motion of a predicted boat, are
   unverified. Open: horse prediction and boat-to-boat collision.
 - Vehicle corrections ease the drawn boat, mounted eye and picks, not the heading. Unverified on the retail client.
+- Riding a mount the server moves: the drawn rider, camera and pick origin follow the mount's eased
+  seat, while sent positions stay on the ticked seat. No live comparison with the retail client yet;
+  a mount that is itself riding another still steps its rider once per tick.
 - Boat hulls' depth-only water box, incomplete: vanilla drops it while the block above the boat is
   liquid. A shader pack that draws water still shows it in the hull. Authored hulls get no box,
   unverified against vanilla. Depth-tested mod highlights leave out the parts of the hull and riders
@@ -619,8 +622,7 @@ Equipment and attachables:
   including correct player-origin conversion and frame interpolation. Keep visual eye height and the
   protocol movement offset as separate owned facts.
   - Minecarts: native client qualification of scaled/custom carts and slope/curve motion is
-    incomplete. The cart the local player rides draws two ticks behind its phase-locked arrivals so
-    packet timing does not change its pace; that delay is provisional.
+    incomplete.
   - Specialized projectile and vehicle movement, other remote-player packet modes, stance and riding
     update timing, partially loaded terrain, and matched packet-stream replay acceptance are
     incomplete.

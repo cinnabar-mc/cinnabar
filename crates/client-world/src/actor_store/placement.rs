@@ -218,8 +218,8 @@ impl ActorStore {
 
     /// Feet of `rider_unique_id` on its mount's seat as the mount draws this frame, `alpha`
     /// of the way through the actor clock's tick: the mount's staged or live previous and
-    /// current poses, eased as its own render eases them. Use it only to draw the rider, since
-    /// the rider's sent position keeps the seat of the tick the mount last completed.
+    /// current poses, eased as its own render eases them. The view and picks read it; the
+    /// rider's sent position keeps the seat of the tick the mount last completed.
     /// `None` when the seat is unknown, the mount is itself seated, or the client predicts the
     /// mount's pose on the rider's own clock, which the rider already follows.
     pub(crate) fn rider_render_seat(
@@ -251,10 +251,6 @@ impl ActorStore {
             ),
         };
         let yaw = previous_yaw + wrap_degrees(yaw - previous_yaw) * alpha;
-        let feet = mount
-            .status
-            .render_position
-            .map_or(feet, Presented::into_inner);
         let (seat, _) = self.rider_seat_on(rider_unique_id, feet, yaw)?;
         seat.iter()
             .all(|axis| axis.is_finite())

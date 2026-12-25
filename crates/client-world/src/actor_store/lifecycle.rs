@@ -164,7 +164,6 @@ impl ActorStore {
             },
             pick_states: Vec::new(),
             picks_ahead: false,
-            mount_playback: Default::default(),
             hands: LocalHands {
                 local_hands: [None, None],
                 local_equipment_count: 0,

@@ -132,10 +132,6 @@ impl ActorStore {
                 movement.teleported,
             );
         }
-        if actor.is_minecart() {
-            self.mount_playback
-                .record(movement.runtime_id, movement.teleported, received.position);
-        }
         actor.movement_revision = sequence;
         actor.teleported = movement.teleported;
         actor.status.teleports += u64::from(movement.teleported);

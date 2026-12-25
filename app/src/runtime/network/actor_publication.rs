@@ -72,8 +72,8 @@ pub(crate) struct ActorObservations<'w> {
 pub(crate) fn advance_actor_motion(
     mut world: ResMut<ClientWorld>,
     mut state: ResMut<client_presentation::actor_publication::ActorFrameState>,
-    mut physics: Option<ResMut<LocalPhysicsController>>,
-    mut view: Option<ResMut<client_presentation::local_player::LocalViewPose>>,
+    physics: Option<Res<LocalPhysicsController>>,
+    view: Option<ResMut<client_presentation::local_player::LocalViewPose>>,
     effects: Option<Res<client_interaction::movement::LocalMovementEffectTimeline>>,
     time: Res<Time<Real>>,
 ) {
@@ -86,27 +86,26 @@ pub(crate) fn advance_actor_motion(
             .as_deref()
             .and_then(|physics| physics.predicted_vehicle_feed()),
     );
-    // The mount's motion for this frame is staged, so the rider can be drawn on it before
-    // the camera resolves; the ticked seat would hold until the next tick and step. Only the
-    // drawn pose moves: picks and interactions keep the ticked eye.
-    let Some(physics) = physics.as_deref_mut() else {
-        if let Some(view) = view.as_deref_mut() {
-            view.set_ride_render_offset(Vec3::ZERO);
-        }
-        return;
-    };
-    let seat = world
-        .stream()
-        .zip(state.motion_step())
-        .and_then(|(stream, step)| {
-            stream
-                .authority()
-                .local_rider_render_seat(step.partial_tick)
-        });
-    physics.set_streamed_ride_render(seat.map(client_world::Presented::into_inner));
-    if let Some(view) = view.as_deref_mut() {
-        view.set_ride_render_offset(Vec3::from_array(physics.ride_render_offset()));
+    // The mount's motion for this frame is staged, so the rider moves onto it before the camera
+    // and picks resolve; its ticked seat would hold until the next tick and then step.
+    if let Some(mut view) = view {
+        let offset = streamed_ride_offset(&world, &state, physics.as_deref());
+        view.set_ride_offset(offset.unwrap_or(Vec3::ZERO));
     }
+}
+
+/// How far this frame's streamed mount carries its rider off the ticked seat that physics
+/// keeps and sends. `None` off a mount, or on one the rider's own physics eases.
+fn streamed_ride_offset(
+    world: &ClientWorld,
+    state: &client_presentation::actor_publication::ActorFrameState,
+    physics: Option<&LocalPhysicsController>,
+) -> Option<Vec3> {
+    let physics = physics.filter(|physics| physics.mode() == sim::MovementMode::Riding)?;
+    let alpha = state.motion_step()?.partial_tick;
+    let seat = world.stream()?.authority().local_rider_render_seat(alpha)?;
+    let ticked = physics.render_feet_position()?;
+    Some(Vec3::from_array(seat.into_inner()) - Vec3::from_array(ticked))
 }
 
 /// Records the actor clock only after the corresponding live motion has completed.
