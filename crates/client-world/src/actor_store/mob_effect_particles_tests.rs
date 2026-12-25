@@ -130,7 +130,7 @@ fn ambient_and_invisible_mobs_emit_their_own_effect_less_often() {
         assert!(swirls.iter().all(|swirl| {
             swirl.effect.as_ref() == effect.identifier()
                 && swirl.actor_unique_id.is_none()
-                && rgb(swirl) == EFFECT_COLORS[usize::from(POISON)]
+                && rgb(swirl) == EFFECT_SWIRLS[usize::from(POISON)].color
         }));
     }
 }
@@ -141,7 +141,7 @@ fn each_swirl_shows_one_of_up_to_eight_effects_without_blending() {
     let shown: BTreeSet<_> = swirls(&mut mob(&effects), 1_000).iter().map(rgb).collect();
     assert_eq!(
         shown,
-        BTreeSet::from_iter(EFFECT_COLORS[1..=8].iter().copied())
+        BTreeSet::from_iter(EFFECT_SWIRLS[1..=8].iter().map(|swirl| swirl.color))
     );
 
     let mixed = swirls(&mut mob(&[(SPEED, false), (POISON, true)]), 1_000);
@@ -154,22 +154,51 @@ fn each_swirl_shows_one_of_up_to_eight_effects_without_blending() {
         BTreeSet::from([
             (
                 ParticleEffect::MobspellEmitter.identifier().to_owned(),
-                EFFECT_COLORS[usize::from(SPEED)]
+                EFFECT_SWIRLS[usize::from(SPEED)].color
             ),
             (
                 ParticleEffect::MobspellAmbient.identifier().to_owned(),
-                EFFECT_COLORS[usize::from(POISON)]
+                EFFECT_SWIRLS[usize::from(POISON)].color
             ),
         ])
     );
 }
 
+/// Effects 31 to 36 have their own particles; their neighbours keep the shared ones.
+#[test]
+fn omens_and_death_effects_emit_their_own_particles() {
+    for (id, name) in [
+        (30, "mobspell"),
+        (31, "trial_omen"),
+        (32, "wind_charged"),
+        (33, "weaving"),
+        (34, "oozing"),
+        (35, "infested"),
+        (36, "raid_omen"),
+        (37, "mobspell"),
+    ] {
+        for (ambient, form) in [(false, "emitter"), (true, "ambient")] {
+            let expected = format!("minecraft:{name}_{form}");
+            let swirls = swirls(&mut mob(&[(id, ambient)]), 400);
+            assert!(!swirls.is_empty(), "{expected}");
+            for swirl in &swirls {
+                assert_eq!(swirl.effect.as_ref(), expected.as_str(), "effect {id}");
+                assert_eq!(rgb(swirl), EFFECT_SWIRLS[usize::from(id)].color);
+            }
+        }
+    }
+}
+
 #[test]
 fn unknown_effect_ids_use_the_empty_effect_color() {
-    for id in [EFFECT_COLORS.len() as u8, EFFECT_ID_MASK as u8] {
+    for id in [EFFECT_SWIRLS.len() as u8, EFFECT_ID_MASK as u8] {
         let swirls = swirls(&mut mob(&[(id, false)]), 100);
         assert!(!swirls.is_empty());
-        assert!(swirls.iter().all(|swirl| rgb(swirl) == EFFECT_COLORS[0]));
+        assert!(
+            swirls
+                .iter()
+                .all(|swirl| rgb(swirl) == EFFECT_SWIRLS[0].color)
+        );
     }
 }
 
@@ -195,6 +224,39 @@ fn swirls_fill_the_enlarged_collision_box_from_the_feet_up() {
         64.0 + HEIGHT < top && top <= 64.0 + HEIGHT * SPREAD,
         "{top}"
     );
+}
+
+/// The lid lengthens only one side of the box, but swirls spread by it on both.
+#[test]
+fn a_sideways_open_shulker_spreads_swirls_by_its_longer_side() {
+    for (face, lid_axis) in [(2, 2), (4, 0)] {
+        let mut store = actor("minecraft:shulker", &[(POISON, false)]);
+        for (key, value) in [
+            (ActorDataKey::AttachFace, ActorMetadataValue::Byte(face)),
+            (ActorDataKey::PeekID, ActorMetadataValue::Int(100)),
+        ] {
+            update(
+                &mut store,
+                ActorMetadata {
+                    key: key.wire_value(),
+                    value,
+                },
+            );
+        }
+        // Lets the lid open fully first.
+        swirls(&mut store, 20);
+        let open = swirls(&mut store, 2_000);
+        for axis in [0, 2] {
+            let reach = open
+                .iter()
+                .map(|swirl| swirl.position[axis].abs())
+                .fold(0.0, f32::max);
+            assert!(
+                (1.0..=SPREAD).contains(&reach),
+                "lid axis {lid_axis}, axis {axis}: {reach}"
+            );
+        }
+    }
 }
 
 #[test]

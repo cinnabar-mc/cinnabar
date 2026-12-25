@@ -720,9 +720,12 @@ Particles and actor events:
 - Open: matched redstone-ring/trail and white-cloud [particle
   material](docs/reference/particle-materials.md) frames, and matched native captures of animal-feed
   crumbs and remote drinking.
-- Potion swirls follow the synced visible effects of mobs and players. Open: matched retail frames
-  and emission rates, the older effect colours of worlds pinned to a pre-1.20 base version, and
-  ordinary non-mob actors such as balloons, which would also emit if a server gave them effects.
+- Potion swirls follow the synced visible effects of mobs and players, with their own particles for
+  trial omen, raid omen, wind charged, weaving, oozing and infested. Open: matched retail frames and
+  emission rates, the older effect colours of worlds pinned to a pre-1.20 base version, ordinary
+  non-mob actors such as balloons, which would also emit if a server gave them effects, and the
+  local player's swirls after a dimension change, which drops its metadata until the server resends
+  it.
 - Pack-declared particle materials draw with their own blend factors, inherited and merged across
   packs. Unverified: no retail side-by-side comparison. Open: `DisableCulling`, `+name`
   declarations, and all blended particles, stock or custom, blending in the linear view instead of

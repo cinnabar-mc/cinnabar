@@ -1,6 +1,13 @@
 //! Fixed-tick potion swirls around mobs and players with visible status effects.
 
-use assets::facts::{ParticleEffect, entity::NativeEntityClass};
+use assets::facts::{
+    ParticleEffect::{
+        self, InfestedAmbient, InfestedEmitter, MobspellAmbient, MobspellEmitter, OozingAmbient,
+        OozingEmitter, RaidOmenAmbient, RaidOmenEmitter, TrialOmenAmbient, TrialOmenEmitter,
+        WeavingAmbient, WeavingEmitter, WindChargedAmbient, WindChargedEmitter,
+    },
+    entity::NativeEntityClass,
+};
 use protocol::{ActorMetadataValue, SpawnParticleEffectEvent};
 use protocol_ids::{ActorDataKey, ActorFlag};
 
@@ -22,46 +29,66 @@ const EFFECT_BITS: u32 = 7;
 const PACKED_EFFECTS_MASK: u64 = (1 << (8 * EFFECT_BITS)) - 1;
 const EFFECT_ID_MASK: u64 = 0x3f;
 
-/// RGB particle colour by effect id. The first entry also stands in for unknown ids.
-const EFFECT_COLORS: [u32; 38] = [
-    0x385dc6, // empty
-    0x33ebff, // speed
-    0x8bafe0, // slowness
-    0xd9c043, // haste
-    0x4a4217, // mining fatigue
-    0xffc700, // strength
-    0xf82423, // instant health
-    0xa9656a, // instant damage
-    0xfdff84, // jump boost
-    0x551d4a, // nausea
-    0xcd5cab, // regeneration
-    0x9146f0, // resistance
-    0xff9900, // fire resistance
-    0x98dac0, // water breathing
-    0xf6f6f6, // invisibility
-    0x1f1f23, // blindness
-    0xc2ff66, // night vision
-    0x587653, // hunger
-    0x484d48, // weakness
-    0x87a363, // poison
-    0x736156, // wither
-    0xf87d23, // health boost
-    0x2552a5, // absorption
-    0xf82423, // saturation
-    0xceffff, // levitation
-    0x4e9331, // fatal poison
-    0x1dc2d1, // conduit power
-    0xf3cfb9, // slow falling
-    0x0b6138, // bad omen
-    0x44ff44, // village hero
-    0x44ff44, // darkness
-    0x16a6a6, // trial omen
-    0xbdc9ff, // wind charged
-    0x78695a, // weaving
-    0x99ffa3, // oozing
-    0x8c9b8c, // infested
-    0xde4058, // raid omen
-    0x00ffee, // breath of the nautilus
+/// The RGB tint and particles of one status effect's swirls.
+struct EffectSwirl {
+    color: u32,
+    emitter: ParticleEffect,
+    ambient: ParticleEffect,
+}
+
+/// A swirl with the particles most effects share.
+const fn shared(color: u32) -> EffectSwirl {
+    custom(color, MobspellEmitter, MobspellAmbient)
+}
+
+const fn custom(color: u32, emitter: ParticleEffect, ambient: ParticleEffect) -> EffectSwirl {
+    EffectSwirl {
+        color,
+        emitter,
+        ambient,
+    }
+}
+
+/// Swirls by effect id. The first entry also stands in for unknown ids.
+static EFFECT_SWIRLS: [EffectSwirl; 38] = [
+    shared(0x385dc6), // empty
+    shared(0x33ebff), // speed
+    shared(0x8bafe0), // slowness
+    shared(0xd9c043), // haste
+    shared(0x4a4217), // mining fatigue
+    shared(0xffc700), // strength
+    shared(0xf82423), // instant health
+    shared(0xa9656a), // instant damage
+    shared(0xfdff84), // jump boost
+    shared(0x551d4a), // nausea
+    shared(0xcd5cab), // regeneration
+    shared(0x9146f0), // resistance
+    shared(0xff9900), // fire resistance
+    shared(0x98dac0), // water breathing
+    shared(0xf6f6f6), // invisibility
+    shared(0x1f1f23), // blindness
+    shared(0xc2ff66), // night vision
+    shared(0x587653), // hunger
+    shared(0x484d48), // weakness
+    shared(0x87a363), // poison
+    shared(0x736156), // wither
+    shared(0xf87d23), // health boost
+    shared(0x2552a5), // absorption
+    shared(0xf82423), // saturation
+    shared(0xceffff), // levitation
+    shared(0x4e9331), // fatal poison
+    shared(0x1dc2d1), // conduit power
+    shared(0xf3cfb9), // slow falling
+    shared(0x0b6138), // bad omen
+    shared(0x44ff44), // village hero
+    shared(0x44ff44), // darkness
+    custom(0x16a6a6, TrialOmenEmitter, TrialOmenAmbient),
+    custom(0xbdc9ff, WindChargedEmitter, WindChargedAmbient),
+    custom(0x78695a, WeavingEmitter, WeavingAmbient),
+    custom(0x99ffa3, OozingEmitter, OozingAmbient),
+    custom(0x8c9b8c, InfestedEmitter, InfestedAmbient),
+    custom(0xde4058, RaidOmenEmitter, RaidOmenAmbient),
+    shared(0x00ffee), // breath of the nautilus
 ];
 
 impl ActorSnapshot {
@@ -118,7 +145,7 @@ impl ActorSnapshot {
         }
 
         let (min, max) = self.bounding_box_at([0.0; 3])?;
-        let width = (max[0] - min[0]) * SPREAD;
+        let width = (max[0] - min[0]).max(max[2] - min[2]) * SPREAD;
         let height = (max[1] - min[1]) * SPREAD;
         let [x, y, z] = self.position;
         let position = [
@@ -126,18 +153,18 @@ impl ActorSnapshot {
             y + next_unit(&mut seed) * height,
             z + (next_unit(&mut seed) - 0.5) * width,
         ];
-        let [_, red, green, blue] = EFFECT_COLORS
+        let swirl = EFFECT_SWIRLS
             .get(((effect >> 1) & EFFECT_ID_MASK) as usize)
-            .unwrap_or(&EFFECT_COLORS[0])
-            .to_be_bytes();
+            .unwrap_or(&EFFECT_SWIRLS[0]);
+        let [_, red, green, blue] = swirl.color.to_be_bytes();
         Some(SpawnParticleEffectEvent {
             dimension,
             actor_unique_id: None,
             position,
             effect: if ambient {
-                ParticleEffect::MobspellAmbient
+                swirl.ambient
             } else {
-                ParticleEffect::MobspellEmitter
+                swirl.emitter
             }
             .identifier()
             .into(),
