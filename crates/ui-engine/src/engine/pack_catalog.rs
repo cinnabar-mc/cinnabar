@@ -165,7 +165,7 @@ impl CatalogPolicy {
         for files in layers {
             for (_, bytes) in files
                 .iter()
-                .filter(|(path, _)| path == json_ui::UI_DEFS_PATH)
+                .filter(|(path, _)| path.eq_ignore_ascii_case(json_ui::UI_DEFS_PATH))
             {
                 if let Ok(paths) = Catalog::declared_paths(bytes) {
                     catalog.include_paths(paths);

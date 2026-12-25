@@ -16,7 +16,7 @@ pub(super) fn flags(backend: Backend) -> wgpu::Backends {
 
 /// Filters the single policy order by the compiled or explicitly requested backend mask.
 pub(super) fn backends(mask: wgpu::Backends) -> Vec<Backend> {
-    Backend::AVAILABLE
+    Backend::ALL
         .iter()
         .copied()
         .filter(|backend| mask.contains(flags(*backend)))
@@ -31,17 +31,17 @@ pub(super) fn identity(adapter: &wgpu::Adapter) -> Adapter {
     let driver_version = if info.backend == wgpu::Backend::Vulkan {
         // SAFETY: This read-only properties query borrows the live adapter and its instance.
         if let Some(native) = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() } {
+            // SAFETY: The physical device comes from this same live instance.
             let properties = unsafe {
                 native
                     .shared_instance()
                     .raw_instance()
                     .get_physical_device_properties(native.raw_physical_device())
             };
-            if cfg!(windows) && info.vendor == launcher::graphics_backend::INTEL_PCI_VENDOR {
-                format!(
-                    "{}.{}",
-                    properties.driver_version >> 14,
-                    properties.driver_version & 0x3fff
+            if cfg!(windows) {
+                launcher::graphics_backend::windows_vulkan_driver_version(
+                    info.vendor,
+                    properties.driver_version,
                 )
             } else {
                 properties.driver_version.to_string()
@@ -116,14 +116,13 @@ pub(super) fn instance(
 ) -> wgpu::Instance {
     let mut descriptor = wgpu::InstanceDescriptor {
         backends: flags(backend),
-        flags: backend_instance_flags(backend, settings.instance_flags, cfg!(debug_assertions))
-            .with_env(),
+        flags: instance_flags(settings.instance_flags, cfg!(debug_assertions)),
         memory_budget_thresholds: settings.instance_memory_budget_thresholds,
         backend_options: Default::default(),
         display,
     };
     #[cfg(target_os = "macos")]
-    if env_compat::var("CINNABAR_ASYNC_PRESENT").as_deref() != Ok("0") {
+    if std::env::var("CINNABAR_ASYNC_PRESENT").as_deref() != Ok("0") {
         descriptor
             .flags
             .insert(wgpu::InstanceFlags::METAL_ASYNC_WINDOWED_PRESENTATION);
@@ -137,14 +136,15 @@ pub(super) fn instance(
     wgpu::Instance::new(descriptor)
 }
 
-/// Applies Bevy's release validation policy to the selected backend. The caller reapplies
-/// wgpu's environment overrides after this default, including explicit indirect validation.
-fn backend_instance_flags(
-    backend: Backend,
-    mut flags: wgpu::InstanceFlags,
-    debug: bool,
-) -> wgpu::InstanceFlags {
-    if !debug && backend != Backend::Dx12 {
+/// The build's default flags with wgpu's environment overrides applied last.
+fn instance_flags(flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
+    default_instance_flags(flags, debug).with_env()
+}
+
+/// Drops indirect validation from release builds. On DX12 it also patches the base vertex and first
+/// instance of indirect draws into the index builtins, so no indirect draw may rely on those.
+fn default_instance_flags(mut flags: wgpu::InstanceFlags, debug: bool) -> wgpu::InstanceFlags {
+    if !debug {
         flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
     }
     flags

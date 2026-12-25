@@ -58,7 +58,7 @@ impl LocalPlayerSkin {
             }
         };
         let mut skin = Self::from_rgba8(rgba8, side, display_name);
-        let catalog = catalog::load(layout, &skin);
+        let catalog = catalog::load_equipped(layout, &skin);
         let selected = catalog.selected_skin().and_then(|selected| {
             if !has_asset && selected.id == "current" {
                 catalog

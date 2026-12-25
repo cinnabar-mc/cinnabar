@@ -43,6 +43,7 @@ pub fn draws_menu(view: &MenuView) -> bool {
                     | MenuScreen::Profile
                     | MenuScreen::Inbox
                     | MenuScreen::Friends
+                    | MenuScreen::Replays
                     | MenuScreen::Play
                     | MenuScreen::Social
                     | MenuScreen::Servers
@@ -173,19 +174,10 @@ impl OreUiScreen {
             .originals
             .clone()
             .filter(|_| self.look == Look::Originals);
-        let mut editor = Canvas::new(
-            &mut *frame.nodes,
-            &mut *frame.next,
-            &mut *frame.layouts,
-            frame.font,
-            self.accessibility_metrics(frame.metrics),
-            frame.solid_page,
-            originals.as_deref(),
-        );
+        let mut editor = Canvas::for_frame(self, frame, originals.as_deref());
         editor.appearance = theme::Appearance::from_dark(self.dark_mode);
         editor.artwork = Some(artwork);
         editor.capture_focus = true;
-        editor.seconds = frame.now;
         editor.surface = paint.surface;
         editor.transitions = Some(&mut self.transitions);
         dressing_room::draw_overlay(&mut editor, view, size, paint.dressing_filter_anchor)?;
@@ -194,7 +186,7 @@ impl OreUiScreen {
             hits: editor.hits,
             focus,
             focus_targets: editor.focus_targets,
-            focus_landmarks: editor.focus_landmarks,
+            focus_landmarks: editor.landmarks.regions,
             spots: editor.spots,
         })
     }
@@ -232,27 +224,18 @@ impl Screen for OreUiScreen {
             .filter(|_| self.look == Look::Originals);
         let offsets = scrolls.offsets().clone();
         let seconds = frame.now;
-        let mut canvas = Canvas::new(
-            &mut *frame.nodes,
-            &mut *frame.next,
-            &mut *frame.layouts,
-            frame.font,
-            self.accessibility_metrics(frame.metrics),
-            frame.solid_page,
-            originals.as_deref(),
-        );
+        let mut canvas = Canvas::for_frame(self, frame, originals.as_deref());
         self.dark_mode = view.settings_options.oreui_dark_mode();
         canvas.appearance = theme::Appearance::from_dark(self.dark_mode);
         canvas.offsets = offsets;
         canvas.artwork = Some(artwork);
         canvas.title_artwork = title_artwork;
-        canvas.seconds = seconds;
         canvas.slider_tracks = geometry.slider_tracks;
         canvas.focus_targets = geometry.focus_targets;
-        canvas.focus_landmarks = geometry.focus_landmarks;
+        canvas.landmarks.regions = geometry.focus_landmarks;
         canvas.slider_tracks.clear();
         canvas.focus_targets.clear();
-        canvas.focus_landmarks.clear();
+        canvas.landmarks.regions.clear();
         self.transitions.begin_frame(
             view.settings.control_activation,
             view.settings.control_activation_navigation,
@@ -309,8 +292,7 @@ impl Screen for OreUiScreen {
                     canvas.capture_focus = true;
                     let rollback = (canvas.nodes.len(), *canvas.next);
                     for attempt in 0..2 {
-                        character_preview =
-                            home::draw(&mut canvas, view, size, portrait, translate)?;
+                        character_preview = home::draw(&mut canvas, view, size, portrait)?;
                         if !scroll_focus::reveal(&mut canvas, scrolls, view) || attempt == 1 {
                             break;
                         }
@@ -360,16 +342,17 @@ impl Screen for OreUiScreen {
                     }
                     focus = Some(focus_actions(&canvas));
                 }
+                MenuScreen::Replays => {
+                    focus = Some(paint_revealing(&mut canvas, scrolls, view, |canvas| {
+                        super::replays::draw(canvas, view, size)
+                    })?);
+                }
                 MenuScreen::Settings => {
-                    if self.settings_state.query != view.settings_query {
-                        scrolls.scroll_to_start(settings::SEARCH_SCROLL_KEY);
-                        canvas
-                            .offsets
-                            .insert(settings::SEARCH_SCROLL_KEY.to_owned(), 0.0);
-                        self.settings_state.query.clone_from(&view.settings_query);
-                    }
                     let section = SettingSection::from_index(view.settings.section)
                         .unwrap_or(SettingSection::Accessibility);
+                    let focused = self
+                        .settings_state
+                        .prepare(&mut canvas, view, scrolls, section);
                     canvas
                         .transitions
                         .as_deref_mut()
@@ -385,7 +368,8 @@ impl Screen for OreUiScreen {
                             artwork.get(&view.feeds.profile.picture_path).copied(),
                             &mut self.settings_state,
                         )?;
-                        let adjusted = scroll_focus::reveal(&mut canvas, scrolls, view);
+                        let adjusted =
+                            scroll_focus::reveal_action(&mut canvas, scrolls, view, focused);
                         if !adjusted || attempt == 1 {
                             break;
                         }
@@ -438,7 +422,7 @@ impl Screen for OreUiScreen {
             geometry: MenuGeometry {
                 slider_tracks: canvas.slider_tracks,
                 focus_targets: canvas.focus_targets,
-                focus_landmarks: canvas.focus_landmarks,
+                focus_landmarks: canvas.landmarks.regions,
             },
             scrolls: canvas.scrolls,
             spots: canvas.spots,

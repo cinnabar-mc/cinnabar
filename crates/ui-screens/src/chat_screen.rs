@@ -364,7 +364,7 @@ impl ChatScreen {
             button2: "Cancel".to_owned(),
         });
         let context = json_ui::form_context(&model, &crate::menu_screens::retail_context());
-        let data = json_ui::form_data_source(&model);
+        let data = json_ui::form_data_source(&model, &context);
         let state = json_ui::ViewState::default();
         let drawn = engine.render_screen(
             "popup_dialog.modal_dialog_popup",
@@ -417,6 +417,11 @@ impl ChatScreen {
         self.link_hits.clear();
         self.link_generation = None;
         self.pointer = None;
+    }
+
+    /// Whether the last frame drew the open chat.
+    pub fn drawn(&self) -> bool {
+        self.open
     }
 
     /// What a press at the window-logical `position` hits on the open chat.

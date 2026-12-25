@@ -14,7 +14,7 @@ fn new_cache(root: &Path) -> CodeCache {
 }
 
 fn prepare(cache: &CodeCache) -> Use {
-    cache.prepare(|_| Ok(PLENTY))
+    cache.prepare(|_| Ok(PLENTY), None)
 }
 
 /// Stands in for the translator publishing the cache file `name` of `bytes` bytes.
@@ -211,6 +211,36 @@ fn an_oversized_generation_is_deleted_and_never_sealed() {
     assert_eq!(prepare(&cache).mode(), Mode::Off);
 }
 
+/// The limit must admit the bundled server's measured cache file, or no generation ever seals.
+#[test]
+fn a_generation_of_the_bundled_servers_size_seals() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = new_cache(root.path());
+    let used = prepare(&cache);
+    publish(&used, SERVER_CACHE, 998_395_904);
+    publish(&used, LIBRARY_CACHE, 4096);
+    used.finish(Ending::Clean);
+    assert!(cache.ready());
+    assert_eq!(prepare(&cache).mode(), Mode::Load);
+}
+
+/// A producer's stop must outlast its world save plus a full generation's write on slow storage,
+/// or the kill fails the run that created a world.
+#[test]
+fn a_producer_stop_waits_out_a_full_generation_write() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = new_cache(root.path());
+    let producer = prepare(&cache);
+    assert_eq!(producer.mode(), Mode::Produce);
+    let write = Duration::from_secs(LIMIT_MIB / SLOWEST_WRITE_MIB_PER_SEC);
+    assert!(producer.stop_budget() >= SAVE_BUDGET + write);
+    publish(&producer, SERVER_CACHE, 4096);
+    producer.finish(Ending::Clean);
+    let loader = prepare(&cache);
+    assert_eq!(loader.mode(), Mode::Load);
+    assert_eq!(loader.stop_budget(), SAVE_BUDGET);
+}
+
 #[test]
 fn a_failure_while_loading_turns_only_its_generation_off() {
     let root = tempfile::tempdir().unwrap();
@@ -275,10 +305,10 @@ fn interrupted_translator_writes_are_removed_before_launch() {
 fn too_little_or_unknown_free_space_skips_producing_without_using_an_attempt() {
     let root = tempfile::tempdir().unwrap();
     let cache = new_cache(root.path());
-    let short = cache.prepare(|_| Ok(((LIMIT_MIB + RESERVE_MIB) << 20) - 1));
+    let short = cache.prepare(|_| Ok(((LIMIT_MIB + RESERVE_MIB) << 20) - 1), None);
     assert_eq!(short.mode(), Mode::Off);
     drop(short);
-    let unknown = cache.prepare(|_| Err(io::Error::from(io::ErrorKind::Unsupported)));
+    let unknown = cache.prepare(|_| Err(io::Error::from(io::ErrorKind::Unsupported)), None);
     assert_eq!(unknown.mode(), Mode::Off);
     drop(unknown);
     for _ in 0..PRODUCER_ATTEMPTS - 1 {
@@ -359,7 +389,7 @@ fn an_off_launch_reports_why() {
     let root = tempfile::tempdir().unwrap();
     let cache = new_cache(root.path());
     let needed = (LIMIT_MIB + RESERVE_MIB) << 20;
-    let short = cache.prepare(|_| Ok(needed - 1));
+    let short = cache.prepare(|_| Ok(needed - 1), None);
     assert_eq!(
         short.off_reason(),
         Some(&Off::LowSpace {
@@ -368,7 +398,7 @@ fn an_off_launch_reports_why() {
         })
     );
     drop(short);
-    let unknown = cache.prepare(|_| Err(io::Error::from(io::ErrorKind::Unsupported)));
+    let unknown = cache.prepare(|_| Err(io::Error::from(io::ErrorKind::Unsupported)), None);
     assert!(matches!(unknown.off_reason(), Some(Off::Io(_))));
     drop(unknown);
     let producing = prepare(&cache);
@@ -449,4 +479,54 @@ fn a_new_setup_attempt_can_repair_a_disabled_cache_without_automatic_retry() {
     let producer = prepare(&cache);
     assert_eq!(producer.mode(), Mode::Produce);
     producer.finish(Ending::Unstarted);
+}
+
+/// Unknown memory never gates; at the floor produces and below it defers.
+#[test]
+fn low_memory_only_blocks_below_the_producer_floor() {
+    let needed = PRODUCE_MIN_BYTES;
+    for memory in [None, Some(needed)] {
+        let root = tempfile::tempdir().unwrap();
+        let used = new_cache(root.path()).prepare(|_| Ok(PLENTY), memory);
+        assert_eq!(used.mode(), Mode::Produce);
+        used.finish(Ending::Unstarted);
+    }
+    let root = tempfile::tempdir().unwrap();
+    let used = new_cache(root.path()).prepare(|_| Ok(PLENTY), Some(needed - 1));
+    assert_eq!(
+        used.off_reason(),
+        Some(&Off::LowMemory {
+            available: needed - 1,
+            needed,
+        })
+    );
+}
+
+#[test]
+fn low_memory_defers_setup_even_when_space_is_also_low() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = new_cache(root.path());
+    let used = cache.prepare(|_| Ok(0), Some(0));
+    assert!(matches!(used.off_reason(), Some(Off::LowMemory { .. })));
+    assert_eq!(read_attempts(&cache.generation()), 0);
+}
+
+#[test]
+fn a_low_memory_launch_runs_uncached_without_spending_an_attempt() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = new_cache(root.path());
+    let used = cache.prepare(|_| Ok(PLENTY), Some(0));
+    assert_eq!(used.mode(), Mode::Off);
+    assert_eq!(
+        used.off_reason(),
+        Some(&Off::LowMemory {
+            available: 0,
+            needed: PRODUCE_MIN_BYTES,
+        })
+    );
+    assert_eq!(read_attempts(&cache.generation()), 0);
+    used.finish(Ending::Unstarted);
+    // With memory back, producing is still available.
+    let producer = cache.prepare(|_| Ok(PLENTY), None);
+    assert_eq!(producer.mode(), Mode::Produce);
 }

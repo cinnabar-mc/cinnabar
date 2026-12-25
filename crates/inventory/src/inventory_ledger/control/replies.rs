@@ -5,22 +5,36 @@ use protocol::{ContainerCloseEvent, ContainerOpenEvent};
 use super::{ControlKind, ControlRequest, ControlWindow, SentControl};
 use crate::inventory_ledger::{PersonalWindow, PlayerInventoryLedger};
 
+/// The local open that an arriving server window settles.
+pub(in crate::inventory_ledger) struct SettledOpen {
+    generation: Option<u64>,
+    /// The player closed the screen before this answer and has not pressed again.
+    pub cancelled: bool,
+}
+
 impl PlayerInventoryLedger {
     /// Releases an admitted open when any supported server window arrives.
-    pub(in crate::inventory_ledger) fn settle_open_request(&mut self) -> Option<u64> {
-        if let Some(super::SentControl {
-            request: ControlRequest::Open { generation, .. },
-            ..
-        }) = self.controls.personal.sent
-        {
-            self.controls.personal.sent = None;
-            Some(generation)
-        } else {
-            None
+    pub(in crate::inventory_ledger) fn settle_open_request(&mut self) -> SettledOpen {
+        let cancelled = std::mem::take(&mut self.controls.open_cancelled)
+            && !self.controls.personal.desired_open;
+        let generation = match self.controls.personal.sent {
+            Some(SentControl {
+                request: ControlRequest::Open { generation, .. },
+                ..
+            }) => {
+                self.controls.personal.sent = None;
+                Some(generation)
+            }
+            _ => None,
+        };
+        SettledOpen {
+            generation,
+            cancelled,
         }
     }
 
-    /// Opens the server-selected personal window regardless of earlier local requests.
+    /// Opens the server-selected personal window, or closes it on the server when it answers an
+    /// open the player already closed.
     pub(in crate::inventory_ledger) fn apply_personal_open(&mut self, open: ContainerOpenEvent) {
         let Some(window_id) = open
             .container
@@ -30,8 +44,9 @@ impl PlayerInventoryLedger {
             self.note_unrouted_container();
             return;
         };
-        let requested_generation = self.settle_open_request();
-        let generation = requested_generation
+        let settled = self.settle_open_request();
+        let generation = settled
+            .generation
             .or(match self.personal {
                 Some(
                     PersonalWindow::Opening {
@@ -65,9 +80,17 @@ impl PlayerInventoryLedger {
             generation,
             window_id,
             window_type: open.window_type,
+            virtual_session_id: None,
         });
-        self.controls.personal.desired_open = true;
-        self.personal = Some(crate::inventory_ledger::PersonalWindow::Open { generation });
+        self.controls.personal.desired_open = !settled.cancelled;
+        self.personal = Some(if settled.cancelled {
+            PersonalWindow::Closing {
+                generation,
+                awaiting_open: false,
+            }
+        } else {
+            PersonalWindow::Open { generation }
+        });
     }
 
     /// Retires replaced screens without clearing inputs owned by their replacements.
@@ -103,7 +126,8 @@ impl PlayerInventoryLedger {
         }
         for kind in [ControlKind::Personal, ControlKind::Storage] {
             let Some(window) = self.controls.state(kind).server_window().filter(|window| {
-                close.container.window_id == Some(window.window_id)
+                window.virtual_session_id.is_none()
+                    && close.container.window_id == Some(window.window_id)
                     && close.window_type == window.window_type
             }) else {
                 continue;

@@ -3,15 +3,13 @@ mod preparation;
 #[cfg(test)]
 mod tests;
 
+use hashbrown::HashMap;
 use preparation::WorkerCache;
 use render_api::{CapeImage, SkinRgba8};
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 
 // A visible population and its pending replacements can coexist.

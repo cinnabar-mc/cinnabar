@@ -1,0 +1,127 @@
+# Sound playback, routing and timing. Fields and rules: docs/roadmap.md.
+
+[[gap]]
+id = "audio-output-recovery"
+kind = "provisional"
+paths = ["docs/reference/audio-output-recovery.md", "crates/client-audio/src/named_audio/backend/native.rs"]
+summary = "Output recovery's polling cadence and three-second outage threshold are provisional, the initial ALSA failure's cause is unknown, and native switch timing is missing."
+closes_when = "Native timing replaces both values."
+
+[[gap]]
+id = "audio-output-acceptance"
+kind = "unverified"
+paths = ["docs/audio-troubleshooting.md", "crates/client-audio/src/named_audio/backend"]
+summary = "Bluetooth and other platform outputs, a really unavailable output and the per-distribution troubleshooting steps lack live acceptance."
+closes_when = "Each passes on real hardware."
+
+[[gap]]
+id = "audio-interface-sounds"
+kind = "defect"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/menu_sounds.rs"]
+summary = "OreUI lacks the drawer open and close, hardcore toggle and uneventful-navigation sounds, and touch on a server list section sounds at once instead of after the resting delay."
+closes_when = "Each plays as native."
+
+[[gap]]
+id = "audio-interface-sound-capture"
+kind = "unverified"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/menu_sounds.rs"]
+summary = "A gamepad button aliased to a control, a held touch's release and the clicks themselves have no audible capture."
+closes_when = "A capture matches retail."
+
+[[gap]]
+id = "audio-jukebox-range"
+kind = "unverified"
+paths = ["crates/client-audio/src/audio/route.rs", "crates/client-audio/src/audio/server.rs"]
+summary = "Whether jukebox records pass the 16-block start gate is unverified."
+closes_when = "A retail capture settles it."
+
+[[gap]]
+id = "audio-voice-admission"
+kind = "provisional"
+paths = ["docs/reference/audio-polyphony.md", "crates/client-audio/src/audio/voice.rs", "crates/client-audio/src/audio/engine.rs"]
+summary = "The voice ceiling, loop fades and overall admission budgets are unmeasured, and native voice stealing is missing."
+closes_when = "Native limits and stealing order are applied."
+
+[[gap]]
+id = "audio-melody-and-latency"
+kind = "unverified"
+paths = ["crates/client-audio/src/audio/server.rs", "docs/reference/audio-polyphony.md"]
+summary = "Server melodies have no matched listening test, and combat sound and physical output latency are unmeasured."
+closes_when = "A matched recording passes."
+
+[[gap]]
+id = "audio-server-pack-prewarming"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/bank.rs"]
+summary = "Server-pack sounds are not prewarmed."
+closes_when = "The first play has no added delay."
+
+[[gap]]
+id = "audio-attack-damage-prediction"
+kind = "defect"
+paths = ["crates/gameplay/src/melee/attack_sound.rs"]
+summary = "Attack-sound damage prediction counts the held item and its enchantments as zero, so Weakness II or stronger with a weapon picks the wrong sound."
+closes_when = "Weapon damage and enchantments are counted."
+
+[[gap]]
+id = "audio-attack-sound-overrides"
+kind = "defect"
+paths = ["crates/gameplay/src/melee/attack_sound.rs"]
+summary = "Custom minecraft:swing_sounds overrides and critical hits on ordinary non-mob actors such as leash knots are missing."
+closes_when = "Both play as native."
+
+[[gap]]
+id = "audio-block-sounds"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/bank.rs", "crates/client-audio/src/audio/route.rs"]
+summary = "Per-permutation block sound components are missing, and the stone fallback for unnamed blocks is unqualified."
+closes_when = "Permutations select their sound and the fallback matches native."
+
+[[gap]]
+id = "audio-candle-crackle"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/ambient.rs"]
+summary = "A lit candle's ambient crackle is silent: its callback uses the shared roll but no route reaches the audio engine."
+closes_when = "The crackle plays."
+
+[[gap]]
+id = "audio-motion-cue-timing"
+kind = "provisional"
+paths = ["crates/client-audio/src/audio/local.rs"]
+summary = "Footstep and swim distances and landing speed are unmeasured."
+closes_when = "Native values replace them."
+
+[[gap]]
+id = "audio-feed-events"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/predicted.rs", "crates/protocol/src/actor/status.rs"]
+summary = "Only the local player's bites sound, on its own report ticks; native voices every eater from the server's feed event, so its own bites also wait for the server."
+closes_when = "Other eaters' feed events play their eat or drink sound."
+
+[[gap]]
+id = "audio-predicted-burp"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/predicted.rs", "crates/client-audio/src/audio/systems.rs"]
+summary = "Finished food burps locally and again when the server sends its burp; native plays only the server's."
+closes_when = "One finished food burps once."
+
+[[gap]]
+id = "audio-ambient-intervals"
+kind = "provisional"
+paths = ["crates/client-audio/src/audio/ambient.rs", "crates/client-audio/src/audio/route.rs"]
+summary = "Cave mood and Nether addition intervals and baby pitch are unmeasured."
+closes_when = "Native values replace them."
+
+[[gap]]
+id = "audio-underwater-detection"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/systems/ambience.rs"]
+summary = "Underwater ambience tests only for water in the eye's own block: native also counts a cell below or enclosed by water, plays the biome's underwater mood and additions, and times the enter and exit sounds from the head crossing the surface."
+closes_when = "All three match native."
+
+[[gap]]
+id = "audio-music-ambience-sources"
+kind = "unverified"
+paths = ["crates/client-audio/src/audio/music.rs", "docs/audio-troubleshooting.md"]
+summary = "Audio admission, spatial playback, music and lifecycle are unqualified across platforms, and missing source music or ambience needs lawful local input or the documented fallback."
+closes_when = "Each platform passes with and without the source files."

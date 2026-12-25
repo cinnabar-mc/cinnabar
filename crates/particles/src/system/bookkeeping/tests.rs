@@ -156,7 +156,7 @@ fn shared_pins_release_at_the_last_owner_and_empty_stops_release_before_tick() {
             ..request("a", 1)
         })
         .unwrap();
-    system.update_bound_emitters(|_, _| None);
+    system.update_bound_emitters(|_| None);
     assert!(system.emitters.iter().find(|e| e.id == bound).unwrap().done);
     assert_eq!(system.atlas.placement_references(tile), 0);
     system

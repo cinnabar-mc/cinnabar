@@ -1,36 +1,20 @@
-//! Builds a mining target, or the refusal of a block press, from the current interaction facts
-//! for ordered attack admission.
+//! Reads the picked block and pack-owned destroy facts for ordered attack admission.
 
-use crate::interaction_authority::observe_block;
-use client_interaction::mining::hand_interaction_selection;
+use assets::compiled::block_destroy::BlockDestroyFacts;
 use client_world::game_mode_capabilities::GameModeCapabilities;
 use gameplay::{
-    interaction_authority::block_pick_in_range,
-    melee::{RefusedDestroy, RefusedDestroyReason},
-    mining::{creative_reach, protocol_input_mode, survival_reach},
-    survival_mining::{
-        DestroyTarget, ToolWear, destroys_in_creative, exempt_from_airborne_penalty, eyes_in_water,
-        percent_roll, tool_break_damage, unbreaking_keeps_damage,
-    },
+    mining::{creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach},
+    survival_mining::target::{DestroyCatalog, DestroyContext, DestroyObservation, DiggerQuery},
 };
 use semantic_input::identity::{InputAuthorityGeneration, InputSequence};
-use sim::{ComponentDigger, DestroyConditions, HeldTool, PaletteWorld};
+use session_world::{WorldSession, interaction_authority::observe_block};
 use simulation_clock::identity::PositionAuthorityGeneration;
-
-/// What an attack on the reached block does: start destroying it, or fail at the start.
-pub(crate) enum DestroyObservation {
-    Target(DestroyTarget),
-    Refused(RefusedDestroy),
-}
 
 /// The camera ray a destroy target is picked with, and what trims it.
 pub(crate) struct DestroyPick<'a> {
     pub(crate) origin: &'a client_presentation::local_player::InteractionOriginSnapshot,
     /// Ticked position the pick is trimmed from; the ray origin without one.
     pub(crate) ticked: Option<[f32; 3]>,
-    /// Block already being destroyed: refreshing an accepted pick keeps it past the centre
-    /// distance, so a later position does not drop it.
-    pub(crate) held: Option<[i32; 3]>,
 }
 
 /// Reads the destroy facts used for this frame's block press.
@@ -43,8 +27,6 @@ pub(crate) fn observe_destroy_target(
     input_authority: (InputAuthorityGeneration, InputSequence),
     position_authority_generation: PositionAuthorityGeneration,
 ) -> Option<DestroyObservation> {
-    let ui = &context.ui;
-    // Producers apply the Mine grant to targets; refusals are reported regardless of it.
     let caps = caps?;
     if context.focus.ui_focused {
         return None;
@@ -53,7 +35,7 @@ pub(crate) fn observe_destroy_target(
     let input_mode = protocol_input_mode(input_mode);
     let observed = observe_block(
         pick.origin,
-        ui,
+        &context.ui,
         &context.client_world,
         &context.collisions,
         selection,
@@ -69,243 +51,95 @@ pub(crate) fn observe_destroy_target(
             position_authority_generation,
         ),
     )?;
-    if pick.held != Some(observed.target.position)
-        && !block_pick_in_range(
-            observed.target.position,
-            pick.ticked.unwrap_or(observed.ray.origin),
-            observed.reach,
-        )
-    {
+    if !observed.in_pick_range(pick.ticked.unwrap_or(observed.ray.origin), observed.reach) {
         return None;
     }
-    let stream = context.client_world.stream.as_ref()?;
-    let held = stream.authority().held_edit_item(
-        &observed.selection.item,
-        protocol::ItemBlockList::CanDestroy,
-        observed.target.runtime_id,
-    );
-    let refused = |reason| {
-        Some(DestroyObservation::Refused(RefusedDestroy {
-            position: observed.target.position,
-            face: observed.target.face,
-            reason,
-        }))
-    };
-    let mode = stream.network_id_mode();
-    let world = PaletteWorld::new(
-        stream.collision_store(),
-        context.collisions.registry(mode),
-        stream.current_dimension(),
-        Default::default(),
-    );
-    let minimum_y = stream
-        .dimension_range(stream.current_dimension())
-        .map_or(i32::MIN, |range| range.base_sub_chunk_y.saturating_mul(16));
-    let markers = gameplay::edit_markers::resolve(
-        &context.collisions,
-        mode,
-        &world,
-        observed.target.position,
-        minimum_y,
-    );
-    if !caps.permits_edit_in(held, markers) {
-        return refused(RefusedDestroyReason::Denied);
+    let session = context.client_world.session.as_ref()?;
+    DestroyContext {
+        world: session.stream.authority(),
+        collisions: &context.collisions,
+        player: player_runtime,
+        catalog: &SessionCatalog(session),
+        effects: context.effects.mining_effects(),
+        mode: context.physics.as_ref().map(|physics| physics.mode()),
     }
-    let native_destroy_facts = stream
-        .runtime_assets()
-        .resolve(mode, observed.target.runtime_id)
-        .destroy();
-    let mut destroy_facts = native_destroy_facts;
-    let item = &observed.selection.item;
-    let fact = ui
-        .inventory_ledger(player_runtime)
-        .item_facts()
-        .get(item.network_id());
-    let entry = ui
-        .inventory_ledger(player_runtime)
-        .negotiated_item_entry(item.network_id());
-    if let Some((mining, effective_tools)) = context
-        .collisions
-        .custom_block_mining(mode, observed.target.runtime_id)
-    {
-        let builtin = assets::facts::ItemFacts::builtin().ok();
-        let seconds = pack_runtime::custom_mining_seconds(
-            mining,
-            &context.client_world.mining_filters,
-            entry.map(|entry| entry.identifier.as_ref()),
-            item.metadata(),
-            &|tag| {
-                entry.is_some_and(|entry| entry.item_tags.iter().any(|value| value.as_ref() == tag))
-                    || builtin
-                        .as_ref()
-                        .and_then(|facts| facts.tag(tag))
-                        .is_some_and(|tag| fact.tags.contains(tag))
-            },
-        );
-        destroy_facts = assets::compiled::block_destroy::BlockDestroyFacts::Custom {
-            seconds_to_destroy_bits: seconds.to_bits(),
-            effective_tools,
-        };
-    }
-    // The shared carrier records the Education markers as breakable; their native hardness
-    // is -1, so an admitted non-world-builder destroy must not complete.
-    if caps.marker_target_is_indestructible(markers) {
-        destroy_facts =
-            assets::compiled::block_destroy::BlockDestroyFacts::ProvisionalIndestructible;
-    }
-    let block = sim::BlockDestroyInfo::from_facts(destroy_facts);
-    let instant = caps.instant_break;
-    if instant && !destroys_in_creative(fact) {
-        return refused(RefusedDestroyReason::CreativeNoBreak);
-    }
-    let tool = HeldTool::from_facts(fact);
-    let block_tags = context
-        .collisions
-        .block_tags(mode, observed.target.runtime_id);
-    let has_block_tag = |tag: &str| {
-        if block_tags.iter().any(|value| value.as_ref() == tag) {
-            Some(true)
-        } else if context
-            .collisions
-            .block_tags_complete(mode, observed.target.runtime_id)
-        {
-            Some(false)
-        } else {
-            native_destroy_facts.native_tool_tag(tag)
-        }
-    };
-    let component_digger = entry
-        .and_then(|entry| entry.components.as_ref()?.digger.as_deref())
-        .map(|digger| {
-            component_digger(
-                digger,
-                &context.client_world.digger_filters,
-                context
-                    .collisions
-                    .block_identifier(mode, observed.target.runtime_id),
-                context
-                    .collisions
-                    .block_states(mode, observed.target.runtime_id),
-                &has_block_tag,
-                protocol::item_enchantment_level(item.extra_data(), EFFICIENCY_ENCHANTMENT_ID)
-                    .unwrap_or(0),
-            )
-        });
-    let effects = context.effects.mining_effects();
-    let helmet = ui.local_armor(player_runtime).helmet;
-    let unbreaking =
-        protocol::item_enchantment_level(item.extra_data(), UNBREAKING_ENCHANTMENT_ID).unwrap_or(0);
-    // The mining request needs a stack network id; a client-authoritative break does not.
-    let wear = tool.filter(|_| !instant).map(|tool| ToolWear {
-        // Outstanding and corrected predictions outrank the stack's own tag.
-        current_damage: ui
-            .inventory_ledger(player_runtime)
-            .predicted_slot_damage(observed.selection.slot)
-            .or_else(|| {
-                protocol::item_extra_damage(item.extra_data())
-                    .and_then(|damage| i32::try_from(damage).ok())
-            })
-            .unwrap_or(0),
-        break_damage: if protocol::item_extra_unbreakable(item.extra_data())
-            || !unbreaking_keeps_damage(unbreaking, percent_roll())
-        {
-            0
-        } else {
-            tool_break_damage(tool.kind)
-        },
-        maximum: fact
-            .durability
-            .maximum()
-            .and_then(|maximum| i32::try_from(maximum).ok()),
-    });
-    Some(DestroyObservation::Target(DestroyTarget {
-        local_runtime_id: stream.local_player_runtime_id(),
-        position: observed.target.position,
-        face: observed.target.face,
-        runtime_id: observed.target.runtime_id,
-        wire_runtime_id: stream.block_network_id(observed.target.runtime_id)?,
-        relative_hit: observed.target.relative_hit,
-        block,
-        conditions: DestroyConditions {
-            tool,
-            component_digger,
-            efficiency_level: protocol::item_enchantment_level(
-                item.extra_data(),
-                EFFICIENCY_ENCHANTMENT_ID,
-            )
-            .unwrap_or(0),
-            haste_amplifier: effects.haste,
-            conduit_power_amplifier: effects.conduit_power,
-            mining_fatigue_amplifier: effects.mining_fatigue,
-            on_ground: true,
-            flying: exempt_from_airborne_penalty(
-                context.physics.as_ref().map(|physics| physics.mode()),
-            ),
-            riding: ui.gameplay_hud().mount_unique_id().is_some(),
-            eyes_in_water: eyes_in_water(&world, observed.ray.origin),
-            aqua_affinity: protocol::item_enchantment_level(
-                &helmet.extra_data,
-                AQUA_AFFINITY_ENCHANTMENT_ID,
-            )
-            .is_some_and(|level| level > 0),
-        },
-        selection: observed.selection,
-        wear,
-        instant,
-    }))
+    .observe(observed)
 }
 
-/// Resolves a component item's digger speed for one block. A digger replaces the item's vanilla
-/// tool rules, so an unmatched entry list, an unknown block or an entry that cannot be decided
-/// all mine like an empty hand.
-fn component_digger(
-    digger: &protocol::ItemDigger,
-    filters: &pack_runtime::DiggerFilters,
-    block: Option<&str>,
-    states: Option<&[(std::sync::Arc<str>, protocol::CustomStateValue)]>,
-    has_tag: &dyn Fn(&str) -> Option<bool>,
-    efficiency_level: u8,
-) -> ComponentDigger {
-    let matched = block.map_or(pack_runtime::DiggerMatch::Unresolved, |block| {
-        pack_runtime::digger_match(digger, filters, block, states, has_tag)
-    });
-    match matched {
-        pack_runtime::DiggerMatch::Speed(speed) => {
-            let level = f32::from(efficiency_level);
-            // The Efficiency bonus applies only when the digger opts in and the item is enchanted.
-            let bonus = if digger.use_efficiency && efficiency_level > 0 {
-                level * level + 1.0
-            } else {
-                0.0
-            };
-            ComponentDigger {
-                speed: speed as f32 + bonus,
-                matched: true,
-            }
-        }
-        pack_runtime::DiggerMatch::None | pack_runtime::DiggerMatch::Unresolved => {
-            ComponentDigger {
-                speed: 1.0,
-                matched: false,
-            }
-        }
+/// Destroy facts of the session's blocks and compiled pack filters.
+struct SessionCatalog<'a>(&'a WorldSession);
+
+impl DestroyCatalog for SessionCatalog<'_> {
+    fn native(&self, runtime_id: u32) -> BlockDestroyFacts {
+        let stream = &self.0.stream;
+        stream
+            .runtime_assets()
+            .resolve(stream.network_id_mode(), runtime_id)
+            .destroy()
+    }
+
+    fn custom_seconds(
+        &self,
+        mining: &protocol::CustomBlockMining,
+        item: Option<&str>,
+        metadata: u32,
+        has_tag: &dyn Fn(&str) -> bool,
+    ) -> f32 {
+        pack_runtime::custom_mining_seconds(mining, &self.0.mining_filters, item, metadata, has_tag)
+    }
+
+    fn digger_speed(&self, query: DiggerQuery<'_>) -> Option<i32> {
+        digger_speed(&self.0.digger_filters, &query)
     }
 }
 
-const AQUA_AFFINITY_ENCHANTMENT_ID: i16 = 8;
-const EFFICIENCY_ENCHANTMENT_ID: i16 = 15;
-const UNBREAKING_ENCHANTMENT_ID: i16 = 17;
+/// The first matching digger entry's speed; an unknown block or undecidable entry has none.
+fn digger_speed(filters: &pack_runtime::DiggerFilters, query: &DiggerQuery<'_>) -> Option<i32> {
+    match pack_runtime::digger_match(
+        query.digger,
+        filters,
+        query.block?,
+        query.states,
+        query.has_tag,
+    ) {
+        pack_runtime::DiggerMatch::Speed(speed) => Some(speed),
+        pack_runtime::DiggerMatch::None | pack_runtime::DiggerMatch::Unresolved => None,
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use protocol::{DiggerBlock, DiggerSpeed, ItemDigger, ItemRegistryEntry};
+    use sim::ComponentDigger;
     use std::sync::Arc;
 
     const HAND: ComponentDigger = ComponentDigger {
         speed: 1.0,
         matched: false,
     };
+
+    /// Resolves a digger as the destroy target does.
+    fn component_digger(
+        digger: &ItemDigger,
+        filters: &pack_runtime::DiggerFilters,
+        block: Option<&str>,
+        states: Option<&[(Arc<str>, protocol::CustomStateValue)]>,
+        has_tag: &dyn Fn(&str) -> Option<bool>,
+        efficiency_level: u8,
+    ) -> ComponentDigger {
+        let query = DiggerQuery {
+            digger,
+            block,
+            states,
+            has_tag,
+        };
+        gameplay::survival_mining::target::component_digger(
+            digger_speed(filters, &query),
+            digger.use_efficiency,
+            efficiency_level,
+        )
+    }
 
     fn pickaxe_query(use_efficiency: bool) -> ItemDigger {
         ItemDigger {
@@ -355,7 +189,7 @@ mod tests {
         let mut collisions = gameplay::movement::PhysicsCollisionRegistries::from_assets(
             breg,
             &records,
-            include_bytes!("../../crates/assets/data/block-physics-v2225.bin"),
+            include_bytes!("../../crates/assets/data/block-physics-v2259.bin"),
             version,
         )
         .unwrap();

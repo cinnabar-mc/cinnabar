@@ -6,13 +6,13 @@ impl UiPresentationRuntime {
     /// The strip frames dial icons show.
     #[must_use]
     pub const fn dial_frames(&self) -> inventory::DialFrames {
-        self.dial_frames
+        self.images.dial_frames
     }
 
     /// Replaces the strip frames dial icons show from now on.
     /// Whether the frames changed.
     pub fn set_dial_frames(&mut self, frames: inventory::DialFrames) -> bool {
-        std::mem::replace(&mut self.dial_frames, frames) != frames
+        std::mem::replace(&mut self.images.dial_frames, frames) != frames
     }
 
     /// The strip frame dial item `identifier` shows, as an icon identity. A pack's own complete
@@ -22,7 +22,7 @@ impl UiPresentationRuntime {
     #[must_use]
     pub fn dial_icon_key(&self, identifier: &str, metadata: u32) -> Option<(&'static str, u32)> {
         let strip = assets::icon::dial::dial_strip(identifier)?;
-        if let Some(frame) = self.dial_frames.frame(strip.kind)
+        if let Some(frame) = self.images.dial_frames.frame(strip.kind)
             && frame < self.session_dial_frames(strip)
         {
             return Some((strip.frames_identifier, frame));
@@ -30,8 +30,9 @@ impl UiPresentationRuntime {
         if self.session_item_icon(identifier, metadata).is_some() {
             return None;
         }
-        self.dial_frames
-            .icon_key(identifier, self.icon_catalog.as_deref()?)
+        self.images
+            .dial_frames
+            .icon_key(identifier, self.images.icon_catalog.as_deref()?)
     }
 
     /// Returns all carried frames of the currently animated dial, respecting session overrides.
@@ -49,7 +50,7 @@ impl UiPresentationRuntime {
         let count = if session > 0 {
             session
         } else {
-            self.icon_catalog.as_deref()?.frame_count(identifier)
+            self.images.icon_catalog.as_deref()?.frame_count(identifier)
         };
         Some((identifier, 0..count))
     }
@@ -58,7 +59,12 @@ impl UiPresentationRuntime {
     /// the strip, else none, because a partial strip is never shown.
     fn session_dial_frames(&self, strip: &assets::icon::dial::DialStrip) -> u32 {
         let native = inventory::strip_frames(strip.kind);
-        if self.session_icons.frame_count(strip.frames_identifier) >= native {
+        if self
+            .images
+            .session_icons
+            .frame_count(strip.frames_identifier)
+            >= native
+        {
             native
         } else {
             0

@@ -19,8 +19,8 @@ use bevy::{
 };
 
 /// Encoded blending applies to ordinary LDR views at every sample count.
-pub(crate) fn admitted(hdr: bool, _msaa: Msaa, enhanced: bool) -> bool {
-    !(hdr || render_model::enhanced_rendering_enabled() && enhanced)
+pub(crate) fn admitted(hdr: bool, _msaa: Msaa) -> bool {
+    !hdr
 }
 
 /// Shares the main colour attachment with opaque geometry and later hand passes.
@@ -69,7 +69,6 @@ type GammaView = (
     &'static ViewDepthStencilTexture,
     Option<&'static MainPassResolutionOverride>,
     &'static Msaa,
-    Option<&'static render_scene::EnhancedRendering>,
     &'static SceneTarget,
     Option<&'static bevy::anti_alias::smaa::Smaa>,
     Option<&'static render_scene::shaderpack::ShaderPackRendering>,
@@ -87,9 +86,8 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     if !crate::shaderpack::native_pass_enabled(world, view_entity, AFTER_PACK) {
         return Ok(());
     }
-    let (camera, view, target, depth, resolution, msaa, enhanced, scene, smaa, pack) =
-        query.into_inner();
-    let overlay = crate::nametag_render::overlay::enabled(enhanced.is_some(), pack.is_some());
+    let (camera, view, target, depth, resolution, msaa, scene, smaa, pack) = query.into_inner();
+    let overlay = pack.is_some();
     let render_context = &mut render_context;
     let blur = crate::motion_blur::applies(world, view_entity);
     if NAMETAGS_ONLY && (!blur || overlay) {
@@ -104,9 +102,8 @@ pub(crate) fn gamma_transparent<const NAMETAGS_ONLY: bool, const AFTER_PACK: boo
     if phase.items.is_empty() {
         return Ok(());
     }
-    let gamma = admitted(camera.hdr, *msaa, enhanced.is_some());
+    let gamma = admitted(camera.hdr, *msaa);
     let draws = gamma.then(|| native_draws(world));
-    // Retained terrain keeps its ordinary material program in enhanced views too.
     let retained = (!camera.hdr)
         .then(|| {
             world

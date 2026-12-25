@@ -2,6 +2,7 @@ use protocol::ActorMetadataValue;
 use protocol_ids::{ActorDataKey, ActorFlag};
 
 use super::ActorStore;
+use crate::Presented;
 
 /// Head turn, in degrees either side of the body, at or beyond which a seat does not limit it.
 const UNLOCKED_HEAD_DEGREES: f32 = 180.0;
@@ -130,9 +131,18 @@ impl ActorStore {
             rotate_by: degrees(ActorDataKey::SeatRotationOffsetDegrees.wire_value()),
             lock_degrees: degrees(ActorDataKey::SeatLockPassengerRotationDegrees.wire_value()),
         };
-        let descriptor = self.seat_bindings.get(&mount.runtime_id).copied().flatten();
-        let admission = descriptor
-            .and_then(|descriptor| self.entity_assets.as_ref()?.seat_descriptor(descriptor));
+        let descriptor = self
+            .riding
+            .seat_bindings
+            .get(&mount.runtime_id)
+            .copied()
+            .flatten();
+        let admission = descriptor.and_then(|descriptor| {
+            self.facts
+                .entity_assets
+                .as_ref()?
+                .seat_descriptor(descriptor)
+        });
         // A mount type is seatless when it has no seat descriptor, or its admitted behavior
         // authors no seat layout; an unresolved descriptor stays unknown.
         let seatless = match admission {
@@ -206,6 +216,47 @@ impl ActorStore {
         ))
     }
 
+    /// Feet of `rider_unique_id` on its mount's seat as the mount draws this frame, `alpha`
+    /// of the way through the actor clock's tick: the mount's staged or live previous and
+    /// current poses, eased as its own render eases them. The view and picks read it; the
+    /// rider's sent position keeps the seat of the tick the mount last completed.
+    /// `None` when the seat is unknown, the mount is itself seated, or the client predicts the
+    /// mount's pose on the rider's own clock, which the rider already follows.
+    pub(crate) fn rider_render_seat(
+        &self,
+        rider_unique_id: i64,
+        alpha: f32,
+    ) -> Option<Presented<[f32; 3]>> {
+        let ridden = self.ridden_unique_id(rider_unique_id)?;
+        let mount = self.actors.get(self.unique_to_runtime.get(&ridden)?)?;
+        if self.local_vehicle_renders_on_rider_clock(mount.runtime_id)
+            || self.riding.rider_to_ridden.contains_key(&mount.unique_id)
+        {
+            return None;
+        }
+        let alpha = alpha.clamp(0.0, 1.0);
+        let ease = |from: [f32; 3], to: [f32; 3]| {
+            std::array::from_fn(|axis| from[axis] + (to[axis] - from[axis]) * alpha)
+        };
+        let (feet, previous_yaw, yaw) = match self.pick_ahead(mount.runtime_id) {
+            Some(pick) => (
+                ease(pick.previous_position, pick.state.pose.position),
+                pick.previous_yaw,
+                pick.state.pose.yaw,
+            ),
+            None => (
+                mount.interpolated_position(alpha)?.into_inner(),
+                mount.previous_pose.yaw,
+                mount.yaw,
+            ),
+        };
+        let yaw = previous_yaw + wrap_degrees(yaw - previous_yaw) * alpha;
+        let (seat, _) = self.rider_seat_on(rider_unique_id, feet, yaw)?;
+        seat.iter()
+            .all(|axis| axis.is_finite())
+            .then_some(Presented::new(seat))
+    }
+
     /// The view lock of `rider_unique_id`'s seat, with its vehicle's yaw `alpha` of the way
     /// through the current tick; `None` unless the server locks the seat's rotation.
     pub(crate) fn rider_view_lock(&self, rider_unique_id: i64, alpha: f32) -> Option<SeatViewLock> {
@@ -254,7 +305,7 @@ impl ActorStore {
         &self,
         mount_pose: impl Fn(&super::ActorSnapshot) -> ([f32; 3], f32),
     ) -> Vec<Placement> {
-        self.placements_of(self.rider_to_ridden.iter(), mount_pose)
+        self.placements_of(self.riding.rider_to_ridden.iter(), mount_pose)
     }
 
     /// Seats for the given `(rider, vehicle)` links from the mount poses `mount_pose` reports.
@@ -290,7 +341,7 @@ impl ActorStore {
     /// Places each linked rider at its seat and turns its body with the mount; riders with no
     /// known seat keep their streamed pose. The local rig is client-fed and skipped.
     pub(super) fn seat_riders(&mut self) {
-        if self.rider_to_ridden.is_empty() {
+        if self.riding.rider_to_ridden.is_empty() {
             return;
         }
         for placement in self.rider_placements(|mount| (mount.position, mount.yaw)) {
@@ -317,6 +368,7 @@ impl ActorStore {
             return Vec::new();
         };
         let riders = self
+            .riding
             .vehicle_riders
             .get(&vehicle)
             .cloned()
@@ -348,7 +400,7 @@ impl ActorStore {
 
     /// Seats predicted riders exactly as [`Self::seat_riders`] seats live ones.
     pub(super) fn seat_pick_riders(&mut self) {
-        if self.rider_to_ridden.is_empty() {
+        if self.riding.rider_to_ridden.is_empty() {
             return;
         }
         let placements = self.rider_placements(|mount| {
@@ -407,25 +459,36 @@ impl ActorStore {
     /// Records the view's `[pitch, yaw]` (degrees) for camera-facing animations.
     pub(crate) fn set_camera_rotation(&mut self, rotation: [f32; 2]) {
         if rotation.iter().all(|value| value.is_finite())
-            && rotation.map(f32::to_bits) != self.camera_rotation.map(f32::to_bits)
+            && rotation.map(f32::to_bits) != self.view.camera_rotation.map(f32::to_bits)
         {
-            self.camera_rotation = rotation;
-            self.view_revision =
+            self.view.camera_rotation = rotation;
+            self.view.view_revision =
                 super::tracked_actors::ViewStamp(super::tracked_actors::next_revision());
         }
     }
 
     pub(crate) fn set_animation_view(&mut self, view: Option<actor_animation::ActorAnimationView>) {
-        self.animation_view = view;
+        self.view.animation_view = view;
+    }
+
+    /// Selects the attack rules; a change refreshes the local rig without waiting for a tick.
+    pub(crate) fn set_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.local_feed.local_view_dirty |= self.view.combat_visuals != visuals;
+        self.view.combat_visuals = visuals;
+    }
+
+    /// Records the level's day time for clock-driven animation queries.
+    pub(crate) fn set_world_time(&mut self, ticks: Option<i64>) {
+        self.view.world_time = ticks;
     }
 
     /// Records the view's world position for camera-relative animation queries.
     pub(crate) fn set_camera_position(&mut self, position: [f32; 3]) {
         if position.iter().all(|value| value.is_finite())
-            && position.map(f32::to_bits) != self.camera_position.map(f32::to_bits)
+            && position.map(f32::to_bits) != self.view.camera_position.map(f32::to_bits)
         {
-            self.camera_position = position;
-            self.view_revision =
+            self.view.camera_position = position;
+            self.view.view_revision =
                 super::tracked_actors::ViewStamp(super::tracked_actors::next_revision());
         }
     }
@@ -490,8 +553,8 @@ mod tests {
             store.apply(1, sequence, spawn(runtime_id, runtime_id as i64 * 10));
         }
         // 90 rides 80, which rides 70; turned seats make every level depend on the one below.
-        store.rider_to_ridden.insert(80, 70);
-        store.rider_to_ridden.insert(90, 80);
+        store.riding.rider_to_ridden.insert(80, 70);
+        store.riding.rider_to_ridden.insert(90, 80);
         for runtime_id in [8, 9] {
             let rider = store.actors.get_mut(&runtime_id).unwrap();
             rider.metadata.insert(
@@ -591,24 +654,31 @@ impl ActorStore {
     pub(super) fn bind_actor_seat(&mut self, actor: &super::ActorSnapshot) {
         let descriptor = match &actor.kind {
             protocol::ActorKind::Entity { identifier } => self
+                .riding
                 .seat_bases
                 .get(identifier.as_ref())
                 .copied()
                 .unwrap_or_else(|| {
-                    self.entity_assets
+                    self.facts
+                        .entity_assets
                         .as_ref()?
                         .seat_descriptor_index(identifier)
                 }),
             protocol::ActorKind::Player { .. } => None,
         };
-        self.seat_bindings.insert(actor.runtime_id, descriptor);
+        self.riding
+            .seat_bindings
+            .insert(actor.runtime_id, descriptor);
     }
 
     /// Retains the first advertised base and refreshes actors that preceded the registry.
     pub(super) fn apply_seat_bases(&mut self, registry: &protocol::ActorIdentifierRegistry) {
         for entry in registry.entries.iter() {
-            if self.seat_bases.contains_key(entry.identifier.as_ref())
-                || self.seat_bases.len() >= protocol::MAX_ACTOR_IDENTIFIERS
+            if self
+                .riding
+                .seat_bases
+                .contains_key(entry.identifier.as_ref())
+                || self.riding.seat_bases.len() >= protocol::MAX_ACTOR_IDENTIFIERS
             {
                 continue;
             }
@@ -618,26 +688,32 @@ impl ActorStore {
                 &entry.base_identifier
             };
             let descriptor = self
+                .facts
                 .entity_assets
                 .as_ref()
                 .and_then(|assets| assets.seat_descriptor_index(base));
-            self.seat_bases
+            self.riding
+                .seat_bases
                 .insert(std::sync::Arc::clone(&entry.identifier), descriptor);
         }
         for actor in self.actors.values() {
             let descriptor = match &actor.kind {
                 protocol::ActorKind::Entity { identifier } => self
+                    .riding
                     .seat_bases
                     .get(identifier.as_ref())
                     .copied()
                     .unwrap_or_else(|| {
-                        self.entity_assets
+                        self.facts
+                            .entity_assets
                             .as_ref()?
                             .seat_descriptor_index(identifier)
                     }),
                 protocol::ActorKind::Player { .. } => None,
             };
-            self.seat_bindings.insert(actor.runtime_id, descriptor);
+            self.riding
+                .seat_bindings
+                .insert(actor.runtime_id, descriptor);
         }
     }
 }

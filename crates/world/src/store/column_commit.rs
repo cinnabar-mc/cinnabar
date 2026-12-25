@@ -12,11 +12,11 @@ impl ChunkStore {
         key: ChunkKey,
         decoded: DecodedLevelChunk,
     ) -> Result<ApplyLevelChunk, DecodeError> {
-        let newly_loaded = !self.loaded_chunks.contains(&key);
+        let newly_loaded = !self.loaded_chunks.contains_key(&key);
         let old = self.chunks.get(&key);
         let DecodedLevelChunk {
             mut sub_chunks,
-            mut biomes,
+            biomes,
             block_entities,
             block_bytes_consumed,
             bytes_consumed,
@@ -35,11 +35,14 @@ impl ChunkStore {
                 *replacement = Arc::clone(previous);
             }
         }
-        if biomes.is_none() {
-            biomes = old.and_then(|chunk| chunk.biomes.clone());
-        } else if let Some(replacement) = biomes.as_mut() {
-            reuse_equal_biome_arcs(replacement, old.and_then(|chunk| chunk.biomes.as_ref()));
-        }
+        let old_biomes = old.and_then(|chunk| chunk.biomes.as_ref());
+        let biomes = match biomes {
+            Some(mut replacement) => {
+                reuse_equal_biome_arcs(&mut replacement, old_biomes.map(Arc::as_ref));
+                Some(Arc::new(replacement))
+            }
+            None => old_biomes.cloned(),
+        };
         let mut block_entities = match block_entities {
             Some(replacement) => replacement.into_entities(),
             None => old
@@ -75,13 +78,8 @@ impl ChunkStore {
                     _ => true,
                 }
             })
-            .map(|y| SubChunkKey::from_chunk(key, y))
             .collect::<BTreeSet<_>>();
-        let biome_changed =
-            changed_biome_ys(old.and_then(|chunk| chunk.biomes.as_ref()), biomes.as_ref())
-                .into_iter()
-                .map(|y| SubChunkKey::from_chunk(key, y))
-                .collect::<Vec<_>>();
+        let biome_changed = changed_biome_ys(old_biomes.map(Arc::as_ref), biomes.as_deref());
         let collision_changed = !block_changed.is_empty();
         let revision = if newly_loaded || collision_changed {
             Some(self.collision_revision_allocator.allocate()?)
@@ -92,17 +90,13 @@ impl ChunkStore {
                 block_entities.iter().map(|(&key, nbt)| (key, nbt.as_ref())),
             )?
         };
-        let block_changed = block_changed.into_iter().collect::<Vec<_>>();
-        let mut changed = block_changed.clone();
-        changed.extend(biome_changed.iter().copied());
-        changed.sort_unstable();
-        changed.dedup();
-        let dirty = expand_mesh_dependents(changed.clone())
-            .into_iter()
-            .chain(expand_biome_mesh_dependents(biome_changed))
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
+        let changed = &block_changed | &biome_changed;
+        let dirty = column_mesh_dependents(key, &changed, &biome_changed);
+        let sources = |ys: BTreeSet<i32>| {
+            ys.into_iter()
+                .map(|y| SubChunkKey::from_chunk(key, y))
+                .collect()
+        };
 
         let column = (!sub_chunks.is_empty() || biomes.is_some() || !block_entities.is_empty())
             .then(|| Chunk {
@@ -133,7 +127,7 @@ impl ChunkStore {
         if newly_loaded {
             self.loaded_chunks
                 .edit_column(&mut self.content, key)
-                .insert(key);
+                .insert(key, ());
             self.authoritative_sub_chunks
                 .edit_column(&mut self.content, key)
                 .remove(&key);
@@ -141,8 +135,8 @@ impl ChunkStore {
         self.apply_reserved_revision(key, revision);
         self.moving_pistons.extend(moving);
         Ok(ApplyLevelChunk {
-            block_changed,
-            changed,
+            block_changed: sources(block_changed),
+            changed: sources(changed),
             dirty,
             bytes_consumed,
             block_bytes_consumed,

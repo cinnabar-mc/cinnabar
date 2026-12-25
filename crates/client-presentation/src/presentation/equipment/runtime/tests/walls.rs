@@ -17,7 +17,7 @@ fn carried_walls_keep_their_first_person_model_origin() {
         if !names.insert(record.name.clone()) {
             continue;
         }
-        Arc::make_mut(&mut runtime.blocks.source)
+        Arc::make_mut(&mut runtime.artwork.blocks.source)
             .sheets
             .insert(record.sequential_id, 0);
         for kind in [

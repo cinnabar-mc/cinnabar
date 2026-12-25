@@ -2,13 +2,14 @@
 
 use super::*;
 use crate::presentation::actors::ActorPresentationBatch;
-use crate::presentation::equipment::remote_input;
+use crate::presentation::equipment::{JavaGrip, RemoteEquipment};
+use actor_animation::AnimatedActor;
 
 /// Adds held and worn layers using the local actor identity and inventory facts.
 /// Cape artwork is applied afterward and may replace a worn wing texture.
 pub(super) fn attach(
     batch: &mut ActorPresentationBatch,
-    equipment: &mut EquipmentRuntime,
+    (equipment, remote_equipment): (&mut EquipmentRuntime, &mut RemoteEquipment),
     stream: &WorldStream,
     mut render_frame: Option<&mut actor_animation::ActorRenderFrame<'_>>,
     poses: &super::layers::LayerPoses<'_>,
@@ -16,8 +17,8 @@ pub(super) fn attach(
     mut style_of: impl FnMut(
         &render_model::ActorRigSubmission,
         bool,
-        Option<&mut actor_animation::ActorRenderFrame<'_>>,
-    ) -> Option<crate::presentation::entity_layers::ControllerStyle>,
+        &[actor_animation::RenderTextureLayer],
+    ) -> crate::presentation::entity_layers::ControllerStyle,
 ) -> std::collections::BTreeSet<u64> {
     let (partial_tick, delta_seconds, glint_settings, local_coverage) = frame;
     let mut wearing_elytra = std::collections::BTreeSet::new();
@@ -26,61 +27,87 @@ pub(super) fn attach(
         equipment,
         |equipment, body, runtime_skin| {
             let runtime_id = body.input.identity.runtime_id;
-            let mut input = if runtime_id == poses.local_runtime_id {
-                local_equipment(stream, runtime_id, poses.local_equipment)
+            let mut local;
+            let input = if runtime_id == poses.local_runtime_id {
+                local = local_equipment(stream, runtime_id, poses.local_equipment);
+                &mut local
             } else {
-                remote_input(stream, runtime_id)
+                remote_equipment.resolve(stream, runtime_id)
             };
-            if java::posed(poses.java_posed, runtime_id).is_some() {
-                let using = stream
-                    .authority()
-                    .actor(runtime_id)
-                    .is_some_and(|actor| actor.is_using_item());
-                input.java = Some(crate::presentation::equipment::JavaGrip { blocking: using });
-            }
+            let owner = stream.authority().actor(runtime_id);
+            // Occlusion may have measured this actor in a grip its pose did not take.
+            input.java = java::posed(poses.java_posed, runtime_id).map(|_| JavaGrip {
+                blocking: owner.is_some_and(|actor| actor.is_using_item()),
+            });
             let local_rig = local_coverage && runtime_id == poses.local_runtime_id;
             // The covered local body draws its UI layers.
             let ui_layers = local_rig
                 .then(|| stream.authority().actor_ui_layers(runtime_id))
                 .flatten();
             // Roots follow the controller models this frame draws, not the completed tick's.
-            // Only owners that may draw other models copy the frame's layers.
+            // Only owners that may draw other models read the frame's layers for them.
+            let follows_frame = !local_rig
+                && render_frame
+                    .as_ref()
+                    .is_some_and(|frame| frame.may_replace_body_geometry(runtime_id));
+            let emote = poses.emote(runtime_id);
+            let styled_by_frame = runtime_skin.is_some() && emote.is_none() && !local_rig;
+            // One lookup serves both the roots and the style below.
             let frame_layers = render_frame
                 .as_mut()
-                .filter(|frame| !local_rig && frame.may_replace_body_geometry(runtime_id))
-                .and_then(|frame| frame.layers(runtime_id));
-            let animation = stream.authority().actor(runtime_id).zip(
-                stream.authority().actor_rig(runtime_id).map(|rig| {
-                    let mut rig = if local_rig {
-                        rig
-                    } else {
-                        render_frame
-                            .as_mut()
-                            .map_or(rig, |frame| frame.sample_equipment_properties(rig))
-                    };
-                    if let Some(layers) = frame_layers.as_deref() {
-                        rig.render = layers;
+                .filter(|_| follows_frame || styled_by_frame)
+                .and_then(|frame| frame.layers_with_skin(runtime_id));
+            let animation = owner.zip(stream.authority().actor_rig(runtime_id).map(|rig| {
+                let mut rig = if local_rig {
+                    rig
+                } else {
+                    render_frame
+                        .as_mut()
+                        .map_or(rig, |frame| frame.sample_equipment_properties(rig))
+                };
+                if let Some(layers) = frame_layers.as_deref().filter(|_| follows_frame) {
+                    rig.render = &layers.render;
+                }
+                if let Some(layers) = ui_layers.as_ref() {
+                    rig.render = &layers.render;
+                    rig.visibility = layers.visibility;
+                    rig.held_item_scale = layers.held_item_scale;
+                }
+                emote.map_or(rig, |pose| pose.snapshot(rig))
+            }));
+            // The controller layers that style the body: its emote's, its UI's or this frame's.
+            let style_layers = if render_frame.is_none() {
+                None
+            } else if let Some(pose) = emote {
+                Some(pose.render.as_slice())
+            } else if let Some(layers) = &ui_layers {
+                Some(&*layers.render)
+            } else {
+                frame_layers.as_deref().map(|layers| &*layers.render)
+            };
+            // Vanilla tints a burning body without its worn equipment.
+            let burning = owner.is_some_and(|actor| !actor.shows_damage() && actor.shows_fire());
+            let style = runtime_skin
+                .zip(style_layers)
+                .map(|(runtime_skin, layers)| {
+                    let mut style = style_of(body, runtime_skin, layers);
+                    if burning {
+                        style.overlay_rgba8 = body.overlay_rgba8;
                     }
-                    if let Some(layers) = ui_layers.as_ref() {
-                        rig.render = &layers.render;
-                        rig.visibility = layers.visibility;
-                        rig.held_item_scale = layers.held_item_scale;
-                    }
-                    poses
-                        .emote(runtime_id)
-                        .map_or(rig, |pose| pose.snapshot(rig))
-                }),
-            );
-            let mut styled_body = body.clone();
-            if let Some(style) = runtime_skin
-                .and_then(|runtime_skin| style_of(body, runtime_skin, render_frame.as_deref_mut()))
-            {
-                styled_body.overlay_rgba8 = style.overlay_rgba8;
-                styled_body.light = style.light;
-            }
+                    style
+                })
+                .filter(|style| {
+                    (style.overlay_rgba8, style.light) != (body.overlay_rgba8, body.light)
+                });
+            // Most bodies draw their equipment in their own style, so only the rest are copied.
+            let styled_body = style.map(|style| render_model::ActorRigSubmission {
+                overlay_rgba8: style.overlay_rgba8,
+                light: style.light,
+                ..body.clone()
+            });
             let selected = equipment.layers_for_profile(
-                &styled_body,
-                &input,
+                styled_body.as_ref().unwrap_or(body),
+                input,
                 poses.combat_visuals,
                 animation.as_ref().map(|(owner, rig)| {
                     crate::presentation::equipment::EquipmentAnimation {

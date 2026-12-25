@@ -17,6 +17,7 @@ use crate::{
     axes::{
         axis_is_positive, clamp_vector, directional_axis, merged_touch_movement, mouse_axis_value,
         radial_deadzone, scale_look_axis, synthesize_directions, touch_control_strength,
+        touch_dpad_direction,
     },
 };
 
@@ -609,7 +610,13 @@ impl SemanticInputRouter {
         };
         if input_mode == InputMode::Touch && self.context == InputContext::Gameplay {
             movement = touch_movement;
-            analogue = touch_movement;
+            // The D-pad is a digital control, so its direction is not an analogue vector.
+            if let Some(direction) = touch_dpad_direction(frame) {
+                movement_buttons = MovementButtons::from_dpad(direction);
+                analogue = [0.0; 2];
+            } else {
+                analogue = touch_movement;
+            }
             synthesize_directions(
                 &mut strengths,
                 movement,
@@ -626,13 +633,11 @@ impl SemanticInputRouter {
             strengths[Action::LookRight as usize] - strengths[Action::LookLeft as usize],
             strengths[Action::LookDown as usize] - strengths[Action::LookUp as usize],
         ];
-        // Mouse look stays in device counts; the camera applies vanilla's sensitivity curve.
+        // Mouse look stays in device counts and stick look in deflection; the camera applies
+        // vanilla's sensitivity curve.
         let (sensitivity, invert_y) = match input_mode {
             InputMode::KeyboardMouse => (1.0, self.settings.invert_mouse_y),
-            InputMode::GamePad => (
-                self.settings.gamepad_look_sensitivity,
-                self.settings.invert_gamepad_y,
-            ),
+            InputMode::GamePad => (1.0, self.settings.invert_gamepad_y),
             InputMode::Touch => (self.settings.touch_look_sensitivity, false),
         };
         if invert_y {

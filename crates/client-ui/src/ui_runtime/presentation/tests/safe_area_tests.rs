@@ -1,6 +1,4 @@
-//! Safe-area inset witnesses: platform insets flow into the HUD geometry,
-//! the retained layout, and the render viewport, and viewports whose safe
-//! region cannot hold the fixed HUD fail closed to no HUD at all.
+//! Safe-area geometry in the retained layout and the render viewport.
 
 use protocol::PlayerGameMode;
 use ui::SafeArea;
@@ -84,12 +82,123 @@ fn render_input_carries_the_physical_safe_area_insets() {
     );
 }
 
+/// Returns each full-window layer's first color after checking its corners and all foreground clips.
+pub(super) fn window_backdrops(input: &render_model::UiRenderInput) -> Vec<[u8; 4]> {
+    let [width, height] = input.viewport_size;
+    let [left, top, right, bottom] = input.safe_area;
+    let window = render_model::UiScissor::new(0, 0, width, height);
+    let mut backdrops = Vec::new();
+    for batch in input.batches.iter() {
+        let clip = batch.scissor;
+        if clip != window {
+            assert!(clip.x >= left && clip.y >= top, "{clip:?}");
+            assert!(clip.x + clip.width <= width - right, "{clip:?}");
+            assert!(clip.y + clip.height <= height - bottom, "{clip:?}");
+            continue;
+        }
+        let start = batch.first_index as usize;
+        let indices = &input.indices[start..start + batch.index_count as usize];
+        for quad in indices.chunks(6) {
+            for [x, y] in [[0, 0], [width, 0], [0, height], [width, height]] {
+                assert!(quad.iter().any(|&i| {
+                    let v = &input.vertices[i as usize];
+                    v.position == [x as f32, y as f32] && v.color[3] > 0
+                }));
+            }
+            backdrops.push(input.vertices[quad[0] as usize].color);
+        }
+    }
+    backdrops
+}
+
 #[test]
-fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
+fn menu_backdrops_cover_the_window_while_the_back_button_stays_inset() {
+    use launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuView};
+
+    let player = player_state::PlayerState::new(0);
+    let runtime = UiRuntime::new(0);
+    let safe = insets(48.0, 24.0, 32.0, 16.0);
+    let dpi = ui::DpiScale::new(1.5).unwrap();
+    for screen in [
+        MenuScreen::Settings,
+        MenuScreen::Play,
+        MenuScreen::Pause,
+        MenuScreen::Friends,
+        MenuScreen::Inbox,
+        MenuScreen::Home,
+        MenuScreen::Death,
+    ] {
+        let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+        presentation.set_safe_area(safe);
+        let mut view = MenuView::new(true, "Fixture".into());
+        view.screen = screen;
+        view.over_world = matches!(screen, MenuScreen::Pause | MenuScreen::Death);
+        if screen == MenuScreen::Home {
+            view.dialog = Some(MenuDialog::Exit);
+        }
+        presentation.set_menu_view(Some(view));
+        for now in [0, 500] {
+            let input = presentation
+                .build(&player, &runtime, now, [1920, 1080], dpi)
+                .unwrap();
+            let layers = window_backdrops(&input);
+            let expected = if screen == MenuScreen::Home { 2 } else { 1 };
+            assert_eq!(layers.len(), expected, "{screen:?}");
+            assert!(input.batches.iter().any(|batch| batch.scissor.x > 0));
+            if screen == MenuScreen::Settings {
+                let back = presentation
+                    .menu
+                    .menu_hit_targets
+                    .iter()
+                    .find(|(action, _)| *action == MenuAction::AddBack)
+                    .expect("Settings back button")
+                    .1;
+                assert_eq!([back.min().x(), back.min().y()], [safe.left(), safe.top()]);
+            }
+        }
+    }
+}
+
+#[test]
+fn loading_covers_and_tints_fill_the_window_around_the_inset_progress_panel() {
+    use ui::LoadingStage;
+
+    let player = player_state::PlayerState::new(1);
+    let dpi = ui::DpiScale::new(1.5).unwrap();
+    for stage in [
+        Some(LoadingStage::BuildingTerrain),
+        Some(LoadingStage::ChangingDimension),
+        None,
+    ] {
+        let mut runtime = UiRuntime::new(1);
+        runtime.set_resource_pack_loading(stage.is_none());
+        let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+        presentation.set_safe_area(insets(48.0, 24.0, 32.0, 16.0));
+        presentation.set_loading_stage(stage);
+        let input = presentation
+            .build(&player, &runtime, 0, [1920, 1080], dpi)
+            .unwrap();
+        let layers = window_backdrops(&input);
+        let expected = if stage.is_none() { 2 } else { 1 };
+        assert_eq!(layers.len(), expected, "{stage:?}");
+        if stage != Some(LoadingStage::BuildingTerrain) {
+            assert_eq!(layers[0], oreui::loading_screen::RESOURCE_PACK_BACKGROUND);
+        }
+        // Without a JSON-UI carrier, dimension changes draw only the opaque cover.
+        if stage != Some(LoadingStage::ChangingDimension) {
+            assert!(input.batches.iter().any(|batch| batch.scissor.x > 0));
+        }
+    }
+}
+
+#[test]
+fn crosshair_and_vignette_follow_the_window_while_edge_hud_respects_insets() {
     use json_ui::vanilla::Reference;
     use serde_json::json;
     use ui_screens::hud_renderers::{CROSSHAIR_SIDE, CROSSHAIR_TEXTURE, CURSOR_RENDERER};
 
+    /// The vignette's corner alpha in complete darkness.
+    const VIGNETTE_CORNER_ALPHA: u8 = 229;
     let physical = [1280, 720];
     let scale = ui::gui_scale(physical, None) as f32;
     let mut player = player_state::PlayerState::new(1);
@@ -112,6 +221,7 @@ fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
         json!({"type":"image", "texture":CROSSHAIR_TEXTURE}),
     ] {
         let mut presentation = hud_presentation(None, SafeArea::ZERO);
+        presentation.hud_frame_mut().ambient_brightness = Some(0.0);
         presentation
             .enable_json_ui_inline(crate::test_support::mini_carrier())
             .unwrap();
@@ -151,7 +261,7 @@ fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
                                 "absorbs_input":false, "is_showing_menu":false, "controls":[{
                                 "edge":{"type":"image", "texture":CROSSHAIR_TEXTURE,
                                     "size":[8,8], "anchor_from":"top_left", "anchor_to":"top_left"}
-                            }]}
+                            }, {"vignette":{"type":"custom", "renderer":"vignette_renderer"}}]}
                         })
                         .to_string()
                         .into_bytes(),
@@ -220,6 +330,36 @@ fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
                         .expect("painted edge HUD control");
                     assert!((edge[0] - safe_area.left() * dpi).abs() < 0.01);
                     assert!((edge[1] - safe_area.top() * dpi).abs() < 0.01);
+                    // The vignette's corners are the only near-opaque black vertices.
+                    let corner = |index: &u32| {
+                        input.vertices[*index as usize].color == [0, 0, 0, VIGNETTE_CORNER_ALPHA]
+                    };
+                    let corners = input
+                        .indices
+                        .iter()
+                        .filter(|index| corner(index))
+                        .map(|index| input.vertices[*index as usize].position)
+                        .collect::<Vec<_>>();
+                    for [x, y] in [[0, 0], [physical[0], 0], [0, physical[1]], physical] {
+                        assert!(
+                            corners.iter().any(|at| (at[0] - x as f32).abs() < 0.01
+                                && (at[1] - y as f32).abs() < 0.01),
+                            "no vignette corner at {x},{y} with {safe_area:?}"
+                        );
+                    }
+                    let vignette = input
+                        .batches
+                        .iter()
+                        .find(|batch| {
+                            let first = batch.first_index as usize;
+                            let end = first + batch.index_count as usize;
+                            input.indices[first..end].iter().any(corner)
+                        })
+                        .expect("painted vignette");
+                    assert_eq!(
+                        vignette.scissor,
+                        render_model::UiScissor::new(0, 0, physical[0], physical[1])
+                    );
                 }
             }
         }
@@ -314,7 +454,7 @@ fn six_pixel_glyph_in_one_pixel_label_still_has_a_layout() {
     let presentation = UiPresentationRuntime::new(font.clone()).unwrap();
     let input = crate::ui_runtime::render_adapter::adapt_ui_draw_list(
         &draw,
-        presentation.textures.clone(),
+        presentation.images.textures.clone(),
         crate::ui_runtime::render_adapter::UiRenderViewport {
             physical_size: [254, 124],
             dpi_scale: ui::DpiScale::new(1.0).unwrap(),
@@ -335,29 +475,4 @@ fn six_pixel_glyph_in_one_pixel_label_still_has_a_layout() {
         "ink stays inside the one-pixel control"
     );
     super::super::forms::snapshot::write(&input, "overflowing-glyph-clipped");
-}
-
-#[test]
-fn installed_launcher_text_snapshot() {
-    let Some(mut presentation) = super::super::forms::pack_harness::engine_presentation() else {
-        eprintln!(
-            "skipping installed_launcher_text_snapshot: missing local UI carrier (make assets)"
-        );
-        return;
-    };
-    let runtime = super::super::forms::pack_harness::menu_runtime();
-    let player = player_state::PlayerState::new(0);
-    let mut view = launcher::menu::MenuView::new(true, "Fixture".into());
-    view.screen = launcher::menu::MenuScreen::Settings;
-    presentation.set_menu_view(Some(view));
-    let input = presentation
-        .build(
-            &player,
-            &runtime,
-            0,
-            [1280, 720],
-            ui::DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "installed-launcher-text-normal");
 }

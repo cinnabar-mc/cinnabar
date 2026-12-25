@@ -21,6 +21,35 @@ pub struct ItemAttackCooldown {
     pub ticks: u32,
 }
 
+/// A server-started timer for one use or attack cooldown category.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemCooldownEvent {
+    /// The category as [`cooldown_category`] names it.
+    pub category: Arc<str>,
+    /// Zero ends a running timer.
+    pub ticks: u32,
+}
+
+impl From<bedrock_protocol_1_26_70::packets::PlayerStartItemCooldown> for ItemCooldownEvent {
+    fn from(packet: bedrock_protocol_1_26_70::packets::PlayerStartItemCooldown) -> Self {
+        Self {
+            category: cooldown_category(&packet.item_category.to_string_lossy()),
+            ticks: u32::try_from(packet.duration_ticks.0).unwrap_or(0),
+        }
+    }
+}
+
+/// Names a cooldown category as vanilla keys its timers: one without a namespace
+/// belongs to `minecraft`.
+#[must_use]
+pub fn cooldown_category(authored: &str) -> Arc<str> {
+    if authored.contains(':') {
+        authored.into()
+    } else {
+        format!("minecraft:{authored}").into()
+    }
+}
+
 /// Item-specific attack facts shared by admission and animation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ItemAttackTiming {
@@ -56,7 +85,7 @@ pub(super) fn parse_attack(components: Nbt<'_>) -> Option<ItemAttackTiming> {
             return None;
         }
         Some(ItemAttackCooldown {
-            category: category.into(),
+            category: cooldown_category(category),
             ticks: seconds(cooldown.field("duration"))?,
         })
     });
@@ -105,6 +134,23 @@ mod tests {
             crate::vanilla_tag_contains("minecraft:is_spear", "fixture:missing"),
             Some(false)
         );
+    }
+
+    #[test]
+    fn server_cooldowns_name_their_category_like_items_and_clear_on_negative_durations() {
+        for (authored, duration, category, ticks) in [
+            ("ender_pearl", 20, "minecraft:ender_pearl", 20),
+            ("fixture:jab", -1, "fixture:jab", 0),
+        ] {
+            let event = ItemCooldownEvent::from(
+                bedrock_protocol_1_26_70::packets::PlayerStartItemCooldown {
+                    item_category: authored.into(),
+                    duration_ticks: bedrock_protocol_1_26_70::wire::ZigZag32(duration),
+                },
+            );
+            assert_eq!(event.category.as_ref(), category);
+            assert_eq!(event.ticks, ticks);
+        }
     }
 
     /// Builds original network-component trees without redistributing a game definition.

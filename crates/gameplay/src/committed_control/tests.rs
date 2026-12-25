@@ -5,6 +5,7 @@ use client_world::ResolvedServerPosition;
 
 mod eased_move;
 mod local_actor_movement;
+mod vehicle_correction;
 
 /// A world that rejects any unintended spatial query during non-replay controls.
 struct NoQueries;
@@ -444,7 +445,7 @@ fn a_combined_delayed_speed_update_replays_once() {
                 movement_received: true,
                 underwater,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: Default::default(),
                 tick: 102,
             },
             &world,
@@ -465,6 +466,18 @@ fn speed_effect_updates_refresh_current_while_sprint_is_held() {
 
     let (mut movement, mut physics, mut effects, mut speed) = owners();
     let sprint_factor = sim::SPRINT_SPEED_MULTIPLIER as f32;
+    let event = |action, amplifier| ActorEffectEvent {
+        dimension: 0,
+        actor_runtime_id: 42,
+        action,
+        effect_id: protocol_ids::Effect::Speed.wire_value(),
+        amplifier,
+        particles: false,
+        ambient: false,
+        duration_ticks: 600,
+        tick: 100,
+    };
+    speed.apply_effect(7, 1, event(ActorEffectAction::Add, 0));
     let packet = ActorAttribute {
         name: Arc::from(protocol_ids::Attribute::Movement.wire_name()),
         min: 0.0,
@@ -492,23 +505,13 @@ fn speed_effect_updates_refresh_current_while_sprint_is_held() {
     };
     assert!(speed.apply(
         7,
-        1,
+        2,
         0,
         client_world::MovementSpeedAttribute::from_attribute(&packet).unwrap()
     ));
     speed.adopt_server_sprinting(Some(true));
-    for (sequence, amplifier, factor) in [(2, 1, 1.4), (3, 3, 1.8), (4, 1, 1.8)] {
-        let event = ActorEffectEvent {
-            dimension: 0,
-            actor_runtime_id: 42,
-            action: ActorEffectAction::Update,
-            effect_id: protocol_ids::Effect::Speed.wire_value(),
-            amplifier,
-            particles: false,
-            ambient: false,
-            duration_ticks: 600,
-            tick: 100,
-        };
+    for (sequence, amplifier, factor) in [(3, 1, 1.4), (4, 3, 1.8), (5, 1, 1.8)] {
+        let event = event(ActorEffectAction::Update, amplifier);
         CommittedGameplayState {
             movement: &mut movement,
             physics: &mut physics,

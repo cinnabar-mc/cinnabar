@@ -323,13 +323,11 @@ fn unknown_hotbar_cell_can_announce_empty_equipment() {
     let mode = Some(PlayerGameMode::Survival);
     let mut session = InventorySession::new(1);
     session.publish_local_runtime_id(1, 42).unwrap();
-    let proposal = session.prepare_hotbar_selection(2).unwrap().unwrap();
-    assert_eq!(proposal.slot(), 2);
-    assert!(session.hotbar_selection_current(&proposal));
+    let direct = session.hotbar_packet(2).unwrap().unwrap();
     session.queue_local_hotbar_selection(2, mode);
     let (slot, packet) = session.pending_hotbar_packet(mode).unwrap().unwrap();
     assert_eq!(slot, 2);
-    assert_eq!(proposal.packet(), &packet);
+    assert_eq!(direct, packet);
     let equipment = protocol::test_support::packets::equipment(&packet).unwrap();
     assert_eq!(equipment.network_id, 0);
     assert_eq!(equipment.count, 0);
@@ -423,24 +421,22 @@ fn backing_hotbar_descriptor_waits_for_a_local_backing_mutation() {
         },
         storage_item: None,
     }));
-    let proposal = session.prepare_hotbar_selection(2).unwrap().unwrap();
+    assert!(session.hotbar_packet(2).unwrap().is_some());
     let ledger = session.ledger_mut();
     ledger.begin_world_drop(2, Some(1)).unwrap();
     let PlayerInventorySlot::Present(predicted) = session.ledger().slot_state(2).unwrap() else {
         panic!("the drop leaves three items predicted in the slot");
     };
     assert_eq!(predicted.stack_network_id, -3);
-    assert!(session.prepare_hotbar_selection(2).unwrap().is_none());
-    assert!(!session.hotbar_selection_current(&proposal));
+    assert!(session.hotbar_packet(2).unwrap().is_none());
 
     session.queue_local_hotbar_selection(2, game_mode);
     assert!(session.pending_hotbar_packet(game_mode).unwrap().is_none());
     assert!(session.ledger_mut().mark_transport_enqueued(0));
-    let proposal = session.prepare_hotbar_selection(2).unwrap().unwrap();
-    assert!(session.hotbar_selection_current(&proposal));
+    let direct = session.hotbar_packet(2).unwrap().unwrap();
     let (slot, packet) = session.pending_hotbar_packet(game_mode).unwrap().unwrap();
     assert_eq!(slot, 2);
-    assert_eq!(proposal.packet(), &packet);
+    assert_eq!(direct, packet);
     let packet = protocol::test_support::packets::equipment(&packet)
         .expect("hotbar selection must build a MobEquipment packet");
     assert_eq!(packet.count, 3);
@@ -464,19 +460,17 @@ fn ordered_hotbar_descriptor_waits_for_client_backing_transport() {
             ..protocol::NetworkItemStack::empty()
         },
     );
-    let proposal = session.prepare_hotbar_selection(2).unwrap().unwrap();
+    assert!(session.hotbar_packet(2).unwrap().is_some());
     let ledger = session.ledger_mut();
     assert!(ledger.request_personal_open(42));
     assert!(ledger.mark_transport_enqueued(0));
     ledger.begin_take_count(2, 1).unwrap();
-    assert!(session.prepare_hotbar_selection(2).unwrap().is_none());
-    assert!(!session.hotbar_selection_current(&proposal));
-    assert!(session.prepare_hotbar_selection(1).unwrap().is_some());
+    assert!(session.hotbar_packet(2).unwrap().is_none());
+    assert!(session.hotbar_packet(1).unwrap().is_some());
 
     assert!(session.ledger_mut().mark_transport_enqueued(0));
-    let proposal = session.prepare_hotbar_selection(2).unwrap().unwrap();
-    assert!(session.hotbar_selection_current(&proposal));
-    let sent = protocol::test_support::packets::equipment(proposal.packet()).unwrap();
+    let packet = session.hotbar_packet(2).unwrap().unwrap();
+    let sent = protocol::test_support::packets::equipment(&packet).unwrap();
     assert_eq!(sent.network_id, 7);
     assert_eq!(sent.count, 3);
     assert_eq!(sent.stack_network_id, None);
@@ -535,10 +529,10 @@ fn backing_hotbar_descriptor_ignores_screen_only_item_changes() {
         ledger
             .begin_target_gesture(crate::inventory_ledger::InventoryTarget::Player(2), gesture)
             .unwrap();
-        let proposal = session.prepare_hotbar_selection(2).unwrap().unwrap();
+        let direct = session.hotbar_packet(2).unwrap().unwrap();
         session.queue_local_hotbar_selection(2, mode);
         let (_, packet) = session.pending_hotbar_packet(mode).unwrap().unwrap();
-        assert_eq!(proposal.packet(), &packet);
+        assert_eq!(direct, packet);
         let sent = protocol::test_support::packets::equipment(&packet).unwrap();
         assert_eq!(sent.network_id, if backing_present { 7 } else { 0 });
         assert_eq!(sent.count, if backing_present { 4 } else { 0 });

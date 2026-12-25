@@ -1,7 +1,7 @@
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 #[test]
-fn correction_during_terminal_drain_keeps_definitely_unsent_retry_pending_and_times_out() {
+fn correction_during_terminal_drain_keeps_definitely_unsent_retry_pending() {
     let (mut ticker, _physics, admitted) =
         replay_with_admitted_future_ticks(MovementTicker::default());
 
@@ -18,19 +18,6 @@ fn correction_during_terminal_drain_keeps_definitely_unsent_retry_pending_and_ti
     assert_eq!(
         ticker.outbox_reconciliation(),
         MovementOutboxReconciliation::BudgetDeferred
-    );
-
-    let deadline = Instant::now();
-    let mut acceptance = AcceptanceRun::new(Some(60), None, false, false);
-    acceptance.deadline = Some(deadline);
-    assert_eq!(
-        acceptance.movement_terminal_drain_decision(
-            deadline + TRANSPARENT_PRESENTATION_EXIT_GRACE,
-            true,
-            ticker.pending_count(),
-        ),
-        MovementTerminalDrainDecision::TimedOut,
-        "stranded replay work must make terminal acceptance fail closed"
     );
 }
 

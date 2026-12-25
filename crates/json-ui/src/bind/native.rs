@@ -127,7 +127,7 @@ pub(super) fn apply(
         return;
     }
     let kind = control.control_type.as_deref().unwrap_or("");
-    let grid = kind == "grid";
+    let grid = control.is_grid();
     if grid
         && control
             .properties

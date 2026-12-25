@@ -10,6 +10,7 @@ fn grab_free_capture_follows_the_desktop_capture_rules() {
         consent: false,
         absorbs_input: false,
         steals_mouse: Some(true),
+        draws_cursor: false,
         driven: false,
     };
     assert!(super::grab_free_capture(&gameplay, true));
@@ -62,6 +63,7 @@ fn unsupported_grab_uses_gameplay_capture_for_camera_input() {
             consent: false,
             absorbs_input: screen_open,
             steals_mouse: Some(!screen_open),
+            draws_cursor: false,
         };
         focus.set_grab_free_capture(super::grab_free_capture(&policy, focused));
         assert_eq!(

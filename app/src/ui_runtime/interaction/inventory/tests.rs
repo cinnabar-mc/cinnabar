@@ -13,6 +13,9 @@ use ui_screens::container_actions::ReaderButton;
 
 const SIZE: [u32; 2] = [800, 600];
 
+mod bundle;
+mod controller;
+mod controller_pointer;
 mod ordered;
 mod scrollbar;
 mod sign_over;
@@ -58,7 +61,7 @@ fn mouse_back_closes_inventory_with_or_without_ordered_pointer_events() {
             .init_resource::<AccumulatedMouseMotion>()
             .insert_resource(player)
             .insert_resource(UiRuntimeResource(runtime))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .add_systems(
                 Update,
                 (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -370,59 +373,15 @@ fn pointer_edge(
         presentation,
         None,
         &mut buttons,
-        (released, false),
+        PointerEdges {
+            primary_released: released,
+            ..Default::default()
+        },
         (Vec::new(), false, false),
         &[],
         None,
         0,
     );
-}
-
-#[test]
-fn fallback_recipe_hits_follow_the_controller_layout() {
-    use client_ui::ui_runtime::presentation::screens;
-
-    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
-    let mut runtime = client_ui::test_support::inventory_session(&mut player);
-    runtime.toggle_inventory(&mut player, None);
-    let mut presentation = UiPresentationRuntime::with_hud(
-        ui_engine::test_support::fixture_font(),
-        client_ui::test_support::fixture_hud(),
-    )
-    .unwrap();
-    let gui_size = presentation
-        .inventory_gui_point(
-            UiPoint::new(SIZE[0] as f32, SIZE[1] as f32).unwrap(),
-            SIZE,
-            1.0,
-        )
-        .unwrap();
-    let origin = screens::panel_origin(InventoryScreen::Personal, gui_size);
-    let cell = screens::book_cell_origin(4, screens::book_origin(origin));
-    let window = window(window_point(&presentation, [cell[0] + 1.0, cell[1] + 1.0]));
-    for (layout, expected) in [
-        (2, Some(InventoryCellHit::Widget(Widget::BookRecipe(4)))),
-        (1, None),
-        (2, Some(InventoryCellHit::Widget(Widget::BookRecipe(4)))),
-    ] {
-        runtime.perform_pointer_action(
-            &mut player,
-            client_ui::ui_runtime::inventory_drag::PointerAction::Click(InventoryCellHit::Widget(
-                Widget::InventoryLayout(layout),
-            )),
-        );
-        redraw(&mut presentation, &player, &runtime);
-        assert!(presentation.engine_container_frame().is_none());
-        pointer_edge(
-            &mut player,
-            &mut runtime,
-            &window,
-            &presentation,
-            false,
-            false,
-        );
-        assert_eq!(runtime.screen_state().hover, expected);
-    }
 }
 
 #[test]
@@ -475,6 +434,34 @@ fn book_exit_retains_written_pages_before_closing() {
     assert!(runtime.take_client_packet().is_none());
 }
 
+/// Gives `presentation` a mod view that fills the screen, or takes it away; the next redraw shows
+/// the change.
+fn set_mod_view(presentation: &mut UiPresentationRuntime, shown: bool) {
+    if !shown {
+        presentation.set_mod_screens(None);
+        return;
+    }
+    let view = "ui/view.json".to_owned();
+    let files = Arc::new(server_experience::screen::Files {
+        namespace: "pointer_test".into(),
+        templates: [(
+            view.clone(),
+            br#"{"namespace":"pointer_test","view":{"type":"panel","size":["100%","100%"]}}"#
+                .to_vec(),
+        )]
+        .into(),
+        textures: Vec::new(),
+    });
+    presentation.set_mod_screens(Some(mod_ui::mod_screens::ModScreensInput {
+        id: "pointer_test",
+        files: &files,
+        overlay: None,
+        view: Some(&view),
+        focus: None,
+        data: &server_experience::screen::Modal::default(),
+    }));
+}
+
 #[test]
 fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
     let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
@@ -495,25 +482,7 @@ fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
                 false,
             );
         }
-        let view = "ui/view.json".to_owned();
-        let files = Arc::new(server_experience::screen::Files {
-            namespace: "pointer_test".into(),
-            templates: [(
-                view.clone(),
-                br#"{"namespace":"pointer_test","view":{"type":"panel","size":["100%","100%"]}}"#
-                    .to_vec(),
-            )]
-            .into(),
-            textures: Vec::new(),
-        });
-        presentation.set_mod_screens(Some(mod_ui::mod_screens::ModScreensInput {
-            id: "pointer_test",
-            files: &files,
-            overlay: None,
-            view: Some(&view),
-            focus: None,
-            data: &server_experience::screen::Modal::default(),
-        }));
+        set_mod_view(&mut presentation, true);
         redraw(&mut presentation, &player, &runtime);
         assert!(presentation.engine_container_frame().is_some());
         assert!(presentation.mod_ui().mod_screens_own(at.to_array()));
@@ -534,7 +503,7 @@ fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
             true,
         );
         assert!(runtime.inventory_open());
-        presentation.set_mod_screens(None);
+        set_mod_view(&mut presentation, false);
         redraw(&mut presentation, &player, &runtime);
         pointer_edge(
             &mut player,
@@ -570,7 +539,7 @@ fn ordered_close_press_survives_keyboard_dispatch_until_frame_release() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -702,6 +671,145 @@ fn batched_tap(
             pressed,
             !pressed,
         );
+    }
+}
+
+#[test]
+fn touch_recipe_search_requests_a_keyboard_until_tapping_outside() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = client_ui::test_support::inventory_session(&mut player);
+    player
+        .inventory
+        .set_inventory_options(protocol::InventoryOptions {
+            inventory_layout: protocol::InventoryLayout::RecipeBook,
+            ..Default::default()
+        });
+    runtime.toggle_inventory(&mut player, None);
+    let presentation = presentation_with_controls(
+        &player,
+        &runtime,
+        &[serde_json::json!({
+            "search": {"type":"edit_box", "size":[40,12], "offset":[35,0]}
+        })],
+    );
+    let search = control_point(&presentation, InventoryCellHit::CreativeSearch);
+    batched_tap(&mut player, &mut runtime, &presentation, (search, search));
+    let first = runtime
+        .screen_state()
+        .keyboard_activation()
+        .expect("search requests keyboard");
+    runtime.screen_state_mut().type_text("iron");
+    assert_eq!(runtime.screen_state().search, "iron");
+    batched_tap(&mut player, &mut runtime, &presentation, (search, search));
+    assert!(
+        runtime
+            .screen_state()
+            .keyboard_activation()
+            .is_some_and(|next| next != first)
+    );
+    let outside = Vec2::new(1.0, 1.0);
+    batched_tap(&mut player, &mut runtime, &presentation, (outside, outside));
+    assert_eq!(runtime.screen_state().keyboard_activation(), None);
+    assert!(runtime.inventory_open());
+    assert_eq!(runtime.screen_state().search, "iron");
+}
+
+/// Clicking a slot or the background takes typing from the search box, so the inventory key closes
+/// the screen instead of typing its letter.
+#[test]
+fn the_inventory_key_closes_the_screen_after_clicking_out_of_search() {
+    use bevy::input::keyboard::KeyboardInput;
+    use client_ui::ui_runtime::inventory_drag::PointerAction;
+
+    for on_slot in [true, false] {
+        let (mut player, mut runtime) = ordered::stone_session(2);
+        player
+            .inventory
+            .set_inventory_options(protocol::InventoryOptions {
+                inventory_layout: protocol::InventoryLayout::RecipeBook,
+                ..Default::default()
+            });
+        runtime.toggle_inventory(&mut player, None);
+        ordered::admit_personal(&mut player, &mut runtime);
+        runtime.perform_pointer_action(
+            &mut player,
+            PointerAction::Click(InventoryCellHit::CreativeSearch),
+        );
+        let presentation = client_ui::test_support::drawn_container(None, SIZE);
+        let at = if on_slot {
+            ordered::player_slot_point(&presentation, 0)
+        } else {
+            Vec2::new(1.0, 1.0)
+        };
+        let (mut app, window) = ordered::inventory_app(player, runtime, presentation, at);
+        let press_inventory_key = |app: &mut App| {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::KeyE,
+                logical_key: Key::Character("e".into()),
+                state: ButtonState::Pressed,
+                text: Some("e".into()),
+                repeat: false,
+                window,
+            });
+            app.update();
+            let runtime = app.world().resource::<UiRuntimeResource>();
+            (
+                runtime.inventory_open(),
+                runtime.screen_state().search.clone(),
+            )
+        };
+        assert_eq!(press_inventory_key(&mut app), (true, "e".to_owned()));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(
+            press_inventory_key(&mut app),
+            (false, "e".to_owned()),
+            "on_slot={on_slot}"
+        );
+    }
+}
+
+#[test]
+fn book_text_reopens_the_keyboard_after_tapping_outside() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
+    let mut runtime = client_ui::test_support::inventory_session(&mut player);
+    runtime.open_book(BookState::new(
+        BookSource::Held(0),
+        vec!["page".into()],
+        true,
+        String::new(),
+        String::new(),
+    ));
+    let presentation = presentation_with_controls(
+        &player,
+        &runtime,
+        &[serde_json::json!({
+            "page": {"type":"edit_box", "size":[40,12], "offset":[35,0]}
+        })],
+    );
+    let page = presentation
+        .engine_container_frame()
+        .expect("fixture book frame")
+        .hits
+        .iter()
+        .find(|hit| hit.kind == json_ui::HitKind::EditBox)
+        .expect("fixture book page");
+    let field = window_point(
+        &presentation,
+        [
+            (page.rect.x + page.rect.w / 2.0) as f32,
+            (page.rect.y + page.rect.h / 2.0) as f32,
+        ],
+    );
+    let outside = Vec2::new(1.0, 1.0);
+    for signing in [false, true] {
+        runtime.screen_state_mut().book.as_mut().unwrap().signing = signing;
+        batched_tap(&mut player, &mut runtime, &presentation, (outside, outside));
+        assert_eq!(runtime.screen_state().keyboard_activation(), None);
+        batched_tap(&mut player, &mut runtime, &presentation, (field, field));
+        assert!(runtime.screen_state().keyboard_activation().is_some());
     }
 }
 

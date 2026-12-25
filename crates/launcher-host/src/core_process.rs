@@ -178,7 +178,7 @@ pub fn core_command_for_address(
 ) -> Command {
     // The fallback core needs the same default-port normalization as `connect.v1`.
     let address = match crate::launcher_core::target_for(address) {
-        bridge::ConnectTarget::RakNet(address) => address,
+        bridge::ConnectTarget::Server(address) => address,
         _ => address.to_owned(),
     };
     let mut command = Command::new(executable);
@@ -190,6 +190,8 @@ pub fn core_command_for_address(
         .arg(address)
         .arg("-resource-pack-cache-dir")
         .arg(layout.resource_pack_cache_dir())
+        .arg("-installed-resource-pack-dir")
+        .arg(layout.global_resource_packs_dir())
         .arg("-device-file")
         .arg(layout.device_profile_file());
     // Passed only when the spawning session provably owns the verified blob
@@ -206,10 +208,10 @@ pub fn core_command_for_address(
 
 /// Drops any endpoint publication left behind by an earlier core.
 ///
-/// [`wait_for_core`] can only observe that the endpoint exists, so a stale
+/// [`wait_for_core`] cannot tell which core published the endpoint, so a stale
 /// publication would satisfy it immediately and the client would dial a socket
 /// nothing is listening on. Clearing it first means the wait observes the newly
-/// spawned core's own bind.
+/// spawned core's own endpoint.
 pub fn clear_stale_bridge_endpoint(socket_dir: &Path) -> Result<()> {
     let endpoint = bridge_endpoint_path(socket_dir);
     match fs::remove_file(&endpoint) {
@@ -268,7 +270,7 @@ mod tests {
     }
 
     #[test]
-    fn fallback_core_normalizes_the_same_raknet_address_as_the_launcher() {
+    fn fallback_core_normalizes_the_same_server_address_as_the_launcher() {
         let layout = launcher::test_support::scratch("fallback-target");
         for address in ["example.test", "example.test:19133", "::1", "realm_id/42"] {
             let command = core_command_for_address(
@@ -282,7 +284,7 @@ mod tests {
             let args: Vec<_> = command.get_args().collect();
             let upstream = args.windows(2).find(|pair| pair[0] == "-upstream").unwrap()[1];
             let expected = match crate::launcher_core::target_for(address) {
-                bridge::ConnectTarget::RakNet(address) => address,
+                bridge::ConnectTarget::Server(address) => address,
                 _ => address.to_owned(),
             };
             assert_eq!(upstream, std::ffi::OsStr::new(&expected));

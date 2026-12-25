@@ -26,6 +26,38 @@ pub(super) fn command_targets() -> Fixture {
     }
 }
 
+/// Shows Managed Chat rows, with and without the server's formatting decorations, and one
+/// showing the Chat Service's redaction.
+pub(super) fn managed_chat() -> Fixture {
+    let messages = [
+        ui::ChatMessage {
+            fifo_sequence: 1,
+            received_millis: 0,
+            kind: ui::ChatMessageKind::Chat,
+            source: None,
+            message: "[Unverified] <[VIP] Steve§r> §7hello from a managed server!".into(),
+            parameters: Arc::from([]),
+        },
+        ui::ChatMessage {
+            fifo_sequence: 2,
+            received_millis: 0,
+            kind: ui::ChatMessageKind::Chat,
+            source: None,
+            message: "[Unverified] <Alex> a **** hello".into(),
+            parameters: Arc::from([]),
+        },
+    ]
+    .into();
+    Fixture::Chat {
+        server_hover: None,
+        receive_while_scrolled: false,
+        draft: "",
+        suggestions: Vec::new(),
+        messages,
+        options: Default::default(),
+    }
+}
+
 /// Shows readable history and a draft under a selected background-opacity setting.
 pub(super) fn background(percent: i32) -> Fixture {
     use launcher::menu::settings_options::{SettingId, SettingsOptions};

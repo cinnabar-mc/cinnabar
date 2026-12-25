@@ -1,7 +1,9 @@
 use super::*;
 
 impl ChunkStore {
-    /// Shares collision indexes until authority, palettes or geometry-bearing actors change.
+    /// Shares one snapshot until authority, palettes or geometry-bearing actors change. A new
+    /// snapshot shares every region of columns that has not been edited since the last one.
+    /// Biome edits do not renew it, so its biomes may be out of date.
     pub fn collision_snapshot(&self) -> Arc<Self> {
         let mut cached = self
             .collision_snapshot
@@ -11,22 +13,7 @@ impl ChunkStore {
             return snapshot;
         }
         let snapshot = Arc::new(Self {
-            chunks: Revised(
-                self.chunks
-                    .iter()
-                    .map(|(&key, chunk)| {
-                        (
-                            key,
-                            Chunk {
-                                sub_chunks: Arc::clone(&chunk.sub_chunks),
-                                block_entities: Arc::clone(&chunk.block_entities),
-                                block_entity_bytes: chunk.block_entity_bytes,
-                                ..Chunk::default()
-                            },
-                        )
-                    })
-                    .collect(),
-            ),
+            chunks: self.chunks.clone(),
             loaded_chunks: self.loaded_chunks.clone(),
             authoritative_sub_chunks: self.authoritative_sub_chunks.clone(),
             collision_revisions: self.collision_revisions.clone(),
@@ -35,7 +22,7 @@ impl ChunkStore {
             collision_snapshot: Mutex::default(),
             content: ContentRevisions::default(),
             simulation_tick: self.simulation_tick,
-            moving_pistons: std::collections::BTreeSet::new(),
+            moving_pistons: self.moving_pistons.clone(),
         });
         *cached = Arc::downgrade(&snapshot);
         snapshot

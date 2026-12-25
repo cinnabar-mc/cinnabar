@@ -139,7 +139,9 @@ fn launcher_command(
         .arg("-server-trust-file")
         .arg(layout.server_trust_file())
         .arg("-device-file")
-        .arg(layout.device_profile_file());
+        .arg(layout.device_profile_file())
+        .arg("-installed-resource-pack-dir")
+        .arg(layout.global_resource_packs_dir());
     // Direct-mode account cores run alongside game cores that own this exclusive lease.
     if lease_game_cache {
         command
@@ -181,9 +183,10 @@ pub fn join_kind(address: &str, local_world: bool) -> launcher::menu::view::Join
         _ if local_world => JoinKind::Local,
         ConnectTarget::Realm(_) => JoinKind::Realm,
         // Friend worlds and experiences use the external-server title until vanilla's is confirmed.
-        ConnectTarget::RakNet(_) | ConnectTarget::Friend(_) | ConnectTarget::Gathering(_) => {
-            JoinKind::External
-        }
+        ConnectTarget::Server(_)
+        | ConnectTarget::Friend(_)
+        | ConnectTarget::Gathering(_)
+        | ConnectTarget::Lan(_) => JoinKind::External,
     }
 }
 
@@ -201,14 +204,17 @@ pub fn target_for(address: &str) -> ConnectTarget {
     if let Some(xuid) = address.strip_prefix(launcher::menu::FRIEND_ADDRESS_PREFIX) {
         return ConnectTarget::Friend(xuid.to_owned());
     }
+    if let Some(id) = address.strip_prefix(launcher::menu::LAN_ADDRESS_PREFIX) {
+        return ConnectTarget::Lan(id.to_owned());
+    }
     // The core rejects a raw NetherNet target whose ID carries a port.
     if launcher::menu::is_nethernet_target(address) {
-        return ConnectTarget::RakNet(address.to_owned());
+        return ConnectTarget::Server(address.to_owned());
     }
     let has_port = address.rsplit_once(':').is_some_and(|(host, port)| {
         port.parse::<u16>().is_ok() && (host.ends_with(']') || !host.contains(':'))
     });
-    ConnectTarget::RakNet(if has_port {
+    ConnectTarget::Server(if has_port {
         address.to_owned()
     } else if address.contains(':') && !address.starts_with('[') {
         format!("[{address}]:{DEFAULT_PORT}")
@@ -322,6 +328,15 @@ mod tests {
                 .get_args()
                 .any(|arg| arg == "-resource-pack-cache-dir")
         );
+        // The library is read-only, so every core that may serve a join reuses it.
+        let library = layout.global_resource_packs_dir();
+        for command in [&game, &launcher] {
+            let args: Vec<_> = command.get_args().collect();
+            let flag = args
+                .iter()
+                .position(|arg| *arg == "-installed-resource-pack-dir");
+            assert_eq!(flag.map(|index| args[index + 1]), Some(library.as_os_str()));
+        }
     }
     #[test]
     fn menu_addresses_map_to_connect_targets() {
@@ -341,23 +356,27 @@ mod tests {
             ConnectTarget::Friend("2535".into())
         );
         assert_eq!(
+            target_for(&format!("{}12345", launcher::menu::LAN_ADDRESS_PREFIX)),
+            ConnectTarget::Lan("12345".into())
+        );
+        assert_eq!(
             target_for("play.example.net:19133"),
-            ConnectTarget::RakNet("play.example.net:19133".into())
+            ConnectTarget::Server("play.example.net:19133".into())
         );
         assert_eq!(
             target_for("play.example.net"),
-            ConnectTarget::RakNet(format!(
+            ConnectTarget::Server(format!(
                 "play.example.net:{}",
                 bridge::contract::DEFAULT_BEDROCK_PORT_TEXT
             ))
         );
         assert_eq!(
             target_for("[::1]:19134"),
-            ConnectTarget::RakNet("[::1]:19134".into())
+            ConnectTarget::Server("[::1]:19134".into())
         );
         assert_eq!(
             target_for("::1"),
-            ConnectTarget::RakNet(format!(
+            ConnectTarget::Server(format!(
                 "[::1]:{}",
                 bridge::contract::DEFAULT_BEDROCK_PORT_TEXT
             ))
@@ -380,7 +399,7 @@ mod tests {
         ] {
             assert_eq!(
                 target_for(&format!(" {target} ")),
-                ConnectTarget::RakNet(target)
+                ConnectTarget::Server(target)
             );
         }
     }
@@ -459,7 +478,7 @@ mod tests {
         assert!(
             select(
                 &missing,
-                ConnectTarget::RakNet("example.invalid:19132".into())
+                ConnectTarget::Server("example.invalid:19132".into())
             )
             .is_err()
         );

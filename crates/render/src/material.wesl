@@ -90,6 +90,15 @@ fn material_ao_shade(ao_face: f32, exponent_bits: u32) -> f32 {
     return pow(ao_face, exponent);
 }
 
+// Shade of a vertex from its ambient occlusion and face coefficient. A component block raises
+// only the occlusion to the exponent, so exponent 0 still leaves its sides dimmed.
+fn material_vertex_shade(ao: f32, dimming: f32, flags: u32, exponent_bits: u32) -> f32 {
+    if ((flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return dimming * material_ao_shade(ao, exponent_bits);
+    }
+    return material_ao_shade(ao * dimming, exponent_bits);
+}
+
 // Vanilla uses wrapping coordinates, subtractive weights, last fallback.
 fn positional_material_id(id: u32, position: vec3<i32>) -> u32 {
     let base = materials(id);
@@ -138,4 +147,30 @@ fn texture_gradient_scale(reference: u32, page_dimensions: vec2<u32>) -> vec2<f3
     let dimensions = select(vec2(1u) << (max(encoded, vec2(1u)) - vec2(1u)),
         page_dimensions, encoded == vec2(0u));
     return vec2<f32>(dimensions) / vec2<f32>(page_dimensions) * texture_uv_scale(reference);
+}
+
+// Bits outside a reference's page and layer: a source size or UV grid unlike its page's.
+const RESCALED_TEXTURE_BITS: u32 = ~((GPU_TEXTURE_PAGE_MASK << GPU_TEXTURE_PAGE_SHIFT) | TEXTURE_LAYER_MASK);
+
+struct TextureAddress {
+    uv: vec2<f32>,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
+}
+
+// A cube face's coordinates and gradients on `page`. Textures that fill their page need no
+// rescaling, so they skip the size query, which some GPUs run as another texture instruction.
+fn cube_texture_address(
+    page: texture_2d_array<f32>,
+    reference: u32,
+    uv: vec2<f32>,
+    dx: vec2<f32>,
+    dy: vec2<f32>,
+) -> TextureAddress {
+    var address = TextureAddress(uv, dx, dy);
+    if ((reference & RESCALED_TEXTURE_BITS) != 0u) {
+        let scale = texture_gradient_scale(reference, textureDimensions(page, 0));
+        address = TextureAddress(texture_cube_uv(reference, uv), dx * scale, dy * scale);
+    }
+    return address;
 }

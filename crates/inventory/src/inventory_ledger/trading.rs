@@ -1,10 +1,18 @@
 //! The open trader's offers, selection and item identities.
 
-use super::{Cell, InventoryGestureError, PlayerInventoryLedger, ScreenCraft};
+use super::crafting::action_amounts;
+use super::gesture::{StackRequestActionKind, counted_merge, counted_transfer, swap};
+use super::helpers::action_slots_mut;
+use super::registry::{OccupiedStackRelation, entry_capacity};
+use super::{
+    Cell, DropSource, InventoryGestureError, InventoryTarget, PlayerInventoryLedger, ScreenCraft,
+};
 
 #[cfg(test)]
 mod tests;
-use protocol::{NetworkItemStack, TradeEvent, TradeItem, TradeOffer, WindowKind};
+use protocol::{
+    NetworkItemStack, StackRequestContainer, TradeEvent, TradeItem, TradeOffer, WindowKind,
+};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
@@ -70,19 +78,176 @@ impl TradeStock {
 }
 
 impl PlayerInventoryLedger {
-    /// Selects a row within the sorted server-authored tier groups.
+    /// Selects a clicked row within the sorted tier groups and, on the modern screen, refills
+    /// both inputs. Returns the last request id, or 0 when no item moved.
     pub fn select_trade_row(
         &mut self,
         tier_index: usize,
         row: usize,
-    ) -> Result<(), InventoryGestureError> {
+    ) -> Result<i32, InventoryGestureError> {
         let trade = self
             .trading()
             .ok_or(InventoryGestureError::InvalidRequest)?;
         let index = trade
             .row_index(tier_index, row)
             .ok_or(InventoryGestureError::InvalidRequest)?;
-        self.select_trade(index)
+        self.select_trade(index)?;
+        if self.window_kind() != Some(WindowKind::Trade { modern: true }) {
+            return Ok(0);
+        }
+        self.refill_trade_inputs()
+    }
+
+    /// Returns both inputs to the player, then fills them from the inventory in slot order,
+    /// taking stacks with a custom name last. An input that cannot return leaves all in place.
+    fn refill_trade_inputs(&mut self) -> Result<i32, InventoryGestureError> {
+        self.gesture_preflight(true)?;
+        // Returning an input needs every player cell known, or it could drop what would fit.
+        if self.known[..self.confirmed.player_len()].contains(&false) {
+            return Err(InventoryGestureError::ResyncRequired);
+        }
+        let wanted = self
+            .trading()
+            .and_then(|trade| trade.offers.get(trade.selected?))
+            .ok_or(InventoryGestureError::InvalidRequest)?
+            .inputs
+            .clone();
+        let mut staged = self.clone();
+        let mut last = 0;
+        for input in protocol::MODERN_TRADE_SLOTS {
+            last = staged.return_trade_input(input)?.unwrap_or(last);
+        }
+        for named in [false, true] {
+            for slot in 0..protocol::PLAYER_INVENTORY_SLOTS {
+                let source = Cell::Inventory(slot);
+                let Some(destination) = staged.trade_input_for(source, &wanted, named) else {
+                    continue;
+                };
+                // A stack that may not move, such as a locked one, does not stop the rest.
+                if let Ok(request) = staged.move_trade_stack(source, destination) {
+                    last = request;
+                }
+            }
+        }
+        *self = staged;
+        Ok(last)
+    }
+
+    /// Returns one input to partial stacks, then empty cells, one request per destination,
+    /// and drops what does not fit.
+    fn return_trade_input(&mut self, input: u8) -> Result<Option<i32>, InventoryGestureError> {
+        let source = Cell::Craft(input);
+        let mut last = None;
+        for merging in [true, false] {
+            for slot in 0..protocol::PLAYER_INVENTORY_SLOTS {
+                let destination = Cell::Inventory(slot);
+                let Some(from) = self.view().get(source) else {
+                    return Ok(last);
+                };
+                let fits = match self.view().get(destination) {
+                    Some(into) => {
+                        merging
+                            && matches!(
+                                self.occupied_stack_relation(from, into),
+                                OccupiedStackRelation::Compatible { capacity }
+                                    if into.stack.count < capacity
+                            )
+                    }
+                    None => !merging,
+                };
+                if fits {
+                    last = Some(self.move_trade_stack(source, destination)?);
+                }
+            }
+        }
+        let left = self.view_stack(source).map_or(0, |stack| stack.count);
+        for amount in action_amounts(left) {
+            let target = DropSource::Target(InventoryTarget::Craft(input));
+            last = Some(self.begin_drop(target, Some(amount))?);
+        }
+        Ok(last)
+    }
+
+    /// The first input below a full stack whose ingredient `source` matches, whatever its count.
+    /// Stacks with a custom name match only when `named`.
+    fn trade_input_for(
+        &self,
+        source: Cell,
+        wanted: &[Option<NetworkItemStack>; 2],
+        named: bool,
+    ) -> Option<Cell> {
+        let stack = self.view_stack(source)?;
+        if !named && protocol::item_custom_name(&stack.extra_data).is_some() {
+            return None;
+        }
+        let full = |cell: Cell| {
+            self.view_stack(cell).is_some_and(|held| {
+                self.negotiated_item_entry(held.network_id)
+                    .and_then(entry_capacity)
+                    .is_none_or(|capacity| held.count >= u16::from(capacity))
+            })
+        };
+        protocol::MODERN_TRADE_SLOTS
+            .into_iter()
+            .map(Cell::Craft)
+            .zip(wanted)
+            .find_map(|(cell, wanted)| {
+                let wanted = wanted.as_ref()?;
+                (trade_item_matches(stack, wanted) && !full(cell)).then_some(cell)
+            })
+    }
+
+    /// Moves a stack as one request: a Place limited to the destination's room, or a Swap when
+    /// the two stacks cannot merge.
+    fn move_trade_stack(
+        &mut self,
+        source: Cell,
+        destination: Cell,
+    ) -> Result<i32, InventoryGestureError> {
+        let personal_generation = self.gesture_preflight(true)?;
+        let from = self
+            .movable(source)?
+            .ok_or(InventoryGestureError::EmptyGesture)?;
+        let address = self.window_address();
+        let amount = from
+            .stack
+            .count
+            .min(u16::from(protocol::MAX_STACK_REQUEST_AMOUNT));
+        let mut built = match self.movable(destination)? {
+            None => counted_transfer(
+                StackRequestActionKind::Place,
+                source,
+                destination,
+                &from.stack,
+                address,
+                Some(amount),
+            )?,
+            Some(into) => match self.occupied_stack_relation(&from, &into) {
+                OccupiedStackRelation::Compatible { capacity } => counted_merge(
+                    StackRequestActionKind::Place,
+                    source,
+                    destination,
+                    &from.stack,
+                    &into.stack,
+                    address,
+                    amount.min(capacity.saturating_sub(into.stack.count)),
+                    capacity,
+                )?,
+                OccupiedStackRelation::Incompatible => {
+                    swap(source, destination, &from.stack, &into.stack, address)?
+                }
+                OccupiedStackRelation::Unsupported => {
+                    return Err(InventoryGestureError::InvalidRequest);
+                }
+            },
+        };
+        // The trade screen names the hotbar and inventory as one combined container.
+        for slot in action_slots_mut(&mut built.action) {
+            if slot.container == StackRequestContainer::PlayerInventory {
+                slot.container = StackRequestContainer::CombinedInventory;
+            }
+        }
+        self.submit_built(built, personal_generation)
     }
 
     /// Moves the classic screen's selector to the adjacent unlocked offer.

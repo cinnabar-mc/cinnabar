@@ -2,12 +2,11 @@
 //! screen widgets, result cells and the creative catalog.
 
 use protocol::{CreativeItem, NetworkItemStack, RecipeHandle, WindowKind};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::UiRuntime;
 use super::inventory_drag::PointerAction;
-use super::presentation::inventory_pointer::InventoryScreen;
-use super::presentation::screens::{BOOK_CELLS, GRID_CELLS, GRID_COLUMNS, LOOM_COLUMNS};
+use super::screen_state::{BOOK_CELLS, GRID_CELLS, GRID_COLUMNS, LOOM_COLUMNS};
 use inventory::inventory_ledger::{
     CellGesture, CraftSink, CreativeDestination, DistributeMode, InventoryGestureError,
     InventoryTarget, PlayerInventoryLedger, ScreenCraft,
@@ -60,9 +59,10 @@ pub(super) const fn gesture_target(hit: InventoryCellHit) -> Option<InventoryTar
 }
 
 /// What the engine-drawn recipe book lists on the current tab: the creative
-/// catalog in creative (a named group folds into its head until expanded;
-/// search lists flat), else the craftable recipes whose output the catalog
-/// files under that tab (every one without a catalog), or matching the search.
+/// catalog in creative (a group of several items with a name and a known icon
+/// folds into its head until expanded; search lists flat), else the craftable
+/// recipes whose output the catalog files under that tab (every one without a
+/// catalog), or matching the search.
 pub fn recipe_book_entries<'a>(
     player_runtime: &'a player_state::PlayerState,
     runtime: &UiRuntime,
@@ -88,56 +88,30 @@ pub fn recipe_book_entries<'a>(
                 })
                 .collect();
         }
-        enum BookOrder<'a> {
-            Item(&'a CreativeItem),
-            Group(u32),
-        }
-
-        // Creative items are sorted by network id for lookup, not by group. Collect
-        // each named group before publishing rows so an interleaved catalog cannot
-        // emit the same group head once per network-id run.
-        let mut order = Vec::with_capacity(items.len());
-        let mut grouped = HashMap::<u32, Vec<&CreativeItem>>::new();
+        // Tabs list groups in catalog order, each group's items together.
+        let mut groups = BTreeMap::<u32, Vec<&CreativeItem>>::new();
         for item in items.iter() {
-            let group = catalog
-                .groups
-                .get(item.group as usize)
-                .filter(|group| !group.name.is_empty());
-            let Some(_) = group else {
-                order.push(BookOrder::Item(item));
-                continue;
-            };
-            if !grouped.contains_key(&item.group) {
-                order.push(BookOrder::Group(item.group));
-            }
-            grouped.entry(item.group).or_default().push(item);
+            groups.entry(item.group).or_default().push(item);
         }
+        let registry = ledger.item_registry_snapshot();
         let mut entries = Vec::with_capacity(items.len());
-        for entry in order {
-            match entry {
-                BookOrder::Item(item) => entries.push(BookEntry::Creative {
+        for (index, members) in groups {
+            let head = catalog.groups.get(index as usize).filter(|group| {
+                members.len() > 1 && registry.is_some_and(|registry| group.has_head(registry))
+            });
+            let expanded = state.creative_expanded.contains(&index);
+            if let Some(group) = head {
+                entries.push(BookEntry::Group {
+                    index,
+                    group,
+                    expanded,
+                });
+            }
+            if head.is_none() || expanded {
+                entries.extend(members.into_iter().map(|item| BookEntry::Creative {
                     item,
-                    grouped: false,
-                }),
-                BookOrder::Group(index) => {
-                    let Some(group) = catalog.groups.get(index as usize) else {
-                        continue;
-                    };
-                    let expanded = state.creative_expanded.contains(&index);
-                    entries.push(BookEntry::Group {
-                        index,
-                        group,
-                        expanded,
-                    });
-                    if expanded {
-                        entries.extend(grouped.remove(&index).into_iter().flatten().map(|item| {
-                            BookEntry::Creative {
-                                item,
-                                grouped: true,
-                            }
-                        }));
-                    }
-                }
+                    grouped: head.is_some(),
+                }));
             }
         }
         return entries;
@@ -191,17 +165,10 @@ pub fn visible_creative_entries<'a>(
 }
 
 impl UiRuntime {
-    /// Releases the keyboard when the active inventory renderer cannot show search.
-    pub fn observe_inventory_search_focus(
-        &mut self,
-        player: &player_state::PlayerState,
-        engine_container_shown: bool,
-    ) {
-        // The fallback creative catalog keeps Search visible for every saved layout.
-        let creative_fallback = !engine_container_shown
-            && InventoryScreen::of_runtime(player, self) == InventoryScreen::Creative;
+    /// Releases the keyboard when the open screen cannot show search.
+    pub fn observe_inventory_search_focus(&mut self, player: &player_state::PlayerState) {
         if self.screen_state().book.is_some()
-            || (!creative_fallback && !super::presentation::forms::recipe_book_shown(player, self))
+            || !super::presentation::forms::recipe_book_shown(player, self)
         {
             self.screen_state_mut().search_focused = false;
         }
@@ -356,9 +323,6 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
         hit: InventoryCellHit,
     ) -> Outcome {
-        if hit != InventoryCellHit::Widget(Widget::AnvilName) {
-            self.screen_state_mut().anvil_focused = false;
-        }
         match hit {
             InventoryCellHit::Widget(widget) => self.activate_widget(player_runtime, widget),
             InventoryCellHit::CreativeTab(tab) => self.select_inventory_tab(player_runtime, tab),
@@ -460,9 +424,10 @@ impl UiRuntime {
         };
         let ledger = player_runtime.inventory.ledger();
         if ledger.cursor_stack().is_none() && ledger.bundle_id_at(target).is_some() {
+            let cell = self.screen_state_mut().bundle_cell.take();
             return self
                 .inventory_ledger_mut(player_runtime)
-                .begin_bundle_extract(target);
+                .begin_bundle_extract(target, cell);
         }
         let ledger = player_runtime.inventory.ledger();
         let gesture = match (ledger.cursor_stack(), ledger.target_stack(target)) {
@@ -531,6 +496,34 @@ impl UiRuntime {
                 if at < book.pages.len() {
                     book.page = at;
                 }
+            }
+        }
+    }
+
+    /// Selects a stack in the hovered bundle: each event of the `wheel` steps by one, up to the
+    /// previous stack and down to the next. It does nothing while the cursor holds a stack.
+    pub fn scroll_bundle(
+        &mut self,
+        player_runtime: &player_state::PlayerState,
+        wheel: impl IntoIterator<Item = f32>,
+    ) {
+        let ledger = player_runtime.inventory.ledger();
+        let bundle = self
+            .screen_state()
+            .hover
+            .and_then(gesture_target)
+            .filter(|target| ledger.bundle_id_at(*target).is_some());
+        let cell = &mut self.screen_state_mut().bundle_cell;
+        let Some(bundle) = bundle else {
+            *cell = None;
+            return;
+        };
+        if ledger.cursor_stack().is_some() {
+            return;
+        }
+        for turn in wheel {
+            if turn.is_finite() && turn != 0.0 {
+                *cell = ledger.step_bundle_cell(bundle, *cell, turn < 0.0);
             }
         }
     }
@@ -690,7 +683,7 @@ impl UiRuntime {
                 }
                 let (recipe_network_id, output) = self
                     .active_screen_recipe(player_runtime)
-                    .and_then(|recipe| Some((recipe.id, recipe.output?)))
+                    .and_then(|recipe| Some((recipe.id, recipe.output.clone()?)))
                     .ok_or(InventoryGestureError::InvalidRequest)?;
                 let craft = if kind == WindowKind::Cartography {
                     // Without a name box, restating the map's custom name keeps it.
@@ -726,11 +719,9 @@ impl UiRuntime {
         widget: Widget,
     ) -> Outcome {
         match widget {
-            Widget::TradeOffer { tier, row, .. } => {
-                self.inventory_ledger_mut(player_runtime)
-                    .select_trade_row(tier, row)?;
-                Ok(0)
-            }
+            Widget::TradeOffer { tier, row, .. } => self
+                .inventory_ledger_mut(player_runtime)
+                .select_trade_row(tier, row),
             Widget::TradeCycle { next } => {
                 self.inventory_ledger_mut(player_runtime)
                     .cycle_trade(next)?;

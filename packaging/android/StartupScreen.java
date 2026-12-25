@@ -29,6 +29,22 @@ final class StartupScreen extends View {
     /** Keeps screen readers from reading every detail update; a new heading is read at once. */
     private static final long ANNOUNCE_INTERVAL_MILLIS = 10_000;
 
+    private static final class CachedAssets {
+        final JSONObject specification;
+        final JSONObject layout;
+        final Bitmap logo;
+        final Typeface typeface;
+
+        CachedAssets(JSONObject specification, JSONObject layout, Bitmap logo, Typeface typeface) {
+            this.specification = specification;
+            this.layout = layout;
+            this.logo = logo;
+            this.typeface = typeface;
+        }
+    }
+
+    private static volatile CachedAssets cachedAssets;
+
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint detailPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -47,23 +63,43 @@ final class StartupScreen extends View {
     /** Publishes the latest status once the announcement interval allows it. */
     private final Runnable announce = this::announceSetup;
 
+    private static CachedAssets loadAssets(Context context) {
+        CachedAssets loaded = cachedAssets;
+        if (loaded != null) return loaded;
+        synchronized (StartupScreen.class) {
+            loaded = cachedAssets;
+            if (loaded != null) return loaded;
+            try {
+                JSONObject spec = new JSONObject(read(context, "startup-screen.json"));
+                JSONObject layoutSpec = spec.getJSONObject("layout");
+                Bitmap logoBitmap;
+                try (InputStream input = context.getAssets().open("startup-title.png")) {
+                    logoBitmap = BitmapFactory.decodeStream(input);
+                }
+                Typeface typeface = null;
+                String[] fonts = context.getAssets().list("resources/fonts");
+                if (fonts != null && fonts.length == 1) {
+                    typeface = Typeface.createFromAsset(context.getAssets(), "resources/fonts/" + fonts[0]);
+                }
+                loaded = new CachedAssets(spec, layoutSpec, logoBitmap, typeface);
+                cachedAssets = loaded;
+                return loaded;
+            } catch (Exception error) {
+                throw new IllegalStateException("Cannot load startup artwork", error);
+            }
+        }
+    }
+
     StartupScreen(Context context) {
         super(context);
-        try {
-            specification = new JSONObject(read(context, "startup-screen.json"));
-            layout = specification.getJSONObject("layout");
-            try (InputStream input = context.getAssets().open("startup-title.png")) {
-                logo = BitmapFactory.decodeStream(input);
-            }
-            String[] fonts = context.getAssets().list("resources/fonts");
-            if (fonts != null && fonts.length == 1) {
-                Typeface typeface = Typeface.createFromAsset(context.getAssets(), "resources/fonts/" + fonts[0]);
-                paint.setTypeface(typeface);
-                titlePaint.setTypeface(typeface);
-                detailPaint.setTypeface(typeface);
-            }
-        } catch (Exception error) {
-            throw new IllegalStateException("Cannot load startup artwork", error);
+        CachedAssets assets = loadAssets(context);
+        specification = assets.specification;
+        layout = assets.layout;
+        logo = assets.logo;
+        if (assets.typeface != null) {
+            paint.setTypeface(assets.typeface);
+            titlePaint.setTypeface(assets.typeface);
+            detailPaint.setTypeface(assets.typeface);
         }
         setBackgroundColor(color("background"));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);

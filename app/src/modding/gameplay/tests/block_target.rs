@@ -23,7 +23,7 @@ fn block_target_reads_selectable_cell_overlays() {
     );
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence();
         stream
             .submit(

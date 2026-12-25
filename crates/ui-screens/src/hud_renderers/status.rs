@@ -21,6 +21,7 @@ pub struct HeartPaint {
     pub health_hearts: u32,
     /// Containers drawn for health and absorption.
     pub total: u32,
+    /// The game tick motion reads; it draws nothing unless the hearts move ([`Self::moves`]).
     pub tick: u64,
     pub regenerating: bool,
     /// Background, full, half, absorption full and half, flash full and half.
@@ -34,6 +35,11 @@ impl HeartPaint {
             .iter()
             .flatten()
             .flat_map(|cell| cell.preferred.into_iter().chain([cell.texture]))
+    }
+
+    /// Whether the hearts move with the tick: at low health or while regenerating.
+    pub fn moves(&self) -> bool {
+        hearts_move(self.current + self.absorption, self.regenerating)
     }
 
     /// Whether `other` paints the same rows: the tick matters only while the hearts move.
@@ -55,7 +61,7 @@ impl HeartPaint {
             && *total == other.total
             && *regenerating == other.regenerating
             && *sprites == other.sprites
-            && (*tick == other.tick || !hearts_move(current + absorption, *regenerating))
+            && (*tick == other.tick || !self.moves())
     }
 
     /// Enumerates cells lazily, preserving background-before-foreground order.
@@ -164,6 +170,12 @@ impl HungerPaint {
     /// Texture candidates do not depend on a control's animation phase.
     pub fn textures(&self) -> impl Iterator<Item = &str> {
         self.sprites.iter().flatten().copied()
+    }
+
+    /// Whether the row draws alike at both update counts: only a shaking update moves it.
+    pub fn draws_alike(&self, drawn: u64, next: u64) -> bool {
+        let shakes = |updates| hunger_shakes(self.saturation_empty, self.current, updates);
+        drawn == next || !(shakes(drawn) || shakes(next))
     }
 
     /// Generate both layers at the same icon offset without allocating a row.

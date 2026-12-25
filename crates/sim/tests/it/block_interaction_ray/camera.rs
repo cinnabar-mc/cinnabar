@@ -150,6 +150,7 @@ fn aim_liquids_use_full_outline_source_gating_and_extra_layer_priority() {
                 is_solid: false,
                 blocked_faces: 0,
                 allowed_faces: 63,
+                stairs: false,
                 liquid_depth: Some(depth),
             },
         );

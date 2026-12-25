@@ -47,6 +47,7 @@ fn shared_frame_publishes_server_visuals_before_consumers() {
     let environment = prepare_environment(
         &view,
         &EnvironmentBase::new(Default::default(), None, weather.clone()),
+        None,
         true,
         false,
     );
@@ -70,7 +71,7 @@ fn shared_frame_publishes_server_visuals_before_consumers() {
     crate::game_frame::configure_client_frame_schedule(&mut app);
     crate::game_frame::configure_pack_publication(&mut app);
     app.insert_resource(ClientWorld::new(assets.clone()))
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(0)))
         .insert_resource(weather)
         .init_resource::<ActorArtworkResource>()
@@ -90,14 +91,14 @@ fn shared_frame_publishes_server_visuals_before_consumers() {
     let mut reload = app.world_mut().resource_mut::<PackReload>();
     reload.begin_session(1, &application);
     // Deliver a completed worker result so this test exercises only frame publication.
-    reload.ready = Some(Prepared {
-        revision: reload.revision,
-        generation: reload.generation,
+    let ticket = reload.ticket();
+    reload.await_gpu(Box::new(Prepared {
+        ticket,
         application,
         assets,
         environment: Some(environment),
         elapsed: Duration::ZERO,
-    });
+    }));
     app.update();
     assert_eq!(app.world().resource::<ExpectedVisuals>().observations, 3);
 }
@@ -165,15 +166,20 @@ fn rejected_block_entity_artwork_keeps_the_previous_pack_and_allows_retry() {
         revision: 1,
         previous: Some(old),
         previous_assets: Some(old_assets.clone()),
-        loading_screen_requested: true,
-        ready: Some(Prepared {
-            revision: 1,
-            generation: 0,
-            application: next.clone(),
-            assets: next_assets.clone(),
-            environment: None,
-            elapsed: Duration::ZERO,
-        }),
+        covered_revision: Some(1),
+        phase: ReloadPhase::AwaitingGpu {
+            prepared: Box::new(Prepared {
+                ticket: Ticket {
+                    revision: 1,
+                    generation: 0,
+                },
+                application: next.clone(),
+                assets: next_assets.clone(),
+                environment: None,
+                elapsed: Duration::ZERO,
+            }),
+            prior_failure: None,
+        },
         ..Default::default()
     };
     let mut app = App::new();
@@ -228,14 +234,14 @@ fn rejected_block_entity_artwork_keeps_the_previous_pack_and_allows_retry() {
     {
         let mut reload = app.world_mut().resource_mut::<PackReload>();
         reload.revision += 1;
-        reload.ready = Some(Prepared {
-            revision: reload.revision,
-            generation: reload.generation,
+        let ticket = reload.ticket();
+        reload.await_gpu(Box::new(Prepared {
+            ticket,
             application: next,
             assets: next_assets.clone(),
             environment: None,
             elapsed: Duration::ZERO,
-        });
+        }));
     }
     app.update();
     let reload = app.world().resource::<PackReload>();

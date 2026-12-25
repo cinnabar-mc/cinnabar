@@ -254,7 +254,7 @@ pub(super) fn refresh<'s>(
     budget: &mut EvalBudget<'_>,
 ) -> Result<Cow<'s, [SkinRenderLayer]>, EvalError> {
     let Some(skin) = state.skin_skeleton() else {
-        return Ok(Cow::Borrowed(&state.skin_layers));
+        return Ok(Cow::Borrowed(&state.skin.layers));
     };
     let blinking = variables
         .get(
@@ -264,7 +264,7 @@ pub(super) fn refresh<'s>(
         )
         .unwrap_or(0.0);
     let mut refreshed: Option<Vec<SkinRenderLayer>> = None;
-    for (index, old) in state.skin_layers.iter().enumerate() {
+    for (index, old) in state.skin.layers.iter().enumerate() {
         let Some(layer) = skin.prepared.layers.iter().find(|layer| layer.poses(old)) else {
             continue;
         };
@@ -273,12 +273,12 @@ pub(super) fn refresh<'s>(
         }
         let (hidden_bones, uv_anim) = metadata(layer, evaluator, Some(render), blinking);
         if old.hidden_bones != hidden_bones || old.uv_anim != uv_anim {
-            let target = &mut refreshed.get_or_insert_with(|| state.skin_layers.clone())[index];
+            let target = &mut refreshed.get_or_insert_with(|| state.skin.layers.clone())[index];
             target.hidden_bones = hidden_bones;
             target.uv_anim = uv_anim;
         }
     }
-    Ok(refreshed.map_or(Cow::Borrowed(&state.skin_layers), Cow::Owned))
+    Ok(refreshed.map_or(Cow::Borrowed(&state.skin.layers), Cow::Owned))
 }
 
 /// Charges for both persona endpoints before composing the sampled body's pose pair.

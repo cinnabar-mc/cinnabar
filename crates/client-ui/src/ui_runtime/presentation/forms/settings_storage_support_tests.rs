@@ -39,6 +39,7 @@ fn settings_help_owns_input_and_short_font_attribution_stays_clamped() {
     );
     assert!(
         presentation
+            .menu
             .menu_scrolls
             .offsets()
             .values()

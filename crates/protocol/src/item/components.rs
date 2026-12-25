@@ -30,8 +30,16 @@ pub struct ItemComponents {
     pub fuel_duration_ticks: Option<u32>,
     /// Whether fuel was declared, including malformed component values.
     pub fuel_declared: bool,
+    /// Whether `minecraft:repairable` was declared, replacing the generic repair rules.
+    pub repairable_declared: bool,
     /// Both storage components required to register a dynamic item container are present.
     pub storage_container: bool,
+    /// The most weight a storage item holds, from `minecraft:storage_weight_limit`.
+    pub storage_weight_limit: Option<u32>,
+    /// What a storage item weighs inside another, besides its own contents.
+    pub storage_weight_modifier: Option<u32>,
+    /// Stacks a storage item's tooltip lists, from `minecraft:bundle_interaction`.
+    pub storage_viewable_slots: Option<u32>,
     /// Attack and kinetic presentation facts, when this item declares them.
     pub attack: Option<super::ItemAttackTiming>,
     /// `minecraft:shooter` draw facts, when declared.
@@ -74,6 +82,11 @@ pub struct ItemComponents {
     /// `use_animation` by name (`eat`, `drink`, `bow`...); the legacy enum maps 1 and 2.
     pub use_animation: Option<Arc<str>>,
     pub use_duration_ticks: Option<u32>,
+    /// Whether `minecraft:interact_button` supplies text, present only when it takes the
+    /// interact button.
+    pub interact_text: Option<bool>,
+    /// Whether `minecraft:throwable` is declared.
+    pub throwable: bool,
     /// Whether `minecraft:food` is declared.
     pub food: bool,
     /// Present only when a food component declares finite numeric nutrition facts.
@@ -84,6 +97,9 @@ pub struct ItemComponents {
     pub wearable_declared: bool,
     /// Exact non-negative integer protection; absent or invalid values stay unresolved.
     pub wearable_protection: Option<u32>,
+    /// Whole non-negative damage a melee hit adds, from `minecraft:damage` or else the
+    /// `item_properties` value; other values stay unresolved.
+    pub damage: Option<u32>,
     /// Block `minecraft:block_placer` places.
     pub block_placer: Option<Arc<str>>,
     /// `minecraft:rarity`: `common`, `uncommon`, `rare` or `epic`.
@@ -279,9 +295,22 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             .and_then(Nbt::number)
             .and_then(duration_ticks),
         fuel_declared: component("minecraft:fuel").is_some(),
+        repairable_declared: component("minecraft:repairable").is_some(),
         storage_container: ["minecraft:storage_item", "minecraft:storage_weight_limit"]
             .into_iter()
             .all(|name| component(name).is_some_and(|value| matches!(value, Nbt::Compound(_)))),
+        storage_weight_limit: count(
+            component("minecraft:storage_weight_limit")
+                .and_then(|limit| limit.field("max_weight_limit")),
+        ),
+        storage_weight_modifier: count(
+            component("minecraft:storage_weight_modifier")
+                .and_then(|modifier| modifier.field("weight_in_storage_item")),
+        ),
+        storage_viewable_slots: count(
+            component("minecraft:bundle_interaction")
+                .and_then(|interaction| interaction.field("num_viewable_slots")),
+        ),
         attack: super::attack::parse_attack(components),
         shooter: super::shooter::parse_shooter(component("minecraft:shooter")),
         render_offsets: super::render_offsets::parse_render_offsets(component(
@@ -338,6 +367,17 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             }
         }),
         use_duration_ticks,
+        interact_text: component("minecraft:interact_button")
+            .filter(|button| {
+                matches!(button.field("requires_interact"), Some(Nbt::Byte(value)) if value != 0)
+            })
+            .map(|button| {
+                button
+                    .field("interact_text")
+                    .and_then(Nbt::as_str)
+                    .is_some_and(|text| !text.is_empty())
+            }),
+        throwable: component("minecraft:throwable").is_some(),
         food: component("minecraft:food").is_some(),
         food_properties: food_properties(component("minecraft:food")),
         wearable_slot: text(
@@ -354,6 +394,11 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
                 }
                 _ => None,
             }),
+        damage: component("minecraft:damage")
+            .or(property("damage"))
+            .and_then(value_of)
+            .filter(|value| value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(value))
+            .map(|value| value as u32),
         block_placer: component("minecraft:block_placer").and_then(|placer| {
             let block = placer.field("block")?;
             text(Some(block)).or_else(|| text(block.field("name")))

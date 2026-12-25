@@ -47,7 +47,7 @@ func publicUpstream(addr netip.Addr) bool {
 	return true
 }
 
-// upstreamDialConnectTimeout bounds one socket setup; RakNet bounds the handshake itself.
+// upstreamDialConnectTimeout bounds one socket setup.
 const upstreamDialConnectTimeout = 10 * time.Second
 
 // newUpstreamDialer returns the dialer every relay session joins through. Its Control runs after

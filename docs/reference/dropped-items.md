@@ -47,6 +47,10 @@ copy stays centered. Later copies are translated by that table times `0.2 / grou
 group-scaled frame, then applies actor render scale. Thus all XYZ axes spread,
 spread rotates with the item, and actor/default-model scale does not stretch it.
 
+When two dropped stacks merge, the server sends actor event 69 for the survivor, then removes the
+other. The event data's low byte is the new count, capped at the item's stack limit; zero empties
+the stack. No other packet updates the count.
+
 The ordinary flat-item route uses group scale 0.3 and the shared in-hand item
 renderer with the dropped-item flag, not a hand grip.
 Default sprite transform applies its 1.5 scale, pixel translation

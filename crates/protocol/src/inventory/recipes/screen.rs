@@ -1,13 +1,10 @@
 //! Recipes the non-crafting-table screens use, and the multi-recipe ids the
 //! anvil names in its requests.
 
-use bedrock_protocol_1_26_60::wire::Decode;
+use bedrock_protocol_1_26_70::wire::Decode;
 use std::sync::Arc;
 
 use super::crafting::RecipeOutput;
-
-/// Retained screen recipes; extras are dropped.
-pub(super) const MAX_SCREEN_RECIPES: usize = 8_192;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenRecipeKind {
@@ -34,7 +31,7 @@ pub struct ScreenRecipe {
     pub kind: ScreenRecipeKind,
     /// Furnaces and stonecutter: the input. Cartography: map then modifier. Smithing:
     /// template, base, addition.
-    pub ingredients: Vec<ScreenIngredient>,
+    pub ingredients: Arc<[ScreenIngredient]>,
     /// Absent for smithing trims, which decorate the base item.
     pub output: Option<RecipeOutput>,
 }

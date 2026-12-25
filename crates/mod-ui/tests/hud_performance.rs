@@ -1,5 +1,6 @@
 //! Repeatable HUD surface benchmark through the production engine; no game resources needed.
-//! Run with `--nocapture` to read the `HUD_SURFACE_BENCH` lines.
+//! Set `CINNABAR_HUD_SURFACE_BENCH=1` and run with `--nocapture` to read the `HUD_SURFACE_BENCH`
+//! lines; otherwise each case runs once, unmeasured.
 
 use std::{hint::black_box, sync::Arc, time::Instant};
 
@@ -146,12 +147,16 @@ fn publish(ui: &mut ModUi, revision: u64, surface: &Arc<Surface>) {
     }));
 }
 
-/// Reports warm timings and allocator requests of `work`.
+/// Reports warm timings and allocator requests of `work`, or runs it once unless opted in.
 #[expect(
     clippy::print_stdout,
     reason = "the opt-in benchmark reports measurements"
 )]
 fn measure(label: &str, mut work: impl FnMut()) {
+    if std::env::var_os("CINNABAR_HUD_SURFACE_BENCH").is_none() {
+        work();
+        return;
+    }
     for _ in 0..32 {
         work();
     }

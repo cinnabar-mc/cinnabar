@@ -54,7 +54,7 @@ fn fixture(exited: bool) -> (LauncherCoreSlot, MenuRuntime, World, PathBuf) {
         layout,
         crate::player_skin::LocalPlayerSkin::generated_default("Fixture"),
     );
-    menu.control_auth = Some(AuthState::SignedOut);
+    menu.account.control_auth = Some(AuthState::SignedOut);
     let mut world = World::new();
     world.insert_resource(LauncherAccount(
         launcher_host::launcher_account::LauncherAccount::new(
@@ -104,7 +104,7 @@ fn dead_child_detaches_clients_during_play_and_retries_unchanged_auth_when_idle(
     );
     assert!(slot.failed.is_none());
     assert!(!world.contains_resource::<LauncherAccount>());
-    assert!(menu.control_auth.is_none());
+    assert!(menu.account.control_auth.is_none());
     assert!(
         !socket_dir.exists(),
         "the dead core's stale endpoint is reclaimed"
@@ -138,7 +138,7 @@ fn healthy_child_and_account_client_survive_idle_and_active_frames() {
         drive(&mut slot, &mut menu, &mut world, idle);
         assert_eq!(slot.core.as_ref().unwrap()._guard.id(), pid);
         assert!(world.contains_resource::<LauncherAccount>());
-        assert_eq!(menu.control_auth, Some(AuthState::SignedOut));
+        assert_eq!(menu.account.control_auth, Some(AuthState::SignedOut));
         assert!(socket_dir.exists());
         assert!(slot.failed.is_none());
     }
@@ -190,7 +190,7 @@ fn dead_child_is_replaced_without_a_sign_in_change_and_waits_for_new_readiness()
     );
     assert!(slot.failed.is_none());
     assert!(!world.contains_resource::<LauncherAccount>());
-    assert!(!bridge::bridge_endpoint_exists(&socket_dir));
+    assert!(!bridge::session_endpoint_path(&socket_dir).exists());
     #[cfg(unix)]
     assert!(!bridge::control_endpoint_path(&socket_dir).exists());
 }
@@ -223,7 +223,7 @@ fn a_core_that_keeps_exiting_quickly_is_given_up_on_until_a_refresh() {
     );
     drive_at(&mut slot, &mut menu, &mut world, true, now + step * 10);
     assert!(slot.core.is_none(), "no restart after giving up");
-    menu.feeds.profile_refresh_requested = true;
+    menu.catalog.feeds.profile_refresh_requested = true;
     drive_at(&mut slot, &mut menu, &mut world, true, now + step * 10);
     assert!(slot.core.is_some(), "a refresh retries the core");
 }
@@ -234,8 +234,8 @@ fn a_new_account_retires_the_authenticated_core_even_when_sign_in_mode_is_unchan
     let core = slot.core.as_mut().unwrap();
     core.authenticated = true;
     core.auth_cache = Some(menu.layout.auth_cache());
-    menu.feeds.account_adding = true;
-    menu.accounts.pending_ready = true;
+    menu.catalog.feeds.account_adding = true;
+    menu.account.accounts.pending_ready = true;
     drive(&mut slot, &mut menu, &mut world, false);
     assert!(
         slot.core.is_some(),
@@ -245,7 +245,7 @@ fn a_new_account_retires_the_authenticated_core_even_when_sign_in_mode_is_unchan
     assert!(slot.core.is_none());
     assert!(!world.contains_resource::<LauncherAccount>());
     assert!(
-        menu.accounts.skip_control,
+        menu.account.accounts.skip_control,
         "old profile data must not enter the new account"
     );
     // The retire signal belongs to `drive`; taking it here races the sender's drop.
@@ -264,21 +264,21 @@ fn account_switch_waits_for_the_previous_profiles_credential_save() {
     let (mut slot, mut menu, mut world, _) = fixture(false);
     let old_pid = slot.core.as_ref().unwrap()._guard.id();
     let (saved, pending) = crossbeam_channel::bounded(1);
-    menu.accounts.remember = Some(pending);
-    menu.accounts.operation = Some(launcher_host::accounts::Operation::Switch("2".into()));
+    menu.account.accounts.remember = Some(pending);
+    menu.account.accounts.operation = Some(launcher_host::accounts::Operation::Switch("2".into()));
     drive(&mut slot, &mut menu, &mut world, true);
     assert_eq!(slot.core.as_ref().unwrap()._guard.id(), old_pid);
-    assert!(menu.accounts.operation.is_some());
-    assert!(menu.accounts.work.is_none());
+    assert!(menu.account.accounts.operation.is_some());
+    assert!(menu.account.accounts.work.is_none());
     drop(saved);
     menu.poll_accounts();
     assert!(
-        menu.accounts.remember.is_none(),
+        menu.account.accounts.remember.is_none(),
         "an interrupted saver cannot stall account changes"
     );
     drive(&mut slot, &mut menu, &mut world, true);
     assert!(slot.core.is_none());
-    assert!(menu.accounts.work.is_some());
+    assert!(menu.account.accounts.work.is_some());
 }
 
 #[test]
@@ -286,15 +286,15 @@ fn realm_membership_core_exit_retires_the_pending_dialog() {
     use launcher::menu::realm_membership::{Stage, State};
     for stage in [Stage::Verifying, Stage::Joining] {
         let (mut slot, mut menu, mut world, _) = fixture(true);
-        menu.control_auth = Some(AuthState::Authenticated);
-        menu.realm_membership.state = Some(State {
+        menu.account.control_auth = Some(AuthState::Authenticated);
+        menu.catalog.realm_membership.state = Some(State {
             stage,
             ..Default::default()
         });
         drive(&mut slot, &mut menu, &mut world, false);
         assert!(!world.contains_resource::<LauncherAccount>());
         assert!(
-            menu.realm_membership.state.is_none(),
+            menu.catalog.realm_membership.state.is_none(),
             "a detached account control cannot complete the dialog"
         );
     }
@@ -376,13 +376,13 @@ fn a_decision_on_the_account_core_sees_an_exit_since_the_last_check() {
         slot.next_exit_poll = Some(Instant::now() + Duration::from_secs(3600));
         match decision {
             "held join" => {
-                menu.intents.join_sign_in_deadline =
+                menu.play.intents.join_sign_in_deadline =
                     Some(Instant::now() + Duration::from_secs(3600));
             }
-            "profile refresh" => menu.feeds.profile_refresh_requested = true,
+            "profile refresh" => menu.catalog.feeds.profile_refresh_requested = true,
             realm => {
-                menu.control_auth = Some(AuthState::Authenticated);
-                menu.realm_membership.state = Some(State {
+                menu.account.control_auth = Some(AuthState::Authenticated);
+                menu.catalog.realm_membership.state = Some(State {
                     stage: if realm == "realm verify" {
                         Stage::Verifying
                     } else {
@@ -398,7 +398,7 @@ fn a_decision_on_the_account_core_sees_an_exit_since_the_last_check() {
             "{decision}: the exited core is retired in the same frame"
         );
         assert!(
-            menu.realm_membership.state.is_none(),
+            menu.catalog.realm_membership.state.is_none(),
             "{decision}: no reply from the exited core advances the Realm dialog"
         );
     }
@@ -442,4 +442,45 @@ fn an_exit_just_short_of_a_stable_run_noticed_after_it_stays_quick() {
         Some(false),
         "a run never seen alive for the stable interval leaves the retries exhausted"
     );
+}
+
+#[test]
+fn a_rejected_sign_in_retires_the_idle_core_and_checks_the_saved_account_again() {
+    use launcher_host::auth::test_support::{event_child_holding, supervisor};
+    let (mut slot, mut menu, mut world, _) = fixture(false);
+    let cache = menu.layout.auth_cache();
+    let core = slot.core.as_mut().unwrap();
+    core.authenticated = true;
+    core.auth_cache = Some(cache);
+    let (child, directory) = event_child_holding(&[]);
+    menu.account.auth_process = Some(supervisor(child, AuthState::Authenticated, true));
+    menu.account.auth_attempted = true;
+    menu.account.control_auth = Some(AuthState::Failed("Sign in again.".into()));
+
+    drive(&mut slot, &mut menu, &mut world, false);
+    assert!(slot.core.is_some(), "a core in use is never retired");
+    assert!(menu.account.auth_attempted);
+
+    drive(&mut slot, &mut menu, &mut world, true);
+    assert!(slot.core.is_none(), "the core cannot adopt another sign-in");
+    assert!(!world.contains_resource::<LauncherAccount>());
+    assert!(menu.account.control_auth.is_none());
+    assert!(
+        menu.account.auth_process.is_none() && !menu.account.auth_attempted,
+        "the menu must check the saved account again"
+    );
+    assert!(
+        slot.retiring.is_some(),
+        "the frame must not wait for the core to stop"
+    );
+    test_time::eventually_within(Duration::from_secs(5), "the rejected core to stop", || {
+        if slot.retiring.is_none() {
+            return true;
+        }
+        assert!(slot.failed.is_none(), "a replacement waits for the core");
+        drive(&mut slot, &mut menu, &mut world, true);
+        false
+    });
+    assert_eq!(slot.failed, Some(false), "then the replacement is tried");
+    std::fs::remove_dir_all(directory).unwrap();
 }

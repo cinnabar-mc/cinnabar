@@ -10,6 +10,11 @@ binary=$1
 serial=$2
 out=$3
 adb=${ADB:-adb}
+backend=${WGPU_BACKEND:-vulkan}
+case "$backend" in
+    gl|vulkan) ;;
+    *) echo "Set WGPU_BACKEND to vulkan or gl." >&2; exit 2 ;;
+esac
 [[ -f "$binary" ]] || { echo "Missing test binary: $binary" >&2; exit 2; }
 command -v "$adb" >/dev/null
 mkdir -p "$out"
@@ -38,7 +43,7 @@ trap 'exit 143' TERM
 "$adb" -s "$serial" shell mkdir "$remote/frames"
 set +e
 "$adb" -s "$serial" shell \
-    "cd '$remote' && CINNABAR_TERRAIN_CAPTURE_DIR='$remote/frames' ./terrain-test terrain_pixels_ --nocapture --test-threads=1" \
+    "cd '$remote' && WGPU_BACKEND='$backend' CINNABAR_TERRAIN_CAPTURE_DIR='$remote/frames' ./terrain-test terrain_pixels_ --nocapture --test-threads=1" \
     2>&1 | tee "$out/terrain.log"
 status=${PIPESTATUS[0]}
 set -e
@@ -46,21 +51,22 @@ set -e
 [[ $status == 0 ]] || exit "$status"
 
 # A missing GPU fixture must fail a device run instead of passing through skipped tests.
-python3 - "$out/frames" <<'PY'
+python3 - "$out/frames" "$backend" <<'PY'
 import json
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
+backend = sys.argv[2].capitalize()
 views = set()
 for path in root.glob("view*-indirectfalse.json"):
     metadata = json.loads(path.read_text())
-    if metadata["backend"] != "Vulkan" or metadata["device_type"] == "Cpu":
-        raise SystemExit("Terrain evidence must come from the device's Vulkan GPU.")
+    if metadata["backend"] != backend or metadata["device_type"] == "Cpu":
+        raise SystemExit(f"Terrain evidence must come from the device's {backend} GPU.")
     if not path.with_suffix(".png").is_file():
         raise SystemExit("Missing completed terrain frame: " + path.stem)
     views.add(path.stem.split("-")[0])
 if not {"view0", "view1"}.issubset(views):
     raise SystemExit("Missing native GPU terrain evidence for both camera directions.")
-print("Verified completed terrain frames on the device's Vulkan GPU.")
+print(f"Verified completed terrain frames on the device's {backend} GPU.")
 PY

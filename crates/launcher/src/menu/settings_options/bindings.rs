@@ -22,6 +22,14 @@ pub struct BindingDefinition {
     pub label: Option<&'static str>,
 }
 
+impl BindingDefinition {
+    /// Whether this row outside the input router gives up its control to another row that takes
+    /// it, as vanilla unassigns duplicates.
+    pub const fn yields_control(&self) -> bool {
+        self.late_default && self.action.is_none()
+    }
+}
+
 macro_rules! bindings {
     ($($id:ident => $name:literal, $action:expr, $key:expr, $pad:expr,
         $secondary:expr, $late:expr, $label:expr;)+) => {
@@ -137,13 +145,20 @@ bindings! {
     // button (mouse code 4 here), after Mob Effects. Screens also cancel on the fixed Escape and
     // platform Back keys, which are not part of this binding.
     MenuCancel => "key.menuCancel", None, Some(DeviceRow::Extra(10, Some(PhysicalControl::MouseButton(4)))), None,
-        None, false, None;
+        None, true, None;
     // Iris's "Reload Shaders" on R.
     ReloadShaders => "key.reloadShaders", None, Some(DeviceRow::Extra(11, Some(PhysicalControl::KeyboardUsage(0x15)))), None,
         None, false, Some("Reload Shaders");
+    // Vanilla 1.26.70 defaults to F and the controller's X.
+    SwapOffhand => "key.swapOffhand", None, Some(DeviceRow::Extra(12, Some(PhysicalControl::KeyboardUsage(0x09)))), Some(DeviceRow::Extra(7, Some(PhysicalControl::GamepadButton(3)))),
+        None, true, None;
     CycleItemLeft => "key.cycleItemLeft", Some(Action::HotbarPrevious), None, Some(DeviceRow::Action(6)),
         None, false, None;
     CycleItemRight => "key.cycleItemRight", Some(Action::HotbarNext), None, Some(DeviceRow::Action(7)),
+        None, false, None;
+    FlyDownSlow => "key.flyDownSlow", Some(Action::FlyDownSlow), None, Some(DeviceRow::Extra(5, Some(PhysicalControl::GamepadButton(9)))),
+        None, false, None;
+    FlyUpSlow => "key.flyUpSlow", Some(Action::FlyUpSlow), None, Some(DeviceRow::Extra(6, None)),
         None, false, None;
 }
 
@@ -251,7 +266,7 @@ const fn late_count() -> usize {
     let mut count = 0;
     let mut index = 0;
     while index < BINDINGS.len() {
-        if BINDINGS[index].late_default {
+        if BINDINGS[index].late_default && BINDINGS[index].action.is_some() {
             count += 1;
         }
         index += 1;
@@ -265,10 +280,9 @@ const fn late_defaults() -> [Action; late_count()] {
     let mut row = 0;
     let mut index = 0;
     while index < BINDINGS.len() {
-        if BINDINGS[index].late_default {
-            let Some(action) = BINDINGS[index].action else {
-                panic!("late defaults need an action")
-            };
+        if BINDINGS[index].late_default
+            && let Some(action) = BINDINGS[index].action
+        {
             result[row] = action;
             row += 1;
         }

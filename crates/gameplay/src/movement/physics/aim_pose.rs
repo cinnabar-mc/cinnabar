@@ -11,14 +11,17 @@ impl LocalPhysicsController {
     ) -> impl Iterator<Item = (u64, [f32; 3], [f32; 3])> + '_ {
         let first = last_tick.map_or(through_tick, |tick| tick.saturating_add(1));
         let samples = self
+            .retained
             .sample_history
             .partition_point(|sample| sample.tick < first);
         let controllers = self
+            .retained
             .controller_history
             .partition_point(|frame| frame.tick < first);
-        self.sample_history
+        self.retained
+            .sample_history
             .range(samples..)
-            .zip(self.controller_history.range(controllers..))
+            .zip(self.retained.controller_history.range(controllers..))
             .take_while(move |(sample, _)| sample.tick <= through_tick)
             .filter_map(|(sample, frame)| {
                 if sample.tick != frame.tick {
@@ -26,7 +29,7 @@ impl LocalPhysicsController {
                 }
                 let mut eye = sample.position;
                 eye[1] += frame.eye_offset.height(1.0) - PLAYER_NETWORK_OFFSET;
-                Some((sample.tick, eye, sample.camera_orientation))
+                Some((sample.tick, eye, sample.live_camera_orientation()))
             })
     }
 }

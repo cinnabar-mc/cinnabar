@@ -54,7 +54,7 @@ impl UiPresentationRuntime {
     /// Starts a menu frame: the view's blink phase from this frame's clock, and no
     /// text drawn yet.
     pub(super) fn begin_menu_caret(&mut self, view: &mut MenuView) {
-        let now = self.clock.seconds();
+        let now = self.time.clock.seconds();
         let state = &mut self.screens.menu_caret;
         state.spots.clear();
         let shown = state.blink.shown(view.caret.revision, now);
@@ -79,7 +79,7 @@ impl UiPresentationRuntime {
             .spots
             .iter()
             .find(|spot| spot.field == field && spot.bounds.contains(point))?;
-        let (layouts, font) = (&mut self.layouts, &self.font);
+        let (layouts, font) = (&mut self.text.layouts, &self.text.font);
         Some(nearest_boundary(text, point.x() - spot.left, |prefix| {
             spot.width(layouts, font, prefix)
         }))

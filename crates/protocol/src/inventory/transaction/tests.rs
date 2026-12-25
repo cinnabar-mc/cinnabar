@@ -1,8 +1,8 @@
 use super::*;
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::types::{
     InventorySource, InventoryTransactionData, NetworkItemStackDescriptorSerializedData,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 
 fn action(window: i32, slot: u32, count: u16) -> InventoryAction {
     InventoryAction {
@@ -177,7 +177,7 @@ fn invalid_armor_bound_rejects_whole() {
     assert!(e.slots.is_empty());
 }
 
-/// UI index fifty-four is outside the native inventory's range.
+/// UI index fifty-seven is outside the native inventory's range.
 #[test]
 fn invalid_ui_bound_rejects_whole() {
     let e = transaction(vec![

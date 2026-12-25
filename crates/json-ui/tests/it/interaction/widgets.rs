@@ -1,7 +1,8 @@
 //! Retained toggle, slider, edit box and dropdown components and their state controls.
 
 use json_ui::{
-    DataSource, InputMode, PointerInput, ResolvedControl, ScreenEvent, ViewState, bind, layout_with,
+    DataSource, InputMode, LabelShape, PointerInput, ResolvedControl, ScreenEvent, TextMeasure,
+    ViewState, bind, layout_with,
 };
 use serde_json::json;
 
@@ -496,6 +497,46 @@ fn edit_boxes_own_their_text() {
         find(&laid, "display").control.properties["#text_edit_selected"],
         json!(true)
     );
+}
+
+/// Six-pixel glyphs on ten-pixel lines at the label's scale, with its padding between lines.
+struct ScaledRows;
+
+impl TextMeasure for ScaledRows {
+    fn extent(&self, text: &str) -> [f64; 2] {
+        [text.chars().count() as f64 * 6.0, 10.0]
+    }
+
+    fn label(&self, text: &str, max_width: Option<f64>, shape: LabelShape) -> [f64; 2] {
+        let [width, line] = self.extent(text).map(|size| size * shape.scale);
+        let rows = max_width.map_or(1.0, |max| (width / max).ceil().max(1.0));
+        [width, rows * line + (rows - 1.0) * shape.line_padding]
+    }
+}
+
+// `constrain_to_rect` wraps typed text at the label's font size and ignores its line padding.
+#[test]
+fn constrained_edit_boxes_measure_text_at_their_label_font_size() {
+    for (font_size, fits) in [("large", 8), ("normal", 33), ("small", 133)] {
+        let mut edit = edit_box(json!({ "constrain_to_rect": true, "max_length": 200 }));
+        edit.children[0].properties.extend([
+            ("font_size".to_owned(), json!(font_size)),
+            ("line_padding".to_owned(), json!(5)),
+        ]);
+        let regions = Screen::new(page(vec![edit])).regions();
+        let meta = regions
+            .iter()
+            .find_map(|region| region.widget.edit.as_ref())
+            .unwrap();
+        assert!(
+            meta.fits(&"a".repeat(fits), Some(&ScaledRows)),
+            "{font_size}"
+        );
+        assert!(
+            !meta.fits(&"a".repeat(fits + 1), Some(&ScaledRows)),
+            "{font_size}"
+        );
+    }
 }
 
 // E10/B2: a press elsewhere deselects through the non-consuming global mapping, unless not deselectable.

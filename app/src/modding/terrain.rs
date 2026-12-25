@@ -93,10 +93,7 @@ impl TerrainSampling {
         context: &GameplayContext<'_>,
         observation: Option<&mod_host::WorldObservation>,
     ) {
-        let stream = context
-            .world
-            .as_ref()
-            .and_then(|world| world.stream.as_ref());
+        let stream = context.world.as_ref().and_then(|world| world.stream());
         let (Some(observation), Some(stream), Some(registries)) =
             (observation, stream, context.collisions.as_ref())
         else {
@@ -275,7 +272,9 @@ fn physics(facts: sim::BlockPhysicsFacts) -> TerrainPhysics {
                 flags | *flag
             }),
         surface: match facts.surface_response {
-            SurfaceResponse::None => TerrainSurfaceResponse::None,
+            SurfaceResponse::None | SurfaceResponse::Geyser | SurfaceResponse::Carpet => {
+                TerrainSurfaceResponse::None
+            }
             SurfaceResponse::Slime => TerrainSurfaceResponse::Slime,
             SurfaceResponse::Bed => TerrainSurfaceResponse::Bed,
             SurfaceResponse::Honey => TerrainSurfaceResponse::Honey,

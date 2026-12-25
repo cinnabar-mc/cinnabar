@@ -47,13 +47,16 @@ pub struct RuntimeEntityAssets {
     pub(super) controller_animations: Arc<[EntityControllerAnimation]>,
     pub(super) controller_transitions: Arc<[EntityControllerTransition]>,
     pub(super) rig_bindings: Arc<[EntityRigBinding]>,
-    pub(super) attachable_rigs: Arc<[usize]>,
+    pub(super) attachable_rigs: attachable::AttachableRigs,
+    pub(super) rig_costs: Arc<[script_ops::RigCost]>,
     pub(super) rig_geometries: Arc<[EntityRigGeometryBinding]>,
     pub(super) rig_animations: Arc<[EntityRigAnimationBinding]>,
+    pub(super) clip_schedules: Arc<[EntityClipSchedule]>,
     pub(super) rig_controllers: Arc<[EntityRigControllerBinding]>,
     pub(super) item_visuals: Arc<[ItemVisualDefinition]>,
     pub(super) item_visual_aliases: Arc<[ItemVisualAlias]>,
     pub(super) render: Arc<EntityRenderData>,
+    pub(super) render_pattern_ids: Arc<[u32]>,
 }
 
 impl RuntimeEntityAssets {
@@ -144,6 +147,7 @@ impl RuntimeEntityAssets {
             rig_bindings: payload.rig_bindings,
             rig_geometries: payload.rig_geometries,
             rig_animations: payload.rig_animations,
+            clip_schedules: payload.clip_schedules,
             rig_controllers: payload.rig_controllers,
             item_visuals: payload.item_visuals,
             item_visual_aliases: payload.item_visual_aliases,
@@ -174,6 +178,7 @@ impl RuntimeEntityAssets {
         let geometry_parents = validate_compiled(&compiled)?;
         let locator_catalog = locator::compile(&compiled.geometries, &geometry_parents)?;
         let attachable_rigs = attachable::compile(&compiled.symbols, &compiled.rig_bindings);
+        let rig_costs = script_ops::compile(&compiled);
         Ok(Self {
             carrier_identity: None,
             item_use_profiles: Arc::from(compiled.item_use_profiles),
@@ -201,11 +206,14 @@ impl RuntimeEntityAssets {
             controller_transitions: Arc::from(compiled.controller_transitions),
             rig_bindings: Arc::from(compiled.rig_bindings),
             attachable_rigs,
+            rig_costs,
             rig_geometries: Arc::from(compiled.rig_geometries),
             rig_animations: Arc::from(compiled.rig_animations),
+            clip_schedules: Arc::from(compiled.clip_schedules),
             rig_controllers: Arc::from(compiled.rig_controllers),
             item_visuals: Arc::from(compiled.item_visuals),
             item_visual_aliases: Arc::from(compiled.item_visual_aliases),
+            render_pattern_ids: compiled.render.pattern_ids(),
             render: Arc::new(compiled.render),
         })
     }
@@ -214,6 +222,28 @@ impl RuntimeEntityAssets {
     #[must_use]
     pub const fn carrier_identity(&self) -> Option<[u8; 32]> {
         self.carrier_identity
+    }
+
+    /// Molang operations one evaluation of the rig's own scripts, controllers and clips can need.
+    #[must_use]
+    pub fn rig_script_ops(&self, rig_binding: usize) -> usize {
+        self.rig_costs
+            .get(rig_binding)
+            .map_or(0, |cost| cost.ops as usize)
+    }
+
+    /// Bindings, transitions, clips, channels and draw choices one evaluation can visit.
+    #[must_use]
+    pub fn rig_pose_work(&self, rig_binding: usize) -> usize {
+        self.rig_costs
+            .get(rig_binding)
+            .map_or(0, |cost| cost.work as usize)
+    }
+
+    /// Each visibility rule's bone pattern as an id that equal patterns share.
+    #[must_use]
+    pub fn render_pattern_ids(&self) -> &[u32] {
+        &self.render_pattern_ids
     }
 
     #[must_use]

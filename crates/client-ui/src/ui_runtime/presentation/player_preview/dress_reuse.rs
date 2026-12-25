@@ -1,8 +1,9 @@
 //! Repeats a dressing of the player model whose inputs did not change.
 //!
 //! Dressing resolves the worn and held stacks and selects each one's equipment binding. It reads
-//! the player and UI runtime, whose change ticks the caller vouches for, the world's local actor
-//! and item registry, and the presentation's equipment catalogs and textures. While none changed
+//! the player and UI runtime, whose change ticks the caller vouches for, whether the world's
+//! local actor owns the gear and how long it has used it, the item registry, and the
+//! presentation's equipment catalogs and textures. While none changed
 //! and no selection evaluates an owner condition, which may read per-frame owner state, a new
 //! dressing would select the same gear, so the last one stands. The trim compositions it marked
 //! are marked again before the frame's sweep, and held equipment's animation input follows the
@@ -33,7 +34,10 @@ pub(in crate::ui_runtime::presentation) struct DressRecord {
 /// one never reuses an address.
 struct Key {
     session: u64,
-    actor: Option<client_world::ActorPresentationRevision>,
+    /// Whether a local actor with a ready rig owns the gear, whose bindings it then selects.
+    owned: bool,
+    /// Ticks the owner has used its held item, while it does.
+    use_ticks: Option<u32>,
     registry: Option<Arc<()>>,
     equipment: Option<Arc<assets::RuntimeEquipmentCatalog>>,
     pack: Option<Arc<assets::RuntimeEquipmentCatalog>>,
@@ -58,23 +62,37 @@ impl Key {
         runtime: &crate::ui_runtime::UiRuntime,
         world: Option<client_world::ui_read::InventoryUi<'_>>,
     ) -> Self {
+        let owner = world.and_then(|world| {
+            let local = world.local_player();
+            Some((local.actor()?, local.rig()?))
+        });
         Self {
             session: runtime.session_id(),
-            actor: world.and_then(|world| world.local_player().presentation_revision()),
+            owned: owner.is_some(),
+            use_ticks: owner
+                .and_then(|(actor, rig)| actor.is_using_item().then_some(rig.hand[1].use_ticks)),
             registry: world.map(|world| Arc::clone(world.item_presentation_generation())),
-            equipment: presentation.equipment_catalog.clone(),
+            equipment: presentation.preview.equipment_catalog.clone(),
             pack: presentation.gui_models.pack_equipment.source.clone(),
-            selection: [false, true]
-                .map(|pack| presentation.preview_equipment_selection.entities(pack)),
-            textures: Arc::clone(&presentation.textures),
-            show_custom_item_models: presentation.player_preview_gear.show_custom_item_models,
+            selection: [false, true].map(|pack| {
+                presentation
+                    .preview
+                    .preview_equipment_selection
+                    .entities(pack)
+            }),
+            textures: Arc::clone(&presentation.images.textures),
+            show_custom_item_models: presentation
+                .preview
+                .player_preview_gear
+                .show_custom_item_models,
             models_enabled: presentation.gui_models.enabled,
         }
     }
 
     fn matches(&self, other: &Self) -> bool {
         self.session == other.session
-            && self.actor == other.actor
+            && self.owned == other.owned
+            && self.use_ticks == other.use_ticks
             && same(self.registry.as_ref(), other.registry.as_ref())
             && same(self.equipment.as_ref(), other.equipment.as_ref())
             && same(self.pack.as_ref(), other.pack.as_ref())
@@ -174,7 +192,7 @@ impl UiPresentationRuntime {
         resolve: &impl Fn(&protocol::NetworkItemStack) -> Option<client_world::CanonicalItemStack>,
     ) -> bool {
         let ledger = runtime.inventory_ledger(player_runtime);
-        let base = self.equipment_catalog.as_deref();
+        let base = self.preview.equipment_catalog.as_deref();
         let pack = self.gui_models.pack_equipment.source.as_deref();
         (0..4)
             .map(|slot| ledger.target_stack(InventoryTarget::Armor(slot)))
@@ -187,13 +205,14 @@ impl UiPresentationRuntime {
             .flatten()
             .filter_map(|stack| resolve(stack)?.identifier)
             .any(|identifier| {
-                self.preview_equipment_selection
+                self.preview
+                    .preview_equipment_selection
                     .conditional(base, pack, &identifier)
             })
     }
 
     /// Updates held equipment's animation input with this frame's values, as dressing sets it:
-    /// the owner's own fields only change with the actor and its stacks.
+    /// the owner's own fields only change with its use of the held item and its stacks.
     fn follow_frame_input(&mut self, input: actor_animation::AttachableAnimationInput<'_>) {
         if let Some(stored) = self.gui_models.live_equipment.input.as_mut() {
             stored.off_hand = input.off_hand;
@@ -256,8 +275,7 @@ impl UiPresentationRuntime {
     ) {
         let digest = |presentation: &Self| {
             super::super::gui_models::debug_digest(&(
-                &presentation.player_preview_gear,
-                presentation.gui_models.wearing_elytra,
+                &presentation.preview.player_preview_gear,
                 presentation.gui_models.live_equipment.input,
             ))
         };

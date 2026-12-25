@@ -5,8 +5,8 @@ use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 
 /// Presentation owners that must be ready before the event loop starts.
 pub(in crate::app) struct Interface {
-    pub presentation: UiPresentationRuntime,
-    pub catalog: crate::runtime::network::PackUiCatalog,
+    pub presentation: Box<UiPresentationRuntime>,
+    pub catalog: client_packs::resource_packs::ui_catalog::PackUiCatalog,
     pub block_entity_font: Arc<assets::RuntimeFontCatalog>,
 }
 
@@ -96,6 +96,7 @@ fn prepare(
                 hud.into_runtime(),
                 icons.into_runtime(),
             )
+            .map(Box::new)
         })
         .context("prepare bounded font, HUD, and item-icon texture arrays for UI rendering")?;
         render_scene::startup_timing::measure("interface_json_ui", || {
@@ -104,7 +105,7 @@ fn prepare(
                 .and_then(|prepared| presentation.enable_prepared_json_ui(prepared))
         })
         .map_err(|reason| anyhow::anyhow!("JSON-UI engine failed to start: {reason}"))?;
-        let catalog = crate::runtime::network::PackUiCatalog(
+        let catalog = client_packs::resource_packs::ui_catalog::PackUiCatalog(
             presentation
                 .pack_catalog_base()
                 .context("JSON-UI engine is missing its carrier catalog")?,

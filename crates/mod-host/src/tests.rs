@@ -55,9 +55,22 @@ mod prepared_settings;
 mod render;
 mod screens;
 mod security;
+mod server_policy;
 mod terrain;
 mod touch;
 mod world;
+
+/// Derives interface identities from the WIT package instead of repeating its version.
+pub(crate) fn interface(name: &str) -> String {
+    let package = include_str!("../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (package, version) = package.split_once('@').unwrap();
+    format!("{package}/{name}@{version}")
+}
 
 /// Builds a tiny component with the same canonical imports as the guest SDK.
 pub(crate) fn fixture(frame: &str, text: &str) -> String {

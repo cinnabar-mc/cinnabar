@@ -13,10 +13,10 @@ use super::super::{
 };
 use super::{
     CompiledMolangExpression, EntityAnimationChannel, EntityAnimationClip,
-    EntityAnimationController, EntityAnimationKeyframe, EntityControllerAnimation,
-    EntityControllerState, EntityControllerTransition, EntityRenderData, EntityRigAnimationBinding,
-    EntityRigBinding, EntityRigControllerBinding, EntityRigGeometryBinding, MolangCollection,
-    MolangCollectionItem, MolangOp, MolangSymbol,
+    EntityAnimationController, EntityAnimationKeyframe, EntityClipSchedule,
+    EntityControllerAnimation, EntityControllerState, EntityControllerTransition, EntityRenderData,
+    EntityRigAnimationBinding, EntityRigBinding, EntityRigControllerBinding,
+    EntityRigGeometryBinding, MolangCollection, MolangCollectionItem, MolangOp, MolangSymbol,
 };
 
 #[derive(Serialize)]
@@ -44,6 +44,7 @@ struct EntityCatalogPayloadRef<'a> {
     rig_bindings: &'a [EntityRigBinding],
     rig_geometries: &'a [EntityRigGeometryBinding],
     rig_animations: &'a [EntityRigAnimationBinding],
+    clip_schedules: &'a [EntityClipSchedule],
     rig_controllers: &'a [EntityRigControllerBinding],
     item_visuals: &'a [ItemVisualDefinition],
     item_visual_aliases: &'a [ItemVisualAlias],
@@ -77,6 +78,7 @@ pub(crate) fn encode_compiled(compiled: &CompiledEntityAssets) -> Result<Box<[u8
             rig_bindings: &compiled.rig_bindings,
             rig_geometries: &compiled.rig_geometries,
             rig_animations: &compiled.rig_animations,
+            clip_schedules: &compiled.clip_schedules,
             rig_controllers: &compiled.rig_controllers,
             item_visuals: &compiled.item_visuals,
             item_visual_aliases: &compiled.item_visual_aliases,
@@ -111,6 +113,7 @@ pub(crate) fn encode_runtime(runtime: &RuntimeEntityAssets) -> Result<Box<[u8]>,
             rig_bindings: &runtime.rig_bindings,
             rig_geometries: &runtime.rig_geometries,
             rig_animations: &runtime.rig_animations,
+            clip_schedules: &runtime.clip_schedules,
             rig_controllers: &runtime.rig_controllers,
             item_visuals: &runtime.item_visuals,
             item_visual_aliases: &runtime.item_visual_aliases,

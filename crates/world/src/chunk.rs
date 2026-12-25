@@ -134,10 +134,10 @@ impl SubChunkKey {
 }
 
 /// Sparse block data for one chunk column.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Chunk {
     pub(crate) sub_chunks: Arc<BTreeMap<i32, Arc<SubChunk>>>,
-    pub(crate) biomes: Option<DecodedBiomeColumn>,
+    pub(crate) biomes: Option<Arc<DecodedBiomeColumn>>,
     pub(crate) block_entities: Arc<BTreeMap<BlockEntityKey, Arc<BlockEntityNbt>>>,
     pub(crate) block_entity_bytes: usize,
 }

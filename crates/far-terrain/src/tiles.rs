@@ -2,7 +2,7 @@
 
 use crate::{
     ColumnPos,
-    config::{EDGE_MARGIN_BLOCKS, LEVEL_COUNT, LEVEL_SPLIT_DISTANCE, TILE_CELLS},
+    config::{DETAIL_STEPS, EDGE_MARGIN_BLOCKS, LEVEL_COUNT, TILE_CELLS},
 };
 
 const COLUMN_BLOCKS: i32 = 16;
@@ -69,7 +69,8 @@ impl TileKey {
     }
 
     /// Horizontal distances from `point` to the nearest and farthest points of the tile.
-    pub(crate) fn distances(self, point: [f32; 2]) -> (f32, f32) {
+    #[must_use]
+    pub fn distances(self, point: [f32; 2]) -> (f32, f32) {
         let [x0, z0] = self.origin().map(|block| block as f32);
         let width = self.width_blocks() as f32;
         let near = |p: f32, low: f32| (low - p).max(p - (low + width)).max(0.0);
@@ -86,8 +87,11 @@ impl TileKey {
 pub struct TileView {
     /// Horizontal camera position.
     pub centre: [f32; 2],
-    /// Distance at which near terrain may end; only the finest level reaches inside it.
+    /// Distance at which near terrain may end; at full detail only the finest level reaches
+    /// inside it.
     pub near_blocks: f32,
+    /// Where `near_blocks` ends up once columns past the near radius have handed over.
+    pub settled_blocks: f32,
     /// Tiles wholly inside this distance are left out; near terrain draws everything there.
     pub skip_blocks: f32,
     /// Reach of far terrain beyond the near edge.
@@ -108,23 +112,85 @@ impl TileView {
         horizon_chunks: i32,
     ) -> Self {
         let near_blocks = near.outer_blocks() + EDGE_MARGIN_BLOCKS;
-        let skip = near.inner_blocks().min((near_radius.max(0) * 16) as f32);
+        let radius_blocks = (near_radius.max(0) * 16) as f32;
+        let settled_blocks = radius_blocks + HALF_COLUMN_DIAGONAL_BLOCKS + EDGE_MARGIN_BLOCKS;
+        let skip = near.inner_blocks().min(radius_blocks);
         Self {
             centre: [centre[0] as f32 * 16.0 + 8.0, centre[1] as f32 * 16.0 + 8.0],
             near_blocks,
+            settled_blocks: settled_blocks.min(near_blocks),
             skip_blocks: (skip - EDGE_MARGIN_BLOCKS).max(0.0),
             far_blocks: ((horizon_chunks * 16) as f32 - near_blocks).max(0.0),
+        }
+    }
+
+    /// Distance the selection reaches.
+    #[must_use]
+    pub fn reach_blocks(self) -> f32 {
+        self.near_blocks + self.far_blocks
+    }
+
+    /// The view with its horizon at one of [`DETAIL_STEPS`]. The reach never comes inside
+    /// `keep_blocks`, where far terrain may be the only drawer.
+    pub(crate) fn at_step(self, step: usize, keep_blocks: f32) -> Self {
+        let spare = (self.reach_blocks() - keep_blocks).clamp(0.0, self.far_blocks);
+        Self {
+            far_blocks: self.far_blocks - spare * DETAIL_STEPS[step].given_up,
+            ..self
+        }
+    }
+}
+
+/// What a selection may hold. It stays below what the renderer stores, so replacements fit
+/// beside the tiles they replace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileLimits {
+    pub tiles: usize,
+    pub quads: usize,
+    /// Distance far terrain always covers: loaded columns there may have no other drawer.
+    pub keep_blocks: f32,
+}
+
+impl TileLimits {
+    /// Leaves a quarter of the renderer's `slots` and `quads` for tiles being replaced.
+    #[must_use]
+    pub const fn within_storage(slots: u32, quads: u32, keep_blocks: f32) -> Self {
+        Self {
+            tiles: (slots - slots / 4) as usize,
+            quads: (quads - quads / 4) as usize,
+            keep_blocks,
+        }
+    }
+}
+
+impl Default for TileLimits {
+    fn default() -> Self {
+        Self {
+            tiles: usize::MAX,
+            quads: usize::MAX,
+            keep_blocks: 0.0,
         }
     }
 }
 
 /// Tiles covering the ring between the near edge and the far reach, finer toward the camera:
-/// a tile splits while it is within [`LEVEL_SPLIT_DISTANCE`] widths of the near edge, so only
-/// the finest level ever borders near terrain.
+/// a tile splits while it is within [`crate::config::LEVEL_SPLIT_DISTANCE`] widths of the near
+/// edge, so only the finest level ever borders near terrain.
 #[must_use]
 pub fn select_tiles(view: TileView) -> Vec<TileKey> {
+    select_tiles_at(view, 0, 0.0)
+}
+
+/// [`select_tiles`] at one of [`DETAIL_STEPS`]. Coarser tiles may then lie over near columns;
+/// the renderer hides them there per fragment.
+pub(crate) fn select_tiles_at(view: TileView, step: usize, keep_blocks: f32) -> Vec<TileKey> {
+    let view = view.at_step(step, keep_blocks);
+    let detail = DETAIL_STEPS[step];
+    let finest_blocks = detail
+        .finest_share
+        .map_or(view.near_blocks, |share| view.settled_blocks * share);
     let top = LEVEL_COUNT - 1;
-    let reach = view.near_blocks + view.far_blocks;
+    let reach = view.reach_blocks();
     let low = TileKey::containing(
         top,
         (view.centre[0] - reach) as i32,
@@ -144,7 +210,7 @@ pub fn select_tiles(view: TileView) -> Vec<TileKey> {
         if nearest > reach || farthest < view.skip_blocks {
             continue;
         }
-        let split = view.near_blocks + LEVEL_SPLIT_DISTANCE * tile.width_blocks() as f32;
+        let split = finest_blocks + detail.split_widths * tile.width_blocks() as f32;
         if tile.level > 0 && nearest < split {
             pending.extend(tile.children());
         } else {

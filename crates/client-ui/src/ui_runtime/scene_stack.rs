@@ -51,7 +51,7 @@ impl Scene {
     /// frame of such scenes may repeat without being built. Other screens are built every frame.
     pub const fn repeats_from_inputs(self) -> bool {
         match self {
-            Self::Gameplay | Self::Crosshair | Self::Hud => true,
+            Self::Gameplay | Self::Crosshair | Self::Hud | Self::ServerForm => true,
             Self::Bed
             | Self::Container
             | Self::Chat
@@ -61,7 +61,6 @@ impl Scene {
             | Self::ResourcePackLoading
             | Self::SignEditor
             | Self::CommandBlock
-            | Self::ServerForm
             | Self::DataDriven
             | Self::Menu(_)
             | Self::ServerSettingsForm
@@ -90,6 +89,28 @@ impl Scene {
             | Self::Chat
             | Self::Loading
             | Self::Menu(_) => false,
+        }
+    }
+
+    /// Whether this scene's screen plays the entrance its pack declares. Those that do not either
+    /// stay drawn under other screens, so they never enter again, or have not been compared.
+    pub const fn plays_entrance(self) -> bool {
+        match self {
+            Self::Container | Self::SignEditor | Self::CommandBlock => true,
+            Self::Gameplay
+            | Self::Crosshair
+            | Self::Hud
+            | Self::Bed
+            | Self::Chat
+            | Self::Emote
+            | Self::MobEffects
+            | Self::Loading
+            | Self::ResourcePackLoading
+            | Self::ServerForm
+            | Self::DataDriven
+            | Self::Menu(_)
+            | Self::ServerSettingsForm
+            | Self::Credits => false,
         }
     }
 

@@ -15,8 +15,10 @@ use sha2::{Digest, Sha256};
 
 use crate::AssetError;
 
+mod atlas;
 mod block;
 mod sources;
+pub use atlas::{SpawnEggAtlas, spawn_egg_atlas};
 pub use sources::IconSource;
 pub mod dial;
 pub use block::{
@@ -24,24 +26,10 @@ pub use block::{
     IconBlockSheet, MAX_ICON_BLOCK_SHEETS, compose_block_item_sheet,
 };
 
-pub const ICON_CARRIER_MAGIC: [u8; 8] = *b"MCBEICO1";
-pub const ICON_CARRIER_VERSION: u32 = 1;
-const BLOCK_ICON_CARRIER_MAGIC: [u8; 8] = *b"MCBEICO2";
-const BLOCK_ICON_CARRIER_VERSION: u32 = 2;
-/// Adds the block model thumbnail table after the carried sheets.
-const MODEL_ICON_CARRIER_MAGIC: [u8; 8] = *b"MCBEICO3";
-const MODEL_ICON_CARRIER_VERSION: u32 = 3;
-const SOURCE_ICON_CARRIER_MAGIC: [u8; 8] = *b"MCBEICO4";
-const SOURCE_ICON_CARRIER_VERSION: u32 = 4;
-/// Separates carried sprites from their GUI model thumbnails.
-const HELD_ICON_CARRIER_MAGIC: [u8; 8] = *b"MCBEICO5";
-const HELD_ICON_CARRIER_VERSION: u32 = 5;
-/// Adds independent GUI cube artwork after the raw source bindings.
-const GUI_ICON_CARRIER_MAGIC: [u8; 8] = *b"MCBEICO6";
-const GUI_ICON_CARRIER_VERSION: u32 = 6;
+pub const ICON_CARRIER_MAGIC: [u8; 8] = *b"MCBEICO6";
+pub const ICON_CARRIER_VERSION: u32 = 6;
 mod gui_sheets;
-const MODEL_ROW_BYTES: usize = 8;
-const HELD_MODEL_ROW_BYTES: usize = MODEL_ROW_BYTES + std::mem::size_of::<u32>();
+const MODEL_ROW_BYTES: usize = 3 * std::mem::size_of::<u32>();
 const NO_HELD_ICON: u32 = u32::MAX;
 /// Shared sprite budget for item thumbnails, carried artwork and raw source bindings.
 pub const MAX_ICON_SPRITES: usize = crate::item::MAX_ITEM_VISUALS;
@@ -81,7 +69,7 @@ pub struct RuntimeIconCatalog {
     block_sheets: Arc<[IconBlockSheet]>,
     gui_block_sheets: Arc<[IconBlockSheet]>,
     block_models: Arc<[IconBlockModel]>,
-    sources: Option<Arc<[IconSource]>>,
+    sources: Arc<[IconSource]>,
 }
 
 impl std::fmt::Debug for RuntimeIconCatalog {
@@ -104,26 +92,12 @@ impl RuntimeIconCatalog {
         if bytes.len() < HEADER_BYTES + HASH_BYTES {
             return Err(invalid("unsupported icon carrier header"));
         }
-        let version = read_u32(bytes, 8)?;
-        let gui_routed =
-            bytes[..8] == GUI_ICON_CARRIER_MAGIC && version == GUI_ICON_CARRIER_VERSION;
-        let held_routed = gui_routed
-            || (bytes[..8] == HELD_ICON_CARRIER_MAGIC && version == HELD_ICON_CARRIER_VERSION);
-        let source_routed = held_routed
-            || (bytes[..8] == SOURCE_ICON_CARRIER_MAGIC && version == SOURCE_ICON_CARRIER_VERSION);
-        let modelled = source_routed
-            || (bytes[..8] == MODEL_ICON_CARRIER_MAGIC && version == MODEL_ICON_CARRIER_VERSION);
-        let carried = modelled
-            || (bytes[..8] == BLOCK_ICON_CARRIER_MAGIC && version == BLOCK_ICON_CARRIER_VERSION);
-        if !carried && (bytes[..8] != ICON_CARRIER_MAGIC || version != ICON_CARRIER_VERSION) {
+        if bytes[..8] != ICON_CARRIER_MAGIC || read_u32(bytes, 8)? != ICON_CARRIER_VERSION {
             return Err(invalid("unsupported icon carrier header"));
         }
         let sprite_count = read_u32(bytes, 12)? as usize;
         let entry_count = read_u32(bytes, 16)? as usize;
         let block_sheet_count = read_u32(bytes, 20)? as usize;
-        if !carried && block_sheet_count != 0 {
-            return Err(invalid("noncanonical icon carrier padding"));
-        }
         let source_manifest_sha256 = read_array::<32>(bytes, 24)?;
         let payload_end = usize::try_from(u64::from_le_bytes(read_array(bytes, 56)?))
             .map_err(|_| invalid("icon carrier payload exceeds platform"))?;
@@ -210,43 +184,24 @@ impl RuntimeIconCatalog {
             cursor += 8;
         }
         block::validate(&block_sheets, &sprites)?;
-        let mut block_models = Vec::new();
-        if modelled {
-            let count = read_u32(bytes, cursor)? as usize;
-            cursor += 4;
-            if count > MAX_ICON_SPRITES {
-                return Err(invalid("block model thumbnail count exceeds bound"));
-            }
-            block_models.reserve(count);
-            for _ in 0..count {
-                block_models.push(IconBlockModel {
-                    sprite: read_u32(bytes, cursor)?,
-                    visual: crate::BlockVisualId(read_u32(bytes, cursor + 4)?),
-                    held_sprite: if held_routed {
-                        let sprite = read_u32(bytes, cursor + MODEL_ROW_BYTES)?;
-                        (sprite != NO_HELD_ICON).then_some(sprite)
-                    } else {
-                        None
-                    },
-                });
-                cursor += if held_routed {
-                    HELD_MODEL_ROW_BYTES
-                } else {
-                    MODEL_ROW_BYTES
-                };
-            }
-            block::validate_models(&block_models, &sprites)?;
+        let model_count = read_u32(bytes, cursor)? as usize;
+        cursor += 4;
+        if model_count > MAX_ICON_SPRITES {
+            return Err(invalid("block model thumbnail count exceeds bound"));
         }
-        let sources = if source_routed {
-            Some(sources::decode(bytes, &mut cursor, payload_end, sprites.len())?.into())
-        } else {
-            None
-        };
-        let gui_block_sheets = if gui_routed {
-            gui_sheets::decode(bytes, &mut cursor, payload_end, &sprites)?
-        } else {
-            Vec::new()
-        };
+        let mut block_models = Vec::with_capacity(model_count);
+        for _ in 0..model_count {
+            let held_sprite = read_u32(bytes, cursor + 8)?;
+            block_models.push(IconBlockModel {
+                sprite: read_u32(bytes, cursor)?,
+                visual: crate::BlockVisualId(read_u32(bytes, cursor + 4)?),
+                held_sprite: (held_sprite != NO_HELD_ICON).then_some(held_sprite),
+            });
+            cursor += MODEL_ROW_BYTES;
+        }
+        block::validate_models(&block_models, &sprites)?;
+        let sources = sources::decode(bytes, &mut cursor, payload_end, sprites.len())?;
+        let gui_block_sheets = gui_sheets::decode(bytes, &mut cursor, payload_end, &sprites)?;
         if cursor != payload_end {
             return Err(invalid("trailing icon carrier payload"));
         }
@@ -258,7 +213,7 @@ impl RuntimeIconCatalog {
             block_sheets: block_sheets.into(),
             gui_block_sheets: gui_block_sheets.into(),
             block_models: block_models.into(),
-            sources,
+            sources: sources.into(),
         })
     }
 
@@ -284,8 +239,8 @@ impl RuntimeIconCatalog {
 
     /// Raw sprite-source bindings, independent of processed item thumbnails and atlas indices.
     #[must_use]
-    pub fn sources(&self) -> Option<&[IconSource]> {
-        self.sources.as_deref()
+    pub fn sources(&self) -> &[IconSource] {
+        &self.sources
     }
 
     /// Native carried faces, already resolved from the pack's item-specific texture colors.
@@ -348,67 +303,24 @@ impl RuntimeIconCatalog {
     }
 }
 
-/// Encodes deduplicated sprites and sorted entries into canonical bytes.
+/// Encodes item thumbnails alone, with every binding table empty.
 pub fn encode_icon_catalog(
     source_manifest_sha256: [u8; 32],
     sprites: &[IconSprite],
     entries: &[IconEntry],
 ) -> Result<Vec<u8>, AssetError> {
-    encode_icon_catalog_with_block_sheets(source_manifest_sha256, sprites, entries, &[])
-}
-
-/// Extends the provenance-pinned sprite pool with held-block face-sheet bindings.
-/// An empty binding table retains the legacy sprite-only carrier layout.
-pub fn encode_icon_catalog_with_block_sheets(
-    source_manifest_sha256: [u8; 32],
-    sprites: &[IconSprite],
-    entries: &[IconEntry],
-    block_sheets: &[IconBlockSheet],
-) -> Result<Vec<u8>, AssetError> {
-    encode_icon_catalog_with_blocks(source_manifest_sha256, sprites, entries, block_sheets, &[])
-}
-
-/// Also binds block model thumbnails to the world states they were rasterised from. Empty
-/// tables keep the earlier layouts byte for byte.
-pub fn encode_icon_catalog_with_blocks(
-    source_manifest_sha256: [u8; 32],
-    sprites: &[IconSprite],
-    entries: &[IconEntry],
-    block_sheets: &[IconBlockSheet],
-    block_models: &[IconBlockModel],
-) -> Result<Vec<u8>, AssetError> {
-    encode(
+    encode_icon_catalog_with_gui_cube_sheets(
         source_manifest_sha256,
         sprites,
         entries,
-        block_sheets,
-        block_models,
-        None,
+        &[],
+        &[],
+        &[],
         &[],
     )
 }
 
-/// Encodes raw source-filename bindings alongside independently processed item thumbnails.
-pub fn encode_icon_catalog_with_sources(
-    source_manifest_sha256: [u8; 32],
-    sprites: &[IconSprite],
-    entries: &[IconEntry],
-    block_sheets: &[IconBlockSheet],
-    block_models: &[IconBlockModel],
-    sources: &[IconSource],
-) -> Result<Vec<u8>, AssetError> {
-    encode(
-        source_manifest_sha256,
-        sprites,
-        entries,
-        block_sheets,
-        block_models,
-        Some(sources),
-        &[],
-    )
-}
-
-/// Encodes independent inventory cube sheets alongside held artwork and source bindings.
+/// Encodes deduplicated sprites, sorted entries and every binding table into canonical bytes.
 pub fn encode_icon_catalog_with_gui_cube_sheets(
     source_manifest_sha256: [u8; 32],
     sprites: &[IconSprite],
@@ -418,35 +330,12 @@ pub fn encode_icon_catalog_with_gui_cube_sheets(
     sources: &[IconSource],
     gui_block_sheets: &[IconBlockSheet],
 ) -> Result<Vec<u8>, AssetError> {
-    encode(
-        source_manifest_sha256,
-        sprites,
-        entries,
-        block_sheets,
-        block_models,
-        Some(sources),
-        gui_block_sheets,
-    )
-}
-
-/// Shares bounded sprite and binding serialization across supported carrier versions.
-fn encode(
-    source_manifest_sha256: [u8; 32],
-    sprites: &[IconSprite],
-    entries: &[IconEntry],
-    block_sheets: &[IconBlockSheet],
-    block_models: &[IconBlockModel],
-    sources: Option<&[IconSource]>,
-    gui_block_sheets: &[IconBlockSheet],
-) -> Result<Vec<u8>, AssetError> {
     if sprites.len() > MAX_ICON_SPRITES || entries.len() > MAX_ICON_ENTRIES {
         return Err(invalid("icon sprite or entry count exceeds bound"));
     }
     block::validate(block_sheets, sprites)?;
     block::validate_models(block_models, sprites)?;
     block::validate(gui_block_sheets, sprites)?;
-    let gui_routed = !gui_block_sheets.is_empty();
-    let held_routed = gui_routed || block_models.iter().any(|model| model.held_sprite.is_some());
     let mut payload = Vec::new();
     for sprite in sprites {
         if sprite.width == 0
@@ -537,55 +426,29 @@ fn encode(
         )
         .ok_or_else(|| invalid("icon carrier exceeds bound"))?;
     }
-    if held_routed || !block_models.is_empty() || sources.is_some() {
-        let row_bytes = if held_routed {
-            HELD_MODEL_ROW_BYTES
-        } else {
-            MODEL_ROW_BYTES
-        };
-        let mut table = Vec::with_capacity(4 + block_models.len() * row_bytes);
-        table.extend_from_slice(&(block_models.len() as u32).to_le_bytes());
-        for model in block_models {
-            table.extend_from_slice(&model.sprite.to_le_bytes());
-            table.extend_from_slice(&model.visual.0.to_le_bytes());
-            if held_routed {
-                table.extend_from_slice(&model.held_sprite.unwrap_or(NO_HELD_ICON).to_le_bytes());
-            }
-        }
-        crate::encoding::append_bounded(
-            &mut payload,
-            &table,
-            MAX_ICON_CARRIER_BYTES,
-            HEADER_BYTES + HASH_BYTES,
-        )
-        .ok_or_else(|| invalid("icon carrier exceeds bound"))?;
+    let mut models = Vec::with_capacity(4 + block_models.len() * MODEL_ROW_BYTES);
+    models.extend_from_slice(&(block_models.len() as u32).to_le_bytes());
+    for model in block_models {
+        models.extend_from_slice(&model.sprite.to_le_bytes());
+        models.extend_from_slice(&model.visual.0.to_le_bytes());
+        models.extend_from_slice(&model.held_sprite.unwrap_or(NO_HELD_ICON).to_le_bytes());
     }
-    if held_routed || sources.is_some() {
-        sources::encode(&mut payload, sources.unwrap_or_default(), sprites.len())?;
-    }
-    if gui_routed {
-        gui_sheets::encode(&mut payload, gui_block_sheets)?;
-    }
+    crate::encoding::append_bounded(
+        &mut payload,
+        &models,
+        MAX_ICON_CARRIER_BYTES,
+        HEADER_BYTES + HASH_BYTES,
+    )
+    .ok_or_else(|| invalid("icon carrier exceeds bound"))?;
+    sources::encode(&mut payload, sources, sprites.len())?;
+    gui_sheets::encode(&mut payload, gui_block_sheets)?;
     let payload_end = HEADER_BYTES
         .checked_add(payload.len())
         .filter(|end| end + HASH_BYTES <= MAX_ICON_CARRIER_BYTES)
         .ok_or_else(|| invalid("icon carrier exceeds bound"))?;
     let mut bytes = vec![0u8; HEADER_BYTES];
-    let (magic, version) = if gui_routed {
-        (GUI_ICON_CARRIER_MAGIC, GUI_ICON_CARRIER_VERSION)
-    } else if held_routed {
-        (HELD_ICON_CARRIER_MAGIC, HELD_ICON_CARRIER_VERSION)
-    } else if sources.is_some() {
-        (SOURCE_ICON_CARRIER_MAGIC, SOURCE_ICON_CARRIER_VERSION)
-    } else if !block_models.is_empty() {
-        (MODEL_ICON_CARRIER_MAGIC, MODEL_ICON_CARRIER_VERSION)
-    } else if block_sheets.is_empty() {
-        (ICON_CARRIER_MAGIC, ICON_CARRIER_VERSION)
-    } else {
-        (BLOCK_ICON_CARRIER_MAGIC, BLOCK_ICON_CARRIER_VERSION)
-    };
-    bytes[..8].copy_from_slice(&magic);
-    bytes[8..12].copy_from_slice(&version.to_le_bytes());
+    bytes[..8].copy_from_slice(&ICON_CARRIER_MAGIC);
+    bytes[8..12].copy_from_slice(&ICON_CARRIER_VERSION.to_le_bytes());
     bytes[12..16].copy_from_slice(&(sprites.len() as u32).to_le_bytes());
     bytes[16..20].copy_from_slice(&(entries.len() as u32).to_le_bytes());
     bytes[20..24].copy_from_slice(&(block_sheets.len() as u32).to_le_bytes());

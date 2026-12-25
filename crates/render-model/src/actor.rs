@@ -12,6 +12,7 @@ mod rig;
 pub use locator::{ActorEmitterTransform, sampled_bone_offset, sampled_locator_transform};
 mod poly_mesh;
 mod skin;
+mod skin_faces;
 pub mod skin_portrait;
 mod surface;
 mod texel_fit;
@@ -41,11 +42,12 @@ pub use rig::{
     diagnostic_geometry,
 };
 pub use skin::{
-    ActorSkinPixels, DEFAULT_PLAYER_SKIN_PATH, DEFAULT_SKIN_PROVENANCE, MAX_RENDERED_PLAYERS,
-    PLAYER_SKIN_BUDGET_BYTES, SKIN_CLASS_SIDES, STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE,
-    actor_skin_side, default_actor_skin_rgba8, install_default_player_skin, normalize_actor_skin,
-    prepare_actor_skin_cached,
+    ActorSkinPixels, DEFAULT_PLAYER_SKIN_PATH, DEFAULT_SKIN_PROVENANCE, MAX_PLAYER_SKIN_SLOTS,
+    MAX_RENDERED_PLAYERS, PLAYER_SKIN_BUDGET_BYTES, SKIN_CLASS_SIDES, STANDARD_SKIN_BYTES,
+    STANDARD_SKIN_SIDE, actor_skin_side, default_actor_skin_rgba8, install_default_player_skin,
+    normalize_actor_skin, player_skins_fit, prepare_actor_skin_cached,
 };
+pub use skin_faces::SkinFaces;
 pub use surface::ActorRigSurface;
 pub use texel_fit::{fit_rgba_within, fitted_channel, fitted_dimensions};
 pub use texture_mesh::{attachable_geometry, attachable_raster_frame};
@@ -69,6 +71,10 @@ pub use glint::{
     ACTOR_COLOR_MASK_MATERIAL_FLAG, ActorGlint, GlintTexture, ITEM_GLINT_UV_SCALE,
     LEGACY_COMBAT_MATERIAL_FLAG, legacy_glint_uv,
 };
+
+/// The layer of an actor's closing depth-only draw, such as a boat's water hole. The renderer
+/// draws it after all opaque geometry and before water.
+pub const ACTOR_LAYER_CLOSING_MASK: u8 = u8::MAX;
 
 pub use frame::{
     ACTOR_BONE_MATRIX_BYTES, ACTOR_GPU_INSTANCE_WORDS, ACTOR_LAYER_BODY, ACTOR_LAYER_FLAME,

@@ -265,6 +265,26 @@ fn fixed_atlas_tint_is_retained_only_on_the_baked_material_copy() {
 }
 
 #[test]
+fn extensionless_terrain_raster_retains_its_dimensions() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("textures")).unwrap();
+    image::RgbaImage::new(16, 16)
+        .save_with_format(root.path().join("textures/world"), image::ImageFormat::Png)
+        .unwrap();
+    let keys = retain(
+        MaterialKeys::default(),
+        (&pack(false), root.path()),
+        &BTreeMap::new(),
+        &[Material::unvaried()],
+        (&[], &[]),
+        &[(0, "world".into())],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(keys.raster_size("textures/world"), Some([16, 16]));
+}
+
+#[test]
 fn carrier_source_identity_retains_the_filename_selected_by_the_image_loader() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("textures")).unwrap();

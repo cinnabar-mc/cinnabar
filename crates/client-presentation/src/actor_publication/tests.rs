@@ -423,7 +423,8 @@ fn local_jump_body_and_flames_share_physical_feet_in_both_third_person_views() {
                 .actor(LOCAL_ID)
                 .unwrap()
                 .interpolated_position(step.partial_tick)
-                .unwrap();
+                .unwrap()
+                .into_inner();
             let mut local = local_diagnostic_presentation(
                 stream.authority().actor_session_id(),
                 0,
@@ -1019,6 +1020,7 @@ fn player_model_from_an_attachable_free_pack_keeps_held_items() {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: render_model::ActorRigRoute::Compiled,
         tint: 0,

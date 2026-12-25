@@ -5,7 +5,7 @@
 `terrain.read-column`, and read local pose from
 `gameplay.read-frame` and `gameplay.read-camera`. Actor reads
 need their own grants. Screens suspend region reads and block searches, not column reads. Limits are `MAX_TERRAIN_*` in
-[`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/lib.rs).
+[`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/lib.rs).
 
 ## Query lifecycle
 
@@ -94,4 +94,4 @@ A known section without storage is air in layer 0. Geometry may be `fixed`,
 `not-requested`, `per-cell` or `unavailable`. Position-dependent shapes include
 neighbors, block actors and native offsets. `unavailable` means required facts
 are missing. Selection uses the default interaction context. See the
-[terrain WIT](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/wit/extension.wit).
+[terrain WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/extension.wit).

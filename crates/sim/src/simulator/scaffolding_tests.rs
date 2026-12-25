@@ -302,7 +302,14 @@ fn actors_and_unloaded_boundaries_keep_their_shapes_without_material_queries() {
     store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
     let actor = Aabb::new(Vec3::new(15.5, 4.0, 7.5), Vec3::new(15.9, 5.0, 8.5));
     let world = CountingWorld {
-        inner: PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![actor]),
+        inner: PaletteWorld::for_movement(&store, &registry, 0).with_actor_colliders(vec![
+            crate::ActorCollider {
+                bounds: actor,
+                collidable: true,
+                stackable: false,
+                ejection_limit: [0.0; 3],
+            },
+        ]),
         carry_facts: true,
         physics_queries: Cell::new(0),
     };
@@ -499,4 +506,14 @@ fn mover_shapes_follow_the_move_powder_snow_rules() {
     assert!(!shapes(&rested, &descending).contains(&full));
     // A long retained fall meets the lowered fall-into shape.
     assert!(shapes(&fallen, &MovementInput::default()).contains(&lowered));
+}
+
+#[test]
+fn powder_snow_does_not_block_boats() {
+    let (store, registry) = snow_on_stone();
+    let world = PaletteWorld::for_movement(&store, &registry, 0);
+    let query = Aabb::new(Vec3::new(0.1, 0.5, 0.1), Vec3::new(0.9, 1.5, 0.9));
+    let colliders = world.collision_boxes_for_boat(query).unwrap().value;
+    assert_eq!(colliders.len(), 1);
+    assert_eq!(colliders[0].block, Some([0, 0, 0]));
 }

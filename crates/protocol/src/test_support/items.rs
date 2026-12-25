@@ -1,6 +1,6 @@
 //! Startup item fixtures pass through the same wire and login projection as a real join.
 
-use bedrock_protocol_1_26_60::{
+use bedrock_protocol_1_26_70::{
     enums::ItemVersion,
     packets::{ItemRegistry, StartGame},
     types::ItemData,
@@ -40,6 +40,25 @@ pub fn component_item_registry_payload(
     bytes: Vec<u8>,
 ) -> crate::ItemRegistryEvent {
     item_registry_payload(identifier, network_id, true, ItemVersion::DataDriven, bytes)
+}
+
+/// Projects an unversioned entry with an empty NBT compound named after the item.
+pub fn named_empty_item_registry(
+    identifier: &str,
+    network_id: i16,
+    component_based: bool,
+) -> crate::ItemRegistryEvent {
+    let mut bytes = Vec::new();
+    let mut writer = wire::Writer::new(&mut bytes);
+    nbt_name(&mut writer, 10, identifier);
+    writer.write_u8(0).unwrap();
+    item_registry_payload(
+        identifier,
+        network_id,
+        component_based,
+        ItemVersion::None,
+        bytes,
+    )
 }
 
 /// Projects a Legacy, non-component entry carrying only a top-level

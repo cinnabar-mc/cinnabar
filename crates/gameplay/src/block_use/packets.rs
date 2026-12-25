@@ -59,6 +59,21 @@ impl HeldPlacementInventory {
         }
     }
 
+    /// Builds the change of a bucket use, which swaps a single bucket for `result` and takes one
+    /// from a larger stack.
+    pub fn prepare_swap(
+        &self,
+        selected: &FrozenMiningSelection,
+        result: i32,
+        legacy_request_id: i32,
+    ) -> PredictedSlotChange {
+        let mut change = self.prepare_change(selected, legacy_request_id);
+        if change.to.is_empty() {
+            change.to = protocol::VerifiedNetworkItemStack::single(result, legacy_request_id);
+        }
+        change
+    }
+
     /// Publishes an admitted count change against the slot observation that produced it.
     pub fn commit(
         &mut self,

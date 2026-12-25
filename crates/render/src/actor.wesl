@@ -1,7 +1,8 @@
 import bevy_render::view::View;
-import render::actor_rig::{BoneMatrix, transform_point, posed_point, posed_normal, placed_point, placed_normal};
+import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, placed_point, placed_normal};
 import render::glint::glint_layer_uvs;
-import render::lighting::{actor_lighting, actor_distance_fog, actor_light_colour, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::lighting::{actor_lighting, actor_distance_fog, point_light_actor_gain, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::world_projection::camera_offset_clip;
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array_region};
 
@@ -10,8 +11,21 @@ struct GeometrySpan {
     vertex_count: u32,
 }
 
+// What every draw of one bound page shares. Player layers drawn with the first-person hand are
+// posed in the camera's space: `w` projects them from there with the hand's field of view and
+// places them in the world for lighting and fog only.
+struct ActorMaterialClass {
+    x: u32,
+    y: u32,
+    z: u32,
+    w: u32,
+    world_from_hand: array<vec4<f32>, 3>,
+    clip_scale: vec4<f32>,
+}
+
 // ActorGpuInstance is read as packed words; the loader substitutes its Rust layout stride.
 // A WGSL struct containing vec4 rows would pad the array differently.
+// Group 0 holds the frame's buffers, 1 lighting, 2 the drawn page's artwork and 3 the pass's own.
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> instance_words: array<u32>;
 @group(0) @binding(2) var<storage, read> vertex_words: array<u32>;
@@ -19,16 +33,16 @@ struct GeometrySpan {
 @group(0) @binding(4) var<storage, read> previous_bones: array<BoneMatrix>;
 @if(!COMPACT_BONES)
 @group(0) @binding(5) var<storage, read> current_bones: array<BoneMatrix>;
-@group(0) @binding(6) var skins: texture_2d_array<f32>;
-@group(0) @binding(7) var skin_sampler: sampler;
-@group(0) @binding(8) var<uniform> material_class: vec4<u32>;
-@group(0) @binding(9) var skins_64: texture_2d_array<f32>;
-@group(0) @binding(10) var skins_128: texture_2d_array<f32>;
-@group(0) @binding(11) var skins_256: texture_2d_array<f32>;
+@group(2) @binding(6) var skins: texture_2d_array<f32>;
+@group(2) @binding(7) var skin_sampler: sampler;
+@group(2) @binding(8) var<uniform> material_class: ActorMaterialClass;
+@group(2) @binding(9) var skins_64: texture_2d_array<f32>;
+@group(2) @binding(10) var skins_128: texture_2d_array<f32>;
+@group(2) @binding(11) var skins_256: texture_2d_array<f32>;
 
-@group(0) @binding(12) var actor_glint: texture_2d<f32>;
-@group(0) @binding(13) var glint_sampler: sampler;
-@group(0) @binding(14) var item_glint: texture_2d<f32>;
+@group(2) @binding(12) var actor_glint: texture_2d<f32>;
+@group(2) @binding(13) var glint_sampler: sampler;
+@group(2) @binding(14) var item_glint: texture_2d<f32>;
 
 @if(ACTOR_MOTION)
 struct MotionInstance {
@@ -37,9 +51,9 @@ struct MotionInstance {
     pose: vec4<u32>,
 }
 @if(ACTOR_MOTION)
-@group(2) @binding(0) var<storage, read> actor_motion: array<MotionInstance>;
+@group(3) @binding(0) var<storage, read> actor_motion: array<MotionInstance>;
 @if(ACTOR_MOTION)
-@group(2) @binding(1) var<storage, read> rendered_previous_bones: array<BoneMatrix>;
+@group(3) @binding(1) var<storage, read> rendered_previous_bones: array<BoneMatrix>;
 
 struct VertexOutput {
     @builtin(position) @invariant position: vec4<f32>,
@@ -147,7 +161,7 @@ fn instance_row(base: u32, row: u32) -> vec4<f32> {
 }
 
 @if(ACTOR_MASK)
-@group(2) @binding(0) var<uniform> mask_displacement: vec4<f32>;
+@group(3) @binding(0) var<uniform> mask_displacement: vec4<f32>;
 
 @vertex
 fn actor_vertex(
@@ -242,10 +256,31 @@ fn actor_vertex(
         instance_row(instance_base, 1u),
         instance_row(instance_base, 2u),
     );
-    var world = vec4(placed_point(placement, posed), 1.0);
+    // Subtracting the camera before adding the posed point keeps both exact far from the origin.
+    let origin = vec3(placement.row_0.w, placement.row_1.w, placement.row_2.w) - view.world_position;
+    let remainder = vec3(
+        word_f32(instance_base + 40u),
+        word_f32(instance_base + 41u),
+        word_f32(instance_base + 42u),
+    );
+    var offset = transform_direction(placement, posed) + (origin + remainder);
+    var world_normal = placed_normal(placement, bone_normal);
+    // A hand's layer is placed in the camera's space.
+    let in_hand = placed_point(placement, posed);
+    if (material_class.w != 0u) {
+        let world_from_hand = BoneMatrix(material_class.world_from_hand[0], material_class.world_from_hand[1], material_class.world_from_hand[2]);
+        offset = placed_point(world_from_hand, in_hand) - view.world_position;
+        world_normal = placed_normal(world_from_hand, world_normal);
+    }
     @if(ACTOR_MASK)
-    { world = vec4(world.xyz + mask_displacement.xyz, 1.0); }
-    out.position = view.clip_from_world * world;
+    { offset = offset + mask_displacement.xyz; }
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
+    if (material_class.w != 0u) {
+        // World coordinates far from spawn are too coarse to hold a hand's detail. The hand hangs
+        // from the eye, the point without clip x, y or w, wherever the projection puts it.
+        let eye = view.view_from_clip[2];
+        out.position = view.clip_from_view * vec4(in_hand + eye.xyz / eye.w, 1.0) * material_class.clip_scale;
+    }
     @if(ACTOR_MOTION)
     {
         let motion = actor_motion[instance_index];
@@ -256,8 +291,7 @@ fn actor_vertex(
             out.previous_clip = motion.previous_clip_from_actor * vec4(previous_rendered, 1.0);
         }
     }
-    out.world_position = world.xyz;
-    let world_normal = placed_normal(placement, bone_normal);
+    out.world_position = view.world_position + offset;
     @if(!ACTOR_MOTION)
     out.world_normal = world_normal;
     out.native_lighting = actor_lighting(out.light, world_normal, out.overlay.a) * light_color_multiplier;
@@ -308,8 +342,10 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     let material = input.material_parameters.z & ACTOR_MATERIAL_KIND_MASK;
     let legacy = (input.material_parameters.z & ACTOR_MATERIAL_LEGACY112_FLAG) != 0u;
     let color_mask_material = (input.material_parameters.z & (ACTOR_MATERIAL_COLOR_MASK_FLAG | ACTOR_COLOR_MASK_MATERIAL_FLAG)) != 0u;
-    let legacy_mask = legacy && (input.material_parameters.z & ACTOR_COLOR_MASK_MATERIAL_FLAG) != 0u;
+    // Worn leather: texture alpha weights the dye in every profile, so only zero is a hole.
+    let dye_mask = (input.material_parameters.z & ACTOR_COLOR_MASK_MATERIAL_FLAG) != 0u;
     let authored = (input.material_parameters.z & ACTOR_MATERIAL_AUTHORED_FLAG) != 0u;
+    let authored_mask = authored && (input.material_parameters.z & ACTOR_MATERIAL_COLOR_MASK_FLAG) != 0u;
     let emissive = material == ACTOR_MATERIAL_DRAGON || (input.material_parameters.z & ACTOR_MATERIAL_EMISSIVE_FLAG) != 0u;
     if (input.skin_info.y == 0u) {
         discard;
@@ -352,18 +388,23 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     if (material == ACTOR_MATERIAL_DISSOLVE_COLOR && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
     if (material == ACTOR_MATERIAL_DRAGON && all(color == vec4(0.0))) { discard; }
     @if(!ALPHA_TO_COVERAGE)
-    if (material == ACTOR_MATERIAL_GLINT && !legacy_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
-    if (legacy_mask && color.a == 0.0) { discard; }
+    if (material == ACTOR_MATERIAL_GLINT && !dye_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
+    if (dye_mask && color.a == 0.0) { discard; }
     let multitexture_material = material_class.z != 0u && all(input.multitexture_layers != vec2(0xffffffffu)) && !masked_multitexture;
     if (authored && (input.material_parameters.z & ACTOR_MATERIAL_ALPHA_TEST_FLAG) != 0u) {
         if (emissive && (input.material_parameters.z & ACTOR_MATERIAL_ONLY_EMISSIVE_FLAG) != 0u && (color.a == 0.0 || color.a == 1.0)) { discard; }
         if (emissive && all(color == vec4(0.0))) { discard; }
+        // Under USE_COLOR_MASK texture alpha weights the dye, so the alpha test rejects only zero.
+        if (!emissive && authored_mask && color.a == 0.0) { discard; }
         @if(!ALPHA_TO_COVERAGE)
-        if (!emissive && !legacy_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
+        if (!emissive && !dye_mask && !authored_mask && color.a < ACTOR_ALPHA_TEST_THRESHOLD) { discard; }
     }
     if (!authored && !color_mask_material && !multitexture_material && material == ACTOR_MATERIAL_DEFAULT && ((material_class.x == 0u && color.a < 0.1) || (material_class.x == 1u && color.a == 0.0))) {
         discard;
     }
+    // Zero alpha covers no sample, so nothing is written. `discard` would not stop shading on Metal.
+    @if(ALPHA_TO_COVERAGE)
+    if (coverage <= 0.0) { return vec4(0.0); }
     // Materials that compose a second texture never dye the base; MASKED_MULTITEXTURE has
     // already composed its clothes over it above.
     let second_texture_material = multitexture_material || masked_multitexture;
@@ -423,9 +464,7 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     }
     var point_lit_native_lighting = native_lighting;
     if ((input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u) {
-        let vanilla_light = actor_light_colour(input.light);
-        let dynamic_light = point_lit_actor_light_colour(input.light, input.world_position);
-        point_lit_native_lighting *= dynamic_light / max(vanilla_light, vec3(0.0001));
+        point_lit_native_lighting *= point_light_actor_gain(input.light, input.world_position);
     }
     let lighting = mix(select(point_lit_native_lighting, mix(vec3(1.0), point_lit_native_lighting, color.a), emissive), vec3(1.0), unlit);
     var lit_gamma = mix(color.rgb, overlay.rgb, overlay.a) * lighting + glow;
@@ -472,9 +511,9 @@ fn actor_fragment(input: VertexOutput, @builtin(front_facing) front: bool) -> @l
 }
 
 @if(MASK_DISSOLVE && !MASK_DISSOLVE_MSAA)
-@group(3) @binding(0) var mask_dissolve_depth: texture_depth_2d;
+@group(3) @binding(1) var mask_dissolve_depth: texture_depth_2d;
 @if(MASK_DISSOLVE_MSAA)
-@group(3) @binding(0) var mask_dissolve_depth: texture_depth_multisampled_2d;
+@group(3) @binding(1) var mask_dissolve_depth: texture_depth_multisampled_2d;
 
 @fragment
 fn actor_mask_fragment(input: VertexOutput, @builtin(front_facing) front: bool,

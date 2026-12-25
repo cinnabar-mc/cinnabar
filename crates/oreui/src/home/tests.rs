@@ -40,7 +40,7 @@ fn marketplace_browsing_is_hidden_with_or_without_an_account() {
         view.auth_state = auth;
         for size in [[1280.0, 720.0], [480.0, 340.0]] {
             let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
-                draw(canvas, &view, size, None, &|_| None).unwrap();
+                draw(canvas, &view, size, None).unwrap();
             });
             assert!(
                 !hits
@@ -74,7 +74,7 @@ fn desktop_preview_stays_between_the_identity_and_dressing_room_action() {
     let view = view();
     let mut preview = None;
     let (_, hits, nodes) = paint(HashMap::new(), |c| {
-        preview = draw(c, &view, [1280.0, 720.0], None, &|_| None).unwrap();
+        preview = draw(c, &view, [1280.0, 720.0], None).unwrap();
     });
     let preview = preview.expect("desktop home shows the character");
     let wardrobe = hits
@@ -101,7 +101,7 @@ fn brand_sits_above_translucent_panels_and_footer_names_game_and_protocol() {
             uv: [0, 0, 400, 80],
             glint: false,
         });
-        draw(c, &view, [1280.0, 720.0], None, &|_| None).unwrap();
+        draw(c, &view, [1280.0, 720.0], None).unwrap();
     });
     let logo = nodes
         .iter()
@@ -157,7 +157,7 @@ fn compact_and_short_home_keep_all_actions_reachable() {
         let mut targets = Vec::new();
         let (scrolls, _, _) = paint(HashMap::new(), |c| {
             c.capture_focus = true;
-            preview = draw(c, &view, size, None, &|_| None).unwrap();
+            preview = draw(c, &view, size, None).unwrap();
             targets = c.focus_hits.clone();
         });
         assert!(preview.is_none(), "short screens prioritize usable actions");
@@ -179,7 +179,7 @@ fn compact_and_short_home_keep_all_actions_reachable() {
                 .unwrap()
                 .1;
             let (_, hits, _) = paint(HashMap::new(), |c| {
-                draw(c, &view, size, None, &|_| None).unwrap();
+                draw(c, &view, size, None).unwrap();
             });
             let bounds = hits
                 .iter()
@@ -208,7 +208,7 @@ fn signed_out_home_has_a_direct_sign_in_action() {
     let mut view = view();
     view.auth_state = launcher::menu::auth::AuthState::SignedOut;
     let (_, hits, _) = paint(HashMap::new(), |c| {
-        draw(c, &view, [1280.0, 720.0], None, &|_| None).unwrap();
+        draw(c, &view, [1280.0, 720.0], None).unwrap();
     });
     assert!(
         hits.iter()
@@ -235,6 +235,22 @@ fn signed_out_home_has_a_direct_sign_in_action() {
         hits.iter()
             .any(|(action, _)| *action == MenuAction::Navigate(MenuScreen::Play))
     );
+
+    view.feeds
+        .accounts
+        .push(launcher::accounts::AccountProfile {
+            id: "1".into(),
+            gamertag: "Saved player".into(),
+            picture_path: None,
+        });
+    let (_, saved_hits, _) = paint(HashMap::new(), |c| {
+        draw(c, &view, [1280.0, 720.0], None).unwrap();
+    });
+    assert!(
+        saved_hits
+            .iter()
+            .any(|(action, _)| *action == MenuAction::OpenAccounts)
+    );
 }
 
 #[test]
@@ -251,7 +267,7 @@ fn update_ready_notice_leaves_quit_and_play_reachable() {
         protocol_required: false,
     });
     let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
-        draw(canvas, &view, [1280.0, 720.0], None, &|_| None).unwrap();
+        draw(canvas, &view, [1280.0, 720.0], None).unwrap();
     });
     assert!(
         hits.iter()
@@ -292,7 +308,7 @@ fn update_ready_notice_leaves_quit_and_play_reachable() {
 fn idle_realms_action_paints_the_same_button_face_as_servers() {
     let view = view();
     let (_, hits, nodes) = paint(HashMap::new(), |c| {
-        draw(c, &view, [1280.0, 720.0], None, &|_| None).unwrap();
+        draw(c, &view, [1280.0, 720.0], None).unwrap();
     });
     let visible_fills = |action| {
         let area = hits.iter().find(|(found, _)| *found == action).unwrap().1;
