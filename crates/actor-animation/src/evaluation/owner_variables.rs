@@ -10,15 +10,10 @@ impl<'a> ActorAnimationVariables<'a> {
         self
     }
 
-    /// Selects the ordinary legacy attack path using the owner's retained posture and equipment.
-    pub fn uses_legacy_swing(self, actor: &dyn AnimatedActor) -> bool {
-        self.item_context.is_some_and(|context| {
-            super::super::legacy_swing::ordinary(
-                actor,
-                context,
-                self.input.map_or(0.0, |input| input.swim_amount),
-            )
-        })
+    /// Whether the owner's first-person hand keeps its 1.12 placement, whatever their posture.
+    pub fn uses_legacy_hand(self, actor: &dyn AnimatedActor) -> bool {
+        self.item_context
+            .is_some_and(|context| super::super::legacy_swing::first_person(actor, context))
     }
 
     /// The attack profile the owner's last evaluated context used.
