@@ -262,6 +262,13 @@ impl ActorStore {
         self.items.identifier_for_network_id(network_id)
     }
 
+    pub(crate) fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.items.stack_identifier(stack)
+    }
+
     pub(crate) fn item_network_id(&self, identifier: &str) -> Option<i32> {
         self.items.network_id_for_identifier(identifier)
     }
