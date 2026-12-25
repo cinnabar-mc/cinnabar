@@ -417,7 +417,7 @@ id = "ui-vignette"
 kind = "defect"
 gate = "P5.2-HUD"
 paths = ["crates/ui-screens/src/hud_renderers/vignette.rs"]
-summary = "The vignette reads sky light at the camera and fills its control, where vanilla averages drawn chunks and fills the screen; its sleep value is unverified."
+summary = "The vignette reads sky light at the camera, where vanilla averages drawn chunks; its sleep value and its reach past display cutouts are uncompared."
 closes_when = "All three match retail."
 
 [[gap]]
