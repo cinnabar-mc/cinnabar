@@ -30,6 +30,33 @@ fn single_selection_migrates_without_losing_grants_or_panel_sources() {
 }
 
 #[test]
+fn saved_lists_with_a_retired_grant_keep_their_mods_and_other_grants() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let grants = |retired: bool| serde_json::json!({"camera":true,"packet_delay":retired});
+    let list = serde_json::json!({"version":2,"request_id":"list","mods":[
+        {"component":root.join("a.wasm"),"enabled":true,"grants":grants(false)},
+        {"component":root.join("b.wasm"),"enabled":true,"grants":grants(true)},
+    ]});
+    let single = serde_json::json!({"version":1,"request_id":"single","enabled":true,
+        "component":root.join("a.wasm"),"grants":grants(true)});
+    for (saved, count) in [(list, 2), (single, 1)] {
+        write_json(&root.join(REGISTRATION_FILE), &saved).unwrap();
+        let kept = read(root);
+        assert_eq!(kept.mods.len(), count);
+        assert!(
+            kept.mods
+                .iter()
+                .all(|entry| entry.enabled && entry.grants.camera)
+        );
+    }
+    let unknown = serde_json::json!({"version":2,"request_id":"unknown","mods":[
+        {"component":root.join("a.wasm"),"enabled":true,"grants":{"not_a_grant":true}},
+    ]});
+    assert!(Registration::decode(&serde_json::to_vec(&unknown).unwrap()).is_err());
+}
+
+#[test]
 fn per_mod_permissions_survive_toggle_and_reorder_but_not_removal() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

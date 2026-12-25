@@ -17,7 +17,7 @@ pub(in crate::modding) struct Entry {
     pub font: Option<PathBuf>,
     #[serde(default)]
     pub ui: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     pub grants: ModGrants,
     #[serde(default)]
     pub reload: u64,
@@ -46,7 +46,7 @@ struct Single {
     font: Option<PathBuf>,
     #[serde(default)]
     ui: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     grants: ModGrants,
 }
 

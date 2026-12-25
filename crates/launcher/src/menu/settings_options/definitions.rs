@@ -661,6 +661,8 @@ settings! {
         [(SettingPanel::GlobalResources, 0)], [], None, None;
     BorderlessFullscreen => "borderless_fullscreen", toggle("options.borderlessFullscreen", false),
         [(SettingPanel::VideoDisplay, 1)], [SettingsGroup::Video], None, None;
+    OpenPlainInventory => "open_plain_inventory", toggle("Open Plain Inventory", false),
+        [(SettingPanel::AccessibilityGameplay, 5)], [SettingsGroup::Accessibility], None, None;
     TouchToggleSprint => "touch_toggle_sprint", toggle("Tap to toggle sprint", false),
         [(SettingPanel::Touch, 3)], [], None, None;
     TouchToggleSneak => "touch_toggle_sneak", toggle("Tap to toggle crouch", false),

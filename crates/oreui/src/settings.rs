@@ -26,6 +26,8 @@ mod world;
 mod localization_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod transfer_tests;
 
 use super::focus;
 use super::paint::{Bounds, Canvas};

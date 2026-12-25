@@ -55,6 +55,21 @@ fn complete_carriers_keep_every_mapped_scalar_and_styled_motd_letters() {
                 codepoint as u32
             );
         }
+        for glyph in catalog.glyphs() {
+            assert_eq!(
+                catalog.draws(glyph.codepoint),
+                glyph_pixels(&catalog, glyph.codepoint)
+                    .iter()
+                    .any(|&alpha| alpha > 0),
+                "{} U+{:04X}",
+                face.name,
+                glyph.codepoint as u32
+            );
+        }
+        assert!(!catalog.draws(' '));
+        assert!(catalog.draws('\u{a0}') && catalog.draws('\u{2002}'));
+        assert!(catalog.glyph('\u{e000}').is_none());
+        assert!(catalog.draws('\u{e000}'), "the replacement box");
         for codepoint in [
             '\u{2b50}',
             '\u{a000}',

@@ -86,8 +86,10 @@ pub struct LoginSettings {
     pub graphics_mode: u8,
     /// Whether the player has enabled profanity filtering.
     pub filter_profanity: bool,
-    /// The selected view radius used by the first spawn request, not a login claim.
+    /// The selected view radius, used by the first spawn request.
     pub view_distance_chunks: u8,
+    /// The farthest view distance vanilla offers a device with this much memory.
+    pub device_view_distance_chunks: u8,
     /// Trusted local archive directory, never sent in the upstream login claims.
     pub resource_pack_cache_dir: Option<std::path::PathBuf>,
 }
@@ -103,6 +105,7 @@ impl Default for LoginSettings {
             graphics_mode: 1,
             filter_profanity: false,
             view_distance_chunks: super::startup::DEFAULT_CHUNK_RADIUS,
+            device_view_distance_chunks: render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS,
             resource_pack_cache_dir: None,
         }
     }
@@ -158,7 +161,9 @@ pub(crate) fn login_client_data(
         "GraphicsMode": settings.graphics_mode,
         "GuiScale": settings.gui_scale_offset,
         "LanguageCode": settings.language_code,
-        "MaxViewDistance": render_api::MAX_VIEW_RADIUS_CHUNKS,
+        "MaxViewDistance": settings
+            .device_view_distance_chunks
+            .max(settings.view_distance_chunks),
         "MemoryTier": settings.memory_tier,
         "PlatformOfflineId": "",
         "PlatformOnlineId": "",
@@ -627,6 +632,21 @@ mod tests {
         }
     }
 
+    // Vanilla claims the device's farthest distance, or the selected one when that is farther.
+    #[test]
+    fn claims_carry_the_device_view_distance_up_to_the_selected_one() {
+        for (device, selected, claimed) in [(76, 16, 76), (51, 80, 80), (96, 96, 96)] {
+            let settings = LoginSettings {
+                device_view_distance_chunks: device,
+                view_distance_chunks: selected,
+                ..Default::default()
+            };
+            let id = ClientRandomId::new(1).unwrap();
+            let claims = login_client_data("Steve", id, None, &settings);
+            assert_eq!(claims["MaxViewDistance"], claimed);
+        }
+    }
+
     // The claims report the player's graphics option and device memory tier, not constants.
     #[test]
     fn claims_carry_the_graphics_option_and_memory_tier() {
@@ -705,7 +725,7 @@ mod tests {
         assert_eq!(claims["GuiScale"], -1);
         assert_eq!(
             claims["MaxViewDistance"],
-            render_api::MAX_VIEW_RADIUS_CHUNKS
+            render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS
         );
         assert_eq!(claims["MemoryTier"], SUPER_HIGH_MEMORY_TIER);
         assert_eq!(claims["GraphicsMode"], 1);

@@ -61,6 +61,9 @@ pub use vsync::VsyncMode;
 
 /// Largest render distance the client offers and requests; the server grant still bounds streaming.
 pub const MAX_VIEW_RADIUS_CHUNKS: i32 = 255;
+
+/// The farthest view distance vanilla offers any device, however much memory it has.
+pub const MAX_DEVICE_VIEW_DISTANCE_CHUNKS: u8 = 96;
 /// Hidden terrain is culled unless the player disables the optimization.
 pub const DEFAULT_CHUNK_OCCLUSION_CULLING: bool = true;
 /// Retention radius before the server grants one, so an unbounded maximum never pins old terrain.
