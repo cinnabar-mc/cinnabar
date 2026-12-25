@@ -99,6 +99,13 @@ summary = "Cave mood and Nether addition intervals and baby pitch are unmeasured
 closes_when = "Native values replace them."
 
 [[gap]]
+id = "audio-underwater-detection"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/systems/ambience.rs"]
+summary = "Underwater ambience tests only for water in the eye's own block: native also counts a cell below or enclosed by water, plays the biome's underwater mood and additions, and times the enter and exit sounds from the head crossing the surface."
+closes_when = "All three match native."
+
+[[gap]]
 id = "audio-music-ambience-sources"
 kind = "unverified"
 paths = ["crates/client-audio/src/audio/music.rs", "docs/audio-troubleshooting.md"]

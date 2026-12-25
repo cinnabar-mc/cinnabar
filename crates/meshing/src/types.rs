@@ -294,6 +294,10 @@ impl PackedModelDrawRef {
 /// flag are otherwise unused.
 pub const LIGHT_SAMPLE_SHADE_FACE_SHIFT: u32 = 12;
 
+/// First bit of the eight that hold `1 - ambient occlusion` in a light sample of a component
+/// block model, in place of the occlusion level, emitting-face flag and shade face.
+pub const LIGHT_SAMPLE_DARKNESS_SHIFT: u32 = 8;
+
 /// Four face-specific packed light/AO samples in template-quad order.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

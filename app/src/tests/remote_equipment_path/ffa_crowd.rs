@@ -193,8 +193,7 @@ fn instruction_budget_ffa_crowd_frames() {
         .use_current_thread()
         .build()
         .unwrap();
-    // Move `fight` into `serial` so its drop (which spawns skin-queue cleanup onto Rayon) runs
-    // before `serial` terminates the current thread's pinned registry, even on unwind.
+    // Dropping the fight spawns its skin and cape cleanup on this pool, so the pool must outlive it.
     serial.install(move || {
         assert_eq!(rayon::current_num_threads(), 1);
         fight.finish_cycle();
@@ -203,5 +202,4 @@ fn instruction_budget_ffa_crowd_frames() {
         assert!(fight.everyone_dressed());
         assert_hud_drawn(&fight.session.world);
     });
-    while serial.yield_local() == Some(rayon::Yield::Executed) {}
 }

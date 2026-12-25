@@ -348,11 +348,27 @@ summary = "Entity-backed storage closes beyond 11.5 blocks, confirmed live only 
 closes_when = "A retail run sets each rule."
 
 [[gap]]
+id = "gameplay-client-inventory-actions"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/legacy.rs"]
+summary = "On servers that leave inventories to the client, crafting, trades, station results and bundles are refused."
+closes_when = "Each leaves as the native normal transaction."
+
+[[gap]]
+id = "gameplay-client-inventory-creative"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/legacy.rs"]
+summary = "Creative takes and deletes on servers that leave inventories to the client have no retail packet comparison or live check."
+closes_when = "The packets match and a live server accepts both."
+
+[[gap]]
 id = "gameplay-container-close"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
 paths = ["crates/inventory/src/inventory_ledger/control.rs"]
-summary = "Close-handshake causes, duplicate sessions and live servers are unverified for virtual containers, and a timed-out personal open or close may need a new session because late replies carry no attempt identity."
+summary = "Close-handshake causes, duplicate sessions and live servers are unverified for virtual containers; a timed-out personal open or close may need a new session because late replies carry no attempt identity; and closing the inventory before the server opens it, which native cannot do because it shows the screen only then, has no live check."
 closes_when = "Live servers close and reopen in each order."
 
 [[gap]]

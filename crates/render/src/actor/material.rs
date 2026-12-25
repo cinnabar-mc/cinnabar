@@ -14,6 +14,10 @@ pub(crate) const CLOSING_MASK: u32 = 1 << 30;
 /// are never cut by their own or their vehicle's.
 pub(crate) const BEFORE_CLOSING_MASKS: u32 = 1 << 29;
 
+/// Renderer-only pipeline selection for wholly opaque skin faces, drawn without an alpha test.
+/// Never set on an instance, whose word keeps describing its whole material.
+pub(crate) const SOLID_FACES: u32 = 1 << 28;
+
 /// Additive blending: `source * factor + destination` for colour and alpha.
 pub(crate) fn additive(
     source: render_api::render_state::BlendFactor,
@@ -33,8 +37,33 @@ pub(crate) fn additive(
 /// Shading features of an instance word, ignoring renderer-only routing bits.
 pub(crate) fn state(word: u32) -> Option<EntityRenderMaterialState> {
     EntityRenderMaterialState::from_word(
-        word & !(LATE_DISSOLVE_COLOR | CLOSING_MASK | BEFORE_CLOSING_MASKS),
+        word & !(LATE_DISSOLVE_COLOR | CLOSING_MASK | BEFORE_CLOSING_MASKS | SOLID_FACES),
     )
+}
+
+/// The word that selects the pipeline for a material's wholly opaque faces, or `None` when the
+/// material does more than alpha-test its texture into the opaque pass, or tests depth so that
+/// more than coincident faces depends on draw order.
+pub(crate) fn solid_faces(
+    word: u32,
+    raster: &render_api::render_state::RenderState,
+) -> Option<u32> {
+    use assets::{EntityRenderMaterial, EntityRenderMaterialState as State};
+    use render_api::render_state::CompareFunction as Compare;
+    // Culling follows the raster state, and the vertex stage applies overlay suppression.
+    let shading =
+        word & !(State::CULL | State::DISABLE_OVERLAY | render_model::LEGACY_COMBAT_MATERIAL_FLAG);
+    let alpha_tested = EntityRenderMaterial::Default as u32 | State::AUTHORED | State::ALPHA_TEST;
+    (shading == alpha_tested
+        && raster.blend.is_none()
+        && raster.write_color
+        && raster.write_alpha
+        && raster.depth.write
+        && matches!(
+            raster.depth.compare,
+            Some(Compare::Less | Compare::LessEqual)
+        ))
+    .then_some(word | SOLID_FACES)
 }
 
 /// An instance's raster state from its frame table; an index outside it draws unauthored.

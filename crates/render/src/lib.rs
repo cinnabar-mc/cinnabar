@@ -96,7 +96,7 @@ mod render_bounds;
 mod render_scale;
 mod strict_webgpu;
 pub use render_scale::{
-    RenderScaleOutput, RenderScaleReserve, RenderScaleSharpen, RenderScaleSystems,
+    RenderScaleOutput, RenderScaleReserve, RenderScaleSystems, RenderScaleUpscaling,
 };
 
 mod runtime_profile_phases;

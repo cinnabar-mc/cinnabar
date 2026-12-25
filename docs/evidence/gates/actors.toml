@@ -279,8 +279,8 @@ closes_when = "The native default is read and captures match."
 id = "actors-texture-only-spears"
 kind = "unverified"
 gate = "P4.5-ITEM-ACTIONS"
-paths = ["docs/reference/spear-actions.md", "crates/render-model/src/item_geometry.rs"]
-summary = "Texture-only spears and tridents draw as item sprites, unverified against native."
+paths = ["docs/reference/spear-actions.md", "crates/client-presentation/src/presentation/equipment/runtime/native.rs"]
+summary = "Texture-only spears and tridents draw through their stock attachable, with no native capture to compare."
 closes_when = "A native capture matches."
 
 [[gap]]
@@ -448,8 +448,8 @@ closes_when = "All three match native."
 id = "actors-server-skins"
 kind = "unverified"
 gate = "P4.3-RIGS"
-paths = ["crates/client-world/src/actor_store/skin_update.rs", "crates/actor-animation/src/skin_preparation.rs"]
-summary = "Server-modified skins, including standard 64-pixel ones, and received skin transparency lack in-game qualification."
+paths = ["crates/client-world/src/actor_store/player_appearance.rs", "crates/client-world/src/actor_store/skin_update.rs", "crates/actor-animation/src/skin_preparation.rs"]
+summary = "Server-modified skins, including standard 64-pixel ones and those a server gives the local player, and received skin transparency lack in-game qualification."
 closes_when = "Matched in-game captures pass."
 
 [[gap]]
@@ -671,6 +671,14 @@ summary = "Pickup sound and copied-item flight across immediate server removal l
 closes_when = "The comparison passes."
 
 [[gap]]
+id = "actors-merged-drops"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/item.rs", "docs/reference/dropped-items.md"]
+summary = "Dropped stacks that merge gain copies from the server's stack-size event without a version-matched rendered comparison."
+closes_when = "The comparison passes."
+
+[[gap]]
 id = "actors-framed-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
@@ -749,6 +757,14 @@ gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/client-packs/src/item_icons/vanilla_blocks.rs"]
 summary = "Structure voids have no icon, statue item poses are incomplete, legacy variant rows follow atlas order unconfirmed, and unnamed registry blocks draw their first canonical state instead of the default."
 closes_when = "Each matches the client."
+
+[[gap]]
+id = "actors-pack-block-icons"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-packs/src/item_icons/vanilla_blocks.rs"]
+summary = "Packs do not restyle the slot icons of flat, biome-tinted, directional, transparent-cube or block-entity block items, or of the chiseled bookshelf, whose slot art is a GUI-only block sheet, and a restyled slab, stair or other shaped block draws a 32-pixel thumbnail instead of native GUI geometry."
+closes_when = "Every block item's slot shows the active pack's art at native resolution."
 
 [[gap]]
 id = "actors-ice-items"

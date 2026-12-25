@@ -92,6 +92,28 @@ impl Scene {
         }
     }
 
+    /// Whether this scene's screen plays the entrance its pack declares. Those that do not either
+    /// stay drawn under other screens, so they never enter again, or have not been compared.
+    pub const fn plays_entrance(self) -> bool {
+        match self {
+            Self::Container | Self::SignEditor | Self::CommandBlock => true,
+            Self::Gameplay
+            | Self::Crosshair
+            | Self::Hud
+            | Self::Bed
+            | Self::Chat
+            | Self::Emote
+            | Self::MobEffects
+            | Self::Loading
+            | Self::ResourcePackLoading
+            | Self::ServerForm
+            | Self::DataDriven
+            | Self::Menu(_)
+            | Self::ServerSettingsForm
+            | Self::Credits => false,
+        }
+    }
+
     /// This scene's place in the stack, bottom first, which [`UiRuntime::scenes`] visits in order.
     pub const fn layer(self) -> u8 {
         match self {

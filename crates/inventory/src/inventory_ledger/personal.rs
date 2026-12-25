@@ -111,10 +111,21 @@ impl PlayerInventoryLedger {
 
     /// Queues inventory input for the runtime actor selected when the user pressed it.
     pub fn request_personal_open(&mut self, target_runtime_id: u64) -> bool {
+        self.request_open(target_runtime_id, None)
+    }
+
+    /// Queues inventory input for a ridden actor, whose window names it by `unique_id`.
+    pub fn request_mount_open(&mut self, runtime_id: u64, unique_id: i64) -> bool {
+        self.request_open(runtime_id, Some(unique_id))
+    }
+
+    /// Records the open's target and wants the screen shown; false when no open can be asked for.
+    fn request_open(&mut self, target_runtime_id: u64, mount: Option<i64>) -> bool {
         if self.authority.is_none() || target_runtime_id == 0 || self.storage.is_some() {
             return false;
         }
         self.controls.personal_target = target_runtime_id;
+        self.controls.mount_target = mount;
         self.controls.personal.desired_open = true;
         if let Some(PersonalWindow::Closing {
             generation,
@@ -144,6 +155,7 @@ impl PlayerInventoryLedger {
             false
         };
         self.controls.personal.desired_open = false;
+        self.controls.open_cancelled |= self.personal_open_unanswered();
         if let Some(personal) = self.personal {
             let generation = personal.generation();
             if !returning {
@@ -165,6 +177,18 @@ impl PlayerInventoryLedger {
             }
         }
         self.reconcile_personal();
+    }
+
+    /// Whether the server may still answer an open that left transport, even past its deadline.
+    fn personal_open_unanswered(&self) -> bool {
+        self.controls.open_sent()
+            || matches!(
+                self.personal,
+                Some(
+                    PersonalWindow::Opening { admitted: true, .. }
+                        | PersonalWindow::Recovering { .. }
+                )
+            )
     }
 
     /// Drops an opening screen's gestures without changing its retained intent or wire request.

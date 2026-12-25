@@ -260,6 +260,14 @@ summary = "The container cursor lacks its sensitivity and hide options, LT and R
 closes_when = "Each matches a physical controller."
 
 [[gap]]
+id = "ui-inventory-text-boxes"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/screen_state.rs", "app/src/ui_runtime/interaction.rs"]
+summary = "In a focused search or anvil name box, the vanilla pack maps Escape and Enter to leaving the box; ours close the screen and do nothing. Clicking out, with or without Shift, lacks a retail comparison."
+closes_when = "Both keys leave the box and the clicks match retail."
+
+[[gap]]
 id = "ui-controller-start"
 kind = "unverified"
 gate = "P5.1-UI"
@@ -582,6 +590,14 @@ gate = "P5.6-FORMS"
 paths = ["crates/json-ui/src/anim", "crates/json-ui/src/layout.rs"]
 summary = "Anchored offsets, widget-owned controls and other screens animate only at paint; destroy_at_end leaves its space, sizes in %cm, %sm or keywords and complex dependencies are unverified, and no event, loop or HUD capture exists."
 closes_when = "Layout follows animation as retail."
+
+[[gap]]
+id = "ui-screen-transitions"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/scene_stack.rs", "crates/json-ui/src/anim/runtime/transition.rs"]
+summary = "Containers, signs and command blocks enter as their pack asks; other screens appear at once, none plays its exit, a window replaced within one frame does not enter again, and no retail capture is matched."
+closes_when = "Screens enter and leave as retail."
 
 [[gap]]
 id = "ui-form-frame-work"

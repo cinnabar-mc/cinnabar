@@ -47,6 +47,8 @@ pub struct RasterState {
     pub clear_color: wgpu::Color,
     /// Optional production actor fragment selected by the actor raster fixture.
     pub actor_fragment: Option<&'static str>,
+    /// Optional separate module holding the fragment entry point.
+    pub fragment_source: Option<String>,
     /// Optional dissolve companion, rendered with its independent coverage parameter.
     pub actor_companion: Option<render_model::ActorMaterial>,
     /// Optional material class words for the actor raster fixture; zeros bind when absent.
@@ -83,6 +85,7 @@ impl Default for RasterState {
         Self {
             clear_color: CLEAR_COLOR,
             actor_fragment: None,
+            fragment_source: None,
             actor_companion: None,
             actor_class: None,
             depth_target: None,
@@ -616,6 +619,7 @@ impl Gpu {
             let bias = state.depth_biases.get(index).copied().unwrap_or_default();
             let create = || {
                 let shader = module(source);
+                let fragment = state.fragment_source.as_deref().map(module);
                 self.device
                     .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: None,
@@ -636,7 +640,7 @@ impl Gpu {
                         }),
                         multisample: state.multisample,
                         fragment: Some(wgpu::FragmentState {
-                            module: &shader,
+                            module: fragment.as_ref().unwrap_or(&shader),
                             entry_point: Some(draw.fragment),
                             compilation_options: Default::default(),
                             targets: &[Some(wgpu::ColorTargetState {
@@ -649,8 +653,8 @@ impl Gpu {
                         cache: None,
                     })
             };
-            // An explicit layout has no comparable key, so those pipelines aren't cached.
-            let pipeline = if state.layout.is_some() {
+            // The cache key holds neither an explicit layout nor a separate fragment module.
+            let pipeline = if state.layout.is_some() || state.fragment_source.is_some() {
                 create()
             } else {
                 let key = format!(

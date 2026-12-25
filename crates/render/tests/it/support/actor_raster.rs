@@ -93,7 +93,17 @@ fn source_with_definitions(gamma: bool, definitions: &[&str]) -> String {
     if gamma {
         definitions.push("ACTOR_GAMMA_BLEND");
     }
-    shader_source::standalone(&actor, &definitions)
+    fixture_groups(&shader_source::standalone(&actor, &definitions))
+}
+
+/// The production fragment of wholly opaque skin faces, for [`gpu_snapshot::RasterState`].
+pub(crate) fn solid_fragment_source() -> String {
+    fixture_groups(&shader_source::actor_solid())
+}
+
+/// Moves production bindings into the fixture's single group.
+fn fixture_groups(source: &str) -> String {
+    source
         .replace("@group(1) @binding(0)", "@group(0) @binding(20)")
         .replace("@group(1) @binding(1)", "@group(0) @binding(21)")
         .replace("@group(2) @binding(", "@group(0) @binding(")

@@ -797,6 +797,8 @@ pub(crate) struct ActorStore {
     remote_state_excluded_runtime_id: Option<u64>,
     /// The local player's persistent id, known from the session start before its actor exists.
     local_unique_id: Option<i64>,
+    /// The login UUID the server lists the local player under; `None` when it is unknown.
+    local_uuid: Option<[u8; 16]>,
     vitals: LocalVitals,
     local_feed: LocalActorFeed,
     /// Last allocated render lifetime; authority arrivals use a separate sequence.

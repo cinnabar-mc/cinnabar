@@ -6,6 +6,7 @@ use protocol::{
 
 use super::cells::Held;
 use super::gesture::Submission;
+use super::overlay::DeltaGroup;
 use super::queue::RollbackAuthority;
 use super::{
     Cell, InventoryGestureError, InventoryPendingState, PendingRequest, PlayerInventoryLedger,
@@ -48,21 +49,29 @@ impl PlayerInventoryLedger {
         &self,
         submission: &Submission,
     ) -> Result<(), InventoryGestureError> {
-        if submission.actions.iter().any(|action| {
-            !matches!(
-                action,
-                StackRequestAction::Take { .. }
-                    | StackRequestAction::Place { .. }
-                    | StackRequestAction::Swap { .. }
-                    | StackRequestAction::Drop { .. }
-            )
-        }) {
+        let created = creative_creation(&submission.actions, &submission.groups);
+        let supported = submission.actions.iter().all(|action| match action {
+            StackRequestAction::Take { .. }
+            | StackRequestAction::Place { .. }
+            | StackRequestAction::Swap { .. }
+            | StackRequestAction::Drop { .. } => true,
+            // The client balances a transaction from the catalog only in Creative.
+            StackRequestAction::Destroy { .. } => self.permissions.creative,
+            StackRequestAction::CraftCreative { .. }
+            | StackRequestAction::CraftResultsDeprecated { .. } => {
+                self.permissions.creative && created.is_some()
+            }
+            _ => false,
+        });
+        if !supported {
             return Err(InventoryGestureError::LegacyActionUnavailable);
         }
+        verified(created)?;
         for cell in submission
             .groups
             .iter()
-            .flat_map(super::overlay::DeltaGroup::touched)
+            .flat_map(DeltaGroup::touched)
+            .filter(|cell| created.is_none() || *cell != Cell::CreatedOutput)
         {
             self.legacy_cell_address(cell)?;
             verified(self.view().get(cell))?;
@@ -102,14 +111,20 @@ impl PlayerInventoryLedger {
     }
 
     /// The transaction legs of `request`: each predicted cell's old and new stack, its new
-    /// stacks renamed `stamp` when given, and a world leg for each drop.
+    /// stacks renamed `stamp` when given, a world leg for each drop, and a creative leg for each
+    /// deleted or created stack.
     pub(super) fn legacy_changes(
         &self,
         request: &PendingRequest,
         stamp: Option<i32>,
     ) -> Result<Vec<NormalInventoryChange>, InventoryGestureError> {
+        let created = creative_creation(&request.actions, &request.groups);
         let mut changes = Vec::with_capacity(request.predicted.len() + request.actions.len());
         for prediction in &request.predicted {
+            // The created stack goes straight to its destination, so no slot ever held it.
+            if created.is_some() && prediction.cell == Cell::CreatedOutput {
+                continue;
+            }
             let (window_id, slot) = self.legacy_cell_address(prediction.cell)?;
             changes.push(NormalInventoryChange {
                 source: NormalInventorySource::Container(window_id as i8),
@@ -119,31 +134,56 @@ impl PlayerInventoryLedger {
             });
         }
         for action in &request.actions {
-            if let StackRequestAction::Drop {
-                amount,
-                source,
-                randomly,
-            } = action
-            {
-                let cell = self
-                    .request_cell(*source)
-                    .ok_or(InventoryGestureError::InvalidRequest)?;
-                let mut dropped = request
+            let (amount, source, destination, slot) = match action {
+                StackRequestAction::Drop {
+                    amount,
+                    source,
+                    randomly,
+                } => (
+                    *amount,
+                    *source,
+                    NormalInventorySource::World {
+                        randomly: *randomly,
+                    },
+                    0,
+                ),
+                StackRequestAction::Destroy { amount, source } => (
+                    *amount,
+                    *source,
+                    NormalInventorySource::Creative,
+                    protocol::CREATIVE_DELETE_SLOT,
+                ),
+                _ => continue,
+            };
+            let cell = self
+                .request_cell(source)
+                .ok_or(InventoryGestureError::InvalidRequest)?;
+            let before = match cell {
+                Cell::CreatedOutput => created,
+                cell => request
                     .predicted
                     .iter()
                     .find(|prediction| prediction.cell == cell)
-                    .and_then(|prediction| prediction.before.clone())
-                    .ok_or(InventoryGestureError::InvalidRequest)?;
-                dropped.stack.count = u16::from(*amount);
-                changes.push(NormalInventoryChange {
-                    source: NormalInventorySource::World {
-                        randomly: *randomly,
-                    },
-                    slot: 0,
-                    from: verified(None)?,
-                    to: descriptor(Some(&dropped), None)?,
-                });
-            }
+                    .and_then(|prediction| prediction.before.as_ref()),
+            };
+            let mut removed = before
+                .cloned()
+                .ok_or(InventoryGestureError::InvalidRequest)?;
+            removed.stack.count = u16::from(amount);
+            changes.push(NormalInventoryChange {
+                source: destination,
+                slot,
+                from: verified(None)?,
+                to: descriptor(Some(&removed), None)?,
+            });
+        }
+        if let Some(created) = created {
+            changes.push(NormalInventoryChange {
+                source: NormalInventorySource::Creative,
+                slot: protocol::CREATIVE_CREATE_SLOT,
+                from: descriptor(Some(created), None)?,
+                to: verified(None)?,
+            });
         }
         Ok(changes)
     }
@@ -297,6 +337,26 @@ impl PlayerInventoryLedger {
         self.reconcile_personal();
         true
     }
+}
+
+/// The stack a creative take creates; `None` for a request that takes nothing from the catalog.
+fn creative_creation<'a>(
+    actions: &[StackRequestAction],
+    groups: &'a [DeltaGroup],
+) -> Option<&'a Held> {
+    if !actions
+        .iter()
+        .any(|action| matches!(action, StackRequestAction::CraftCreative { .. }))
+    {
+        return None;
+    }
+    groups.iter().find_map(|group| match group {
+        DeltaGroup::Set {
+            cell: Cell::CreatedOutput,
+            held,
+        } => Some(held),
+        _ => None,
+    })
 }
 
 /// `held` as a transaction leg named `name`, else by its own id, which may be a pending

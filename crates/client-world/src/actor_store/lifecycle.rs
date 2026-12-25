@@ -137,6 +137,7 @@ impl ActorStore {
             actions_this_tick: 0,
             remote_state_excluded_runtime_id: None,
             local_unique_id: None,
+            local_uuid: None,
             vitals: LocalVitals {
                 pending_local_health: None,
                 pending_local_damage: None,
@@ -236,6 +237,11 @@ impl ActorStore {
     /// already present, as vanilla's local player always is.
     pub(crate) fn set_local_unique_id(&mut self, unique_id: i64) {
         self.local_unique_id = Some(unique_id);
+    }
+
+    /// Names the UUID the server lists the local player under; call before its player list.
+    pub(crate) fn set_local_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.local_uuid = uuid;
     }
 
     /// Records how this session's block metadata encodes air.
@@ -434,13 +440,7 @@ impl ActorStore {
     ) -> ([u8; 16], std::sync::Arc<str>) {
         let synthetic = self.synthetic.synthetic_local_uuid;
         if !feed.prefer_client_skin
-            && let Some((uuid, username)) = self
-                .roster
-                .players
-                .iter()
-                .chain(self.roster.unlisted_players.iter())
-                .find(|(uuid, profile)| Some(**uuid) != synthetic && profile.unique_id == unique_id)
-                .map(|(uuid, profile)| (*uuid, std::sync::Arc::clone(&profile.username)))
+            && let Some((uuid, username)) = self.listed_local_identity(unique_id)
         {
             if let Some(stale) = self.synthetic.synthetic_local_uuid.take()
                 && stale != uuid

@@ -323,9 +323,6 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
         hit: InventoryCellHit,
     ) -> Outcome {
-        if hit != InventoryCellHit::Widget(Widget::AnvilName) {
-            self.screen_state_mut().anvil_focused = false;
-        }
         match hit {
             InventoryCellHit::Widget(widget) => self.activate_widget(player_runtime, widget),
             InventoryCellHit::CreativeTab(tab) => self.select_inventory_tab(player_runtime, tab),

@@ -75,6 +75,38 @@ fn rowing_moves_the_boat_and_seats_the_rider_on_it() {
     assert!((feed.position[1] - (after.position[1] - OAK.height_offset)).abs() < 1.0e-6);
 }
 
+/// Getting off reads the last tick's travel, which a blocked frame's render reset keeps and a
+/// replayed correction replaces.
+#[test]
+fn the_last_tick_s_travel_outlives_a_blocked_frame() {
+    let mut prediction = VehiclePrediction::default();
+    let before = drive(&mut prediction, boat(), 1, 20);
+    let after = drive(&mut prediction, boat(), 21, 1);
+    let moved: [f32; 3] = std::array::from_fn(|axis| after.position[axis] - before.position[axis]);
+    assert!(moved[0] > 0.0);
+    assert_eq!(prediction.travel(), moved);
+    prediction.finish_interpolation();
+    assert_eq!(prediction.travel(), moved);
+
+    let stopped = VehicleCorrection {
+        runtime_id: 7,
+        revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+        tick: 20,
+        position: before.position,
+        velocity: [0.0; 3],
+        rotation: before.rotation,
+        angular_velocity: Some(0.0),
+        on_ground: false,
+    };
+    prediction.correct(&stopped, &Lake).unwrap();
+    let replayed = prediction.travel()[0];
+    assert!(
+        replayed < moved[0],
+        "{replayed} is not less than {}",
+        moved[0]
+    );
+}
+
 #[test]
 fn a_server_teleport_restarts_prediction_from_the_new_pose() {
     let mut prediction = VehiclePrediction::default();

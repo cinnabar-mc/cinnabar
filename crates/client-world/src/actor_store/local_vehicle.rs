@@ -61,9 +61,9 @@ pub(super) struct LocalVehicle {
     /// so the server's unlink still commits.
     pub(super) left_rider: Option<i64>,
     /// The `(rider, vehicle)` the local player got off on the client, while movement
-    /// collision still passes through that vehicle. Unverified against vanilla: a rider left at
-    /// its seat inside the vehicle's box would otherwise be lifted out on top of it. The
-    /// caller releases it once the player's box no longer overlaps the vehicle.
+    /// collision still passes through that vehicle. Unverified against vanilla: a rider placed
+    /// inside the vehicle's box would otherwise be pushed out of it. The caller releases it
+    /// once the player's box no longer overlaps the vehicle.
     pub(super) passed_through: Option<(i64, i64)>,
 }
 

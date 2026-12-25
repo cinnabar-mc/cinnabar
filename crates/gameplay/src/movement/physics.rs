@@ -592,8 +592,8 @@ impl LocalPhysicsController {
         self.state.as_ref()
     }
 
-    /// The player's width and height: the size the server last gave it, or a standing
-    /// player's.
+    /// The player's width and height before the server's scale: the size the server last gave
+    /// it, or a standing player's.
     #[must_use]
     pub fn body_size(&self) -> [f32; 2] {
         self.prediction_sync_size()

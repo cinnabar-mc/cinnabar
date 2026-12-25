@@ -132,7 +132,7 @@ fn resolution_controls_are_adjacent() {
         &rows[at..at + 3],
         &[
             SettingId::RenderResolution,
-            SettingId::RenderScaleSharpen,
+            SettingId::Upscaling,
             SettingId::DynamicResolution
         ]
     );

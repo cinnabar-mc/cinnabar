@@ -615,6 +615,13 @@ summary = "Proprietary Adreno 619, 735 and 740 drivers still stop shortly after 
 closes_when = "An affected phone starts, or a reduced failing shader is filed."
 
 [[gap]]
+id = "rendering-lost-device-buffer-panics"
+kind = "defect"
+paths = ["crates/render/src"]
+summary = "Buffers built with `create_buffer_with_data` after startup, such as chunk texture tables and biome tints, still panic when the device is lost in the same frame, which hides the loss from Android's GLES fallback."
+closes_when = "A lost device leaves each of these buffers missing without a panic."
+
+[[gap]]
 id = "rendering-mali-powervr"
 kind = "unverified"
 paths = ["crates/render/src/chunk/gpu_cull", "docs/android.md"]

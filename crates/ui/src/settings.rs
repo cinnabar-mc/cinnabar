@@ -31,10 +31,6 @@ const fn default_anti_aliasing_samples(mobile: bool) -> u32 {
 pub const MIN_RENDER_SCALE_PERCENT: u8 = 10;
 /// Native world-rendering resolution relative to the output.
 pub const MAX_RENDER_SCALE_PERCENT: u8 = 100;
-/// RCAS sharpening is enabled when reconstructing a reduced world image.
-pub const DEFAULT_RENDER_SCALE_SHARPEN: bool = true;
-/// FSR1 RCAS sharpness in stops, where zero is strongest and each stop halves strength.
-pub const FSR_SHARPNESS_STOPS: f32 = 0.2;
 /// This platform's highest starting world resolution, used until the device and window are known.
 pub const DEFAULT_RENDER_SCALE_PERCENT: u8 = platform_render_scale_percent(DevicePlatform::CURRENT);
 /// Lowest recommended world resolution: FSR1 is made for at most 2x upscaling per dimension.
@@ -255,8 +251,8 @@ pub struct VideoSettings {
     pub anti_aliasing_samples: u32,
     /// World resolution relative to the output; menus and the HUD stay at output resolution.
     pub render_scale_percent: u8,
-    /// Applies RCAS sharpening after FSR1 world upscaling.
-    pub render_scale_sharpen: bool,
+    /// Enlarges the world to output resolution when it renders below that.
+    pub upscaling: render_api::UpscalingMode,
     /// Lowers the world resolution below `render_scale_percent` while the GPU is overloaded.
     pub dynamic_resolution: bool,
     pub motion_blur: MotionBlurQuality,
@@ -309,7 +305,7 @@ impl Default for VideoSettings {
             vrr: VrrPreference::Automatic,
             anti_aliasing_samples: DEFAULT_ANTI_ALIASING_SAMPLES,
             render_scale_percent: DEFAULT_RENDER_SCALE_PERCENT,
-            render_scale_sharpen: DEFAULT_RENDER_SCALE_SHARPEN,
+            upscaling: render_api::UpscalingMode::DEFAULT,
             dynamic_resolution: false,
             motion_blur: MotionBlurQuality::default(),
             smaa_mode: DEFAULT_SMAA_MODE,

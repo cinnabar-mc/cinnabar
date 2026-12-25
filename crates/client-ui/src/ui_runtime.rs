@@ -677,9 +677,12 @@ impl UiRuntime {
                                     .and_then(|mount| world.container_actor(mount))
                             });
                         let ledger = player_runtime.inventory.ledger_mut();
-                        ledger.request_personal_open(
-                            mount.map_or(runtime_id, |mount| mount.runtime_id),
-                        )
+                        match mount {
+                            Some(mount) => {
+                                ledger.request_mount_open(mount.runtime_id, mount.unique_id)
+                            }
+                            None => ledger.request_personal_open(runtime_id),
+                        }
                     });
         }
         self.session.screen.inventory = None;
