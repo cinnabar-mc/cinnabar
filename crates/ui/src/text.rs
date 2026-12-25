@@ -5,8 +5,11 @@ use sha2::{Digest, Sha256};
 
 use crate::UiScale;
 
+mod bidi;
 mod cache;
+mod caret;
 pub use cache::TextLayoutCache;
+pub use caret::visual_caret_step;
 mod colors;
 #[cfg(test)]
 mod colors_tests;
@@ -18,6 +21,8 @@ mod palette;
 /// Design-pixel lean of an italic glyph's top edge.
 pub const TEXT_ITALIC_SHEAR_PX: f32 = 1.0;
 mod parse;
+mod shaping;
+mod shaping_table;
 mod single_line;
 mod units;
 

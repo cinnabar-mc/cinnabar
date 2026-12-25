@@ -1,5 +1,7 @@
 use std::{collections::VecDeque, sync::Arc};
 
+use crate::visual_caret_step;
+
 mod edit_keys;
 
 pub const MAX_CHAT_MESSAGES: usize = 512;
@@ -150,7 +152,7 @@ impl ChatEditor {
         if let Some(range) = self.selection() {
             self.cursor = range.start;
         } else {
-            self.cursor = previous_boundary(&self.text, self.cursor);
+            self.cursor = visual_caret_step(&self.text, self.cursor, true);
         }
         self.selection_anchor = None;
     }
@@ -159,14 +161,14 @@ impl ChatEditor {
         if let Some(range) = self.selection() {
             self.cursor = range.end;
         } else {
-            self.cursor = next_boundary(&self.text, self.cursor);
+            self.cursor = visual_caret_step(&self.text, self.cursor, false);
         }
         self.selection_anchor = None;
     }
 
     pub fn select_left(&mut self) {
         let anchor = self.selection_anchor.get_or_insert(self.cursor);
-        self.cursor = previous_boundary(&self.text, self.cursor);
+        self.cursor = visual_caret_step(&self.text, self.cursor, true);
         if self.cursor == *anchor {
             self.selection_anchor = None;
         }
@@ -174,7 +176,7 @@ impl ChatEditor {
 
     pub fn select_right(&mut self) {
         let anchor = self.selection_anchor.get_or_insert(self.cursor);
-        self.cursor = next_boundary(&self.text, self.cursor);
+        self.cursor = visual_caret_step(&self.text, self.cursor, false);
         if self.cursor == *anchor {
             self.selection_anchor = None;
         }

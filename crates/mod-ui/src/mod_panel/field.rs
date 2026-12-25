@@ -163,14 +163,14 @@ impl Field {
             } else if word {
                 previous_word(&self.text, self.cursor)
             } else {
-                previous_character(&self.text, self.cursor)
+                ui::visual_caret_step(&self.text, self.cursor, true)
             }),
             "ArrowRight" => Some(if !selecting && !range.is_empty() {
                 range.end
             } else if word {
                 next_word(&self.text, self.cursor)
             } else {
-                next_character(&self.text, self.cursor)
+                ui::visual_caret_step(&self.text, self.cursor, false)
             }),
             _ => None,
         };

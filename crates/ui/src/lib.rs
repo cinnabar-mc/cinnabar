@@ -70,7 +70,7 @@ pub use text::{
     TEXT_SHADOW_OFFSET_64, TextError, TextLayout, TextLayoutCache, TextLayoutKey,
     TextLayoutRequest, TextLineAlign, TextSpan, TextSpans, TextStyle, TextWrap, WordChop,
     active_formatting_codes, face_draws_text, formatting_code_boundary, has_visible_text,
-    parse_bedrock_text,
+    parse_bedrock_text, visual_caret_step,
 };
 
 // Ties the action limits to the model types they size; tests include `action.rs` without the model.

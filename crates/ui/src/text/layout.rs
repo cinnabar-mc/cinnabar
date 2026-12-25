@@ -7,8 +7,8 @@ use assets::{CompiledFontCatalog, GlyphMetrics};
 use super::{
     FIXED_POINT_DENOMINATOR, GlyphQuad, LineRows, MAX_WRAP_LINES, REPLACEMENT_CODEPOINT,
     TEXT_BOLD_OFFSET_64, TextError, TextLayout, TextLayoutKey, TextLayoutRequest, TextLineAlign,
-    TextStyle, WordChop, invisible, line_metrics::LineMetrics,
-    parse::parse_bedrock_text_with_sources, units::Units,
+    TextStyle, WordChop, bidi, invisible, line_metrics::LineMetrics,
+    parse::parse_bedrock_text_with_sources, shaping, units::Units,
 };
 
 pub(super) fn build_layout(
@@ -29,11 +29,18 @@ pub(super) fn build_layout(
                 .map(move |codepoint| (codepoint, span.style))
         })
         .collect();
+    let plain: Vec<char> = characters.iter().map(|&(codepoint, _)| codepoint).collect();
+    // Shaping resolves each letter's presentation form before glyph lookup;
+    // BiDi levels reorder each finished line into visual order. Both stay
+    // `None` for text that cannot need them.
+    let shaped = shaping::shape_characters(&plain, request.font);
+    let bidi_levels = bidi::levels(&plain);
     let glyph_count = characters.iter().filter(|(c, _)| *c != '\n').count();
     let scale_1024 = i64::from(key.scale_1024);
     let metrics = LineMetrics::new(request)?;
     let mut lines = Lines {
         request,
+        levels: bidi_levels.as_deref(),
         scale_1024,
         metrics,
         glyphs: Vec::with_capacity(glyph_count),
@@ -45,6 +52,7 @@ pub(super) fn build_layout(
         max_64: 0,
         x_64: 0,
         first_line_origin_64: 0,
+        first_line_pen_end_64: 0,
         ellipsized: false,
     };
     let label = request.wrap.chop != WordChop::Glyph;
@@ -71,7 +79,14 @@ pub(super) fn build_layout(
         if invisible::is_invisible(codepoint) {
             continue;
         }
-        let glyph = lines.glyph(codepoint, style)?;
+        // A shaped `None` is a character consumed into a ligature: no glyph.
+        let Some(lookup) = shaped
+            .as_ref()
+            .map_or(Some(codepoint), |shaped| shaped[source])
+        else {
+            continue;
+        };
+        let glyph = lines.glyph(codepoint, lookup, style)?;
         let mut candidate = lines.candidate(&glyph)?;
         if lines.glyphs.len() > lines.line_start && lines.overflows(&candidate)? {
             let point = space.take().filter(|point| point.glyphs > lines.line_start);
@@ -172,6 +187,8 @@ struct LineCandidate {
 /// Line state in the layout's [`Units`]; glyph bounds become output pixels in `into_layout`.
 struct Lines<'a> {
     request: TextLayoutRequest<'a>,
+    /// Resolved BiDi embedding levels parallel to the character stream.
+    levels: Option<&'a [unicode_bidi::Level]>,
     scale_1024: i64,
     metrics: LineMetrics,
     glyphs: Vec<GlyphQuad>,
@@ -184,6 +201,8 @@ struct Lines<'a> {
     max_64: i64,
     x_64: i64,
     first_line_origin_64: i64,
+    /// The first line's pen end after normalization, for an RTL caret start.
+    first_line_pen_end_64: i64,
     ellipsized: bool,
 }
 
@@ -199,8 +218,11 @@ fn snap_to_grid(offset_64: i64, grid_65536: u32) -> i64 {
 }
 
 impl Lines<'_> {
-    fn glyph(&self, codepoint: char, style: TextStyle) -> Result<Glyph, TextError> {
-        let (source, resolved, metrics) = resolve_glyph(self.request.font, codepoint)?;
+    /// `codepoint` is the source character for the quad; `lookup` is the
+    /// codepoint the font resolves, which shaping may have changed to a
+    /// presentation form.
+    fn glyph(&self, codepoint: char, lookup: char, style: TextStyle) -> Result<Glyph, TextError> {
+        let (source, resolved, metrics) = resolve_glyph(self.request.font, lookup)?;
         // Device units are only selected for fonts without em metrics, so a rescaled
         // fallback glyph always measures in output units.
         let units = match (self.request.font.line_metrics(), source.line_metrics()) {
@@ -361,14 +383,14 @@ impl Lines<'_> {
                 .map(|glyph| glyph.style)
                 .unwrap_or_default()
         };
-        let mut hyphen = self.glyph('-', style(self))?;
+        let mut hyphen = self.glyph('-', '-', style(self))?;
         let mut resume = current;
         while self.glyphs.len() - self.line_start >= 2
             && self.overflows(&self.candidate(&hyphen)?)?
         {
             resume = self.marks[self.glyphs.len() - 1].source;
             self.truncate(self.glyphs.len() - 1);
-            hyphen = self.glyph('-', style(self))?;
+            hyphen = self.glyph('-', '-', style(self))?;
         }
         if self.request.wrap.chop == WordChop::Hyphen {
             let style = style(self);
@@ -411,7 +433,7 @@ impl Lines<'_> {
             let kept = self.glyphs.len();
             let mut fits = true;
             for _ in 0..3 {
-                let dot = self.glyph('.', style)?;
+                let dot = self.glyph('.', '.', style)?;
                 let candidate = self.candidate(&dot)?;
                 fits &= !self.overflows(&candidate)?;
                 self.push(dot, style, candidate, usize::MAX)?;
@@ -423,8 +445,103 @@ impl Lines<'_> {
         }
     }
 
+    /// Reorder the finished line's glyphs into visual order when its resolved
+    /// BiDi levels call for it, then re-place their pens left to right. Glyph
+    /// advances are order-invariant, so wrap decisions made in logical order
+    /// stay valid; kerning pairs between reordered neighbours are dropped.
+    fn reorder_line(&mut self) -> Result<(), TextError> {
+        let Some(levels) = self.levels else {
+            return Ok(());
+        };
+        let start = self.line_start;
+        let end = self.glyphs.len();
+        let count = end - start;
+        if count < 2 {
+            return Ok(());
+        }
+        // Generated hyphens and ellipses carry no source character; they take
+        // the level of the item before them so a trailing `...` lands at the
+        // visual end of an RTL line.
+        let mut item_levels = Vec::with_capacity(count);
+        let mut carried = self.marks[start..end]
+            .iter()
+            .find(|mark| mark.source != usize::MAX)
+            .and_then(|mark| levels.get(mark.source).copied())
+            .unwrap_or_else(unicode_bidi::Level::ltr);
+        for mark in &self.marks[start..end] {
+            let level = match mark.source {
+                usize::MAX => carried,
+                source => levels.get(source).copied().unwrap_or(carried),
+            };
+            carried = level;
+            item_levels.push(level);
+        }
+        let Some(order) = bidi::visual_order(&item_levels) else {
+            return Ok(());
+        };
+        if order
+            .iter()
+            .enumerate()
+            .all(|(visual, &logical)| visual == logical)
+        {
+            return Ok(());
+        }
+        let mut glyphs: Vec<GlyphQuad> = Vec::with_capacity(count);
+        let mut marks: Vec<Mark> = Vec::with_capacity(count);
+        for &logical in &order {
+            glyphs.push(self.glyphs[start + logical]);
+            marks.push(self.marks[start + logical]);
+        }
+        self.glyphs.splice(start..end, glyphs);
+        self.marks.splice(start..end, marks);
+        // Re-place pens in visual order, preserving each glyph's bearing
+        // offset from its pen start and its advance.
+        let bold_64 = self.metrics.units.effect_texels(
+            i64::from(TEXT_BOLD_OFFSET_64),
+            self.request.wrap.effect_scale_1024,
+        )?;
+        let mut pen_64 = 0i64;
+        let mut min_64 = i64::MAX;
+        let mut max_64 = i64::MIN;
+        for visual in 0..count {
+            let level = item_levels[order[visual]];
+            let glyph = &mut self.glyphs[start + visual];
+            let old_start = i64::from(glyph.pen_64[0]);
+            let old_end = i64::from(glyph.pen_64[1]);
+            let shift = pen_64 - old_start;
+            glyph.bounds_64[0] = checked_i32(i64::from(glyph.bounds_64[0]) + shift)?;
+            glyph.bounds_64[2] = checked_i32(i64::from(glyph.bounds_64[2]) + shift)?;
+            let new_end = pen_64 + (old_end - old_start);
+            glyph.pen_64 = [checked_i32(pen_64)?, checked_i32(new_end)?];
+            // The caret after an RTL character sits at its visual left edge.
+            let caret = if level.number() % 2 == 1 {
+                pen_64
+            } else {
+                new_end
+            };
+            self.marks[start + visual].pen_64 = caret;
+            let ink_right = i64::from(glyph.bounds_64[2])
+                + if glyph.style.bold
+                    && glyph.bounds_64[2] > glyph.bounds_64[0]
+                    && glyph.bounds_64[3] > glyph.bounds_64[1]
+                {
+                    bold_64
+                } else {
+                    0
+                };
+            min_64 = min_64.min(i64::from(glyph.bounds_64[0])).min(new_end);
+            max_64 = max_64.max(ink_right).max(new_end);
+            pen_64 = new_end;
+        }
+        self.x_64 = pen_64;
+        self.min_64 = min_64;
+        self.max_64 = max_64;
+        Ok(())
+    }
+
     /// Normalise the line's glyphs to start at zero and record its width.
     fn finish_line(&mut self) -> Result<(), TextError> {
+        self.reorder_line()?;
         let shift_64 = -self.min_64;
         if self.line == 0 {
             self.first_line_origin_64 = shift_64;
@@ -438,6 +555,9 @@ impl Lines<'_> {
         }
         for mark in &mut self.marks[self.line_start..] {
             mark.pen_64 += shift_64;
+        }
+        if self.line == 0 {
+            self.first_line_pen_end_64 = self.x_64 + shift_64;
         }
         self.widths.push(self.max_64 - self.min_64);
         Ok(())
@@ -505,7 +625,23 @@ impl Lines<'_> {
             .take_while(|glyph| glyph.line == 0)
             .count();
         let origin = self.first_line_origin_64;
-        let mut caret_stops_64 = vec![(0, checked_i32(units.to_output(origin)? + offsets[0])?)];
+        // Caret byte 0 sits at the line's start edge in logical order: the
+        // right edge when the first character is RTL.
+        let rtl_start = self
+            .marks
+            .iter()
+            .take(first_line)
+            .filter(|mark| mark.source != usize::MAX)
+            .map(|mark| mark.source)
+            .min()
+            .and_then(|source| self.levels.and_then(|levels| levels.get(source)))
+            .is_some_and(|level| level.number() % 2 == 1);
+        let start_pen = if rtl_start {
+            units.to_output(self.first_line_pen_end_64)? + offsets[0]
+        } else {
+            units.to_output(origin)? + offsets[0]
+        };
+        let mut caret_stops_64 = vec![(0, checked_i32(start_pen)?)];
         for mark in &self.marks[..first_line] {
             if let Some(&byte) = sources.get(mark.source) {
                 caret_stops_64.push((
@@ -514,6 +650,9 @@ impl Lines<'_> {
                 ));
             }
         }
+        // Reordered lines visit their characters in visual order; caret lookup
+        // partitions on source bytes, so restore byte order.
+        caret_stops_64.sort_unstable_by_key(|&(byte, _)| byte);
         Ok(TextLayout {
             id,
             key,
