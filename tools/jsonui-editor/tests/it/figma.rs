@@ -438,10 +438,12 @@ fn menu_screen_converts_validates_renders_and_exports() {
         near(pixel(&rgba, 1440, 3 * 165, 3 * 103), [64, 64, 64, 255]),
         "button fill"
     );
+    let out = std::env::var_os("CARGO_TARGET_TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).to_path_buf());
+    std::fs::create_dir_all(&out).unwrap();
     let image = image::RgbaImage::from_raw(1440, 810, rgba).unwrap();
-    image
-        .save(Path::new(env!("CARGO_TARGET_TMPDIR")).join("figma-menu.png"))
-        .unwrap();
+    image.save(out.join("figma-menu.png")).unwrap();
 
     let pack = PackInfo::new(
         "Main Menu",
@@ -453,11 +455,7 @@ fn menu_screen_converts_validates_renders_and_exports() {
     let plan = export::plan(&mut session.workspace, Mode::Full, Some(0), true);
     assert!(plan.skipped.is_empty() && plan.notes.is_empty(), "{plan:?}");
     let bytes = export::package(&plan, &pack, None, Format::Mcpack).unwrap();
-    std::fs::write(
-        Path::new(env!("CARGO_TARGET_TMPDIR")).join("figma-menu.mcpack"),
-        &bytes,
-    )
-    .unwrap();
+    std::fs::write(out.join("figma-menu.mcpack"), &bytes).unwrap();
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut names: Vec<String> = archive.file_names().map(str::to_owned).collect();
     names.sort();

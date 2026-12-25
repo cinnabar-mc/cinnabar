@@ -193,12 +193,15 @@ fn instruction_budget_ffa_crowd_frames() {
         .use_current_thread()
         .build()
         .unwrap();
-    let built = serial.install(|| {
+    // Move `fight` into `serial` so its drop (which spawns skin-queue cleanup onto Rayon) runs
+    // before `serial` terminates the current thread's pinned registry, even on unwind.
+    serial.install(move || {
         assert_eq!(rayon::current_num_threads(), 1);
         fight.finish_cycle();
-        test_instructions::count(|| (0..60).filter(|_| fight.frame()).count())
+        let built = test_instructions::count(|| (0..60).filter(|_| fight.frame()).count());
+        assert_eq!(built, 0, "steady frames built the HUD");
+        assert!(fight.everyone_dressed());
+        assert_hud_drawn(&fight.session.world);
     });
-    assert_eq!(built, 0, "steady frames built the HUD");
-    assert!(fight.everyone_dressed());
-    assert_hud_drawn(&fight.session.world);
+    while serial.yield_local() == Some(rayon::Yield::Executed) {}
 }
