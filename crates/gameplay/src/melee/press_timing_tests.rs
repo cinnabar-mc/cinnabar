@@ -111,7 +111,9 @@ fn press(tick: u64) -> PressContext {
         }),
         swing_duration: actor_animation::ACTOR_SWING_TICKS,
         now_millis: 1_000,
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
     }
 }
 
@@ -124,15 +126,17 @@ fn separate_attack_presses_can_swing_before_the_same_tick() {
         distance: 2.0,
         point: [0.0, 1.62, -2.0],
     });
-    for _ in 0..2 {
+    for expected in [3, 2] {
         runtime.observe_input(true, false);
         let outcome = runtime.resolve(target, &press(100), &mut swings);
-        assert_eq!(outcome.packets.len(), 2);
+        assert_eq!(outcome.packets.len(), expected);
         assert_eq!(
-            outcome.packets[1].kind(),
+            outcome.packets[expected - 1].kind(),
             protocol::swing_arm_packet(42, SwingSource::Attack).kind()
         );
-        assert!(protocol::is_aim_assist_rotation_action(&outcome.packets[0]));
+        assert!(protocol::is_aim_assist_rotation_action(
+            &outcome.packets[expected - 2]
+        ));
         assert_eq!(
             swings.take_started(),
             Some(actor_animation::ACTOR_SWING_TICKS)
@@ -334,9 +338,161 @@ fn an_actor_attack_is_reported_for_its_sound_in_the_frame_it_is_sent() {
     let mut piercing = press(101);
     piercing.item_attack = Some(ItemAttackPress {
         direction: [0.0, 0.0, -1.0],
-        cooldown: None,
     });
     let (item, sent) = admit_fresh_press(&piercing, Crosshair::Actor(hit), false);
     assert!(item.admitted.is_some() && !sent.is_empty());
     assert_eq!(item.actor_attack, None);
+}
+
+const PIG: Crosshair = Crosshair::Actor(ActorHit {
+    runtime_id: 7,
+    distance: 2.0,
+    point: [0.0, 1.62, -2.0],
+});
+
+/// Presses once and lists its packets as swings `S` and attacks `A`.
+fn click(
+    runtime: &mut MeleeRuntime,
+    swings: &mut SwingTracker,
+    crosshair: Crosshair,
+    press: &PressContext,
+) -> String {
+    runtime.observe_input(true, false);
+    let outcome = runtime.resolve(crosshair, press, swings);
+    assert_eq!(outcome.missed_swing, crosshair == Crosshair::Miss);
+    outcome
+        .packets
+        .iter()
+        .map(|packet| {
+            if protocol::is_aim_assist_rotation_action(packet) {
+                'A'
+            } else {
+                'S'
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn click_spacing_decides_the_swings_around_an_attack() {
+    let mut runtime = MeleeRuntime::default();
+    let mut swings = SwingTracker::default();
+    for (tick, now_millis, crosshair, expected) in [
+        (100, 1_000, PIG, "SAS"),
+        (102, 1_098, PIG, "A"),
+        (105, 1_243, PIG, "AS"),
+        (107, 1_340, Crosshair::Miss, ""),
+        (110, 1_460, Crosshair::Miss, "S"),
+        // A miss starts no delay, so only the running swing suppresses this one.
+        (111, 1_500, PIG, "A"),
+        (117, 1_834, PIG, "SAS"),
+    ] {
+        let press = PressContext {
+            now_millis,
+            ..press(tick)
+        };
+        assert_eq!(
+            click(&mut runtime, &mut swings, crosshair, &press),
+            expected,
+            "at {now_millis} ms"
+        );
+    }
+}
+
+#[test]
+fn an_attack_or_item_use_delays_the_next_block_press() {
+    for after_item_use in [false, true] {
+        let mut runtime = MeleeRuntime::default();
+        let mut swings = SwingTracker::default();
+        if after_item_use {
+            runtime.observe_item_use_delay(Some(1_200));
+        } else {
+            click(&mut runtime, &mut swings, PIG, &press(100));
+        }
+        for (tick, now_millis, expected) in [(104, 1_200, ""), (105, 1_201, "S")] {
+            let press = PressContext {
+                now_millis,
+                ..press(tick)
+            };
+            assert_eq!(
+                click(&mut runtime, &mut swings, Crosshair::Block, &press),
+                expected
+            );
+            assert_eq!(runtime.queue.entries.is_empty(), expected.is_empty());
+        }
+    }
+}
+
+#[test]
+fn only_a_touch_miss_outside_creative_delays_the_next_action() {
+    for (input_mode, creative, delayed) in [
+        (PlayerInputMode::Mouse, false, false),
+        (PlayerInputMode::Touch, false, true),
+        (PlayerInputMode::Touch, true, false),
+    ] {
+        let mut runtime = MeleeRuntime::default();
+        let press = PressContext {
+            input_mode,
+            creative,
+            ..press(100)
+        };
+        click(
+            &mut runtime,
+            &mut SwingTracker::default(),
+            Crosshair::Miss,
+            &press,
+        );
+        assert_eq!(runtime.delays_attack_at(1_200), delayed);
+        assert!(!runtime.delays_attack_at(1_201));
+    }
+}
+
+/// A held sword use that kept repeating would renew its delay and swallow every later click.
+#[test]
+fn a_held_sword_delays_only_the_clicks_right_after_its_press() {
+    use crate::item_use::{ItemUseRuntime, UseFrame, fixtures};
+    let stack = protocol::NetworkItemStack {
+        network_id: 309,
+        stack_network_id: 41,
+        count: 1,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let sword = FrozenMiningSelection {
+        slot: 0,
+        item: protocol::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).unwrap(),
+    };
+    let mut item_use = ItemUseRuntime::default();
+    let mut melee = MeleeRuntime::default();
+    item_use.observe_press(true);
+    for tick in 100..=130 {
+        let press = PressContext {
+            now_millis: tick * 50,
+            selection: Some(sword.clone()),
+            ..press(tick)
+        };
+        item_use.step(&UseFrame {
+            riptide: None,
+            riptide_facing: Default::default(),
+            tick,
+            now_millis: press.now_millis,
+            position: press.player_position,
+            held: true,
+            selection: press.selection.clone(),
+            air_use: fixtures::classify("minecraft:iron_sword", false, 0, None),
+            ready: false,
+            creative: false,
+            inventory_revision: Some(1),
+            charge_projectile: None,
+            press_consumed: false,
+            target_takes_use: false,
+        });
+        melee.observe_item_use_delay(item_use.rearm_millis());
+        // A fresh tracker leaves the use delay as the only thing that can drop the swing.
+        let mut swings = SwingTracker::default();
+        assert_eq!(
+            click(&mut melee, &mut swings, Crosshair::Miss, &press),
+            if tick <= 104 { "" } else { "S" },
+            "at tick {tick}"
+        );
+    }
 }

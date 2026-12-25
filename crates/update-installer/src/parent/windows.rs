@@ -78,8 +78,8 @@ pub(super) fn wait(pid: u32) -> Result<()> {
     // SAFETY: opens an owned handle with synchronization rights only.
     let handle = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
     let parent = if handle.is_null() {
-        // SAFETY: reads the error from the immediately preceding failed OpenProcess.
         ensure!(
+            // SAFETY: reads the error from the immediately preceding failed OpenProcess.
             unsafe { GetLastError() } == ERROR_INVALID_PARAMETER,
             "cannot open updater parent"
         );
@@ -96,8 +96,8 @@ pub(super) fn wait(pid: u32) -> Result<()> {
             Ok(())
         },
         |process| {
-            // SAFETY: this synchronization handle remains owned until the wait finishes.
             ensure!(
+                // SAFETY: this synchronization handle remains owned until the wait finishes.
                 unsafe { WaitForSingleObject(process.0, INFINITE) } == WAIT_OBJECT_0,
                 "waiting for updater process failed"
             );

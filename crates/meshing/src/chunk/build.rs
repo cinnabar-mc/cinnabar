@@ -187,7 +187,6 @@ fn mesh_sub_chunk_core<
     // Every pass below asks about each voxel and its neighbours, so the section decodes once.
     facts.decode_voxels();
     if facts.is_air() {
-        let connectivity = cave_connectivity(&facts, |_| true);
         scratch.palette = facts.scratch;
         return ChunkMesh {
             cube_streams: Box::default(),
@@ -197,11 +196,11 @@ fn mesh_sub_chunk_core<
             liquid_quads: Arc::from([]),
             liquid_lighting: Arc::from([]),
             terrain_markers: Arc::from([]),
-            connectivity,
+            connectivity: FaceConnectivity::all(),
         };
     }
     let masks = VisibilityMasks::from_facts(&facts);
-    let connectivity = cave_connectivity(&facts, |[x, y, z]| !masks.occludes(x, y, z));
+    let connectivity = cave_connectivity(masks.vertical_occluders());
     let block_bits = crate::palette_bits::NeighbourhoodBlockBits::new(
         *classifier,
         visuals,
@@ -440,6 +439,12 @@ fn mesh_sub_chunk_core<
                                     rule.states.binary_search(&entry.network_value).is_ok()
                                 })
                             {
+                                let mut neighbours = crate::surface::Neighbours::new(
+                                    rule,
+                                    neighbourhood,
+                                    [x as i32, y as i32, z as i32],
+                                    classifier.air_network_id(),
+                                );
                                 for (index, quad) in template_quads.iter().enumerate() {
                                     if visible_quad_mask & (1 << index) == 0 {
                                         continue;
@@ -453,12 +458,7 @@ fn mesh_sub_chunk_core<
                                         continue;
                                     }
                                     if let Some(face) = crate::surface::full_face(quad) {
-                                        let coverage = rule.coverage(
-                                            neighbourhood,
-                                            [x as i32, y as i32, z as i32],
-                                            face,
-                                            classifier.air_network_id(),
-                                        );
+                                        let coverage = rule.coverage(&mut neighbours, face);
                                         if coverage.tiles == 0 {
                                             visible_quad_mask &= !(1 << index);
                                         } else if coverage.tiles != crate::surface::ALL_TILES {
@@ -654,8 +654,8 @@ use super::{
     },
 };
 use crate::{
-    BlockClassifier, ChunkMesh, Face, Neighbourhood, PackedModelDrawRef, PackedModelRef,
-    PackedQuadLighting, SIDE,
+    BlockClassifier, ChunkMesh, Face, FaceConnectivity, Neighbourhood, PackedModelDrawRef,
+    PackedModelRef, PackedQuadLighting, SIDE,
     connectivity::cave_connectivity,
     contributors::{PaletteFacts, pack_model_transform},
     types::{CubeStreams, ModelDrawRefs},

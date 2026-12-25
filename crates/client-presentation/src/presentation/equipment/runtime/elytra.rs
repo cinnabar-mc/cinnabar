@@ -2,20 +2,6 @@
 
 use super::*;
 
-/// Vanilla's `elytra` material derives `entity_alphatest`: alpha-tested and double-sided.
-const WING_MATERIAL_STATE: assets::EntityRenderMaterialState = assets::EntityRenderMaterialState {
-    alpha_test: true,
-    emissive: false,
-    only_emissive: false,
-    disable_overlay: false,
-    color_mask: false,
-    multitexture: false,
-    glint: false,
-    texture_tint: false,
-    texture_mask: false,
-    color_second_texture: false,
-};
-
 impl EquipmentRuntime {
     /// Samples the authored worn controller and places its model beneath the owner's body bone.
     pub(super) fn push_elytra(
@@ -52,10 +38,6 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        // The scene registers only each binding's catalog default model.
-        let registered = (binding.geometry.resolution == EntityDependencyResolution::Catalog)
-            .then(|| find_geometry_index(&assets, &binding.geometry.identifier))
-            .flatten();
         // Each material group draws apart; later texture slots are samplers of that draw.
         let groups: Vec<_> = evaluated
             .render
@@ -115,7 +97,10 @@ impl EquipmentRuntime {
                 } else {
                     material
                 },
-                state: Some(state.map_or(WING_MATERIAL_STATE, |(state, _)| state)),
+                state: Some(state.map_or(
+                    assets::entity::material::ELYTRA_MATERIAL_STATE,
+                    |(state, _)| state,
+                )),
                 // `entity_alphatest`'s raster is the unauthored one.
                 render_state: state.map(|(_, raster)| raster),
                 glint: render_model::ActorGlint {
@@ -143,14 +128,16 @@ impl EquipmentRuntime {
             let Some(geometry) = self.armor_geometry_for(&geometry.identifier, from_pack) else {
                 continue;
             };
-            if registered != Some(index) && !self.selected_geometries.contains(&geometry.rig) {
+            if !self.rigs.selected.contains(&geometry.rig)
+                && !body::is_default_model(&assets, binding, index)
+            {
                 let Some(mesh) =
                     render_model::equipment_geometry(&assets, index as usize, geometry.rig)
                 else {
                     continue;
                 };
                 self.pending.push(mesh);
-                self.selected_geometries.insert(geometry.rig);
+                self.rigs.selected.insert(geometry.rig);
             }
             let Some(pose) = pose
                 .iter()
@@ -166,7 +153,7 @@ impl EquipmentRuntime {
             else {
                 continue;
             };
-            let poses = self.poses.share(body, layer_id, [&pose, &pose]);
+            let poses = self.poses.memo.share(body, layer_id, [&pose, &pose]);
             let mut layer = layer_presentation(body, layer_id, geometry.rig, poses, location, 0);
             layer.submission.material = material;
             layers.push(layer);

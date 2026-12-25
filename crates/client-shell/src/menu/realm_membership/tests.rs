@@ -7,7 +7,7 @@ use {
 /// Builds a signed-in launcher on the Realms tab without an account service.
 fn menu() -> MenuRuntime {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.control_auth = Some(AuthState::Authenticated);
+    menu.account.control_auth = Some(AuthState::Authenticated);
     menu.enter(MenuScreen::Social);
     menu
 }
@@ -34,24 +34,24 @@ fn realm_membership_requires_preview_then_confirmation_before_publishing() {
     menu.activate_realm_membership(Action::Open);
     menu.edit_text("https://realms.gg/fixture-code");
     menu.activate_realm_membership(Action::Accept);
-    assert!(menu.realm_membership.request.is_none());
+    assert!(menu.catalog.realm_membership.request.is_none());
     menu.activate_realm_membership(Action::Verify);
-    let ticket = menu.realm_membership.ticket;
+    let ticket = menu.catalog.realm_membership.ticket;
     menu.receive_realm_membership(ticket, false, Ok(("fixture-code".into(), realm())));
     assert_eq!(
-        menu.realm_membership.state.as_ref().unwrap().stage,
+        menu.catalog.realm_membership.state.as_ref().unwrap().stage,
         Stage::Confirm
     );
-    assert!(menu.realms.is_empty());
+    assert!(menu.catalog.realms.is_empty());
     let before_accept = menu.view();
     menu.activate_realm_membership(Action::Accept);
-    let ticket = menu.realm_membership.ticket;
+    let ticket = menu.catalog.realm_membership.ticket;
     menu.receive_realm_membership(ticket, true, Ok(("fixture-code".into(), realm())));
     assert_eq!(
-        menu.realm_membership.state.as_ref().unwrap().stage,
+        menu.catalog.realm_membership.state.as_ref().unwrap().stage,
         Stage::Complete
     );
-    assert_eq!(menu.realms.as_slice(), [realm()]);
+    assert_eq!(menu.catalog.realms.as_slice(), [realm()]);
     assert!(before_accept.realms.is_empty());
     assert!(!before_accept.realms.shares_storage(&menu.view().realms));
     assert!(!menu.is_connecting());
@@ -63,17 +63,17 @@ fn realm_membership_back_cancels_preview_and_discards_its_late_response() {
     menu.activate_realm_membership(Action::Open);
     menu.edit_text("fixture-code");
     menu.activate_realm_membership(Action::Verify);
-    let ticket = menu.realm_membership.ticket;
+    let ticket = menu.catalog.realm_membership.ticket;
     menu.go_back();
-    assert!(menu.realm_membership.state.is_none());
-    assert!(menu.realm_membership.cancel);
+    assert!(menu.catalog.realm_membership.state.is_none());
+    assert!(menu.catalog.realm_membership.cancel);
     menu.activate_realm_membership(Action::Open);
     menu.receive_realm_membership(ticket, false, Ok(("fixture-code".into(), realm())));
     assert_eq!(
-        menu.realm_membership.state.as_ref().unwrap().stage,
+        menu.catalog.realm_membership.state.as_ref().unwrap().stage,
         Stage::Code
     );
-    assert!(menu.realms.is_empty());
+    assert!(menu.catalog.realms.is_empty());
 }
 
 #[test]
@@ -82,11 +82,19 @@ fn realm_membership_errors_retry_and_acceptance_cannot_be_dismissed() {
     menu.activate_realm_membership(Action::Open);
     menu.edit_text("fixture-code");
     menu.activate_realm_membership(Action::Verify);
-    let ticket = menu.realm_membership.ticket;
+    let ticket = menu.catalog.realm_membership.ticket;
     menu.receive_realm_membership(ticket, false, Err(()));
-    assert!(menu.realm_membership.state.as_ref().unwrap().can_verify());
     assert!(
-        menu.realm_membership
+        menu.catalog
+            .realm_membership
+            .state
+            .as_ref()
+            .unwrap()
+            .can_verify()
+    );
+    assert!(
+        menu.catalog
+            .realm_membership
             .state
             .as_ref()
             .unwrap()
@@ -94,34 +102,34 @@ fn realm_membership_errors_retry_and_acceptance_cannot_be_dismissed() {
             .is_some()
     );
     menu.activate_realm_membership(Action::Verify);
-    let ticket = menu.realm_membership.ticket;
+    let ticket = menu.catalog.realm_membership.ticket;
     menu.receive_realm_membership(ticket, false, Ok(("fixture-code".into(), realm())));
     menu.activate_realm_membership(Action::Accept);
     menu.go_back();
     assert_eq!(
-        menu.realm_membership.state.as_ref().unwrap().stage,
+        menu.catalog.realm_membership.state.as_ref().unwrap().stage,
         Stage::Joining
     );
-    let ticket = menu.realm_membership.ticket;
+    let ticket = menu.catalog.realm_membership.ticket;
     menu.receive_realm_membership(ticket, true, Err(()));
     assert_eq!(
-        menu.realm_membership.state.as_ref().unwrap().stage,
+        menu.catalog.realm_membership.state.as_ref().unwrap().stage,
         Stage::Confirm
     );
-    assert!(menu.realms.is_empty());
+    assert!(menu.catalog.realms.is_empty());
 }
 
 #[test]
 fn realm_membership_signed_out_open_and_late_acceptance_are_rejected() {
     let mut menu = menu();
-    menu.control_auth = Some(AuthState::SignedOut);
+    menu.account.control_auth = Some(AuthState::SignedOut);
     menu.activate_realm_membership(Action::Open);
-    assert!(menu.realm_membership.state.is_none());
+    assert!(menu.catalog.realm_membership.state.is_none());
     menu.activate_realm_membership(Action::Open);
-    let ticket = menu.realm_membership.ticket;
-    menu.control_auth = Some(AuthState::SignedOut);
+    let ticket = menu.catalog.realm_membership.ticket;
+    menu.account.control_auth = Some(AuthState::SignedOut);
     menu.receive_realm_membership(ticket, true, Ok(("fixture-code".into(), realm())));
-    assert!(menu.realms.is_empty());
+    assert!(menu.catalog.realms.is_empty());
 }
 
 /// An account whose identity may refresh while its authentication remains signed in.
@@ -169,21 +177,21 @@ fn realm_membership_identity_refresh_retires_both_busy_states() {
         menu.activate_realm_membership(Action::Verify);
         menu.sync_realm_membership(&mut account);
         if accept {
-            let ticket = menu.realm_membership.ticket;
+            let ticket = menu.catalog.realm_membership.ticket;
             menu.receive_realm_membership(ticket, false, Ok(("invitation".into(), realm())));
             menu.activate_realm_membership(Action::Accept);
             menu.sync_realm_membership(&mut account);
         }
-        let ticket = menu.realm_membership.ticket;
+        let ticket = menu.catalog.realm_membership.ticket;
         account.generation += 1;
         menu.sync_realm_membership(&mut account);
         assert!(
-            menu.realm_membership.state.is_none(),
+            menu.catalog.realm_membership.state.is_none(),
             "identity retirement must leave no busy dialog"
         );
         assert!(account.cancelled);
         menu.receive_realm_membership(ticket, accept, Ok(("invitation".into(), realm())));
-        assert!(menu.realms.is_empty());
+        assert!(menu.catalog.realms.is_empty());
     }
 }
 
@@ -194,8 +202,8 @@ fn realm_membership_play_rejects_closed_or_expired_realms() {
         let mut realm = realm();
         realm.state = realm_state.into();
         realm.expired = expired;
-        menu.realms.push(realm.clone());
-        menu.realm_membership.state = Some(State {
+        menu.catalog.realms.push(realm.clone());
+        menu.catalog.realm_membership.state = Some(State {
             stage: Stage::Complete,
             realm: Some(realm),
             ..Default::default()
@@ -203,7 +211,7 @@ fn realm_membership_play_rejects_closed_or_expired_realms() {
         menu.activate_realm_membership(Action::Play);
         assert!(!menu.is_connecting());
         assert!(
-            menu.realm_membership.state.is_some(),
+            menu.catalog.realm_membership.state.is_some(),
             "an unavailable Play action must preserve the completion dialog"
         );
     }

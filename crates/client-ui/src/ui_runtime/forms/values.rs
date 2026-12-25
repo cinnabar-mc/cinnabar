@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use json_ui::ViewState;
-use protocol::{CustomFormElement, CustomFormValue, ServerFormModel};
+use protocol::{CustomFormValue, ServerFormModel, slider_grid_value};
 
 /// One custom-form element's value; decorations hold `None` so indexes align.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +18,20 @@ pub enum FormValue {
     Dropdown(i32),
     Text(String),
     MultiSelect(Vec<i32>),
+}
+
+impl From<CustomFormValue> for FormValue {
+    fn from(value: CustomFormValue) -> Self {
+        match value {
+            CustomFormValue::Null => Self::None,
+            CustomFormValue::Toggle(on) => Self::Toggle(on),
+            CustomFormValue::Slider(value) => Self::Slider(value),
+            CustomFormValue::Step(index) => Self::Step(index),
+            CustomFormValue::Dropdown(index) => Self::Dropdown(index),
+            CustomFormValue::Input(text) => Self::Text(text),
+            CustomFormValue::MultiSelect(indexes) => Self::MultiSelect(indexes.to_vec()),
+        }
+    }
 }
 
 /// A pointer drag the engine path is tracking.
@@ -56,30 +70,37 @@ pub struct FormEngineState {
 }
 
 impl FormEngineState {
-    /// Drops transient input without changing the retained form or its draft.
-    pub fn cancel_pointer_input(&mut self) {
-        self.clear_pointer_activation();
+    /// Drops transient input without changing the retained form or its draft. Whether any was
+    /// held.
+    pub fn cancel_pointer_input(&mut self) -> bool {
+        let mut held = self.clear_pointer_activation();
         self.scroll_clock = None;
         for scroll in self.view.scroll_state.values_mut() {
-            scroll.motion = None;
+            held |= scroll.motion.take().is_some();
         }
+        held
     }
 
-    /// Clears control capture after a pan while preserving its released scroll motion.
-    pub(super) fn clear_pointer_activation(&mut self) {
-        self.view.hovered = None;
-        self.view.pressed = None;
-        self.view.pointer = None;
-        self.drag = None;
-        self.scroll_touch = None;
+    /// Clears control capture after a pan while preserving its released scroll motion. Whether
+    /// any was held.
+    pub(super) fn clear_pointer_activation(&mut self) -> bool {
         // The dispatcher also retains slider tracks, gestures and button edges.
         // Reset them without dispatching a release that could submit the form.
         self.dispatcher = json_ui::Dispatcher::default();
+        self.view.hovered.take().is_some()
+            | self.view.pressed.take().is_some()
+            | self.view.pointer.take().is_some()
+            | self.drag.take().is_some()
+            | self.scroll_touch.take().is_some()
     }
 
     pub fn for_model(model: &ServerFormModel) -> Self {
         let values = match model {
-            ServerFormModel::Custom(form) => form.elements.iter().map(initial_value).collect(),
+            ServerFormModel::Custom(form) => form
+                .elements
+                .iter()
+                .map(|element| element.initial_value().into())
+                .collect(),
             _ => Vec::new(),
         };
         Self {
@@ -104,20 +125,6 @@ impl FormEngineState {
                 FormValue::Text(text) => CustomFormValue::Input(text.clone()),
             })
             .collect()
-    }
-}
-
-fn initial_value(element: &CustomFormElement) -> FormValue {
-    match element {
-        CustomFormElement::Label { .. }
-        | CustomFormElement::Header { .. }
-        | CustomFormElement::Divider => FormValue::None,
-        CustomFormElement::Toggle { default, .. } => FormValue::Toggle(*default),
-        CustomFormElement::Slider { default, .. } => FormValue::Slider(default.get()),
-        CustomFormElement::StepSlider { default, .. } => FormValue::Step(*default),
-        CustomFormElement::Dropdown { default, .. } => FormValue::Dropdown(*default),
-        CustomFormElement::MultiSelect { default, .. } => FormValue::MultiSelect(default.to_vec()),
-        CustomFormElement::Input { default, .. } => FormValue::Text(default.to_string()),
     }
 }
 
@@ -168,16 +175,6 @@ pub(super) fn slider_value_after_step(
     f64::from(slider_grid_value(min, max, step, fraction, nudge))
 }
 
-/// Applies a step offset to the rounded float grid and clamps to the authored range.
-fn slider_grid_value(min: f32, max: f32, step: f32, fraction: f32, nudge: f32) -> f32 {
-    let span = (max - min).max(0.0);
-    let fraction = fraction.clamp(0.0, 1.0);
-    if step <= 0.0 || span == 0.0 {
-        return (min + span * fraction).clamp(min, max);
-    }
-    (step * ((span * fraction / step).round() + nudge) + min).clamp(min, max)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,7 +223,7 @@ mod tests {
             last: [12.0, 13.0],
         });
         state.scroll_touch = Some(("list".into(), [12.0, 13.0]));
-        state.cancel_pointer_input();
+        assert!(state.cancel_pointer_input());
         assert_eq!(state.values, vec![FormValue::Text("unsent draft".into())]);
         assert!(state.open_dropdowns.contains(&0));
         assert_eq!(state.view.focused.as_deref(), Some("editor"));
@@ -235,6 +232,7 @@ mod tests {
         assert!(state.view.pressed.is_none() && state.view.hovered.is_none());
         assert!(state.view.pointer.is_none());
         assert_eq!(state.dispatcher, json_ui::Dispatcher::default());
+        assert!(!state.cancel_pointer_input(), "nothing is left to drop");
     }
 }
 

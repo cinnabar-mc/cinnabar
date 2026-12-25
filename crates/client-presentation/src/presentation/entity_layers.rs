@@ -17,8 +17,11 @@ use render_model::{EntityRigId, RenderBoneTransform, layer_geometry_rig_id};
 
 use super::actors::ActorPresentationBatch;
 
+mod first_person;
+pub(crate) use first_person::{FirstPersonLayers, first_person_layers};
+
 /// First render layer id of extra texture layers; equipment layers use the ids below.
-pub const ACTOR_LAYER_TEXTURE_BASE: u8 = render_model::hats::ACTOR_LAYER_HAT_END;
+pub const ACTOR_LAYER_TEXTURE_BASE: u8 = super::equipment::HELD_OVERLAY_END;
 /// Every layer id above the base, so no authored controller is dropped.
 const MAX_TEXTURE_LAYERS: usize = (u8::MAX - ACTOR_LAYER_TEXTURE_BASE) as usize + 2;
 
@@ -434,12 +437,15 @@ pub fn apply_render_layers<'a>(
 }
 
 /// Applies sampled controllers to placed bodies, retaining runtime player skins and their poses.
-pub fn apply_render_layers_cached<'a>(
+/// `layers_of` may share a frame's sample instead of copying it.
+pub fn apply_render_layers_cached<'a, L>(
     batch: &mut ActorPresentationBatch,
-    mut layers_of: impl FnMut(u64) -> Option<actor_animation::ActorRenderLayers<'a>>,
+    mut layers_of: impl FnMut(u64) -> Option<L>,
     artwork: &ActorArtworkPages,
     cache: &mut LayerPoseCache,
-) {
+) where
+    L: std::borrow::Borrow<actor_animation::ActorRenderLayers<'a>>,
+{
     let mut resolved = std::mem::take(&mut cache.resolved);
     let mut extras = std::mem::take(&mut cache.extras);
     for index in 0..batch.submissions.len() {
@@ -448,9 +454,10 @@ pub fn apply_render_layers_cached<'a>(
         if identity.layer != render_model::ACTOR_LAYER_BODY {
             continue;
         }
-        let Some(layers) = layers_of(identity.runtime_id) else {
+        let Some(sampled) = layers_of(identity.runtime_id) else {
             continue;
         };
+        let layers: &actor_animation::ActorRenderLayers<'a> = std::borrow::Borrow::borrow(&sampled);
         if layers.visibility.hides_body() {
             batch.submissions[index].route = render_model::ActorRigRoute::NoDraw;
             continue;

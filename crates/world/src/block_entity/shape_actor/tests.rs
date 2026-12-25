@@ -22,7 +22,7 @@ fn piston(state: Option<NbtValue>) -> NbtCompound {
 #[test]
 fn piston_actors_take_only_a_typed_state_byte() {
     let state = |root| match decode(root).shape_actor() {
-        ShapeActor::Piston { motion } => motion.state(),
+        ShapeActor::Piston { motion, .. } => motion.state(),
         other => panic!("not a piston actor: {other:?}"),
     };
     assert_eq!(state(piston(Some(NbtValue::Byte(3)))), 3);

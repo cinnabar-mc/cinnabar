@@ -59,9 +59,9 @@ fn friend(xuid: &str, online: bool) -> Friend {
 /// The pause screen over a live local world; `hosted` picks the dedicated-server backend.
 fn paused(hosted: bool) -> MenuRuntime {
     let mut menu = MenuRuntime::new(true, 2, "Host".to_owned());
-    menu.feeds.profile.xuid = "2535400000000009".to_owned();
+    menu.catalog.feeds.profile.xuid = "2535400000000009".to_owned();
     menu.request_local_world_join("Home".to_owned(), hosted);
-    menu.intents.join = None;
+    menu.play.intents.join = None;
     menu.show_world();
     menu.open_pause();
     menu

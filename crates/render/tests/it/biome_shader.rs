@@ -73,7 +73,7 @@ fn every_tinted_pipeline_calls_the_shared_blender() {
             "{name} must import the common biome contract"
         );
         assert!(
-            source.contains("blended_biome_tint("),
+            source.contains("blended_biome_tint(") || source.contains("blended_biome_tint_gamma("),
             "{name} must apply the same blending kernel"
         );
     }

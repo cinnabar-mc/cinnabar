@@ -562,6 +562,8 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     .then_some(lighting)
 }
 
+/// Appends one record per template quad. A quad outside `visible` is never drawn, so its record
+/// only keeps the later quads at their index.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal helper extends template parameters with the caller's reusable output vector"
@@ -602,21 +604,25 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     }
     let base = output.len();
     output.reserve(quads.len());
-    for quad in quads {
-        output.push(model_quad_face(*quad, rotation).map_or_else(
-            || lighting_at(inputs.sample(block)),
-            |face| {
-                bake_quad_with(
-                    inputs,
-                    block,
-                    face,
-                    quad.positions
-                        .map(|position| crate::overlays::turn_model_position(position, rotation)),
-                    true,
-                    emitting_block,
-                )
-            },
-        ));
+    let mut surroundings = None;
+    for (index, quad) in quads.iter().enumerate() {
+        if !detail::quad_is_drawn(visible, index) {
+            output.push(PackedQuadLighting::default());
+            continue;
+        }
+        let turn = |position| crate::overlays::turn_model_position(position, rotation);
+        let positions = quad.positions.map(turn);
+        let flags = assets.material(quad.material).flags;
+        let component = flags & assets::MATERIAL_FLAG_NORMAL_DIMMING != 0;
+        output.push(if component && inputs.smooth_lighting() {
+            component::bake_quad(inputs, block, positions, flags, &mut surroundings)
+        } else if let Some(face) = model_quad_face(*quad, rotation) {
+            // A component sample holds darkness where others flag an emitter.
+            let emitting = emitting_block && !component;
+            bake_quad_with(inputs, block, face, positions, true, emitting)
+        } else {
+            lighting_at(inputs.sample(block))
+        });
     }
     detail::inherit_detail_lighting(quads, rotation, visible, &mut output[base..]);
     true
@@ -710,8 +716,8 @@ const fn lighting_at(sample: MeshLightSample) -> PackedQuadLighting {
     PackedQuadLighting::new([pack_sample(sample.block(), sample.sky(), 0); 4])
 }
 
-/// Vanilla selects the brightest of the four samples independently for each channel.
-fn maximum_light(samples: [MeshLightSample; 4]) -> MeshLightSample {
+/// Vanilla selects the brightest sample independently for each channel.
+fn maximum_light<const N: usize>(samples: [MeshLightSample; N]) -> MeshLightSample {
     let block = samples.iter().map(|s| s.block()).max().unwrap_or(0);
     let sky = samples.iter().map(|s| s.sky()).max().unwrap_or(0);
     MeshLightSample::try_new(block, sky).expect("maximum nibbles remain bounded")
@@ -846,12 +852,17 @@ const fn rotate_face(mut face: Option<Face>, rotation: u32) -> Option<Face> {
     }
 }
 
+#[path = "lighting/component.rs"]
+mod component;
 #[path = "lighting/detail.rs"]
 mod detail;
 
 #[cfg(test)]
 #[path = "lighting/flat_tests.rs"]
 mod flat_tests;
+#[cfg(test)]
+#[path = "lighting/hidden_quad_tests.rs"]
+mod hidden_quad_tests;
 #[cfg(test)]
 #[path = "lighting/native_planes.rs"]
 mod native_planes;

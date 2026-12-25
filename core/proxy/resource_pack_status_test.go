@@ -316,7 +316,7 @@ func TestUpstreamDialerLogsThroughTheSessionLogger(t *testing.T) {
 	var logs bytes.Buffer
 	connections := newPreparedConnections("unused.invalid:19132", nil, slog.New(slog.NewTextHandler(&logs, nil)).With("process", "game"))
 	connections.resolveTarget = func(context.Context) (*resolvedUpstreamTarget, error) {
-		return &resolvedUpstreamTarget{address: "unused.invalid:19132", network: minecraft.RakNet{}}, nil
+		return &resolvedUpstreamTarget{address: "unused.invalid:19132", network: minecraft.NetherNetHTTP{}}, nil
 	}
 	dialErr := errors.New("dial failed")
 	connections.dialTarget = func(_ context.Context, _ *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {

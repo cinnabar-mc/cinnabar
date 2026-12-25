@@ -413,6 +413,55 @@ fn returning_rig_warm_ups_leave_visible_rigs_their_budget() {
     }
 }
 
+/// Rigs that update out of view run on what the rigs in view leave of the world budget, in turn.
+#[test]
+fn an_offscreen_crowd_cannot_starve_a_rig_in_view() {
+    use assets::EntityOffscreenUpdate;
+    const VISIBLE: u64 = 12;
+    for offscreen in [
+        EntityOffscreenUpdate::Effects,
+        EntityOffscreenUpdate::BonesAndEffects,
+    ] {
+        let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+        compiled.rig_bindings[0].offscreen = offscreen;
+        let assets = Arc::new(
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+        );
+        let actors: HashMap<u64, TestActor> = (1..=VISIBLE)
+            .map(|id| {
+                let position = [if id == VISIBLE { 0.0 } else { 50.0 }, 0.0, 0.0];
+                let actor = TestActor {
+                    runtime_id: id,
+                    unique_id: id as i64,
+                    position,
+                    previous_position: position,
+                    ..TestActor::default()
+                };
+                (id, actor)
+            })
+            .collect();
+        let mut store = ActorAnimationStore::with_assets(assets);
+        store.schedule.world_budget = 64;
+        for id in 1..=VISIBLE {
+            store.insert(1, 0, &actors[&id]);
+        }
+        let near = near_view();
+        let mut drawn = Vec::new();
+        for _ in 0..8 {
+            store.advance_tick(&actors, Some(&near), None, true, true, |_| {
+                ActorTickContext::default()
+            });
+            drawn.push(store.get(VISIBLE).unwrap().current[0].translation_scale[0]);
+        }
+        assert!(
+            drawn.windows(2).all(|pair| pair[0] != pair[1]),
+            "{offscreen:?}: {drawn:?}"
+        );
+        assert!(store.stats().world_budget_exhaustions > 0);
+        assert!(store.rigs.values().all(|state| state.initialized));
+    }
+}
+
 /// A returning rig's warm-up and tick evaluation advance script time by the frame's ticks once.
 #[test]
 fn a_returning_rig_accumulates_frame_time_once() {
@@ -461,4 +510,73 @@ fn a_returning_rig_accumulates_frame_time_once() {
         (previous + 3.0).abs() < 1.0e-4,
         "warm-up advanced {previous} ticks"
     );
+}
+
+/// A rig outside the view never has its full context built, and splitting a context leaves every
+/// rig as building it whole does.
+#[test]
+fn culled_rigs_skip_the_full_context_and_split_ticks_match_whole_ones() {
+    let actors: HashMap<u64, TestActor> = [(1, 0.0), (2, 5.0), (3, 50.0), (4, 60.0)]
+        .into_iter()
+        .map(|(runtime_id, x)| {
+            let mut actor = super::super::tests::actor_with_metadata(HashMap::new());
+            actor.runtime_id = runtime_id;
+            actor.unique_id = runtime_id as i64;
+            actor.position = [x, 0.0, 0.0];
+            actor.previous_position = actor.position;
+            (runtime_id, actor)
+        })
+        .collect();
+    let assets = clock_assets(None);
+    let mut whole = ActorAnimationStore::with_assets(Arc::clone(&assets));
+    let mut split = ActorAnimationStore::with_assets(assets);
+    for runtime_id in 1..=4 {
+        whole.insert(1, 0, &actors[&runtime_id]);
+        split.insert(1, 0, &actors[&runtime_id]);
+    }
+    let near = near_view();
+    let sword: Arc<str> = Arc::from("minecraft:diamond_sword");
+    // Rigs 3 and 4 leave the view for ticks 2 to 5 and come back.
+    for tick in 0..8_u8 {
+        let view = (2..6).contains(&tick).then_some(&near);
+        let motion = |actor: &TestActor| ActorTickContext {
+            main_hand: Some(Arc::clone(&sword)),
+            is_riding: actor.runtime_id == 2,
+            camera_position: [f32::from(tick), 0.0, 0.0],
+            ..ActorTickContext::default()
+        };
+        let complete = |context| ActorTickContext {
+            equipment_count: tick,
+            has_cape: true,
+            ..context
+        };
+        whole.advance_tick(&actors, view, None, true, true, |actor| {
+            complete(motion(actor))
+        });
+        let completed = std::cell::RefCell::new(Vec::new());
+        split.advance_tick_in_parts(
+            &actors,
+            view,
+            None,
+            true,
+            true,
+            |actor| (motion(actor), None, actor.runtime_id),
+            |actor, context, found| {
+                assert_eq!(found, actor.runtime_id, "each lookup returns to its actor");
+                completed.borrow_mut().push(found);
+                complete(context)
+            },
+        );
+        let expected: &[u64] = if view.is_some() {
+            &[1, 2]
+        } else {
+            &[1, 2, 3, 4]
+        };
+        assert_eq!(completed.into_inner(), expected, "tick {tick}");
+        assert_eq!(fingerprint(&whole), fingerprint(&split), "tick {tick}");
+        for rig in split.rigs.values().filter(|rig| rig.culled) {
+            assert_eq!(rig.query_context.equipment_count, 1, "item facts hold");
+            assert_eq!(rig.query_context.camera_position[0], f32::from(tick));
+        }
+    }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_runtime::{ingress::drain_network_controls, inventory::publish_bootstrap_inventory};
 use client_ui::ui_runtime::UiRuntime;

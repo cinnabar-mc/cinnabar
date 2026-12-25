@@ -441,12 +441,21 @@ impl<H: Worker> Live<H> {
 
     /// Whether a guest may read the session's items, which [`Live::set_session`] then supplies.
     pub(super) fn reads_items(&self) -> bool {
+        self.any_granted(Permission::Items)
+    }
+
+    /// Whether a guest may outline any drawn actor.
+    pub(super) fn outlines_actors(&self) -> bool {
+        self.any_granted(Permission::EntityHighlight)
+    }
+
+    fn any_granted(&self, permission: Permission) -> bool {
         self.instances.values().any(|instance| {
             instance
                 .capabilities
                 .scope
                 .permissions
-                .contains(&Permission::Items)
+                .contains(&permission)
         })
     }
 

@@ -155,8 +155,7 @@ fn overlapping_cosmetic_preserves_ordinary_ink_and_occludes_sneaking_ink() {
                             msaa: Msaa::Off,
                             hdr: false,
                             gamma_blend: false,
-                            depth_tested: record.depth_tested != 0,
-                            text: record.text != 0,
+                            depth: NametagDepth::of(record),
                         },
                         &mut descriptor,
                     )

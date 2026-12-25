@@ -189,7 +189,7 @@ fn pending_speed_attribute_survives_correction_and_frame_replay_adoption() {
                 movement_received: true,
                 underwater: None,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: Default::default(),
                 tick: 0,
             },
             0.2,
@@ -328,9 +328,7 @@ fn check_first_speed_effect_replay(trigger: Option<ReplayTrigger>, metadata_firs
     assert_eq!(speed.reported_current(), expected_speed, "{trigger:?}");
     assert_eq!(
         speed.prediction_speed(),
-        Some(f64::from(
-            expected_current / sim::SPRINT_SPEED_MULTIPLIER as f32
-        )),
+        Some(crate::test_support::pre_sprint_speed(expected_current)),
         "{trigger:?}"
     );
     assert!(locals.advance(
@@ -416,7 +414,10 @@ fn actor_replacement_without_movement_resets_live_and_replayed_speed() {
             ));
         }
         let anchor = ticker.completed_tick() - 1;
-        assert_eq!(speed.current(), Some(f64::from(0.2_f32)));
+        assert_eq!(
+            speed.current(),
+            Some(crate::test_support::joined_speed(0.2))
+        );
         for control in [
             CommittedControlEvent::LocalMovementFlags {
                 sequence: 2,
@@ -432,7 +433,7 @@ fn actor_replacement_without_movement_resets_live_and_replayed_speed() {
                 movement_received: true,
                 underwater: None,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: Default::default(),
                 tick: 0,
             },
         ] {

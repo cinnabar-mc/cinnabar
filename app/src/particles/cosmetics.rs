@@ -75,7 +75,12 @@ impl CosmeticEmitters {
             if system.is_emitting(live.id) {
                 live.seen = pass;
                 let transform = placement.transform;
-                system.set_transform(live.id, transform.position, transform.basis);
+                system.set_transform(
+                    live.id,
+                    transform.position,
+                    placement.position_remainder,
+                    transform.basis,
+                );
             }
         }
         let draining = &mut self.draining;
@@ -102,6 +107,7 @@ impl CosmeticEmitters {
             let request = SpawnRequest {
                 effect: placement.identifier.to_string(),
                 position: placement.transform.position,
+                position_remainder: placement.position_remainder,
                 basis: Some(placement.transform.basis),
                 seed: key.runtime_id
                     ^ key.spawn_revision.rotate_left(32)

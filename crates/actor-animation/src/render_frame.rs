@@ -18,6 +18,7 @@ mod visibility;
 pub(crate) use visibility::{take_memo_hits, without_memo};
 
 use motion_endpoint::{MotionEndpoint, MotionEndpointState};
+pub use schedule::lod::{AnimationLod, AnimationWork};
 
 /// Completed slices stay borrowed; sampled layers own only their frame's changed pose data.
 #[derive(Clone)]
@@ -31,6 +32,58 @@ pub struct ActorRenderLayers<'a> {
     pub head_rotation: Option<HeadRotation>,
 }
 
+/// One actor's sample of a frame. Clones never copy poses, and a sample that only borrows its
+/// completed tick never allocates.
+#[derive(Clone)]
+pub struct SharedRenderLayers<'a>(SharedSample<'a>);
+
+#[derive(Clone)]
+enum SharedSample<'a> {
+    /// Borrows every slice.
+    Completed(ActorRenderLayers<'a>),
+    /// Owns slices sampled this frame.
+    Sampled(Arc<ActorRenderLayers<'a>>),
+}
+
+impl<'a> SharedRenderLayers<'a> {
+    /// The sample itself, copied only while another consumer still shares it.
+    pub(crate) fn unwrap_or_clone(self) -> ActorRenderLayers<'a> {
+        match self.0 {
+            SharedSample::Completed(layers) => layers,
+            SharedSample::Sampled(layers) => Arc::unwrap_or_clone(layers),
+        }
+    }
+}
+
+impl<'a> From<ActorRenderLayers<'a>> for SharedRenderLayers<'a> {
+    fn from(layers: ActorRenderLayers<'a>) -> Self {
+        let sampled =
+            matches!(layers.render, Cow::Owned(_)) || matches!(layers.skin, Cow::Owned(_));
+        Self(if sampled {
+            SharedSample::Sampled(Arc::new(layers))
+        } else {
+            SharedSample::Completed(layers)
+        })
+    }
+}
+
+impl<'a> std::ops::Deref for SharedRenderLayers<'a> {
+    type Target = ActorRenderLayers<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.0 {
+            SharedSample::Completed(layers) => layers,
+            SharedSample::Sampled(layers) => layers,
+        }
+    }
+}
+
+impl<'a> std::borrow::Borrow<ActorRenderLayers<'a>> for SharedRenderLayers<'a> {
+    fn borrow(&self) -> &ActorRenderLayers<'a> {
+        self
+    }
+}
+
 /// A bounded render-layer evaluation frame, borrowing tick-owned actor and rig state.
 pub struct ActorRenderFrame<'a> {
     store: &'a ActorAnimationStore,
@@ -39,7 +92,10 @@ pub struct ActorRenderFrame<'a> {
     camera_position: [f32; 3],
     alpha: f32,
     remaining_ops: usize,
-    sampled_layers: HashMap<u64, Option<ActorRenderLayers<'a>>>,
+    /// One sample per actor, shared by every consumer of the frame.
+    sampled_layers: HashMap<u64, Option<SharedRenderLayers<'a>>>,
+    /// Absent when every actor samples exactly.
+    pacing: Option<schedule::lod::Pacing>,
 }
 
 impl<'a> ActorRenderFrame<'a> {
@@ -63,7 +119,13 @@ impl<'a> ActorRenderFrame<'a> {
             },
             remaining_ops: MAX_MOLANG_OPS_PER_RENDER_FRAME,
             sampled_layers: HashMap::new(),
+            pacing: None,
         }
+    }
+
+    /// Makes room for `actors` samples, so sampling them does not regrow the frame's map.
+    pub fn reserve_layers(&mut self, actors: usize) {
+        self.sampled_layers.reserve(actors);
     }
 
     fn samples_rig_scale(&self, runtime_id: u64) -> bool {
@@ -112,11 +174,13 @@ impl<'a> ActorRenderFrame<'a> {
         };
         !state.initialized
             || state
-                .layer_skeletons
+                .layer_models
+                .skeletons
                 .first_key_value()
                 .is_some_and(|(geometry, _)| *geometry != base.geometry)
             || state
-                .layer_skeletons
+                .layer_models
+                .skeletons
                 .last_key_value()
                 .is_some_and(|(geometry, _)| *geometry != base.geometry)
     }
@@ -142,7 +206,7 @@ impl<'a> ActorRenderFrame<'a> {
         )
     }
 
-    fn cached_layers(&mut self, runtime_id: u64) -> Option<&ActorRenderLayers<'a>> {
+    fn cached_layers(&mut self, runtime_id: u64) -> Option<&SharedRenderLayers<'a>> {
         self.cached_layers_for(runtime_id, layers::Request::Layers)
     }
 
@@ -151,7 +215,12 @@ impl<'a> ActorRenderFrame<'a> {
         &mut self,
         runtime_id: u64,
         request: layers::Request,
-    ) -> Option<&ActorRenderLayers<'a>> {
+    ) -> Option<&SharedRenderLayers<'a>> {
+        let request = if self.sampled_layers.contains_key(&runtime_id) {
+            request
+        } else {
+            self.pace(runtime_id, request)
+        };
         self.sampled_layers
             .entry(runtime_id)
             .or_insert_with(|| {
@@ -163,6 +232,7 @@ impl<'a> ActorRenderFrame<'a> {
                     &mut self.remaining_ops,
                     request,
                 )
+                .map(SharedRenderLayers::from)
             })
             .as_ref()
     }
@@ -173,16 +243,17 @@ impl<'a> ActorRenderFrame<'a> {
         runtime_id: u64,
         sample_skin: bool,
     ) -> Option<ActorRenderLayers<'a>> {
-        self.sampled_layers.remove(&runtime_id).unwrap_or_else(|| {
-            self.store.render_layers(
+        match self.sampled_layers.remove(&runtime_id) {
+            Some(sampled) => sampled.map(SharedRenderLayers::unwrap_or_clone),
+            None => self.store.render_layers(
                 self.actors.animated_actor(runtime_id)?,
                 self.alpha,
                 self.camera_rotation,
                 self.camera_position,
                 &mut self.remaining_ops,
                 sample_skin,
-            )
-        })
+            ),
+        }
     }
 
     /// Samples into caller-owned storage, retaining vector capacity as frame inputs advance.
@@ -239,8 +310,9 @@ impl<'a> ActorRenderFrame<'a> {
         rig
     }
 
-    /// Shares the frame's sampled layers without committing variables, clocks or poses.
+    /// Copies the frame's sampled layers without committing variables, clocks or poses.
     /// Unsupported or exhausted evaluations retain the completed tick's layers.
+    /// [`Self::layers_with_skin`] shares them instead.
     pub fn layers(&mut self, runtime_id: u64) -> Option<Cow<'a, [RenderTextureLayer]>> {
         self.cached_layers(runtime_id)
             .map(|layers| layers.render.clone())
@@ -282,8 +354,9 @@ impl<'a> ActorRenderFrame<'a> {
         self.remaining_ops = ops;
     }
 
-    /// Samples the native body and its persona skeletons once under the same frame budget.
-    pub fn layers_with_skin(&mut self, runtime_id: u64) -> Option<ActorRenderLayers<'a>> {
+    /// Samples the native body and its persona skeletons once under the same frame budget; every
+    /// caller shares that sample.
+    pub fn layers_with_skin(&mut self, runtime_id: u64) -> Option<SharedRenderLayers<'a>> {
         self.cached_layers(runtime_id).cloned()
     }
 }
@@ -319,6 +392,8 @@ pub(crate) struct FrameSamplingCache {
     compositions: composition::Compositions,
     retained: Option<retained::Sample>,
     visibility: Option<visibility::Plan>,
+    /// Survives ticks, so a held actor still wakes when its state changes.
+    paced: Option<schedule::lod::Paced>,
 }
 
 impl FrameSamplingCache {
@@ -618,7 +693,7 @@ impl ActorAnimationStore {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod orb_tests;

@@ -164,10 +164,12 @@ fn hiding_a_player_torso_keeps_its_chestplate_visible() {
         },
         layers::LayerCaches {
             equipment: Some(&mut equipment),
+            remote_equipment: &mut Default::default(),
             layer_poses: &mut state.layer_poses,
             cape_state: &mut state.cape_state,
             skin_layers: &mut state.skin_layers,
             skin_rigs: &mut state.skin_rigs,
+            profiler: None,
         },
         &pages,
         Some(&entities),

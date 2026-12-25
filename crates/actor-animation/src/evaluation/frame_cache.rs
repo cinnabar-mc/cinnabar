@@ -14,6 +14,11 @@ struct Expression {
 
 #[derive(Debug)]
 struct Occurrences {
+    index: usize,
+    /// Position of the other expression that last ran after this one.
+    next: usize,
+    /// The sample `cursor` and `last_used` belong to.
+    sample: u64,
     entries: Vec<Expression>,
     cursor: usize,
     last_used: Option<usize>,
@@ -34,8 +39,48 @@ impl Expression {
     }
 }
 
+/// Expressions in first-run order. Samples mostly repeat one order, so each entry predicts its
+/// successor and only a changed order searches the index.
 #[derive(Debug, Default)]
-pub(crate) struct Expressions(BTreeMap<usize, Occurrences>);
+pub(crate) struct Expressions {
+    entries: Vec<Occurrences>,
+    positions: BTreeMap<usize, usize>,
+    last: Option<usize>,
+    sample: u64,
+}
+
+impl Occurrences {
+    /// Starts an expression no occurrence of which has run in the current sample.
+    fn new(index: usize, direct_read: bool, entries: Vec<Expression>) -> Self {
+        Self {
+            index,
+            next: 0,
+            sample: 0,
+            entries,
+            cursor: 0,
+            last_used: None,
+            direct_read,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static RECORDED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Takes this test thread's count of side-effecting runs recorded for a replay.
+#[cfg(test)]
+pub(crate) fn take_recorded() -> usize {
+    RECORDED.with(|recorded| recorded.replace(0))
+}
+
+/// Takes this test thread's count of index searches, which a repeated order avoids.
+#[cfg(test)]
+pub(crate) fn take_searches() -> usize {
+    SEARCHES.with(|searches| searches.replace(0))
+}
 
 #[cfg(test)]
 thread_local! { static COPY_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -82,10 +127,34 @@ impl Expression {
 impl Expressions {
     /// Rewinds invocation positions while retaining each occurrence's buffers and results.
     pub(crate) fn begin(&mut self) {
-        for occurrences in self.0.values_mut() {
-            occurrences.cursor = 0;
-            occurrences.last_used = None;
+        self.sample += 1;
+        self.last = None;
+    }
+
+    /// Finds an expression, trying the previous run again and then the one that followed it.
+    fn position(&self, index: usize) -> Option<usize> {
+        let followed = self.last.map_or(0, |last| self.entries[last].next);
+        let predicted = [self.last.unwrap_or(followed), followed]
+            .into_iter()
+            .find(|&position| {
+                self.entries
+                    .get(position)
+                    .is_some_and(|occurrences| occurrences.index == index)
+            });
+        if predicted.is_some() {
+            return predicted;
         }
+        #[cfg(test)]
+        SEARCHES.with(|searches| searches.set(searches.get() + 1));
+        self.positions.get(&index).copied()
+    }
+
+    /// Adds an expression at the end of the run order.
+    fn insert(&mut self, occurrences: Occurrences) -> usize {
+        let position = self.entries.len();
+        self.positions.insert(occurrences.index, position);
+        self.entries.push(occurrences);
+        position
     }
 
     /// Copies the occurrences of the distinct expressions `indices` the current read ran into
@@ -96,10 +165,16 @@ impl Expressions {
         for &index in indices {
             #[cfg(test)]
             COPY_WORK.with(|work| work.set(work.get() + 1));
-            let Some(occurrences) = self.0.get(&index) else {
+            let Some(&position) = self.positions.get(&index) else {
                 return false;
             };
-            let Some(ran) = occurrences.entries.get(..occurrences.cursor) else {
+            let occurrences = &self.entries[position];
+            let ran = if occurrences.sample == self.sample {
+                occurrences.cursor
+            } else {
+                0
+            };
+            let Some(ran) = occurrences.entries.get(..ran) else {
                 return false;
             };
             if !ran.iter().all(Expression::copyable) {
@@ -127,12 +202,11 @@ impl Expressions {
     /// Leaves exactly the results a read that produced `slots` leaves, keeping later occurrences.
     pub(crate) fn restore(&mut self, slots: &ExpressionSlots) {
         for (index, direct_read, copies) in &slots.0 {
-            let occurrences = self.0.entry(*index).or_insert_with(|| Occurrences {
-                entries: Vec::new(),
-                cursor: 0,
-                last_used: None,
-                direct_read: *direct_read,
-            });
+            let position = match self.positions.get(index) {
+                Some(&position) => position,
+                None => self.insert(Occurrences::new(*index, *direct_read, Vec::new())),
+            };
+            let occurrences = &mut self.entries[position];
             for (slot, copy) in copies.iter().enumerate() {
                 match occurrences.entries.get_mut(slot) {
                     Some(entry) => entry.assign(copy),
@@ -152,33 +226,28 @@ impl Expressions {
         budget: &mut EvalBudget<'_>,
     ) -> Result<MolangValue, EvalError> {
         variables.clear_temporaries();
-        let occurrences = self.0.entry(index).or_insert_with(|| Occurrences {
-            direct_read: evaluator
-                .assets
-                .molang_expressions()
-                .get(index)
-                .is_some_and(|expression| {
-                    expression.op_count == 1
-                        && match evaluator
-                            .assets
-                            .molang_ops()
-                            .get(expression.first_op as usize)
-                        {
-                            Some(MolangOp::LoadQuery(_)) => true,
-                            Some(MolangOp::LoadVariable(symbol)) => {
-                                evaluator.layout.place(*symbol).is_some()
-                            }
-                            Some(MolangOp::CallQuery(call)) => call.arguments == 0,
-                            _ => false,
-                        }
-                }),
-            entries: vec![Expression::new(Inputs::new(
-                evaluator.assets,
-                [index as u32],
-            ))],
-            cursor: 0,
-            last_used: None,
-        });
+        let position = match self.position(index) {
+            Some(position) => position,
+            None => self.insert(Occurrences::new(
+                index,
+                reads_directly(evaluator, index),
+                vec![Expression::new(Inputs::new(
+                    evaluator.assets,
+                    [index as u32],
+                ))],
+            )),
+        };
+        if let Some(last) = self.last.replace(position)
+            && last != position
+        {
+            self.entries[last].next = position;
+        }
+        let occurrences = &mut self.entries[position];
+        if occurrences.sample != self.sample {
+            occurrences.sample = self.sample;
+            occurrences.cursor = 0;
+            occurrences.last_used = None;
+        }
         let slot = occurrences.cursor;
         occurrences.cursor += 1;
         if slot == occurrences.entries.len() {
@@ -266,6 +335,8 @@ impl Expressions {
         let result = if cached.pure.pure() {
             tracked.run_observed(index, variables, this, budget, None)
         } else {
+            #[cfg(test)]
+            RECORDED.with(|recorded| recorded.set(recorded.get() + 1));
             let mut inputs = ObservedInputs::new(variables);
             let capture = variables.begin_effects();
             let result = tracked.run_observed(index, variables, this, budget, Some(&mut inputs));
@@ -280,4 +351,23 @@ impl Expressions {
         occurrences.last_used = Some(slot);
         Ok(value)
     }
+}
+
+/// Whether an expression is one read, whose validated input is already its result.
+fn reads_directly(evaluator: &Evaluator<'_>, index: usize) -> bool {
+    let assets = evaluator.assets;
+    assets
+        .molang_expressions()
+        .get(index)
+        .is_some_and(|expression| {
+            expression.op_count == 1
+                && match assets.molang_ops().get(expression.first_op as usize) {
+                    Some(MolangOp::LoadQuery(_)) => true,
+                    Some(MolangOp::LoadVariable(symbol)) => {
+                        evaluator.layout.place(*symbol).is_some()
+                    }
+                    Some(MolangOp::CallQuery(call)) => call.arguments == 0,
+                    _ => false,
+                }
+        })
 }

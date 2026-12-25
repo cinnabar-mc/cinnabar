@@ -5,7 +5,7 @@ use bevy::{
     ecs::schedule::ScheduleLabel,
     prelude::Resource,
 };
-use chunk_pipeline::WorldStreamService;
+use chunk_pipeline::{WorldStream, WorldStreamService};
 use render::FrameStart;
 
 /// Hands the stream to its worker after the frame's stream readers have finished.
@@ -16,17 +16,17 @@ pub struct WorldServiceLaunch;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct WorldServiceReclaim;
 
-/// The production client's service. Without it the stream never leaves the frame thread.
+/// The production client's service, lending the stream inside its owner `L`. Without it the stream
+/// never leaves the frame thread.
 #[derive(Resource)]
-pub struct WorldServiceSlot {
-    pub service: WorldStreamService,
+pub struct WorldServiceSlot<L: Send + 'static> {
+    pub service: WorldStreamService<L>,
 }
 
-impl WorldServiceSlot {
+impl<L: AsMut<WorldStream> + Send + 'static> WorldServiceSlot<L> {
     /// Starts the service unless `CINNABAR_WORLD_SERVICE=0` keeps polling on the frame thread.
     pub fn from_environment() -> std::io::Result<Option<Self>> {
-        if env_compat::var_os(diagnostics::markers::WORLD_SERVICE).is_some_and(|value| value == "0")
-        {
+        if std::env::var_os(diagnostics::markers::WORLD_SERVICE).is_some_and(|value| value == "0") {
             return Ok(None);
         }
         Ok(Some(Self {

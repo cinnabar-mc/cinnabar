@@ -1,0 +1,972 @@
+# Actor rigs, live actors, items and cosmetics. Fields and rules: docs/roadmap.md.
+
+[[gate]]
+id = "P4.3-RIGS"
+phase = 4
+title = "Actor rigs"
+status = "open"
+built = "Local custom models; static imports reuse actor preparation."
+tests = "Custom import, rollback, persistence, login/update encoding, preview worker and shared first/third-person preparation pass."
+review = "Independent review of static imports, recorded in its PR."
+witness = "Headless before/after preview and local-avatar frames, restart persistence and second-client login/update frames, attached to that PR."
+performance = "Worker preparation is bounded."
+open = ["full parity review", "complete native parity", "hardware frame budgets"]
+
+[[gate.area]]
+title = "Local leg cycles"
+built = "Cycles consume completed physics movement in both animation modes; held jump and hurt scale only the Bedrock stride."
+tests = "Independent actor cadence, movement retries and frame interpolation."
+witness = "Linux running-jump captures in both modes, before the stride scales."
+open = ["captures of the stride scales", "matched native qualification"]
+
+[[gate.area]]
+title = "Body-slot equipment"
+built = "Retention, authored model selection and resource-only session overrides; replicated counts keep unresolved equipment."
+tests = "Original fixtures: retention, authored model selection, removal, startup binding completion and raw worn-slot counting."
+open = ["multi-pass body equipment", "matched native visual qualification"]
+
+[[gate]]
+id = "P4.4-LIVE-ACTOR"
+phase = 4
+title = "Live actors"
+status = "open"
+open = ["no gate-wide tests, review, live witness or performance evidence recorded"]
+
+[[gate.area]]
+title = "Sulfur cube"
+tests = "Material states and content-pinned shell opacity: alias, carrier roundtrip and custom-raster exclusion."
+open = ["absorbed-block attachment placement"]
+
+[[gate.area]]
+title = "Held sprites and weapon planes"
+built = "Full-texture weapon planes use ordinary held-sprite extrusion and stage artwork."
+tests = "Edge masks with alpha 0/1/2 and 16-128 pixel rasters; contour walls and depth after first- and third-person placement."
+open = ["matched pack and native frames, authored sword display transforms and first-person face shading"]
+
+[[gate.area]]
+title = "Wolf textures"
+built = "Controller-selected adult/baby variants, dye-mask alpha and tamed collar colors with live updates."
+open = ["wet shading, custom-material composition and exact target-version stock material/shader linkage"]
+
+[[gate.area]]
+title = "Actor animation ownership"
+paths = ["crates/actor-animation", "crates/client-world"]
+built = "Rigs, Molang evaluation, controllers and poses moved to Bevy-free `actor-animation`."
+tests = "Tests driving actor authority stay in `client-world`; unrun."
+open = ["compiling and running the move; it adds no parity evidence"]
+
+[[gate]]
+id = "P4.5-ITEM-ACTIONS"
+phase = 4
+title = "Item actions"
+status = "open"
+built = "Totem activation."
+tests = "Local/remote event admission, equipped-item snapshot across delayed publication, equipment-only hands, consumption ordering, retrigger, expiry, session retirement, partial ticks, bounded stall time, activation before the frame clock update, full-viewport scissor and retained clipping, viewport/layer placement, admitted texture replacement/removal, authored particle routing/attachment."
+review = "Totem implementation: 590c2039e."
+witness = "Totem camera event/icon behavior and local authored-emitter routing verified; full-client default/custom activation, main-hand fallback, retrigger and remote/empty exclusion pass."
+open = ["broader item actions: implementation, review and witness"]
+
+[[gate.area]]
+title = "Session custom items"
+tests = "Scalar legacy facts and stack limits, shared held/preview/dropped block geometry, carried tint and owner-selected external armor models."
+open = ["broader item-action and custom-content parity"]
+
+[[gate.area]]
+title = "Armor trims"
+built = "Trimmed icons, previews and worn, dropped and framed armor, including `minecraft:trimmable_armors` server items."
+tests = "Owner-specific palettes, held session sprites, authored controller color and opacity, both world drawers, pack catalog release, tag admission, icon palette aliases and the absent darker palette."
+open = ["custom `icon_trim` masks", "native trim visual qualification"]
+
+[[gate.area]]
+title = "Shield decoration"
+built = "Inventory, preview and held routes keep banner layers; dropped/frame models keep authored decoration."
+tests = "Metadata, ordered texture composition, stack-specific icons, selected artwork and pack replacement."
+open = ["custom model-part trees, glint shading and full damage-feedback acceptance"]
+
+[[area]]
+title = "Local actor presentation flags"
+built = "Animation flags are separate from gameplay metadata; player death changes them once after its visible sequence."
+tests = "Deterministic death, revival and removal."
+open = [
+    "accepted local held-use and glide/swim/crawl projection, replay authority and send-phase parity",
+    "original Zeqa acceptance",
+]
+
+[[area]]
+title = "Redstone dust item sprite"
+built = "A reviewed default binding selects the item-atlas dust sprite."
+tests = "Authored sprite pixels, carrier roundtrips and absent-atlas fallback; all 308 owning tests and focused checks pass."
+witness = "Native and before frames confirm the wrong icon and invisible held item; rebuilt carriers show the correct sprite in hotbar and hand."
+open = ["other geometry and item parity"]
+
+[[area]]
+title = "Catalog cosmetics"
+built = "Cached, hash-checked catalog with persisted slots, bounded authored motion, hat migration and authenticated nearby loadouts validated by the server. Free for every account."
+open = [
+    "API-first rollout of the API and client",
+    "live authenticated multi-account acceptance, payments, moderation and hardware qualification",
+]
+
+[[area]]
+title = "Capes"
+built = "Rotation limits prevent upward flips in both animation modes; remote resets drop chase lag, and remote flap uses completed tick displacement."
+tests = "Flight, remote movement/reset, local catch-up and authored rotation; unrun."
+open = ["rendered-frame validation", "the exact Bedrock flap calculation"]
+
+[[area]]
+title = "Spawner display actors"
+built = "Displays use client-owned lifetimes and the ordinary actor evaluator and pack artwork, with no fixed mob list."
+open = [
+    "display factory metadata defaults, exact native renderer bounds, activation edge cases and the full entity gallery",
+    "frame and GPU budgets",
+]
+
+# Crowds and mobs
+[[gap]]
+id = "actors-crowd-qualification"
+kind = "unmeasured"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-presentation/src/actor_publication/culling_capacity_tests.rs", "crates/render-scene/src/actor.rs"]
+summary = "Texture and instance budgets drop whole far actors on overflow, and crowds, overlapping players and body composition have no hardware capture."
+closes_when = "Hardware crowd captures pass without dropped or popping actors."
+
+[[gap]]
+id = "actors-snow-golem-ocelot"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["docs/reference/snow-golem-rendering.md", "docs/reference/ocelot-animation-state.md"]
+summary = "Snow-golem arms, turning, lighting and depth, and ocelots' moving state, have no matched native frames."
+closes_when = "Matched frames pass."
+
+[[gap]]
+id = "actors-burning-tint"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/fire.rs", "crates/client-world/src/actor_store/fire.rs"]
+summary = "Charged blazes, magma cubes, shulker bullets and wither skulls follow the plain burning flag where native overrides it, the first-person arm stays untinted while burning, and the tint ignores the combat animation setting."
+closes_when = "Each matches a retail capture and the tint follows the setting."
+
+[[gap]]
+id = "actors-world-flames"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/actor_publication/flames.rs"]
+summary = "Burning actors' world flame placement and playback have no version-matched acceptance."
+closes_when = "A matched capture passes."
+
+[[gap]]
+id = "actors-unrendered-actors"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/render-model/src/actor/artwork/render_coverage.rs"]
+summary = "The actors listed as incomplete by the render-coverage check, such as balloons, ice bombs and moving blocks, have no body."
+closes_when = "The list is empty."
+
+[[gap]]
+id = "actors-second-tint-colour"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/src/entity/v4/material.rs", "crates/actor-animation/src/query/tint.rs"]
+summary = "Actors with a second dye colour, such as tropical fish, draw without it."
+closes_when = "MULTI_COLOR_TINT materials draw both colours."
+
+[[gap]]
+id = "actors-filtered-name-tags"
+kind = "defect"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-ui/src/ui_runtime/presentation/nametags.rs", "crates/client-world/src/actor_store/query.rs"]
+summary = "Name tags ignore the actor's filtered name."
+closes_when = "A tag shows the filtered name where native does."
+
+[[gap]]
+id = "actors-presentation-constants"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/client-world/src/actor_store/entities.rs", "crates/client-world/src/actor_store/hurt.rs", "crates/client-presentation/src/dropped_items.rs"]
+summary = "TNT flash and swell, leash and rod attachment, line sag, hurt overlay alpha and the death tilt use unmeasured values."
+closes_when = "Native measurements replace them."
+
+[[gap]]
+id = "actors-query-measurements"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/query.rs", "crates/actor-animation/src/tick.rs"]
+summary = "Swell, swim-posture, head-yaw and cape-flap scales, armour slot indices and the item rotation factor packs leave unset are unmeasured."
+closes_when = "Native values replace them."
+
+[[gap]]
+id = "actors-idle-queries"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/src/entity/query_manifest.rs", "crates/actor-animation/src/query.rs"]
+summary = "Entity queries the manifest marks Unimplemented answer 0, including graphics mode, pack settings and bone orientation."
+closes_when = "No query a pack may read is marked Unimplemented."
+
+[[gap]]
+id = "actors-query-comparison"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/src/entity/query_manifest.rs"]
+summary = "The flag, slot, clock, health, owner and item-use queries have no retail comparison."
+closes_when = "Each answers as retail."
+
+[[gap]]
+id = "actors-molang-numeric-rules"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/src/entity/v4/molang_math.rs", "crates/pack-compiler/entity/src/entity/molang/codegen.rs"]
+summary = "Molang rounding, random upper bounds, elastic easing, near-zero division and literals beyond 2^24 are unmeasured."
+closes_when = "Conformance cases from the version-matched client pass."
+
+# Equipment and attachables
+[[gap]]
+id = "actors-trim-icon-masks"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/assets/src/item/trim.rs", "crates/client-ui/src/ui_runtime/presentation/gui_models/trim_icons.rs"]
+summary = "An icon's own icon_trim mask is not resolved, and icon palettes outside textures/trims/ are not kept."
+closes_when = "Both apply."
+
+[[gap]]
+id = "actors-trim-qualification"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/trims.rs"]
+summary = "Armour trims have no full native visual qualification."
+closes_when = "Matched native frames pass."
+
+[[gap]]
+id = "actors-multi-pass-body-equipment"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/body.rs"]
+summary = "Multi-pass body equipment is missing, without matched native frames."
+closes_when = "Every authored pass draws and matches."
+
+[[gap]]
+id = "actors-baby-armor"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/sample_omissions/armor.rs"]
+summary = "The baby-armour selection rule and how native pack layers order several definitions of one item are unverified."
+closes_when = "Both are read and native frames match."
+
+[[gap]]
+id = "actors-block-headgear"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/render-model/src/equipment/display.rs"]
+summary = "Block headgear scale, height and held pumpkin orientation are provisional, and player previews beyond inventory and HUD omit it."
+closes_when = "Native frames set the transform and every preview draws it."
+
+[[gap]]
+id = "actors-worn-mob-heads"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/equipment.rs"]
+summary = "Worn dragon and piglin heads are not drawn."
+closes_when = "Both draw as native."
+
+[[gap]]
+id = "actors-villager-layers"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/native_bind_pose.rs"]
+summary = "The villager brim borrows the zombie villager's bind, and masked-material edges, single-texture masks and server-pack samplers lack matched captures."
+closes_when = "The native default is read and captures match."
+
+[[gap]]
+id = "actors-texture-only-spears"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["docs/reference/spear-actions.md", "crates/client-presentation/src/presentation/equipment/runtime/native.rs"]
+summary = "Texture-only spears and tridents draw through their stock attachable, with no native capture to compare."
+closes_when = "A native capture matches."
+
+[[gap]]
+id = "actors-helmet-inference"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/attachable.rs"]
+summary = "Script-based helmet inference recognises only specific head and hand branch names, and armour naming another slot stays hidden."
+closes_when = "General slot inference matches native."
+
+[[gap]]
+id = "actors-bone-bindings"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/attachable.rs", "docs/reference/held-attachables.md"]
+summary = "A bone binding reads only the item slot and perspective, a missing owner bone falls back instead of staying unbound, and worn models and other owner bones have no retail comparison."
+closes_when = "Bindings read any query and match native."
+
+[[gap]]
+id = "actors-preview-attachables"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-ui/src/ui_runtime/presentation/player_preview/equipment.rs"]
+summary = "The UI player preview and paper doll paint worn attachables other than an elytra onto armour boxes instead of drawing their models."
+closes_when = "Previews draw the models."
+
+[[gap]]
+id = "actors-worn-elytra"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/elytra.rs", "crates/client-ui/src/ui_runtime/presentation/gui_models/live_equipment.rs", "docs/reference/elytra-rendering.md"]
+summary = "Worn elytra wings, in the world and on the paper doll and inventory player, have no retail comparison, and whether native draws worn items on menu dolls, which show no wings here, is unverified."
+closes_when = "Matched captures pass for each view."
+
+[[gap]]
+id = "actors-elytra-cape-image"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/cape.rs"]
+summary = "Any player's cape replaces their wings' image, where native does so only for persona skins and persona capes on classic skins."
+closes_when = "Both skin flags decide the image."
+
+[[gap]]
+id = "actors-attachable-art-decoding"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-packs/src/resource_packs/capture.rs", "crates/pack-compiler/entity/src/entity/attachable"]
+summary = "Attachable art is decoded at join, where native queues each texture on first use; art past a 1 GiB per-pack ceiling is left out."
+closes_when = "Art loads on first use without the ceiling."
+
+[[gap]]
+id = "actors-animation-schema-members"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/animation/clip.rs"]
+summary = "Only timeline keys skip an unmatched animation member alone, as native does for every member."
+closes_when = "Every member skips alone."
+
+[[gap]]
+id = "actors-render-controller-order"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/render.rs", "crates/client-presentation/src/actor_publication/layers.rs"]
+summary = "When only non-body models pass, the player still draws its skin body; its body layer draws before controllers listed ahead of it; other entities choose their primary controller at compile time; and the paper doll draws only the body."
+closes_when = "All four follow native list order in-game."
+
+[[gap]]
+id = "actors-skin-model-substitution"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/skin.rs"]
+summary = "How native substitutes a skin's model for controllers other than the body is unverified."
+closes_when = "A retail comparison settles it."
+
+[[gap]]
+id = "actors-rest-pivot-queries"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/rest_pivots.rs"]
+summary = "query.get_default_bone_pivot assumes authored order within a controller, and a bone the last model lacks comes from an earlier model where native reads 0."
+closes_when = "Order and missing bones match native."
+
+[[gap]]
+id = "actors-first-person-pack-models"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment.rs", "docs/reference/held-attachables.md"]
+summary = "A held model draws at most HELD_OVERLAY_LAYERS controllers; arms and a bannered shield's first layer ignore their controller's material and colour; the player's skin on a pack model is missing; and shader packs draw such hands natively."
+closes_when = "Each draws without a cap and matches a retail side-by-side, including a rod's line."
+
+[[gap]]
+id = "actors-held-block-entity-pose"
+kind = "provisional"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/render-model/src/block_entity/held.rs"]
+summary = "Held block entities keep their placed rest state; native's item pose is unmeasured."
+closes_when = "Native poses replace them."
+
+# Rigs, controllers and animation
+[[gap]]
+id = "actors-entity-symbol-bound"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/src/entity.rs"]
+summary = "A pack stack past the 65,536-symbol bound can lose its whole entity catalogue; the bound is unchecked against native."
+closes_when = "The bound is confirmed or stops losing catalogues."
+
+[[gap]]
+id = "actors-animation-tier-qualification"
+kind = "unmeasured"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/render_frame/schedule/lod.rs"]
+summary = "The three animation tiers lack full rig history and hardware qualification, the Java pose path is unpaced, and a live crowded lobby's cadence and frame time are unknown."
+closes_when = "Lobby captures pass on hardware."
+
+[[gap]]
+id = "actors-poly-mesh-limits"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/render-model/src/actor/poly_mesh.rs"]
+summary = "poly_mesh models past the rig's vertex capacity are skipped; the native limit, quad split diagonal, tessellator limit and 1.26.60 behaviour are unverified."
+closes_when = "The current client is read and meshes draw without loss."
+
+[[gap]]
+id = "actors-duplicate-animations"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/animation.rs"]
+summary = "Conflicting duplicate animation definitions fall back to a rest pose, and turtles, whose two move controllers differ, stay wrong because native file order is unverified."
+closes_when = "Load order is confirmed and duplicates resolve as native."
+
+[[gap]]
+id = "actors-local-leg-cycles"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/local_motion.rs"]
+summary = "Held-jump and hurt stride scales, platforms other than Linux and whether a standing mob's turn moves its legs have no captures."
+closes_when = "Matched native captures pass."
+
+[[gap]]
+id = "actors-held-item-dip"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/actor-animation/src/tick/equip.rs"]
+summary = "The held-item dip lacks a rendered comparison, 1.12's dip on a count change, and native's map and firework-star tag comparison."
+closes_when = "Matched captures pass."
+
+[[gap]]
+id = "actors-missing-root-weights"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/rig_plans.rs"]
+summary = "Missing animation roots and unsupported root weights have no native error-handling comparison or live replay of the reported server pack."
+closes_when = "The pack replays as retail."
+
+[[gap]]
+id = "actors-shulkers"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-world/src/actor_store/shulker.rs", "crates/actor-animation/src/shulker.rs"]
+summary = "Shulkers lack attach-position snapping, peek-dependent bounds and a rendered comparison."
+closes_when = "All three match native."
+
+[[gap]]
+id = "actors-server-skins"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-world/src/actor_store/player_appearance.rs", "crates/client-world/src/actor_store/skin_update.rs", "crates/actor-animation/src/skin_preparation.rs"]
+summary = "Server-modified skins, including standard 64-pixel ones and those a server gives the local player, received skin transparency and the animations skins replace lack in-game qualification."
+closes_when = "Matched in-game captures pass."
+
+[[gap]]
+id = "actors-skin-fallback"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/skin.rs", "crates/assets/src/skin_geometry.rs"]
+summary = "Persona skins, which draw the sender's assembled image instead of vanilla's own piece rebuild, animated faces and the fallback for an unloadable skin have no retail comparison."
+closes_when = "Each matches retail."
+
+[[gap]]
+id = "actors-skin-pack-animations"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/launcher/src/skin_import.rs"]
+summary = "Importing a skin pack refuses skins that declare `animations` and ignores the legacy model flags, such as `animationArmsOutFront`, that retail turns into them."
+closes_when = "Both import, and other players receive the animations."
+
+[[gap]]
+id = "actors-skin-pack-limits"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/launcher/src/skin_import.rs", "crates/client-shell/src/player_skin/catalog.rs"]
+summary = "The skin library stops at `MAX_IMPORTED_SKINS`, and every custom-model skin in a pack counts the whole geometry file toward the import size limit; retail's loader has no skin count limit and keeps only each skin's own model. Each custom-model skin also holds its own copy of that file in memory, with no library-wide budget, so a full library's worst case grows with the skin cap."
+closes_when = "Skins load on demand and identical geometry is stored once."
+
+[[gap]]
+id = "actors-skin-patch-fields"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/skin/clips.rs", "crates/assets/src/skin_geometry.rs"]
+summary = "A skin's resource patch cannot replace animation controllers, hide armor, disable attachables or unlight the held item, and it cannot name an animation that only another entity plays."
+closes_when = "Each field acts as in retail and any pack animation resolves."
+
+[[gap]]
+id = "actors-controller-instances"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/tick/controller.rs"]
+summary = "Every reference to an animation controller shares one state, and a tick chains several transitions, where native keeps one state each and takes at most one per frame."
+closes_when = "Both follow native."
+
+[[gap]]
+id = "actors-effect-animation-schedule"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/clip_events.rs", "docs/reference/actor-animation-clocks.md"]
+summary = "Effects animations ignore loop_delay, run start delays while weightless, fire on ticks with scripts before particles and sounds, cap loop restarts and read offscreen flags as zero; timeline commands and entity events are skipped, and held and worn models and unshipped vanilla effects stay silent."
+closes_when = "Timing, order and effects match a retail comparison."
+
+[[gap]]
+id = "actors-effect-name-versions"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-packs/src/reload_environment/particles.rs"]
+summary = "An entity no pack changes takes its effect names from every vanilla version of it, not just the loaded one."
+closes_when = "Only the loaded version's names resolve."
+
+[[gap]]
+id = "actors-render-time-molang"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/render_frame/sampling.rs", "docs/reference/actor-animation-clocks.md"]
+summary = "Ordinary actors evaluate Molang on fixed ticks and interpolate poses, where vanilla samples interpolated queries at render time; controller blends, per-axis rotation, independent clip instances, specialised motion multipliers and nonuniform parent scale also differ."
+closes_when = "Poses match vanilla between ticks."
+
+[[gap]]
+id = "actors-equipment-tags"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/actor-animation/src/query/item_use.rs"]
+summary = "The equipped-item tag query covers both hands only, without a retail comparison on server-defined items."
+closes_when = "Every slot answers as retail."
+
+[[gap]]
+id = "actors-script-budget"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/schedule.rs"]
+summary = "Loop-heavy scripts, rigs past the shared world budget and the per-actor script allowance are unverified against Bedrock."
+closes_when = "Extreme packs animate as retail within the frame budget."
+
+[[gap]]
+id = "actors-slim-left-leg"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/src/starter_skins.rs"]
+summary = "The slim skin's left leg drops the fetched mirror flag; public copies disagree."
+closes_when = "The target version's own geometry confirms it."
+
+[[gap]]
+id = "actors-carried-blocks"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/actor_publication/carried_blocks.rs"]
+summary = "Endermen's carried blocks and snow-golem pumpkins are unverified for the hurt overlay, invisible carriers, per-layer material and tint, and the pumpkin's part under other geometry."
+closes_when = "A retail capture settles each."
+
+[[gap]]
+id = "actors-falling-block-tint"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/dropped_items.rs"]
+summary = "Falling blocks tint grass, foliage and water with fixed colours that have no retail comparison."
+closes_when = "A retail capture of a falling grass block confirms or replaces them."
+
+[[gap]]
+id = "actors-minecart-blocks"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/client-world/src/actor_store/display.rs", "crates/client-presentation/src/actor_publication/carried_blocks.rs"]
+summary = "Minecart display blocks use a provisional three-quarter scale and pixel offset, without exact transforms, directional states, overlays, invisibility or slope alignment."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "actors-golem-mooshroom-layers"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/entity_layers.rs"]
+summary = "The iron golem's and mooshroom's additional layers are unaudited."
+closes_when = "Both are audited and match native."
+
+# Live actors
+[[gap]]
+id = "actors-actor-lifecycle"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/lifecycle.rs", "crates/client-world/src/actor_store/movement_interpolation.rs"]
+summary = "Spawn, movement, rotation and teleport ground contact lack acceptance, including origin conversion and separate eye-height and movement-offset facts."
+closes_when = "A matched packet-stream replay passes."
+
+[[gap]]
+id = "actors-teleport-smear"
+kind = "defect"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-presentation/src/actor_feed.rs"]
+summary = "The local body's pose feed never reports a teleport, so a snap can smear the body for one tick."
+closes_when = "A teleport resets the pose history."
+
+[[gap]]
+id = "actors-minecarts"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/movement_interpolation.rs"]
+summary = "Scaled and custom minecarts and slope and curve motion lack native qualification."
+closes_when = "Matched motion passes."
+
+[[gap]]
+id = "actors-specialised-motion"
+kind = "defect"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/projectile.rs", "crates/client-world/src/actor_store/mount.rs"]
+summary = "Specialised projectile and vehicle motion, other remote-player packet modes, stance and riding timing and partly loaded terrain are incomplete."
+closes_when = "Each matches a retail replay."
+
+[[gap]]
+id = "actors-death-visibility"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/death_visibility.rs"]
+summary = "Player death visibility has no acceptance on the original Zeqa scenario."
+closes_when = "That scenario passes."
+
+[[gap]]
+id = "actors-potion-swirls"
+kind = "defect"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/mob_effect_particles.rs", "crates/client-world/src/actor_store/lifecycle.rs"]
+summary = "Potion swirls use current effect colours in worlds pinned to a pre-1.20 base version, would also emit from ordinary non-mob actors such as balloons if a server gave them effects, and stop for the local player after a dimension change until the server resends its metadata."
+closes_when = "Each case matches native."
+
+[[gap]]
+id = "actors-potion-swirl-frames"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/mob_effect_particles.rs"]
+summary = "Potion swirls, including the separate particles of effects 31 to 36, have no matched retail frames or emission rates."
+closes_when = "Matched frames and rates pass."
+
+[[gap]]
+id = "actors-spawner-actors"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/render-model/src/spawner.rs", "app/src/block_entities/spawner.rs"]
+summary = "Spawner displays lack factory metadata defaults, exact renderer bounds, activation edges, a full entity gallery and frame budgets."
+closes_when = "The gallery passes within budget."
+
+[[gap]]
+id = "actors-scale-zero-actors"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/dimensions.rs", "docs/evidence/hive-connection.md"]
+summary = "Full visual acceptance of the Hive lobby's scale-zero name-tag hosts and the kick that ended its inspection are unresolved."
+closes_when = "A Hive session renders and lasts."
+
+# Held, dropped and framed items
+[[gap]]
+id = "actors-item-component-tags"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/protocol/src/item.rs"]
+summary = "Retail handling of unqualified component tag names and the tag count and byte limits are unverified."
+closes_when = "A retail comparison settles each."
+
+[[gap]]
+id = "actors-flat-item-rules"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/style.rs", "docs/reference/first-person-items.md"]
+summary = "Component-based retail items take the retail path with a different swing; offset items ignore view bob and most use animations; inventory previews ignore declared tables; negative-scale winding and partial-component defaults are inferred."
+closes_when = "Each matches retail."
+
+[[gap]]
+id = "actors-shields"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/shield.rs", "docs/reference/shield-blocking.md"]
+summary = "Shields lack custom model-part trees, glint shading, third-person idle poses and blocked-hit feedback."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "actors-dropped-items"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/dropped_items.rs", "crates/render-model/src/dropped_item.rs"]
+summary = "Dropped items lack spike icon faces, other drop classes, native poses, lighting, tint, animation and per-stack model state."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "actors-held-blocks-and-heads"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/held_block_entities.rs"]
+summary = "Lecterns' held pose, held heads' pose, scale, previews and pack geometry, and copper golem statues' stack poses, eye lighting and hand transforms are incomplete."
+closes_when = "Each matches a native capture."
+
+[[gap]]
+id = "actors-maps"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/maps.rs"]
+summary = "Maps lack moving-camera wall qualification, art past the atlas texture-side budget, custom-paper transparency, narrow-aspect placement, decorations, explorer overlays, other icon variants and third-person presentation."
+closes_when = "Each matches native pixels."
+
+[[gap]]
+id = "actors-pickup-flight"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/dropped_items.rs", "docs/reference/item-drop-audio.md"]
+summary = "Pickup sound and copied-item flight across immediate server removal lack a version-matched rendered comparison."
+closes_when = "The comparison passes."
+
+[[gap]]
+id = "actors-merged-drops"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/item.rs", "docs/reference/dropped-items.md"]
+summary = "Dropped stacks that merge gain copies from the server's stack-size event without a version-matched rendered comparison."
+closes_when = "The comparison passes."
+
+[[gap]]
+id = "actors-framed-items"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/render-model/src/block_entity/frame.rs"]
+summary = "Framed items lack shape-specific scales and turns, data-driven display transforms and special contained-item materials."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "actors-custom-block-items"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/block_items.rs", "docs/reference/carried-block-textures.md"]
+summary = "Custom block items lack full texture resolution, non-cube shapes, tint, animation and matched inventory and held presentation."
+closes_when = "Every remaining shape matches."
+
+[[gap]]
+id = "actors-late-item-registry"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/inventory/src/session_items.rs"]
+summary = "A later mid-session registry drops custom block items derived from StartGame, and versioned full blocks infer their held rotation; native behaviour is unverified for both."
+closes_when = "Retail comparisons settle both."
+
+[[gap]]
+id = "actors-custom-item-icons"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-packs/src/item_icons.rs"]
+summary = "A custom block's declared minecraft:icon has no matched held capture, and drawing the block when that image is unavailable is unverified."
+closes_when = "A retail capture settles both."
+
+[[gap]]
+id = "actors-held-block-state"
+kind = "provisional"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/block_items.rs"]
+summary = "A held state with no prepared art, such as a turned log, holds its item's base block."
+closes_when = "The exact state draws."
+
+[[gap]]
+id = "actors-plant-items"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/dropped_items.rs", "crates/pack-compiler/src/compiler/visuals/dripleaf.rs"]
+summary = "Dropped eyeblossoms and pitcher plants are incomplete, dried ghast tentacles use body art in hand and when dropped, and small dripleaf clips its left leaf tip."
+closes_when = "Each draws as native."
+
+[[gap]]
+id = "actors-held-item-acceptance"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["docs/reference/held-block-items.md"]
+summary = "Held stairs, slabs, carpets, trapdoors, buttons, plates, fences, walls, gates and panes, animated carried materials, held lighting, large catalogues, cache pressure, decorated-pot pose and diagnostic art fallbacks lack acceptance."
+closes_when = "Matched frames pass for each."
+
+[[gap]]
+id = "actors-hotbar-catalogue"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["docs/reference/inventory-gui-geometry.md", "crates/client-ui/src/ui_runtime/presentation/item_gui.rs"]
+summary = "The hotbar catalogue comparison has open shape, artwork and variant differences, and dials, glint and partial emissive faces need phase-matched acceptance."
+closes_when = "The comparison has no differences."
+
+[[gap]]
+id = "actors-server-item-images"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-packs/src/item_icons/images.rs"]
+summary = "Session icons draw base-game terrain images only when untinted and one 16x16 tile; larger, animated, carried-only and UI images draw nothing."
+closes_when = "Every base-game image a server names draws, without shipping it."
+
+[[gap]]
+id = "actors-missing-item-icons"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-packs/src/item_icons/vanilla_blocks.rs"]
+summary = "Structure voids have no icon, statue item poses are incomplete, legacy variant rows follow atlas order unconfirmed, and unnamed registry blocks draw their first canonical state instead of the default."
+closes_when = "Each matches the client."
+
+[[gap]]
+id = "actors-pack-block-icons"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-packs/src/item_icons/vanilla_blocks.rs"]
+summary = "Packs do not restyle the slot icons of flat, biome-tinted, directional, transparent-cube or block-entity block items, or of the chiseled bookshelf, whose slot art is a GUI-only block sheet, and a restyled slab, stair or other shaped block draws a 32-pixel thumbnail instead of native GUI geometry."
+closes_when = "Every block item's slot shows the active pack's art at native resolution."
+
+[[gap]]
+id = "actors-ice-items"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-packs/src/item_icons/vanilla.rs"]
+summary = "Brittle ice and ice balls keep missing-item art until their pack routes are verified."
+closes_when = "Their pack art draws."
+
+[[gap]]
+id = "actors-ice-sprites"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/pack-compiler/entity/src/icon/sprites.rs", "crates/asset-compiler/data/registry-policy.json"]
+summary = "Ice crystals and icicles draw their item-atlas sprites without a retail comparison."
+closes_when = "Matched captures pass."
+
+[[gap]]
+id = "actors-combined-hotbar-renderer"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-ui/src/ui_runtime/presentation/item_gui.rs"]
+summary = "The combined hotbar-slot renderer lacks native acceptance."
+closes_when = "A matched capture passes."
+
+[[gap]]
+id = "actors-item-shading"
+kind = "provisional"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/pack-compiler/entity/src/icon/cube.rs", "crates/pack-compiler/entity/src/icon/block_entity.rs", "crates/render/src/dropped_item.wesl"]
+summary = "Icon cube shading, skull icon transforms and dropped-item face shade are authored approximations."
+closes_when = "Native values replace them."
+
+[[gap]]
+id = "actors-action-timing"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["docs/reference/swing-duration.md", "crates/actor-animation/src/motion.rs"]
+summary = "Action and use timing, projectile interpolation and shake, sleep and mount poses, capes, shadows and equipment materials lack matched acceptance."
+closes_when = "A same-scenario comparison passes for each."
+
+[[gap]]
+id = "actors-combat-animation-styles"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/render-model/src/legacy_combat.rs", "crates/render-model/src/hand_sway.rs", "docs/reference/java-1-7-animations.md"]
+summary = "The Latest Bedrock animation option has no retail comparison of swings, hurt overlay, worn materials, glint, bob and tilt, and neither Bedrock option has one of hand sway and airborne tilt."
+closes_when = "Both comparisons pass."
+
+# Item-use presentation
+[[gap]]
+id = "actors-tridents"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/render-model/src/block_entity/loyalty_rope.rs", "docs/projectile-rendering.md"]
+summary = "Tridents lack the loyalty rope's native material and pack-renamed texture, the native trident material and light point, pole-only bones and abstract-arrow motion seeding."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "actors-held-spears"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/actor-animation/src/spear.rs", "docs/reference/spear-actions.md"]
+summary = "Held spears' attack and charge poses, sampled between ticks, have no retail comparison."
+closes_when = "A matched capture passes in both perspectives."
+
+[[gap]]
+id = "actors-brushes"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/actor-animation/src/brush.rs"]
+summary = "The brush's 200-tick use is observed on BDS only, its native first-person sweep is unread, and a server-flag start does not take its duration."
+closes_when = "All three match native."
+
+[[gap]]
+id = "actors-use-flags"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/actor-animation/src/evaluation/variables.rs"]
+summary = "variable.is_holding_spyglass and variable.is_tooting_goat_horn are unset."
+closes_when = "Both follow native registration."
+
+# Actor materials
+[[gap]]
+id = "actors-declared-material-states"
+kind = "provisional"
+gate = "P4.3-RIGS"
+paths = ["crates/assets/src/material_keys.rs", "crates/render-scene/src/actor.rs"]
+summary = "Generated actor material states come from an older declaration and omit cushion; emissive-mask and cat collar dye weights are unverified."
+closes_when = "Current shaders and rendered frames match."
+
+[[gap]]
+id = "actors-equal-depth-overlays"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/render/src/actor_render.rs"]
+summary = "Equal-depth actor overlays keep a frame on native rendering, and dissolve pairs lack their generated states on held and worn models."
+closes_when = "Both draw through the shared path."
+
+[[gap]]
+id = "actors-depth-ties"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/render/src/actor_render.rs"]
+summary = "The first of two layers at one depth stays, which drops a shielded wither's blue layer; flat planes are unverified, and in the first-person hand the later layer wins."
+closes_when = "A native side-by-side settles each."
+
+[[gap]]
+id = "actors-bone-selectors"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/pack-compiler/entity/src/entity/animation/render.rs"]
+summary = "Per-bone material selectors lack full admission, and the iron golem's body controller is completed from the default until a pinned pack defines it."
+closes_when = "Selectors draw in-world as native."
+
+[[gap]]
+id = "actors-nametag-frames"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["docs/reference/nametag-rendering.md", "crates/render/src/nametag_render.rs"]
+summary = "Name tags lack matched frames for placement, budgets, colour, depth and oversized server cosmetics; background opacity was checked only on Windows at one size and scale."
+closes_when = "Frames match on each platform and display scale."
+
+[[gap]]
+id = "actors-capes"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/cape.rs", "crates/render-model/src/cape.rs"]
+summary = "Capes lack rendered-frame validation, Bedrock's exact flap calculation and rest-turn parity."
+closes_when = "Rendered frames pass; Java motion stays the accepted deviation."
+
+# Cosmetics
+[[gap]]
+id = "actors-cosmetic-cloth"
+kind = "defect"
+paths = ["crates/render-model/src/hats/cloth.rs"]
+summary = "Cloth lacks self- and world collision, allocation-free fabric and preview particles, GPU playback and hardware qualification."
+closes_when = "Each works within budget."
+
+[[gap]]
+id = "actors-cosmetic-pets"
+kind = "defect"
+paths = ["crates/render-model/src/hats/companion.rs"]
+summary = "Ground pets lack swimming, flight, animation-triggered effects, broader terrain acceptance and performance qualification."
+closes_when = "Each passes."
+
+[[gap]]
+id = "actors-cosmetic-ground-effects"
+kind = "defect"
+paths = ["crates/render-model/src/hats/ground.rs", "crates/client-presentation/src/actor_publication/ground_effects.rs"]
+summary = "Ground effects lack exact foot-pose timing and broader terrain and remote acceptance."
+closes_when = "Both pass."
+
+[[gap]]
+id = "actors-cosmetic-emitters"
+kind = "unmeasured"
+paths = ["crates/render-model/src/hats/emitters.rs", "crates/client-ui/src/ui_runtime/presentation/gui_models/cosmetic_particles.rs"]
+summary = "Paper-doll emitters are unqualified across the catalogue, in-world and for performance."
+closes_when = "The external-catalogue check and a capture pass."
+
+[[gap]]
+id = "actors-cosmetic-rollout"
+kind = "unverified"
+paths = ["crates/cosmetics/src/ownership.rs", "crates/launcher-host/src/cosmetics.rs"]
+summary = "Cosmetics lack live multi-account acceptance, motion-envelope coverage, slot and ownership enforcement, preview acceptance, hardware qualification and paid-selection rollout."
+closes_when = "Production accounts pass with API and client compatibility kept."
+
+[[gap]]
+id = "actors-cosmetic-commerce"
+kind = "defect"
+paths = ["core/cinnabarapi", "crates/launcher-host/src/cosmetics.rs"]
+summary = "Payments and moderation are not implemented."
+closes_when = "Both ship."

@@ -9,9 +9,9 @@ use super::{
     DEPTH_STRIDER_MAX_LEVEL, DEPTH_STRIDER_TARGET_DRAG, MovementInput, MovementMode, WATER_DRAG,
 };
 
-/// Head-water sensing at the pose-adjusted eye anchor. Unlike the
-/// swimming steering guard, this requires the primary water material and tests
-/// the liquid level against the eye, preserving the sampled world identity.
+/// Head-water sensing at the pose-adjusted eye anchor. Unlike the swimming steering guard,
+/// this also reads water sharing the block with a plant and tests the liquid level against
+/// the eye, preserving the sampled world identity.
 pub fn sample_water_head(
     world: &(impl CollisionWorld + ?Sized),
     feet: Vec3,
@@ -38,28 +38,31 @@ pub fn sample_liquid_submersion(
     )
 }
 
-/// Samples breathing-point submersion without retaining collision provenance.
-/// Only the primary layer controls the value; unknown secondary layers still fail the query.
+/// [`sample_liquid_submersion`] without collision provenance or allocation.
+/// An unknown layer fails the query.
 pub fn sample_actor_liquid_submersion(
     world: &(impl CollisionWorld + ?Sized),
     point: Vec3,
 ) -> Result<bool, WorldQueryError> {
     let block = super::environment::block_at(point)?;
-    let mut submerged = None;
+    // Selects the same layer as `BlockPhysicsSample::liquid`.
+    let mut liquid = None;
+    let mut layer = 0;
     world.visit_block_materials(block, &mut |facts| {
-        submerged.get_or_insert_with(|| {
-            crate::fluid::material_submersion(
-                facts,
-                point,
-                block,
-                &[BlockPhysicsFlags::WATER, BlockPhysicsFlags::LAVA],
-            )
-        });
+        if layer == 0 || (layer == 1 && facts.is_liquid()) {
+            liquid = Some(facts);
+        }
+        layer += 1;
     })?;
-    Ok(submerged.expect("material queries include the primary layer"))
+    Ok(crate::fluid::material_submersion(
+        liquid.expect("material queries include the primary layer"),
+        point,
+        block,
+        &[BlockPhysicsFlags::WATER, BlockPhysicsFlags::LAVA],
+    ))
 }
 
-/// Compares the point with the primary layer's liquid level / 9, offset one level down.
+/// Compares the point with the block's liquid level / 9, offset one level down.
 fn submerged(
     world: &(impl CollisionWorld + ?Sized),
     point: Vec3,
@@ -67,7 +70,7 @@ fn submerged(
 ) -> Result<CollisionQuery<bool>, WorldQueryError> {
     let block = super::environment::block_at(point)?;
     let sample = world.block_physics(block)?;
-    let in_liquid = crate::fluid::material_submersion(*sample.primary(), point, block, liquids);
+    let in_liquid = crate::fluid::material_submersion(*sample.liquid(), point, block, liquids);
     Ok(CollisionQuery {
         value: in_liquid,
         identity: sample.identity,
@@ -106,16 +109,46 @@ pub(super) fn sample_attach(
     if previous_samples == super::MAX_BLOCK_SAMPLES_PER_TICK {
         return Err(WorldQueryError::QueryExtentExceeded);
     }
-    let point = Vec3::new(
-        f64::from(feet.x as f32),
-        f64::from(feet.y as f32 + height as f32),
-        f64::from(feet.z as f32),
-    );
-    let sample = world.block_physics(super::environment::block_at(point)?)?;
+    let sample = world.block_physics(attach_cell(feet, height)?)?;
     let flags = sample.primary().flags;
     Ok(CollisionQuery {
         value: flags.contains(BlockPhysicsFlags::WATER) || flags.contains(BlockPhysicsFlags::LAVA),
         identity: sample.identity,
+    })
+}
+
+fn attach_cell(feet: Vec3, height: f64) -> Result<[i32; 3], WorldQueryError> {
+    super::environment::block_at(Vec3::new(
+        f64::from(feet.x as f32),
+        f64::from(feet.y as f32 + height as f32),
+        f64::from(feet.z as f32),
+    ))
+}
+
+/// Whether a flyer that kept its swimming flag can steer upward: its eye anchor lies in
+/// anything but air, or the slow descent control is held.
+pub(super) fn flight_swim_rises(
+    world: &impl CollisionWorld,
+    player: &super::PlayerState,
+    input: &MovementInput,
+    sampled: &mut super::environment::SampledEnvironment,
+) -> Result<CollisionQuery<bool>, WorldQueryError> {
+    let allowed = CollisionQuery {
+        value: true,
+        identity: sampled.identity.clone(),
+    };
+    let Some(height) = input.liquid_attach_height.filter(|_| !input.fly_down_slow) else {
+        return Ok(allowed);
+    };
+    let liquid = sample_attach(world, player.position, height, sampled.block_samples)?;
+    sampled.block_samples += 1;
+    if liquid.value {
+        return Ok(liquid);
+    }
+    let air = world.primary_is_air(attach_cell(player.position, height)?)?;
+    Ok(CollisionQuery {
+        value: air.is_some_and(|air| !air.value),
+        identity: liquid.identity,
     })
 }
 
@@ -129,6 +162,7 @@ const WATER_SINK_ACCELERATION: f32 = -0.04;
 const SWIM_STEER_RATE: f32 = 0.06;
 const SWIM_DIVE_STEER_RATE: f32 = 0.085;
 const SWIM_DIVE_THRESHOLD: f32 = -0.2;
+const SWIM_FLIGHT_STEER_RATE: f32 = 1.3;
 // Liquid exit: probe raised by 0.6, then set vertical velocity to 0.3.
 const LIQUID_EXIT_RAISE: f32 = 0.6;
 const LIQUID_EXIT_VELOCITY: f32 = 0.3;
@@ -170,7 +204,8 @@ pub(super) fn climb_out(
 /// Water drag modifies each retained velocity after movement. Depth Strider
 /// adjusts the horizontal axes unless a dolphin boost speeds the swimmer;
 /// vertical retention remains the water default.
-pub(super) fn apply_drag(velocity: &mut Vec3, input: &MovementInput, depth_strider: f64) {
+pub(super) fn apply_drag(velocity: &mut Vec3, input: &MovementInput, on_ground: bool) {
+    let depth_strider = super::depth_strider_level(input.depth_strider, on_ground);
     let base = if input.sprinting {
         SPRINT_WATER_DRAG
     } else {
@@ -197,21 +232,30 @@ pub(super) fn sink(velocity_y: &mut f64) {
     *velocity_y = f64::from(*velocity_y as f32 + WATER_SINK_ACCELERATION);
 }
 
-/// Swimming pitch steering runs only without a held jump; a held jump ascends
-/// through the jump step instead.
-pub(super) fn steer(velocity_y: &mut f64, input: &MovementInput, attach_in_liquid: Option<bool>) {
-    if input.jumping {
-        return;
-    }
+/// Steers vertical velocity toward the look pitch. An upward look stops instead of rising
+/// when `can_rise` is false.
+///
+/// A swimmer's held jump replaces this step, while a flyer has no jumping state to do so.
+pub(super) fn steer(
+    velocity_y: &mut f64,
+    input: &MovementInput,
+    previous_rotation: Option<[f32; 2]>,
+    can_rise: bool,
+) {
     let pitch = input.pitch_degrees as f32;
+    let pitch = previous_rotation.map_or(pitch, |[previous, _]| {
+        super::travel::interpolated_degrees(previous, pitch)
+    });
     let target = minecraft_sin(f64::from(-pitch.to_radians())) as f32;
     // Ordinary upward steering requires the liquid material flag written by
     // the bounding-box input update, even if velocity was falling.
-    if target > 0.0 && attach_in_liquid == Some(false) {
+    if target > 0.0 && !can_rise {
         *velocity_y = 0.0;
         return;
     }
-    let rate = if target < SWIM_DIVE_THRESHOLD {
+    let rate = if input.travel() == MovementMode::Flying {
+        SWIM_FLIGHT_STEER_RATE
+    } else if target < SWIM_DIVE_THRESHOLD {
         SWIM_DIVE_STEER_RATE
     } else {
         SWIM_STEER_RATE

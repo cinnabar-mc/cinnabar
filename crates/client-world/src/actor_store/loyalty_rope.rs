@@ -73,7 +73,7 @@ impl ActorStore {
                     + alpha;
                 Some(LoyaltyRopeView {
                     runtime_id: trident.runtime_id,
-                    trident: trident.interpolated_position(alpha)?,
+                    trident: trident.interpolated_position(alpha)?.into_inner(),
                     span,
                     owner_yaw_degrees,
                     phase: (f64::from(ticks) * PHASE_PER_TICK) as f32,

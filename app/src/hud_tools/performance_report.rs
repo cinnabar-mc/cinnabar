@@ -1,0 +1,719 @@
+//! Samples the client for the performance report and copies it to the clipboard.
+
+use super::debug_overlay::top_gpu_passes;
+use crate::camera::dynamic_resolution;
+use bevy::{
+    prelude::*,
+    time::Real,
+    window::{PrimaryWindow, WindowMode},
+};
+use client_shell::{
+    fullscreen::NativeFullscreen,
+    menu::{MenuClipboard, MenuRuntime},
+    ui_resources::UiRuntimeResource,
+};
+use diagnostics::performance_report::{
+    Adapter, Build, Display, FrameMap, FrameTimes, HardHitchMeans, Hardware, LaneStages,
+    Percentiles, PerformanceReport, Recent, Settings, StageRow,
+};
+use render_scene::{
+    ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
+    RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::DedicatedGraphicsMemory,
+    shaderpack::ShaderPackStatus,
+};
+use std::{sync::Arc, time::Duration};
+
+const COPIED: &str = "Performance report copied to the clipboard";
+const NOT_COPIED: &str = "Could not copy the performance report to the clipboard";
+
+/// Set by the F3 chord; the settings button asks through the menu.
+#[derive(Resource, Default)]
+pub(super) struct ReportRequest(pub bool);
+
+impl session_scope::ProcessScoped for ReportRequest {}
+
+pub(super) fn configure(app: &mut App) {
+    app.init_resource::<ReportRequest>()
+        .add_systems(Last, answer_requests);
+}
+
+/// Queues the exclusive sampling pass only for a request, so ordinary frames never wait for it.
+fn answer_requests(
+    mut request: ResMut<ReportRequest>,
+    menu: Option<ResMut<MenuRuntime>>,
+    mut commands: Commands,
+) {
+    let pressed = menu.is_some_and(|mut menu| {
+        menu.bypass_change_detection()
+            .take_performance_report_request()
+    });
+    if pressed || request.0 {
+        request.0 = false;
+        commands.queue(copy_report);
+    }
+}
+
+fn copy_report(world: &mut World) {
+    let text = sample(world).text(crash_report::redact::home().as_deref());
+    let copied = world
+        .get_resource_mut::<MenuClipboard>()
+        .is_some_and(|mut clipboard| clipboard.write_text(text));
+    let outcome = if copied { COPIED } else { NOT_COPIED };
+    // A visible menu covers chat, and a notice would replace a dialog already open there.
+    if let Some(mut menu) = world.get_resource_mut::<MenuRuntime>()
+        && menu.is_visible()
+        && !menu.dialog_open()
+    {
+        menu.show_notice(outcome);
+        return;
+    }
+    let now = world.get_resource::<Time<Real>>().map_or(0, |time| {
+        u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX)
+    });
+    if let Some(mut ui) = world.get_resource_mut::<UiRuntimeResource>() {
+        ui.push_local_chat_line(Arc::from(format!("[Debug] {outcome}")), now);
+    }
+}
+
+fn sample(world: &mut World) -> PerformanceReport {
+    PerformanceReport {
+        build: Build {
+            product: launcher::PRODUCT_NAME.to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+            commit: diagnostics::session::COMMIT.chars().take(12).collect(),
+            profile: diagnostics::session::BUILD_PROFILE.to_owned(),
+            os: launcher_host::hardware::os_version(),
+            arch: std::env::consts::ARCH.to_owned(),
+        },
+        hardware: hardware(world),
+        display: display(world),
+        settings: settings(world),
+        recent: world
+            .get_resource::<RuntimeStageProfiler>()
+            .and_then(recent),
+    }
+}
+
+fn hardware(world: &World) -> Hardware {
+    let selection = world.get_resource::<crate::app::RendererSelection>();
+    Hardware {
+        cpu: launcher_host::hardware::cpu_name(),
+        threads: std::thread::available_parallelism().ok().map(usize::from),
+        memory_bytes: Some(launcher_host::memory::physical_bytes()).filter(|bytes| *bytes > 0),
+        power: launcher_host::hardware::on_external_power()
+            .map(|external| if external { "AC" } else { "battery" }.to_owned()),
+        adapters: selection.map_or_else(Vec::new, |selection| {
+            selection.adapters.iter().map(adapter).collect()
+        }),
+        chosen: selection.map(|selection| adapter(&selection.chosen)),
+        selection: selection.map(|selection| selection.reason.clone()),
+        video_memory_bytes: world
+            .get_resource::<DedicatedGraphicsMemory>()
+            .map(|memory| memory.0)
+            .filter(|bytes| *bytes > 0),
+    }
+}
+
+fn adapter(info: &wgpu::AdapterInfo) -> Adapter {
+    Adapter {
+        name: info.name.clone(),
+        backend: format!("{:?}", info.backend),
+        kind: format!("{:?}", info.device_type),
+        driver: info.driver.clone(),
+        driver_info: info.driver_info.clone(),
+        software: info.device_type == wgpu::DeviceType::Cpu,
+        metal: info.backend == wgpu::Backend::Metal,
+    }
+}
+
+fn display(world: &mut World) -> Display {
+    use bevy::window::PresentMode;
+    let vrr = world
+        .get_resource::<client_state::RuntimeSettings>()
+        .map(|settings| settings.user_settings_update().1.video.vrr)
+        .unwrap_or_default();
+    let timing = world
+        .get_resource::<crate::present_mode::DisplayRefresh>()
+        .map(|display| display.0)
+        .unwrap_or_default();
+    let limit = world
+        .get_resource::<render::FramePacing>()
+        .and_then(|pacing| pacing.rate);
+    let mut windows = world.query_filtered::<&Window, With<PrimaryWindow>>();
+    let window = windows.single(world).ok();
+    let synchronized = window.is_some_and(|window| {
+        matches!(
+            window.present_mode,
+            PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync
+        )
+    });
+    let native = world.get_resource::<NativeFullscreen>();
+    Display {
+        refresh_hz: timing
+            .refresh
+            .map(|rate| f64::from(rate.millihertz()) / 1e3),
+        resolution: window.map(|window| [window.physical_width(), window.physical_height()]),
+        window_mode: window_mode(
+            window.map(|window| window.mode),
+            native.is_some_and(NativeFullscreen::borderless),
+            native.is_some_and(NativeFullscreen::space),
+            cfg!(target_os = "macos"),
+        )
+        .to_owned(),
+        present_mode: window
+            .map_or_else(String::new, |window| format!("{:?}", window.present_mode)),
+        frame_latency: window
+            .and_then(|window| window.desired_maximum_frame_latency)
+            .map(std::num::NonZeroU32::get),
+        vrr: format!("{} (setting {vrr:?})", timing.vrr.label()),
+        frame_cap: timing
+            .refresh
+            .filter(|_| synchronized)
+            .into_iter()
+            .chain(limit)
+            .map(|rate| Duration::from_nanos(rate.period_nanos()))
+            .max(),
+        held_at_refresh: world
+            .get_resource::<crate::frame_pacing::refresh_cap::RefreshCapWatch>()
+            .is_some_and(crate::frame_pacing::refresh_cap::RefreshCapWatch::held),
+    }
+}
+
+/// Names the mode as Settings does. On macOS, Bevy's borderless mode opens a native Space, while
+/// in-place `borderless` and a `space` entered from the title bar leave Bevy reporting Windowed.
+fn window_mode(
+    mode: Option<WindowMode>,
+    borderless: bool,
+    space: bool,
+    macos: bool,
+) -> &'static str {
+    match mode {
+        None => "no window",
+        Some(_) if macos && borderless => "borderless fullscreen",
+        Some(WindowMode::Fullscreen(..)) => "exclusive fullscreen",
+        Some(WindowMode::BorderlessFullscreen(_)) if macos => "fullscreen",
+        Some(WindowMode::BorderlessFullscreen(_)) => "borderless fullscreen",
+        Some(WindowMode::Windowed) if macos && space => "fullscreen",
+        Some(WindowMode::Windowed) => "windowed",
+    }
+}
+
+fn settings(world: &mut World) -> Settings {
+    let mut cameras = world.query_filtered::<&Msaa, With<client_presentation::camera::FlyCamera>>();
+    let actual_msaa = cameras.iter(world).next().map(Msaa::samples);
+    let stream = world
+        .get_resource::<session_world::ClientWorld>()
+        .and_then(|client| client.stream());
+    let video = world
+        .get_resource::<client_state::RuntimeSettings>()
+        .map(|settings| &settings.user_settings_update().1.video);
+    Settings {
+        in_world: stream.is_some(),
+        requested_render_distance: video.map(|video| i32::from(video.render_distance_chunks)),
+        granted_render_distance: stream.and_then(|stream| stream.stats().received_radius_chunks),
+        requested_msaa: video.map(|video| video.anti_aliasing_samples),
+        actual_msaa,
+        render_scale_percent: dynamic_resolution::effective_percent(world),
+        dynamic_render_scale_maximum: world
+            .get_resource::<dynamic_resolution::LiveRenderScale>()
+            .and_then(|live| live.0.and(video))
+            .map(|video| video.render_scale_percent),
+        active_mods: world
+            .get_resource::<MenuRuntime>()
+            .map_or(0, |menu| menu.content.mods.library.active.len()),
+        renderer: video.map_or_else(String::new, |video| {
+            renderer(video, world.get_resource::<ShaderPackStatus>())
+        }),
+        terrain: world.get_resource::<TerrainDrawPath>().map(|path| {
+            terrain(
+                *path,
+                world
+                    .get_resource::<ChunkOcclusionCulling>()
+                    .is_some_and(|culling| culling.0),
+            )
+        }),
+    }
+}
+
+/// Names the render mode, with the selected shader pack and whether it is drawing.
+fn renderer(video: &ui::VideoSettings, status: Option<&ShaderPackStatus>) -> String {
+    let mode = video.render_mode.as_str();
+    if video.render_mode != ui::RenderMode::ShaderPack {
+        return format!("{mode} | shader pack off");
+    }
+    let status = match status {
+        None | Some(ShaderPackStatus::Idle) => "idle",
+        Some(ShaderPackStatus::Loading(_)) => "loading",
+        Some(ShaderPackStatus::Ready(_)) => "ready",
+        Some(ShaderPackStatus::Failed { .. }) => "failed",
+    };
+    // The archive extension would read as a host name and be redacted.
+    let pack = video.shader_pack.as_deref().unwrap_or("none");
+    format!(
+        "{mode} | shader pack {} ({status})",
+        pack.trim_end_matches(".zip")
+    )
+}
+
+fn terrain(path: TerrainDrawPath, caves: bool) -> String {
+    let draws = match path.draw_mode {
+        render_model::OpaqueDrawMode::Direct => "direct draws",
+        render_model::OpaqueDrawMode::MultiDrawIndirect => "multi-draw indirect",
+        render_model::OpaqueDrawMode::Unsupported => "unsupported draws",
+    };
+    let culling = match path.culling {
+        TerrainCulling::Gpu => "GPU culling",
+        TerrainCulling::GpuReadback => "CPU culling with GPU occlusion readback",
+        TerrainCulling::Cpu => "CPU culling",
+    };
+    let caves = if caves { "on" } else { "off" };
+    format!("{draws} | {culling} | occlusion culling {caves}")
+}
+
+fn times(times: render_scene::Percentiles) -> Percentiles {
+    Percentiles {
+        median: times.median,
+        p99: times.p99,
+    }
+}
+
+/// Copies every lane the profiler sums or lists, so a new stage or lane needs no change here.
+fn frame_map(recent: &RecentPerformance) -> FrameMap {
+    let spread = |spread: render_scene::FrameTimes| FrameTimes {
+        frames: spread.frames,
+        mean: spread.mean,
+        times: times(spread.times),
+    };
+    FrameMap {
+        main_non_tick: recent.main_non_tick.map(spread),
+        main_tick: recent.main_tick.map(spread),
+        between_updates: recent.between_updates.map(spread),
+        lanes: FrameLane::ALL
+            .into_iter()
+            // Ordinary play times GPU passes on few frames, so their means would mislead; the
+            // report lists the last timed frame's passes instead.
+            .filter(|lane| *lane != FrameLane::Gpu)
+            .map(|lane| LaneStages {
+                name: lane.name().to_owned(),
+                stages: recent
+                    .stage_means
+                    .rows(lane)
+                    .into_iter()
+                    .map(|row| StageRow {
+                        name: row.name.to_owned(),
+                        depth: row.depth,
+                        mean: row.mean,
+                    })
+                    .collect(),
+                unattributed: recent.stage_means.unattributed(lane),
+            })
+            .collect(),
+    }
+}
+
+/// The slowest passes, then the opaque world pass if it was timed but is not among them.
+fn reported_gpu_passes(frame: &GpuFrameTimes) -> Vec<(RuntimeStage, Duration)> {
+    let mut passes: Vec<_> = top_gpu_passes(frame.iter()).into_iter().flatten().collect();
+    if let Some(opaque) = frame.get(RuntimeStage::GpuOpaque)
+        && passes
+            .iter()
+            .all(|(stage, _)| *stage != RuntimeStage::GpuOpaque)
+    {
+        passes.push((RuntimeStage::GpuOpaque, opaque));
+    }
+    passes
+}
+
+fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
+    let recent = profiler.recent_performance()?;
+    let frames = recent.frames?;
+    let frame_map = frame_map(&recent);
+    let named = |(stage, elapsed): (RuntimeStage, Duration)| (stage.name().to_owned(), elapsed);
+    Some(Recent {
+        covered: recent.covered,
+        average_fps: frames.average_fps,
+        one_percent_low_fps: frames.one_percent_low_fps,
+        frame: times(frames.times),
+        main: recent.main.map(times),
+        render: recent.render.map(times),
+        gpu: recent.gpu.map(times),
+        slowest_stages: recent.slowest_stages.into_iter().map(named).collect(),
+        gpu_passes: profiler.latest_pass_frame().map_or_else(Vec::new, |frame| {
+            reported_gpu_passes(&frame).into_iter().map(named).collect()
+        }),
+        slow_frames: recent.slow_frames.slow,
+        hitches: recent.slow_frames.hitches,
+        hard_hitches: recent.slow_frames.hard_hitches,
+        hard_hitch_means: recent.hard_hitch_means.map(|means| HardHitchMeans {
+            main: means.main,
+            between_updates: means.between_updates,
+            surface_wait: means.surface_wait,
+            slowest_stages: means.slowest_stages.into_iter().map(named).collect(),
+        }),
+        ui_publications: recent.ui_publications,
+        frame_map,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use launcher::menu::{MenuAction, settings_support::SupportAction};
+    use std::sync::Mutex;
+
+    /// Builds the report systems with a captured clipboard, and `menu` when given.
+    fn report_app(menu: Option<MenuRuntime>) -> (App, Arc<Mutex<Vec<String>>>) {
+        let copied = Arc::new(Mutex::new(Vec::new()));
+        let writer = Arc::clone(&copied);
+        let mut app = App::new();
+        app.insert_resource(MenuClipboard::with_access(
+            |_| None,
+            move |text| {
+                writer.lock().unwrap().push(text);
+                true
+            },
+        ))
+        .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)));
+        if let Some(menu) = menu {
+            app.insert_resource(menu);
+        }
+        configure(&mut app);
+        (app, copied)
+    }
+
+    #[test]
+    fn a_request_copies_one_report_and_confirms_in_chat() {
+        let (mut app, copied) = report_app(None);
+        app.update();
+        assert!(copied.lock().unwrap().is_empty());
+        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        app.update();
+        app.update();
+        let copied = copied.lock().unwrap();
+        assert_eq!(copied.len(), 1);
+        assert!(copied[0].contains(env!("CARGO_PKG_VERSION")));
+        let ui = app.world().resource::<UiRuntimeResource>();
+        let messages = ui.chat().messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0].message.as_ref(),
+            "[Debug] Performance report copied to the clipboard"
+        );
+    }
+
+    /// Bevy's mode alone mislabels both macOS fullscreen settings.
+    #[test]
+    fn the_window_mode_follows_native_state_only_on_macos() {
+        use bevy::window::{MonitorSelection, VideoModeSelection};
+        let monitor = MonitorSelection::Current;
+        let windowed = Some(WindowMode::Windowed);
+        let borderless = Some(WindowMode::BorderlessFullscreen(monitor));
+        let exclusive = Some(WindowMode::Fullscreen(monitor, VideoModeSelection::Current));
+        for (mode, in_place, space, macos, elsewhere) in [
+            (None, false, false, "no window", "no window"),
+            (windowed, false, false, "windowed", "windowed"),
+            (windowed, true, false, "borderless fullscreen", "windowed"),
+            (windowed, false, true, "fullscreen", "windowed"),
+            (
+                borderless,
+                false,
+                false,
+                "fullscreen",
+                "borderless fullscreen",
+            ),
+            (
+                borderless,
+                false,
+                true,
+                "fullscreen",
+                "borderless fullscreen",
+            ),
+            (
+                exclusive,
+                false,
+                true,
+                "exclusive fullscreen",
+                "exclusive fullscreen",
+            ),
+        ] {
+            for (is_macos, expected) in [(true, macos), (false, elsewhere)] {
+                assert_eq!(
+                    window_mode(mode, in_place, space, is_macos),
+                    expected,
+                    "{mode:?}, in place {in_place}, space {space}, macOS {is_macos}"
+                );
+            }
+        }
+    }
+
+    /// A report must name the size actually drawn, not only the saved maximum.
+    #[test]
+    fn the_report_separates_the_dynamic_size_from_its_maximum() {
+        let mut world = World::new();
+        let mut user = ui::UserSettings::default();
+        user.video.render_scale_percent = 90;
+        let mut saved = client_state::RuntimeSettings::default();
+        saved.replace_user_settings(user);
+        world.insert_resource(saved);
+        for (live, expected) in [(None, (90, None)), (Some(65), (65, Some(90)))] {
+            world.insert_resource(dynamic_resolution::LiveRenderScale(live));
+            let settings = settings(&mut world);
+            assert_eq!(settings.render_scale_percent, Some(expected.0));
+            assert_eq!(settings.dynamic_render_scale_maximum, expected.1);
+        }
+    }
+
+    /// Chat is hidden behind the settings screen, so its button confirms with a notice.
+    #[test]
+    fn the_settings_button_copies_and_confirms_with_a_notice() {
+        let (mut app, copied) = report_app(Some(MenuRuntime::new(true, 2, "Player".into())));
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::SettingsSupport(
+                SupportAction::CopyPerformanceReport,
+            ));
+        app.update();
+        assert_eq!(copied.lock().unwrap().len(), 1);
+        assert!(app.world().resource::<MenuRuntime>().dialog_open());
+        assert!(
+            app.world()
+                .resource::<UiRuntimeResource>()
+                .chat()
+                .messages()
+                .is_empty()
+        );
+    }
+
+    /// Platforms without a clipboard must not claim the report was copied.
+    #[test]
+    fn a_failed_copy_is_reported_as_a_failure() {
+        let (mut app, _) = report_app(None);
+        app.insert_resource(MenuClipboard::with_access(|_| None, |_| false));
+        app.world_mut().resource_mut::<ReportRequest>().0 = true;
+        app.update();
+        let ui = app.world().resource::<UiRuntimeResource>();
+        let messages = ui.chat().messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(
+            messages[0].message.as_ref(),
+            "[Debug] Could not copy the performance report to the clipboard"
+        );
+    }
+
+    #[test]
+    fn sampled_frames_adapters_and_limits_reach_the_report() {
+        let (mut app, _) = report_app(None);
+        let info = wgpu::AdapterInfo {
+            name: "WARP".into(),
+            driver: "10.0.26100.1".into(),
+            ..wgpu::AdapterInfo::new(wgpu::DeviceType::Cpu, wgpu::Backend::Dx12)
+        };
+        let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+        profiler.begin_frame(true, false);
+        profiler.begin_frame(true, false);
+        app.insert_resource(profiler)
+            .insert_resource(crate::app::RendererSelection {
+                adapters: vec![info.clone()],
+                chosen: info,
+                reason: "Renderer API: requested Auto; used as a last resort despite its driver \
+                         rule: Intel(R) UHD Graphics 620 (Dx12): Intel drivers older than \
+                         31.0.101.3430 are avoided; skipped Intel(R) UHD Graphics 620 (Vulkan)"
+                    .into(),
+            })
+            .insert_resource(crate::present_mode::DisplayRefresh(
+                render_model::DisplayTiming {
+                    refresh: render_model::FrameRate::from_hz(144),
+                    ..default()
+                },
+            ));
+        app.world_mut().spawn((
+            Window {
+                present_mode: bevy::window::PresentMode::Fifo,
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        let text = sample(app.world_mut()).text(None);
+        for expected in [
+            "- WARP | Dx12 | Cpu | driver 10.0.26100.1\n",
+            "; used as a last resort despite its driver rule: Intel(R) UHD Graphics 620 (Dx12): \
+             Intel drivers older than 31.0.101.3430 are avoided; \
+             skipped Intel(R) UHD Graphics 620 (Vulkan)\n",
+            "Refresh rate: 144.00 Hz",
+            "Present mode: Fifo",
+            "Frame cap: 144 FPS\n",
+            "Frame: ",
+            "[Bottleneck]\nSoftware rendering\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    /// Slower passes once pushed the opaque world pass off the line.
+    #[test]
+    fn the_opaque_gpu_pass_is_always_listed_once_and_metal_marks_overlap() {
+        use RuntimeStage::{GpuFrame, GpuHand, GpuOpaque, GpuTransparent, GpuUi};
+        const PLAIN: &str = "GPU passes (last timed frame)";
+        const METAL: &str = "GPU passes (last timed frame, overlapping on Metal)";
+        let fourth = [
+            (GpuFrame, 16),
+            (GpuUi, 14),
+            (GpuHand, 12),
+            (GpuTransparent, 11),
+            (GpuOpaque, 9),
+        ];
+        let second = [
+            (GpuFrame, 16),
+            (GpuUi, 14),
+            (GpuHand, 8),
+            (GpuTransparent, 7),
+            (GpuOpaque, 9),
+        ];
+        let fourth_line =
+            "gpu_ui 14.00 ms, gpu_hand 12.00 ms, gpu_transparent 11.00 ms, gpu_opaque 9.00 ms";
+        let second_line = "gpu_ui 14.00 ms, gpu_opaque 9.00 ms, gpu_hand 8.00 ms";
+        let untimed_line = "gpu_ui 14.00 ms, gpu_hand 12.00 ms, gpu_transparent 11.00 ms";
+        for (backend, passes, heading, expected) in [
+            (wgpu::Backend::Metal, &fourth[..], METAL, fourth_line),
+            (wgpu::Backend::Metal, &second[..], METAL, second_line),
+            (wgpu::Backend::Vulkan, &fourth[..], PLAIN, fourth_line),
+            (wgpu::Backend::Dx12, &second[..], PLAIN, second_line),
+            (wgpu::Backend::Dx12, &fourth[..4], PLAIN, untimed_line),
+        ] {
+            let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+            profiler.begin_frame(true, false);
+            profiler.begin_frame(true, false);
+            // One tick is a millisecond, and every pass starts on the first.
+            profiler.record_gpu_frame(&render_scene::gpu_times::decode_spans(
+                passes.iter().map(|&(stage, millis)| (stage, 1, 1 + millis)),
+                1e6,
+                false,
+            ));
+            let info = wgpu::AdapterInfo::new(wgpu::DeviceType::IntegratedGpu, backend);
+            let mut world = World::new();
+            world.insert_resource(profiler);
+            world.insert_resource(crate::app::RendererSelection {
+                adapters: vec![info.clone()],
+                chosen: info,
+                reason: String::new(),
+            });
+            let text = sample(&mut world).text(None);
+            let expected = format!("\n{heading}: {expected}\n");
+            assert!(text.contains(&expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    /// Turning the VRR setting off must not print an undetected display as confirmed inactive.
+    #[test]
+    fn an_undetected_vrr_state_and_a_driver_cap_are_named() {
+        let mut world = World::new();
+        let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+        profiler.begin_frame(true, false);
+        profiler.begin_frame(true, false);
+        world.insert_resource(profiler);
+        world.insert_resource(crate::present_mode::DisplayRefresh(
+            render_model::DisplayTiming {
+                refresh: render_model::FrameRate::from_hz(165),
+                vrr: render_model::VrrStatus::Unknown,
+            },
+        ));
+        world.insert_resource(crate::frame_pacing::refresh_cap::tests::held_watch(165));
+        for (preference, setting) in [
+            (render_api::VrrPreference::Off, "Off"),
+            (render_api::VrrPreference::On, "On"),
+        ] {
+            let mut user = ui::UserSettings::default();
+            user.video.vrr = preference;
+            let mut saved = client_state::RuntimeSettings::default();
+            saved.replace_user_settings(user);
+            world.insert_resource(saved);
+            let text = sample(&mut world).text(None);
+            for expected in [
+                format!("| VRR: not detected (setting {setting})\n"),
+                "[Bottleneck]\nDisplay/driver-capped (".to_owned(),
+            ] {
+                assert!(text.contains(&expected), "missing {expected:?} in:\n{text}");
+            }
+        }
+    }
+
+    /// The map comes from the profiler's own stage table, including work no stage names.
+    #[test]
+    fn profiled_stages_reach_the_frame_map() {
+        let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+        // Makes any measurable frame a hard hitch.
+        profiler.set_frame_interval(Duration::from_nanos(1));
+        profiler.begin_frame(true, false);
+        profiler.mark_simulation_tick();
+        profiler.record_ui_publication(render_model::UiPublication::Built(
+            render_model::UiRebuildCause::PlayerState.into(),
+        ));
+        for (stage, millis) in [
+            (RuntimeStage::ActorAnimation, 2),
+            (RuntimeStage::ActorPublication, 3),
+            (RuntimeStage::ActorPoseSampling, 1),
+            (RuntimeStage::ActorBodySampling, 2),
+            (RuntimeStage::ActorEquipment, 3),
+            (RuntimeStage::ActorPreparation, 6),
+            (RuntimeStage::UpdateGameplay, 1),
+            (RuntimeStage::MainUpdate, 10),
+            (RuntimeStage::MainFrame, 12),
+            (RuntimeStage::SurfacePreparation, 7),
+            (RuntimeStage::RenderSubmission, 3),
+            (RuntimeStage::RenderFrame, 5),
+            (RuntimeStage::RenderTail, 2),
+        ] {
+            profiler.record(
+                stage,
+                std::time::Instant::now(),
+                Duration::from_millis(millis),
+            );
+        }
+        profiler.begin_frame(true, false);
+        let mut world = World::new();
+        world.insert_resource(profiler);
+        let text = sample(&mut world).text(None);
+        for expected in [
+            "Main (non-tick): none | Main (tick): 12.00 ms median / 12.00 ms p99 / 12.00 ms mean (1 frames)\n",
+            "Main stages (mean per frame)\n\
+             - main_update 10.00 ms\n\
+             \x20 - actor_preparation 6.00 ms\n\
+             \x20   - actor_equipment 3.00 ms\n\
+             \x20   - actor_body_sampling 2.00 ms\n\
+             \x20     - actor_pose_sampling 1.00 ms\n\
+             \x20 - actor_publication 3.00 ms\n\
+             \x20   - actor_animation 2.00 ms\n\
+             \x20 - update_gameplay 1.00 ms\n\
+             - unattributed 2.00 ms\n",
+            "Render stages (mean per frame)\n\
+             - render_submission 3.00 ms\n\
+             - render_tail 2.00 ms\n\
+             - unattributed 2.00 ms\n",
+            "HUD publication: 1 built / 0 repeated / 0 pose-only (top rebuild causes: player_state 1)\n",
+            " | surface wait 7.00 ms\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    #[test]
+    fn archive_shader_packs_keep_their_name_through_redaction() {
+        let video = ui::VideoSettings {
+            render_mode: ui::RenderMode::ShaderPack,
+            shader_pack: Some("BSL_v8.2.09.zip".into()),
+            ..default()
+        };
+        let report = PerformanceReport {
+            settings: Settings {
+                renderer: renderer(&video, None),
+                ..default()
+            },
+            ..default()
+        };
+        assert!(
+            report
+                .text(None)
+                .contains("shaderpack | shader pack BSL_v8.2.09 (idle)")
+        );
+    }
+}

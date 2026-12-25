@@ -37,7 +37,9 @@ struct ActorMovementFacts {
     /// A cleared gravity bit overrides the default player gravity.
     gravity_cleared: bool,
     uniform_air_drag: bool,
-    air_drag_modifier: Option<f32>,
+    legacy_friction: bool,
+    push_towards_closest_space: bool,
+    modifiers: crate::MovementModifiers,
 }
 
 impl LocalPlayerFacts {
@@ -252,15 +254,25 @@ impl LocalPlayerFacts {
         if let Some(uniform_air_drag) = flags.uniform_air_drag {
             self.movement.uniform_air_drag = uniform_air_drag;
         }
+        if let Some(legacy_friction) = flags.legacy_friction {
+            self.movement.legacy_friction = legacy_friction;
+        }
+        if let Some(push) = flags.push_towards_closest_space {
+            self.movement.push_towards_closest_space = push;
+        }
         true
     }
 
-    /// Applies a FIFO-committed `minecraft:air_drag_modifier` current for this session.
-    pub fn apply_air_drag_modifier(&mut self, session_id: u64, current: f32) -> bool {
+    /// Applies the FIFO-committed modifier attributes of one update for this session.
+    pub fn apply_movement_modifiers(
+        &mut self,
+        session_id: u64,
+        modifiers: crate::MovementModifiers,
+    ) -> bool {
         if self.session_id != session_id {
             return false;
         }
-        self.movement.air_drag_modifier = Some(current);
+        self.movement.modifiers.merge(modifiers);
         true
     }
 
@@ -274,10 +286,20 @@ impl LocalPlayerFacts {
         self.movement.uniform_air_drag
     }
 
-    /// Returns None until the server defines the attribute.
     #[must_use]
-    pub const fn air_drag_modifier(&self) -> Option<f32> {
-        self.movement.air_drag_modifier
+    pub const fn uses_legacy_friction(&self) -> bool {
+        self.movement.legacy_friction
+    }
+
+    #[must_use]
+    pub const fn pushes_towards_closest_space(&self) -> bool {
+        self.movement.push_towards_closest_space
+    }
+
+    /// Each attribute stays `None` until the server defines it.
+    #[must_use]
+    pub const fn movement_modifiers(&self) -> crate::MovementModifiers {
+        self.movement.modifiers
     }
 
     /// Server immobility prevents travel without locking camera or raw input.

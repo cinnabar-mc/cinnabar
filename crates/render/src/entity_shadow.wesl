@@ -1,4 +1,5 @@
 import bevy_render::view::View;
+import render::world_projection::camera_offset_clip;
 
 // Mirrors render_model::EntityShadowParams.
 struct ShadowParams {
@@ -30,11 +31,15 @@ fn shadow_vertex(
 ) -> VertexOutput {
     let caster = casters[instance];
     var out: VertexOutput;
+    // The eye is the point without clip x, y or w; it can lie beside `view.world_position`.
+    let eye = view.view_from_clip[2];
+    let eye_offset = (view.world_from_view * vec4(eye.xyz / eye.w, 0.0)).xyz;
     // An eye inside this convex volume has no visible entry face to mark a receiver.
-    if inside_volume((view.world_position - caster.xyz) / caster.w) {
+    if inside_volume((view.world_position - caster.xyz + eye_offset) / caster.w) {
         out.position = vec4(0.0, 0.0, 2.0, 1.0);
     } else {
-        out.position = view.clip_from_world * vec4(caster.xyz + corner * caster.w, 1.0);
+        let offset = caster.xyz - view.world_position + corner * caster.w;
+        out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     }
     out.caster = instance;
     return out;

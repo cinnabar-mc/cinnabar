@@ -1,5 +1,8 @@
 //! Actor picking and attack-target classification.
-use client_world::ActorSnapshot;
+use client_world::{
+    ActorSnapshot, Observed, Presented,
+    game_mode_capabilities::{CREATIVE_ATTACK_REACH, GameModeCapabilities, SURVIVAL_ATTACK_REACH},
+};
 
 /// Actor-versus-block bias stays fixed when an actor overrides its pick-box inflation.
 const ACTOR_PICK_RADIUS: f32 = assets::facts::entity::DEFAULT_ACTOR_PICK_RADIUS;
@@ -20,18 +23,77 @@ pub enum Crosshair {
     Miss,
 }
 
+/// How far a pick ray runs and how far along it an actor may become the target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetRange {
+    pick: f32,
+    attack: f32,
+    can_attack: bool,
+    /// Actors between the attack and pick ranges hide the blocks around them, except in Creative.
+    far_actors_hide_blocks: bool,
+}
+
+impl TargetRange {
+    /// An `attack` range of zero still finds actors in front of blocks, but never targets them.
+    pub const fn new(pick: f64, attack: f64, creative: bool) -> Self {
+        let can_attack = attack > 0.0;
+        let attack = match (can_attack, creative) {
+            (true, _) => attack,
+            (false, true) => CREATIVE_ATTACK_REACH,
+            (false, false) => SURVIVAL_ATTACK_REACH,
+        };
+        Self {
+            pick: pick as f32,
+            attack: attack as f32,
+            can_attack,
+            far_actors_hide_blocks: !creative,
+        }
+    }
+
+    /// The vanilla range for `caps`, treating a player without any as Survival.
+    pub fn for_player(
+        caps: Option<GameModeCapabilities>,
+        input_mode: protocol::PlayerInputMode,
+    ) -> Self {
+        let creative = caps.is_some_and(|caps| caps.creative_reach);
+        let pick = if creative {
+            crate::mining::creative_reach(input_mode)
+        } else {
+            crate::mining::survival_reach(input_mode)
+        };
+        let attack = caps.map_or(SURVIVAL_ATTACK_REACH, |caps| caps.attack_reach);
+        Self::new(pick, attack, creative)
+    }
+
+    /// Targets actors along the whole ray.
+    pub const fn uncapped(pick: f64) -> Self {
+        Self::new(pick, pick, false)
+    }
+
+    /// The part of the ray whose blocks can still change the target when `actor` is the nearest
+    /// actor.
+    pub fn block_range(self, actor: ActorHit) -> f64 {
+        let occlusion = actor.distance as f32 + ACTOR_PICK_RADIUS;
+        let settled = occlusion < self.attack
+            || (self.far_actors_hide_blocks && actor.distance as f32 > self.attack);
+        f64::from(if settled {
+            occlusion.min(self.pick)
+        } else {
+            self.pick
+        })
+    }
+}
+
 /// Nearest actor with an inflated hitbox the ray enters within `reach`.
 pub fn pick_actor<'a>(
     actors: impl Iterator<Item = &'a ActorSnapshot>,
-    excluded_unique_id: Option<i64>,
     origin: [f32; 3],
     direction: [f32; 3],
     reach: f64,
 ) -> Option<ActorHit> {
     pick_actor_by(
         actors,
-        ActorSnapshot::hit_boxes,
-        excluded_unique_id,
+        ActorSnapshot::pick_hit_boxes,
         origin,
         direction,
         reach,
@@ -43,30 +105,88 @@ pub fn actor_pick_unique_id(
     world: &client_world::WorldAuthority,
     origin: [f32; 3],
     direction: [f32; 3],
-    reach: f64,
+    range: TargetRange,
     block_distance: Option<f64>,
-    excluded_unique_id: Option<i64>,
 ) -> Option<i64> {
     let actor = pick_actor_by(
         world.pick_candidates(),
         |actor| world.pick_hit_boxes(actor),
-        excluded_unique_id,
         origin,
         direction,
-        reach,
+        f64::from(range.pick),
     );
-    let Crosshair::Actor(hit) = classify(actor, block_distance, reach) else {
+    let Crosshair::Actor(hit) = classify(actor, block_distance, range) else {
         return None;
     };
     Some(world.actor(hit.runtime_id)?.unique_id)
 }
 
-/// [`pick_actor`] against the `(min, max)` boxes `hit_boxes` places each actor at; the
+/// [`pick_actor`] against the `(min, max)` boxes `hit_boxes` observed for each actor; the
 /// first intersecting box in server order within reach supplies each actor's hit.
+///
+/// ```
+/// use client_world::ActorSnapshot;
+/// fn pick(actor: &ActorSnapshot) {
+///     let boxes = |actor: &'_ ActorSnapshot| actor.pick_hit_boxes().collect::<Vec<_>>();
+///     gameplay::melee::pick_actor_by([actor].into_iter(), boxes, [0.0; 3], [1.0; 3], 3.0);
+/// }
+/// ```
+///
+/// Smoothed boxes do not compile:
+///
+/// ```compile_fail
+/// use client_world::ActorSnapshot;
+/// fn pick(actor: &ActorSnapshot) {
+///     let feet = actor.interpolated_position(0.5).unwrap();
+///     let boxes = |actor: &'_ ActorSnapshot| actor.hit_boxes_at(feet).collect::<Vec<_>>();
+///     gameplay::melee::pick_actor_by([actor].into_iter(), boxes, [0.0; 3], [1.0; 3], 3.0);
+/// }
+/// ```
 pub fn pick_actor_by<'a, Boxes>(
     actors: impl Iterator<Item = &'a ActorSnapshot>,
     hit_boxes: impl Fn(&'a ActorSnapshot) -> Boxes,
-    excluded_unique_id: Option<i64>,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<ActorHit>
+where
+    Boxes: IntoIterator<Item = Observed<([f32; 3], [f32; 3])>>,
+{
+    pick_placed_actor(
+        actors,
+        |actor| hit_boxes(actor).into_iter().map(Observed::into_inner),
+        origin,
+        direction,
+        reach,
+    )
+}
+
+/// [`pick_actor_by`] against smoothed boxes, for client-only views such as the spectator camera.
+/// The hit stays marked because no packet may carry it.
+pub fn pick_presented_actor<'a, Boxes>(
+    actors: impl Iterator<Item = &'a ActorSnapshot>,
+    hit_boxes: impl Fn(&'a ActorSnapshot) -> Boxes,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<Presented<ActorHit>>
+where
+    Boxes: IntoIterator<Item = Presented<([f32; 3], [f32; 3])>>,
+{
+    pick_placed_actor(
+        actors,
+        |actor| hit_boxes(actor).into_iter().map(Presented::into_inner),
+        origin,
+        direction,
+        reach,
+    )
+    .map(Presented::new)
+}
+
+/// Shared pick arithmetic; callers outside this module go through a timing-marked wrapper.
+pub(super) fn pick_placed_actor<'a, Boxes>(
+    actors: impl Iterator<Item = &'a ActorSnapshot>,
+    hit_boxes: impl Fn(&'a ActorSnapshot) -> Boxes,
     origin: [f32; 3],
     direction: [f32; 3],
     reach: f64,
@@ -80,7 +200,13 @@ where
     let direction = sim::normalize_direction(direction)?;
     let end = std::array::from_fn(|axis| origin[axis] + direction[axis] * reach as f32);
     actors
-        .filter(|actor| Some(actor.unique_id) != excluded_unique_id && actor_is_pickable(actor))
+        .filter(|actor| {
+            actor_is_pickable(actor)
+                && !(actor.is_unpickable_from_inside()
+                    && actor.bounding_box().is_some_and(|(min, max)| {
+                        (0..3).all(|axis| (min[axis]..=max[axis]).contains(&origin[axis]))
+                    }))
+        })
         .filter_map(|actor| {
             let (point, _) =
                 pick_box_normalized(hit_boxes(actor), actor.entity_fact.pick_radius, origin, end)?;
@@ -173,7 +299,7 @@ pub fn classify_block_hit(
     actor: Option<ActorHit>,
     origin: [f32; 3],
     block: Option<&sim::BlockHit>,
-    reach: f64,
+    range: TargetRange,
 ) -> Crosshair {
     let distance = block.map(|hit| {
         block_pick_distance(
@@ -185,21 +311,30 @@ pub fn classify_block_hit(
             ],
         )
     });
-    classify(actor, distance, reach)
+    classify(actor, distance, range)
 }
 
-/// Resolves the press target; an actor wins only when clearly in front of the block.
+/// Resolves the press target from the nearest actor and block along the ray.
+///
+/// An actor wins only when clearly in front of the block and within attack range. Outside
+/// Creative, an actor beyond that range leaves no target even when a block is nearer, unless the
+/// block itself is within attack range.
 pub fn classify(
     actor: Option<ActorHit>,
     block_distance: Option<f64>,
-    attack_reach: f64,
+    range: TargetRange,
 ) -> Crosshair {
-    let limit = block_distance.map_or(f32::INFINITY, |distance| distance as f32);
+    let open = block_distance.map_or(range.pick, |distance| distance as f32);
+    let hidden = range.far_actors_hide_blocks && open > range.attack;
     match actor {
-        Some(hit) if hit.distance as f32 + ACTOR_PICK_RADIUS < limit.min(attack_reach as f32) => {
-            Crosshair::Actor(hit)
+        Some(hit) if hidden && hit.distance as f32 > range.attack => Crosshair::Miss,
+        Some(hit) if hit.distance as f32 + ACTOR_PICK_RADIUS < open.min(range.attack) => {
+            if range.can_attack {
+                Crosshair::Actor(hit)
+            } else {
+                Crosshair::Miss
+            }
         }
-        Some(hit) if hit.distance as f32 + ACTOR_PICK_RADIUS < limit => Crosshair::Miss,
         _ if block_distance.is_some() => Crosshair::Block,
         _ => Crosshair::Miss,
     }
@@ -214,6 +349,18 @@ pub type PickBoxHit = ([f32; 3], ([f32; 3], [f32; 3]));
 
 /// Returns the first intersected inflated box and its point using the ordinary pick arithmetic.
 pub fn pick_box(
+    boxes: impl IntoIterator<Item = Observed<([f32; 3], [f32; 3])>>,
+    radius: f32,
+    origin: [f32; 3],
+    direction: [f32; 3],
+    reach: f64,
+) -> Option<PickBoxHit> {
+    let boxes = boxes.into_iter().map(Observed::into_inner);
+    pick_placed_box(boxes, radius, origin, direction, reach)
+}
+
+/// [`pick_box`] without the timing marker.
+fn pick_placed_box(
     boxes: impl IntoIterator<Item = ([f32; 3], [f32; 3])>,
     radius: f32,
     origin: [f32; 3],

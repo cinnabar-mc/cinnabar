@@ -77,10 +77,15 @@ struct Distribution {
     p99_ms: f64,
 }
 
+/// Cargo's release client with the platform's executable `suffix`.
+fn default_client(suffix: &str) -> PathBuf {
+    PathBuf::from(format!("target/release/cinnabar{suffix}"))
+}
+
 /// Parses an explicit executable and forwards arguments after `--` unchanged.
 fn parse(args: &[String]) -> Result<Options, DevtoolError> {
     let mut options = Options {
-        client: PathBuf::from("target/release/cinnabar"),
+        client: default_client(std::env::consts::EXE_SUFFIX),
         runs: 30,
         modes: vec![WARM_CACHE],
         budget_ms: 1000.0,
@@ -658,6 +663,19 @@ mod tests {
             assert!(validate_endpoint(&report, !offscreen).is_err());
         }
         assert!(validate_endpoint(&serde_json::json!({}), false).is_err());
+    }
+
+    #[test]
+    fn default_client_carries_the_platform_executable_suffix() {
+        assert_eq!(
+            default_client(".exe"),
+            Path::new("target/release/cinnabar.exe")
+        );
+        assert_eq!(default_client(""), Path::new("target/release/cinnabar"));
+        assert_eq!(
+            parse(&[]).unwrap().client,
+            default_client(std::env::consts::EXE_SUFFIX)
+        );
     }
 
     #[test]

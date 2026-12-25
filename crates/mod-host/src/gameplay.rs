@@ -13,9 +13,9 @@ use mod_api::{
 /// Retained movement output and rig, and per-frame command and cue output.
 #[derive(Default)]
 pub(super) struct WorldState {
-    /// Complete movement input from the last frame callback that completed in its frame.
-    pub movement_input: Option<crate::GameplayMovementInput>,
-    pending_movement_input: Option<crate::GameplayMovementInput>,
+    /// Movement override from the last frame callback that completed in its frame.
+    pub movement_input: Option<crate::GameplayMovementOverride>,
+    pending_movement_input: Option<crate::GameplayMovementOverride>,
     /// Sprint and sneak holds, retained like `movement_input`.
     pub movement_intents: Option<GameplayMovementIntents>,
     pending_movement_intents: Option<GameplayMovementIntents>,
@@ -230,7 +230,9 @@ pub(super) fn validate_snapshot(snapshot: Option<&GameplaySnapshot>) -> Result<(
 /// Rejects non-finite client facts before any guest can read them.
 pub(super) fn validate_facts(facts: &GameplayFacts) -> Result<()> {
     ensure!(
-        facts.movement_input.is_none_or(valid_movement_input),
+        facts
+            .movement_input
+            .is_none_or(|input| valid_axis(input.right) && valid_axis(input.forward)),
         "invalid movement input axes"
     );
     ensure!(
@@ -278,10 +280,10 @@ impl cinnabar::extension::gameplay::Host for State {
         Ok(Ok(self.gameplay_facts.movement_input.filter(|_| owned)))
     }
 
-    /// Stages a complete, bounded control vector; omission restores ordinary input.
+    /// Stages bounded axis replacements and button holds; omission restores ordinary input.
     fn set_movement_input(
         &mut self,
-        input: Option<crate::GameplayMovementInput>,
+        input: Option<crate::GameplayMovementOverride>,
     ) -> Result<Result<(), String>> {
         self.motion.write()?;
         if !self.grants.movement {
@@ -294,7 +296,12 @@ impl cinnabar::extension::gameplay::Host for State {
         {
             return Ok(Err("movement input requires focused gameplay".into()));
         }
-        if input.is_some_and(|input| !valid_movement_input(input)) {
+        if input.is_some_and(|input| {
+            ![input.right, input.forward]
+                .into_iter()
+                .flatten()
+                .all(valid_axis)
+        }) {
             return Ok(Err("movement axes must be finite and within -1..1".into()));
         }
         self.world.pending_movement_input = input;
@@ -334,7 +341,14 @@ impl cinnabar::extension::gameplay::Host for State {
     fn read_movement(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::MovementSnapshot>, String>> {
-        Ok(read_movement(self)?.map(|value| value.map(Into::into)))
+        self.gameplay_reads += 1;
+        if self.gameplay_reads > MAX_IMPORT_WRITES {
+            bail!("gameplay read budget exhausted");
+        }
+        if !self.grants.movement {
+            return Ok(Err("movement capability denied".into()));
+        }
+        Ok(Ok(self.motion.snapshot.map(Into::into)))
     }
 
     fn cancel_jump(&mut self) -> Result<Result<(), String>> {
@@ -577,27 +591,11 @@ impl cinnabar::extension::gameplay::Host for State {
     }
 }
 
-/// Reads walking facts with the same authority and allowance for every guest generation.
-pub(super) fn read_movement(
-    state: &mut State,
-) -> Result<Result<Option<GameplayMovementSnapshot>, String>> {
-    state.gameplay_reads += 1;
-    if state.gameplay_reads > MAX_IMPORT_WRITES {
-        bail!("gameplay read budget exhausted");
-    }
-    if !state.grants.movement {
-        return Ok(Err("movement capability denied".into()));
-    }
-    Ok(Ok(state.motion.snapshot))
-}
-
 #[cfg(test)]
 #[path = "gameplay_tests.rs"]
 mod tests;
 
-/// Accepts only bounded finite control lanes, including neutral and diagonal input.
-fn valid_movement_input(input: crate::GameplayMovementInput) -> bool {
-    [input.right, input.forward]
-        .iter()
-        .all(|axis| axis.is_finite() && (-1.0..=1.0).contains(axis))
+/// Accepts only a finite walking axis within -1..1.
+fn valid_axis(axis: f32) -> bool {
+    axis.is_finite() && (-1.0..=1.0).contains(&axis)
 }

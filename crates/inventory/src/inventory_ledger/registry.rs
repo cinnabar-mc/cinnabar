@@ -139,12 +139,9 @@ impl PlayerInventoryLedger {
         let (source_held, destination_held) = (source, destination);
         let (source, destination) = (&source.stack, &destination.stack);
         let distinct_network_ids = source.network_id != destination.network_id;
-        // Vanilla item matching compares block/aux identity; a
-        // nonzero block identity is an ordinary block stack, not an unknown
-        // stack shape. Count and sparse/server stack ids are not item identity.
-        if source.metadata != destination.metadata
-            || source.block_runtime_id != destination.block_runtime_id
-        {
+        // Metadata separates variants such as banner colors. Block runtime IDs are not compared:
+        // stacks of one item merge even when their block states, such as facing, differ.
+        if source.metadata != destination.metadata {
             return OccupiedStackRelation::Incompatible;
         }
         let Some(registry) = self.item_registry.as_ref() else {

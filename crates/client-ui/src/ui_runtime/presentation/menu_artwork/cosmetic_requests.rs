@@ -58,8 +58,8 @@ pub(in crate::ui_runtime::presentation) fn requested(
 impl super::UiPresentationRuntime {
     /// Starts required texture work when a selection changes even while the menu is hidden.
     pub(in crate::ui_runtime::presentation) fn sync_equipped_cosmetic_artwork(&mut self) {
-        let mut set = self.menu_artwork_set.clone();
-        set.cosmetics = requested(&self.menu_preview_model.cosmetics, &[], false);
+        let mut set = self.menu.menu_artwork_set.clone();
+        set.cosmetics = requested(&self.preview.menu_preview_model.cosmetics, &[], false);
         self.sync_artwork_set(set);
     }
 }

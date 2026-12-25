@@ -392,3 +392,12 @@ fn short_inventory_content_keeps_empty_hand_use_available() {
     assert_eq!(selected.slot, 2);
     assert!(selected.item.is_empty());
 }
+
+#[test]
+fn hand_and_verified_use_keep_their_eligibility_distinct() {
+    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(7));
+    player.inventory.set_local_selected_slot(0);
+    let ui = UiRuntime::new(7);
+    assert!(gameplay::mining::hand_interaction_selection(&player).is_some());
+    assert!(verified_use_selection(&player, &ui).is_none());
+}

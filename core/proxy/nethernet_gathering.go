@@ -48,3 +48,19 @@ func (s stunOnlySignaling) Credentials(ctx context.Context) (*nethernet.Credenti
 	}
 	return stunOnly(credentials), nil
 }
+
+// AwaitCredentials waits for the signaling service's first ICE server answer, as a fresh
+// connection's Credentials reports no servers until it arrives, and returns only its STUN URLs.
+// Without it the wrapper hides the wait a dial makes before gathering, and the dial gathers host
+// candidates only.
+func (s stunOnlySignaling) AwaitCredentials(ctx context.Context) (*nethernet.Credentials, error) {
+	awaiter, ok := s.SignalingConn.(nethernet.CredentialsAwaiter)
+	if !ok {
+		return s.Credentials(ctx)
+	}
+	credentials, err := awaiter.AwaitCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return stunOnly(credentials), nil
+}

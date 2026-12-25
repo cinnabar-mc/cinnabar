@@ -80,6 +80,7 @@ fn create_world_keeps_sidebar_scroll_independent_and_reveals_keyboard_choices() 
     );
     assert!(
         runtime
+            .menu
             .menu_scrolls
             .offsets()
             .get("world_create_general")
@@ -87,6 +88,7 @@ fn create_world_keeps_sidebar_scroll_independent_and_reveals_keyboard_choices() 
     );
     assert_eq!(
         runtime
+            .menu
             .menu_scrolls
             .offsets()
             .get("world_settings_sidebar")

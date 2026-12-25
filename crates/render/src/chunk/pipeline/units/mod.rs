@@ -1,4 +1,4 @@
-//! CPU-selected direct terrain batches. Transparency and Enhanced keep their existing paths.
+//! CPU-selected direct terrain batches. Transparency keeps its existing path.
 
 mod buffers;
 pub(in crate::chunk) mod commands;
@@ -7,6 +7,8 @@ mod prepare;
 pub(in crate::chunk) mod sources;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turning_tests;
 
 use render_model::terrain_units::{
     IndexedUnitPage, QUADS_PER_UNIT, UNITS_PER_INSTANCE, VisibleTerrainUnit,

@@ -64,18 +64,24 @@ pub fn mini_carrier() -> Arc<RuntimeUiAssets> {
 }
 
 pub(crate) fn mini_carrier_with_textures(textures: &[UiTexturePlacement]) -> Arc<RuntimeUiAssets> {
-    let files = [
+    carrier(&[("ui/server_form.json", SERVER_FORM)], textures)
+}
+
+/// Encodes `documents`, sorted by path as the format requires, with the index that lists them.
+fn carrier(documents: &[(&str, &str)], textures: &[UiTexturePlacement]) -> Arc<RuntimeUiAssets> {
+    let paths: Vec<_> = documents.iter().map(|(path, _)| *path).collect();
+    let index = serde_json::json!({ "ui_defs": paths }).to_string();
+    let files: Vec<_> = [
         ("ui/_global_variables.json", "{}"),
-        (
-            "ui/_ui_defs.json",
-            r#"{ "ui_defs": ["ui/server_form.json"] }"#,
-        ),
-        ("ui/server_form.json", SERVER_FORM),
+        ("ui/_ui_defs.json", index.as_str()),
     ]
+    .iter()
+    .chain(documents)
     .map(|(path, text)| UiFile {
-        path: path.into(),
+        path: (*path).into(),
         bytes: text.as_bytes().into(),
-    });
+    })
+    .collect();
     let page = UiAtlasPage {
         width: 4,
         height: 4,
@@ -83,6 +89,168 @@ pub(crate) fn mini_carrier_with_textures(textures: &[UiTexturePlacement]) -> Arc
     };
     let bytes = encode_ui_catalog([1; 32], &[page], textures, &[], &files).unwrap();
     Arc::new(RuntimeUiAssets::decode(&bytes).unwrap())
+}
+
+/// A fixture grid of item cells: its collection, `[columns, rows]` and top-left corner in GUI px.
+type CellGrid = (&'static str, [u32; 2], [u32; 2]);
+
+/// The width and height of a fixture item cell in GUI px.
+const CELL: u32 = 18;
+
+/// A screen document in vanilla's collections. Each item cell is a button that draws its icon and
+/// stack count, and presses between the grids reach nothing.
+fn container_document(namespace: &str, screens: &[(&str, &[CellGrid])]) -> String {
+    let mut document = serde_json::Map::new();
+    document.insert("namespace".into(), namespace.into());
+    for (screen, grids) in screens {
+        let mut controls = Vec::new();
+        for (collection, [columns, rows], offset) in *grids {
+            let binding = |name: &str| {
+                serde_json::json!([{"binding_type": "collection",
+                    "binding_collection_name": collection, "binding_name": name}])
+            };
+            document.insert(
+                format!("{collection}_cell"),
+                serde_json::json!({"type": "button", "size": [CELL, CELL], "controls": [
+                    {"icon": {"type": "custom", "renderer": "inventory_item_renderer",
+                        "size": [16, 16], "bindings": binding("#item_renderer_data")}},
+                    {"count": {"type": "label", "text": "#inventory_stack_count",
+                        "localize": false, "bindings": binding("#inventory_stack_count")}}
+                ]}),
+            );
+            controls.push(serde_json::json!({(*collection): {
+                "type": "grid", "size": [columns * CELL, rows * CELL], "offset": offset,
+                "anchor_from": "top_left", "anchor_to": "top_left",
+                "grid_dimensions": [columns, rows], "collection_name": collection,
+                "grid_item_template": format!("{namespace}.{collection}_cell")
+            }}));
+        }
+        document.insert(
+            (*screen).into(),
+            serde_json::json!({"type": "screen", "controls": controls}),
+        );
+    }
+    serde_json::Value::Object(document).to_string()
+}
+
+/// A carrier holding the personal inventory, crafting table and chest screens, so container tests
+/// draw and press real engine cells without the installed carriers.
+pub fn container_carrier() -> Arc<RuntimeUiAssets> {
+    const INVENTORY: CellGrid = ("inventory_items", [9, 3], [20, 140]);
+    const HOTBAR: CellGrid = ("hotbar_items", [9, 1], [20, 200]);
+    const RESULT: CellGrid = ("crafting_output_items", [1, 1], [180, 30]);
+    let chest = container_document(
+        "chest",
+        &[
+            (
+                "small_chest_screen",
+                &[("container_items", [9, 3], [20, 20]), INVENTORY, HOTBAR],
+            ),
+            (
+                "large_chest_screen",
+                &[("container_items", [9, 6], [20, 20]), INVENTORY, HOTBAR],
+            ),
+        ],
+    );
+    let crafting = container_document(
+        "crafting",
+        &[
+            (
+                "inventory_screen",
+                &[
+                    ("armor_items", [1, 4], [20, 20]),
+                    ("offhand_items", [1, 1], [60, 20]),
+                    ("crafting_input_items", [2, 2], [100, 20]),
+                    RESULT,
+                    INVENTORY,
+                    HOTBAR,
+                ],
+            ),
+            (
+                "crafting_screen",
+                &[
+                    ("crafting_input_items", [3, 3], [100, 20]),
+                    RESULT,
+                    INVENTORY,
+                    HOTBAR,
+                ],
+            ),
+        ],
+    );
+    carrier(
+        &[
+            ("ui/chest.json", chest.as_str()),
+            ("ui/crafting.json", crafting.as_str()),
+        ],
+        &[],
+    )
+}
+
+/// A presentation over [`container_carrier`] that has drawn nothing, as in gameplay.
+pub fn undrawn_container() -> UiPresentationRuntime {
+    let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+    presentation
+        .enable_json_ui_inline(container_carrier())
+        .unwrap();
+    presentation
+}
+
+/// A presentation that last drew a throwaway session's container at `size`: a chest with
+/// `storage` slots, else the personal inventory. Input tests press its cells.
+pub fn drawn_container(storage: Option<usize>, size: [u32; 2]) -> UiPresentationRuntime {
+    use protocol::{
+        ContainerIdentity, ContainerOpenEvent, InventoryContentEvent, InventoryEvent,
+        NetworkItemStack,
+    };
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = inventory_session(&mut player);
+    if let Some(slots) = storage {
+        let window = ContainerIdentity::window(7);
+        let open = InventoryEvent::Open(ContainerOpenEvent {
+            container: window,
+            window_type: protocol::WINDOW_TYPE_CONTAINER,
+            position: [0, 64, 0],
+            runtime_entity_id: -1,
+        });
+        let content = InventoryEvent::Content(InventoryContentEvent {
+            container: ContainerIdentity {
+                slot_type: Some(protocol::CONTAINER_NAME_LEVEL_ENTITY),
+                ..window
+            },
+            slots: vec![NetworkItemStack::empty(); slots].into(),
+            storage_item: NetworkItemStack::empty(),
+        });
+        for (sequence, event) in [(1, open), (2, content)] {
+            runtime
+                .enqueue_inventory_event(&mut player, 1, sequence, event)
+                .unwrap();
+        }
+        runtime.drain_pending_inventory(&mut player);
+    } else {
+        runtime.toggle_inventory(&mut player, None);
+    }
+    let mut presentation = undrawn_container();
+    presentation
+        .build(&player, &runtime, 0, size, ui::DpiScale::new(1.0).unwrap())
+        .unwrap();
+    assert!(
+        presentation.engine_container_frame().is_some(),
+        "the fixture draws its container"
+    );
+    presentation
+}
+
+/// The window-logical point that presses `cell` in the container `presentation` last drew.
+pub fn container_cell_point(
+    presentation: &UiPresentationRuntime,
+    cell: ui_screens::container_actions::InventoryCellHit,
+) -> [f32; 2] {
+    let (_, gui) = presentation
+        .inventory_screen_cells()
+        .into_iter()
+        .find(|(hit, _)| *hit == cell)
+        .unwrap_or_else(|| panic!("{cell:?} is not drawn"));
+    presentation.engine_container_logical_point(gui).unwrap()
 }
 
 /// Enables the minimal carrier on a deterministic font fixture.
@@ -152,6 +320,92 @@ pub fn inventory_session(player_runtime: &mut player_state::PlayerState) -> UiRu
     runtime
 }
 
+/// Opens the personal inventory over a bundle in the first hotbar slot. It holds one stack of
+/// stones for each of `counts`, oldest first.
+pub fn bundle_session(player_runtime: &mut player_state::PlayerState, counts: &[u16]) -> UiRuntime {
+    use protocol::{
+        ContainerIdentity, InventoryContentEvent, InventoryEvent, ItemComponents,
+        ItemRegistryEntry, ItemRegistryVersion, NetworkItemStack,
+    };
+    const BUNDLE: i32 = 9000;
+    const STONE: i32 = 9001;
+    const CONTENTS: u32 = 7;
+
+    let entry = |identifier: &str, network_id, components: Option<ItemComponents>| {
+        let canonical_empty_component_data = components.is_none();
+        ItemRegistryEntry {
+            components: components.map(Arc::new),
+            identifier: identifier.into(),
+            network_id,
+            component_based: false,
+            version: ItemRegistryVersion::Legacy,
+            component_digest: [0; 32],
+            negotiated_max_stack_size: Some(64),
+            canonical_empty_component_data,
+            item_tags: Arc::from([]),
+        }
+    };
+    let stack = |network_id, stack_network_id, count| NetworkItemStack {
+        network_id,
+        stack_network_id,
+        count,
+        ..NetworkItemStack::empty()
+    };
+    let mut extra_data = vec![255, 255, 1, 10, 0, 0, 3, 9, 0];
+    extra_data.extend(b"bundle_id");
+    extra_data.extend(CONTENTS.to_le_bytes());
+    extra_data.push(0);
+    let bundle = NetworkItemStack {
+        extra_data: extra_data.into(),
+        ..stack(BUNDLE, 90, 1)
+    };
+    let mut slots = vec![NetworkItemStack::empty(); protocol::PLAYER_INVENTORY_SLOTS as usize];
+    slots[0] = bundle.clone();
+
+    let mut runtime = inventory_session(player_runtime);
+    let ledger = runtime.inventory_ledger_mut(player_runtime);
+    ledger.apply_registry(&protocol::ItemRegistryEvent {
+        entries: Arc::from([
+            entry(
+                "fixture:bundle",
+                BUNDLE,
+                Some(ItemComponents {
+                    storage_container: true,
+                    ..ItemComponents::default()
+                }),
+            ),
+            entry("fixture:stone", STONE, None),
+        ]),
+    });
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(0),
+        slots: slots.into(),
+        storage_item: NetworkItemStack::empty(),
+    }));
+    runtime.toggle_inventory(player_runtime, None);
+    let ledger = runtime.inventory_ledger_mut(player_runtime);
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
+        container: ContainerIdentity::window(2),
+        window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
+        position: [0, 0, 0],
+        runtime_entity_id: -1,
+    }));
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity {
+            window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
+            slot_type: Some(protocol::CONTAINER_NAME_DYNAMIC),
+            dynamic_id: Some(CONTENTS),
+        },
+        slots: (100..)
+            .zip(counts)
+            .map(|(id, count)| stack(STONE, id, *count))
+            .collect(),
+        storage_item: bundle,
+    }));
+    runtime
+}
+
 /// Creates a creative inventory with a deterministic grouped catalog.
 pub fn creative_with(player_runtime: &mut player_state::PlayerState, count: u32) -> UiRuntime {
     use protocol::{CreativeCategory, CreativeContentEvent, CreativeGroup, CreativeItem};
@@ -165,31 +419,34 @@ pub fn creative_with(player_runtime: &mut player_state::PlayerState, count: u32)
         CreativeCategory::Equipment,
         CreativeCategory::Items,
     ];
-    let group = |category: CreativeCategory, name: &str| CreativeGroup {
+    let stack = |network_id| protocol::NetworkItemStack {
+        network_id,
+        count: 1,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let group = |category: CreativeCategory, name: &str, icon: Option<i32>| CreativeGroup {
         category,
         name: name.into(),
-        icon: None,
+        icon: icon.map(stack),
     };
     let mut groups: Vec<CreativeGroup> = categories
         .iter()
-        .map(|category| group(*category, ""))
+        .map(|category| group(*category, "", None))
         .collect();
     groups.push(group(
         CreativeCategory::Construction,
         "itemGroup.name.planks",
+        Some(1),
     ));
     groups.push(group(
         CreativeCategory::Construction,
         "itemGroup.name.stone",
+        Some(21),
     ));
     let items = (0..count)
         .map(|index| CreativeItem {
             creative_network_id: index + 1,
-            stack: protocol::NetworkItemStack {
-                network_id: 1 + index as i32,
-                count: 1,
-                ..protocol::NetworkItemStack::empty()
-            },
+            stack: stack(1 + index as i32),
             group: match index {
                 0..20 if index % 4 == 0 => 4,
                 20..40 if index % 4 == 0 => 5,
@@ -210,8 +467,7 @@ pub fn creative_with(player_runtime: &mut player_state::PlayerState, count: u32)
 }
 
 pub use crate::ui_runtime::presentation::forms::test_support::{
-    draw_menu_actions, settings_section_index, settings_view, snapshot_menu, snapshot_menu_after,
-    snapshot_menu_at, snapshot_menu_vanilla,
+    draw_menu_actions, settings_section_index, settings_view, snapshot_menu,
 };
 
 pub use crate::ui_runtime::presentation::{

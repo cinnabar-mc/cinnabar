@@ -1,20 +1,19 @@
-//! Look input feel: vanilla's mouse look curve, analog look scaling, frame-rate normalization and
-//! cinematic smoothing. The analog curve's shape and magnitudes are provisional.
+//! Look input feel: vanilla's mouse and controller look curve, touch look scaling and cinematic
+//! smoothing. The touch curve's shape and magnitudes are provisional.
 
 use bevy::prelude::{Resource, Vec2};
-use semantic_input::{DEFAULT_MOUSE_SENSITIVITY, InputMode};
+use semantic_input::DEFAULT_LOOK_SENSITIVITY;
 
 /// Vanilla's game sensitivity before the sensitivity option first reports a change.
 const DEFAULT_GAME_SENSITIVITY: f32 = 0.628;
 /// Writes closer than this to a vanilla float option's value are ignored.
 const OPTION_EPSILON: f32 = 0.001;
-const ANALOG_DEGREES_PER_UNIT_AT_UNIT_CURVE: f32 = 0.15;
-/// Multiplier at which the analog sensitivity slider reads 100%.
+const TOUCH_DEGREES_PER_UNIT_AT_UNIT_CURVE: f32 = 0.15;
+/// Multiplier at which the touch sensitivity slider reads 100%.
 const SLIDER_FULL_MULTIPLIER: f32 = 2.0;
-const ANALOG_REFERENCE_HZ: f32 = 60.0;
 const CINEMATIC_SECONDS_PER_E_FOLD: f32 = 0.06;
 
-/// Vanilla's derived game sensitivity, which sets the mouse look curve.
+/// Vanilla's derived game sensitivity for one input mode, which sets its look curve.
 ///
 /// It is recomputed only when the sensitivity option changes, so an option still at its default
 /// leaves the separate game-sensitivity default in place.
@@ -27,7 +26,7 @@ pub struct GameSensitivity {
 impl Default for GameSensitivity {
     fn default() -> Self {
         Self {
-            sensitivity: DEFAULT_MOUSE_SENSITIVITY,
+            sensitivity: DEFAULT_LOOK_SENSITIVITY,
             value: DEFAULT_GAME_SENSITIVITY,
         }
     }
@@ -65,45 +64,49 @@ pub fn mouse_turn_degrees(counts: Vec2, window_width: u32, game_sensitivity: f32
     if window_width == 0 {
         return Vec2::ZERO;
     }
-    let curve = game_sensitivity * 0.6 + 0.15;
-    let curve = curve * curve * curve * 9600.0;
-    counts / window_width as f32 * curve * 0.3
+    counts / window_width as f32 * sensitivity_curve(game_sensitivity) * 0.3
 }
 
-/// Degrees per analog look unit for a sensitivity slider fraction in `0..=1`.
+/// Degrees a stick held at `deflection` for `seconds` turns the view, in vanilla's f32 order.
+///
+/// Vanilla turns by elapsed time, so the rate does not follow frame rate, and yaws slower than it
+/// pitches.
 #[must_use]
-fn analog_degrees_per_look_unit(slider: f32) -> f32 {
+pub fn gamepad_turn_degrees(deflection: Vec2, seconds: f32, game_sensitivity: f32) -> Vec2 {
+    let turn = deflection * seconds * 0.45 * sensitivity_curve(game_sensitivity) * 0.3;
+    Vec2::new(turn.x * 0.7, turn.y)
+}
+
+/// Vanilla's cubic look curve over the derived game sensitivity.
+fn sensitivity_curve(game_sensitivity: f32) -> f32 {
+    let curve = game_sensitivity * 0.6 + 0.15;
+    curve * curve * curve * 9600.0
+}
+
+/// Degrees per touch look unit for a sensitivity slider fraction in `0..=1`.
+#[must_use]
+fn touch_degrees_per_look_unit(slider: f32) -> f32 {
     let slider = if slider.is_finite() {
         slider.clamp(0.0, 1.0)
     } else {
         0.5
     };
     let curve = slider * 0.6 + 0.2;
-    curve * curve * curve * 8.0 * ANALOG_DEGREES_PER_UNIT_AT_UNIT_CURVE
+    curve * curve * curve * 8.0 * TOUCH_DEGREES_PER_UNIT_AT_UNIT_CURVE
 }
 
-/// Factor turning the router's already-multiplied analog look delta into degrees.
+/// Factor turning the router's already-multiplied touch look delta into degrees.
 ///
-/// The router scales raw analog input by the linear multiplier; dividing it back out
+/// The router scales touch input by the linear multiplier; dividing it back out
 /// lets the slider curve, not the multiplier, set the final angle.
 #[must_use]
-pub fn analog_degrees_per_routed_unit(multiplier: f32) -> f32 {
+pub fn touch_degrees_per_routed_unit(multiplier: f32) -> f32 {
     let multiplier = if multiplier.is_finite() && multiplier > 0.0 {
         multiplier
     } else {
         1.0
     };
-    analog_degrees_per_look_unit(multiplier / SLIDER_FULL_MULTIPLIER) / multiplier
-}
-
-/// Analog sticks report a per-frame delta; scale it so turn rate does not follow frame rate.
-#[must_use]
-pub fn analog_frame_scale(mode: InputMode, delta_seconds: f32) -> f32 {
-    if mode == InputMode::GamePad && delta_seconds.is_finite() && delta_seconds > 0.0 {
-        (delta_seconds * ANALOG_REFERENCE_HZ).min(8.0)
-    } else {
-        1.0
-    }
+    touch_degrees_per_look_unit(multiplier / SLIDER_FULL_MULTIPLIER) / multiplier
 }
 
 /// Scales scoped turns using the held item's damping and the selected input mode's option.
@@ -178,7 +181,7 @@ mod tests {
     /// The default slider once turned exact 0.15-degree steps, which servers flag as rounded aim.
     #[test]
     fn default_mouse_turn_is_not_a_round_step() {
-        let game = after_writes(&[DEFAULT_MOUSE_SENSITIVITY]);
+        let game = after_writes(&[DEFAULT_LOOK_SENSITIVITY]);
         assert_eq!(game, DEFAULT_GAME_SENSITIVITY);
         for width in [1280, 1920, 2560, 3024] {
             for counts in 1..=40 {
@@ -203,25 +206,46 @@ mod tests {
     }
 
     #[test]
-    fn analog_curve_is_monotonic_and_cancels_the_router_multiplier() {
-        assert!(analog_degrees_per_look_unit(0.25) < analog_degrees_per_look_unit(0.75));
-        assert_eq!(
-            analog_degrees_per_look_unit(2.0),
-            analog_degrees_per_look_unit(1.0)
-        );
-        assert_eq!(
-            analog_degrees_per_look_unit(f32::NAN),
-            analog_degrees_per_look_unit(0.5)
-        );
-        assert!((analog_degrees_per_routed_unit(1.0) - 0.15).abs() < 1e-6);
-        assert!(analog_degrees_per_routed_unit(f32::NAN).is_finite());
+    fn gamepad_turn_matches_vanilla_degrees_per_second() {
+        let rate = |writes: &[f32]| gamepad_turn_degrees(Vec2::ONE, 1.0, after_writes(writes));
+        for (writes, yaw, pitch) in [
+            (&[0.0][..], 3.061_8, 4.374),
+            (&[0.5], 132.63, 189.47),
+            (&[1.0], 267.05, 381.50),
+        ] {
+            let turned = rate(writes);
+            assert!(
+                (turned.x - yaw).abs() < 0.01,
+                "{writes:?} yaws {}",
+                turned.x
+            );
+            assert!(
+                (turned.y - pitch).abs() < 0.01,
+                "{writes:?} pitches {}",
+                turned.y
+            );
+        }
+        let half = gamepad_turn_degrees(Vec2::new(0.5, -0.5), 1.0, after_writes(&[]));
+        assert!((half - rate(&[]) * Vec2::new(0.5, -0.5)).length() < 1e-3);
     }
 
+    /// Touch look keeps its own provisional feel, whatever controllers do.
     #[test]
-    fn only_gamepad_deltas_scale_with_frame_time() {
-        assert_eq!(analog_frame_scale(InputMode::KeyboardMouse, 0.5), 1.0);
-        assert!((analog_frame_scale(InputMode::GamePad, 1.0 / 60.0) - 1.0).abs() < 1e-6);
-        assert!(analog_frame_scale(InputMode::GamePad, 1.0 / 120.0) < 1.0);
+    fn touch_curve_is_monotonic_and_cancels_the_router_multiplier() {
+        assert!(touch_degrees_per_look_unit(0.25) < touch_degrees_per_look_unit(0.75));
+        assert_eq!(
+            touch_degrees_per_look_unit(2.0),
+            touch_degrees_per_look_unit(1.0)
+        );
+        assert_eq!(
+            touch_degrees_per_look_unit(f32::NAN),
+            touch_degrees_per_look_unit(0.5)
+        );
+        for (multiplier, degrees) in [(0.5, 0.103), (1.0, 0.15), (2.0, 0.307_2)] {
+            let actual = touch_degrees_per_routed_unit(multiplier);
+            assert!((actual - degrees).abs() < 1e-4, "{multiplier}: {actual}");
+        }
+        assert!(touch_degrees_per_routed_unit(f32::NAN).is_finite());
     }
 
     #[test]

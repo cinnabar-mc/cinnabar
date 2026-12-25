@@ -21,7 +21,7 @@ fn capture_legacy(
     *capture = default();
     let functions = functions.read();
     let view = views.iter().next().unwrap();
-    let camera = pipeline::solid::solid_cull_camera(view, false);
+    let camera = pipeline::solid::solid_cull_camera(view);
     for phase in phases.0.values() {
         for ((key, _), bin) in &phase.non_mesh_items {
             let stream = match pipeline::opaque::timing_category(&functions, key.draw_function) {
@@ -345,7 +345,12 @@ fn source_snapshot(
     world: &mut World,
     entities: &[Entity],
     previous: Option<&UnitSources>,
+    changed: &[Entity],
 ) -> UnitSources {
+    let mut changes = crate::chunk::pipeline::batches::TerrainBatchChanges::default();
+    for &entity in changed {
+        changes.record(entity, Some(MainEntity::from(entity)));
+    }
     let mut state = bevy::ecs::system::SystemState::<Query<&GpuChunkAllocation>>::new(world);
     let allocations = state.get(world).unwrap();
     let drawable = entities
@@ -359,21 +364,21 @@ fn source_snapshot(
             )
         })
         .collect::<Vec<_>>();
-    UnitSources::build(&drawable, &allocations, previous)
+    UnitSources::build(&drawable, &allocations, previous, &changes)
 }
 
 #[test]
 fn source_refresh_reuses_unchanged_descriptors_and_invalidates_reused_addresses() {
     let mut world = World::new();
     let [a, b] = [(); 2].map(|_| world.spawn(mixed_allocation()).id());
-    let first = source_snapshot(&mut world, &[a, b], None);
+    let first = source_snapshot(&mut world, &[a, b], None, &[]);
     world.get_mut::<GpuChunkAllocation>(a).unwrap().generation += 1;
-    let changed = source_snapshot(&mut world, &[a, b], Some(&first));
+    let changed = source_snapshot(&mut world, &[a, b], Some(&first), &[a]);
     for stream in 0..4 {
-        let old_a = &first.streams[stream][first.lookup[stream][&a]];
-        let new_a = &changed.streams[stream][changed.lookup[stream][&a]];
-        let old_b = &first.streams[stream][first.lookup[stream][&b]];
-        let new_b = &changed.streams[stream][changed.lookup[stream][&b]];
+        let old_a = first.section(stream, a).unwrap();
+        let new_a = changed.section(stream, a).unwrap();
+        let old_b = first.section(stream, b).unwrap();
+        let new_b = changed.section(stream, b).unwrap();
         assert!(!Arc::ptr_eq(old_a, new_a));
         assert!(Arc::ptr_eq(old_b, new_b));
         assert!(
@@ -388,14 +393,14 @@ fn source_refresh_reuses_unchanged_descriptors_and_invalidates_reused_addresses(
         .get_mut::<GpuChunkAllocation>(a)
         .unwrap()
         .metadata_index = 21;
-    let relocated = source_snapshot(&mut world, &[a, b], Some(&changed));
+    let relocated = source_snapshot(&mut world, &[a, b], Some(&changed), &[a]);
     for stream in 0..4 {
-        let source = &relocated.streams[stream][relocated.lookup[stream][&a]];
+        let source = relocated.section(stream, a).unwrap();
         assert!(source.units.iter().all(|unit| unit.origin_slot == 21));
     }
     // A removed source cannot remain reachable through the cached section lookup.
-    let removed = source_snapshot(&mut world, &[b], Some(&relocated));
-    assert!(removed.lookup.iter().all(|lookup| !lookup.contains_key(&a)));
+    let removed = source_snapshot(&mut world, &[b], Some(&relocated), &[]);
+    assert!((0..4).all(|stream| removed.section(stream, a).is_none()));
 }
 
 impl TerrainUnitBatches {
@@ -454,7 +459,7 @@ fn opaque_streams_draw_solid_before_cutout_whichever_section_comes_first() {
     drawable[0].model = false;
     drawable[0].depth_liquid = false;
     assert!(drawable[0].cutout && drawable[1].solid);
-    let sources = UnitSources::build(&drawable, &allocations, None);
+    let sources = UnitSources::build(&drawable, &allocations, None, &default());
     assert_eq!(sources.order, [0, 1, 2, 3]);
 }
 
@@ -505,7 +510,7 @@ fn prepared_solid_sections_are_submitted_nearest_first() {
     let view = batches.views.values().next().unwrap();
     let eye = view.camera.unwrap();
     let distance = |entity: &Entity| {
-        let section = &view.sources.streams[0][view.sources.lookup[0][entity]];
+        let section = view.sources.section(0, *entity).unwrap();
         let origin = chunk_origin(section.key);
         (0..3)
             .map(|axis| f64::from(origin[axis]) + 8.0 - eye[axis])

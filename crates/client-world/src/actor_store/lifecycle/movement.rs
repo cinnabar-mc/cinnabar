@@ -19,6 +19,8 @@ impl ActorStore {
         if !self.admit_local_vehicle_move(&movement) {
             return ActorApplyResult::Updated;
         }
+        // A held hook keeps its poses, so its line does not swing out to the server's position.
+        let snaps = movement.teleported && !self.holds_fishing_hook(movement.runtime_id);
         let Some(actor) = self.actors.get_mut(&movement.runtime_id) else {
             return ActorApplyResult::MissingActor;
         };
@@ -27,12 +29,12 @@ impl ActorStore {
             return ActorApplyResult::Updated;
         }
         let Some(duration) = super::movement_interpolation::duration(movement.interpolation) else {
-            let previous = self.ignored_movement_components;
-            self.ignored_movement_components = previous.saturating_add(1);
-            if previous == 0 || self.ignored_movement_components / 64 > previous / 64 {
+            let previous = self.skips.ignored_movement_components;
+            self.skips.ignored_movement_components = previous.saturating_add(1);
+            if previous == 0 || self.skips.ignored_movement_components / 64 > previous / 64 {
                 tracing::warn!(
                     "ignored unsupported actor movement duration (total {})",
-                    self.ignored_movement_components
+                    self.skips.ignored_movement_components
                 );
             }
             return ActorApplyResult::Updated;
@@ -86,12 +88,12 @@ impl ActorStore {
         merge(&mut received.yaw, movement.yaw);
         merge(&mut received.head_yaw, movement.head_yaw);
         if ignored > 0 {
-            let previous = self.ignored_movement_components;
-            self.ignored_movement_components = previous.saturating_add(ignored);
-            if previous == 0 || self.ignored_movement_components / 64 > previous / 64 {
+            let previous = self.skips.ignored_movement_components;
+            self.skips.ignored_movement_components = previous.saturating_add(ignored);
+            if previous == 0 || self.skips.ignored_movement_components / 64 > previous / 64 {
                 tracing::warn!(
                     "ignored non-finite actor movement components: {}",
-                    self.ignored_movement_components
+                    self.skips.ignored_movement_components
                 );
             }
         }
@@ -129,7 +131,7 @@ impl ActorStore {
                 received,
                 duration,
                 movement.interpolation.force_completion,
-                movement.teleported,
+                snaps,
             );
         }
         actor.movement_revision = sequence;
@@ -145,9 +147,6 @@ impl ActorStore {
         }
         if movement.teleported {
             self.animation.mark_reset(movement.runtime_id);
-            if let Some(lifetime) = self.lifetime(movement.runtime_id) {
-                self.actions.reset_on_teleport(lifetime);
-            }
         }
         ActorApplyResult::Updated
     }

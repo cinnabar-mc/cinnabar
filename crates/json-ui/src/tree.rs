@@ -136,6 +136,14 @@ pub struct ResolvedControl {
 }
 
 impl ResolvedControl {
+    /// Whether the control lays its children out as grid cells.
+    pub(crate) fn is_grid(&self) -> bool {
+        matches!(
+            self.control_type.as_deref(),
+            Some("grid" | "grid_page_indicator")
+        )
+    }
+
     /// First direct child with the given instance name.
     pub fn child(&self, name: &str) -> Option<&ResolvedControl> {
         self.children.iter().find(|child| child.name == name)

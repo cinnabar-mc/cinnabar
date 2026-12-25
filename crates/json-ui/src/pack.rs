@@ -1,11 +1,13 @@
 //! Catalogs built from indexed in-memory JSON definition bytes (the compiled carrier) and the
-//! resource-pack overlay a joined server applies on top. An overlay control with
-//! the same namespace and name as an existing one merges into it: each property
-//! it names replaces the old value, a `controls` array replaces the children, and
-//! `modifications` edits arrays in place (insert/remove/replace/move/swap by
-//! control name for `controls`, by a `where` field match for other arrays). A
-//! control the base lacks is simply added. A different explicit `@base` starts a
-//! new definition, without the previous definition's properties or children.
+//! resource-pack overlay a joined server applies on top. An overlay file keeps the
+//! namespace of the first file at its path. Its control with the same name as an
+//! existing one merges into it: each non-null property it names replaces the old
+//! value, a `controls` array replaces the children, and `modifications` edits arrays
+//! in place (insert/remove/replace/move/swap by control name for `controls`, by a
+//! `where` field match for other arrays) once the whole file has merged, deepest
+//! control first. A control the base lacks is simply added. A different explicit
+//! `@base` starts a new definition, without the previous definition's properties or
+//! children. A `texture` authored beside `uv` or `uv_size` is kept per layer.
 //! Overlay `_global_variables.json` values override the base's.
 
 use std::collections::BTreeMap;
@@ -15,6 +17,8 @@ use serde_json::{Map, Value};
 
 use crate::catalog::{Catalog, LoadError, RawControl, child_controls, parse_ui_defs, split_key};
 use crate::json5;
+
+pub(crate) mod texture;
 
 /// The pack-relative global variable document.
 pub const GLOBAL_VARIABLES_PATH: &str = "ui/_global_variables.json";
@@ -168,10 +172,9 @@ impl Catalog {
                 continue;
             }
             if let Value::Object(object) = value
-                && let Some(namespace) = object
-                    .get("namespace")
-                    .and_then(Value::as_str)
-                    .or_else(|| self.file_namespace(path))
+                && let Some(namespace) = self
+                    .file_namespace(path)
+                    .or_else(|| object.get("namespace").and_then(Value::as_str))
             {
                 visit(namespace, &object);
             }
@@ -185,43 +188,64 @@ impl Catalog {
         let Value::Object(object) = value else {
             return self.note(format!("pack {entry}: top level is not an object"));
         };
-        // A file overriding a vanilla path may omit the namespace it extends.
-        let namespace = match object.get("namespace") {
-            Some(Value::String(namespace)) => namespace.clone(),
-            _ => self
-                .file_namespace(entry)
-                .unwrap_or(crate::catalog::ROOT_NAMESPACE)
-                .to_owned(),
+        // The first file at a path names the namespace; later layers only merge into it.
+        let namespace = match (self.file_namespace(entry), object.get("namespace")) {
+            (Some(namespace), _) => namespace.to_owned(),
+            (None, Some(Value::String(namespace))) => namespace.clone(),
+            (None, _) => crate::catalog::ROOT_NAMESPACE.to_owned(),
         };
         self.remember_file_namespace(entry, &namespace);
+        let layer = self.file_layer(entry);
+        let mut diagnostics = Vec::new();
+        let mut edits: Vec<(&str, &[Value])> = Vec::new();
         for (key, body) in &object {
-            if key == "namespace" {
+            if key == "namespace" || body.is_null() {
                 continue;
             }
-            let mut diagnostics = Vec::new();
-            // `parent/child` addresses a nested control by instance names.
-            if let Some((top, rest)) = key.split_once('/') {
-                let target = self
-                    .lookup_mut(&namespace, top)
-                    .and_then(|control| descendant(control, rest));
-                match target {
-                    Some(existing) => merge_into(existing, None, body, &mut diagnostics),
-                    None => diagnostics.push(format!("{key}: nested control not found")),
-                }
-            } else {
-                let (name, base) = split_key(key);
-                match self.lookup_mut(&namespace, &name) {
-                    Some(existing) => merge_into(existing, base, body, &mut diagnostics),
-                    None => {
-                        let control =
-                            RawControl::from_entry(&namespace, key, body, &mut diagnostics);
-                        self.insert(control);
+            match self.overlay_target(&namespace, key) {
+                Some(existing) => {
+                    let base = if key.contains('/') {
+                        None
+                    } else {
+                        split_key(key).1
+                    };
+                    merge_into(existing, base, body, layer, &mut diagnostics);
+                    if let Some(Value::Array(items)) = body.get("modifications") {
+                        edits.push((key.as_str(), items.as_slice()));
                     }
                 }
+                None if key.contains('/') => {
+                    diagnostics.push(format!("{key}: nested control not found"));
+                }
+                None => {
+                    self.insert(RawControl::from_entry(
+                        &namespace,
+                        key,
+                        body,
+                        &mut diagnostics,
+                    ));
+                }
             }
-            for message in diagnostics {
-                self.note(format!("pack {entry}: {message}"));
+        }
+        // A nested edit runs before an ancestor's edit can replace or remove its control.
+        edits.sort_by_key(|(key, _)| std::cmp::Reverse(key.matches('/').count()));
+        for (key, items) in edits {
+            match self.overlay_target(&namespace, key) {
+                Some(control) => apply_modifications(control, items, &mut diagnostics),
+                None => diagnostics.push(format!("{key}: nested control not found")),
             }
+        }
+        for message in diagnostics {
+            self.note(format!("pack {entry}: {message}"));
+        }
+    }
+
+    /// The existing control an overlay key addresses: `name@base`, or `parent/child` by
+    /// instance names.
+    fn overlay_target(&mut self, namespace: &str, key: &str) -> Option<&mut RawControl> {
+        match key.split_once('/') {
+            Some((top, rest)) => descendant(self.lookup_mut(namespace, top)?, rest),
+            None => self.lookup_mut(namespace, &split_key(key).0),
         }
     }
 }
@@ -233,11 +257,13 @@ fn descendant<'a>(control: &'a mut RawControl, path: &str) -> Option<&'a mut Raw
     })
 }
 
-/// Merge a valid overlay body, discarding the old definition when its template changes.
+/// Merge a valid overlay body except its `modifications`, discarding the old definition
+/// when its template changes.
 fn merge_into(
     existing: &mut RawControl,
     base: Option<String>,
     body: &Value,
+    layer: usize,
     diagnostics: &mut Vec<String>,
 ) {
     let body = match body {
@@ -260,13 +286,11 @@ fn merge_into(
             &Value::Object(body.clone()),
             diagnostics,
         );
-        if let Some(Value::Array(items)) = body.get("modifications") {
-            apply_modifications(existing, items, diagnostics);
-        }
         return;
     }
     for (property, value) in body {
         match property.as_str() {
+            _ if value.is_null() => {}
             "controls" if value.is_string() => {
                 existing.children.clear();
                 existing.has_controls = true;
@@ -277,17 +301,42 @@ fn merge_into(
                 existing.has_controls = true;
                 existing.children = child_controls(&existing.owner_ns, value, diagnostics);
             }
-            "modifications" => {}
-            _ => merge_value(existing.props.entry(property.clone()), value),
+            _ => merge_ui_member(&mut existing.props, body, property, value, layer),
         }
-    }
-    // Modifications run after the overlay's ordinary properties have merged.
-    if let Some(Value::Array(items)) = body.get("modifications") {
-        apply_modifications(existing, items, diagnostics);
     }
 }
 
-/// Pack-layer merge: objects merge member by member, anything else replaces.
+/// Merges one member of a UI document's object `new` into `old`. Objects merge member by
+/// member, `null` keeps the old value, and `modifications` never merges as data.
+fn merge_ui_member(
+    old: &mut Map<String, Value>,
+    new: &Map<String, Value>,
+    property: &str,
+    value: &Value,
+    layer: usize,
+) {
+    if value.is_null() || property == "modifications" {
+        return;
+    }
+    let key = if property == texture::PROPERTY && texture::is_uv_mapped(new) {
+        texture::layer_key(old, layer)
+    } else {
+        property.to_owned()
+    };
+    match (old.get_mut(&key), value) {
+        (Some(Value::Object(old)), Value::Object(new)) => {
+            for (property, value) in new {
+                merge_ui_member(old, new, property, value, layer);
+            }
+        }
+        _ => {
+            old.insert(key, value.clone());
+        }
+    }
+}
+
+/// Global-variable merge: objects merge member by member, anything else, even `null`,
+/// replaces.
 fn merge_value(slot: serde_json::map::Entry<'_>, value: &Value) {
     use serde_json::map::Entry;
     match (slot, value) {
@@ -820,10 +869,15 @@ mod tests {
     // Null, string and absent targets have no elements; the result rebuilds from insertions.
     #[test]
     fn non_array_targets_rebuild_from_insertions() {
-        let null = panel(
-            br##"{ "panel": { "bindings": null, "modifications": [
+        let mut catalog = base();
+        for pack in [
+            br##"{ "fresh": { "bindings": null } }"##.as_slice(),
+            br##"{ "fresh": { "modifications": [
             { "array_name": "bindings", "operation": "insert_back", "value": { "k": 1 } } ] } }"##,
-        );
+        ] {
+            catalog.apply_pack([("ui/screen.json", pack)]);
+        }
+        let null = catalog.lookup("screen", "fresh").unwrap();
         assert_eq!(null.props["bindings"], serde_json::json!([{ "k": 1 }]));
         let dynamic = panel(
             br##"{ "panel": { "$kids": [ { "a": {} } ], "controls": "$kids",
@@ -892,6 +946,7 @@ mod tests {
                 &mut control,
                 Some("a.replacement".into()),
                 &body,
+                1,
                 &mut notes,
             );
             assert_eq!(control.base.as_deref(), Some("a.original"));

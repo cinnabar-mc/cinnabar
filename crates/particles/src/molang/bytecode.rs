@@ -3,7 +3,7 @@
 
 use assets::entity::MolangFunction;
 
-use super::{Expr, MAX_TEMPS, Op, Queries, Query, Rng};
+use super::{ActorQuery, Expr, MAX_TEMPS, Op, Queries, Query, Rng};
 
 /// Programs needing at most this many pending values evaluate on an inline stack.
 const INLINE_STACK: usize = 32;
@@ -58,7 +58,7 @@ enum Inst {
 #[derive(Clone, Debug)]
 pub(super) struct Code {
     insts: Box<[Inst]>,
-    names: Box<[Box<str>]>,
+    names: Box<[ActorQuery]>,
     /// Most values pending at once during evaluation.
     stack: usize,
 }
@@ -85,7 +85,7 @@ pub(super) fn compile(statements: &[Expr]) -> Code {
 #[derive(Default)]
 struct Compiler {
     insts: Vec<Inst>,
-    names: Vec<Box<str>>,
+    names: Vec<ActorQuery>,
     depth: usize,
     max: usize,
 }
@@ -276,7 +276,7 @@ impl Code {
                         QueryRef::Named(index) => queries
                             .actor
                             .as_ref()
-                            .and_then(|values| values.get(self.names[index as usize].as_ref()))
+                            .and_then(|values| values.get(&self.names[index as usize]))
                             .copied()
                             .unwrap_or(0.0),
                     };
