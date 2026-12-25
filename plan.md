@@ -734,6 +734,8 @@ Inventory sessions:
 - Multi-action requests: a pinned Gophertunnel wire check covers partial moves only. Open: gather
   wire evidence and live shift-move, gather and follow-up drop qualification.
 - A version-matched retail equip packet comparison for built-in armor remains unverified.
+- Items with unreadable user data keep their identity and count without it. A retail comparison,
+  including of the data sent back for them, remains unverified.
 - Stack merging ignores block runtime IDs. Incomplete: vanilla keeps a few block items, such as
   slabs and leaves, apart by block data, while Cinnabar separates them only by metadata. A
   version-matched retail packet comparison remains open.
