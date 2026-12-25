@@ -1,9 +1,10 @@
 name: CI
 
 # Pull requests run preflight, then Linux checks and a Windows/macOS subset when runtime inputs
-# change. Rust jobs build the whole workspace, so the cache leaves only changed crates and their
-# dependents to compile; preflight's `devtool ci-plan` limits tests to those crates, and the
-# Windows and macOS jobs to changes in crates declaring that platform. Scheduled and manual runs are full: every test, clippy and Go check on
+# change. preflight's `devtool ci-plan` limits tests to changed crates and their dependents, and the
+# Windows and macOS jobs to changes in crates declaring that platform. Lints cover the whole
+# workspace, and test builds the affected packages (`test_packages.py`), so the cache leaves only
+# those crates to compile. Scheduled and manual runs are full: every test, clippy and Go check on
 # all three OSes. Each push to main runs the full checks on Linux only, so a regression names the
 # merge that caused it. `ci-ok` passes when every job succeeded or was intentionally skipped.
 on:
@@ -247,6 +248,15 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check -p jsonui-editor --lib --target wasm32-unknown-unknown --locked
+      # Otherwise pull requests' test builds would quietly rebuild cached dependencies. Pushes leave
+      # this to the next scheduled run.
+      - name: Check that test packages reuse the workspace build
+        if: >-
+          ${{ !cancelled() && (needs.preflight.outputs.scope == 'workspace'
+          || (env.FULL == 'true' && github.event_name != 'push')) }}
+        run: >-
+          python3 .github/scripts/test_packages.py check
+          x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-apple-darwin
 
   browser:
     name: Browser target and JavaScript edges
@@ -315,13 +325,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev spirv-tools
-      # Builds the whole workspace, which the cache keeps fresh, and runs only affected tests.
+      # Full runs build the whole workspace. Pull requests leave out unaffected crates' tests, whose
+      # binaries the cache never holds.
+      - name: Choose the test packages
+        shell: bash
+        run: |
+          packages=$(python3 .github/scripts/test_packages.py select "$TESTS")
+          echo "TEST_PACKAGES=$packages" >> "$GITHUB_ENV"
       # Cargo's messages name every unit these builds use, fresh ones included; saves leave out the rest.
       - name: Build Rust tests
         id: build-tests
         shell: bash
         run: >-
-          cargo nextest run --workspace --locked --no-run ${{ runner.os == 'Linux' && '--timings' || '' }}
+          cargo nextest run $TEST_PACKAGES --locked --no-run ${{ runner.os == 'Linux' && '--timings' || '' }}
           --cargo-message-format json-render-diagnostics > "$RUNNER_TEMP/cargo-units.jsonl"
       # Linux lints in `verify`.
       - name: Lint Rust workspace
@@ -334,7 +350,7 @@ jobs:
       - name: Test affected Rust packages
         if: ${{ !cancelled() }}
         shell: bash
-        run: cargo nextest run --workspace -E "$TESTS" --locked --no-fail-fast --no-tests=warn
+        run: cargo nextest run $TEST_PACKAGES -E "$TESTS" --locked --no-fail-fast --no-tests=warn
       # The run above skips these tests because their fixtures are missing. This one builds both Go
       # programs beside the client, so a missing fixture fails. Report-only until the tests have
       # passed here; then remove `continue-on-error`.
@@ -360,7 +376,7 @@ jobs:
           }
           read -r -t 60 line <&"${SERVER[0]}"
           test "$line" = ready
-          cargo nextest run --workspace -E 'package(=cinnabar-headless) & binary(=loopback)' --locked --no-fail-fast
+          cargo nextest run $TEST_PACKAGES -E 'package(=cinnabar-headless) & binary(=loopback)' --locked --no-fail-fast
       - name: Upload Linux test build timings
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         # Diagnostics only: a failed upload must not fail the build.
@@ -801,8 +817,7 @@ jobs:
         uses: ./.github/actions/build-cache
         with:
           language: go
-      # The same whole-workspace commands as full runs, whose cache then leaves only affected
-      # crates to build. A package subset would unify features differently and rebuild dependencies.
+      # The same whole-workspace command as full runs, whose cache then leaves only affected crates.
       - name: Lint Rust workspace
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build release Go core
@@ -814,7 +829,8 @@ jobs:
         run: |
           filter="$PLATFORM"
           if [ "$RUNNER_OS" = Windows ]; then filter="($PLATFORM) & not ($WINDOWS_SKIP)"; fi
-          cargo nextest run --workspace -E "$filter" --locked --no-fail-fast --no-tests=warn
+          packages=$(python3 .github/scripts/test_packages.py select "$PLATFORM")
+          cargo nextest run $packages -E "$filter" --locked --no-fail-fast --no-tests=warn
 
   packaging:
     name: Packaging tests
