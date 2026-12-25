@@ -206,3 +206,90 @@ fn teleport_handlers_chain_rotations_in_load_order() {
     assert!(!hosts.host(2).is_active());
     assert!(hosts.host(1).has_teleport_handler());
 }
+
+/// Chat handlers running `body` and then returning `cancelled`, in load order.
+fn chat_send_handlers(bodies: &[(&str, &str)]) -> ModHosts {
+    handlers(
+        bodies
+            .iter()
+            .map(|&(body, cancelled)| {
+                (
+                    include_str!("../../../mod-host/src/tests/chat_send.wat"),
+                    vec![
+                        ("$BODY", body),
+                        ("$LENGTH", "local.get 1"),
+                        ("$CANCELLED", cancelled),
+                    ],
+                    ModGrants {
+                        chat: true,
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+    )
+}
+
+/// A later handler sees an earlier cancellation and cannot undo it.
+#[test]
+fn chat_cancellation_is_sticky_across_components() {
+    let mut hosts = chat_send_handlers(&[("", "i32.const 1"), ("", "i32.const 0")]);
+    assert!(hosts.has_chat_send_handlers());
+    assert!(!hosts.handle_chat_send("/fixture"));
+    let mut hosts = chat_send_handlers(&[("unreachable", "i32.const 1"), ("", "local.get 2")]);
+    assert!(hosts.handle_chat_send("/fixture"));
+    assert!(!hosts.host(0).is_active());
+}
+
+/// Runaway handlers spend one line's allowance; skipped handlers still see the next line.
+#[test]
+fn chat_send_handler_budget_is_renewed_for_each_line() {
+    let runaway_count =
+        (mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL / mod_api::HANDLER_CALL_FUEL) as usize;
+    let mut bodies = vec![("(loop $forever br $forever)", "i32.const 1"); runaway_count];
+    bodies.push(("", "i32.const 1"));
+    let mut hosts = chat_send_handlers(&bodies);
+    assert!(hosts.handle_chat_send("first"));
+    assert!((0..runaway_count).all(|index| !hosts.host(index).is_active()));
+    assert!(hosts.host(runaway_count).has_chat_send_handler());
+    assert!(!hosts.handle_chat_send("second"));
+}
+
+/// Runs one frame without observations and returns the mods it reports as failed.
+fn frame_failures(hosts: &mut ModHosts) -> Vec<usize> {
+    let mut failures = Vec::new();
+    hosts.begin_frame();
+    run_frame(
+        hosts,
+        FrameInput {
+            native_editing: None,
+            modules: None,
+            pressed: false,
+            controls: &mod_host::empty_controls(),
+            previous_cues: &[],
+            player_state: None,
+            world_observation: None,
+            fps: None,
+            sidebar: None,
+            chat: &[],
+            chat_events: &[],
+            gameplay_facts: Default::default(),
+        },
+        |_| (None, None),
+        |index, _| failures.push(index),
+    );
+    failures
+}
+
+/// Handlers run between frames, so a stopped mod would otherwise still be listed as running.
+#[test]
+fn the_next_frame_reports_a_mod_its_handler_stopped_once() {
+    let mut hosts = chat_send_handlers(&[("", "local.get 2"), ("unreachable", "i32.const 1")]);
+    assert!(hosts.handle_chat_send("/fixture"));
+    assert_eq!(frame_failures(&mut hosts), [1]);
+    assert!(frame_failures(&mut hosts).is_empty());
+
+    let mut hosts = teleport_handlers(&[["f32.const nan", "f32.const 0"]]);
+    hosts.handle_teleport(teleport());
+    assert_eq!(frame_failures(&mut hosts), [0]);
+}

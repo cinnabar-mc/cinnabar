@@ -38,13 +38,14 @@ pub use audio_limits::{
     MAX_SOUNDS_PER_FRAME, MIN_PLAYED_SOUND_PITCH, TOTAL_SOUND_HANDLER_FUEL, TOTAL_SOUNDS_PER_FRAME,
 };
 
-/// Guest fuel shared by all teleport handlers in one frame.
-pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
+mod handler_limits;
+pub use handler_limits::{
+    HANDLER_CALL_FUEL, MAX_HANDLER_RESULT_BYTES, TOTAL_CHAT_SEND_HANDLER_FUEL,
+    TOTAL_TELEPORT_HANDLER_FUEL,
+};
+
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
-/// Guest fuel for one event-handler call; a handler is skipped when its event family's
-/// remaining shared allowance is smaller.
-pub const HANDLER_CALL_FUEL: u64 = 50_000;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 
@@ -210,6 +211,8 @@ pub mod filtered_player_mod;
     reason = "Canonical ABI flattens screen records"
 )]
 pub mod handled_player_mod;
+
+pub mod chat_send_handler;
 
 /// The `packet-mod` world: a trusted mod that relays every session packet.
 #[allow(

@@ -10,10 +10,12 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | --- | ---: | --- |
 | `mod_api::ACTION_FILTER_FUEL` | 200000 | Independent fuel for one synchronous action-filter call. |
 | `mod_api::HANDLER_CALL_FUEL` | 50000 | Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller. |
+| `mod_api::MAX_HANDLER_RESULT_BYTES` | 4096 | Bytes copied from one handler's returned context; a larger result quarantines the mod. |
 | `mod_api::TOTAL_SOUND_HANDLER_FUEL` | 400000 | Guest fuel shared by all sound handlers per audio frame. |
 | `mod_api::MAX_HANDLED_SOUNDS` | 256 | New playback requests offered per audio frame; excess requests play unhandled. |
 | `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in a sound definition name for playback or filtering. |
 | `mod_api::TOTAL_TELEPORT_HANDLER_FUEL` | 400000 | Guest fuel shared by all teleport handlers per frame. |
+| `mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat-send handlers per submitted line. |
 
 ## Execution and packages
 

@@ -151,6 +151,7 @@ impl Instance {
             frame_owner: crate::FrameOwner::new(),
             filter_identity: super::action_filter::next_identity(),
             consecutive_frame_overruns: 0,
+            handler_error: None,
             world_entry: Default::default(),
             continuation: None,
             ui_generation: 0,

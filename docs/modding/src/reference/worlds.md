@@ -4,6 +4,34 @@
 
 A world names the host imports and guest exports of a component. Included worlds are expanded below. Each imported interface documents its own grants.
 
+<a id="chat-send-handler"></a>
+
+## chat-send-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-send-handler-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
+
+
 <a id="extension"></a>
 
 ## extension
@@ -305,6 +333,7 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/action-filter@0.1.0](action-filter.md)
 - [cinnabar:extension/sound-handling@0.1.0](sound-handling.md)
 - [cinnabar:extension/teleport-handling@0.1.0](teleport-handling.md)
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
 <a id="handled-player-mod-type-data-source"></a>
 
 ### `data-source`
@@ -497,6 +526,21 @@ The server's rotation is reported as sent, even outside -90..90 pitch. Returning
 incoming `rotation` is always valid; a replacement must be finite with pitch in -90..90.
 
 Types: [`teleport-context`](teleport-handling.md#type-teleport-context).
+
+<a id="handled-player-mod-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
 
 
 <a id="packet-mod"></a>
@@ -893,8 +937,9 @@ The optional event handlers. Each receives a context of the event's facts and ch
 values and returns it; the host applies only the changeable values. Handlers run in load
 order, each receiving the previous handler's changes. They cannot call host imports and
 each call has full callback fuel within a shared per-event allowance; handlers without a
-full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-invalid values quarantine the component and keep the context it received.
+full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+the context it received.
 A component exporting a handler world must implement every handler in it; include only
 the handlers a component uses.
 
