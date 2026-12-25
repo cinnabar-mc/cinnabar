@@ -10,9 +10,9 @@ pub const PARTICLE_MATERIAL_PATH: &str = "materials/particles.material";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Material {
+    /// Unblended, cut out by the sprite's alpha.
     Alpha,
     Blend,
-    Opaque,
     Add,
     /// Blended with factors a resource pack chose.
     Custom(ParticleBlend),
@@ -25,25 +25,36 @@ pub struct ParticleBlend {
     pub destination: Factor,
 }
 
-const ALPHA_BLEND: ParticleBlend = ParticleBlend {
-    source: Factor::SourceAlpha,
-    destination: Factor::OneMinusSrcAlpha,
-};
-const ADDITIVE: ParticleBlend = ParticleBlend {
-    source: Factor::SourceAlpha,
-    destination: Factor::One,
-};
+const fn pair(source: Factor, destination: Factor) -> ParticleBlend {
+    ParticleBlend {
+        source,
+        destination,
+    }
+}
+
+const ALPHA_BLEND: ParticleBlend = pair(Factor::SourceAlpha, Factor::OneMinusSrcAlpha);
+const ADDITIVE: ParticleBlend = pair(Factor::SourceAlpha, Factor::One);
+
+/// The only factor pairs Bedrock blends particles with.
+const SUPPORTED_BLENDS: [ParticleBlend; 8] = [
+    pair(Factor::One, Factor::Zero),
+    ALPHA_BLEND,
+    pair(Factor::One, Factor::OneMinusSrcAlpha),
+    pair(Factor::OneMinusDestColor, Factor::OneMinusSrcColor),
+    pair(Factor::One, Factor::One),
+    ADDITIVE,
+    pair(Factor::DestColor, Factor::Zero),
+    pair(Factor::DestColor, Factor::SourceColor),
+];
 
 /// The inherited fields that decide how a material draws.
 #[derive(Clone, Copy)]
 struct Inherited {
-    cutout: bool,
     blending: bool,
     blend: ParticleBlend,
 }
 
 const ROOT: Inherited = Inherited {
-    cutout: false,
     blending: false,
     blend: ALPHA_BLEND,
 };
@@ -53,8 +64,7 @@ impl Inherited {
     fn declare(self, fields: &Value) -> Self {
         let factor = |key: &str| fields[key].as_str().and_then(Factor::from_name);
         Self {
-            cutout: listed(fields, "defines", "ALPHA_TEST", self.cutout),
-            blending: listed(fields, "states", "Blending", self.blending),
+            blending: blends(fields, self.blending),
             blend: ParticleBlend {
                 source: factor("blendSrc").unwrap_or(self.blend.source),
                 destination: factor("blendDst").unwrap_or(self.blend.destination),
@@ -64,8 +74,7 @@ impl Inherited {
 
     fn material(self) -> Material {
         match self.blend {
-            _ if !self.blending && self.cutout => Material::Alpha,
-            _ if !self.blending => Material::Opaque,
+            blend if !self.blending || !SUPPORTED_BLENDS.contains(&blend) => Material::Alpha,
             ALPHA_BLEND => Material::Blend,
             ADDITIVE => Material::Add,
             blend => Material::Custom(blend),
@@ -73,23 +82,23 @@ impl Inherited {
     }
 }
 
-/// Whether `entry` is in the `key` list after a declaration whose parent has it if `inherited`.
-/// `key` replaces the list; without it `+key` adds and `-key` removes. Legacy files only add.
-fn listed(fields: &Value, key: &str, entry: &str, inherited: bool) -> bool {
-    let holds = |sign: &str| {
-        let list = fields
-            .get(format!("{sign}{key}"))
-            .filter(|list| !list.is_null())?;
+/// Whether a declaration blends when its parent does if `inherited`. `states` replaces the
+/// inherited list; without it `+states` adds and `-states` removes. Legacy files only add.
+fn blends(fields: &Value, inherited: bool) -> bool {
+    let holds = |key: &str| {
+        let list = fields.get(key).filter(|list| !list.is_null())?;
         Some(
             list.as_array()
-                .is_some_and(|list| list.iter().any(|value| value.as_str() == Some(entry))),
+                .is_some_and(|list| list.iter().any(|value| value == "Blending")),
         )
     };
-    let own = holds("");
+    let own = holds("states");
     if fields["version"] == LEGACY {
         return inherited || own == Some(true);
     }
-    own.unwrap_or_else(|| (inherited || holds("+") == Some(true)) && holds("-") != Some(true))
+    own.unwrap_or_else(|| {
+        (inherited || holds("+states") == Some(true)) && holds("-states") != Some(true)
+    })
 }
 
 const VERSION_1: &str = "1.0.0";
@@ -101,9 +110,9 @@ fn stock() -> Value {
         "version": VERSION_1,
         "particles_base": {},
         "particles_opaque:particles_base": {},
-        "particles_alpha:particles_base": {"+defines": ["ALPHA_TEST"]},
+        "particles_alpha:particles_base": {},
         "particles_effects:particles_alpha": {},
-        "particles_random_test": {"+defines": ["ALPHA_TEST"]},
+        "particles_random_test": {},
         "particles_blend:particles_base": {"+states": ["Blending"]},
         "particles_add:particles_blend": {"blendSrc": "SourceAlpha", "blendDst": "One"},
     }})
@@ -222,9 +231,7 @@ impl ParticleMaterials {
 fn native(name: &str) -> Material {
     if name.contains("blend") {
         Material::Blend
-    } else if name.contains("opaque") {
-        Material::Opaque
-    } else if name.contains("add") {
+    } else if name.contains("add") && !name.contains("opaque") {
         Material::Add
     } else {
         Material::Alpha
@@ -244,23 +251,21 @@ mod tests {
     }
 
     fn custom(source: Factor, destination: Factor) -> Material {
-        Material::Custom(ParticleBlend {
-            source,
-            destination,
-        })
+        Material::Custom(pair(source, destination))
     }
 
     #[test]
     fn stock_and_undeclared_names_keep_their_material() {
         let none = ParticleMaterials::default();
         for (name, material) in [
-            ("particles_base", Material::Opaque),
-            ("particles_opaque", Material::Opaque),
+            ("particles_base", Material::Alpha),
+            ("particles_opaque", Material::Alpha),
             ("particles_alpha", Material::Alpha),
             ("particles_effects", Material::Alpha),
             ("particles_blend", Material::Blend),
             ("particles_add", Material::Add),
             ("my_additive", Material::Add),
+            ("my_opaque_additive", Material::Alpha),
             ("", Material::Alpha),
         ] {
             assert_eq!(none.resolve(name), material, "{name}");
@@ -289,6 +294,35 @@ mod tests {
         assert_eq!(declared.resolve("plain"), Material::Blend);
         assert_eq!(declared.resolve("cutout"), Material::Alpha);
         assert_eq!(declared.resolve("loop"), Material::Alpha);
+    }
+
+    /// Factors outside the supported pairs draw as a cutout.
+    #[test]
+    fn only_supported_factor_pairs_blend() {
+        let glow = |blend: ParticleBlend| {
+            materials([json!({"glow_add:particles_add": {
+                "blendSrc": blend.source.name(),
+                "blendDst": blend.destination.name(),
+            }})])
+            .resolve("glow_add")
+        };
+        for blend in SUPPORTED_BLENDS {
+            let expected = match blend {
+                ALPHA_BLEND => Material::Blend,
+                ADDITIVE => Material::Add,
+                blend => Material::Custom(blend),
+            };
+            assert_eq!(glow(blend), expected);
+        }
+        for (source, destination) in [
+            (Factor::SourceAlpha, Factor::Zero),
+            (Factor::DestColor, Factor::One),
+            (Factor::DestAlpha, Factor::One),
+            (Factor::Zero, Factor::One),
+        ] {
+            let blend = pair(source, destination);
+            assert_eq!(glow(blend), Material::Alpha, "{blend:?}");
+        }
     }
 
     #[test]
@@ -327,20 +361,17 @@ mod tests {
             custom(Factor::DestColor, Factor::SourceColor)
         );
         assert_eq!(declared.resolve("y"), Material::Blend);
-        assert_eq!(declared.resolve("z"), Material::Opaque);
+        assert_eq!(declared.resolve("z"), Material::Alpha);
         assert_eq!(
             declared.resolve("particles_add"),
             custom(Factor::One, Factor::One)
         );
 
         let reparented = materials([
-            json!({"x:particles_blend": {"blendDst": "Zero"}}),
+            json!({"x:particles_blend": {"blendSrc": "One"}}),
             json!({"x:particles_add": {}}),
         ]);
-        assert_eq!(
-            reparented.resolve("x"),
-            custom(Factor::SourceAlpha, Factor::Zero)
-        );
+        assert_eq!(reparented.resolve("x"), custom(Factor::One, Factor::One));
     }
 
     /// Only the first segment of a name identifies it across packs.
@@ -348,19 +379,19 @@ mod tests {
     fn packs_match_names_up_to_the_first_colon() {
         let lower = json!({
             "foo:bar:particles_add": {"blendSrc": "One"},
-            "foo:baz:particles_add": {"blendSrc": "DestColor"},
+            "foo:baz:particles_add": {"blendSrc": "DestColor", "blendDst": "Zero"},
         });
         let alone = materials([lower.clone()]);
         assert_eq!(alone.resolve("foo:bar"), custom(Factor::One, Factor::One));
         assert_eq!(
             alone.resolve("foo:baz"),
-            custom(Factor::DestColor, Factor::One)
+            custom(Factor::DestColor, Factor::Zero)
         );
 
         let stacked = materials([lower, json!({"other:particles_add": {}})]);
         assert_eq!(
             stacked.resolve("foo:bar"),
-            custom(Factor::DestColor, Factor::One)
+            custom(Factor::DestColor, Factor::Zero)
         );
         assert_eq!(stacked.resolve("foo:baz"), Material::Alpha);
     }
@@ -368,20 +399,18 @@ mod tests {
     #[test]
     fn states_replace_or_remove_inherited_blending() {
         let declared = materials([json!({
-            "removed:particles_add": {"-states": ["Blending"]},
-            "emptied:particles_add": {"states": []},
-            "replaced:particles_blend": {"states": ["DisableCulling"]},
-            "restored:removed": {"+states": ["Blending"]},
+            "add_removed:particles_add": {"-states": ["Blending"]},
+            "add_emptied:particles_add": {"states": []},
+            "blend_replaced:particles_blend": {"states": ["DisableCulling"]},
+            "restored:add_removed": {"+states": ["Blending"]},
             "kept:particles_add": {"states": ["Blending"], "-states": ["Blending"]},
-            "cutout:particles_blend": {"-states": ["Blending"], "+defines": ["ALPHA_TEST"]},
         })]);
         for (name, material) in [
-            ("removed", Material::Opaque),
-            ("emptied", Material::Opaque),
-            ("replaced", Material::Opaque),
+            ("add_removed", Material::Alpha),
+            ("add_emptied", Material::Alpha),
+            ("blend_replaced", Material::Alpha),
             ("restored", Material::Add),
             ("kept", Material::Add),
-            ("cutout", Material::Alpha),
         ] {
             assert_eq!(declared.resolve(name), material, "{name}");
         }
@@ -400,7 +429,7 @@ mod tests {
         }
     }
 
-    /// `particles_base` is no cutout, so a pack shipping the stock file keeps opaque particles.
+    /// Unblended particles are cutouts whether or not their material defines `ALPHA_TEST`.
     #[test]
     fn redeclared_stock_names_keep_their_material() {
         let declared = materials([json!({
@@ -412,11 +441,11 @@ mod tests {
             "solid:particles_opaque": {},
         })]);
         for (name, material) in [
-            ("particles_opaque", Material::Opaque),
+            ("particles_opaque", Material::Alpha),
             ("particles_alpha", Material::Alpha),
             ("particles_blend", Material::Blend),
             ("particles_add", Material::Add),
-            ("solid", Material::Opaque),
+            ("solid", Material::Alpha),
         ] {
             assert_eq!(declared.resolve(name), material, "{name}");
         }

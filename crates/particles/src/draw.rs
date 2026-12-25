@@ -48,7 +48,7 @@ impl ParticleView {
 
 #[derive(Clone, Debug, Default)]
 pub struct DrawLists {
-    /// Cutout and opaque materials that write depth, sorted far to near.
+    /// Cutout materials, which write depth, sorted far to near.
     pub opaque: Vec<ParticleInstance>,
     /// Blended materials, sorted far to near.
     pub blend: Vec<ParticleInstance>,
@@ -502,7 +502,7 @@ impl ParticleSystem {
         lists.custom_blends.clear();
         for (_, _, material) in collected.iter() {
             match *material {
-                Material::Alpha | Material::Opaque => opaque += 1,
+                Material::Alpha => opaque += 1,
                 Material::Blend => {}
                 Material::Add => add += 1,
                 Material::Custom(blend) => {
@@ -527,7 +527,7 @@ impl ParticleSystem {
         lists.light_cache_hits = light_cache_hits;
         for &(_, instance, material) in collected.iter() {
             match material {
-                Material::Alpha | Material::Opaque => lists.opaque.push(instance),
+                Material::Alpha => lists.opaque.push(instance),
                 Material::Blend => lists.blend.push(instance),
                 Material::Add => lists.add.push(instance),
                 Material::Custom(_) => {}
@@ -734,7 +734,7 @@ mod tests {
     fn material_selects_depth_writing_and_translucent_draws() {
         for (material, depth_writing, additive, alpha_test) in [
             ("particles_alpha", true, false, 1.0),
-            ("particles_opaque", true, false, 0.0),
+            ("particles_opaque", true, false, 1.0),
             ("particles_blend", false, false, 0.0),
             ("particles_add", false, true, 0.0),
         ] {
