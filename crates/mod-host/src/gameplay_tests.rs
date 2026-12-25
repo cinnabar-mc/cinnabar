@@ -325,6 +325,118 @@ fn commands_must_name_a_granted_command_in_printable_text() {
     assert_eq!(state.world.commands, ["/ability beam start", "/ability"]);
 }
 
+/// Grants playback without any gameplay observations.
+fn audio_granted() -> ModGrants {
+    ModGrants {
+        audio: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn denied_and_invalid_sound_calls_spend_the_frame_budget() {
+    for (grants, name) in [
+        (ModGrants::default(), "random.orb"),
+        (audio_granted(), "random:orb"),
+    ] {
+        let mut state = state(grants);
+        for _ in 0..MAX_SOUNDS_PER_FRAME {
+            assert!(state.play_sound(name.into(), 1.0, 1.0).unwrap().is_err());
+        }
+        assert!(state.play_sound("random.orb".into(), 1.0, 1.0).is_err());
+        state.world.commit();
+        assert!(state.world.sounds.is_empty());
+        state.world.begin_frame();
+        assert!(state.play_sound(name.into(), 1.0, 1.0).unwrap().is_err());
+    }
+}
+
+#[test]
+fn sounds_must_name_a_definition_within_the_volume_and_pitch_bounds() {
+    let long = "a".repeat(MAX_SOUND_NAME_BYTES + 1);
+    for (name, volume, pitch) in [
+        ("", 1.0, 1.0),
+        ("Random.Orb", 1.0, 1.0),
+        ("random orb", 1.0, 1.0),
+        ("random.orb/", 1.0, 1.0),
+        (long.as_str(), 1.0, 1.0),
+        ("random.orb", -0.1, 1.0),
+        ("random.orb", MAX_PLAYED_SOUND_VOLUME + 0.1, 1.0),
+        ("random.orb", f32::NAN, 1.0),
+        ("random.orb", 1.0, MIN_PLAYED_SOUND_PITCH - 0.1),
+        ("random.orb", 1.0, MAX_PLAYED_SOUND_PITCH + 0.1),
+        ("random.orb", 1.0, f32::INFINITY),
+    ] {
+        let mut state = state(audio_granted());
+        assert!(
+            state
+                .play_sound(name.into(), volume, pitch)
+                .unwrap()
+                .is_err(),
+            "{name} {volume} {pitch}"
+        );
+        state.world.commit();
+        assert!(state.world.sounds.is_empty());
+    }
+}
+
+#[test]
+fn sounds_commit_with_their_frame_and_expire_at_the_next_frame() {
+    let mut state = state(audio_granted());
+    let name = format!("{:x<MAX_SOUND_NAME_BYTES$}", "a.0_-");
+    state
+        .play_sound(
+            name.clone(),
+            MAX_PLAYED_SOUND_VOLUME,
+            MAX_PLAYED_SOUND_PITCH,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        state.world.sounds.is_empty(),
+        "staged until the callback returns"
+    );
+    state.world.commit();
+    assert_eq!(
+        state.world.sounds,
+        [ModSound {
+            name,
+            volume: MAX_PLAYED_SOUND_VOLUME,
+            pitch: MAX_PLAYED_SOUND_PITCH,
+        }]
+    );
+    state.world.begin_frame();
+    state.world.commit();
+    assert!(state.world.sounds.is_empty());
+}
+
+#[test]
+fn a_sound_from_a_frame_that_cannot_commit_is_dropped() {
+    let mut state = state(audio_granted());
+    let mut late = state.world.transaction();
+    late.pending_sounds.push(ModSound {
+        name: "random.orb".into(),
+        volume: 1.0,
+        pitch: 1.0,
+    });
+    state.world.begin_frame();
+    state.world.accept(late, false, false);
+    state.world.commit();
+    assert!(state.world.sounds.is_empty());
+}
+
+#[test]
+fn the_per_frame_sound_budget_traps() {
+    let mut state = state(audio_granted());
+    for _ in 0..MAX_SOUNDS_PER_FRAME {
+        state
+            .play_sound("random.orb".into(), 1.0, 1.0)
+            .unwrap()
+            .unwrap();
+    }
+    assert!(state.play_sound("random.orb".into(), 1.0, 1.0).is_err());
+}
+
 #[test]
 fn per_frame_command_and_cue_budgets_trap() {
     let mut state = state(granted());

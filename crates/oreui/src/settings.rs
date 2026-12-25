@@ -239,7 +239,7 @@ fn draw_fitted(
             canvas.scrolls.len(),
             canvas.focus_hits.len(),
             canvas.focus_targets.len(),
-            canvas.focus_landmarks.len(),
+            canvas.landmarks.regions.len(),
             canvas.slider_tracks.len(),
         );
         let content_right = panel[2] - canvas.r(EDGE);
@@ -297,7 +297,7 @@ fn draw_fitted(
         canvas.scrolls.truncate(rollback.3);
         canvas.focus_hits.truncate(rollback.4);
         canvas.focus_targets.truncate(rollback.5);
-        canvas.focus_landmarks.truncate(rollback.6);
+        canvas.landmarks.regions.truncate(rollback.6);
         canvas.slider_tracks.truncate(rollback.7);
         canvas.offsets.insert(key.clone(), max);
     }
