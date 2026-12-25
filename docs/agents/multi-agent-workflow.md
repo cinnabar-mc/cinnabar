@@ -12,8 +12,11 @@ measurements.
 `$CARGO_HOME/build/cinnabar`, keyed by workspace path; `target` keeps only final artifacts. Never
 share a `build-dir` or `CARGO_TARGET_DIR` between worktrees: workspace crates hash the
 same in every checkout and freshness is mtime-based, so Cargo would reuse another
-worktree's stale crates. Remove a worktree's `target` after its work is integrated. Build test carriers into an isolated scratch directory so concurrent
-runs cannot overwrite each other's inputs. Stop only processes you started, by PID.
+worktree's stale crates. After a worktree's work is integrated, run `cargo clean` in it before
+`git worktree remove`: removing only the worktree or its `target` leaves its `build-dir`, often tens
+of gigabytes, behind. `cargo run -p devtool -- wt-gc` lists worktrees that are done. Build test
+carriers into an isolated scratch directory so concurrent runs cannot overwrite each other's inputs.
+Stop only processes you started, by PID.
 
 ## Compiler cache and linker
 
