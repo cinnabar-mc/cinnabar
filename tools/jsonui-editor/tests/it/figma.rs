@@ -438,10 +438,9 @@ fn menu_screen_converts_validates_renders_and_exports() {
         near(pixel(&rgba, 1440, 3 * 165, 3 * 103), [64, 64, 64, 255]),
         "button fill"
     );
-    let out = std::env::var_os("CARGO_TARGET_TMPDIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_TARGET_TMPDIR")).to_path_buf());
-    std::fs::create_dir_all(&out).unwrap();
+    // Cargo creates this directory only when building, so an unpacked test archive lacks it.
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    std::fs::create_dir_all(out).unwrap();
     let image = image::RgbaImage::from_raw(1440, 810, rgba).unwrap();
     image.save(out.join("figma-menu.png")).unwrap();
 
