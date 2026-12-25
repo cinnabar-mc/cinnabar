@@ -121,6 +121,15 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// A stack's registered identifier. Per-frame readers that need nothing else use this, since
+    /// [`Self::canonical_item_stack`] hashes and parses the stack's NBT.
+    pub fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.actors.stack_identifier(stack)
+    }
+
     /// The network id this session's registry gives `identifier`.
     pub fn item_network_id(&self, identifier: &str) -> Option<i32> {
         self.actors.item_network_id(identifier)
@@ -192,6 +201,10 @@ impl WorldAuthority {
     /// Drains decoded actor status events (hurt, death, taming, totem, ...) for particle and sound consumers.
     pub fn take_actor_status_notices(&mut self) -> Vec<crate::ActorStatusNotice> {
         self.actors.take_status_notices()
+    }
+    /// Drains the sounds and particles actor animations scheduled and passed.
+    pub fn take_actor_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.actors.take_clip_effects()
     }
     /// The newest sequence the actor store applied; it rejects any older sequence, so every
     /// event that advances it must keep wire order with the others.
@@ -685,18 +698,6 @@ impl WorldAuthority {
     /// Borrows the armor resolved for this actor.
     pub fn actor_armor(&self, runtime_id: u64) -> Option<&ActorArmorSnapshot> {
         self.actors.armor(runtime_id)
-    }
-    /// Borrows this actor’s current remote action.
-    pub fn actor_action(&self, runtime_id: u64) -> Option<&RemoteActionSnapshot> {
-        self.actors.action(runtime_id)
-    }
-    /// Borrows the bounded remote action history for this actor.
-    pub fn actor_action_history(&self, runtime_id: u64) -> &[RemoteActionSnapshot] {
-        self.actors.action_history(runtime_id)
-    }
-    /// Returns counters from remote action processing.
-    pub const fn actor_action_stats(&self) -> RemoteActionStats {
-        self.actors.action_stats()
     }
     /// Counts item stacks still waiting for their registry identity.
     pub fn pending_item_resolution_count(&self) -> usize {

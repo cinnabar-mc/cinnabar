@@ -28,7 +28,7 @@ fn closing_the_window_before_presentation_does_not_poison_recovery() {
         let mut app = App::new();
         app.add_plugins(WindowPlugin::default())
             .init_resource::<StartupPresentation>();
-        install_guard(&mut app, guard);
+        install_guard(&mut app, guard, false);
         let mut windows = app
             .world_mut()
             .query_filtered::<Entity, With<PrimaryWindow>>();
@@ -55,7 +55,7 @@ fn interface_startup_failure_does_not_poison_graphics_recovery() {
     let pending = pending_attempt(Backend::Vulkan);
     guard.begin(pending.clone()).unwrap();
     let mut app = App::new();
-    install_guard(&mut app, guard);
+    install_guard(&mut app, guard, false);
     assert!(super::super::finish_prerequisite(&mut app, Ok(())).is_ok());
     assert_eq!(StartupGuard::pending(dir.path()).unwrap(), Some(pending));
     let failure = super::super::finish_prerequisite::<()>(
@@ -79,7 +79,7 @@ fn unfinished_startup_without_an_exit_message_remains_recoverable() {
     guard.begin(pending.clone()).unwrap();
     let mut app = App::new();
     app.init_resource::<StartupPresentation>();
-    install_guard(&mut app, guard);
+    install_guard(&mut app, guard, false);
     app.update();
     assert_eq!(StartupGuard::pending(dir.path()).unwrap(), Some(pending));
     drop(app);
@@ -114,7 +114,7 @@ fn restart_after_failure(
     let mut app = App::new();
     app.insert_resource(feedback);
     render::install_error_policy(&mut app);
-    install_guard(&mut app, guard);
+    install_guard(&mut app, guard, false);
     if saved_choice || !explicit {
         install_choice_recovery(&mut app, saved_choice.then_some(backend), platform);
     }
@@ -189,7 +189,7 @@ fn device_loss_with_first_frame_feedback_keeps_the_api_excluded() {
     let mut app = App::new();
     app.init_resource::<StartupPresentation>()
         .init_resource::<render::GpuFailure>();
-    install_guard(&mut app, guard);
+    install_guard(&mut app, guard, false);
     app.world()
         .resource::<StartupPresentation>()
         .record_completed_frame();
@@ -357,7 +357,7 @@ fn exit_right_after_presentation_keeps_the_working_renderer() {
     guard.begin(pending_attempt(Backend::Vulkan)).unwrap();
     let mut app = App::new();
     app.init_resource::<StartupPresentation>();
-    install_guard(&mut app, guard);
+    install_guard(&mut app, guard, false);
     app.world()
         .resource::<StartupPresentation>()
         .record_completed_frame();
@@ -368,6 +368,78 @@ fn exit_right_after_presentation_keeps_the_working_renderer() {
     drop(app);
     let next = StartupGuard::open(dir.path()).unwrap();
     assert!(next.interrupted.is_none());
+    assert!(next.recovery.failed_backends().is_empty());
+    assert_eq!(
+        next.recovery.working.map(|working| working.backend),
+        Some(Backend::Vulkan)
+    );
+}
+
+/// The menu's first frame is on screen while world pipelines still compile behind it, so a driver
+/// that ends the process there must not be tried again by the next automatic launch.
+#[test]
+fn a_crash_while_world_pipelines_compile_excludes_the_api_on_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut guard = StartupGuard::open(dir.path()).unwrap();
+    guard.begin(pending_attempt(Backend::Vulkan)).unwrap();
+    let readiness = render_scene::PipelineWarmupReadiness::default();
+    let mut app = App::new();
+    app.init_resource::<StartupPresentation>()
+        .insert_resource(readiness.clone());
+    install_guard(&mut app, guard, true);
+    app.world()
+        .resource::<StartupPresentation>()
+        .record_completed_frame();
+    // Readiness may already hold for the menu's own pipelines before the world is installed.
+    readiness.set_ready(true);
+    for _ in 0..5 {
+        app.update();
+    }
+    app.insert_resource(WorldReady);
+    app.update();
+    readiness.set_ready(false);
+    for _ in 0..5 {
+        app.update();
+    }
+    drop(app);
+
+    let next = StartupGuard::open(dir.path()).unwrap();
+    let automatic = Platform::Android.automatic_backends();
+    assert_eq!(
+        candidates(
+            automatic,
+            automatic,
+            None,
+            None,
+            next.recovery.failed_backends()
+        ),
+        [Backend::Gl]
+    );
+}
+
+#[test]
+fn finished_world_pipelines_confirm_the_renderer() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut guard = StartupGuard::open(dir.path()).unwrap();
+    guard.begin(pending_attempt(Backend::Vulkan)).unwrap();
+    let readiness = render_scene::PipelineWarmupReadiness::default();
+    readiness.set_ready(true);
+    let mut app = App::new();
+    app.init_resource::<StartupPresentation>()
+        .insert_resource(readiness)
+        .insert_resource(WorldReady);
+    install_guard(&mut app, guard, true);
+    app.world()
+        .resource::<StartupPresentation>()
+        .record_completed_frame();
+    test_time::eventually("the pending startup is confirmed", || {
+        app.update();
+        StartupGuard::pending(dir.path()).unwrap().is_none()
+    });
+    app.world_mut().write_message(AppExit::Success);
+    app.update();
+    drop(app);
+    let next = StartupGuard::open(dir.path()).unwrap();
     assert!(next.recovery.failed_backends().is_empty());
     assert_eq!(
         next.recovery.working.map(|working| working.backend),
@@ -458,7 +530,7 @@ fn exit_written_before_the_exit_systems_cancels_in_the_same_update() {
     guard.begin(pending_attempt(Backend::Vulkan)).unwrap();
     let mut app = App::new();
     app.init_resource::<StartupPresentation>();
-    install_guard(&mut app, guard);
+    install_guard(&mut app, guard, false);
     app.add_systems(
         Last,
         (|mut exit: bevy::prelude::MessageWriter<AppExit>| {

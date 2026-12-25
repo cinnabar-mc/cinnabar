@@ -55,7 +55,7 @@ pub async fn connect_session(socket_dir: &Path) -> anyhow::Result<(FramedReader,
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use account::{
-    Events, FeaturedGame, FeaturedServer, Friend, Home, Inbox, LiveEvent, Message, MessageButton,
+    Events, FeaturedGame, FeaturedServer, Friend, Home, Inbox, Message, MessageButton,
     MessageImage, Profile, Realm, RealmMembership, ServerDisconnect, ServerPing, ServerTrustPrompt,
     account_status, answer_server_trust, connect_target, home, leave_realm, list_featured_servers,
     list_featured_servers_with_counts, list_friends, list_people, list_realms, ping_servers,

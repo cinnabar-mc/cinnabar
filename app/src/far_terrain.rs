@@ -13,7 +13,7 @@ use bevy::{
 };
 use chunk_pipeline::{
     FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, TerrainTargetMaps, WorldStream,
-    far_terrain_form,
+    far_terrain_form, far_tiles,
 };
 use client_state::RuntimeSettings;
 use far_terrain::{
@@ -25,7 +25,7 @@ use render_api::{
     far_terrain::{far_horizon_chunks, full_detail_chunks},
 };
 use render_scene::{
-    FarTerrainCapacity, FarTerrainScene,
+    FarTerrainCapacity, FarTerrainScene, RuntimeStage, RuntimeStageProfiler,
     device_memory::DeviceTier,
     shaderpack::{ShaderPackFarTerrain, ShaderPackStatus},
 };
@@ -92,7 +92,7 @@ impl FarTerrain {
     pub(crate) fn new(disk_root: Option<std::path::PathBuf>) -> Self {
         Self {
             cache: FarTerrainCache::new(FarTerrainConfig::default(), disk_root, version_base()),
-            tiles: FarTiles::default(),
+            tiles: far_tiles(),
             drained: Vec::new(),
             unloaded: Vec::new(),
             near: Arc::new(NearMask::default()),
@@ -387,11 +387,15 @@ pub(crate) fn feed_far_terrain(
     pack: Option<Res<ShaderPackStatus>>,
     pack_far_terrain: Option<Res<ShaderPackFarTerrain>>,
     device: Option<Res<RenderDevice>>,
+    profiler: Option<Res<RuntimeStageProfiler>>,
     mut active: Local<ActiveWorld>,
 ) {
     let (Some(mut far), Some(mut world), Some(mut scene)) = (far, world, scene) else {
         return;
     };
+    let _timer = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::FarTerrain));
     let far = &mut *far;
     let video = &settings.user_settings_update().1.video;
     let tier = device_tier.map_or(HardwareTier::Mid, |tier| tier.0);

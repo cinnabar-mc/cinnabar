@@ -236,6 +236,7 @@ fn block_fixture_with_visuals(
             rig_bindings: Box::new([]),
             rig_geometries: Box::new([]),
             rig_animations: Box::new([]),
+            clip_schedules: Box::new([]),
             rig_controllers: Box::new([]),
             item_visuals: item_visuals.into(),
             item_visual_aliases: Box::new([]),
@@ -357,7 +358,7 @@ fn carried_block_sheet_is_admitted_without_untinted_world_materials() {
     };
     let sheet = assets::compose_block_item_sheet(&std::array::from_fn(|_| face.clone())).unwrap();
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             base.assets.source_manifest_sha256(),
             &[sheet],
             &[],
@@ -365,6 +366,9 @@ fn carried_block_sheet_is_admitted_without_untinted_world_materials() {
                 visual: assets::BlockVisualId(7),
                 sprite: 0,
             }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -397,7 +401,7 @@ fn carried_block_sheet_rejects_a_stale_manifest_or_out_of_range_visual() {
     };
     for (manifest, visual) in [([2; 32], 7), ([1; 32], base.assets.block_visual_count())] {
         let icons = RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 manifest,
                 std::slice::from_ref(&sheet),
                 &[],
@@ -405,6 +409,9 @@ fn carried_block_sheet_rejects_a_stale_manifest_or_out_of_range_visual() {
                     visual: assets::BlockVisualId(visual),
                     sprite: 0,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )
@@ -487,11 +494,14 @@ fn carried_cube_alpha_mode_follows_world_materials_for_both_hands() {
         })
         .collect::<Vec<_>>();
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             base.assets.source_manifest_sha256(),
             &[sheet],
             &[],
             &mappings,
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )

@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
 };
 
-/// Serializes tests that go through the process-wide block overlay cache.
+/// Serializes tests that share the process-wide block overlay cache or the stacks joins keep.
 pub fn overlay_cache() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(PoisonError::into_inner)

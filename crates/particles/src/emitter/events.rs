@@ -86,13 +86,19 @@ impl Emitter {
                     }),
                     _ => None,
                 };
+                let emitter_bound = matches!(kind, SpawnKind::EmitterBound);
+                let mut queries = self.queries.clone();
+                if !emitter_bound {
+                    // A detached child has no actor, so nothing would refresh the parent's answers.
+                    queries.actor = None;
+                }
                 output.spawns.push(SpawnRequest {
                     effect: effect.to_string(),
                     position,
                     bound,
                     basis: Some(self.basis),
-                    queries: self.queries.clone(),
-                    actor_attachment: if matches!(kind, SpawnKind::EmitterBound) {
+                    queries,
+                    actor_attachment: if emitter_bound {
                         self.actor_attachment.clone().map(|mut attachment| {
                             attachment.world_offset = std::array::from_fn(|axis| {
                                 attachment.world_offset[axis] + position[axis] - self.pos[axis]

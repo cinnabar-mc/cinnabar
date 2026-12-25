@@ -9,9 +9,11 @@ use std::{
 };
 
 /// Rebuilds particle effects and their referenced textures from the base plus winning layers.
+/// Actor effects resolve through client entities merged over the `vanilla` ones.
 pub(super) fn prepare_particles(
     view: &LayeredPackView,
     base: Option<&RuntimeParticleAssets>,
+    vanilla: Option<&assets::VanillaEntityRefs>,
 ) -> ::particles::ParticleSystem {
     let mut effects: BTreeMap<Box<str>, ParticleEffectFile> = base
         .into_iter()
@@ -87,14 +89,25 @@ pub(super) fn prepare_particles(
     {
         Ok(assets) => {
             let mut system = ::particles::ParticleSystem::from_assets(&assets);
-            for (_, bytes) in super::layered_json(view, "entity/") {
-                if let Some(root) = parse_pack_json(&bytes) {
-                    system.actor_bindings.insert_entity(&root);
-                }
+            // Choosing among vanilla's versions would make every manifest a reload dependency, so
+            // an entity no layer changes keeps the names of all of them.
+            for version in vanilla
+                .into_iter()
+                .flat_map(|vanilla| vanilla.entities.values().flatten())
+            {
+                system.actor_bindings.extend_entity(version);
+            }
+            for entity in pack_runtime::entity_pack::collect::client_entities(view, vanilla) {
+                system.actor_bindings.insert_entity(&entity);
             }
             for (_, bytes) in super::layered_json(view, "animation_controllers/") {
                 if let Some(root) = parse_pack_json(&bytes) {
                     system.actor_bindings.insert_controllers(&root);
+                }
+            }
+            for (_, bytes) in super::layered_json(view, "animations/") {
+                if let Some(root) = parse_pack_json(&bytes) {
+                    system.actor_bindings.insert_animations(&root);
                 }
             }
             if system.actor_bindings.unsupported > 0 {
@@ -188,6 +201,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pack_animations_schedule_their_effects() {
+        let view = super::super::tests::view(&[
+            (
+                "entity/gun.json",
+                br#"{"minecraft:client_entity":{"description":{"identifier":"test:gun","sound_effects":{"shot":"gun.shot"}}}}"#,
+            ),
+            (
+                "animations/gun.json",
+                br#"{"animations":{"animation.fire":{"sound_effects":{"0.25":{"effect":"shot"}}}}}"#,
+            ),
+        ]);
+        let system = prepare_particles(&view, None, None);
+        let effects = system
+            .actor_bindings
+            .clip_effects("test:gun", "animation.fire", 0.0, 1.0);
+        assert_eq!(effects.count(), 1);
+    }
+
+    /// A pack that only retextures an entity must not silence the effects named below it.
+    #[test]
+    fn entity_effect_names_survive_a_texture_only_layer_and_come_from_vanilla() {
+        let entity = |identifier: &str, field: &str, value: &str| {
+            serde_json::json!({
+                "format_version": "1.10.0",
+                "minecraft:client_entity": {"description": {
+                    "identifier": identifier,
+                    field: {"shot": value},
+                }},
+            })
+        };
+        let named = entity("test:gun", "sound_effects", "gun.shot").to_string();
+        let retextured = entity("test:gun", "textures", "textures/gun").to_string();
+        let retextured_mob = entity("minecraft:cow", "textures", "textures/cow").to_string();
+        let animation =
+            br#"{"animations":{"animation.fire":{"sound_effects":{"0.25":{"effect":"shot"}}}}}"#;
+        let view = super::super::tests::stack(&[
+            &[
+                ("entity/gun.json", named.as_bytes()),
+                ("animations/gun.json", animation),
+            ],
+            &[
+                ("entity/gun.json", retextured.as_bytes()),
+                ("entity/cow.json", retextured_mob.as_bytes()),
+            ],
+        ]);
+        let mut vanilla = assets::VanillaEntityRefs::new();
+        for (identifier, sound) in [
+            ("minecraft:cow", "mob.cow.say"),
+            ("minecraft:pig", "mob.pig.say"),
+        ] {
+            let version = entity(identifier, "sound_effects", sound);
+            vanilla.entities.insert(identifier.into(), vec![version]);
+        }
+        let system = prepare_particles(&view, None, Some(&vanilla));
+        for identifier in ["test:gun", "minecraft:cow", "minecraft:pig"] {
+            let effects =
+                system
+                    .actor_bindings
+                    .clip_effects(identifier, "animation.fire", 0.0, 1.0);
+            assert_eq!(effects.count(), 1, "{identifier}");
+        }
+    }
+
+    #[test]
     fn oversized_particle_strips_keep_the_first_square_on_both_axes() {
         let effect = br#"{"particle_effect":{"description":{"identifier":"test:strip","basic_render_parameters":{"texture":"textures/particle/strip"}}}}"#;
         for (width, height) in [(8192, 64), (64, 8192)] {
@@ -200,7 +277,7 @@ mod tests {
                 ("particles/strip.json", effect),
                 ("textures/particle/strip.png", png.get_ref()),
             ]);
-            let system = prepare_particles(&view, None);
+            let system = prepare_particles(&view, None, None);
             let atlas = system.atlas();
             let placement = atlas.placement("textures/particle/strip").unwrap();
             assert_eq!([placement.width, placement.height], [64; 2]);
@@ -262,7 +339,7 @@ mod tests {
                     "the fallback case must pass source-image admission"
                 );
             }
-            let system = prepare_particles(&view, Some(&base));
+            let system = prepare_particles(&view, Some(&base), None);
             let placement = system.atlas().placement(path).unwrap();
             assert_eq!(
                 [placement.width, placement.height],
@@ -278,7 +355,7 @@ mod tests {
                 }
             );
         }
-        let restored = prepare_particles(&super::super::tests::view(&[]), Some(&base));
+        let restored = prepare_particles(&super::super::tests::view(&[]), Some(&base), None);
         assert_eq!(restored.atlas().placement(path).unwrap().width, 16);
     }
 
@@ -290,7 +367,7 @@ mod tests {
             );
             return;
         };
-        let system = prepare_particles(&view, None);
+        let system = prepare_particles(&view, None, None);
         assert!(system.has_effect("hivehub:game_wars"));
         let effects: Vec<_> = system
             .actor_bindings

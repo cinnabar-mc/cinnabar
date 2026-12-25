@@ -142,7 +142,6 @@ fn mask_dissolve_prepass_writes_only_private_depth() {
                         actor: ActorPipelineKey {
                             msaa,
                             hdr: false,
-                            enhanced: false,
                             material: assets::EntityRenderMaterial::DissolveDepth as u32,
                             raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                         },
@@ -257,7 +256,6 @@ fn mask_pipeline_cannot_inherit_an_actors_depth_bypass_or_write_world_depth() {
                 actor: ActorPipelineKey {
                     msaa,
                     hdr: false,
-                    enhanced: false,
                     material: flags.word(assets::EntityRenderMaterial::Default),
                     raster: flags.raster(),
                 },

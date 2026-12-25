@@ -54,7 +54,6 @@ pub(super) fn resolve_binding(
         actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
         world_left: &mut world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: OperandStack::lease(),
         static_draw: None,
@@ -203,7 +202,7 @@ pub(super) fn resolve_binding(
         samples_swing_poses,
         motion_sampling,
         render_frame: None,
-        clip_clocks: BTreeMap::new(),
+        clips: Default::default(),
         initialized: false,
         culled: false,
         java: super::java::JavaMotionState::spawn(actor.body_yaw()),
@@ -275,6 +274,14 @@ pub(super) fn resolve_bones(
     assets: &RuntimeEntityAssets,
     geometry_index: usize,
 ) -> Option<(Vec<RuntimeBone>, Vec<Box<str>>)> {
+    skeleton(&merged_bones(assets, geometry_index)?)
+}
+
+/// Bone defaults of a geometry and its ancestors, in skeleton order.
+pub(super) fn merged_bones(
+    assets: &RuntimeEntityAssets,
+    geometry_index: usize,
+) -> Option<Vec<EntityGeometryBone>> {
     let parents = assets.geometry_parents();
     let mut chain = Vec::new();
     let mut current = geometry_index;
@@ -311,7 +318,7 @@ pub(super) fn resolve_bones(
             }
         }
     }
-    skeleton(&merged)
+    Some(merged)
 }
 
 /// Position of bone `name` in the skeleton [`resolve_bones`] builds for `geometry`: ancestors'

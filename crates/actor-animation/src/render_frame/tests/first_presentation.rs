@@ -52,7 +52,7 @@ fn first_presentation_preserves_motion_and_clip_time_and_replays_local_view() {
     let state = store.rigs.values().next().unwrap();
     assert_eq!(format!("{:?}", state.motion), motion);
     assert_eq!(state.history.len(), 1);
-    assert!(state.clip_clocks.values().all(|clock| clock.time == 0.0));
+    assert!(state.clips.clocks.values().all(|clock| clock.time == 0.0));
     assert_eq!(state.render[0].color[0], 6.0);
     let authored = authored_state(&store);
     store.prepare_frame(&actors, None, Some(1), true, zero_time_context);
@@ -72,7 +72,8 @@ fn first_presentation_preserves_motion_and_clip_time_and_replays_local_view() {
             .values()
             .next()
             .unwrap()
-            .clip_clocks
+            .clips
+            .clocks
             .values()
             .all(|clock| clock.time == simulation_clock::TICK_DURATION.as_secs_f32())
     );

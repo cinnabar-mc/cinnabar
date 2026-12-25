@@ -166,9 +166,7 @@ fn nonfinite_seasonal_definition_keeps_valid_rows_and_records_normalization() {
 /// A storm's palette refreshes leave built far tiles alone, while a pack reload rebuilds them.
 #[test]
 fn far_tiles_rebuild_for_a_pack_reload_but_not_for_seasonal_snow() {
-    use far_terrain::{
-        ColumnPos, ColumnSummary, FarTiles, MaterialId, NearMask, SummaryStore, TileView,
-    };
+    use far_terrain::{ColumnPos, ColumnSummary, MaterialId, NearMask, SummaryStore, TileView};
     let far_palette = |stream: &mut WorldStream| {
         let mut palette = None;
         test_time::eventually("the pack's far colours", || {
@@ -187,7 +185,7 @@ fn far_tiles_rebuild_for_a_pack_reload_but_not_for_seasonal_snow() {
             store.admit(ColumnPos::new(x, z), &ground);
         }
     }
-    let mut tiles = FarTiles::default();
+    let mut tiles = crate::far_tiles();
     tiles.set_palette(&far_palette(&mut stream));
     let mask = NearMask::around([0, 0], 12, 2, []);
     tiles.set_view(TileView::around([0, 0], &mask, 2, 12));

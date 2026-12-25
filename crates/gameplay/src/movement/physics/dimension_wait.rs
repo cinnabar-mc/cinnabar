@@ -62,6 +62,35 @@ impl LocalPhysicsController {
         let world_identity =
             WorldCollisionIdentity::new(registry, []).expect("empty collision identity is bounded");
         self.retained.last_world_identity = Some(world_identity.clone());
+        let neutral = PhysicsMovementSample {
+            tick: state.tick,
+            position: [
+                state.position.x as f32,
+                state.position.y as f32 + PLAYER_NETWORK_OFFSET,
+                state.position.z as f32,
+            ],
+            movement: [0.0; 3],
+            velocity: [0.0; 3],
+            move_vector: [0.0; 2],
+            raw_move_vector: [0.0; 2],
+            analogue_move_vector: [0.0; 2],
+            pitch: context.pitch,
+            yaw,
+            head_yaw: context.head_yaw,
+            camera_orientation: context.camera_orientation,
+            jumping: false,
+            sneaking: false,
+            input: Default::default(),
+            sprinting: false,
+            input_mode: context.input_mode,
+            grounded_before_tick: state.on_ground,
+            grounded_after_tick: state.on_ground,
+            horizontal_collision: false,
+            vertical_collision: false,
+            jump_repeated: false,
+            processed: ProcessedMovementState::default(),
+            world_identity,
+        };
         for tick_index in 0..allowed {
             let Some(tick) = state.tick.checked_add(1) else {
                 frame.blocked_tick_index = Some(tick_index);
@@ -74,34 +103,11 @@ impl LocalPhysicsController {
             frame.completed_ticks += 1;
             frame.samples.push(PhysicsMovementSample {
                 tick,
-                position: [
-                    state.position.x as f32,
-                    state.position.y as f32 + PLAYER_NETWORK_OFFSET,
-                    state.position.z as f32,
-                ],
-                movement: [0.0; 3],
-                velocity: [0.0; 3],
-                move_vector: [0.0; 2],
-                raw_move_vector: [0.0; 2],
-                analogue_move_vector: [0.0; 2],
-                pitch: context.pitch,
-                yaw,
-                head_yaw: context.head_yaw,
-                camera_orientation: context.camera_orientation,
-                jumping: false,
-                sneaking: false,
-                input: Default::default(),
-                sprinting: false,
-                input_mode: context.input_mode,
-                grounded_before_tick: state.on_ground,
-                grounded_after_tick: state.on_ground,
-                horizontal_collision: false,
-                vertical_collision: false,
-                jump_repeated: false,
-                processed: ProcessedMovementState::default(),
-                world_identity: world_identity.clone(),
+                ..neutral.clone()
             });
         }
+        // The hold can end before the terrain arrives, and never resumes the earlier controls.
+        self.hold_neutral_controls(neutral);
         self.clock.dropped_tick_count = self
             .clock
             .dropped_tick_count

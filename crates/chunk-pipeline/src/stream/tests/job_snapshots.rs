@@ -759,16 +759,7 @@ fn full_solve_halo_matches_per_block_reads_for_every_neighbour_state() {
         }
         let expected =
             solve_light(&legacy, &legacy, bounds, 9, profile, LIGHT_SOLVE_LIMITS).unwrap();
-        let actual = world::solve_light_full_with_scratch(
-            &blocks,
-            &prior,
-            bounds,
-            9,
-            profile,
-            LIGHT_SOLVE_LIMITS,
-            &mut world::LightSolverScratch::default(),
-        )
-        .unwrap();
+        let actual = solve_light(&blocks, &prior, bounds, 9, profile, LIGHT_SOLVE_LIMITS).unwrap();
         assert_eq!(actual.sub_chunks(), expected.sub_chunks());
         let direct = DirectSkyMask::from_output(&actual, key);
         assert_eq!(direct, DirectSkyMask::from_output(&expected, key));

@@ -252,6 +252,7 @@ query_manifest! {
     ModifiedDistanceMoved => ("query.modified_distance_moved", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Walk),
     ModifiedMoveSpeed => ("query.modified_move_speed", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Walk),
     MovementDirection => ("query.movement_direction", MolangQueryHandler::Evaluator, 1, 1, Number, Implemented, Tick),
+    OnFireTime => ("query.on_fire_time", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     OutOfControl => ("query.out_of_control", MolangQueryHandler::Flag(ActorFlag::OutOfControl.wire_value()), 0, 0, Number, Implemented, Tick),
     OverlayAlpha => ("query.overlay_alpha", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     OwnerIdentifier => ("query.owner_identifier", MolangQueryHandler::Evaluator, 0, 0, String, Implemented, Tick),

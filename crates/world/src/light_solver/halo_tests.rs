@@ -193,8 +193,8 @@ fn bounds(min: [i32; 3], max: [i32; 3]) -> LightBounds {
     LightBounds::new(0, min.into(), max.into()).unwrap()
 }
 
-/// A full solve reading halo sections whole matches one reading each block, and the incremental
-/// solver, wherever the bounds fall in their sections and whatever each neighbour can vouch for.
+/// A full solve reading halo sections whole matches one reading each block, wherever the bounds
+/// fall in their sections and whatever each neighbour can vouch for.
 #[test]
 fn whole_section_halo_reads_match_per_block_reads() {
     let limits = SolverLimits::new(8 * BLOCKS_PER_SUB_CHUNK, 1_000_000);
@@ -234,24 +234,12 @@ fn whole_section_halo_reads_match_per_block_reads() {
                     &mut scratch,
                 )
                 .unwrap();
-                let incremental = solve_light_with_scratch(
-                    &per_block,
-                    &per_block,
-                    bounds,
-                    3,
-                    profile,
-                    limits,
-                    &mut scratch,
-                )
-                .unwrap();
                 assert_eq!(whole.stats(), each.stats());
                 assert_eq!(whole.sub_chunks(), each.sub_chunks());
-                assert_eq!(whole.sub_chunks(), incremental.sub_chunks());
                 for position in bounds.positions() {
                     let direct = whole.has_direct_sky_provenance(0, position);
                     lit += usize::from(direct);
                     assert_eq!(direct, each.has_direct_sky_provenance(0, position));
-                    assert_eq!(direct, incremental.has_direct_sky_provenance(0, position));
                 }
             }
         }

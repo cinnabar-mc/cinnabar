@@ -16,10 +16,10 @@ pub use action::{
     Action, ActionPhase, ActionSnapshot, InputContext, InputMode, MovementButtons, PerspectiveMode,
     ReleaseReason,
 };
-pub use axes::clamp_movement_vector;
+pub use axes::{clamp_movement_vector, radial_deadzone};
 pub use binding::{
-    ActionBinding, AxisDirection, BindingError, ControlSettings, DEFAULT_LOOK_SENSITIVITY,
-    InputChord, MAX_BINDINGS, ModifierChord, MouseAxis, PhysicalControl,
+    ActionBinding, AxisDirection, BindingError, ControlSettings, DEFAULT_GAMEPAD_DEADZONE,
+    DEFAULT_LOOK_SENSITIVITY, InputChord, MAX_BINDINGS, ModifierChord, MouseAxis, PhysicalControl,
 };
 pub use desktop::{KEYBOARD_USAGES, KeyboardKey, ScrollUnit};
 pub use device::{

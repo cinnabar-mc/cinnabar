@@ -147,4 +147,7 @@ fn player_animation_armor_presence_uses_worn_slots_and_fire_uses_actor_state() {
     assert_eq!(read(&actor, &context, "query.is_on_fire", &[]), 0.0);
     actor.status.on_fire = true;
     assert_eq!(read(&actor, &context, "query.is_on_fire", &[]), 1.0);
+    assert_eq!(read(&actor, &context, "query.on_fire_time", &[]), 0.0);
+    actor.status.on_fire_time = Some(12);
+    assert_eq!(read(&actor, &context, "query.on_fire_time", &[]), 12.0);
 }

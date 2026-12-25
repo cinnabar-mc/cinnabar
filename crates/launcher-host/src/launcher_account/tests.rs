@@ -4,7 +4,7 @@ use {super::*, launcher::menu::auth::AuthState};
 fn review_ui_account_changes_wake_catalog_without_repeated_poll_wakes() {
     let (wake, changes) = bounded(1);
     let mut snapshot = Snapshot {
-        catalog_wake: Some(wake),
+        catalogs: CatalogSchedule::new(wake),
         ..Default::default()
     };
     let account = Account {
@@ -48,27 +48,6 @@ fn review_ui_catalog_wait_handles_wakes_and_shutdown() {
     assert!(!wait_catalog(&stop, &changes));
 }
 
-// A pinged server that sent no pong reads offline instead of loading.
-#[test]
-fn a_round_answers_for_every_target() {
-    let pong = ServerPing {
-        address: "a:1".to_owned(),
-        online: true,
-        ping_ms: 40,
-        ..ServerPing::default()
-    };
-    let targets = ["a:1".to_owned(), "b:2".to_owned()];
-    let round = round_results(&targets, vec![pong.clone()]);
-    assert_eq!(round[0], pong);
-    assert_eq!(round[1].address, "b:2");
-    assert!(!round[1].online);
-    assert!(
-        round_results(&targets, Vec::new())
-            .iter()
-            .all(|ping| !ping.online)
-    );
-}
-
 #[test]
 fn tile_images_sort_into_button_layers() {
     let image = |id: &str| bridge::MessageImage {
@@ -91,7 +70,7 @@ fn tile_images_sort_into_button_layers() {
         realm_invites: 2,
         ..Home::default()
     };
-    let menu = menu_home(&home, 0);
+    let menu = menu_home(&home);
     let art = menu.play_art.expect("play art");
     assert_eq!(art.default_background, "/art/background.img");
     assert_eq!(art.hover_foreground, "/art/hoverForeground.img");
@@ -190,20 +169,6 @@ fn core_account_states_map_to_menu_sign_in_states() {
         Some(AuthState::Failed("expired".into()))
     );
 }
-#[test]
-fn duplicate_ping_targets_keep_the_same_online_result() {
-    let targets = vec!["server.test".into(), "server.test".into()];
-    let results = round_results(
-        &targets,
-        vec![ServerPing {
-            address: targets[0].clone(),
-            online: true,
-            ..Default::default()
-        }],
-    );
-    assert_eq!(results.len(), 2);
-    assert!(results.iter().all(|ping| ping.online));
-}
 /// Each build a rolling channel republishes under one version is announced once.
 #[test]
 fn successive_builds_of_one_version_each_announce_a_release() {
@@ -265,7 +230,7 @@ fn home_counts_and_messages_include_only_available_inbox_categories() {
         ]
     }))
     .unwrap();
-    let menu = menu_home(&home, 0);
+    let menu = menu_home(&home);
     assert_eq!(menu.inbox_unread, 5);
     assert_eq!(menu.inbox_counts.get(&3), Some(&3));
     assert_eq!(menu.inbox.len(), 1);

@@ -43,6 +43,41 @@ fn accepted_expression_depths_survive_the_compiler_payload() {
 }
 
 #[test]
+fn shader_compiler_reports_built_in_dimensions_that_share_the_translated_folder() {
+    let pack = tempfile::tempdir().unwrap();
+    let shaders = pack.path().join("shaders");
+    std::fs::create_dir_all(shaders.join("shared")).unwrap();
+    std::fs::write(
+        shaders.join("dimension.properties"),
+        "dimension.shared = overworld the_end",
+    )
+    .unwrap();
+    std::fs::write(
+        shaders.join("shared/final.vsh"),
+        "#version 330\nvoid main() { gl_Position=vec4(0.0); }",
+    )
+    .unwrap();
+    let result = translate(
+        Request {
+            pack: pack.path().to_owned(),
+            options: None,
+            dimension: JavaDimension::Overworld.identifier().to_owned(),
+            environment: Environment::default(),
+            software_fused_dot: false,
+            purpose: Purpose::Render,
+        },
+        &|| false,
+    )
+    .unwrap();
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&result, &mut bytes).unwrap();
+    let decoded: Response = ciborium::from_reader(bytes.as_slice()).unwrap();
+    let compiled = decoded.into_translation().unwrap();
+    assert_eq!(compiled.config.folder, "shared");
+    assert_eq!(compiled.matching_dimensions, Some([true, false, true]));
+}
+
+#[test]
 fn payload_limits_reject_extra_bytes_before_deserialization() {
     assert_eq!(read_limited(b"abc".as_slice(), 3).unwrap(), b"abc");
     assert_eq!(

@@ -314,7 +314,7 @@ mod tests {
                 2,
                 "Tester".into(),
             ))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(SemanticInputSnapshot::default())
             .insert_resource(AccumulatedMouseScroll {
                 delta: Vec2::new(0.0, -1.0),
@@ -341,7 +341,7 @@ mod tests {
             .world_mut()
             .remove_resource::<UiPresentationResource>()
             .unwrap();
-        (slot, presentation.0)
+        (slot, *presentation.0)
     }
 
     /// A client part's modal screen is a screen like any other: while it is open the wheel and

@@ -111,7 +111,7 @@ fn app_with(screens: &[Screen]) -> (App, Entity) {
         .init_resource::<FrameInputOwner>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(mini_engine_presentation()))
+        .insert_resource(UiPresentationResource(Box::new(mini_engine_presentation())))
         .add_systems(
             Update,
             (

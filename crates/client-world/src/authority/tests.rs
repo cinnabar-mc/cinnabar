@@ -33,7 +33,6 @@ fn input_locks_commit_as_controls_without_activating_camera_audio() {
         );
     }
     assert!(authority.take_committed_camera().is_empty());
-    assert!(!authority.audio_nondefault_camera_observed());
 }
 
 #[test]

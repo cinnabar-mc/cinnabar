@@ -136,7 +136,7 @@ async fn wait_for_initialization(
         let deadline = Instant::now() + START_TIMEOUT;
         let endpoint = bridge::control_endpoint_path(&socket_dir);
         let mut outcome = None;
-        test_time::wait_until(START_TIMEOUT, || {
+        let outcome = test_time::wait_until(START_TIMEOUT, || {
             let poll = (|| -> Result<Option<bridge::StatusV1>> {
                 if let Some(status) = child
                     .child
@@ -178,7 +178,9 @@ async fn wait_for_initialization(
                 Err(error) => Some(Err(error)),
             };
             outcome.is_some()
-        });
+        })
+        .then_some(outcome)
+        .flatten();
         match outcome {
             Some(Ok(status)) => Ok((child, status)),
             error => {

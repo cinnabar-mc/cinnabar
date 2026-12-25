@@ -804,19 +804,13 @@ fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
             render_scene::shaderpack::ShaderPackRendering,
         ))
         .id();
-    let enhanced = world
-        .spawn((
-            crate::render_test_support::camera(false),
-            render_scene::EnhancedRendering::default(),
-        ))
-        .id();
     let scaled = world
         .spawn((
             crate::render_test_support::camera(false),
             crate::render_scale::RenderScaleOutput(bevy::math::UVec2::ONE),
         ))
         .id();
-    for view in [hdr, fxaa, pack, enhanced, scaled] {
+    for view in [hdr, fxaa, pack, scaled] {
         assert!(!super::nodes::resolves_lazily(&world, view));
     }
 }

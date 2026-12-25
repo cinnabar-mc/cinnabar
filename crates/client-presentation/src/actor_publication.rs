@@ -389,7 +389,7 @@ pub fn prepare_actor_render_frame(
     if let Some(stream) = stream {
         crate::presentation::actors::light_bodies(&mut batch, stream);
     }
-    let selected_count = bodies
+    bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
     drop(placement);
@@ -534,13 +534,6 @@ pub fn prepare_actor_render_frame(
     params.prepared.0 = Some(commit::PendingActorPublication::new(
         batch,
         step.partial_tick,
-        visibility,
-        local_visible,
-        (
-            stream.map(|stream| stream.authority().actor_session_id()),
-            bodies.local_runtime_id,
-        ),
-        selected_count,
         bodies.unrigged_actors,
     ));
     if let Some(pending) = params.prepared.0.as_mut() {
@@ -603,6 +596,19 @@ pub fn prepare_actor_render_frame(
         ),
     );
     let hand_source = hand_source.filter(|_| !input.hide_hand);
+    let model_fov = hand_source
+        .as_ref()
+        .zip(hand_camera_fov)
+        .zip(params.prepared.0.as_mut())
+        .and_then(|((source, fov), pending)| {
+            let glint = params.glint_settings.as_deref();
+            source
+                .append_models(&mut pending.batch, hand_light, (step.partial_tick, glint))
+                .then_some(fov)
+        });
+    if params.hand_scene.model_layers() != model_fov {
+        params.hand_scene.set_model_layers(model_fov);
+    }
     let retained_source = hand_keyed.as_ref().is_some_and(|keyed| keyed.retained);
     publish_hand_rig(
         &mut params.hand_builder.0,

@@ -258,7 +258,7 @@ func (s *Service) Target(ctx context.Context, kind, value string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if kind != control.TargetRakNet {
+	if kind != control.TargetServer {
 		account, err := s.source()
 		if err != nil {
 			return "", err
@@ -276,7 +276,7 @@ func (s *Service) Target(ctx context.Context, kind, value string) (string, error
 func upstreamTarget(kind, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	switch kind {
-	case control.TargetRakNet:
+	case control.TargetServer:
 		if proxy.IsNetherNetTarget(value) {
 			return value, nil
 		}
@@ -322,27 +322,23 @@ func (s *Service) joinGathering(ctx context.Context, account *authcache.Account,
 	return target, nil
 }
 
-// gatheringTarget names the transport the assignment selects, as gophertunnel's
-// realms.Networks.Experience reads it and vanilla joins it: RakNet to host:port for DEFAULT,
-// NetherNet HTTP signaling probed at host:port, never RakNet, for NETHERNET, and JSON-RPC
-// signaling to the NetherNet ID for NETHERNET_JSONRPC.
+// gatheringTarget names the signaling the assignment selects, as gophertunnel's
+// realms.Networks.Experience reads it: HTTP signaling probed at host:port for NETHERNET, and JSON-RPC
+// signaling to the NetherNet ID for NETHERNET_JSONRPC. DEFAULT names a RakNet server and is refused.
 func gatheringTarget(address *gatherings.Address) (string, error) {
 	if address == nil {
 		return "", errors.New("launcher: gathering returned no address")
 	}
-	// hostPort prefixes the assignment's host:port, which DEFAULT and NETHERNET require.
-	hostPort := func(protocol realms.NetworkProtocol, prefix string) (string, error) {
+	switch protocol := realms.ParseNetworkProtocol(string(address.NetworkProtocol)); protocol {
+	case realms.NetworkProtocolDefault, "":
+		return "", errors.New("launcher: gathering assigned a RakNet server, which is no longer supported")
+	case realms.NetworkProtocolNetherNet:
 		host := strings.TrimSpace(address.IPv4Address)
 		if host == "" || address.Port == 0 {
 			return "", fmt.Errorf("launcher: %s assignment has no host or port", protocol)
 		}
-		return prefix + net.JoinHostPort(host, strconv.Itoa(int(address.Port))), nil
-	}
-	switch protocol := realms.ParseNetworkProtocol(string(address.NetworkProtocol)); protocol {
-	case realms.NetworkProtocolDefault, "":
-		return hostPort(realms.NetworkProtocolDefault, bridgecontract.RakNetTargetPrefix)
-	case realms.NetworkProtocolNetherNet:
-		return hostPort(protocol, bridgecontract.NetherNetTargetPrefix+bridgecontract.NetherNetSignalingHTTP+"/")
+		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/" +
+			net.JoinHostPort(host, strconv.Itoa(int(address.Port))), nil
 	case realms.NetworkProtocolNetherNetJSONRPC:
 		id := strings.TrimSpace(address.NetherNetID)
 		if id == "" {

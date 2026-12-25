@@ -37,9 +37,7 @@ const (
 	fallbackRekeySchema = "cinnabar-vanilla-fallback-source-v1"
 	fallbackRekeyStatus = "provisional-vanilla-fallback"
 
-	// The pack and envelope constants below must change together with the
-	// matching fields of assets/vanilla-fallback-source-v1001.json: the rekey
-	// deliberately preserves the reviewed v1001 visual provenance verbatim
+	// Provenance of the reviewed v1001 inventory. The rekey copies it verbatim
 	// instead of deriving new values.
 	fallbackRekeyPack    = "v1.26.30.32-preview"
 	fallbackRekeyBlocks  = "a53c486ba078d5824ae9694bb5ad360d8b64645b935c903cf8b4e410c75c1592"
@@ -159,9 +157,8 @@ func fallbackIdentityFingerprint(name string, state []byte) uint64 {
 // writeRekeyedFallback rekeys the input inventory against the checked-in
 // legacy and current registries, writes the sibling lowercase SHA-256 sidecar
 // beside the output like every other checked-in data artifact, and optionally
-// writes a source manifest that mirrors
-// assets/vanilla-fallback-source-v1001.json with the current BREG's exact
-// SHA-256 binding plus the input inventory and legacy registry provenance.
+// writes a source manifest with the current BREG's exact SHA-256 binding plus
+// the input inventory and legacy registry provenance.
 // It returns the rekey stats so the caller can echo a stdout summary when no
 // manifest was requested.
 func writeRekeyedFallback(inputPath, legacyBREGPath, newBREGPath, outputPath, manifestPath string) (fallbackRekeyStats, error) {

@@ -227,11 +227,8 @@ pub struct MenuFeeds {
     pub selected_saved: Option<usize>,
     /// The Realm the Realms tab's details show.
     pub selected_realm: Option<usize>,
-    /// RakNet pongs keyed by the address the row joins.
+    /// Server statuses keyed by the address the row joins.
     pub pings: HashMap<String, PingInfo>,
-    /// The info panel's description and news are expanded past "read more".
-    pub description_expanded: bool,
-    pub news_expanded: bool,
     pub home: MenuHome,
     /// The join the progress screen reports while connecting.
     pub join: JoinProgress,
@@ -356,14 +353,13 @@ impl JoinProgress {
 }
 
 /// The start screen's service data: messaging tile art, inbox and invite
-/// counts, the live event button and the rendered persona head.
+/// counts and the rendered persona head.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuHome {
     pub play_art: Option<ButtonArt>,
     pub inbox_unread: u32,
     pub inbox_counts: std::collections::BTreeMap<usize, u32>,
     pub realm_invites: u32,
-    pub live_event: Option<LiveEventCard>,
     pub persona_head: String,
     /// Inbox messages, newest first as the service lists them.
     pub inbox: Vec<InboxItem>,
@@ -394,25 +390,9 @@ pub struct ButtonArt {
     pub banner: String,
 }
 
-/// The live gathering the start screen's event button leads to.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct LiveEventCard {
-    pub button_text: String,
-    pub caption: String,
-    pub countdown: bool,
-    pub start_unix: i64,
-    pub badge_path: String,
-    pub address: String,
-    pub route_to_servers: bool,
-}
-
 impl MenuFeeds {
-    /// Show another featured server; its panel opens collapsed.
+    /// Show another featured server.
     pub fn select(&mut self, index: usize) {
-        if self.selected_featured != Some(index) {
-            self.description_expanded = false;
-            self.news_expanded = false;
-        }
         self.selected_featured = Some(index);
         self.selected_saved = None;
     }
@@ -421,13 +401,6 @@ impl MenuFeeds {
     pub fn select_saved(&mut self, index: usize) {
         self.selected_saved = Some(index);
         self.selected_featured = None;
-    }
-
-    pub fn toggle_read_more(&mut self, section: u8) {
-        match section {
-            0 => self.description_expanded = !self.description_expanded,
-            _ => self.news_expanded = !self.news_expanded,
-        }
     }
 }
 
@@ -735,11 +708,6 @@ impl MenuView {
     /// The standalone sign-in prompt replaces the route until it finishes or is cancelled.
     pub fn sign_in_prompt_open(&self) -> bool {
         self.input_owner() == MenuInputOwner::SignIn
-    }
-
-    /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.
-    pub fn auth_state_awaiting_browser(&self) -> bool {
-        self.auth_state.awaiting_browser()
     }
 
     /// Creates the empty home view used before host settings and service feeds are loaded.
