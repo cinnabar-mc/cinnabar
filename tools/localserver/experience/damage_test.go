@@ -2,11 +2,15 @@ package experience
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/df-mc/dragonfly/server/item"
+	"github.com/df-mc/dragonfly/server/item/enchantment"
 	"github.com/df-mc/dragonfly/server/player"
 	"github.com/df-mc/dragonfly/server/world"
+	"github.com/go-gl/mathgl/mgl64"
 )
 
 // probeDamage deals its actor 5 health points of damage that armour does not reduce.
@@ -122,5 +126,81 @@ func TestLethalDamageCommitsWithDismount(t *testing.T) {
 	})
 	if tells := recorder.all(); len(tells) != 1 || tells[0] != (recordedTell{player: actorID, text: "damage ok"}) {
 		t.Fatalf("tells = %v, want the staged tell", tells)
+	}
+}
+
+// A velocity staged with lethal damage does not move the actor the damage killed.
+func TestLethalDamageSkipsSetVelocity(t *testing.T) {
+	f := newEntityFixture(t)
+	f.d.seq++
+	ev, snap := f.request()
+	actorID := f.actor.UUID().String()
+	f.do(ev.w, func(tx *world.Tx) {
+		actor, _ := f.actor.Entity(tx)
+		p := actor.(*player.Player)
+		p.SetGameMode(world.GameModeSurvival)
+		if _, err := f.h.apply(tx, "probe", ev, snap, []Op{
+			{SetVelocity: &SetVelocityOp{Player: actorID, Velocity: Position{X: 0.25, Y: 0.5, Z: -0.25}}},
+			{Damage: &DamageOp{Player: actorID, Amount: p.Health()}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !p.Dead() {
+			t.Fatal("lethal damage left the actor alive")
+		}
+		if v := p.Velocity(); v != (mgl64.Vec3{}) {
+			t.Fatalf("velocity = %v, want a dead actor left unmoved", v)
+		}
+	})
+}
+
+// armourWear records the durability each worn piece is about to lose. It cancels wear past the
+// cap, which Unbreaking would otherwise loop over for as long as the test may run.
+type armourWear struct {
+	player.NopHandler
+	wear []int
+}
+
+func (a *armourWear) HandleItemDamage(ctx *player.Context, _ item.Stack, damage *int) {
+	a.wear = append(a.wear, *damage)
+	if *damage > maxDamage/4 {
+		ctx.Cancel()
+	}
+}
+
+// Huge finite damage kills an actor in Unbreaking armour while wearing each piece by a bounded
+// amount, as Dragonfly rolls Unbreaking once per point of wear inside the world transaction.
+func TestHugeDamageKeepsUnbreakingArmourWearBounded(t *testing.T) {
+	for name, amount := range map[string]float64{"1e15": 1e15, "max float64": math.MaxFloat64} {
+		t.Run(name, func(t *testing.T) {
+			f := newEntityFixture(t)
+			f.d.seq++
+			ev, snap := f.request()
+			f.do(ev.w, func(tx *world.Tx) {
+				actor, _ := f.actor.Entity(tx)
+				p := actor.(*player.Player)
+				p.SetGameMode(world.GameModeSurvival)
+				unbreaking := func(it world.Item) item.Stack {
+					return item.NewStack(it, 1).WithEnchantments(item.NewEnchantment(enchantment.Unbreaking, 3))
+				}
+				tier := item.ArmourTierNetherite{}
+				p.Armour().Set(unbreaking(item.Helmet{Tier: tier}), unbreaking(item.Chestplate{Tier: tier}),
+					unbreaking(item.Leggings{Tier: tier}), unbreaking(item.Boots{Tier: tier}))
+				worn := &armourWear{}
+				p.Handle(worn)
+				if _, err := f.h.apply(tx, "probe", ev, snap, []Op{
+					{Damage: &DamageOp{Player: f.actor.UUID().String(), Amount: amount, ReducedByArmour: true}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if !p.Dead() {
+					t.Error("huge damage left the actor alive")
+				}
+				const each = maxDamage / 4
+				if want := []int{each, each, each, each}; !slices.Equal(worn.wear, want) {
+					t.Errorf("armour wear = %v, want %v", worn.wear, want)
+				}
+			})
+		})
 	}
 }

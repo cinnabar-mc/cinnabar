@@ -242,14 +242,15 @@ when the rotation is not finite; the runtime refuses a pose outside them, or wit
 as malformed.
 
 `callback.damage` deals damage, in health points, to the actor once the result
-commits, as vanilla damage applies: reduced by armour when the Experience asks, and always by the
-resistance effect, taken from absorption first, prevented by a held totem when lethal, skipped in
-game modes that take no damage, and within the hurt invulnerability window counting only what
-exceeds the last damage. Only the actor can be damaged (`denied` for another player,
-`player-unavailable` without an actor), the amount must be finite and at least zero
-(`out-of-bounds`), and a result holds at most one damage: a later call replaces the earlier. It
-applies before the result's velocity or knockback, so an actor it kills is not knocked back. The
-adapter deals it as an `ExperienceDamageSource` naming the Experience, and rejects a result that
+commits, as vanilla damage applies: reduced by armour when the Experience asks and, either way, by
+Protection enchantments and the resistance effect, taken from absorption first, prevented by a held
+totem when lethal, skipped in game modes that take no damage, and within the hurt invulnerability
+window counting only what exceeds the last damage. The adapter clamps very large amounts when it
+applies them, which keeps armour durability updates bounded. Only the actor can be damaged
+(`denied` for another player, `player-unavailable` without an actor), the amount must be finite and
+at least zero (`out-of-bounds`), and a result holds at most one damage: a later call replaces the
+earlier. It applies before the result's velocity or knockback, so an actor it kills is not moved.
+The adapter deals it as an `ExperienceDamageSource` naming the Experience, and rejects a result that
 damages anyone else, damages twice or carries an amount out of bounds as invalid.
 
 The `content-rules` export runs once after `register`:

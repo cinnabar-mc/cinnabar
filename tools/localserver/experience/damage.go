@@ -19,6 +19,12 @@ type DamageOp struct {
 
 const typeDamage = "damage"
 
+// maxDamage caps the health points one damage op deals. Dragonfly wears armour in proportion to
+// the damage and rolls Unbreaking once per point of wear, inside the world transaction, so an
+// uncapped amount can hang the server. The cap still breaks any armour, and still deals over
+// 3,000 damage after maximum armour, Protection and Resistance IV.
+const maxDamage = 1e5
+
 type damageWire struct {
 	variantTag
 	*DamageOp
@@ -58,9 +64,10 @@ type damageHit struct {
 	src    ExperienceDamageSource
 }
 
-// apply hurts actor, which commit resolved as the event's player, as vanilla damage does.
+// apply hurts actor, which commit resolved as the event's player, as vanilla damage does, by at
+// most maxDamage.
 func (d *damageHit) apply(actor world.Entity) {
 	if p, ok := actor.(*player.Player); ok {
-		p.Hurt(d.amount, d.src)
+		p.Hurt(min(d.amount, maxDamage), d.src)
 	}
 }

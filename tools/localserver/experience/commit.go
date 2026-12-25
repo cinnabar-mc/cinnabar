@@ -209,7 +209,7 @@ func (h *Host) apply(tx *world.Tx, exp string, ev event, snap snapshot, ops []Op
 		plan.damage.apply(actor)
 	}
 	// Entity operations may move the actor and reset rider velocity. Damage comes first, as in
-	// Dragonfly's attacks, so a knockback skips an actor it killed.
+	// Dragonfly's attacks, so motion skips an actor it killed.
 	if plan.motion != nil {
 		plan.motion.apply(actor)
 	}

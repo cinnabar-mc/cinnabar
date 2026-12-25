@@ -74,10 +74,10 @@ func motionOf(op Op, actorID string, staged *actorMotion) (*actorMotion, error) 
 	return motion, nil
 }
 
-// apply moves actor, which commit resolved as the event's player.
+// apply moves actor, which commit resolved as the event's player, unless it is dead.
 func (m *actorMotion) apply(actor world.Entity) {
 	p, ok := actor.(*player.Player)
-	if !ok {
+	if !ok || p.Dead() {
 		return
 	}
 	if v := m.velocity; v != nil {
