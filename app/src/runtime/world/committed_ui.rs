@@ -19,7 +19,7 @@ pub(crate) fn drain_committed_ui_before_authority(
     clock: Res<WorldClock>,
     mut ui_runtime: ResMut<UiRuntimeResource>,
     time: Res<Time<Real>>,
-    mut extension: Option<ResMut<crate::modding::ModRuntime>>,
+    #[cfg(not(target_arch = "wasm32"))] mut extension: Option<ResMut<crate::modding::ModRuntime>>,
 ) {
     let session = clock.session_generation();
     let ability_stream = client_world
@@ -94,16 +94,15 @@ pub(crate) fn drain_committed_ui_before_authority(
     }
     let committed_ui = stream.take_committed_ui();
     let local_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
-    // Granted chat handlers rewrite or suppress each retained row before display.
-    let mut chat_intercept = extension
-        .as_deref_mut()
-        .and_then(crate::modding::ModRuntime::chat_handlers)
-        .map(crate::modding::chat_handler::intercept);
     if !committed_ui.is_empty() {
         // Rawtext score owners and selectors resolve against the stream's
         // authoritative actor names and player list as of this drain.
         client_shell::ui_resources::update(&mut ui_runtime, |ui| refresh_identities(stream, ui));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut chat = extension
+        .as_deref_mut()
+        .and_then(crate::modding::ModRuntime::chat_handler);
     for committed in committed_ui {
         let result = match committed {
             // Every message reaches the extension: its ingress drops and counts envelopes of a
@@ -243,26 +242,23 @@ pub(crate) fn drain_committed_ui_before_authority(
                 }
                 let restated = matches!(&event, protocol::UiEvent::Score(scores)
                     if ui_runtime.restates_scores(scores));
-                let envelope = SequencedUiEvent {
-                    session_id: clock.session_generation(),
-                    fifo_sequence: sequence,
-                    local_millis,
-                    server_tick: None,
-                    event,
-                };
-                let applied = match chat_intercept.as_deref_mut() {
-                    Some(intercept) => ui_runtime
-                        .bypass_change_detection()
-                        .apply_with_chat(
-                            player_runtime.bypass_change_detection(),
-                            envelope,
-                            Some(intercept),
-                        ),
-                    None => ui_runtime.bypass_change_detection().apply(
-                        player_runtime.bypass_change_detection(),
-                        envelope,
-                    ),
-                };
+                #[cfg(not(target_arch = "wasm32"))]
+                let handler = chat
+                    .as_mut()
+                    .map(|f| f as &mut client_ui::ui_runtime::event_apply::ChatHandler<'_>);
+                #[cfg(target_arch = "wasm32")]
+                let handler = None;
+                let applied = ui_runtime.bypass_change_detection().apply_with_chat(
+                    player_runtime.bypass_change_detection(),
+                    SequencedUiEvent {
+                        session_id: clock.session_generation(),
+                        fifo_sequence: sequence,
+                        local_millis,
+                        server_tick: None,
+                        event,
+                    },
+                    handler,
+                );
                 if !restated {
                     ui_runtime.set_changed();
                 }

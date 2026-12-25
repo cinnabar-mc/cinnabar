@@ -22,7 +22,3 @@ pub const MAX_CHAT_ACTIONS: usize = 32;
 pub const MAX_CHAT_ACTION_TEXT_BYTES: usize = 96;
 /// Most UTF-8 bytes in one chat action's reported id.
 pub const MAX_CHAT_ACTION_ID_BYTES: usize = 48;
-/// Most chat decorators one mod retains.
-pub const MAX_CHAT_DECORATORS: usize = 16;
-/// Most UTF-8 bytes in one chat decorator's prefix.
-pub const MAX_CHAT_DECORATOR_PREFIX_BYTES: usize = 64;

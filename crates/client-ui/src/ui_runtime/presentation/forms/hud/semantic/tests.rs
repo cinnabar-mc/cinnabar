@@ -20,7 +20,6 @@ struct Fixture {
     hide_sidebar: bool,
     hide_effects: bool,
     hide_position: bool,
-    decorators: Vec<ui::mod_presentation::ChatDecorator>,
     bindings: HudBindings,
 }
 
@@ -44,7 +43,6 @@ impl Default for Fixture {
             hide_sidebar: false,
             hide_effects: false,
             hide_position: false,
-            decorators: Vec::new(),
             bindings: Default::default(),
         }
     }
@@ -73,7 +71,6 @@ impl Fixture {
             self.hide_effects,
             self.hide_position,
             &self.catalog,
-            &self.decorators,
         );
         let mut icons = Vec::new();
         let mut expected = super::super::reference::hud_model(
@@ -84,7 +81,6 @@ impl Fixture {
             sidebar.map(super::super::reference::sidebar_model),
             &mut icons,
             &self.settings,
-            &self.decorators,
         );
         if self.hide_effects {
             expected.effects_visible = false;
@@ -105,6 +101,7 @@ impl Fixture {
     /// Appends an independently identified local chat row, including future timestamps.
     fn chat(&mut self, text: &str, received_millis: u64) {
         self.runtime.session.chat.push_local(ChatMessage {
+            display_text: None,
             fifo_sequence: 0,
             received_millis,
             kind: ChatMessageKind::System,
@@ -920,6 +917,7 @@ fn long_multiline_chat_hud_preserves_raw_and_translated_message_tails() {
     for kind in [ChatMessageKind::System, ChatMessageKind::Translation] {
         let mut fixture = Fixture::default();
         fixture.runtime.session.chat.push_local(ChatMessage {
+            display_text: None,
             fifo_sequence: 0,
             received_millis: 0,
             kind,
@@ -964,6 +962,7 @@ fn long_multiline_chat_hud_preserves_raw_and_translated_message_tails() {
 fn chat_translation_and_duration_refresh_without_rebuilding_hotbar() {
     let mut fixture = Fixture::default();
     fixture.runtime.session.chat.push_local(ChatMessage {
+        display_text: None,
         fifo_sequence: 0,
         received_millis: 0,
         kind: ChatMessageKind::Translation,

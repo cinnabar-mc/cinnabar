@@ -85,8 +85,8 @@ So a mod loaded later cannot restyle what an earlier mod owns, but its tooltip l
 Some host events can be changed or cancelled by an optional `handle-<event>` export.
 Each handler receives a context with the event's facts and its changeable values and
 returns it. The host applies only the changeable values. Include the handler worlds
-you implement (`sound-handler`, `teleport-handler`) in your component's world, or use
-`handled-player-mod`, which also includes the action filter.
+you implement in your component's world, or use `handled-player-mod`, which also
+includes the action filter.
 
 Handlers run in load order, each receiving the previous handler's changes, and
 cancellation is sticky. They cannot call host imports, so cache any other facts during
@@ -106,6 +106,25 @@ Cancellation discards a one-shot rather than delaying it. Previously approved
 decodes are not offered again, and playing sounds are not stopped. Managed loops
 offer a new start when they need one, so a later call may admit a previously
 cancelled loop. Resource packs are observed after routing to their sound definitions.
+
+### Incoming chat
+
+Include `chat-message-handler` and request the `chat` grant. For a component loaded
+from the environment, set `CINNABAR_MOD_CHAT=1`. The client calls
+[`handle-chat-message`](../reference/worlds.md#chat-message-handler-handle-chat-message)
+once per incoming row, including whispers and each line of command output. Local
+notifications, tips and popups bypass the handler.
+
+Read `kind` and `source` to choose which rows to change. To prefix the complete
+line, prepend `§a[Team] §r` to `text`. Newlines and style codes are allowed.
+Set `cancelled` to keep the row out of history and the HUD. A rewrite affects
+display only. The client keeps its verification warning, and server commands
+and `player-state.read-chat` use the original row.
+
+The [handler limits](../reference/limits.md#event-handlers) apply to the source
+and resolved text separately. Oversized inputs pass through. An oversized
+replacement quarantines the mod. If a replacement would push a packet over
+the history byte budget, the original row takes precedence.
 
 ### Teleports
 

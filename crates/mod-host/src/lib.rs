@@ -15,7 +15,6 @@ pub mod helper;
 pub use grants::{Capability, ModGrants};
 mod action_filter;
 mod handlers;
-pub use runtime::chat::ChatRowUpdate;
 pub use runtime::cinnabar::extension::chat_handling::{ChatLineKind, ChatMessageContext};
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
 pub use runtime::cinnabar::extension::teleport_handling::{

@@ -4,6 +4,33 @@
 
 A world names the host imports and guest exports of a component. Included worlds are expanded below. Each imported interface documents its own grants.
 
+<a id="chat-message-handler"></a>
+
+## chat-message-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-message-handler-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row within the frame's `TOTAL_CHAT_HANDLER_FUEL`.
+The source and text each allow `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes.
+Larger rows and local messages pass through unchanged.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
+
+
 <a id="extension"></a>
 
 ## extension
@@ -304,6 +331,7 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
 - [cinnabar:extension/action-filter@0.1.0](action-filter.md)
 - [cinnabar:extension/sound-handling@0.1.0](sound-handling.md)
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
 - [cinnabar:extension/teleport-handling@0.1.0](teleport-handling.md)
 <a id="handled-player-mod-type-data-source"></a>
 
@@ -483,6 +511,20 @@ Playing voices are not retroactively stopped; managed loops are offered again wh
 next need a start.
 
 Types: [`sound-context`](sound-handling.md#type-sound-context).
+
+<a id="handled-player-mod-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row within the frame's `TOTAL_CHAT_HANDLER_FUEL`.
+The source and text each allow `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes.
+Larger rows and local messages pass through unchanged.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
 
 <a id="handled-player-mod-handle-teleport"></a>
 

@@ -98,6 +98,7 @@ fn check_message_tooltip(expected_caption: &str, color: i32) {
     let engine = engine();
     let font = fixture_font();
     let messages = [ui::ChatMessage {
+        display_text: None,
         fifo_sequence: 1,
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
@@ -150,7 +151,6 @@ fn check_message_tooltip(expected_caption: &str, color: i32) {
                         usage: None,
                         selected_suggestion: None,
                         annotations: &[],
-                        decorators: &[],
                         clocks: &BTreeMap::new(),
                         now_millis: 0,
                     },

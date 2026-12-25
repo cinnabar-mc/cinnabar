@@ -206,3 +206,78 @@ fn teleport_handler_may_pass_through_an_out_of_range_server_rotation() {
     assert_eq!(host.handle_teleport(incoming).unwrap(), incoming);
     assert!(host.is_active());
 }
+
+/// A guest that always attempts to replace the read-only facts.
+fn chat_handler(body: &str, chat: bool) -> (tempfile::TempDir, ModHost) {
+    load(
+        include_str!("chat.wat"),
+        &[("$BODY", body)],
+        ModGrants {
+            chat,
+            hud: true,
+            ..Default::default()
+        },
+    )
+}
+
+/// A multiline whisper exercises both string fields of the component ABI.
+fn whisper() -> ChatMessageContext {
+    ChatMessageContext {
+        kind: ChatLineKind::Whisper,
+        source: Some("Alex".into()),
+        text: "first\nsecond §a✓".into(),
+        cancelled: false,
+    }
+}
+
+#[test]
+fn hud_grant_alone_cannot_read_or_change_chat() {
+    let (_dir, mut host) = chat_handler("unreachable", false);
+    let mut ctx = whisper();
+    assert!(!host.has_chat_handler());
+    assert!(host.handle_chat_message(&mut ctx).is_err());
+    assert!(host.is_active());
+    assert_eq!(ctx, whisper());
+    assert_eq!(host.last_fuel_used(), 0);
+}
+
+#[test]
+fn multiline_chat_preserves_facts_and_rejected_input_costs_no_fuel() {
+    let (_dir, mut host) = chat_handler("", true);
+    let mut ctx = whisper();
+    host.handle_chat_message(&mut ctx).unwrap();
+    assert_eq!(ctx, whisper());
+    assert!(host.last_fuel_used() > 0);
+
+    ctx.text = "é".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES / 2);
+    host.handle_chat_message(&mut ctx).unwrap();
+    ctx.text.push('a');
+    assert!(host.handle_chat_message(&mut ctx).is_err());
+    assert_eq!(host.last_fuel_used(), 0);
+    ctx = whisper();
+    ctx.source = Some("a".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES + 1));
+    assert!(host.handle_chat_message(&mut ctx).is_err());
+    assert_eq!(host.last_fuel_used(), 0);
+    assert!(host.has_chat_handler());
+}
+
+#[test]
+fn invalid_chat_results_and_imports_quarantine_without_committing_changes() {
+    let oversized = format!(
+        "i32.const {} local.set $length",
+        mod_api::MAX_CHAT_MESSAGE_BYTES + 1
+    );
+    for body in [
+        oversized.as_str(),
+        "local.get $text i32.const 255 i32.store8",
+        "call $fuel drop",
+        "unreachable",
+    ] {
+        let (_dir, mut host) = chat_handler(body, true);
+        let mut ctx = whisper();
+        assert!(host.handle_chat_message(&mut ctx).is_err());
+        assert_eq!(ctx, whisper());
+        assert!(!host.is_active());
+        assert!(host.last_fuel_used() > 0);
+    }
+}

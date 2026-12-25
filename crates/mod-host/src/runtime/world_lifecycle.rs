@@ -64,7 +64,6 @@ impl State {
             events: _,
             clock: _,
             touch: _,
-            chat,
         } = self;
         environment.revoke();
         motion.revoke();
@@ -74,7 +73,6 @@ impl State {
         *camera_policy = Default::default();
         *item_use_policy = Default::default();
         inventory.revoke();
-        chat.revoke();
         *packet_delay_ms = 0;
         *pending_packet_delay = None;
         exclusive.camera_claimed = false;

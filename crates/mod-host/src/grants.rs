@@ -208,7 +208,7 @@ grants! {
     /// Allows sound handlers that observe and cancel local sound playback requests.
     #[permission("Sound filtering", false)]
     pub audio: bool,
-    /// Allows chat handlers that rewrite or suppress received chat rows and retained row edits.
+    /// Allows handlers to read, rewrite or cancel incoming chat, including whispers.
     #[permission("Chat filtering", false)]
     pub chat: bool,
     /// Lets a trusted packet mod see and change every session packet, and add resource packs.

@@ -1,5 +1,4 @@
 mod action_filter;
-pub mod chat;
 mod handlers;
 pub(crate) mod input_bindings;
 pub(super) mod input_host;
@@ -135,7 +134,6 @@ pub(crate) struct State {
     calls: usize,
     output: usize,
     inventory: inventory::InventoryRequests,
-    chat: chat::ChatUpdates,
     events: player_mod::EventContext,
     touch: touch::TouchState,
     clock: Option<cinnabar::extension::clock::LocalTime>,
@@ -191,7 +189,6 @@ impl State {
             calls: 0,
             output: 0,
             inventory: Default::default(),
-            chat: Default::default(),
             events: Default::default(),
             touch: Default::default(),
             clock: None,
@@ -682,7 +679,6 @@ impl Instance {
         state.pending_screens = None;
         state.screens = ModScreens::default();
         state.inventory.revoke();
-        state.chat.revoke();
         state.touch.revoke();
     }
 

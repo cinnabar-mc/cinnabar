@@ -459,10 +459,7 @@ impl ModHosts {
         self.hosts.iter().any(ModHost::has_teleport_handler)
     }
 
-    /// Offers one incoming received chat row to every chat handler in load order, each
-    /// receiving the previous handler's text and suppression, and returns the row to retain.
-    /// A failing handler is quarantined and leaves the row as it received it; handlers are
-    /// skipped once this frame's shared allowance cannot cover a full call.
+    /// Each granted handler sees the last valid rewrite, even after cancellation.
     pub fn handle_chat_message(
         &mut self,
         mut ctx: mod_host::ChatMessageContext,
@@ -474,9 +471,8 @@ impl ModHosts {
             if !host.has_chat_handler() {
                 continue;
             }
-            match host.handle_chat_message(ctx.clone()) {
-                Ok(handled) => ctx = handled,
-                Err(error) => bevy::log::warn!("Mod chat handler failed: {error:#}"),
+            if let Err(error) = host.handle_chat_message(&mut ctx) {
+                bevy::log::warn!("Mod chat handler failed: {error:#}");
             }
             self.chat_fuel = self.chat_fuel.saturating_sub(host.last_fuel_used());
         }
@@ -485,7 +481,8 @@ impl ModHosts {
 
     /// Avoids constructing chat contexts when no active component handles rows.
     pub fn has_chat_handlers(&self) -> bool {
-        self.hosts.iter().any(ModHost::has_chat_handler)
+        self.chat_fuel >= mod_api::HANDLER_CALL_FUEL
+            && self.hosts.iter().any(ModHost::has_chat_handler)
     }
 
     /// Only the earliest active, granted, explicitly exporting component filters actions.

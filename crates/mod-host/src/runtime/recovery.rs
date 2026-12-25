@@ -118,7 +118,6 @@ impl State {
             calls,
             output,
             inventory,
-            chat,
             events: _,
             clock: _,
             touch,
@@ -137,7 +136,6 @@ impl State {
         controls.rollback();
         environment.rollback();
         inventory.begin();
-        chat.begin();
         touch.begin_callback();
     }
 }

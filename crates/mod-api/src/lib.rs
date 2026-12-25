@@ -42,16 +42,11 @@ pub const MAX_SOUND_NAME_BYTES: usize = 128;
 pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
 /// Guest fuel shared by all chat handlers in one frame.
 pub const TOTAL_CHAT_HANDLER_FUEL: u64 = 400_000;
-/// Maximum UTF-8 bytes of one received chat row's stored message offered to handlers and
-/// accepted by `chat.update-chat-row`; larger rows pass through unhandled.
+/// Maximum bytes in each of a chat handler's text and sender fields.
 pub const MAX_CHAT_MESSAGE_BYTES: usize = 8 * 1024;
-/// Most `chat.update-chat-row` updates waiting for the next drain; a callback stages them
-/// within the shared import-write allowance.
-pub const MAX_PENDING_CHAT_ROW_UPDATES: usize = 64;
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
-/// Guest fuel for one event-handler call; a handler is skipped when its event family's
-/// remaining shared allowance is smaller.
+/// Fuel per event handler and the minimum remaining allowance to start it.
 pub const HANDLER_CALL_FUEL: u64 = 50_000;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
@@ -184,8 +179,7 @@ pub use render_limits::{
 
 /// Most full-block highlights one native render scene draws.
 pub const MAX_BLOCK_HIGHLIGHTS: usize = 1024;
-/// Most positions one `terrain.find-blocks` call returns, nearest first; it matches the
-/// highlight capacity so one search can fill a scene.
+/// Maximum positions per `terrain.find-blocks` search, nearest first, enough to fill a scene.
 pub const MAX_FOUND_BLOCKS: usize = MAX_BLOCK_HIGHLIGHTS;
 /// Most block identifiers one `terrain.find-blocks` search matches.
 pub const MAX_FOUND_BLOCK_IDENTIFIERS: usize = 8;
@@ -249,9 +243,7 @@ pub use observations::{
 /// Limits of the `presentation` interface.
 pub mod presentation;
 
-/// Most `facts` reads one callback may make, separate from player-state reads. Enough to resolve
-/// every inventory, armour and offhand item and every status effect in one callback; one more
-/// read traps the callback.
+/// Maximum `facts` reads per callback, independent of player-state reads.
 pub const MAX_FACT_READS: u32 = 128;
 const _: () = assert!(
     MAX_FACT_READS as usize

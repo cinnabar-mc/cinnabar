@@ -1,5 +1,14 @@
 //! Granted, import-free event handlers.
 use crate::{ChatMessageContext, ModHost, SoundContext, TeleportContext};
+
+impl ChatMessageContext {
+    /// Checks both UTF-8 byte limits before copying a received line into guest storage.
+    pub fn accepts(source: Option<&str>, text: &str) -> bool {
+        text.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES
+            && source.is_none_or(|name| name.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES)
+    }
+}
+
 impl ModHost {
     /// Whether this running component may cancel sound playback requests.
     pub fn has_sound_handler(&self) -> bool {
@@ -17,11 +26,8 @@ impl ModHost {
     pub fn handle_sound(&mut self, ctx: SoundContext) -> anyhow::Result<SoundContext> {
         self.instance.handle_sound(ctx)
     }
-    /// The chat row after this handler; failures leave the incoming context to the caller.
-    pub fn handle_chat_message(
-        &mut self,
-        ctx: ChatMessageContext,
-    ) -> anyhow::Result<ChatMessageContext> {
+    /// Applies a valid rewrite and sticky cancellation, leaving the row intact on failure.
+    pub fn handle_chat_message(&mut self, ctx: &mut ChatMessageContext) -> anyhow::Result<()> {
         self.instance.handle_chat_message(ctx)
     }
     /// The move after this handler; failures leave the incoming context to the caller.

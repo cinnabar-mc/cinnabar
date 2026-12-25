@@ -27,7 +27,6 @@ impl UiPresentationRuntime {
             return Ok(false);
         };
         let annotations = self.screens.mod_ui.mod_chat_actions().to_vec();
-        let decorators = self.screens.mod_ui.mod_chat_decorators().to_vec();
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
             layouts: &mut self.text.layouts,
@@ -58,7 +57,6 @@ impl UiPresentationRuntime {
                 usage: runtime.chat_usage_hint(),
                 selected_suggestion: runtime.chat_selected_suggestion(),
                 annotations: &annotations,
-                decorators: &decorators,
                 clocks: &self.time.scene_clock,
                 now_millis,
             },

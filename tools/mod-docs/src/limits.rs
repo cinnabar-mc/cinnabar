@@ -23,8 +23,7 @@ pub(super) fn render() -> String {
         mod_api::MAX_SOUND_NAME_BYTES => "Bytes in one offered sound-definition name.",
         mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame.",
         mod_api::TOTAL_CHAT_HANDLER_FUEL => "Guest fuel shared by all chat handlers per frame.",
-        mod_api::MAX_CHAT_MESSAGE_BYTES => "Bytes of one received chat row's stored message offered to chat handlers.",
-        mod_api::MAX_PENDING_CHAT_ROW_UPDATES => "Chat row updates waiting for the next drain."
+        mod_api::MAX_CHAT_MESSAGE_BYTES => "UTF-8 bytes in each chat handler text or sender field."
     );
     section!("Execution and packages",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
@@ -68,8 +67,6 @@ pub(super) fn render() -> String {
         mod_api::presentation::MAX_CHAT_ACTIONS => "Retained chat actions.",
         mod_api::presentation::MAX_CHAT_ACTION_TEXT_BYTES => "Bytes per chat span.",
         mod_api::presentation::MAX_CHAT_ACTION_ID_BYTES => "Bytes per chat action ID.",
-        mod_api::presentation::MAX_CHAT_DECORATORS => "Retained chat decorators.",
-        mod_api::presentation::MAX_CHAT_DECORATOR_PREFIX_BYTES => "Bytes per chat decorator prefix.",
     );
     section!("Embedded assets and native payloads",
         mod_api::MAX_PANEL_FONT_BYTES => "Embedded outline font bytes.",

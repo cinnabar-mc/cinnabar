@@ -436,9 +436,6 @@ pub(super) fn drive_mod(
                 u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX),
             );
         }
-        for update in extension.hosts.host_mut(index).take_chat_updates() {
-            ui.update_chat_row(update.sequence, update.text);
-        }
     }
 
     if let Some(watcher) = watcher.as_ref() {

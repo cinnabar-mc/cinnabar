@@ -1,7 +1,7 @@
 //! The merged native presentation parameters mods set, read by the native renderers.
 
 use std::sync::Arc;
-use ui::mod_presentation::{ChatAction, ChatDecorator, NametagStyle, Presentation};
+use ui::mod_presentation::{ChatAction, NametagStyle, Presentation};
 
 impl super::ModUi {
     /// Replaces the merged parameters; returns whether the clickable chat spans changed, so the
@@ -28,11 +28,6 @@ impl super::ModUi {
     /// The literal chat spans that report a click to their owning mod.
     pub fn mod_chat_actions(&self) -> &[ChatAction] {
         &self.mod_presentation.chat_actions
-    }
-
-    /// The per-line chat prefixes the earliest contributing mod retained.
-    pub fn mod_chat_decorators(&self) -> &[ChatDecorator] {
-        &self.mod_presentation.chat_decorators
     }
 }
 

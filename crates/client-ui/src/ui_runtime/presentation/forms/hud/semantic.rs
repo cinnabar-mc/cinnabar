@@ -32,10 +32,8 @@ pub(in crate::ui_runtime::presentation) struct SemanticHud {
     language: [usize; 3],
     // Keep the language tables alive so their addresses cannot be reused under this key.
     _translator: Translator,
-    // Each retained row's identity and stored text, so a rewritten row rebuilds its line.
-    chat_rows: Vec<(u64, Arc<str>)>,
+    chat_rows: Vec<u64>,
     chat_options: Option<(f64, char, char, bool)>,
-    chat_decorators: Vec<ui::mod_presentation::ChatDecorator>,
     sidebar_key: Option<(u64, u64, bool)>,
     bosses: Vec<BossBarView>,
     world_text: components::WorldTextInput,
@@ -65,7 +63,6 @@ impl SemanticHud {
         hide_effects: bool,
         hide_position: bool,
         catalog: &Arc<Catalog>,
-        chat_decorators: &[ui::mod_presentation::ChatDecorator],
     ) -> HudChanges {
         let reset = self.session != Some(runtime.session_id())
             || self
@@ -97,13 +94,7 @@ impl SemanticHud {
         changes.text = self.refresh_text(player, runtime, frame, clock) || reset;
         // Item-name controls bind survival padding at creation.
         changes.text |= old_survival != self.model.survival_ui;
-        changes.chat = self.refresh_chat(
-            runtime,
-            clock,
-            settings,
-            reset || language_changed,
-            chat_decorators,
-        );
+        changes.chat = self.refresh_chat(runtime, clock, settings, reset || language_changed);
         if reset || self.sidebar_key != Some(sidebar_key) {
             self.model.sidebar = sidebar.map(sidebar_model);
             self.sidebar_key = Some(sidebar_key);
@@ -383,7 +374,6 @@ impl SemanticHud {
         clock: &FrameClock,
         settings: &SettingsOptions,
         reset: bool,
-        decorators: &[ui::mod_presentation::ChatDecorator],
     ) -> bool {
         let hidden = settings.value(SettingId::HideChat) != 0;
         let mention_code = settings.mentions_color_code();
@@ -434,22 +424,14 @@ impl SemanticHud {
         );
         if reset
             || self.chat_options != Some(options)
-            || self.chat_decorators != decorators
-            || !rows()
-                .map(|(id, line)| (id, Arc::clone(&line.message)))
-                .eq(self.chat_rows.iter().cloned())
+            || !rows().map(|(id, _)| id).eq(self.chat_rows.iter().copied())
         {
             self.chat_rows.clear();
-            self.chat_decorators = decorators.to_vec();
             self.model.chat = rows()
                 .map(|(id, line)| {
                     let born = born(clock, line.received_millis);
-                    self.chat_rows.push((id, Arc::clone(&line.message)));
+                    self.chat_rows.push(id);
                     let text = resolve_chat_line(line, |key| runtime.translation(key));
-                    let text = match ui::mod_presentation::chat_prefix(decorators, line) {
-                        Some(prefix) => std::borrow::Cow::Owned(format!("{prefix}{text}")),
-                        None => text,
-                    };
                     Timed {
                         text: text.into_owned(),
                         born: seconds(born),

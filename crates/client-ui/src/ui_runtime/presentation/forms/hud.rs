@@ -162,7 +162,6 @@ impl UiPresentationRuntime {
                 hidden.contains(VanillaElement::StatusEffects),
                 hidden.contains(VanillaElement::Position),
                 renderer.catalog(),
-                self.screens.mod_ui.mod_chat_decorators(),
             );
             position_shown = self.hud.hud_cache.position_shown();
             let touch_inventory = self.screens.touch.enabled();

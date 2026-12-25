@@ -27,6 +27,7 @@ impl Instance {
     /// Returns the incoming sound with only `cancelled` taken from the handler; once
     /// cancelled, a sound stays cancelled.
     pub(crate) fn handle_sound(&mut self, ctx: SoundContext) -> Result<SoundContext> {
+        self.last_fuel = 0;
         anyhow::ensure!(self.has_sound_handler(), "sound handler authority denied");
         anyhow::ensure!(
             ctx.name.len() <= mod_api::MAX_SOUND_NAME_BYTES
@@ -44,40 +45,29 @@ impl Instance {
         })
     }
 
-    /// Returns the incoming chat row with only `text` and `suppressed` taken from the handler;
-    /// once suppressed, a row stays suppressed.
-    pub(crate) fn handle_chat_message(
-        &mut self,
-        ctx: ChatMessageContext,
-    ) -> Result<ChatMessageContext> {
+    /// Commits only a valid rewrite and preserves earlier cancellations even on failure.
+    pub(crate) fn handle_chat_message(&mut self, ctx: &mut ChatMessageContext) -> Result<()> {
+        self.last_fuel = 0;
+        anyhow::ensure!(self.has_chat_handler(), "chat handler authority denied");
         anyhow::ensure!(
-            self.has_chat_handler(),
-            "chat handler authority denied"
-        );
-        anyhow::ensure!(
-            ctx.text.len() <= mod_api::MAX_CHAT_MESSAGE_BYTES
-                && ctx.source.as_ref().is_none_or(|name| name.len() <= 256)
-                && !ctx.text.chars().any(|c| c.is_control()),
-            "invalid chat message context"
+            ChatMessageContext::accepts(ctx.source.as_deref(), &ctx.text),
+            "oversized chat message context"
         );
         let returned =
             self.run_handler(|exports, store| exports.handle_chat_message(store, ctx.clone()))?;
-        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES
-            || returned.text.chars().any(|c| c.is_control())
-        {
+        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES {
             self.quarantine();
-            anyhow::bail!("chat message text is not bounded single-line text");
+            anyhow::bail!("oversized chat message replacement");
         }
-        Ok(ChatMessageContext {
-            text: returned.text,
-            suppressed: ctx.suppressed || returned.suppressed,
-            ..ctx
-        })
+        ctx.text = returned.text;
+        ctx.cancelled |= returned.cancelled;
+        Ok(())
     }
 
     /// Returns the incoming move with only `rotation` taken from the handler; a replacement
     /// must be finite with pitch within 90 degrees, while the incoming rotation always passes.
     pub(crate) fn handle_teleport(&mut self, ctx: TeleportContext) -> Result<TeleportContext> {
+        self.last_fuel = 0;
         anyhow::ensure!(
             self.has_teleport_handler(),
             "teleport handler authority denied"
@@ -101,7 +91,6 @@ impl Instance {
         &mut self,
         call: impl FnOnce(&exports::Exports, &mut Store<State>) -> Result<R>,
     ) -> Result<R> {
-        self.last_fuel = 0;
         let fuel = mod_api::HANDLER_CALL_FUEL;
         crate::execution::arm(&mut self.store, fuel, false)?;
         self.store.call_hook(|_, hook| {

@@ -15,6 +15,7 @@ type Index = Option<u32>;
 /// A collection name and the index of a row in it.
 type Row = Option<(String, u32)>;
 type KeyParams = (String, Option<player_mod::GuestStack>, Row);
+const CHAT_MESSAGE: &str = "handle-chat-message";
 const INIT: &str = "init";
 const FRAME: &str = "frame";
 
@@ -84,7 +85,7 @@ impl Exports {
         check_result::<(crate::SoundContext,), (crate::SoundContext,)>(pre, "handle-sound", false)?;
         check_result::<(crate::ChatMessageContext,), (crate::ChatMessageContext,)>(
             pre,
-            "handle-chat-message",
+            CHAT_MESSAGE,
             false,
         )?;
         check_result::<(crate::TeleportContext,), (crate::TeleportContext,)>(
@@ -114,7 +115,7 @@ impl Exports {
                 events,
                 filter: typed(store, instance, "filter-actions")?,
                 sound_handler: typed(store, instance, "handle-sound")?,
-                chat_handler: typed(store, instance, "handle-chat-message")?,
+                chat_handler: typed(store, instance, CHAT_MESSAGE)?,
                 teleport_handler: typed(store, instance, "handle-teleport")?,
             },
         ))
@@ -150,12 +151,7 @@ impl Exports {
         store: &mut Store<State>,
         ctx: crate::ChatMessageContext,
     ) -> Result<crate::ChatMessageContext> {
-        call_handler(
-            self.chat_handler.as_ref(),
-            store,
-            ctx,
-            "handle-chat-message",
-        )
+        call_handler(self.chat_handler.as_ref(), store, ctx, CHAT_MESSAGE)
     }
 
     /// Calls `handle-teleport` without publishing ordinary frame output.

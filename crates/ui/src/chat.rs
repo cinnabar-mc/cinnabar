@@ -1,7 +1,6 @@
 use std::{collections::VecDeque, sync::Arc};
 
 mod edit_keys;
-mod update;
 
 pub const MAX_CHAT_MESSAGES: usize = 512;
 pub const MAX_CHAT_RETAINED_BYTES: usize = 1_048_576;
@@ -788,6 +787,8 @@ pub enum ChatMessageKind {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChatMessage {
+    /// A complete replacement for presentation only. Observers and actions keep the original.
+    pub display_text: Option<Arc<str>>,
     pub fifo_sequence: u64,
     pub received_millis: u64,
     pub kind: ChatMessageKind,
@@ -800,6 +801,7 @@ impl ChatMessage {
     pub fn retained_bytes(&self) -> usize {
         self.source.as_ref().map_or(0, |value| value.len())
             + self.message.len()
+            + self.display_text.as_ref().map_or(0, |text| text.len())
             + self
                 .parameters
                 .iter()
