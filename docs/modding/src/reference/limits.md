@@ -10,12 +10,16 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | --- | ---: | --- |
 | `mod_api::ACTION_FILTER_FUEL` | 200000 | Independent fuel for one synchronous action-filter call. |
 | `mod_api::HANDLER_CALL_FUEL` | 50000 | Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller. |
+| `mod_api::MAX_HANDLER_RESULT_BYTES` | 4096 | Bytes copied from one handler's returned context; a larger result quarantines the mod. |
 | `mod_api::TOTAL_SOUND_HANDLER_FUEL` | 400000 | Guest fuel shared by all sound handlers per audio frame. |
 | `mod_api::MAX_HANDLED_SOUNDS` | 256 | New playback requests offered per audio frame; excess requests play unhandled. |
-| `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in one offered sound-definition name. |
+| `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in a sound definition name for playback or filtering. |
 | `mod_api::TOTAL_TELEPORT_HANDLER_FUEL` | 400000 | Guest fuel shared by all teleport handlers per frame. |
-| `mod_api::TOTAL_CHAT_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat handlers per frame. |
-| `mod_api::MAX_CHAT_MESSAGE_BYTES` | 8192 | UTF-8 bytes in each chat handler text or sender field. |
+| `mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat-send handlers per submitted line. |
+| `mod_api::MAX_CHAT_MESSAGE_BYTES` | 8192 | UTF-8 bytes in each of a received chat row's sender and text, and in replacement text; larger rows pass through unhandled. |
+| `mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL` | 200000 | Fuel for one chat-message handler call, instead of `HANDLER_CALL_FUEL`. |
+| `mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES` | 32768 | Bytes copied from one chat-message handler's returned context, instead of `MAX_HANDLER_RESULT_BYTES`. |
+| `mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL` | 800000 | Guest fuel shared by all chat-message handlers per frame. |
 
 ## Execution and packages
 
@@ -152,6 +156,11 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_CUE_NAME_BYTES` | 32 | Cue name bytes. |
 | `mod_api::MAX_CUE_VALUES` | 8 | Scalar values per cue. |
 | `mod_api::MAX_INCOMING_CUES` | 64 | Incoming cues per callback. |
+| `mod_api::MAX_SOUNDS_PER_FRAME` | 4 | Playback attempts per frame, including rejected calls. |
+| `mod_api::TOTAL_SOUNDS_PER_FRAME` | 16 | Playback requests shared across all mods per audio frame. |
+| `mod_api::MAX_PLAYED_SOUND_VOLUME` | 1 | Loudest volume a requested sound may have. |
+| `mod_api::MIN_PLAYED_SOUND_PITCH` | 0.5 | Lowest pitch a requested sound may have. |
+| `mod_api::MAX_PLAYED_SOUND_PITCH` | 2 | Highest pitch a requested sound may have. |
 
 ## Drawing, masks and shaders
 

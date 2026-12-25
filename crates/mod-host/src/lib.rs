@@ -15,7 +15,9 @@ pub mod helper;
 pub use grants::{Capability, ModGrants, saved_grants};
 mod action_filter;
 mod handlers;
-pub use runtime::cinnabar::extension::chat_handling::{ChatLineKind, ChatMessageContext};
+pub use runtime::cinnabar::extension::chat_handling::{
+    ChatLineKind, ChatMessageContext, ChatSendContext,
+};
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
 pub use runtime::cinnabar::extension::teleport_handling::{
     Rotation as TeleportRotation, TeleportContext, TeleportMode,
@@ -126,6 +128,15 @@ pub struct InteractionOutput {
     pub block_mining: bool,
     /// A one-frame destination for physically held mining, independent of the view.
     pub block_mining_target: Option<GameplayVector3>,
+}
+
+/// A non-positional, one-shot sound committed with a mod frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModSound {
+    /// A sound definition name, validated by the host.
+    pub name: String,
+    pub volume: f32,
+    pub pitch: f32,
 }
 
 /// A vanilla inventory request a player mod committed, consumed once; the client makes it as

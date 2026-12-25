@@ -102,7 +102,7 @@ pub(crate) fn drain_committed_ui_before_authority(
     #[cfg(not(target_arch = "wasm32"))]
     let mut chat = extension
         .as_deref_mut()
-        .and_then(crate::modding::ModRuntime::chat_handler);
+        .and_then(crate::modding::ModRuntime::chat_message_handler);
     for committed in committed_ui {
         let result = match committed {
             // Every message reaches the extension: its ingress drops and counts envelopes of a

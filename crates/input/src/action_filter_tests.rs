@@ -16,6 +16,7 @@ fn frame(attack: ActionPhase, item_use: ActionPhase) -> ActionSnapshot {
         raw_movement: [0.; 2],
         analogue_movement: [0.; 2],
         movement_buttons: Default::default(),
+        touch_steering: false,
         look_delta: [0.; 2],
         input_mode: crate::InputMode::KeyboardMouse,
         phases,

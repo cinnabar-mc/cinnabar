@@ -75,7 +75,7 @@ A callback completed after its starting frame can publish retained presentation 
 
 The host never re-enters a suspended instance for an event. It coalesces lifecycle changes and keeps at most the latest text per declared control, with separately bounded native edit queues. Click, key, scroll and touch edges received during suspension expire. World or session changes, grant revocation and unload cancel the continuation without a fault. The partial guest is discarded and, when still authorized, rebuilt through the loading lane. A failed hot reload keeps the old continuation; a successful replacement cancels it atomically.
 
-Action filters, sound handlers and teleport handlers need immediate synchronous decisions and share guest state with `frame`. Any instance exporting one of them keeps synchronous frame execution and its existing deadlines, even when that handler lacks a grant. Events and loading also remain synchronous at the host boundary. Standalone host callers without a shared schedule drive async calls to completion.
+Action filters and event handlers (sound, teleport, chat-send and chat-message) need immediate synchronous decisions and share guest state with `frame`. Any instance exporting one of them keeps synchronous frame execution and its existing deadlines, even when that handler lacks a grant. Events and loading also remain synchronous at the host boundary. Standalone host callers without a shared schedule drive async calls to completion.
 
 ## The fuel budget
 

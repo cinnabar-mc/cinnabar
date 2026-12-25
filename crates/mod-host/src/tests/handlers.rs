@@ -207,10 +207,115 @@ fn teleport_handler_may_pass_through_an_out_of_range_server_rotation() {
     assert!(host.is_active());
 }
 
-/// A guest that always attempts to replace the read-only facts.
-fn chat_handler(body: &str, chat: bool) -> (tempfile::TempDir, ModHost) {
+/// A chat-send handler whose body runs first and that returns `length` bytes of the text and
+/// `cancelled` as computed.
+fn chat_send_handler(
+    body: &str,
+    length: &str,
+    cancelled: &str,
+    chat: bool,
+) -> (tempfile::TempDir, ModHost) {
     load(
-        include_str!("chat.wat"),
+        include_str!("chat_send.wat"),
+        &[
+            ("$BODY", body),
+            ("$LENGTH", length),
+            ("$CANCELLED", cancelled),
+        ],
+        ModGrants {
+            chat,
+            ..Default::default()
+        },
+    )
+}
+
+/// One submitted command with the given incoming cancellation.
+fn chat_line(cancelled: bool) -> ChatSendContext {
+    ChatSendContext {
+        text: "/fixture argument".into(),
+        cancelled,
+    }
+}
+
+#[test]
+fn chat_send_handler_requires_explicit_export_and_chat_grant() {
+    let (_dir, mut host) = chat_send_handler("", "local.get 1", "i32.const 1", false);
+    assert!(!host.has_chat_send_handler());
+    assert!(host.handle_chat_send(chat_line(false)).is_err());
+    assert!(host.is_active());
+    let (_dir, sound) = sound_handler("", "i32.const 1", true);
+    assert!(!sound.has_chat_send_handler());
+    // Neither Controls nor Commands, granted before handlers existed, covers sent chat.
+    let mut grants = ModGrants {
+        controls: true,
+        commands: vec!["fixture".into()],
+        ..Default::default()
+    };
+    for authorized in [false, true] {
+        grants.chat = authorized;
+        let substitutions = [
+            ("$BODY", ""),
+            ("$LENGTH", "local.get 1"),
+            ("$CANCELLED", "local.get 2"),
+        ];
+        let (_dir, host) = load(
+            include_str!("chat_send.wat"),
+            &substitutions,
+            grants.clone(),
+        );
+        assert_eq!(host.has_chat_send_handler(), authorized);
+    }
+}
+
+#[test]
+fn chat_send_handler_changes_only_sticky_cancellation() {
+    let (_dir, mut cancel) = chat_send_handler("", "i32.const 1", "i32.const 1", true);
+    assert!(cancel.has_chat_send_handler());
+    assert_eq!(
+        cancel.handle_chat_send(chat_line(false)).unwrap(),
+        chat_line(true)
+    );
+    let (_dir, mut restore) = chat_send_handler("", "local.get 1", "i32.const 0", true);
+    for cancelled in [false, true] {
+        assert_eq!(
+            restore.handle_chat_send(chat_line(cancelled)).unwrap(),
+            chat_line(cancelled)
+        );
+    }
+}
+
+#[test]
+fn chat_send_handler_quarantines_traps_imports_and_runaway_calls() {
+    for body in [
+        "unreachable",
+        "call $fuel drop",
+        "(loop $forever br $forever)",
+    ] {
+        let (_dir, mut host) = chat_send_handler(body, "local.get 1", "i32.const 1", true);
+        assert!(host.handle_chat_send(chat_line(false)).is_err());
+        assert!(!host.has_chat_send_handler());
+        assert!(!host.is_active());
+        assert!(host.take_handler_error().is_some());
+        assert!(host.take_handler_error().is_none());
+    }
+}
+
+/// Copying a returned context costs no guest fuel, so its size is bounded instead.
+#[test]
+fn oversized_handler_results_quarantine_before_the_host_copies_them() {
+    let limit = mod_api::MAX_HANDLER_RESULT_BYTES;
+    for (length, accepted) in [(limit / 2, true), (limit + 1, false)] {
+        let length = format!("i32.const {length}");
+        let (_dir, mut host) = chat_send_handler("", &length, "i32.const 1", true);
+        assert_eq!(host.handle_chat_send(chat_line(false)).is_ok(), accepted);
+        assert_eq!(host.is_active(), accepted);
+    }
+}
+
+/// A guest that always attempts to replace the read-only facts.
+fn chat_message_handler(body: &str, chat: bool) -> (tempfile::TempDir, ModHost) {
+    load(
+        include_str!("chat_message.wat"),
         &[("$BODY", body)],
         ModGrants {
             chat,
@@ -232,52 +337,77 @@ fn whisper() -> ChatMessageContext {
 
 #[test]
 fn hud_grant_alone_cannot_read_or_change_chat() {
-    let (_dir, mut host) = chat_handler("unreachable", false);
-    let mut ctx = whisper();
-    assert!(!host.has_chat_handler());
-    assert!(host.handle_chat_message(&mut ctx).is_err());
+    let (_dir, mut host) = chat_message_handler("unreachable", false);
+    assert!(!host.has_chat_message_handler());
+    assert!(host.handle_chat_message(whisper()).is_err());
     assert!(host.is_active());
-    assert_eq!(ctx, whisper());
     assert_eq!(host.last_fuel_used(), 0);
 }
 
 #[test]
 fn multiline_chat_preserves_facts_and_rejected_input_costs_no_fuel() {
-    let (_dir, mut host) = chat_handler("", true);
-    let mut ctx = whisper();
-    host.handle_chat_message(&mut ctx).unwrap();
-    assert_eq!(ctx, whisper());
+    let (_dir, mut host) = chat_message_handler("", true);
+    assert_eq!(host.handle_chat_message(whisper()).unwrap(), whisper());
     assert!(host.last_fuel_used() > 0);
+    let oversized = "a".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES + 1);
+    for row in [
+        ChatMessageContext {
+            text: oversized.clone(),
+            ..whisper()
+        },
+        ChatMessageContext {
+            source: Some(oversized),
+            ..whisper()
+        },
+    ] {
+        assert!(host.handle_chat_message(row).is_err());
+        assert_eq!(host.last_fuel_used(), 0);
+    }
+    assert!(host.has_chat_message_handler());
+}
 
-    ctx.text = "é".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES / 2);
-    host.handle_chat_message(&mut ctx).unwrap();
-    ctx.text.push('a');
-    assert!(host.handle_chat_message(&mut ctx).is_err());
-    assert_eq!(host.last_fuel_used(), 0);
-    ctx = whisper();
-    ctx.source = Some("a".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES + 1));
-    assert!(host.handle_chat_message(&mut ctx).is_err());
-    assert_eq!(host.last_fuel_used(), 0);
-    assert!(host.has_chat_handler());
+/// A server must not be able to stop a mod with the longest row the mod is offered.
+#[test]
+fn the_largest_chat_row_can_be_scanned_and_returned_whole() {
+    let scan_and_return_sender = "
+        local.get 1 local.set $sender
+        i32.const 0 local.set 0
+        (loop $scan
+          local.get $text local.get 0 i32.add
+          local.get $text local.get 0 i32.add i32.load8_u
+          i32.store8
+          local.get 0 i32.const 1 i32.add local.tee 0
+          local.get $length i32.lt_u br_if $scan)";
+    let (_dir, mut host) = chat_message_handler(scan_and_return_sender, true);
+    let row = ChatMessageContext {
+        source: Some("a".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES)),
+        text: "é".repeat(mod_api::MAX_CHAT_MESSAGE_BYTES / 2),
+        ..whisper()
+    };
+    assert_eq!(host.handle_chat_message(row.clone()).unwrap(), row);
+    assert!(host.last_fuel_used() > mod_api::HANDLER_CALL_FUEL);
+    assert!(host.has_chat_message_handler());
 }
 
 #[test]
-fn invalid_chat_results_and_imports_quarantine_without_committing_changes() {
-    let oversized = format!(
-        "i32.const {} local.set $length",
-        mod_api::MAX_CHAT_MESSAGE_BYTES + 1
-    );
+fn invalid_chat_results_and_imports_quarantine_and_report_the_component() {
+    let [oversized, uncopied] = [
+        mod_api::MAX_CHAT_MESSAGE_BYTES,
+        mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES,
+    ]
+    .map(|limit| format!("i32.const {} local.set $length", limit + 1));
     for body in [
         oversized.as_str(),
+        uncopied.as_str(),
         "local.get $text i32.const 255 i32.store8",
         "call $fuel drop",
         "unreachable",
+        "(loop $forever br $forever)",
     ] {
-        let (_dir, mut host) = chat_handler(body, true);
-        let mut ctx = whisper();
-        assert!(host.handle_chat_message(&mut ctx).is_err());
-        assert_eq!(ctx, whisper());
+        let (_dir, mut host) = chat_message_handler(body, true);
+        assert!(host.handle_chat_message(whisper()).is_err());
         assert!(!host.is_active());
         assert!(host.last_fuel_used() > 0);
+        assert!(host.take_handler_error().is_some());
     }
 }

@@ -105,7 +105,7 @@ fn freelook_orbits_without_turning_gameplay_and_restores_on_release_or_focus_los
             .route(DeviceFrame {
                 keyboard_mouse: Some(KeyboardMouseFrame {
                     activity_sequence: 1,
-                    keys: vec![0x09, 0x1a],
+                    keys: vec![0x19, 0x1a],
                     mouse_motion: [80.0, 20.0],
                     ..Default::default()
                 }),

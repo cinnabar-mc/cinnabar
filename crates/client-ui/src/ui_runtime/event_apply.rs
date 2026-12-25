@@ -328,7 +328,7 @@ impl UiRuntime {
         };
         if let Some(handler) = handler {
             let mut available = ui::MAX_CHAT_RETAINED_BYTES.saturating_sub(row.retained_bytes());
-            if !self.filter_chat(&mut row, handler, &mut available) {
+            if !self.filter_chat(&mut row, kind, handler, &mut available) {
                 return Ok(UiApplyOutcome::IgnoredByReceiveStore);
             }
         }
@@ -336,15 +336,17 @@ impl UiRuntime {
         self.chat_outcome(result)
     }
 
-    /// A rewrite can use only space left after reserving the packet's original rows.
+    /// A rewrite can use only space left after reserving the packet's original rows. `kind` is
+    /// the row's kind as received, since expanding placeholders can store another.
     fn filter_chat(
         &self,
         row: &mut ChatMessage,
+        kind: ChatMessageKind,
         handler: &mut ChatHandler<'_>,
         available: &mut usize,
     ) -> bool {
         let line = ui_screens::text::original_chat_line(row, |key| self.translation(key));
-        let (prefix, text) = if row.kind == ChatMessageKind::Chat
+        let (prefix, text) = if kind == ChatMessageKind::Chat
             && row.source.is_none()
             && let Some(body) = line.strip_prefix(TextEvent::UNVERIFIED_PREFIX)
         {
@@ -352,7 +354,7 @@ impl UiRuntime {
         } else {
             ("", line.as_ref())
         };
-        match handler(row.kind, row.source.as_deref(), text) {
+        match handler(kind, row.source.as_deref(), text) {
             ChatDecision::Keep => true,
             ChatDecision::Cancel => false,
             ChatDecision::Replace(mut replacement) => {
@@ -402,7 +404,9 @@ impl UiRuntime {
         if let Some(handler) = handler {
             let original = messages.iter().map(ChatMessage::retained_bytes).sum();
             let mut available = ui::MAX_CHAT_RETAINED_BYTES.saturating_sub(original);
-            messages.retain_mut(|row| self.filter_chat(row, handler, &mut available));
+            messages.retain_mut(|row| {
+                self.filter_chat(row, ChatMessageKind::Translation, handler, &mut available)
+            });
             if messages.is_empty() && !event.messages.is_empty() {
                 return Ok(UiApplyOutcome::IgnoredByReceiveStore);
             }

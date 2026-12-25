@@ -32,22 +32,21 @@ pub fn bedrock_view_angles(yaw: f32, pitch: f32) -> [f32; 2] {
 
 pub use guest::PlayerMod;
 
-/// Maximum new sound requests offered to sound handlers in one audio frame.
-pub const MAX_HANDLED_SOUNDS: usize = 256;
-/// Guest fuel shared by all sound handlers in one audio frame.
-pub const TOTAL_SOUND_HANDLER_FUEL: u64 = 400_000;
-/// Maximum bytes in one handled sound definition name.
-pub const MAX_SOUND_NAME_BYTES: usize = 128;
-/// Guest fuel shared by all teleport handlers in one frame.
-pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
-/// Guest fuel shared by all chat handlers in one frame.
-pub const TOTAL_CHAT_HANDLER_FUEL: u64 = 400_000;
-/// Maximum bytes in each of a chat handler's text and sender fields.
-pub const MAX_CHAT_MESSAGE_BYTES: usize = 8 * 1024;
+mod audio_limits;
+pub use audio_limits::{
+    MAX_HANDLED_SOUNDS, MAX_PLAYED_SOUND_PITCH, MAX_PLAYED_SOUND_VOLUME, MAX_SOUND_NAME_BYTES,
+    MAX_SOUNDS_PER_FRAME, MIN_PLAYED_SOUND_PITCH, TOTAL_SOUND_HANDLER_FUEL, TOTAL_SOUNDS_PER_FRAME,
+};
+
+mod handler_limits;
+pub use handler_limits::{
+    CHAT_MESSAGE_HANDLER_CALL_FUEL, HANDLER_CALL_FUEL, MAX_CHAT_MESSAGE_BYTES,
+    MAX_CHAT_MESSAGE_RESULT_BYTES, MAX_HANDLER_RESULT_BYTES, TOTAL_CHAT_MESSAGE_HANDLER_FUEL,
+    TOTAL_CHAT_SEND_HANDLER_FUEL, TOTAL_TELEPORT_HANDLER_FUEL,
+};
+
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
-/// Fuel per event handler and the minimum remaining allowance to start it.
-pub const HANDLER_CALL_FUEL: u64 = 50_000;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 
@@ -213,6 +212,8 @@ pub mod filtered_player_mod;
 )]
 pub mod handled_player_mod;
 
+pub mod chat_send_handler;
+
 /// The `packet-mod` world: a trusted mod that relays every session packet.
 #[allow(
     clippy::too_many_arguments,
@@ -241,7 +242,9 @@ pub use observations::{
 /// Limits of the `presentation` interface.
 pub mod presentation;
 
-/// Maximum `facts` reads per callback, independent of player-state reads.
+/// Most `facts` reads one callback may make, separate from player-state reads. Enough to resolve
+/// every inventory, armour and offhand item and every status effect in one callback; one more
+/// read traps the callback.
 pub const MAX_FACT_READS: u32 = 128;
 const _: () = assert!(
     MAX_FACT_READS as usize

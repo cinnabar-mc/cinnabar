@@ -277,6 +277,7 @@ fn flight_frame(
             backward: forward < 0.0,
             ..Default::default()
         },
+        touch_steering: false,
         yaw: -90.0,
         pitch: 0.0,
         camera_orientation: [1.0, 0.0, 0.0],
@@ -303,6 +304,39 @@ fn flight_frame(
         },
         item_use_modifier: None,
         hold: None,
+    }
+}
+
+/// Touch's crouch button descends while held in flight, even with its toggle on.
+#[test]
+fn touch_crouch_does_not_toggle_in_flight() {
+    let position = [0.5, 10.0 + protocol::PLAYER_NETWORK_OFFSET, 0.5];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(position, 100, false);
+    let mut ticker = MovementTicker::default();
+    ticker.reset(1, 100, position);
+    ticker.set_source(MovementSource::Physics);
+    let mut locals = super::super::LocomotionState::default();
+    let mut effects = super::super::LocalMovementEffectTimeline::default();
+    let mut speed = super::super::LocalMovementSpeedAuthority::default();
+    // The first tick takes off.
+    for (index, down) in [(1, false), (2, true), (3, false)] {
+        let mut frame = flight_frame(index, 0.0, false, down, true);
+        frame.input_mode = protocol::PlayerInputMode::Touch;
+        frame.sneak.pressed = down;
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1),
+        ));
+        assert_eq!(physics.mode(), MovementMode::Flying);
+        let flags = ticker.pending_snapshots().last().unwrap().flags;
+        assert_eq!(has(flags, PlayerInputFlags::DESCEND), down, "frame {index}");
+        assert!(!has(flags, PlayerInputFlags::SNEAK_TOGGLE_DOWN));
+        assert_eq!(locals.latched_buttons(), (false, false));
     }
 }
 

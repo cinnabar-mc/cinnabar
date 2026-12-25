@@ -21,10 +21,13 @@
     (func (export "frame"))
     (func (export "handle") (param i32 i32 i32 i32)
         (param $text i32) (param $length i32) (param $cancelled i32) (result i32)
+        (local $sender i32)
       $BODY
-      ;; Deliberately return Chat and no sender to test immutable facts.
+      ;; Return Chat and, unless $sender is set, no sender: neither fact may change.
       i32.const 512 i32.const 0 i32.store8
-      i32.const 516 i32.const 0 i32.store8
+      i32.const 516 local.get $sender i32.store8
+      i32.const 520 local.get 2 i32.store
+      i32.const 524 local.get 3 i32.store
       i32.const 528 local.get $text i32.store
       i32.const 532 local.get $length i32.store
       i32.const 536 local.get $cancelled i32.store8

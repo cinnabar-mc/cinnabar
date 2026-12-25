@@ -41,12 +41,14 @@ pub mod screen_focus;
 #[cfg(test)]
 mod server_input_tests;
 mod services;
+mod shader_catalog;
 mod shader_options;
 pub use services::sync_cinnabar_players;
 pub mod settings_options;
 mod settings_paths;
 pub mod settings_storage;
 pub mod settings_support;
+mod settings_transfer;
 mod settings_values;
 mod shader_pack_status;
 #[cfg(feature = "developer-control")]
@@ -164,6 +166,7 @@ struct MenuPreferences {
     settings_options: std::sync::Arc<launcher::menu::settings_options::SettingsOptions>,
     storage: std::sync::Arc<launcher::menu::settings_storage::StorageView>,
     storage_reader: Option<launcher_host::settings_storage::StorageReader>,
+    transfer: settings_transfer::SettingsTransfer,
     settings_dirty: bool,
     settings_writer: Option<launcher::menu::settings_options::persistence::writer::Writer>,
     /// Worker startup failures wait until this deadline before another attempt.
@@ -295,6 +298,7 @@ impl MenuRuntime {
 
     pub fn set_visible(&mut self, visible: bool) {
         if !visible {
+            self.clear_shader_preview();
             self.apply_global_resources_on_leave();
         }
         self.nav.visible = visible;
@@ -689,6 +693,7 @@ impl MenuRuntime {
             MenuAction::SelectRenderer(choice) => self.select_renderer(choice),
             MenuAction::ReloadShaders => self.activate_shader_reload(),
             MenuAction::ImportShaderPacks => self.request_shader_pack_import(),
+            MenuAction::ShaderCatalog(action) => self.activate_shader_catalog(action),
             MenuAction::RemoveShaderPackDialog(index, revision) => {
                 self.remove_shader_pack_dialog(index, revision)
             }
@@ -723,6 +728,7 @@ impl MenuRuntime {
             }
             MenuAction::SettingsStorage(action) => self.activate_storage(action),
             MenuAction::SettingsSupport(action) => self.activate_support(action),
+            MenuAction::SettingsTransfer(action) => self.activate_settings_transfer(action),
             MenuAction::SettingsSection(section) => self.activate_settings_section(section),
             MenuAction::SettingsSearchSection(section) => {
                 self.focus_pointer(MenuAction::SettingsSection(section));

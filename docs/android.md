@@ -142,6 +142,12 @@ server streaming, shader packs and performance still need their own acceptance r
 
 ## Controls
 
+Under **Settings > Touch**, enable **Tap to toggle sprint** or **Tap to toggle crouch**
+to keep that button pressed until you tap it again. Both default to hold. Sprint also ends
+when you lift your finger off the stick or open a screen. Crouch stays hold-only in water
+and while flying, and tapping it to leave a mount doesn't turn it on. If **Always Sprint**
+is on, you can still sprint automatically with the sprint button off.
+
 The stick moves, dragging elsewhere turns, and separate fingers hold jump, sneak, sprint,
 attack and use; use also opens a held book. The top-right buttons open pause and the inventory,
 and tapping a hotbar slot selects it. Screens without touch handling of their own, such as the
@@ -150,6 +156,9 @@ as the pointer; the inventory's close button closes it. Drop items by releasing 
 outside the inventory. Swipe Settings content or drag its scrollbar to scroll. Tapping a setting
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
+
+Menus account for display cutouts on Android 9 and newer and rounded corners on Android 12
+and newer. The game world still fills the screen.
 
 Import buttons for resource packs, mods, skins and capes open Android's document picker.
 A skin PNG imports without its separate geometry JSON; import a skin pack to keep custom geometry.

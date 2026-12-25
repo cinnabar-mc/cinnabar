@@ -4,17 +4,38 @@
 
 `cinnabar:extension/chat-handling@0.1.0`
 
-Incoming chat before display, including command output.
+The player's own chat messages and slash commands before they are sent, for
+`handle-chat-send`, and received chat before it is shown, for `handle-chat-message`.
 
-**Grants:** `chat` to run handle-chat-message.
+**Grants:** `chat` to run either handler; this interface only defines handler types.
 
 ## Types
+
+<a id="type-chat-send-context"></a>
+
+### `chat-send-context`
+
+One line the player submitted, such as typed chat, a slash command, a command macro or a
+clicked chat command. Mods' own `gameplay.request-command` requests are not offered. Only
+`cancelled` is changeable.
+
+```wit
+record chat-send-context {
+    text: string,
+    cancelled: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `text` | `string` | The whole line, including a command's leading slash. |
+| `cancelled` | `bool` | Whether the line is dropped instead of sent; false unless an earlier handler<br>cancelled it. It stays in the player's chat history either way. |
 
 <a id="type-chat-line-kind"></a>
 
 ### `chat-line-kind`
 
-The received row's kind before presentation.
+How the client classifies a received row.
 
 ```wit
 enum chat-line-kind {
@@ -28,17 +49,18 @@ enum chat-line-kind {
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `chat` |  |  |
-| `system` |  |  |
-| `whisper` |  |  |
-| `announcement` |  |  |
-| `translation` |  |  |
+| `chat` |  | A player's message. |
+| `system` |  | Text the server sent as a plain message. |
+| `whisper` |  | A private message. |
+| `announcement` |  | A server announcement. |
+| `translation` |  | A line the client translated, including each line of command output. |
 
 <a id="type-chat-message-context"></a>
 
 ### `chat-message-context`
 
-Only `text` and `cancelled` can change. Cancellation is sticky.
+One received row before the HUD and chat history show it. Only `text` and `cancelled` are
+changeable.
 
 ```wit
 record chat-message-context {
@@ -51,10 +73,10 @@ record chat-message-context {
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `kind` | `chat-line-kind` | The kind supplied by the client. |
-| `source` | `option<string>` | The supplied sender name, if any. |
-| `text` | `string` | Resolved display text without the client warning. Line breaks and style codes are valid.<br>Returning more than `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes quarantines the component. |
-| `cancelled` | `bool` | Set to discard this row from the HUD and chat history. |
+| `kind` | `chat-line-kind` |  |
+| `source` | `option<string>` | The sender name the server supplied, if any. |
+| `text` | `string` | The resolved line, without the client's own `[Unverified]` warning. A replacement may<br>use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`. |
+| `cancelled` | `bool` | Whether the row is kept out of the HUD and chat history; false unless an earlier<br>handler cancelled it. |
 
 Types: [`chat-line-kind`](chat-handling.md#type-chat-line-kind).
 

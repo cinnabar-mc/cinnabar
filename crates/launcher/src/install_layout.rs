@@ -244,6 +244,11 @@ impl InstallLayout {
     }
 
     #[must_use]
+    pub fn settings_exports_dir(&self) -> PathBuf {
+        self.user_data_root.join("settings-exports")
+    }
+
+    #[must_use]
     pub fn crash_dir(&self) -> PathBuf {
         self.user_data_root.join("crashes")
     }

@@ -166,6 +166,7 @@ impl MenuRuntime {
                 shader_pack_remove_request: None,
                 shader_pack_import: Default::default(),
                 shader_options: Default::default(),
+                shader_catalog: Default::default(),
             },
             catalog: MenuCatalog {
                 servers: loaded.servers.into(),
@@ -254,6 +255,7 @@ impl MenuRuntime {
                 settings_options: std::sync::Arc::new(settings_options),
                 storage: initial.storage,
                 storage_reader: None,
+                transfer: Default::default(),
                 settings_dirty: false,
                 settings_writer: None,
                 settings_retry_at: None,

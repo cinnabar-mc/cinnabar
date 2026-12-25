@@ -14,6 +14,8 @@ use {
     },
 };
 
+mod handlers;
+
 /// Loaded personal components and their merged labels, in load order.
 pub struct ModHosts {
     /// Always contains at least one host, in load order.
@@ -32,8 +34,8 @@ pub struct ModHosts {
     label_metrics: Option<std::sync::Arc<LabelWidths>>,
     /// Teleport-handler fuel left in this frame.
     teleport_fuel: u64,
-    /// Chat-handler fuel left in this frame.
-    chat_fuel: u64,
+    /// Chat-message-handler fuel left in this frame.
+    chat_message_fuel: u64,
 }
 
 /// Measures `measure-text` widths with the presenter's label metrics.
@@ -184,7 +186,7 @@ impl ModHosts {
             presentation: Default::default(),
             label_metrics: None,
             teleport_fuel: mod_api::TOTAL_TELEPORT_HANDLER_FUEL,
-            chat_fuel: mod_api::TOTAL_CHAT_HANDLER_FUEL,
+            chat_message_fuel: mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL,
         }
     }
 
@@ -207,7 +209,7 @@ impl ModHosts {
             .collect();
         self.budget.schedule_frames(&runnable);
         self.teleport_fuel = mod_api::TOTAL_TELEPORT_HANDLER_FUEL;
-        self.chat_fuel = mod_api::TOTAL_CHAT_HANDLER_FUEL;
+        self.chat_message_fuel = mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL;
         for index in 0..self.host_count() {
             self.host_mut(index).begin_frame();
         }
@@ -398,91 +400,31 @@ impl ModHosts {
             .unwrap_or(0)
     }
 
-    /// Offers each sound to every sound handler in load order, sound by sound, and returns
-    /// whether each still plays. Cancellation is sticky. A failing handler is quarantined and
-    /// leaves the sound as it received it; handlers are skipped once this audio frame's
-    /// shared allowance cannot cover a full call.
-    pub fn handle_sounds(&mut self, sounds: Vec<mod_host::SoundContext>) -> Vec<bool> {
-        let mut remaining = mod_api::TOTAL_SOUND_HANDLER_FUEL;
-        sounds
-            .into_iter()
-            .map(|mut sound| {
-                for host in &mut self.hosts {
-                    if remaining < mod_api::HANDLER_CALL_FUEL {
-                        break;
-                    }
-                    if !host.has_sound_handler() {
-                        continue;
-                    }
-                    match host.handle_sound(sound.clone()) {
-                        Ok(handled) => sound = handled,
-                        Err(error) => bevy::log::warn!("Mod sound handler failed: {error:#}"),
-                    }
-                    remaining = remaining.saturating_sub(host.last_fuel_used());
+    /// Drains committed playback in rounds, starting at the rotating frame priority.
+    /// Excess requests expire here so a second drain cannot replay them.
+    pub fn take_sounds(&mut self) -> impl Iterator<Item = mod_host::ModSound> {
+        let mut rounds = [const { Vec::new() }; mod_api::MAX_SOUNDS_PER_FRAME];
+        let first = self.frame_priority();
+        let (earlier, later) = self.hosts.split_at_mut(first);
+        for host in later.iter_mut().chain(earlier).filter(|h| h.is_active()) {
+            for (round, sound) in rounds.iter_mut().zip(host.take_sounds()) {
+                if round.len() < mod_api::TOTAL_SOUNDS_PER_FRAME {
+                    round.push(sound);
                 }
-                !sound.cancelled
-            })
-            .collect()
-    }
-
-    /// Avoids constructing sound contexts when no active component handles sounds.
-    pub fn has_sound_handlers(&self) -> bool {
-        self.hosts.iter().any(ModHost::has_sound_handler)
-    }
-
-    /// Offers one local-player move to every teleport handler in load order, each receiving
-    /// the previous handler's rotation, and returns the move to apply. A failing handler is
-    /// quarantined and leaves the move as it received it; handlers are skipped once this
-    /// frame's shared allowance cannot cover a full call.
-    pub fn handle_teleport(
-        &mut self,
-        mut ctx: mod_host::TeleportContext,
-    ) -> mod_host::TeleportContext {
-        for host in &mut self.hosts {
-            if self.teleport_fuel < mod_api::HANDLER_CALL_FUEL {
-                break;
             }
-            if !host.has_teleport_handler() {
-                continue;
-            }
-            match host.handle_teleport(ctx) {
-                Ok(handled) => ctx = handled,
-                Err(error) => bevy::log::warn!("Mod teleport handler failed: {error:#}"),
-            }
-            self.teleport_fuel = self.teleport_fuel.saturating_sub(host.last_fuel_used());
         }
-        ctx
+        rounds
+            .into_iter()
+            .flatten()
+            .take(mod_api::TOTAL_SOUNDS_PER_FRAME)
     }
 
-    /// Avoids constructing teleport contexts when no active component handles moves.
-    pub fn has_teleport_handlers(&self) -> bool {
-        self.hosts.iter().any(ModHost::has_teleport_handler)
-    }
-
-    /// Each granted handler sees the last valid rewrite, even after cancellation.
-    pub fn handle_chat_message(
-        &mut self,
-        mut ctx: mod_host::ChatMessageContext,
-    ) -> mod_host::ChatMessageContext {
-        for host in &mut self.hosts {
-            if self.chat_fuel < mod_api::HANDLER_CALL_FUEL {
-                break;
-            }
-            if !host.has_chat_handler() {
-                continue;
-            }
-            if let Err(error) = host.handle_chat_message(&mut ctx) {
-                bevy::log::warn!("Mod chat handler failed: {error:#}");
-            }
-            self.chat_fuel = self.chat_fuel.saturating_sub(host.last_fuel_used());
-        }
-        ctx
-    }
-
-    /// Avoids constructing chat contexts when no active component handles rows.
-    pub fn has_chat_handlers(&self) -> bool {
-        self.chat_fuel >= mod_api::HANDLER_CALL_FUEL
-            && self.hosts.iter().any(ModHost::has_chat_handler)
+    /// Preserves the next mod's turn across changes in load order.
+    fn frame_priority(&self) -> usize {
+        self.hosts
+            .iter()
+            .position(|host| Some(host.frame_owner()) == self.next_frame_priority)
+            .unwrap_or(0)
     }
 
     /// Only the earliest active, granted, explicitly exporting component filters actions.
@@ -723,6 +665,7 @@ pub fn run_frame(
 }
 
 /// Runs observations and guest frames before input filtering and output collection.
+/// `failed` also receives the errors of handlers that stopped a mod since the last frame.
 pub fn run_frame_callbacks(
     runtime: &mut ModHosts,
     input: FrameInput<'_>,
@@ -733,6 +676,9 @@ pub fn run_frame_callbacks(
     let mut union = ModGrants::default();
     let mut active = false;
     for index in 0..runtime.host_count() {
+        if let Some(error) = runtime.host_mut(index).take_handler_error() {
+            failed(index, error);
+        }
         let host = runtime.host(index);
         if !host.is_active() {
             continue;
@@ -744,9 +690,7 @@ pub fn run_frame_callbacks(
     let (snapshot, movement) = if active { world(&union) } else { (None, None) };
     let owner = runtime.panel_owner();
     let chat_owner = runtime.chat_action_owner();
-    let priority = (0..runtime.host_count())
-        .find(|&index| Some(runtime.host(index).frame_owner()) == runtime.next_frame_priority)
-        .unwrap_or(0);
+    let priority = runtime.frame_priority();
     let first = (0..runtime.host_count())
         .map(|offset| (priority + offset) % runtime.host_count())
         .find(|&index| runtime.host(index).is_active() && !runtime.host(index).is_recovering())

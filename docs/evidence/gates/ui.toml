@@ -252,6 +252,14 @@ summary = "Vanilla unassigns Menu Cancel duplicates on remap and reset; ours can
 closes_when = "Both match on a physical device."
 
 [[gap]]
+id = "ui-offhand-swap"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["app/src/ui_runtime/interaction/inventory.rs", "crates/gameplay/src/movement/outbox.rs"]
+summary = "Off-hand swapping remains unverified with client-authoritative inventory, creative or spectator mode, mounted or dead players, empty hands, touch or controller input and the offhand_parity experiment."
+closes_when = "Matched retail runs confirm the input flags, packet order and resulting slots for each case."
+
+[[gap]]
 id = "ui-controller-cursor"
 kind = "defect"
 gate = "P5.1-UI"
@@ -403,6 +411,22 @@ gate = "P5.2-HUD"
 paths = ["crates/client-ui/src/ui_runtime/event_apply.rs"]
 summary = "Action-bar and tip binding state across a mid-session reload, controller timing and server HUDs have no retail comparison."
 closes_when = "A comparison passes."
+
+[[gap]]
+id = "ui-late-subtitle-fade"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "assets/java-hud/ui/hud_screen.json"]
+summary = "A subtitle that reaches a title shown without one appears at once with its box, where Bedrock 26.30 fades both in over the title's fade-in time."
+closes_when = "A late subtitle and its box fade in from its arrival."
+
+[[gap]]
+id = "ui-hud-text-boxes"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "assets/java-hud/ui/hud_screen.json"]
+summary = "Action bar boxes follow the text background opacity, where Bedrock 26.30 has a separate action bar setting, and popups, jukebox messages and tips lack the box Bedrock draws behind them."
+closes_when = "The action bar has its own opacity setting and each message draws its box."
 
 [[gap]]
 id = "ui-locator-bar"

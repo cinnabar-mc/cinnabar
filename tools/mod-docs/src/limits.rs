@@ -18,12 +18,16 @@ pub(super) fn render() -> String {
     section!("Event handlers",
         mod_api::ACTION_FILTER_FUEL => "Independent fuel for one synchronous action-filter call.",
         mod_api::HANDLER_CALL_FUEL => "Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller.",
+        mod_api::MAX_HANDLER_RESULT_BYTES => "Bytes copied from one handler's returned context; a larger result quarantines the mod.",
         mod_api::TOTAL_SOUND_HANDLER_FUEL => "Guest fuel shared by all sound handlers per audio frame.",
         mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
-        mod_api::MAX_SOUND_NAME_BYTES => "Bytes in one offered sound-definition name.",
+        mod_api::MAX_SOUND_NAME_BYTES => "Bytes in a sound definition name for playback or filtering.",
         mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame.",
-        mod_api::TOTAL_CHAT_HANDLER_FUEL => "Guest fuel shared by all chat handlers per frame.",
-        mod_api::MAX_CHAT_MESSAGE_BYTES => "UTF-8 bytes in each chat handler text or sender field."
+        mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL => "Guest fuel shared by all chat-send handlers per submitted line.",
+        mod_api::MAX_CHAT_MESSAGE_BYTES => "UTF-8 bytes in each of a received chat row's sender and text, and in replacement text; larger rows pass through unhandled.",
+        mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL => "Fuel for one chat-message handler call, instead of `HANDLER_CALL_FUEL`.",
+        mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES => "Bytes copied from one chat-message handler's returned context, instead of `MAX_HANDLER_RESULT_BYTES`.",
+        mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL => "Guest fuel shared by all chat-message handlers per frame."
     );
     section!("Execution and packages",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",
@@ -139,6 +143,11 @@ pub(super) fn render() -> String {
         mod_api::MAX_CUE_NAME_BYTES => "Cue name bytes.",
         mod_api::MAX_CUE_VALUES => "Scalar values per cue.",
         mod_api::MAX_INCOMING_CUES => "Incoming cues per callback.",
+        mod_api::MAX_SOUNDS_PER_FRAME => "Playback attempts per frame, including rejected calls.",
+        mod_api::TOTAL_SOUNDS_PER_FRAME => "Playback requests shared across all mods per audio frame.",
+        mod_api::MAX_PLAYED_SOUND_VOLUME => "Loudest volume a requested sound may have.",
+        mod_api::MIN_PLAYED_SOUND_PITCH => "Lowest pitch a requested sound may have.",
+        mod_api::MAX_PLAYED_SOUND_PITCH => "Highest pitch a requested sound may have.",
     );
     section!("Drawing, masks and shaders",
         mod_api::MAX_RENDER_CALLS => "Render and retained-drawing calls per callback, including refusals.",

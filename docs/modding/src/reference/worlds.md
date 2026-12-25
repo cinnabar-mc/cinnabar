@@ -24,11 +24,41 @@ See `sound-handler` for the shared handler contract.
 handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
 ```
 
-One call per received row within the frame's `TOTAL_CHAT_HANDLER_FUEL`.
-The source and text each allow `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes.
-Larger rows and local messages pass through unchanged.
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
 
 Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
+
+
+<a id="chat-send-handler"></a>
+
+## chat-send-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-send-handler-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
 
 
 <a id="extension"></a>
@@ -331,8 +361,8 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
 - [cinnabar:extension/action-filter@0.1.0](action-filter.md)
 - [cinnabar:extension/sound-handling@0.1.0](sound-handling.md)
-- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
 - [cinnabar:extension/teleport-handling@0.1.0](teleport-handling.md)
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
 <a id="handled-player-mod-type-data-source"></a>
 
 ### `data-source`
@@ -512,20 +542,6 @@ next need a start.
 
 Types: [`sound-context`](sound-handling.md#type-sound-context).
 
-<a id="handled-player-mod-handle-chat-message"></a>
-
-### `handle-chat-message`
-
-```wit
-handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
-```
-
-One call per received row within the frame's `TOTAL_CHAT_HANDLER_FUEL`.
-The source and text each allow `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes.
-Larger rows and local messages pass through unchanged.
-
-Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
-
 <a id="handled-player-mod-handle-teleport"></a>
 
 ### `handle-teleport`
@@ -539,6 +555,37 @@ The server's rotation is reported as sent, even outside -90..90 pitch. Returning
 incoming `rotation` is always valid; a replacement must be finite with pitch in -90..90.
 
 Types: [`teleport-context`](teleport-handling.md#type-teleport-context).
+
+<a id="handled-player-mod-handle-chat-send"></a>
+
+### `handle-chat-send`
+
+```wit
+handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+```
+
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+next `frame`, where host imports are available.
+
+Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
+
+<a id="handled-player-mod-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
 
 
 <a id="packet-mod"></a>
@@ -935,8 +982,9 @@ The optional event handlers. Each receives a context of the event's facts and ch
 values and returns it; the host applies only the changeable values. Handlers run in load
 order, each receiving the previous handler's changes. They cannot call host imports and
 each call has full callback fuel within a shared per-event allowance; handlers without a
-full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-invalid values quarantine the component and keep the context it received.
+full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+the context it received.
 A component exporting a handler world must implement every handler in it; include only
 the handlers a component uses.
 

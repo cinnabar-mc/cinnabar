@@ -1,6 +1,31 @@
 //! Import-free event handlers: each call receives a context and returns it changed.
 use super::*;
-use crate::{ChatMessageContext, SoundContext, TeleportContext, TeleportRotation};
+use crate::{ChatMessageContext, ChatSendContext, SoundContext, TeleportContext, TeleportRotation};
+
+/// What one handler call may spend.
+struct CallLimits {
+    fuel: u64,
+    /// Bytes the host copies from the returned context, which costs the guest no fuel.
+    result_bytes: usize,
+}
+
+/// Limits of events whose contexts are small.
+const EVENT_LIMITS: CallLimits = CallLimits {
+    fuel: mod_api::HANDLER_CALL_FUEL,
+    result_bytes: mod_api::MAX_HANDLER_RESULT_BYTES,
+};
+/// The server chooses how long a received row is, so a mod must afford the largest one offered.
+const CHAT_MESSAGE_LIMITS: CallLimits = CallLimits {
+    fuel: mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL,
+    result_bytes: mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES,
+};
+
+// A context returned unchanged always fits, even re-encoded as UTF-16.
+const _: () = assert!(
+    mod_api::MAX_HANDLER_RESULT_BYTES >= 2 * ui::MAX_CHAT_INPUT_BYTES
+        && mod_api::MAX_HANDLER_RESULT_BYTES >= 2 * mod_api::MAX_SOUND_NAME_BYTES
+        && mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES >= 2 * 2 * mod_api::MAX_CHAT_MESSAGE_BYTES
+);
 
 impl Instance {
     /// Only running, audio-authorized components exporting `handle-sound` receive sounds.
@@ -10,18 +35,25 @@ impl Instance {
             && self.exports.has_sound_handler()
     }
 
-    /// Only running, chat-authorized components exporting `handle-chat-message` receive rows.
-    pub(crate) fn has_chat_handler(&self) -> bool {
-        self.status == InstanceStatus::Running
-            && self.store.data().grants.chat
-            && self.exports.has_chat_handler()
-    }
-
     /// Only running, camera-authorized components exporting `handle-teleport` receive moves.
     pub(crate) fn has_teleport_handler(&self) -> bool {
         self.status == InstanceStatus::Running
             && self.store.data().grants.camera
             && self.exports.has_teleport_handler()
+    }
+
+    /// Only running, chat-authorized components exporting `handle-chat-send` receive lines.
+    pub(crate) fn has_chat_send_handler(&self) -> bool {
+        self.status == InstanceStatus::Running
+            && self.store.data().grants.chat
+            && self.exports.has_chat_send_handler()
+    }
+
+    /// Only running, chat-authorized components exporting `handle-chat-message` receive rows.
+    pub(crate) fn has_chat_message_handler(&self) -> bool {
+        self.status == InstanceStatus::Running
+            && self.store.data().grants.chat
+            && self.exports.has_chat_message_handler()
     }
 
     /// Returns the incoming sound with only `cancelled` taken from the handler; once
@@ -37,31 +69,13 @@ impl Instance {
                     .is_none_or(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()),
             "invalid sound context"
         );
-        let returned =
-            self.run_handler(|exports, store| exports.handle_sound(store, ctx.clone()))?;
+        let returned = self.run_handler(EVENT_LIMITS, |exports, store| {
+            exports.handle_sound(store, ctx.clone())
+        })?;
         Ok(SoundContext {
             cancelled: ctx.cancelled || returned.cancelled,
             ..ctx
         })
-    }
-
-    /// Commits only a valid rewrite and preserves earlier cancellations even on failure.
-    pub(crate) fn handle_chat_message(&mut self, ctx: &mut ChatMessageContext) -> Result<()> {
-        self.last_fuel = 0;
-        anyhow::ensure!(self.has_chat_handler(), "chat handler authority denied");
-        anyhow::ensure!(
-            ChatMessageContext::accepts(ctx.source.as_deref(), &ctx.text),
-            "oversized chat message context"
-        );
-        let returned =
-            self.run_handler(|exports, store| exports.handle_chat_message(store, ctx.clone()))?;
-        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES {
-            self.quarantine();
-            anyhow::bail!("oversized chat message replacement");
-        }
-        ctx.text = returned.text;
-        ctx.cancelled |= returned.cancelled;
-        Ok(())
     }
 
     /// Returns the incoming move with only `rotation` taken from the handler; a replacement
@@ -72,12 +86,15 @@ impl Instance {
             self.has_teleport_handler(),
             "teleport handler authority denied"
         );
-        let returned = self.run_handler(|exports, store| exports.handle_teleport(store, ctx))?;
+        let returned = self.run_handler(EVENT_LIMITS, |exports, store| {
+            exports.handle_teleport(store, ctx)
+        })?;
         // The server's rotation may lie outside the replacement bounds; passing it through
         // unchanged is never the component's fault.
         if returned.rotation != ctx.rotation && !valid_rotation(&returned.rotation) {
-            self.quarantine();
-            anyhow::bail!("teleport rotation is not finite or its pitch exceeds 90 degrees");
+            return Err(self.stop_handler(anyhow::anyhow!(
+                "teleport rotation is not finite or its pitch exceeds 90 degrees"
+            )));
         }
         Ok(TeleportContext {
             rotation: returned.rotation,
@@ -85,14 +102,76 @@ impl Instance {
         })
     }
 
-    /// Runs one handler call within `HANDLER_CALL_FUEL`, refusing host imports; a trap
-    /// quarantines the component.
+    /// Returns the incoming line with only `cancelled` taken from the handler; once
+    /// cancelled, a line stays cancelled.
+    pub(crate) fn handle_chat_send(&mut self, ctx: ChatSendContext) -> Result<ChatSendContext> {
+        self.last_fuel = 0;
+        anyhow::ensure!(
+            self.has_chat_send_handler(),
+            "chat-send handler authority denied"
+        );
+        let returned = self.run_handler(EVENT_LIMITS, |exports, store| {
+            exports.handle_chat_send(store, ctx.clone())
+        })?;
+        Ok(ChatSendContext {
+            cancelled: ctx.cancelled || returned.cancelled,
+            ..ctx
+        })
+    }
+
+    /// Returns the incoming row with only `text` and `cancelled` taken from the handler; once
+    /// cancelled, a row stays cancelled.
+    pub(crate) fn handle_chat_message(
+        &mut self,
+        ctx: ChatMessageContext,
+    ) -> Result<ChatMessageContext> {
+        self.last_fuel = 0;
+        anyhow::ensure!(
+            self.has_chat_message_handler(),
+            "chat-message handler authority denied"
+        );
+        anyhow::ensure!(
+            ChatMessageContext::accepts(ctx.source.as_deref(), &ctx.text),
+            "oversized chat message context"
+        );
+        let returned = self.run_handler(CHAT_MESSAGE_LIMITS, |exports, store| {
+            exports.handle_chat_message(store, ctx.clone())
+        })?;
+        if returned.text.len() > mod_api::MAX_CHAT_MESSAGE_BYTES {
+            return Err(self.stop_handler(anyhow::anyhow!(
+                "replacement chat text exceeds {} bytes",
+                mod_api::MAX_CHAT_MESSAGE_BYTES
+            )));
+        }
+        Ok(ChatMessageContext {
+            text: returned.text,
+            cancelled: ctx.cancelled || returned.cancelled,
+            ..ctx
+        })
+    }
+
+    /// Consumes the error of a handler call that stopped this component.
+    pub(crate) fn take_handler_error(&mut self) -> Option<String> {
+        self.handler_error.take()
+    }
+
+    /// Quarantines the component and keeps the reason for the next frame, since handlers run
+    /// between frames.
+    fn stop_handler(&mut self, error: anyhow::Error) -> anyhow::Error {
+        self.quarantine();
+        self.handler_error = Some(format!("{error:#}"));
+        error
+    }
+
+    /// Runs one handler call within its limits, refusing host imports; a trap or an oversized
+    /// result quarantines the component.
     fn run_handler<R>(
         &mut self,
+        CallLimits { fuel, result_bytes }: CallLimits,
         call: impl FnOnce(&exports::Exports, &mut Store<State>) -> Result<R>,
     ) -> Result<R> {
-        let fuel = mod_api::HANDLER_CALL_FUEL;
         crate::execution::arm(&mut self.store, fuel, false)?;
+        self.store.set_hostcall_fuel(result_bytes);
         self.store.call_hook(|_, hook| {
             anyhow::ensure!(
                 !matches!(hook, wasmtime::CallHook::CallingHost),
@@ -105,10 +184,7 @@ impl Instance {
         self.charge_callback_time(timing);
         self.store.call_hook(|_, _| Ok(()));
         self.last_fuel = fuel - self.store.get_fuel().unwrap_or(0).min(fuel);
-        if result.is_err() {
-            self.quarantine();
-        }
-        result
+        result.map_err(|error| self.stop_handler(error))
     }
 }
 
@@ -118,5 +194,5 @@ fn valid_rotation(rotation: &TeleportRotation) -> bool {
 }
 
 impl cinnabar::extension::sound_handling::Host for State {}
-impl cinnabar::extension::chat_handling::Host for State {}
 impl cinnabar::extension::teleport_handling::Host for State {}
+impl cinnabar::extension::chat_handling::Host for State {}

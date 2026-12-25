@@ -4,7 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use bevy::prelude::*;
-use launcher::install_layout::InstallLayout;
+use launcher::{install_layout::InstallLayout, menu::shader_catalog::PackId};
 use render_scene::shaderpack::ShaderPackRequest;
 use ui::RenderMode;
 
@@ -39,6 +39,7 @@ pub(super) fn configure(app: &mut App) {
                     .before(super::apply_menu_render_mode),
                 (
                     sync_shader_pack_request,
+                    sync_catalog,
                     status::sync_shader_pack_status,
                     reload::report_reload,
                 )
@@ -67,7 +68,7 @@ pub(super) fn work_pending(world: &World, mut screen_was_open: Local<bool>) -> b
             .is_some_and(MenuRuntime::has_shader_pack_work)
         || world
             .get_resource::<ShaderPackRequest>()
-            .is_some_and(|request| request.pack.is_some())
+            .is_some_and(|request| request.pack.is_some() || request.preview)
         || world
             .get_resource::<RuntimeSettings>()
             .is_some_and(|settings| {
@@ -90,6 +91,8 @@ pub(super) struct ShaderPackDirs {
     cache: PathBuf,
     /// `(name, path to open)` of each discovered pack, in picker order.
     discovered: Vec<(String, PathBuf)>,
+    /// Listed on the frame, so a worker still has to find the catalog releases among them.
+    releases_unread: bool,
 }
 
 impl ShaderPackDirs {
@@ -99,6 +102,15 @@ impl ShaderPackDirs {
             packs: layout.shader_packs_dir(),
             cache: layout.shader_pack_cache_dir(),
             discovered: Vec::new(),
+            releases_unread: false,
+        }
+    }
+
+    /// Replaces the listed packs, telling the menu when they changed.
+    fn list(&mut self, discovered: Vec<(String, PathBuf)>, menu: &mut MenuRuntime) {
+        if self.discovered != discovered {
+            menu.sync_shader_packs(discovered.iter().map(|(name, _)| name.clone()).collect());
+            self.discovered = discovered;
         }
     }
 
@@ -124,6 +136,36 @@ fn discover(dir: &Path) -> Vec<(String, PathBuf)> {
         .into_iter()
         .map(|pack| (pack.name, pack.path))
         .collect()
+}
+
+/// The pack folder as a worker found it.
+struct Listing {
+    /// `(name, path to open)` of each pack, in picker order.
+    packs: Vec<(String, PathBuf)>,
+    /// The listed name of each catalog release found intact.
+    releases: Vec<(PackId, String)>,
+}
+
+impl Listing {
+    /// Lists `dir` and checks which packs are catalog releases. Blocking file work: run it off
+    /// the frame.
+    fn read(dir: &Path) -> Self {
+        let packs = discover(dir);
+        let releases = packs
+            .iter()
+            .filter_map(|(name, path)| {
+                let release = launcher_host::shader_catalog::installed_release(path)?;
+                Some((release, name.clone()))
+            })
+            .collect();
+        Self { packs, releases }
+    }
+
+    /// Publishes the packs and releases to the menu.
+    fn publish(self, dirs: &mut ShaderPackDirs, menu: &mut MenuRuntime) {
+        dirs.list(self.packs, menu);
+        menu.sync_shader_releases(&self.releases);
+    }
 }
 
 /// Where Iris saves the options of the pack at `entry` (its zip or folder in the pack folder).
@@ -169,16 +211,14 @@ pub(super) fn selected_pack(
     })
 }
 
-/// Re-lists the shader-pack folder into the menu's picker when the install layout is known.
+/// Re-lists the shader-pack folder into the menu's picker when the install layout is known. A
+/// worker then finds the catalog releases, since that reads whole archives.
 pub(super) fn refresh(config: &mut RenderModeConfig, menu: &mut MenuRuntime) {
     let Some(dirs) = config.shader_packs.as_mut() else {
         return;
     };
-    let discovered = discover(&dirs.packs);
-    if dirs.discovered != discovered {
-        menu.sync_shader_packs(discovered.iter().map(|(name, _)| name.clone()).collect());
-        dirs.discovered = discovered;
-    }
+    dirs.list(discover(&dirs.packs), menu);
+    dirs.releases_unread = true;
 }
 
 /// Re-lists packs when Shaders opens, and again when the window regains focus on it so
@@ -204,26 +244,90 @@ pub(super) fn refresh_shader_packs(
     *settings_open = open;
 }
 
-/// The request for the [`selected_pack`].
-fn desired_request(config: &RenderModeConfig, video: &ui::VideoSettings) -> ShaderPackRequest {
-    let selected = selected_pack(config, video);
-    ShaderPackRequest {
-        pack: selected.as_ref().map(|pack| pack.path.clone()),
-        cache_dir: config.shader_packs.as_ref().map(|dirs| dirs.cache.clone()),
-        options: selected.and_then(|pack| pack.options),
-        revision: config.shader_pack_revision,
-    }
-}
-
-/// Keeps [`ShaderPackRequest`] following the settings, writing it only when it changes.
+/// Requests the selected pack, or what a comparison shows without touching the selection.
 pub(super) fn sync_shader_pack_request(
     config: Res<RenderModeConfig>,
     settings: Res<RuntimeSettings>,
     mut request: ResMut<ShaderPackRequest>,
+    menu: Option<Res<MenuRuntime>>,
 ) {
-    if !config.is_changed() && !settings.is_changed() && !request.is_added() {
+    let preview = menu.as_deref().and_then(MenuRuntime::shader_preview);
+    let comparing = preview.is_some() || request.preview;
+    if !comparing && !config.is_changed() && !settings.is_changed() && !request.is_added() {
         return;
     }
-    let next = desired_request(&config, &settings.user_settings_update().1.video);
-    request.set_if_neq(next);
+    let (pack, options) = match preview {
+        Some((name, view)) if view.after => {
+            let dirs = config.shader_packs.as_ref();
+            (
+                dirs.and_then(|dirs| dirs.pack_path(name)),
+                dirs.and_then(|dirs| option_file(&dirs.packs.join(name))),
+            )
+        }
+        Some(_) => (None, None),
+        None => {
+            let selected = selected_pack(&config, &settings.user_settings_update().1.video);
+            (
+                selected.as_ref().map(|pack| pack.path.clone()),
+                selected.and_then(|pack| pack.options),
+            )
+        }
+    };
+    request.set_if_neq(ShaderPackRequest {
+        pack,
+        cache_dir: config.shader_packs.as_ref().map(|dirs| dirs.cache.clone()),
+        options,
+        revision: config.shader_pack_revision,
+        preview: preview.is_some(),
+    });
+}
+
+/// Reports the current device prerequisite and the exact preview request's pipeline state.
+fn sync_catalog(
+    menu: Option<ResMut<MenuRuntime>>,
+    device: Option<Res<bevy::render::renderer::RenderDevice>>,
+    request: Res<ShaderPackRequest>,
+    status: Option<Res<render_scene::shaderpack::ShaderPackStatus>>,
+    mut capability: Local<Option<launcher::menu::shader_catalog::Device>>,
+) {
+    use launcher::menu::shader_catalog::{Device, PreviewLoad};
+    use render_scene::shaderpack::ShaderPackStatus;
+
+    let Some(mut menu) = menu.filter(|menu| menu.takes_shader_pack_drops()) else {
+        return;
+    };
+    let current = match device {
+        None => Device::Unknown,
+        Some(device)
+            if device.is_changed()
+                || capability.is_none()
+                || *capability == Some(Device::Unknown) =>
+        {
+            if render::validate_shader_pack_device(&device.limits()).is_ok() {
+                Device::MeetsMinimum
+            } else {
+                Device::Blocked
+            }
+        }
+        Some(_) => capability.unwrap_or_default(),
+    };
+    if capability.replace(current) != Some(current) {
+        menu.sync_shader_catalog_device(current);
+    }
+    if let Some((_, preview)) = menu.shader_preview()
+        && preview.after
+    {
+        let load = match (status.as_deref(), request.pack.as_ref()) {
+            (Some(ShaderPackStatus::Ready(path)), Some(wanted)) if path == wanted => {
+                PreviewLoad::Ready
+            }
+            (Some(ShaderPackStatus::Failed { pack, .. }), Some(wanted)) if pack == wanted => {
+                PreviewLoad::Failed
+            }
+            _ => PreviewLoad::Loading,
+        };
+        if load != preview.load {
+            menu.sync_shader_preview_load(load);
+        }
+    }
 }

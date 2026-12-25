@@ -8,7 +8,7 @@ use bevy::{
 };
 use client_presentation::camera::FlyCamera;
 use client_state::RuntimeSettings;
-use render_scene::shaderpack::{ShaderPackRendering, ShaderPackStatus};
+use render_scene::shaderpack::{ShaderPackRendering, ShaderPackRequest, ShaderPackStatus};
 use ui::RenderMode;
 
 /// Original depth usage, restored once no shader pack samples the depth texture.
@@ -36,19 +36,31 @@ fn effective_render_mode(
     }
 }
 
+/// Whether the pack that is ready is the requested one, not one the host is about to replace.
+fn requested_pack_ready(request: &ShaderPackRequest, status: Option<&ShaderPackStatus>) -> bool {
+    matches!(
+        (status, &request.pack),
+        (Some(ShaderPackStatus::Ready(ready)), Some(requested)) if ready == requested
+    )
+}
+
 /// Opts gameplay cameras into a shader pack once it is ready; while it loads they draw Vanilla.
+/// A comparison's request overrides the saved mode.
 pub(crate) fn apply_render_mode_to_cameras(
     mut commands: Commands,
     settings: Res<RuntimeSettings>,
+    request: Res<ShaderPackRequest>,
     status: Option<Res<ShaderPackStatus>>,
     mut cameras: Query<RenderModeCameraQuery, With<FlyCamera>>,
 ) {
-    let mode = effective_render_mode(
-        settings.user_settings_update().1.video.render_mode,
-        status.as_deref(),
-    );
+    let requested = if request.preview {
+        RenderMode::ShaderPack
+    } else {
+        settings.user_settings_update().1.video.render_mode
+    };
+    let mode = effective_render_mode(requested, status.as_deref());
     let shader_pack =
-        mode == RenderMode::ShaderPack && status.as_deref().is_some_and(ShaderPackStatus::is_ready);
+        mode == RenderMode::ShaderPack && requested_pack_ready(&request, status.as_deref());
     for (entity, mut camera, has_shader_pack, vanilla_depth) in &mut cameras {
         let mut entity_commands = commands.entity(entity);
         if shader_pack && !has_shader_pack {
@@ -93,11 +105,21 @@ mod tests {
         ShaderPackStatus::Ready(PathBuf::from("Dusk.zip"))
     }
 
+    /// The player's own request for `pack`, or a comparison's.
+    fn request(pack: Option<&str>, preview: bool) -> ShaderPackRequest {
+        ShaderPackRequest {
+            pack: pack.map(PathBuf::from),
+            preview,
+            ..default()
+        }
+    }
+
     /// A pack opts cameras in only once ready, a failure falls back, and Vanilla restores depth.
     #[test]
     fn shader_pack_cameras_wait_for_a_ready_pack_and_restore_vanilla() {
         let mut app = App::new();
         app.init_resource::<RuntimeSettings>()
+            .insert_resource(request(Some("Dusk.zip"), false))
             .add_systems(Update, apply_render_mode_to_cameras);
         let original = TextureUsages::from(Camera3d::default().depth_texture_usages);
         let camera = app
@@ -143,6 +165,40 @@ mod tests {
         assert!(!opted_in(&app));
         assert!(app.world().get::<VanillaDepthUsage>(camera).is_none());
         assert_eq!(depth_usage(&app, camera), original);
+    }
+
+    /// A comparison draws what it asks for whatever the saved mode, and neither side of it, nor
+    /// leaving it, shows a frame of the pack that is still loaded from before.
+    #[test]
+    fn a_comparison_overrides_the_saved_mode_and_draws_only_the_requested_pack() {
+        for saved in [RenderMode::Vanilla, RenderMode::ShaderPack] {
+            let mut app = App::new();
+            app.init_resource::<RuntimeSettings>()
+                .add_systems(Update, apply_render_mode_to_cameras);
+            set_render_mode(
+                &mut app.world_mut().resource_mut::<RuntimeSettings>(),
+                saved,
+            );
+            let camera = app
+                .world_mut()
+                .spawn((Camera3d::default(), FlyCamera::default()))
+                .id();
+            let mut draws = |pack: Option<&str>, preview: bool, ready: &str| {
+                app.insert_resource(request(pack, preview))
+                    .insert_resource(ShaderPackStatus::Ready(PathBuf::from(ready)));
+                app.update();
+                app.world().get::<ShaderPackRendering>(camera).is_some()
+            };
+            assert!(!draws(None, true, "Dusk.zip"), "Before");
+            assert!(!draws(Some("Lumen"), true, "Dusk.zip"), "After, loading");
+            assert!(draws(Some("Lumen"), true, "Lumen"), "After");
+            assert!(!draws(Some("Dusk.zip"), false, "Lumen"), "Done, swapping");
+            assert_eq!(
+                draws(Some("Dusk.zip"), false, "Dusk.zip"),
+                saved == RenderMode::ShaderPack,
+                "Done"
+            );
+        }
     }
 
     #[test]

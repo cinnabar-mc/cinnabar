@@ -659,25 +659,6 @@ interface sound-handling {
     }
 }
 
-/// Incoming chat before display, including command output.
-/// Grants: `chat` to run handle-chat-message.
-interface chat-handling {
-    /// The received row's kind before presentation.
-    enum chat-line-kind { chat, system, whisper, announcement, translation }
-    /// Only `text` and `cancelled` can change. Cancellation is sticky.
-    record chat-message-context {
-        /// The kind supplied by the client.
-        kind: chat-line-kind,
-        /// The supplied sender name, if any.
-        source: option<string>,
-        /// Resolved display text without the client warning. Line breaks and style codes are valid.
-        /// Returning more than `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes quarantines the component.
-        text: string,
-        /// Set to discard this row from the HUD and chat history.
-        cancelled: bool,
-    }
-}
-
 /// Local-player MovePlayer rotations before they apply, for `handle-teleport`.
 /// Grants: `camera` to run handle-teleport; this interface only defines handler types.
 interface teleport-handling {
@@ -699,6 +680,49 @@ interface teleport-handling {
     }
 }
 
+/// The player's own chat messages and slash commands before they are sent, for
+/// `handle-chat-send`, and received chat before it is shown, for `handle-chat-message`.
+/// Grants: `chat` to run either handler; this interface only defines handler types.
+interface chat-handling {
+    /// One line the player submitted, such as typed chat, a slash command, a command macro or a
+    /// clicked chat command. Mods' own `gameplay.request-command` requests are not offered. Only
+    /// `cancelled` is changeable.
+    record chat-send-context {
+        /// The whole line, including a command's leading slash.
+        text: string,
+        /// Whether the line is dropped instead of sent; false unless an earlier handler
+        /// cancelled it. It stays in the player's chat history either way.
+        cancelled: bool,
+    }
+
+    /// How the client classifies a received row.
+    enum chat-line-kind {
+        /// A player's message.
+        chat,
+        /// Text the server sent as a plain message.
+        system,
+        /// A private message.
+        whisper,
+        /// A server announcement.
+        announcement,
+        /// A line the client translated, including each line of command output.
+        translation,
+    }
+    /// One received row before the HUD and chat history show it. Only `text` and `cancelled` are
+    /// changeable.
+    record chat-message-context {
+        kind: chat-line-kind,
+        /// The sender name the server supplied, if any.
+        source: option<string>,
+        /// The resolved line, without the client's own `[Unverified]` warning. A replacement may
+        /// use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`.
+        text: string,
+        /// Whether the row is kept out of the HUD and chat history; false unless an earlier
+        /// handler cancelled it.
+        cancelled: bool,
+    }
+}
+
 /// Local presentation only; no world mutation or outbound packets.
 /// Grants: `environment` for weather and time; `fullbright` for lighting.
 interface environment {
@@ -713,7 +737,7 @@ interface environment {
 }
 
 /// Explicit local gameplay capabilities; no raw packet access.
-/// Grants: Per operation: `players`, `terrain`, `movement`, `camera`, `interaction` or `commands`; see each function.
+/// Grants: Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `audio`; see each function.
 interface gameplay {
     /// Three coordinates; the containing record or function specifies their units and frame.
     record vector3 { x: f32, y: f32, z: f32 }
@@ -828,6 +852,15 @@ interface gameplay {
 
     /// Sent as a player command request after frame returns; the command must be granted by name.
     request-command: func(command: string) -> result<_, string>;
+
+    /// Requires `audio`. Requests a non-positional sound once when this frame commits.
+    /// The name must be nonempty, contain only `[a-z0-9._-]` and fit in `MAX_SOUND_NAME_BYTES`.
+    /// Unknown definitions play nothing. Volume ranges from 0 to `MAX_PLAYED_SOUND_VOLUME`
+    /// and pitch from `MIN_PLAYED_SOUND_PITCH` to `MAX_PLAYED_SOUND_PITCH`.
+    /// Every call counts toward `MAX_SOUNDS_PER_FRAME`, including rejected calls. Exceeding
+    /// the limit traps. Mods share `TOTAL_SOUNDS_PER_FRAME` playback slots in round-robin
+    /// order. Excess requests and requests from uncommitted frames are discarded.
+    play-sound: func(name: string, volume: f32, pitch: f32) -> result<_, string>;
 }
 
 /// Local presentation cues shared by loaded mods; they carry no authority.
@@ -1347,8 +1380,9 @@ world packet-mod {
 /// values and returns it; the host applies only the changeable values. Handlers run in load
 /// order, each receiving the previous handler's changes. They cannot call host imports and
 /// each call has full callback fuel within a shared per-event allowance; handlers without a
-/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-/// invalid values quarantine the component and keep the context it received.
+/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+/// invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+/// the context it received.
 /// A component exporting a handler world must implement every handler in it; include only
 /// the handlers a component uses.
 world sound-handler {
@@ -1361,15 +1395,6 @@ world sound-handler {
 }
 
 /// See `sound-handler` for the shared handler contract.
-world chat-message-handler {
-    use chat-handling.{chat-message-context};
-    /// One call per received row within the frame's `TOTAL_CHAT_HANDLER_FUEL`.
-    /// The source and text each allow `MAX_CHAT_MESSAGE_BYTES` UTF-8 bytes.
-    /// Larger rows and local messages pass through unchanged.
-    export handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
-}
-
-/// See `sound-handler` for the shared handler contract.
 world teleport-handler {
     use teleport-handling.{teleport-context};
     /// One call per committed local-player MovePlayer with a finite rotation, before it applies.
@@ -1378,12 +1403,34 @@ world teleport-handler {
     export handle-teleport: func(ctx: teleport-context) -> teleport-context;
 }
 
+/// See `sound-handler` for the shared handler contract.
+world chat-send-handler {
+    use chat-handling.{chat-send-context};
+    /// One call per line the client's send limit admits, before it reaches the server. Lines the
+    /// limit refuses are never offered, and a retried send is not offered again. Each line has
+    /// its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+    /// next `frame`, where host imports are available.
+    export handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+}
+
+/// See `sound-handler` for the shared handler contract.
+world chat-message-handler {
+    use chat-handling.{chat-message-context};
+    /// One call per received row, before the HUD and chat history show it. Rows with more than
+    /// `MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+    /// unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+    /// frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+    /// instead of the shared limits.
+    export handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+}
+
 /// A personal component with the action filter, every event handler, and ordinary frame and
 /// UI callbacks. A component needing fewer composes its own world from `player-mod` or
 /// `filtered-player-mod` and the handler worlds it implements.
 world handled-player-mod {
     include filtered-player-mod;
     include sound-handler;
-    include chat-message-handler;
     include teleport-handler;
+    include chat-send-handler;
+    include chat-message-handler;
 }

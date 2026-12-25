@@ -90,14 +90,19 @@ pub(crate) struct ModRuntime {
 }
 
 impl ModRuntime {
-    /// Borrows sound handlers only while personal components are running and opted in.
-    pub(crate) fn sound_handlers(&mut self) -> Option<&mut ModHosts> {
-        (!self.suspended && self.hosts.has_sound_handlers()).then_some(&mut self.hosts)
+    /// A suspended runtime neither requests nor filters playback.
+    pub(crate) fn audio_hosts(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended).then_some(&mut self.hosts)
     }
 
     /// Borrows teleport handlers only while personal components are running and opted in.
     pub(crate) fn teleport_handlers(&mut self) -> Option<&mut ModHosts> {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
+    }
+
+    /// Borrows chat-send handlers only while personal components are running and opted in.
+    pub(crate) fn chat_send_handlers(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended && self.hosts.has_chat_send_handlers()).then_some(&mut self.hosts)
     }
 
     /// Whether a running mod's grants let it outline any drawn actor.
@@ -515,12 +520,16 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
-/// The mod frame begins before world reconciliation, whose teleports reach handlers. Input is
-/// routed after it, so a mod that a just-committed policy stops claims none of this frame's.
+/// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines
+/// reach handlers. Input is routed after reconciliation, so a mod that a just-committed policy
+/// stops claims none of this frame's.
 fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
     use crate::runtime::world::reconcile_world_stream_before_physics;
+    use crate::ui_runtime::outbound::flush_chat_network;
     (
-        begin_mod_frame.before(reconcile_world_stream_before_physics),
+        begin_mod_frame
+            .before(reconcile_world_stream_before_physics)
+            .before(flush_chat_network),
         input::prepare_mod_input
             .after(reconcile_world_stream_before_physics)
             .before(ClientFrameSet::RawInput),

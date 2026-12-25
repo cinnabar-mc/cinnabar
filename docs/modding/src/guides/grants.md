@@ -10,7 +10,7 @@ The flow is the player's, not the mod's:
 2. A component may declare what it wants in a top-level `cinnabar:grants` custom section containing a `ModGrants` JSON object. The declaration requests; it grants nothing by itself. A personal component with no declaration has no declared requests.
 3. The player can revoke individual grants, or all of them, at any time in Settings. Permission changes reload that mod, so it restarts under the new grants.
 
-Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `keys` and `inventory`. Expect players to read those twice.
+Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input, or read what the player sends: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `keys` and `inventory`. Expect players to read those twice.
 
 Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. A server can stop a mod on its connection through its [policy](how-mods-run.md#server-policy), but it can never add, remove or change a grant. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
 
@@ -33,14 +33,14 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, nametag style and rules, annotation policy, actor tints, tooltip lines, chat actions |
-| `audio` | Sound filtering | Sound handlers, which observe and cancel local playback requests |
-| `chat` | Chat filtering | [Incoming chat](presentation.md#incoming-chat), including whispers and command output, with permission to rewrite or cancel each row |
+| `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
 | `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, teleport handlers |
 | `interaction` | Attack reach | Bounded attack reach, held-attack press pulses and ordinary crosshair mining holds |
 | `item_use` | Item use | Item-use press pulses |
 | `movement` | Movement | Movement snapshots, jump pulses, movement intents and control modes |
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
+| `chat` | Chat | [Chat handlers](presentation.md#outgoing-chat): read and stop the messages and commands the player sends, and read, rewrite and hide [received chat](presentation.md#incoming-chat), including whispers and command output |
 | `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |

@@ -501,6 +501,7 @@ pub struct MenuView {
     pub shader_pack_removing: Option<std::sync::Arc<str>>,
     /// A picked shader-pack import is open or copying; another waits until it finishes.
     pub shader_pack_importing: bool,
+    pub shader_catalog: super::shader_catalog::View,
     /// The requested pack while shader-pack mode is active, even if discovery no longer lists it.
     pub shader_pack: Option<String>,
     /// The highlighted renderer or shader-pack choice; `None` while the selected shader pack is missing.
@@ -553,6 +554,7 @@ pub struct MenuView {
     pub settings: SettingsInteraction,
     pub settings_options: std::sync::Arc<super::settings_options::SettingsOptions>,
     pub storage: std::sync::Arc<super::settings_storage::StorageView>,
+    pub settings_transfer: super::settings_transfer::SettingsTransferView,
     pub language_choices: std::sync::Arc<[(String, String)]>,
     pub feeds: MenuFeeds,
     /// The open local world is hosted for Xbox friends, so the pause screen offers invites.
@@ -774,6 +776,7 @@ impl MenuView {
             shader_packs_revision: 0,
             shader_pack_removing: None,
             shader_pack_importing: false,
+            shader_catalog: Default::default(),
             shader_pack: None,
             renderer: Some(super::RendererChoice::Vanilla),
             shader_options_available: false,
@@ -814,6 +817,7 @@ impl MenuView {
             settings: SettingsInteraction::default(),
             settings_options: Default::default(),
             storage: Default::default(),
+            settings_transfer: Default::default(),
             language_choices: Default::default(),
             feeds: Default::default(),
             hosting: false,

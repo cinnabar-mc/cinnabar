@@ -326,6 +326,8 @@ pub(super) struct Instance {
     frame_owner: crate::FrameOwner,
     filter_identity: u64,
     consecutive_frame_overruns: u32,
+    /// Why an event handler stopped this component, until a frame reports it.
+    handler_error: Option<String>,
     world_entry: world_entry::WorldEntry,
     continuation: Option<suspension::Continuation>,
     ui_generation: u64,
@@ -753,6 +755,11 @@ impl Instance {
 
     pub(super) fn take_cues(&mut self) -> Vec<ModCue> {
         std::mem::take(&mut self.store.data_mut().world.cues)
+    }
+
+    /// Leaves staged requests private until the frame commits.
+    pub(super) fn take_sounds(&mut self) -> Vec<crate::ModSound> {
+        std::mem::take(&mut self.store.data_mut().world.sounds)
     }
 
     pub(super) fn take_camera_delta(&mut self) -> Option<CameraDelta> {

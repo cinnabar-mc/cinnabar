@@ -9,6 +9,7 @@ const CLOCK_ENV: &str = "CINNABAR_MOD_CLOCK";
 const ITEM_USE_ENV: &str = "CINNABAR_MOD_ITEM_USE";
 const CAMERA_ENV: &str = "CINNABAR_MOD_CAMERA";
 const CONTROLS_ENV: &str = "CINNABAR_MOD_CONTROLS";
+const CHAT_ENV: &str = "CINNABAR_MOD_CHAT";
 const HUD_ENV: &str = "CINNABAR_MOD_HUD";
 const MOVEMENT_ENV: &str = "CINNABAR_MOD_MOVEMENT";
 const INTERACTION_ENV: &str = "CINNABAR_MOD_INTERACTION";
@@ -23,7 +24,6 @@ const ENTITIES_ENV: &str = "CINNABAR_MOD_ENTITIES";
 const INVENTORY_ENV: &str = "CINNABAR_MOD_INVENTORY";
 /// Comma-separated command names the selected component may request.
 const COMMANDS_ENV: &str = "CINNABAR_MOD_COMMANDS";
-const CHAT_ENV: &str = "CINNABAR_MOD_CHAT";
 
 /// A packet mod component or core module selected on its own; it gets the packets grant.
 pub const PACKET_MOD_ENV: &str = "CINNABAR_PACKET_MOD";
@@ -61,6 +61,7 @@ pub fn environment_grants() -> ModGrants {
         item_use: std::env::var(ITEM_USE_ENV).is_ok_and(|value| value == "1"),
         camera: std::env::var(CAMERA_ENV).is_ok_and(|value| value == "1"),
         controls: std::env::var(CONTROLS_ENV).is_ok_and(|value| value == "1"),
+        chat: std::env::var(CHAT_ENV).is_ok_and(|value| value == "1"),
         hud: std::env::var(HUD_ENV).is_ok_and(|value| value == "1"),
         movement: std::env::var(MOVEMENT_ENV).is_ok_and(|value| value == "1"),
         interaction: std::env::var(INTERACTION_ENV).is_ok_and(|value| value == "1"),
@@ -81,7 +82,6 @@ pub fn environment_grants() -> ModGrants {
                     .collect()
             })
             .unwrap_or_default(),
-        chat: std::env::var(CHAT_ENV).is_ok_and(|value| value == "1"),
         ..ModGrants::default()
     }
 }

@@ -1,4 +1,4 @@
-//! Synchronous decisions on incoming chat, before the UI retains a row.
+//! Mod decisions on received chat, before the UI keeps a row.
 
 use client_ui::ui_runtime::event_apply::ChatDecision;
 use mod_host::{ChatLineKind, ChatMessageContext};
@@ -8,10 +8,10 @@ use super::ModRuntime;
 
 impl ModRuntime {
     /// Returns a filter only if a granted handler can run in this frame.
-    pub(crate) fn chat_handler(
+    pub(crate) fn chat_message_handler(
         &mut self,
     ) -> Option<impl FnMut(ChatMessageKind, Option<&str>, &str) -> ChatDecision + '_> {
-        if self.suspended || !self.hosts.has_chat_handlers() {
+        if self.suspended || !self.hosts.has_chat_message_handlers() {
             return None;
         }
         Some(move |kind, source: Option<&str>, text: &str| {

@@ -1,6 +1,4 @@
-//! Safe-area inset witnesses: platform insets flow into the HUD geometry,
-//! the retained layout, and the render viewport, and viewports whose safe
-//! region cannot hold the fixed HUD fail closed to no HUD at all.
+//! Safe-area geometry in the retained layout and the render viewport.
 
 use protocol::PlayerGameMode;
 use ui::SafeArea;
@@ -82,6 +80,115 @@ fn render_input_carries_the_physical_safe_area_insets() {
         [15, 30, 45, 60],
         "logical insets reach the render viewport as physical px"
     );
+}
+
+/// Returns each full-window layer's first color after checking its corners and all foreground clips.
+pub(super) fn window_backdrops(input: &render_model::UiRenderInput) -> Vec<[u8; 4]> {
+    let [width, height] = input.viewport_size;
+    let [left, top, right, bottom] = input.safe_area;
+    let window = render_model::UiScissor::new(0, 0, width, height);
+    let mut backdrops = Vec::new();
+    for batch in input.batches.iter() {
+        let clip = batch.scissor;
+        if clip != window {
+            assert!(clip.x >= left && clip.y >= top, "{clip:?}");
+            assert!(clip.x + clip.width <= width - right, "{clip:?}");
+            assert!(clip.y + clip.height <= height - bottom, "{clip:?}");
+            continue;
+        }
+        let start = batch.first_index as usize;
+        let indices = &input.indices[start..start + batch.index_count as usize];
+        for quad in indices.chunks(6) {
+            for [x, y] in [[0, 0], [width, 0], [0, height], [width, height]] {
+                assert!(quad.iter().any(|&i| {
+                    let v = &input.vertices[i as usize];
+                    v.position == [x as f32, y as f32] && v.color[3] > 0
+                }));
+            }
+            backdrops.push(input.vertices[quad[0] as usize].color);
+        }
+    }
+    backdrops
+}
+
+#[test]
+fn menu_backdrops_cover_the_window_while_the_back_button_stays_inset() {
+    use launcher::menu::{MenuAction, MenuDialog, MenuScreen, MenuView};
+
+    let player = player_state::PlayerState::new(0);
+    let runtime = UiRuntime::new(0);
+    let safe = insets(48.0, 24.0, 32.0, 16.0);
+    let dpi = ui::DpiScale::new(1.5).unwrap();
+    for screen in [
+        MenuScreen::Settings,
+        MenuScreen::Play,
+        MenuScreen::Pause,
+        MenuScreen::Friends,
+        MenuScreen::Inbox,
+        MenuScreen::Home,
+        MenuScreen::Death,
+    ] {
+        let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+        presentation.set_safe_area(safe);
+        let mut view = MenuView::new(true, "Fixture".into());
+        view.screen = screen;
+        view.over_world = matches!(screen, MenuScreen::Pause | MenuScreen::Death);
+        if screen == MenuScreen::Home {
+            view.dialog = Some(MenuDialog::Exit);
+        }
+        presentation.set_menu_view(Some(view));
+        for now in [0, 500] {
+            let input = presentation
+                .build(&player, &runtime, now, [1920, 1080], dpi)
+                .unwrap();
+            let layers = window_backdrops(&input);
+            let expected = if screen == MenuScreen::Home { 2 } else { 1 };
+            assert_eq!(layers.len(), expected, "{screen:?}");
+            assert!(input.batches.iter().any(|batch| batch.scissor.x > 0));
+            if screen == MenuScreen::Settings {
+                let back = presentation
+                    .menu
+                    .menu_hit_targets
+                    .iter()
+                    .find(|(action, _)| *action == MenuAction::AddBack)
+                    .expect("Settings back button")
+                    .1;
+                assert_eq!([back.min().x(), back.min().y()], [safe.left(), safe.top()]);
+            }
+        }
+    }
+}
+
+#[test]
+fn loading_covers_and_tints_fill_the_window_around_the_inset_progress_panel() {
+    use ui::LoadingStage;
+
+    let player = player_state::PlayerState::new(1);
+    let dpi = ui::DpiScale::new(1.5).unwrap();
+    for stage in [
+        Some(LoadingStage::BuildingTerrain),
+        Some(LoadingStage::ChangingDimension),
+        None,
+    ] {
+        let mut runtime = UiRuntime::new(1);
+        runtime.set_resource_pack_loading(stage.is_none());
+        let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+        presentation.set_safe_area(insets(48.0, 24.0, 32.0, 16.0));
+        presentation.set_loading_stage(stage);
+        let input = presentation
+            .build(&player, &runtime, 0, [1920, 1080], dpi)
+            .unwrap();
+        let layers = window_backdrops(&input);
+        let expected = if stage.is_none() { 2 } else { 1 };
+        assert_eq!(layers.len(), expected, "{stage:?}");
+        if stage != Some(LoadingStage::BuildingTerrain) {
+            assert_eq!(layers[0], oreui::loading_screen::RESOURCE_PACK_BACKGROUND);
+        }
+        // Without a JSON-UI carrier, dimension changes draw only the opaque cover.
+        if stage != Some(LoadingStage::ChangingDimension) {
+            assert!(input.batches.iter().any(|batch| batch.scissor.x > 0));
+        }
+    }
 }
 
 #[test]
