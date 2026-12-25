@@ -461,6 +461,7 @@ fn route_stick(offset: [f32; 2], sprint_button: bool) -> crate::ActionSnapshot {
             min: [0.125, 0.25],
             max: [0.375, 0.75],
         },
+        can_look: true,
     };
     let mut state = TouchControlState::default();
     assert!(state.begin(1, [0.25, 0.5], 1, Some(stick)));
