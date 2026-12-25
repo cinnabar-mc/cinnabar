@@ -119,6 +119,14 @@ fn the_stick_steers_up_and_stays_on_the_screen() {
 }
 
 #[test]
+fn a_push_moves_the_cursor_from_its_first_frame() {
+    let mut cursor = cursor([100.0, 50.0]);
+    cursor.steer(None, SCREEN, [1.0, 0.0], 0.1);
+    let [x, _] = cursor.position().unwrap();
+    assert!((x - 105.2).abs() < 1e-3, "{x}");
+}
+
+#[test]
 fn a_half_pushed_stick_moves_a_quarter_as_far() {
     let travelled = |stick| {
         let mut cursor = cursor([0.0, 50.0]);

@@ -239,8 +239,11 @@ pub(crate) fn drive_inventory_ui_actions(
         &mut runtime,
         seconds,
     );
-    edges.primary_released |= primary_edge == Some(ButtonState::Released);
-    edges.secondary_released |= secondary_edge == Some(ButtonState::Released);
+    // A mouse button let go late must not end the controller's own drag either.
+    if runtime.screen_state().controller.position().is_none() {
+        edges.primary_released |= primary_edge == Some(ButtonState::Released);
+        edges.secondary_released |= secondary_edge == Some(ButtonState::Released);
+    }
     apply_inventory_pointer(
         &mut player_runtime,
         &mut runtime,
@@ -280,7 +283,11 @@ pub(super) fn apply_screen_presses(
     for button in buttons {
         pressed.press(*button);
     }
-    runtime.screen_state_mut().controller.yield_to_mouse();
+    let state = runtime.screen_state_mut();
+    if state.controller.position().is_some() {
+        state.end_gestures();
+    }
+    state.controller.yield_to_mouse();
     let frame = runtime.inventory_keys_mut().take_frame();
     let now_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     apply_inventory_pointer(
@@ -342,11 +349,9 @@ pub(super) fn apply_inventory_pointer(
     let Some(point) = point else {
         // A cancelled touch withdraws the pointer, so its release closes nothing.
         runtime.set_inventory_pointer_gui(None);
-        runtime.screen_state_mut().hover = None;
-        runtime.screen_state_mut().container_close_armed = false;
-        runtime.screen_state_mut().container_scroll_drag = None;
-        runtime.screen_state_mut().pointer.reset();
-        runtime.screen_state_mut().cancel_text_field_press();
+        let state = runtime.screen_state_mut();
+        state.hover = None;
+        state.end_gestures();
         return;
     };
     let gui = presentation.inventory_gui_point(point, physical_size, window.scale_factor());
@@ -471,6 +476,7 @@ pub(super) fn apply_inventory_pointer(
             secondary_pressed,
             secondary_released,
             shift,
+            quick_move: edges.quick_move,
             holding: runtime
                 .inventory_ledger(player_runtime)
                 .cursor_stack()
@@ -505,7 +511,7 @@ pub(super) fn apply_inventory_pointer(
         use ui_screens::containers::presses::HeldStackPress;
         // A held stack clicked off the screen's panels is dropped: all of it
         // on a primary click, one item on a secondary click. A primary click on
-        // the item grid's empty background deletes it in creative.
+        // the item grid's empty background deletes it in creative; a quick move keeps it.
         let press = gui.and_then(|gui| presentation.inventory_held_stack_press(gui));
         match press {
             Some(HeldStackPress::Drop) if primary_pressed || secondary_pressed => {
@@ -514,7 +520,7 @@ pub(super) fn apply_inventory_pointer(
                     .inventory_ledger_mut(player_runtime)
                     .begin_drop(DropSource::Cursor, amount);
             }
-            Some(HeldStackPress::Destroy) if primary_pressed => {
+            Some(HeldStackPress::Destroy) if primary_pressed && !edges.quick_move => {
                 let _ = runtime.destroy_held_on_item_grid(player_runtime);
             }
             _ => {}

@@ -118,6 +118,8 @@ impl ControllerCursor {
                 .and_then(|frame| snapping(&frame.hits, at))
                 .map(|region| region.key.clone()),
         });
+        // This frame counts toward the ramp, so a push moves the cursor from its first frame.
+        push.seconds += seconds;
         let distance = SPEED * (push.seconds / RAMP_SECONDS).min(1.0) * seconds;
         let toward = [stick[0], -stick[1]];
         for axis in 0..2 {
@@ -127,7 +129,6 @@ impl ControllerCursor {
                 push.peak[axis] = stick[axis];
             }
         }
-        push.seconds += seconds;
         self.at = Some(at);
         None
     }

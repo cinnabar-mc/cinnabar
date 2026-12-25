@@ -786,10 +786,12 @@ Chat and HUD text:
     reset, while Cinnabar's other rows can still share a control or refuse the reset. Vanilla's
     handling of a keyboard Menu Cancel inside text boxes is unverified. Open: closing containers
     with a physical controller, compared with vanilla, and cross-platform device acceptance.
-  - Controller cursor in containers, incomplete: the sensitivity option, LT and RT, on-screen text
-    entry and mod overlays have no controller path. Unverified against vanilla: the stick deadzone,
-    where the cursor starts, how it is layered and splitting by holding A. No physical controller or
-    side-by-side capture has been compared.
+  - Controller cursor in containers, incomplete: the sensitivity and hide-controller-cursor options,
+    LT and RT, on-screen text entry and mod overlays have no controller path, and on the item grid's
+    empty background X (`clear_hotbar_or_remove_one`) and Y (`container_reset_held`) do nothing with
+    the held stack. Unverified against vanilla: the stick deadzone, where the cursor starts, how it
+    is layered and splitting by holding A. No physical controller or side-by-side capture has been
+    compared.
   - Controller Start: physical controller acceptance and vanilla's handling of a rebound Start are
     unverified.
   - Screen input goes to the scene on top when the frame began. That is Cinnabar's choice: where the

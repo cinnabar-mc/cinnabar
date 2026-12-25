@@ -61,7 +61,19 @@ impl Harness {
         Self::new(ordered::inventory_app(player, runtime, view, at))
     }
 
-    /// The creative inventory drawn with its five item tabs and a catalog that shows its first entry.
+    /// The personal inventory drawn as a close button and `extra` controls.
+    fn drawn_with(extra: &[serde_json::Value]) -> Self {
+        let (mut app, window) = ordered::personal_app(8);
+        let view = {
+            let player = app.world().resource::<client_state::PlayerRuntime>();
+            presentation_with_controls(player, app.world().resource::<UiRuntimeResource>(), extra)
+        };
+        app.insert_resource(UiPresentationResource(Box::new(view)));
+        Self::new((app, window))
+    }
+
+    /// The creative inventory drawn with its five item tabs, a catalog that shows its first entry
+    /// and a patch of the item grid's empty background.
     fn creative() -> Self {
         let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
         let mut runtime = client_ui::test_support::creative_with(&mut player, 64);
@@ -104,7 +116,12 @@ impl Harness {
                 }},
             ],
         }});
-        let extra: Vec<_> = tabs.chain([catalog]).collect();
+        let background = serde_json::json!({"background": {
+            "type": "input_panel", "size": [20, 20], "offset": [40, 30],
+            "button_mappings": [{"from_button_id": "button.menu_select",
+                "to_button_id": "button.destroy_selection", "mapping_type": "pressed"}],
+        }});
+        let extra: Vec<_> = tabs.chain([catalog, background]).collect();
         let view = presentation_with_controls(&player, &runtime, &extra);
         Self::new(ordered::inventory_app(player, runtime, view, Vec2::ONE))
     }
@@ -113,9 +130,44 @@ impl Harness {
     fn aim_control(&mut self, hit: InventoryCellHit) {
         let view = &self.app.world().resource::<UiPresentationResource>().0;
         let at = control_point(view, hit);
+        self.aim_window(at);
+    }
+
+    /// Puts the controller's cursor at a point in the window.
+    fn aim_window(&mut self, at: Vec2) {
+        let view = &self.app.world().resource::<UiPresentationResource>().0;
         let point = UiPoint::new(at.x, at.y).unwrap();
         let gui = view.inventory_gui_point(point, SIZE, 1.0).unwrap();
         self.aim_at(gui);
+    }
+
+    /// Puts the controller's cursor on the item grid's empty background.
+    fn aim_grid_background(&mut self) {
+        let view = &self.app.world().resource::<UiPresentationResource>().0;
+        let hits = &view.engine_container_frame().unwrap().hits;
+        let rect = hits
+            .iter()
+            .find(|hit| hit.pressed.as_deref() == Some("button.destroy_selection"))
+            .unwrap()
+            .rect;
+        self.aim_at([
+            (rect.x + rect.w / 2.0) as f32,
+            (rect.y + rect.h / 2.0) as f32,
+        ]);
+    }
+
+    /// Covers the inventory with a mod's view, or uncovers it.
+    fn show_mod_view(&mut self, shown: bool) {
+        self.app
+            .world_mut()
+            .resource_scope(|world, mut view: Mut<UiPresentationResource>| {
+                set_mod_view(&mut view.0, shown);
+                redraw(
+                    &mut view.0,
+                    world.resource::<client_state::PlayerRuntime>(),
+                    world.resource::<UiRuntimeResource>(),
+                );
+            });
     }
 
     fn runtime(&self) -> &UiRuntimeResource {
@@ -171,11 +223,36 @@ impl Harness {
     fn move_mouse(&mut self, hit: InventoryCellHit) {
         let view = &self.app.world().resource::<UiPresentationResource>().0;
         let at = window_point(view, self.cell(hit));
+        self.move_mouse_to(at);
+    }
+
+    /// Moves the mouse to a point in the window.
+    fn move_mouse_to(&mut self, at: Vec2) {
         self.app
             .world_mut()
             .get_mut::<Window>(self.window)
             .unwrap()
             .set_cursor_position(Some(at));
+    }
+
+    fn press_mouse(&mut self, button: MouseButton) {
+        self.app
+            .world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(button);
+        self.frame();
+    }
+
+    fn release_mouse(&mut self, button: MouseButton) {
+        let window = self.window;
+        self.app
+            .world_mut()
+            .write_message(bevy::input::mouse::MouseButtonInput {
+                button,
+                state: ButtonState::Released,
+                window,
+            });
+        self.frame();
     }
 
     fn aim_at(&mut self, gui: [f32; 2]) {
@@ -373,6 +450,42 @@ fn buttons_off_the_panels_drop_the_held_stack() {
     }
 }
 
+#[test]
+fn only_a_deletes_the_held_stack_on_the_item_grid() {
+    let mut creative = Harness::creative();
+    creative.aim_control(InventoryCellHit::RecipeBook(0));
+    creative.tap(GamepadButton::South);
+    assert_eq!(creative.held(), 64);
+    creative.aim_grid_background();
+    creative.tap(GamepadButton::North);
+    assert_eq!(creative.held(), 64);
+    creative.tap(GamepadButton::South);
+    assert_eq!(creative.held(), 0);
+}
+
+#[test]
+fn a_double_press_gathers_with_a_but_not_with_y() {
+    let mut chest = Harness::server_window(8, protocol::WINDOW_TYPE_CONTAINER, 27);
+    chest.aim(InventoryCellHit::Player(0));
+    chest.tap(GamepadButton::West);
+    chest.aim(InventoryCellHit::Player(1));
+    chest.tap(GamepadButton::West);
+    chest.tap(GamepadButton::North);
+    chest.tap(GamepadButton::North);
+    assert_eq!((chest.slot(0), chest.held()), (4, 3));
+
+    let mut inventory = Harness::personal(8);
+    inventory.aim(InventoryCellHit::Player(0));
+    inventory.tap(GamepadButton::West);
+    inventory.aim(InventoryCellHit::Player(1));
+    inventory.tap(GamepadButton::South);
+    inventory.tap(GamepadButton::South);
+    assert_eq!((inventory.slot(0), inventory.held()), (4, 4));
+    inventory.frame();
+    inventory.tap(GamepadButton::South);
+    assert_eq!((inventory.slot(0), inventory.held()), (0, 8));
+}
+
 /// A click lands where the mouse is, and the held stick steers again only after it is let go.
 #[test]
 fn a_mouse_click_wins_over_a_pushed_stick() {
@@ -391,22 +504,8 @@ fn a_mouse_click_wins_over_a_pushed_stick() {
             .position()
             .is_some()
     );
-    inventory
-        .app
-        .world_mut()
-        .resource_mut::<ButtonInput<MouseButton>>()
-        .press(MouseButton::Left);
-    inventory.frame();
-    let window = inventory.window;
-    inventory
-        .app
-        .world_mut()
-        .write_message(bevy::input::mouse::MouseButtonInput {
-            button: MouseButton::Left,
-            state: ButtonState::Released,
-            window,
-        });
-    inventory.frame();
+    inventory.press_mouse(MouseButton::Left);
+    inventory.release_mouse(MouseButton::Left);
     assert_eq!((inventory.held(), inventory.slot(0)), (8, 0));
     assert_eq!(
         inventory.runtime().screen_state().controller.position(),
@@ -489,6 +588,105 @@ fn a_moved_mouse_does_not_carry_on_a_controller_drag() {
     inventory.move_mouse(InventoryCellHit::Player(2));
     inventory.frame();
     inventory.release(GamepadButton::South);
+    assert_eq!((inventory.slot(1), inventory.slot(2)), (8, 0));
+}
+
+#[test]
+fn a_moved_mouse_does_not_carry_on_a_controller_scrollbar_drag() {
+    let (app, window, thumb) = scrollbar::scrollbar_app();
+    let mut inventory = Harness::new((app, window));
+    inventory.aim_window(thumb);
+    inventory.press(GamepadButton::South);
+    let state = inventory.runtime().screen_state();
+    assert!(state.container_scroll_drag.is_some());
+    inventory.move_mouse_to(thumb + Vec2::new(0.0, 10.0));
+    inventory.frame();
+    let state = inventory.runtime().screen_state();
+    assert!(state.container_scroll_drag.is_none());
+    assert!(state.container_scroll.values().all(|offset| *offset == 0.0));
+}
+
+#[test]
+fn a_moved_mouse_disarms_the_close_button_a_controller_pressed() {
+    let mut inventory = Harness::drawn_with(&[]);
+    let close = InventoryCellHit::Widget(Widget::Close);
+    let view = &inventory.app.world().resource::<UiPresentationResource>().0;
+    let at = control_point(view, close);
+    inventory.aim_control(close);
+    inventory.press(GamepadButton::South);
+    assert!(inventory.runtime().screen_state().container_close_armed);
+    inventory.move_mouse_to(at + Vec2::ONE);
+    inventory.frame();
+    assert!(!inventory.runtime().screen_state().container_close_armed);
+    inventory.release(GamepadButton::South);
+    assert!(inventory.runtime().inventory_open());
+}
+
+/// Each device's late release leaves the drag the other has begun since.
+#[test]
+fn a_late_release_does_not_end_the_other_devices_drag() {
+    let spread = |inventory: &Harness| [1, 2, 3].map(|slot| inventory.slot(slot));
+
+    let mut inventory = Harness::personal(8);
+    inventory.aim(InventoryCellHit::Player(0));
+    inventory.tap(GamepadButton::South);
+    inventory.aim(InventoryCellHit::Player(1));
+    inventory.press(GamepadButton::West);
+    inventory.move_mouse(InventoryCellHit::Player(2));
+    inventory.press_mouse(MouseButton::Right);
+    inventory.release(GamepadButton::West);
+    inventory.move_mouse(InventoryCellHit::Player(3));
+    inventory.frame();
+    assert_eq!(spread(&inventory), [1, 1, 1]);
+
+    let mut inventory = Harness::personal(8);
+    inventory.aim(InventoryCellHit::Player(0));
+    inventory.tap(GamepadButton::South);
+    inventory.move_mouse(InventoryCellHit::Player(1));
+    inventory.press_mouse(MouseButton::Right);
+    inventory.aim(InventoryCellHit::Player(2));
+    inventory.press(GamepadButton::West);
+    inventory.release_mouse(MouseButton::Right);
+    inventory.aim(InventoryCellHit::Player(3));
+    inventory.frame();
+    assert_eq!(spread(&inventory), [1, 1, 1]);
+}
+
+/// The lost controller never lets go of A, so without a check another one would spread the stack.
+#[test]
+fn a_disconnected_controller_ends_its_drag() {
+    let mut inventory = Harness::personal(8);
+    inventory.aim(InventoryCellHit::Player(0));
+    inventory.tap(GamepadButton::South);
+    inventory.aim(InventoryCellHit::Player(1));
+    inventory.press(GamepadButton::South);
+    let other = inventory.app.world_mut().spawn(Gamepad::default()).id();
+    let lost = std::mem::replace(&mut inventory.pad, other);
+    inventory.app.world_mut().despawn(lost);
+    inventory.aim(InventoryCellHit::Player(2));
+    inventory.frame();
+    assert_eq!((inventory.slot(1), inventory.slot(2)), (8, 0));
+}
+
+#[test]
+fn a_mod_view_over_the_inventory_ends_a_controller_drag() {
+    let slots = [0, 1, 2].map(|slot| {
+        serde_json::json!({(format!("slot_{slot}")): {
+            "type": "button", "size": [18, 18], "offset": [slot * 20 - 60, 20],
+            "collection_scope": "hotbar_items", "collection_index": slot,
+        }})
+    });
+    let mut inventory = Harness::drawn_with(&slots);
+    inventory.aim_control(InventoryCellHit::Player(0));
+    inventory.tap(GamepadButton::South);
+    inventory.aim_control(InventoryCellHit::Player(1));
+    inventory.press(GamepadButton::South);
+    assert_eq!(inventory.slot(1), 8);
+    inventory.show_mod_view(true);
+    inventory.frame();
+    inventory.show_mod_view(false);
+    inventory.aim_control(InventoryCellHit::Player(2));
+    inventory.frame();
     assert_eq!((inventory.slot(1), inventory.slot(2)), (8, 0));
 }
 
@@ -586,13 +784,7 @@ fn an_inventory_opened_by_a_controller_starts_with_its_cursor() {
 
 #[test]
 fn the_close_button_answers_a_but_not_x_or_y() {
-    let (mut app, window) = ordered::personal_app(8);
-    let view = {
-        let player = app.world().resource::<client_state::PlayerRuntime>();
-        presentation(player, app.world().resource::<UiRuntimeResource>())
-    };
-    app.insert_resource(UiPresentationResource(Box::new(view)));
-    let mut inventory = Harness::new((app, window));
+    let mut inventory = Harness::drawn_with(&[]);
     inventory.aim_control(InventoryCellHit::Widget(Widget::Close));
     inventory.tap(GamepadButton::West);
     inventory.tap(GamepadButton::North);

@@ -100,6 +100,13 @@ impl PadInput {
             || self.quick_move
     }
 
+    /// Whether a button that begins drags is down, or was let go this frame.
+    fn holds(&self) -> bool {
+        [self.take_all, self.take_half]
+            .iter()
+            .any(|edge| edge.held || edge.released)
+    }
+
     /// Only what ends an earlier press, for a frame whose new input belongs elsewhere.
     fn releases(self) -> Self {
         let release = |edge: Edge| Edge {
@@ -141,7 +148,11 @@ pub(crate) fn drive_container(
         .inventory_gui_size(physical_size, dpi_scale)
         .filter(|_| !mods.mod_view_shown());
     let Some(screen) = screen else {
-        runtime.screen_state_mut().controller.release();
+        let state = runtime.screen_state_mut();
+        if state.controller.position().is_some() {
+            state.end_gestures();
+        }
+        state.controller.release();
         return PointerEdges::default();
     };
     let mut input = PadInput::read(pads, menu);
@@ -165,12 +176,20 @@ pub(crate) fn drive_container(
         state.controller.yield_to_mouse();
         input = input.releases();
     }
-    // The mouse does not carry on a drag that a held button began elsewhere.
+    // The mouse does not carry on what a held button began elsewhere.
     if controller_had_screen && state.controller.position().is_none() {
-        state.pointer.reset();
+        state.end_gestures();
     }
     if input.points() || (first_frame && opened_by_controller && !clicked) {
         state.controller.take(start);
+    }
+    // Nor does the controller carry on what the mouse began, or what a pad that has since
+    // disconnected did: its release never arrives.
+    if state.controller.position().is_some()
+        && !(controller_had_screen && input.holds())
+        && state.holds_gesture()
+    {
+        state.end_gestures();
     }
     let steered = state.controller.steer(frame, screen, input.steer, seconds);
     let stepped = frame
@@ -193,6 +212,13 @@ pub(crate) fn drive_container(
     });
     state.container_scroll.extend(scrolled);
     let at = state.controller.position();
+    if at.is_none() {
+        // The mouse has the screen, and a button let go late must not end the mouse's own drag.
+        input = PadInput {
+            tab: input.tab,
+            ..Default::default()
+        };
+    }
     // The drawn cells are still the last tab's, so a press beside the bumper is dropped.
     if let Some(forward) = input.tab
         && step_tab(player, runtime, presentation, forward)

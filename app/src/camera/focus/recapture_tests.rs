@@ -454,10 +454,81 @@ fn replacing_and_covering_inventory_preserves_the_pointer() {
     assert_free_pointer(&app, window, position);
 }
 
+/// Opens a server menu form over whatever screen is up.
+fn admit_form(app: &mut App, sequence: u64) {
+    use protocol::{FormKind, FormRequestEvent, ServerFormModel, TextMenuForm};
+    app.world_mut()
+        .resource_mut::<UiRuntimeResource>()
+        .server_forms_mut()
+        .admit(
+            FormRequestEvent {
+                form_id: 1,
+                kind: FormKind::Menu,
+                title: Some("Menu".into()),
+                json: "{}".into(),
+                model: ServerFormModel::TextMenu(TextMenuForm {
+                    title: "Menu".into(),
+                    content: "Choose".into(),
+                    buttons: Default::default(),
+                    button_images: Default::default(),
+                    omitted_images: 0,
+                }),
+            },
+            sequence,
+            1,
+            false,
+        );
+}
+
+/// The container draws the controller's cursor, so the OS pointer hides without being shown again
+/// each frame, and returns for whatever covers the container.
+#[test]
+fn a_controller_hides_the_pointer_only_over_an_uncovered_container() {
+    let (mut app, window) = container_app();
+    let cursor = |app: &App| {
+        let entity = app.world().entity(window);
+        let cursor = entity.get::<CursorOptions>().unwrap();
+        let changed = entity.get_change_ticks::<CursorOptions>().unwrap().changed;
+        assert_eq!(cursor.grab_mode, CursorGrabMode::None);
+        (cursor.visible, changed)
+    };
+    let controller = |app: &mut App, takes: bool| {
+        let mut runtime = app.world_mut().resource_mut::<UiRuntimeResource>();
+        let controller = &mut runtime.screen_state_mut().controller;
+        if takes {
+            controller.take([20.0; 2]);
+        } else {
+            controller.release();
+        }
+    };
+    controller(&mut app, true);
+    app.update();
+    let (visible, hidden_at) = cursor(&app);
+    assert!(!visible);
+    app.update();
+    assert_eq!(cursor(&app), (false, hidden_at));
+
+    for consent in [true, false] {
+        app.insert_resource(client_state::ConsentInput(consent));
+        app.update();
+        assert_eq!(cursor(&app).0, consent, "consent {consent}");
+    }
+
+    controller(&mut app, false);
+    app.update();
+    assert!(cursor(&app).0);
+    controller(&mut app, true);
+    app.update();
+    assert!(!cursor(&app).0);
+
+    admit_form(&mut app, 1);
+    app.update();
+    assert!(cursor(&app).0, "a server form covers the container");
+}
+
 /// A server form reissued while another form owns input never requests capture.
 #[test]
 fn reissued_server_form_preserves_the_pointer() {
-    use protocol::{FormKind, FormRequestEvent, ServerFormModel, TextMenuForm};
     let (mut app, window) = focus_app();
     for sequence in 1..=2 {
         let position = Some(Vec2::new(73.0, 91.0));
@@ -465,27 +536,7 @@ fn reissued_server_form_preserves_the_pointer() {
             .get_mut::<Window>(window)
             .unwrap()
             .set_cursor_position(position);
-        app.world_mut()
-            .resource_mut::<UiRuntimeResource>()
-            .server_forms_mut()
-            .admit(
-                FormRequestEvent {
-                    form_id: 1,
-                    kind: FormKind::Menu,
-                    title: Some("Menu".into()),
-                    json: "{}".into(),
-                    model: ServerFormModel::TextMenu(TextMenuForm {
-                        title: "Menu".into(),
-                        content: "Choose".into(),
-                        buttons: Default::default(),
-                        button_images: Default::default(),
-                        omitted_images: 0,
-                    }),
-                },
-                sequence,
-                1,
-                false,
-            );
+        admit_form(&mut app, sequence);
         app.update();
         assert_free_pointer(&app, window, position);
     }

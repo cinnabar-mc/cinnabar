@@ -849,11 +849,8 @@ impl UiRuntime {
         }
         let open = self.inventory_open();
         let screen = &mut self.session.screen;
-        screen.container_close_armed = false;
-        screen.container_scroll_drag = None;
+        screen.end_gestures();
         screen.hover = None;
-        screen.pointer.reset();
-        screen.cancel_text_field_press();
         if !open {
             screen.book = None;
             screen.controller = Default::default();

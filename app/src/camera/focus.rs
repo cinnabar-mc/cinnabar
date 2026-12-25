@@ -15,9 +15,8 @@ use bevy::{
     },
     window::{CursorOptions, PrimaryWindow, WindowFocused, WindowOccluded},
 };
-use client_shell::{
-    physical_input::{OS_CURSOR_GRAB, release_cursor, set_cursor_capture},
-    ui_resources::UiRuntimeResource,
+use client_shell::physical_input::{
+    OS_CURSOR_GRAB, release_cursor, release_hidden_cursor, set_cursor_capture,
 };
 use client_state::CursorFocus;
 
@@ -185,6 +184,7 @@ pub(crate) fn update_cursor_capture(
         consent: consent.is_some_and(|consent| consent.0),
         absorbs_input: screen_focus.absorbs_input,
         steals_mouse: screen_focus.steals_mouse,
+        draws_cursor: screen_focus.draws_cursor,
     };
     if let Some(focus) = focus.as_deref_mut() {
         // Without an OS cursor there is no desktop pointer to steal back, so no click is needed.
@@ -281,7 +281,11 @@ fn apply_cursor_policy(
 
     let steals = policy.steals_mouse;
     if policy.absorbs_input || steals == Some(false) {
-        release_cursor(&mut cursor);
+        if policy.draws_cursor {
+            release_hidden_cursor(&mut cursor);
+        } else {
+            release_cursor(&mut cursor);
+        }
         clear_controller_input(&mut keys, &mut mouse_buttons, &mut mouse_motion);
         auto_fly.clear_capture_request();
         return false;
@@ -326,12 +330,10 @@ fn apply_cursor_policy(
     captured
 }
 
-/// Prevents any screen or developer adapter from submitting an unauthorized OS grab, and hides
-/// the OS pointer while a controller moves the cursor a container draws itself.
+/// Prevents any screen or developer adapter from submitting an unauthorized OS grab.
 fn enforce_cursor_ownership(
     focus: Res<CursorFocus>,
     driven: Option<Res<DrivenInput>>,
-    runtime: Option<Res<UiRuntimeResource>>,
     mut cursors: Query<&mut CursorOptions, With<PrimaryWindow>>,
     #[cfg(all(windows, not(test)))] native: Res<native::NativeCaptureReady>,
 ) {
@@ -341,14 +343,6 @@ fn enforce_cursor_ownership(
     if driven.is_some() || !allowed {
         for mut cursor in &mut cursors {
             release_cursor(&mut cursor);
-        }
-    } else if OS_CURSOR_GRAB
-        && runtime.is_some_and(|runtime| {
-            runtime.inventory_open() && runtime.screen_state().controller.position().is_some()
-        })
-    {
-        for mut cursor in cursors.iter_mut().filter(|cursor| cursor.visible) {
-            cursor.visible = false;
         }
     }
 }
