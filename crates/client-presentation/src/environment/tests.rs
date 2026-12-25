@@ -753,10 +753,14 @@ fn partial_powder_snow_override_blends_with_the_built_in_fog() {
     };
     let default_fog = index(&fogs, "minecraft:fog_default");
     let overriding = index(&fogs, "minecraft:fog_hell");
-    fogs[overriding.unwrap().0].distances = Box::new([FogDistance {
-        end_bits: 29.0_f32.to_bits(),
-        ..render_scene::POWDER_SNOW_FOG
-    }]);
+    let snow_override = fog_distance(
+        FogMedium::PowderSnow,
+        FogDistanceMode::Fixed,
+        5.4,
+        29.0,
+        0x20_E0_40,
+    );
+    fogs[overriding.unwrap().0].distances = Box::new([snow_override]);
     let mut samples = [default_fog; render_model::PRECIPITATION_SAMPLE_OFFSETS.len()];
     samples[0] = overriding;
     let context = EnvironmentContext {
@@ -781,8 +785,18 @@ fn partial_powder_snow_override_blends_with_the_built_in_fog() {
         None,
         0.0,
     );
-    let expected = 2.0 + (29.0 - 2.0) / samples.len() as f32;
-    assert!((frame.fog_end() - expected).abs() < 1e-4);
+    let built_in = render_scene::POWDER_SNOW_FOG.resolve(256.0).unwrap();
+    let replacement = snow_override.resolve(256.0).unwrap();
+    let blend = |low: f32, high: f32| low + (high - low) / samples.len() as f32;
+    let start = blend(built_in.start, replacement.start);
+    let end = blend(built_in.end, replacement.end);
+    assert!((frame.fog_start() - start).abs() < 1e-4);
+    assert!((frame.fog_end() - end).abs() < 1e-4);
+    let gamma = std::array::from_fn(|i| blend(built_in.rgb[i], replacement.rgb[i]));
+    let expected = render_model::celestial::rgb_to_linear(gamma);
+    for (actual, expected) in frame.fog_color().into_iter().zip(expected) {
+        assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+    }
 }
 #[test]
 fn server_fog_draws_above_the_biome_fog_and_skips_unknown_and_missing_media() {

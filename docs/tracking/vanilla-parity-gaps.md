@@ -246,10 +246,11 @@ animated rig remotes use. All three below flow from that.
   swim-speed factor, underwater narrowing and the final [5, 130] clamp are missing. Walk view-bob,
   hurt tilt, nausea/portal wobble, server shake and `CameraInstruction` set/clear/fade/FOV are implemented
   presentation-only under `app/src/camera/`; their magnitudes, curves and signs are provisional *(measure)* (MED).
-- Screen overlays (pumpkin blur, spyglass scope, portal, freezing, suffocation, fire, server fade) draw in a dedicated
+- Screen overlays (pumpkin blur, spyglass scope, portal, suffocation, fire, server fade) draw in a dedicated
   pass (`ScreenOverlayRenderPlugin`); pumpkin and spyglass use the vanilla PNGs when found and procedural art
-  otherwise; portal, fire and freezing are procedural, suffocation is a flat tint, and the HUD's native
+  otherwise; portal and fire are procedural, suffocation is a flat tint, and the HUD's native
   `vignette_renderer` draws the vignette (MED).
+- Freezing draws no overlay. A camera inside powder snow gets short-range fog instead; `plan.md` lists its gaps (LOW).
 - Presets, target, attach and detach are applied; orbit presets ignore collision. Not applied: view/entity offsets,
   spline instructions, blindness/darkness/night-vision consumers (`VisionEffects`), first-person hand consumer of
   `FirstPersonHandMotion` (MED).
@@ -344,7 +345,7 @@ aim assist, sounds, buoyancy, container data) have no visual effect and are reta
 | 53 width, 54 height | yes | hitbox (melee, block use, particles), nametag height, primed-TNT offset |
 | 56 seat_offset | yes | rider placement; whether the mount's scale scales authored seats is unverified |
 | 5 owner, 6 target, 12 hurt_direction, 15 value, 16 display_block, 19 swell, 23 carry_block, 26 player_flags, 37 leash_holder, 89 sit_amount, 93 lie_amount | yes | ownership/leash ropes, look-at, hurt tilt, XP orb frame, minecart block, creeper swell, enderman block query, sleeping, pose blends |
-| 7 air, 42 max_air, 120 freezing | yes | HUD bubbles and freeze vignette (local player) |
+| 7 air, 42 max_air, 120 freezing | yes | HUD bubbles, and icy hearts at full freezing strength (local player) |
 | 84 score, 140 nameplate_render_distance_max (current target) | yes | synced below-name score inside the native ten-block gate; per-actor tag range |
 | 136 filtered_name (older table's target) | no | filtered tag text — missing; current target key mapping still needs reconciliation |
 
