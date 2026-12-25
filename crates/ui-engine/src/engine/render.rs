@@ -329,7 +329,7 @@ fn edit_texts(
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
         .filter_map(|region| {
-            let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
+            let (target, ..) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
                 Draw::Text {
                     text,
