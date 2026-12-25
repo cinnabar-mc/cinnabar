@@ -9,6 +9,8 @@ pub(super) enum Runtime {
 
 pub(super) struct Candidate {
     pub(super) runtime: Runtime,
+    /// The packet callbacks of a frame component that the player allows to handle packets.
+    pub(super) packet_part: Option<Arc<mod_host::packet_mod::CompiledPacketMod>>,
     pub(super) identity: [u8; 32],
     pub(super) registration: Entry,
     pub(super) drawing: Option<super::super::admission::DrawingContext>,
@@ -36,20 +38,26 @@ pub(super) fn build_candidate_with_settings(
         ui,
         settings: _,
     } = snapshot;
-    if mod_host::is_packet_source(&component) {
-        let compiled =
+    let packet_only = mod_host::is_packet_source(&component);
+    let handles_packets = mod_host::handles_packets(&component);
+    let packets = (packet_only || (handles_packets && registration.grants.packets))
+        .then(|| {
             mod_host::packet_mod::CompiledPacketMod::compile(&component, &registration.grants)
-                .map_err(|error| format!("{error:#}"))?
-                .with_signed_id(signed_id);
+                .map(|program| Arc::new(program.with_signed_id(signed_id.clone())))
+                .map_err(|error| format!("{error:#}"))
+        })
+        .transpose()?;
+    if packet_only && let Some(program) = packets {
         return Ok(Candidate {
-            runtime: Runtime::Packet(Arc::new(compiled)),
+            runtime: Runtime::Packet(program),
+            packet_part: None,
             identity,
             registration,
             drawing: None,
         });
     }
     let mut frame_grants = registration.grants.clone();
-    frame_grants.retain_applicable(false);
+    frame_grants.retain_applicable(handles_packets);
     let mut prepared = crate::modding::admission::prepare(
         &registration.component,
         &component,
@@ -64,6 +72,7 @@ pub(super) fn build_candidate_with_settings(
     prepared.host.set_signed_id(signed_id);
     Ok(Candidate {
         runtime: Runtime::Frame(Box::new(prepared)),
+        packet_part: packets,
         identity,
         registration,
         drawing,

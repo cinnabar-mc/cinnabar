@@ -9,6 +9,8 @@ mod recovery_tests;
 
 #[path = "event_tests.rs"]
 mod event_tests;
+#[path = "packet_tests.rs"]
+mod packet_tests;
 
 /// Captures a fresh snapshot for fixtures that do not retain an observation worker.
 fn source_snapshot(entry: Entry) -> Result<SourceSnapshot, String> {

@@ -97,9 +97,8 @@ pub(super) fn sync_authority(world: &mut World) {
     }
     let retired = world
         .get_resource_mut::<crate::modding::packets::PacketMods>()
-        .map(|mut packets| packets.authorize_shared(&enabled))
-        .unwrap_or_default();
-    for program in retired {
+        .and_then(|mut packets| packets.authorize_shared(&enabled));
+    if let Some(program) = retired {
         world.resource::<Watcher>().retire(Retired::Packet(program));
     }
     world
@@ -197,6 +196,7 @@ fn publish(world: &mut World, candidate: Candidate) -> Result<(), Box<Candidate>
     }
     let Candidate {
         runtime: CandidateRuntime::Frame(prepared),
+        packet_part,
         registration,
         identity,
         ..
@@ -208,12 +208,7 @@ fn publish(world: &mut World, candidate: Candidate) -> Result<(), Box<Candidate>
     let owner = mod_ui::PanelUiOwner::Registration(
         launcher_host::mod_library::paths::component_id(&registration.component),
     );
-    let old_packet = world
-        .get_resource_mut::<crate::modding::packets::PacketMods>()
-        .and_then(|mut packets| packets.remove(&registration.component));
-    if let Some(program) = old_packet {
-        world.resource::<Watcher>().retire(Retired::Packet(program));
-    }
+    crate::modding::packets::publish_part(world, &registration, identity, packet_part);
     let mut old = previous.map(|index| detach(world, index));
     prepared.host.activate_settings(old.as_mut());
     if let Some(mut presentation) = world.get_resource_mut::<UiPresentationResource>() {
@@ -468,9 +463,8 @@ pub(super) fn apply(world: &mut World, update: Update) {
     );
     let retired = world
         .get_resource_mut::<crate::modding::packets::PacketMods>()
-        .map(|mut packets| packets.authorize(&enabled))
-        .unwrap_or_default();
-    for program in retired {
+        .and_then(|mut packets| packets.authorize(&enabled));
+    if let Some(program) = retired {
         world.resource::<Watcher>().retire(Retired::Packet(program));
     }
     refresh_presentation(world);
