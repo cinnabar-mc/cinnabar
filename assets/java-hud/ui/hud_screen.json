@@ -494,7 +494,11 @@
               "text": "#text",
               "color": "$title_command_text_color",
               "font_scale_factor": 4.0,
-              "shadow": true,
+              "variables": [
+                { "requires": "(not $title_shadow)", "$show_shadow": false },
+                { "requires": "$title_shadow", "$show_shadow": true }
+              ],
+              "shadow": "$show_shadow",
               "localize": false,
               "layer": 31,
               "text_alignment": "center",
@@ -548,7 +552,11 @@
               "text": "#text",
               "color": "$title_command_text_color",
               "font_scale_factor": 2.0,
-              "shadow": true,
+              "variables": [
+                { "requires": "(not $title_shadow)", "$show_shadow": false },
+                { "requires": "$title_shadow", "$show_shadow": true }
+              ],
+              "shadow": "$show_shadow",
               "localize": false,
               "layer": 31,
               "text_alignment": "center",

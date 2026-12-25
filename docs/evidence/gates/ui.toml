@@ -405,6 +405,22 @@ summary = "Action-bar and tip binding state across a mid-session reload, control
 closes_when = "A comparison passes."
 
 [[gap]]
+id = "ui-late-subtitle-fade"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "assets/java-hud/ui/hud_screen.json"]
+summary = "A subtitle that reaches a title shown without one appears at once with its box, where Bedrock 26.30 fades both in over the title's fade-in time."
+closes_when = "A late subtitle and its box fade in from its arrival."
+
+[[gap]]
+id = "ui-hud-text-boxes"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "assets/java-hud/ui/hud_screen.json"]
+summary = "Action bar boxes follow the text background opacity, where Bedrock 26.30 has a separate action bar setting, and popups, jukebox messages and tips lack the box Bedrock draws behind them."
+closes_when = "The action bar has its own opacity setting and each message draws its box."
+
+[[gap]]
 id = "ui-locator-bar"
 kind = "provisional"
 gate = "P5.2-HUD"

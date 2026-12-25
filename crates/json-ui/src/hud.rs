@@ -608,7 +608,8 @@ fn titles(data: &mut DataSource, model: &HudModel) {
                 .map_or_else(String::new, |title| title.subtitle.clone())
         })),
     );
-    if let Some(title) = &model.title {
+    // The controller creates neither control for an empty text, so a subtitle alone draws nothing.
+    if let Some(title) = model.title.as_ref().filter(|title| !title.title.is_empty()) {
         data.set_factory(
             "hud_title_text_factory",
             vec![
@@ -634,7 +635,7 @@ fn titles(data: &mut DataSource, model: &HudModel) {
             ],
         );
     }
-    if let Some(bar) = &model.actionbar {
+    if let Some(bar) = model.actionbar.as_ref().filter(|bar| !bar.text.is_empty()) {
         data.set_factory(
             "hud_actionbar_text_factory",
             vec![
