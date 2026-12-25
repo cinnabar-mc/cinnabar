@@ -17,9 +17,7 @@ use thiserror::Error;
 
 mod outline;
 
-pub use outline::{
-    GlyphAdvances, OutlineFontConfig, compile_outline_font, compile_outline_font_with_fallback,
-};
+pub use outline::{OutlineFontConfig, compile_outline_font};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use outline::{NATIVE_SDF_EM_PIXELS, NATIVE_SDF_MIN_PIXELS, compile_native_outline_rasters};
