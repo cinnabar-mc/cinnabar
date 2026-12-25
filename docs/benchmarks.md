@@ -42,7 +42,8 @@ profile, which then checks only work counters. `--fail-on never` only reports.
 
 1. Add an `instruction_budget_*` test beside the code it protects, with `test-instructions` as a
    dev-dependency. Keep the counted work deterministic, well under a second natively, and on the
-   test thread: make it the only Rayon worker when the path uses Rayon. Assert the behavior too.
+   test thread: make it the only Rayon worker when the path uses Rayon, and drop the scenario
+   before that pool. Assert the behavior too.
 2. Add the test to `tools/devtool/instruction-budgets/<package>.json`, creating the file for a new
    crate. The key is nextest's binary id, a space and the test's full name. A `null` count is
    pending: it passes until CI's first count is recorded.
