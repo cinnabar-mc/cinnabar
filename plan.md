@@ -379,9 +379,9 @@ Implemented: movement, collision and prediction, semantic input and the client i
 Inherited movement acceptance covers sprint/double-tap/toggle timing, forced sneak/crawl, mode
 entry/exit, flight, swimming/gliding, liquid correction and scaffolding descent.
 
-Evidence so far: local physics replays one recorded 1.26.70 session with identical positions, deltas
-and move vectors, covering flat walking and sprinting, sneaking, low openings, ledges, still water,
-creative flight, teleports, knockback, position corrections, and moving while attacking and mining.
+Local physics matches one 1.26.70 recording's positions, deltas and move vectors: flat walking,
+sprinting, sneaking, low openings, ledges, still water, creative flight, teleports, knockback,
+corrections, attacking and mining.
 
 Movement and collision:
 
@@ -389,6 +389,12 @@ Movement and collision:
   riptide, climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction,
   air drag and bounciness attributes, a full session of matched input packets, and the raw jump and
   sneak flags under a server input lock.
+- Waiting for late chunks, incomplete: a correction holds the waiting ticks already recorded instead
+  of checking their chunks again, and any unloaded chunk a tick queries starts a wait, not only the
+  player's own column. An earlier revision matched a 1.26.70 recording of teleports by phase.
+  Unverified: this revision's packets byte for byte, dimension changes, corrections or server
+  flag writes around a wait, and flying, gliding, swimming, riding, respawning or walking into
+  missing chunks.
 - Auto-steps ignore ceilings above the starting head along the path. A retail packet comparison is
   outstanding.
 - Ejection and pushes out of overlapped blocks: only a teleport into one block has a retail packet
@@ -400,8 +406,8 @@ Movement and collision:
 - Lava's pull on a submerged player whose gravity the server cleared is unverified. Movement speed
   attributes above 32 are ignored to keep collision queries bounded; vanilla's limit is not
   confirmed.
-- Water currents: a custom block's `minecraft:liquid_detection` component is not read, and
-  `red_shrub` is assumed to let water past like other plants.
+- Water currents ignore a custom block's `minecraft:liquid_detection` and assume `red_shrub` lets
+  water past like other plants.
 - Unverified: the tick a crawl resizes the player, lifts by a piston whose arm block arrives a tick
   after it moves, and the position change when farmland is trampled.
 - Outstanding: live strict-server acceptance of the surface-exit and wet-jump [sprint
@@ -412,8 +418,7 @@ Movement and collision:
   tick's stop check is unverified.
 - Rockets carrying an owner in actor data are hidden as attached; that mapping is inferred because
   the native query body was not readable.
-- First-tick terrain seeding, coordinate/query recovery and broader custom geometry remain
-  incomplete.
+- Incomplete: first-tick terrain seeding, coordinate/query recovery and broader custom geometry.
 
 Local presentation:
 

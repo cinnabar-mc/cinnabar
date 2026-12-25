@@ -566,6 +566,9 @@ impl LocalPhysicsController {
             ..Default::default()
         };
         self.modes.adopt_actor_flags(flags);
+        if let Some(sprinting) = flags.sprinting {
+            self.hold_sprinting(sprinting);
+        }
         self.posture
             .sync_pending
             .push(posture::ServerWrite::Controls(
