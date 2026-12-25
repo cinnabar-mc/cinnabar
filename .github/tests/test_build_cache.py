@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -750,6 +751,39 @@ class DeletionTests(unittest.TestCase):
         with patch.object(cache.subprocess, "run", return_value=failing), \
                 self.assertRaises(subprocess.CalledProcessError):
             cache.delete("repos/o/r/actions/caches/1")
+
+
+class MacosWorkflowSaveTests(unittest.TestCase):
+    """ci.yml saves the macOS cache after its tests, one of which builds an example in the checkout."""
+
+    def command_before_save(self):
+        """Return the command of the step just before the save, so nothing can write in between."""
+        workflow = (MODULE.parents[2] / "workflows/ci.yml").read_text()
+        job = workflow.split("\n  rust-tests:\n")[1].split("\n  windows-build:\n")[0]
+        steps = re.findall(r"^      - name: (.+)\n((?:(?!      - ).*\n)*)", job, re.MULTILINE)
+        save = [name for name, _ in steps].index("Save macOS Rust build cache")
+        clean = re.search(r"^        run: (git clean .+)$", steps[save - 1][1], re.MULTILINE)
+        self.assertIsNotNone(clean, "the checkout is not cleaned just before the save")
+        return clean.group(1)
+
+    def test_save_accepts_the_checkout_the_tests_leave(self):
+        """A refused save would leave pull requests with an old cache."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            example = root / "examples/mods/cosmic"
+            example.mkdir(parents=True)
+            (example / "Cargo.toml").write_text("tracked")
+            (root / ".gitignore").write_text("/target/\n")
+            cache.command("git", "init", "-q", cwd=root)
+            cache.command("git", "add", ".", cwd=root)
+            cache.restore_inputs(root)
+            for output in ("dist/cosmic.cmod", ".local/state"):
+                (example / output).parent.mkdir()
+                (example / output).write_text("built")
+            with self.assertRaisesRegex(RuntimeError, "refusing to cache outputs"):
+                cache.verify_inputs(root)
+            subprocess.run(self.command_before_save(), shell=True, cwd=root, check=True)
+            cache.verify_inputs(root)
 
 
 if __name__ == "__main__":
