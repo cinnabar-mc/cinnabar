@@ -1,6 +1,7 @@
 use super::*;
 use assets::EntityControllerAnimationTarget;
 use protocol_ids::ActorFlag;
+use std::collections::BTreeSet;
 
 pub(super) mod controller;
 pub(super) mod equip;
@@ -34,6 +35,8 @@ pub struct ActorTickContext {
     pub off_hand: Option<Arc<str>>,
     /// Negotiated facts for main hand and off hand, copied at context admission.
     pub held_item_facts: [assets::facts::ItemFact; 2],
+    /// Session tag names outside the numeric masks, in the same hand order.
+    pub held_custom_tags: [Option<Arc<BTreeSet<Arc<str>>>>; 2],
     /// Stack facts beside each hand's identifier whose change can re-equip it.
     pub held_variants: [StackVariant; 2],
     /// The main-hand stack's data value.

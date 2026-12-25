@@ -594,6 +594,8 @@ Equipment and attachables:
     and worn models play no sounds or particles, and neither do vanilla's own animations and
     controllers unless a pack ships them. An entity no pack changes takes effect names from every
     vanilla version of it, not just the loaded one.
+  - The equipped-item tag query reads custom session tags for both hands. Other equipment
+    slots and comparison with retail on server-defined items remain open.
   - The graphics-mode, pack-setting and bone-orientation queries read their idle zero: there are no
     pack settings or bone transform readback yet. Loop-heavy scripts, rigs exceeding the shared
     world budget and hardware frame-work acceptance are incomplete. The large-script per-actor
@@ -618,6 +620,8 @@ Equipment and attachables:
   - Player death visibility: original Zeqa acceptance remains open.
 - [ ] `P4.5-ITEM-ACTIONS` — Close held items, actions, dropped items and viewmodel behavior,
   including remote/local playback and session lifecycle.
+  - The item registry preserves both namespaced and unqualified component tags as sent.
+    Retail handling of unqualified names and the tag count and byte limits remains unverified.
   - Server-defined flat items: retail items flagged component based still take the retail path (same
     rest pose, different swing). Offset items ignore the options-gated view bob and any use
     animation other than eating and drinking, and the inventory player preview ignores declared
