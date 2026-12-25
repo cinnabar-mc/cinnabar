@@ -590,6 +590,8 @@ Equipment and attachables:
   - Player death visibility: original Zeqa acceptance remains open.
 - [ ] `P4.5-ITEM-ACTIONS` — Close held items, actions, dropped items and viewmodel behavior,
   including remote/local playback and session lifecycle.
+  - The item registry preserves both namespaced and unqualified component tags as sent.
+    Retail handling of unqualified names and the tag count and byte limits remains unverified.
   - Server-defined flat items: retail items flagged component based still take the retail path (same
     rest pose, different swing). Offset items ignore the options-gated view bob and any use
     animation other than eating and drinking, and the inventory player preview ignores declared
