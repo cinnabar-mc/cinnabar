@@ -2,7 +2,8 @@
 //!
 //! Vanilla tries the eight positions around the vehicle's block, first at the vehicle's
 //! level, then a block up, then a block down, and takes the first one that has a floor and
-//! fits the rider among the block shapes there. Without one the rider stays on its seat.
+//! fits the rider among the block shapes there. Liquids have no shape, so they make no floor.
+//! Without one the rider's feet rise to the middle of the box it sat in, clear of a boat's hull.
 
 use crate::{Aabb, CollisionWorld, Vec3};
 
@@ -10,15 +11,17 @@ use crate::{Aabb, CollisionWorld, Vec3};
 const FLOOR_CLEARANCE: f32 = 0.001;
 /// Riders wider than a block are tested a block wide.
 const MAX_TEST_WIDTH: f32 = 1.0;
-/// Squared horizontal vehicle motion at or below which the vehicle counts as still.
-const STILL_MOTION_SQUARED: f32 = 1.0e-7;
+/// Squared horizontal vehicle motion, 0.0099 blocks, at or below which the vehicle counts as
+/// still.
+const STILL_MOTION_SQUARED: f32 = 9.801e-5;
 /// Levels tried for each position, relative to the vehicle's block.
 const LEVELS: [f32; 3] = [0.0, 1.0, -1.0];
 
 /// The vehicle and rider a dismount places.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dismount {
-    /// The vehicle's position.
+    /// The vehicle's origin, whose block the search starts from. A boat keeps it above the
+    /// bottom of its hull, which can reach into the block below.
     pub vehicle: Vec3,
     /// How far the vehicle moved over its last tick. Its larger horizontal axis decides
     /// which sides the rider tries first.
@@ -31,10 +34,10 @@ pub struct Dismount {
 
 impl Dismount {
     /// The rider's feet once it is off the vehicle: beside the vehicle on the first free
-    /// position with a floor, or its seat when none is free. Block shapes the world cannot
-    /// attribute to a cell, such as actors, never block a position or make a floor. `None`
-    /// until the world holds every block the search or the rider's first steps from it could
-    /// touch, such as while their columns stream in.
+    /// position with a floor, or half its height above its seat when none is free. Block shapes
+    /// the world cannot attribute to a cell, such as actors, never block a position or make a
+    /// floor. `None` until the world holds every block the search or the rider's first steps
+    /// from it could touch, such as while their columns stream in.
     #[must_use]
     pub fn exit_feet(&self, world: &impl CollisionWorld) -> Option<Vec3> {
         let vehicle = self.vehicle.rounded();
@@ -81,7 +84,7 @@ impl Dismount {
         }
         Some(Vec3::new(
             self.seat.x,
-            f64::from(self.seat.y as f32 + FLOOR_CLEARANCE),
+            f64::from(self.seat.y as f32 + self.rider_height as f32 * 0.5 + FLOOR_CLEARANCE),
             self.seat.z,
         ))
     }

@@ -256,11 +256,9 @@ impl LocomotionState {
         let feed = physics
             .predicted_vehicle_feed()
             .filter(|feed| feed.runtime_id == mount);
-        let current = feed.filter(|feed| {
-            facts
-                .vehicle
-                .is_some_and(|vehicle| vehicle.revision.pose == feed.revision.pose)
-        });
+        let current = feed
+            .zip(facts.vehicle)
+            .filter(|(feed, vehicle)| vehicle.revision.pose == feed.revision.pose);
         // Other mounts move with the actor stream, so the streamed seat is the current one.
         let seat = if current.is_some() {
             physics.state().map(|state| state.position)
@@ -273,13 +271,15 @@ impl LocomotionState {
         let Some(seat) = seat else {
             return false;
         };
-        let (position, motion) = current.map_or((placement.position, placement.motion), |feed| {
-            (feed.position, feed.velocity)
-        });
+        let (origin, motion) =
+            current.map_or((placement.position, placement.motion), |(feed, vehicle)| {
+                let [x, feet, z] = feed.position;
+                ([x, feet + vehicle.body.height_offset, z], feed.velocity)
+            });
         let [width, height] = physics.body_size();
         // Blocks still streaming in around the mount keep the player seated until they arrive.
         let Some(exit) = (sim::Dismount {
-            vehicle: vec3(position),
+            vehicle: vec3(origin),
             vehicle_motion: vec3(motion),
             seat,
             rider_width: f64::from(width),

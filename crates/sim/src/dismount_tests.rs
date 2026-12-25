@@ -8,6 +8,14 @@ use crate::{
 
 /// Ground top in every test: the grass layer fills the cells at `GROUND - 1`.
 const GROUND: i32 = -60;
+/// Top block of water too deep for the ground to be a floor within reach. Water has no shape,
+/// so only the boat's height tells it from air.
+const SURFACE: i32 = GROUND + 4;
+/// How far a boat's origin sits above the bottom of its hull, and how high the hull is.
+const BOAT_ORIGIN: f64 = 0.375;
+const BOAT_HEIGHT: f64 = 0.455;
+/// How far a boat seats its rider's feet below the bottom of its hull.
+const SEAT_DEPTH: f64 = 0.225;
 
 /// Blocks by cell, each with shapes in block-local coordinates, plus actor boxes that no cell
 /// owns.
@@ -87,17 +95,34 @@ impl CollisionWorld for World {
     }
 }
 
-/// A boat resting on the ground in the block at the origin, its rider's seat sunk below the
-/// ground top as a boat's seat is.
-fn still_boat() -> Dismount {
-    let ground = f64::from(GROUND);
+/// A still boat in the column at the origin, the bottom of its hull at `hull`.
+fn boat_at(hull: f64) -> Dismount {
     Dismount {
-        vehicle: Vec3::new(0.5, ground, 0.5),
+        vehicle: Vec3::new(0.5, hull + BOAT_ORIGIN, 0.5),
         vehicle_motion: Vec3::ZERO,
-        seat: Vec3::new(0.5, ground - 0.225, 0.5),
+        seat: Vec3::new(0.5, hull - SEAT_DEPTH, 0.5),
         rider_width: PLAYER_WIDTH,
         rider_height: PLAYER_HEIGHT,
     }
+}
+
+/// A boat resting on the ground, its rider's seat sunk below the ground top.
+fn still_boat() -> Dismount {
+    boat_at(f64::from(GROUND))
+}
+
+/// A boat floating in the water block at `surface`, its origin just under the water's top.
+fn floating_boat(surface: i32) -> Dismount {
+    boat_at(f64::from(surface) + 0.88 - BOAT_ORIGIN)
+}
+
+/// The rider's feet lifted half its height off its seat.
+fn lifted_off(boat: &Dismount) -> [f32; 3] {
+    [
+        boat.seat.x as f32,
+        (boat.seat.y + PLAYER_HEIGHT * 0.5 + 0.001) as f32,
+        boat.seat.z as f32,
+    ]
 }
 
 fn assert_feet(actual: Vec3, expected: [f32; 3]) {
@@ -205,14 +230,82 @@ fn a_low_block_beside_the_vehicle_is_the_floor() {
     );
 }
 
+/// On open water no floor is in reach: the rider rises clear of the hull instead of sinking
+/// through the boat from a seat below it.
 #[test]
-fn without_a_floor_beside_it_the_rider_stays_on_its_seat() {
-    // Open water: nothing solid within a block of the boat's level.
-    let mut boat = still_boat();
-    boat.vehicle.y = f64::from(GROUND + 3);
-    boat.seat.y = f64::from(GROUND + 3) - 0.225;
+fn a_rider_leaving_a_boat_on_open_water_rises_onto_it() {
+    let boat = floating_boat(SURFACE);
     let exit = boat.exit_feet(&World::ground()).unwrap();
-    assert_feet(exit, [0.5, (GROUND + 3) as f32 - 0.224, 0.5]);
+    assert_feet(exit, lifted_off(&boat));
+    let hull_top = boat.vehicle.y - BOAT_ORIGIN + BOAT_HEIGHT;
+    assert!(exit.y > hull_top, "{exit:?} is inside the hull");
+}
+
+/// A submerged boat out of reach of the bed lifts its rider as one on the surface does.
+#[test]
+fn a_rider_leaving_a_submerged_boat_rises_off_its_seat() {
+    let boat = boat_at(f64::from(SURFACE - 1) + 0.1);
+    assert_feet(boat.exit_feet(&World::ground()).unwrap(), lifted_off(&boat));
+}
+
+/// Water makes no floor of its own, so a bed a block below the boat's level takes the rider,
+/// whether the boat floats above it or has sunk next to it.
+#[test]
+fn a_bed_within_reach_under_water_takes_the_rider() {
+    let sunk = boat_at(f64::from(GROUND) + 1.0);
+    for boat in [floating_boat(GROUND + 1), sunk, still_boat()] {
+        assert_feet(
+            boat.exit_feet(&World::ground()).unwrap(),
+            [0.5, GROUND as f32 + 0.001, -0.5],
+        );
+    }
+}
+
+/// A shore block level with the water takes the rider onto its top.
+#[test]
+fn a_shore_beside_a_floating_boat_takes_its_rider() {
+    let mut world = World::ground();
+    world.solid([0, SURFACE, 1]);
+    assert_feet(
+        floating_boat(SURFACE).exit_feet(&world).unwrap(),
+        [0.5, SURFACE as f32 + 1.001, 1.5],
+    );
+}
+
+/// A wall too high to climb beside a floating boat offers no floor, so the rider still rises
+/// onto the boat, but it does not hide the shore on the other side.
+#[test]
+fn a_wall_beside_a_floating_boat_takes_no_rider() {
+    let mut world = World::ground();
+    for x in -1..=1 {
+        for y in GROUND..=SURFACE + 1 {
+            world.solid([x, y, -1]);
+        }
+    }
+    let boat = floating_boat(SURFACE);
+    assert_feet(boat.exit_feet(&world).unwrap(), lifted_off(&boat));
+    world.solid([0, SURFACE, 1]);
+    assert_feet(
+        boat.exit_feet(&world).unwrap(),
+        [0.5, SURFACE as f32 + 1.001, 1.5],
+    );
+}
+
+/// A boat drifting slower than 0.0099 blocks a tick has no heading and tries its north side
+/// first; a faster one tries the sides across its heading.
+#[test]
+fn a_slowly_drifting_vehicle_counts_as_still() {
+    let mut boat = still_boat();
+    boat.vehicle_motion = Vec3::new(0.009, 0.0, 0.0);
+    assert_feet(
+        boat.exit_feet(&World::ground()).unwrap(),
+        [0.5, GROUND as f32 + 0.001, -0.5],
+    );
+    boat.vehicle_motion = Vec3::new(0.011, 0.0, 0.0);
+    assert_feet(
+        boat.exit_feet(&World::ground()).unwrap(),
+        [0.5, GROUND as f32 + 0.001, 1.5],
+    );
 }
 
 #[test]

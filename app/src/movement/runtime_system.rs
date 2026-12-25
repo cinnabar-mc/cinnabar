@@ -300,8 +300,8 @@ pub(super) fn leave_local_mount<'a>(
 }
 
 /// Makes movement collide again with the vehicle the player got off once the player's box no
-/// longer overlaps it, past face contact; until then a player left at its seat is not lifted
-/// out on top of it.
+/// longer overlaps it, past face contact; until then a player placed inside the vehicle's box
+/// is not pushed out of it.
 pub(super) fn settle_passed_through_vehicle(
     client_world: &mut ClientWorld,
     physics: &LocalPhysicsController,

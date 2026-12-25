@@ -453,19 +453,76 @@ impl CollisionWorld for BlockFloor {
     }
 }
 
+/// [`BlockFloor`] as dirt path, a sixteenth lower, except for one full block to the south.
+struct PathFloor;
+
+impl CollisionWorld for PathFloor {
+    fn registry_identity(&self) -> CollisionRegistryIdentity {
+        BlockFloor.registry_identity()
+    }
+
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        let colliders = self.collision_boxes_with_provenance(query)?;
+        Ok(CollisionQuery {
+            value: colliders
+                .value
+                .into_iter()
+                .map(|collider| collider.aabb)
+                .collect(),
+            identity: colliders.identity,
+        })
+    }
+
+    fn collision_boxes_with_provenance(
+        &self,
+        query: Aabb,
+    ) -> Result<CollisionQuery<Vec<sim::ProvenancedCollider>>, WorldQueryError> {
+        let mut colliders = BlockFloor.collision_boxes_with_provenance(query)?;
+        for collider in &mut colliders.value {
+            if collider.block != Some([0, 0, 1]) {
+                collider.aabb.max.y = 0.9375;
+            }
+        }
+        colliders
+            .value
+            .retain(|collider| collider.aabb.intersects(query));
+        Ok(colliders)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
+        BlockFloor.block_physics(block)
+    }
+}
+
+/// How far a boat's origin sits above the bottom of its hull.
+const BOAT_ORIGIN: f32 = 0.375;
+/// How far a boat seats its rider's feet below the bottom of its hull.
+const SEAT_DEPTH: f32 = 0.225;
+
 /// A frame riding a still boat on the floor, its seat sunk below the floor top like a boat's.
 fn boat_frame(server_owns_dismount: bool) -> super::PhysicsFrameInput {
     let mut frame = speed_frame(Default::default());
     frame.movement = [0.0; 2];
     frame.raw_movement = [0.0; 2];
     frame.facts.ride = Some(super::RideKind::Boat);
-    frame.facts.ride_seat = Some([0.5, 0.775, 0.5]);
     frame.facts.mount_runtime_id = Some(7);
     frame.facts.mount = Some(super::local_facts::MountFacts {
-        position: [0.5, 1.0, 0.5],
+        position: [0.0; 3],
         motion: [0.0; 3],
         server_owns_dismount,
     });
+    with_hull_at(frame, [0.5, 1.0, 0.5])
+}
+
+/// `frame` with its boat and the rider's seat moved so the bottom of the hull is at `hull`.
+fn with_hull_at(
+    mut frame: super::PhysicsFrameInput,
+    [x, y, z]: [f32; 3],
+) -> super::PhysicsFrameInput {
+    frame.facts.ride_seat = Some([x, y - SEAT_DEPTH, z]);
+    if let Some(mount) = &mut frame.facts.mount {
+        mount.position = [x, y + BOAT_ORIGIN, z];
+    }
     frame
 }
 
@@ -659,6 +716,69 @@ fn getting_off_a_boat_on_land_stands_the_rider_beside_it() {
     rider.server_links();
     rider.advance(boat_frame(false));
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
+}
+
+/// With no floor in reach, as on open water, the rider reports a place half its height above
+/// its seat, clear of the hull, rather than a seat that sinks it through the boat.
+#[test]
+fn getting_off_a_boat_on_open_water_lifts_the_rider_out_of_it() {
+    let hull = [0.5, 5.5, 0.5];
+    let mut rider = Rider::new();
+    rider.advance(with_hull_at(boat_frame(false), hull));
+    rider.flush_movement();
+    let press = sneak_press(speed_frame(Default::default()).delta);
+    rider.advance(with_hull_at(press, hull));
+    assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
+    let feet = hull[1] - SEAT_DEPTH + sim::PLAYER_HEIGHT as f32 * 0.5 + 0.001;
+    let exit = [0.5, feet + protocol::PLAYER_NETWORK_OFFSET, 0.5];
+    assert!(
+        rider.sent.len() == 1 && close(rider.sent[0], exit),
+        "{:?} != {exit:?}",
+        rider.sent
+    );
+}
+
+/// A hull resting below a block's top keeps the boat's origin in the block above, where the
+/// search starts: the full block beside the boat is level with it, the path is not. Streamed
+/// and predicted boats agree.
+#[test]
+fn the_exit_search_starts_at_the_boat_s_origin() {
+    let hull = [0.5, 0.9375, 0.25];
+    for steered in [false, true] {
+        let riding = |frame| {
+            let mut frame = with_hull_at(frame, hull);
+            if steered {
+                frame.facts.vehicle = Some(super::vehicle::SteeredVehicle {
+                    runtime_id: 7,
+                    unique_id: -7,
+                    body: sim::BoatBody {
+                        width: 1.4,
+                        height: 0.455,
+                        height_offset: BOAT_ORIGIN,
+                    },
+                    position: [hull[0], hull[1] + BOAT_ORIGIN, hull[2]],
+                    yaw: 0.0,
+                    velocity: [0.0; 3],
+                    seat: [0.0, -SEAT_DEPTH, 0.0],
+                    revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+                });
+                frame.facts.vehicle_controlled_locally = true;
+            }
+            frame
+        };
+        let mut rider = Rider::new();
+        rider.advance_in(riding(boat_frame(false)), &PathFloor);
+        assert_eq!(rider.physics.predicted_vehicle_feed().is_some(), steered);
+        rider.flush_movement();
+        let press = sneak_press(speed_frame(Default::default()).delta);
+        rider.advance_in(riding(press), &PathFloor);
+        let exit = [0.5, 1.001 + protocol::PLAYER_NETWORK_OFFSET, 1.25];
+        assert!(
+            rider.sent.len() == 1 && close(rider.sent[0], exit),
+            "steered {steered}: {:?} != {exit:?}",
+            rider.sent
+        );
+    }
 }
 
 /// A server that links the rider to the same boat again after it got off seats it again.

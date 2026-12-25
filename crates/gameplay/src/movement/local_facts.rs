@@ -75,7 +75,8 @@ impl LocalMovementFacts {
 /// Where the player's mount is and how it moves, as getting off it reads them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MountFacts {
-    /// The mount's feet where the client shows it.
+    /// The mount's native origin where the client shows it, which a boat or minecart keeps
+    /// above its feet.
     pub position: [f32; 3],
     /// How far the mount moved over its last actor tick.
     pub motion: [f32; 3],
@@ -153,7 +154,7 @@ pub fn read(
         mount: mount_unique_id
             .and_then(|unique| stream.actor_by_unique_id(unique))
             .map(|mount| MountFacts {
-                position: mount.position,
+                position: mount.native_position(),
                 motion: std::array::from_fn(|axis| {
                     mount.position[axis] - mount.previous_pose.position[axis]
                 }),
@@ -369,6 +370,21 @@ mod tests {
         assert_eq!(left, seated.off_mount());
         ride_boat(&mut authority, 3);
         assert_eq!(read(Some(&player), &authority, false), seated);
+    }
+
+    /// Getting off reads a boat's native origin, which its feet sit below.
+    #[test]
+    fn a_ridden_boat_is_placed_by_its_native_origin() {
+        let mut authority = authority_with_boat_at(0.0);
+        ride_boat(&mut authority, 2);
+        let mut player = PlayerState::new(1);
+        player.facts.set_mount(Some(70));
+        let mount = read(Some(&player), &authority, false)
+            .mount
+            .expect("a ridden boat");
+        assert_eq!(mount.position, [0.0, 64.0, 0.0]);
+        let feet = authority.actor(7).expect("spawn committed").position;
+        assert!(feet[1] < mount.position[1], "{feet:?}");
     }
 
     #[test]

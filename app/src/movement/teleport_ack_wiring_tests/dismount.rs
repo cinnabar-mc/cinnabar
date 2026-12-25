@@ -87,8 +87,23 @@ fn the_ticks_after_getting_off_collide_with_the_mount_left() {
     assert_eq!(boxes_at_the_boat(&world), seated + 1, "the boat collides");
 }
 
-/// A player left at its seat inside the boat's box, as in open water, passes through the
-/// boat instead of being lifted on top of it, until it no longer overlaps the boat.
+/// A player getting off on open water starts above the hull, so the boat collides from the
+/// first tick and the player lands on it instead of sinking through it.
+#[test]
+fn a_player_lifted_out_of_the_boat_lands_on_it() {
+    let registries = fixture_registries();
+    let mut client_world = riding_world();
+    let seated = seated_boxes(&client_world, &registries);
+    // The boat's origin is at y = 1, so its hull spans 0.625 to 1.08.
+    let physics = physics_at([5.5, 1.301, 8.5]);
+    let world =
+        super::super::runtime_system::leave_local_mount(&mut client_world, &registries, &physics)
+            .expect("the stream stays connected");
+    assert_eq!(boxes_at_the_boat(&world), seated + 1, "the boat collides");
+}
+
+/// A player placed inside the boat's box passes through the boat instead of being pushed out
+/// of it, until it no longer overlaps the boat.
 #[test]
 fn a_player_left_inside_the_boat_passes_through_it_until_clear() {
     let registries = fixture_registries();
