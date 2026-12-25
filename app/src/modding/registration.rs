@@ -69,6 +69,8 @@ struct SourceSnapshot {
     registration: Entry,
     identity: [u8; 32],
     component: Arc<[u8]>,
+    /// The marketplace slug of a managed source's signed release.
+    signed_id: Option<Arc<str>>,
     drawing: Option<super::admission::DrawingContext>,
     font: Option<Arc<[u8]>>,
     ui: Option<Arc<[u8]>>,

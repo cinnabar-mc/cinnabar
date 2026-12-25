@@ -33,7 +33,7 @@ pub(super) fn compile_pack(
 
 /// Builds one canonical-shaped `minecraft:air` record at an explicit identity.
 ///
-/// Real protocol-1001/2225 registries carry exactly one such record, so
+/// Real protocol-1001/2259 registries carry exactly one such record, so
 /// family-isolated synthetic fixtures append one through
 /// [`with_canonical_air`] to satisfy the same compile-time contract.
 pub(super) fn canonical_air_record(sequential_id: u32, network_hash: u32) -> RegistryRecord {
@@ -568,11 +568,7 @@ pub(super) fn registry_bytes_for_protocol(protocol: u32, records: &[RegistryReco
     bytes
 }
 
-pub(super) fn light_registry_bytes(breg: &[u8], count: usize) -> Vec<u8> {
-    light_registry_bytes_for_protocol(1001, breg, count)
-}
-
-/// Encodes the same fixture light registry for one explicit wire protocol.
+/// Encodes a fixture light registry for one explicit wire protocol.
 pub(super) fn light_registry_bytes_for_protocol(
     protocol: u32,
     breg: &[u8],

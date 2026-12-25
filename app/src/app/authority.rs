@@ -21,6 +21,7 @@ pub(crate) fn world_inventory_keys()
 pub(crate) fn configure_client_authority_systems(app: &mut App) {
     app.init_resource::<client_interaction::movement::LocomotionState>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiPointerSource>();
+    app.init_resource::<crate::ui_runtime::touch_pointer::UiTouchStep>();
     app.init_resource::<crate::ui_runtime::touch_pointer::UiTouchStarts>();
     if cfg!(target_os = "android") {
         crate::platform_devices::configure_hybrid_input(app);
@@ -28,7 +29,7 @@ pub(crate) fn configure_client_authority_systems(app: &mut App) {
     app.add_systems(
         bevy::prelude::Startup,
         (
-            crate::runtime::network::initialize_overlay_texture_limit,
+            client_packs::resource_packs::initialize_overlay_texture_limit,
             crate::runtime::network::initialize_actor_geometry_budget,
         ),
     );

@@ -8,9 +8,8 @@ vanilla Bedrock UI parity. The strip opacity is a provisional visual match.
 
 The Debug Overlay binding toggles the overlay, hidden at startup; its default is
 F3. Remap it to a keyboard key or mouse button in Keyboard & Mouse settings.
-The help row follows the saved debug and screenshot bindings. No launch flag is
-required; `--dev-debug-overlay` remains accepted for existing scripts. The default
-screenshot binding is F2. The native window title contains only the shared product name.
+The help row follows the saved debug and screenshot bindings. The default screenshot
+binding is F2. The native window title contains only the shared product name.
 
 The JSON-UI resolver, bindings, layout and painter render the overlay during
 gameplay. Pause, inventory, chat, loading and other screens hide it without

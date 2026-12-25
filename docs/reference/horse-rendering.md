@@ -20,8 +20,15 @@ The pinned pack selects `entity/horse_v3.entity.json`, `geometry.horse.v3`, and
 Vanilla compilation keeps only the winning definition before binding geometry,
 animations and artwork. All source identities remain in the carrier. Equal winning
 minima require pack-order merging; the strict compiler rejects that unsupported
-case. The pinned vanilla pack has no such ties. Session-pack version selection and
-equal-version merging remain incomplete.
+case. The pinned vanilla pack has no such ties among its winners.
+
+A session pack's definition loads over vanilla's versions, merging at an equal minimum. The
+stack's ceiling is the highest pack's manifest minimum: formats 0 and 1 default to 1.2.5
+and stop at 1.12.0, and no pack reaches past the game's version. An entity's first
+definition loads whatever its minimum. Later ones above the ceiling are skipped, and a
+loaded one above the ceiling is replaced by any within it.
+Incomplete: a horse no pack defines keeps the winner above, where vanilla would drop to
+the version the ceiling admits.
 
 Ordinary actors interpolate completed tick poses. Native render-time variable and
 query sampling, the complete horse state product, and sheep-specific grazing

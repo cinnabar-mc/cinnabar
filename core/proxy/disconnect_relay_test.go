@@ -205,7 +205,7 @@ func TestRelayPreLoginDisconnectForwardsServerReason(t *testing.T) {
 // token, or an offline key when the local server offers no route; a cancelled one gets no packet.
 func TestRelayPreLoginDisconnectWordsJoinFailuresAsVanilla(t *testing.T) {
 	var rec recordingDisconnecter
-	relayPreLoginDisconnect(&rec, errors.New("dial raknet: i/o timeout"))
+	relayPreLoginDisconnect(&rec, errors.New("dial nethernet: i/o timeout"))
 	relayPreLoginDisconnect(&rec, &realmJoinError{err: errors.New("remote peer notified connection failure (code: 37)")})
 	relayPreLoginDisconnect(&rec, fmt.Errorf("dial: %w", errResourcePackSizeUnsupported))
 	relayPreLoginDisconnect(&rec, &net.OpError{Op: "dial", Net: "minecraft", Err: fmt.Errorf("validate ID token: %w", jwt.ErrIssuedInTheFuture)})
@@ -222,8 +222,8 @@ func TestRelayPreLoginDisconnectWordsJoinFailuresAsVanilla(t *testing.T) {
 	}
 }
 
-// A transfer hop names a plain host:port, which vanilla probes for NetherNet like any addressed server.
-func TestNetworkForAddressSelectsTransferTransportLikeAnAddressedServer(t *testing.T) {
+// A transfer hop names a plain host:port, which is probed for its endpoint like any addressed server.
+func TestNetworkForAddressProbesATransferLikeAnAddressedServer(t *testing.T) {
 	target := &resolvedUpstreamTarget{address: "Host:1", network: scopedNetherNetNetwork{}}
 	if _, ok := networkForAddress(target, "host:1", nil).(scopedNetherNetNetwork); !ok {
 		t.Fatal("resolved address lost its transport")
@@ -232,13 +232,13 @@ func TestNetworkForAddressSelectsTransferTransportLikeAnAddressedServer(t *testi
 	defer signaling.Close()
 	hop, ok := networkForAddress(target, signaling.Listener.Addr().String(), nil).(addressedServerNetwork)
 	if !ok {
-		t.Fatal("transfer target skipped transport selection")
+		t.Fatal("transfer target skipped the probe")
 	}
 	selected, err := hop.Select(t.Context(), signaling.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := selected.(identityProviderDialer); !ok {
-		t.Fatalf("transfer to a NetherNet server selected %T", selected)
+	if bound, ok := selected.(minecraft.NetherNetHTTP); !ok || bound.URL != signaling.URL {
+		t.Fatalf("transfer selected %#v, want the endpoint %s", selected, signaling.URL)
 	}
 }

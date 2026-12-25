@@ -4,7 +4,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::session_wire::{ConnectRequest, CoreMessage, HandoffPackReceiver, SessionHandoff};
+use crate::session_wire::{
+    ConnectRequest, CoreMessage, HandoffArchive, HandoffPackReceiver, SessionHandoff,
+};
 use bridge::{BridgeError, FrameQueue, FrameRead};
 use futures::StreamExt;
 use std::future::Future;
@@ -85,7 +87,7 @@ impl LoginSequence {
         preparation: &impl JoinPreparation,
         prepare: impl FnOnce(ResourcePackHandoff, GameData) -> P + Send + 'static,
         handoff: SessionHandoff,
-        archives: Vec<Vec<u8>>,
+        archives: Vec<HandoffArchive>,
     ) -> Result<(PlaySession<R>, P), ProtocolError> {
         let SessionIo {
             reader,
@@ -220,7 +222,7 @@ async fn receive_handoff<R: FrameRead>(
     reader: &mut R,
     cache_root: Option<&Path>,
     preparation: &impl JoinPreparation,
-) -> Result<(SessionHandoff, Vec<Vec<u8>>), ProtocolError> {
+) -> Result<(SessionHandoff, Vec<HandoffArchive>), ProtocolError> {
     let handoff = match next_message(reader).await? {
         CoreMessage::Handoff(handoff) => handoff,
         message => return Err(join_ended(message)),
@@ -296,7 +298,7 @@ pub(super) fn bridge_error(error: BridgeError) -> ProtocolError {
 /// required bit, as the client's own negotiation captured them.
 fn resource_pack_handoff(
     handoff: &SessionHandoff,
-    archives: Vec<Vec<u8>>,
+    archives: Vec<HandoffArchive>,
 ) -> Result<ResourcePackHandoff, ProtocolError> {
     let archives = handoff
         .packs

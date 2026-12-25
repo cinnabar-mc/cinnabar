@@ -30,7 +30,8 @@ fn pause_scales_actions_together_at_the_window_minimum() {
         });
         let compact = preview.is_none();
         let margin = (rem * 2.4).min(size[0] * 0.04).min(size[1] * 0.025);
-        let scale = ((size[1] - margin * 2.0) / (rem * minimum_height(compact, true))).min(1.0);
+        let scale =
+            ((size[1] - margin * 2.0) / (rem * minimum_height(compact, true, false))).min(1.0);
         for action in [
             MenuAction::PauseResume,
             MenuAction::PauseSettings,

@@ -43,6 +43,8 @@ pub struct PointerFrame {
     pub secondary_pressed: bool,
     pub secondary_released: bool,
     pub shift: bool,
+    /// Whether the primary press is a controller's quick-move button, which never gathers.
+    pub quick_move: bool,
     /// Whether the cursor holds an item.
     pub holding: bool,
     pub hit: Option<InventoryCellHit>,
@@ -80,6 +82,11 @@ impl InventoryPointer {
     /// Forgets any drag in flight, e.g. when the screen changes.
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Whether a held press may still spread its stack over more cells.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
     }
 
     /// Advances the gesture state by one frame and returns what to dispatch.
@@ -154,6 +161,11 @@ impl InventoryPointer {
             self.last_primary = None;
             return;
         };
+        if frame.quick_move {
+            self.last_primary = None;
+            actions.push(PointerAction::QuickMove(hit));
+            return;
+        }
         let double = self
             .last_primary
             .as_ref()
@@ -208,6 +220,7 @@ mod tests {
             secondary_pressed: false,
             secondary_released: false,
             shift: false,
+            quick_move: false,
             holding: true,
             hit,
             hit_stack: None,
@@ -436,6 +449,23 @@ mod tests {
                 focus: Some(focus),
             }]
         );
+    }
+
+    #[test]
+    fn a_quick_move_button_never_starts_or_finishes_a_gather() {
+        let press = |quick_move, at| PointerFrame {
+            primary_pressed: true,
+            shift: true,
+            quick_move,
+            ..frame(Some(A), at)
+        };
+        let mut pointer = InventoryPointer::default();
+        for (quick_move, at) in [(true, 0), (true, 50), (false, 100), (true, 150)] {
+            assert_eq!(
+                pointer.step(press(quick_move, at)),
+                vec![PointerAction::QuickMove(A)]
+            );
+        }
     }
 
     #[test]

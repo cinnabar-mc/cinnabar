@@ -1,6 +1,7 @@
 //! Account and utility controls beneath the home panels.
 
 use super::super::icons::{self, Icon};
+use super::super::motion::Kind;
 use super::super::theme::SECONDARY_BUTTON;
 use launcher::menu::auth::AuthState;
 use {
@@ -86,7 +87,7 @@ fn account(
     portrait: Option<IconRef>,
 ) -> Result<(), PaintError> {
     let action = match view.auth_state {
-        AuthState::SignedOut | AuthState::Failed(_) => MenuAction::StartSignIn,
+        AuthState::SignedOut | AuthState::Failed(_) => view.sign_in_action(),
         _ => MenuAction::OpenAccounts,
     };
     let state = canvas.interaction(view, Some(action));

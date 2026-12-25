@@ -922,3 +922,22 @@ fn animation_frames_inherit_default_duration_but_keep_explicit_overrides() {
         }
     }
 }
+
+#[test]
+fn extensionless_texture_set_images_decode_by_content() {
+    let set = pack_compile_input::texture_set::parse_texture_set(&serde_json::json!({
+        "format_version":"1.16.100","minecraft:texture_set":{"color":"#ffffffff","normal":"normal"}
+    }))
+    .unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    rgba([128, 128, 255, 255])
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    for path in ["textures/normal", "textures/normal.v2"] {
+        let texture = pbr_texture_from_texture_set(&set, &mut |_| {
+            Some((path.into(), bytes.get_ref().clone()))
+        })
+        .unwrap();
+        assert_eq!(texture.source.normal.as_deref(), Some(Path::new(path)));
+    }
+}

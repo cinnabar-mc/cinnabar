@@ -1,7 +1,7 @@
 //! Held stack changes publish at an eligible local tick, behind older queued movement.
 use super::*;
 use attack_progress_tests::{buttons, interaction_app, ticks};
-use protocol::test_support::packets::equipment;
+use protocol::test_support::packets::{entity_hover, equipment};
 
 #[test]
 fn held_equipment_waits_for_a_tick_and_follows_older_movement() {
@@ -241,7 +241,7 @@ fn retry_boundary(available: usize, first: &[RetryEvent], retry: &[RetryEvent]) 
     );
     assert!(
         app.world()
-            .resource::<crate::runtime::shutdown::FatalError>()
+            .resource::<session_world::FatalError>()
             .0
             .is_none(),
     );
@@ -257,6 +257,148 @@ fn retry_boundary(available: usize, first: &[RetryEvent], retry: &[RetryEvent]) 
 
     retry_without_tick(&mut app);
     assert!(retry_events(&captured.drain()).is_empty());
+}
+
+#[test]
+fn entity_hover_retries_before_equipment_and_input_without_repeating() {
+    for (available, new_tick, reset) in [
+        (0, false, false),
+        (1, false, false),
+        (0, true, false),
+        (0, true, true),
+        (1, true, true),
+    ] {
+        let (mut app, mut captured) = retry_app();
+        actor_use_tests::spawn(app.world_mut(), 7.5);
+        retry_without_tick(&mut app);
+        captured.drain();
+        retry_counts(app.world_mut(), 8, 1);
+        ticks(app.world_mut(), 103, 104);
+        retry_leave_capacity(&app, available);
+        app.world_mut().run_schedule(Update);
+        let mut packets = captured.drain();
+        assert_eq!(packets.iter().filter_map(entity_hover).count(), available);
+        assert!(retry_events(&packets).is_empty());
+
+        let mut point = attack_hit_position_tests::picked_point(app.world());
+        let mut reports = vec![];
+        let mut expected = vec![RetryEvent::Main(8), RetryEvent::Input(103)];
+        if new_tick {
+            attack_hit_position_tests::move_actor(app.world_mut(), [None, None, Some(7.8)], 1);
+            app.world_mut()
+                .run_system_cached(crate::melee::complete_melee_actor_frame)
+                .unwrap();
+            let moved = attack_hit_position_tests::picked_point(app.world());
+            assert_ne!(point, moved);
+            if reset {
+                // An admitted report came from geometry the reset retired.
+                if available == 1 {
+                    reports.push((99, Some(point)));
+                }
+                app.world_mut().resource_mut::<MovementTicker>().reset(
+                    7,
+                    102,
+                    [4.5, 2.620_01, 8.5],
+                );
+                point = moved;
+                ticks(app.world_mut(), 103, 104);
+            } else {
+                ticks(app.world_mut(), 104, 105);
+                expected.push(RetryEvent::Input(104));
+            }
+            app.world_mut().run_schedule(Update);
+        } else {
+            retry_without_tick(&mut app);
+        }
+        packets.extend(captured.drain());
+        reports.push((99, Some(point)));
+        assert_eq!(
+            packets.iter().filter_map(entity_hover).collect::<Vec<_>>(),
+            reports
+        );
+        assert_eq!(retry_events(&packets), expected);
+        let hover = packets
+            .iter()
+            .position(|p| entity_hover(p).is_some())
+            .unwrap();
+        let hand = packets.iter().position(|p| equipment(p).is_some()).unwrap();
+        assert!(hover < hand);
+    }
+}
+
+/// A replayed tick with no report of its own still retires the hover admitted before the reset.
+#[test]
+fn entity_hover_reports_again_after_a_multi_tick_replay() {
+    let (mut app, mut captured) = retry_app();
+    actor_use_tests::spawn(app.world_mut(), 7.5);
+    retry_without_tick(&mut app);
+    captured.drain();
+    retry_counts(app.world_mut(), 8, 1);
+    ticks(app.world_mut(), 103, 105);
+    retry_leave_capacity(&app, 1);
+    app.world_mut().run_schedule(Update);
+    let old = attack_hit_position_tests::picked_point(app.world());
+    assert_eq!(
+        captured
+            .drain()
+            .iter()
+            .filter_map(entity_hover)
+            .collect::<Vec<_>>(),
+        [(99, Some(old))]
+    );
+
+    attack_hit_position_tests::move_actor(app.world_mut(), [None, None, Some(7.8)], 1);
+    app.world_mut()
+        .run_system_cached(crate::melee::complete_melee_actor_frame)
+        .unwrap();
+    let moved = attack_hit_position_tests::picked_point(app.world());
+    assert_ne!(old, moved);
+    app.world_mut()
+        .resource_mut::<MovementTicker>()
+        .reset(7, 102, [4.5, 2.620_01, 8.5]);
+    ticks(app.world_mut(), 103, 105);
+    retry_without_tick(&mut app);
+    let packets = captured.drain();
+    assert_eq!(
+        packets.iter().filter_map(entity_hover).collect::<Vec<_>>(),
+        [(99, Some(moved))]
+    );
+    assert_eq!(
+        retry_events(&packets),
+        [RetryEvent::Input(103), RetryEvent::Input(104)]
+    );
+}
+
+#[test]
+fn entity_hover_retry_does_not_report_a_despawned_actor() {
+    for respawn in [false, true] {
+        let (mut app, mut captured) = retry_app();
+        actor_use_tests::spawn(app.world_mut(), 7.5);
+        retry_without_tick(&mut app);
+        captured.drain();
+        retry_counts(app.world_mut(), 8, 1);
+        ticks(app.world_mut(), 103, 104);
+        retry_leave_capacity(&app, 0);
+        app.world_mut().run_schedule(Update);
+        captured.drain();
+        actor_use_tests::remove(app.world_mut());
+        if respawn {
+            // Reuse both IDs outside the pick ray's reach.
+            actor_use_tests::spawn(app.world_mut(), 1.5);
+        }
+        retry_without_tick(&mut app);
+        let packets = captured.drain();
+        assert_eq!(
+            retry_events(&packets),
+            [RetryEvent::Main(8), RetryEvent::Input(103)]
+        );
+        assert!(
+            packets
+                .iter()
+                .filter_map(entity_hover)
+                .all(|(id, _)| id != 99)
+        );
+    }
 }
 
 #[test]

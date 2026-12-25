@@ -195,7 +195,7 @@ fn placed_family_models_publish_urgent_meshes_without_server_acceptance() {
         let key = SubChunkKey::new(0, 0, position[1].div_euclid(16), 0);
         assert!(stream.predict_block(position, 0, record.sequential_id));
         assert_eq!(block(&stream, position), Some(record.sequential_id));
-        let generation = stream.revisions.dirty(key).unwrap().revision;
+        let generation = stream.mesh.revisions.dirty(key).unwrap().revision;
         let changes = publish_local_mesh_work(
             &mut stream,
             position.map(|axis| axis as f32),
@@ -225,7 +225,7 @@ fn predicted_placement_publishes_an_urgent_mesh_before_server_acceptance() {
     let camera_position = position.map(|axis| axis as f32);
     let cube = 1;
     let air = stream.air_block_id();
-    assert!(stream.known_air.contains(&key));
+    assert!(stream.residency.known_air.contains(&key));
     let collision_before = stream.collision_store().collision_revision(key.chunk());
 
     assert!(stream.predict_block(position, 0, cube));
@@ -235,7 +235,7 @@ fn predicted_placement_publishes_an_urgent_mesh_before_server_acceptance() {
         collision_before,
         "placement changes collision authority immediately"
     );
-    let predicted_generation = stream.revisions.dirty(key).unwrap().revision;
+    let predicted_generation = stream.mesh.revisions.dirty(key).unwrap().revision;
 
     // Only local worker completions are processed here: there is no following
     // server event that could accept or repeat the placed block.
@@ -271,8 +271,8 @@ fn predicted_placement_publishes_an_urgent_mesh_before_server_acceptance() {
         None,
         "the cell is authoritative known air"
     );
-    assert!(stream.known_air.contains(&key));
-    let correction_generation = stream.revisions.dirty(key).unwrap().revision;
+    assert!(stream.residency.known_air.contains(&key));
+    let correction_generation = stream.mesh.revisions.dirty(key).unwrap().revision;
     assert_ne!(correction_generation, predicted_generation);
     let correction =
         publish_local_mesh_work(&mut stream, camera_position, key, correction_generation);
@@ -367,7 +367,7 @@ fn poll_until_queued(
     queued: impl Fn(&WorldMeshChange) -> bool,
 ) {
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !stream.mesh_changes.iter().any(&queued) {
+    while !stream.mesh.mesh_changes.iter().any(&queued) {
         assert!(Instant::now() < deadline, "the mesh change was not queued");
         stream.poll(camera_position, usize::MAX);
         std::thread::yield_now();
@@ -407,7 +407,7 @@ fn place_behind_queued_removal(invalidate_tints: bool) -> (WorldStream, SubChunk
     let position: [i32; 3] = [3, 200, 3];
     let key = SubChunkKey::new(0, 0, position[1].div_euclid(16), 0);
     let camera_position = position.map(|axis| axis as f32);
-    assert!(stream.known_air.contains(&key));
+    assert!(stream.residency.known_air.contains(&key));
     poll_until_queued(
         &mut stream,
         camera_position,
@@ -419,7 +419,7 @@ fn place_behind_queued_removal(invalidate_tints: bool) -> (WorldStream, SubChunk
     if invalidate_tints {
         stream.invalidate_meshes(Instant::now());
     }
-    let generation = stream.revisions.dirty(key).unwrap().revision;
+    let generation = stream.mesh.revisions.dirty(key).unwrap().revision;
     poll_until_queued(&mut stream, camera_position, |change| {
         matches!(change, WorldMeshChange::Upsert { key: changed, generation: g, .. }
             if *changed == key && *g == generation)
@@ -427,7 +427,7 @@ fn place_behind_queued_removal(invalidate_tints: bool) -> (WorldStream, SubChunk
     let stages = stream.stats.publication_stages;
     assert_eq!(
         stages.mesh_changes_queued - stages.mesh_changes_dequeued,
-        stream.mesh_changes.len() as u64,
+        stream.mesh.mesh_changes.len() as u64,
         "a superseded change leaves the queue accounting balanced"
     );
     (stream, key, generation)
@@ -463,7 +463,7 @@ fn urgent_removal_is_not_overtaken_by_an_older_queued_upsert() {
     let key = SubChunkKey::new(0, 0, position[1].div_euclid(16), 0);
     let camera_position = position.map(|axis| axis as f32);
     assert!(stream.predict_block(position, 0, 1));
-    let predicted = stream.revisions.dirty(key).unwrap().revision;
+    let predicted = stream.mesh.revisions.dirty(key).unwrap().revision;
     poll_until_queued(&mut stream, camera_position, |change| {
         matches!(change, WorldMeshChange::Upsert { key: changed, generation, .. }
             if *changed == key && *generation == predicted)
@@ -472,7 +472,7 @@ fn urgent_removal_is_not_overtaken_by_an_older_queued_upsert() {
     let air = stream.air_block_id();
     server_update(&mut stream, next_sequence, position, air);
     complete_pending_decode_jobs(&mut stream);
-    let corrected = stream.revisions.dirty(key).unwrap().revision;
+    let corrected = stream.mesh.revisions.dirty(key).unwrap().revision;
     poll_until_queued(&mut stream, camera_position, |change| {
         matches!(change, WorldMeshChange::Remove { key: removed, generation, .. }
             if *removed == key && *generation == corrected)
@@ -525,7 +525,7 @@ fn prediction_workers_publish_without_a_second_world_poll() {
 #[test]
 fn prediction_handoff_bounds_backlog_ingress_and_publishes_the_placement() {
     let (mut stream, _, position, key, camera_position) = settled_neighbourhood();
-    stream.urgent_pass_budget = Duration::ZERO;
+    stream.budget.urgent_pass_budget = Duration::ZERO;
     assert!(stream.predict_block(position, 0, 1));
     let generation = stream.prediction_generation(position).unwrap().1;
     let backlog = super::MAX_PENDING_MESH_QUEUE_WORK_PER_POLL * 4;
@@ -552,11 +552,11 @@ fn prediction_handoff_bounds_backlog_ingress_and_publishes_the_placement() {
     loop {
         await_urgent_result(&stream);
         let light_before = queued_backlog(&stream.lighting.jobs.scan);
-        let mesh_before = queued_backlog(&stream.mesh_jobs.scan);
-        assert_eq!(stream.poll_deadline, None);
+        let mesh_before = queued_backlog(&stream.mesh.mesh_jobs.scan);
+        assert_eq!(stream.budget.poll_deadline, None);
         stream.poll_prediction_jobs(camera_position, 2);
         let light_after = queued_backlog(&stream.lighting.jobs.scan);
-        let mesh_after = queued_backlog(&stream.mesh_jobs.scan);
+        let mesh_after = queued_backlog(&stream.mesh.mesh_jobs.scan);
         assert!(
             light_before - light_after <= 1,
             "late light ingress swept the backlog"
@@ -565,12 +565,12 @@ fn prediction_handoff_bounds_backlog_ingress_and_publishes_the_placement() {
             mesh_before - mesh_after <= 1,
             "late mesh ingress swept the backlog"
         );
-        assert_eq!(stream.poll_deadline, None);
+        assert_eq!(stream.budget.poll_deadline, None);
         if present_queued_changes(&mut stream, key)
             .is_some_and(|(published, is_upsert)| published == generation && is_upsert)
         {
             assert!(!stream.lighting.jobs.scan.is_empty());
-            assert!(!stream.mesh_jobs.scan.is_empty());
+            assert!(!stream.mesh.mesh_jobs.scan.is_empty());
             break;
         }
         assert!(
@@ -643,8 +643,12 @@ fn prediction_handoff_does_not_commit_queued_server_corrections() {
     let position = [0, -64, 0];
     assert!(stream.predict_block(position, 0, 0));
     stream.submit(2, worker_block_batch(0, 1)).unwrap();
-    let job = stream.pending_decode.pop_front().unwrap();
-    stream.decode_tx.send(job.job.run(Instant::now())).unwrap();
+    let job = stream.decode.pending_decode.pop_front().unwrap();
+    stream
+        .decode
+        .decode_tx
+        .send(job.job.run(Instant::now()))
+        .unwrap();
     stream.poll_prediction_jobs(position.map(|coordinate| coordinate as f32), 2);
     assert_eq!(block(&stream, position), Some(0));
     stream.poll(position.map(|coordinate| coordinate as f32), usize::MAX);
@@ -664,8 +668,8 @@ fn settled_neighbourhood() -> (WorldStream, u64, [i32; 3], SubChunkKey, [f32; 3]
         let report = stream.poll(camera_position, usize::MAX);
         present_queued_changes(&mut stream, key);
         let idle = stream.lighting.jobs.in_flight.is_empty()
-            && stream.mesh_jobs.in_flight.is_empty()
-            && stream.mesh_changes.is_empty()
+            && stream.mesh.mesh_jobs.in_flight.is_empty()
+            && stream.mesh.mesh_changes.is_empty()
             && report.light_jobs_dispatched == 0
             && report.mesh_jobs_dispatched == 0
             && report.light_results == 0
@@ -683,7 +687,12 @@ fn settled_neighbourhood() -> (WorldStream, u64, [i32; 3], SubChunkKey, [f32; 3]
 fn await_urgent_result(stream: &WorldStream) -> bool {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        let urgent_in_flight = !stream.urgent_mesh_in_flight.is_empty()
+        let urgent_in_flight = stream
+            .mesh
+            .mesh_jobs
+            .in_flight
+            .values()
+            .any(|job| job.urgent)
             || stream
                 .lighting
                 .jobs
@@ -693,7 +702,7 @@ fn await_urgent_result(stream: &WorldStream) -> bool {
         if !urgent_in_flight {
             return false;
         }
-        if !stream.lighting.rx.is_empty() || !stream.mesh_rx.is_empty() {
+        if !stream.lighting.rx.is_empty() || !stream.mesh.mesh_rx.is_empty() {
             return true;
         }
         assert!(Instant::now() < deadline, "urgent work did not finish");
@@ -732,11 +741,11 @@ fn a_single_block_update_publishes_its_mesh_within_one_poll() {
     server_update(&mut stream, next_sequence, position, 1);
     assert_eq!(stream.order.blocking_block_updates(), None);
     assert!(
-        stream.pending_decode.is_empty(),
+        stream.decode.pending_decode.is_empty(),
         "a one-section batch skips the worker hop"
     );
     assert_eq!(block(&stream, position), Some(1));
-    let generation = stream.revisions.dirty(key).unwrap().revision;
+    let generation = stream.mesh.revisions.dirty(key).unwrap().revision;
     let polls = polls_until_published(&mut stream, camera_position, key, generation);
     assert!(polls <= 1, "published after {polls} polls");
 }
@@ -747,15 +756,15 @@ fn a_single_block_update_publishes_its_mesh_within_one_poll() {
 fn chunk_data_offload_still_commits_a_ready_block_change() {
     let (mut stream, next_sequence, position, _, camera_position) = settled_neighbourhood();
     stream.begin_frame_work();
-    stream.poll_deadline = Some(Instant::now());
+    stream.budget.poll_deadline = Some(Instant::now());
     server_update(&mut stream, next_sequence, position, 1);
     assert_ne!(
         block(&stream, position),
         Some(1),
         "the spent ingress allocation left the change ready"
     );
-    stream.between_frames_service = true;
-    stream.service_poll_time = stream.poll_budget;
+    stream.budget.between_frames_service = true;
+    stream.budget.service_poll_time = stream.budget.poll_budget;
     stream.poll(camera_position, 0);
     assert_eq!(block(&stream, position), Some(1));
 }
@@ -771,7 +780,7 @@ fn a_prediction_dispatches_its_work_without_a_poll() {
         dispatched.light_jobs_dispatched + dispatched.mesh_jobs_dispatched
             > stages.light_jobs_dispatched + stages.mesh_jobs_dispatched
     );
-    let generation = stream.revisions.dirty(key).unwrap().revision;
+    let generation = stream.mesh.revisions.dirty(key).unwrap().revision;
     assert_eq!(
         polls_until_published(&mut stream, camera_position, key, generation),
         0
@@ -795,9 +804,10 @@ fn ingress_decode_is_in_flight_before_any_poll() {
         )
         .unwrap();
     stream.dispatch_ingress_decode();
-    assert!(stream.pending_decode.is_empty());
-    assert_eq!(stream.in_flight_decode_jobs, 1);
+    assert!(stream.decode.pending_decode.is_empty());
+    assert_eq!(stream.decode.in_flight_decode_jobs, 1);
     let completion = stream
+        .decode
         .decode_rx
         .recv_timeout(Duration::from_secs(5))
         .unwrap();
@@ -818,32 +828,35 @@ fn urgent_pass_leaves_a_staged_backlog_for_the_poll() {
         let biome =
             super::pack_biome_record(&biome_sources, stream.authority.resolved_biome_tints());
         let mesh = ChunkMesh::default();
-        stream.staged_mesh_bytes += chunk_publication_byte_len(&mesh, &biome);
-        stream.staged_mesh_completions.push_back(MeshCompletion {
-            output_permit: None,
-            _job_permit: None,
-            key: SubChunkKey::new(0, 1_000 + index as i32, 0, 0),
-            revision: 0,
-            source: Arc::clone(&source),
-            biome_sources: biome_sources.clone(),
-            biome,
-            tint_identity: stream.biome_tint_identity(),
-            mesh,
-            dependency_mask: MeshDependencyMask::default(),
-            light_halo: Default::default(),
-            queue_wait: Duration::ZERO,
-            dispatch_wait: Duration::ZERO,
-            duration: Duration::ZERO,
-            urgent: false,
-        });
+        stream.mesh.staged_mesh_bytes += chunk_publication_byte_len(&mesh, &biome);
+        stream
+            .mesh
+            .staged_mesh_completions
+            .push_back(MeshCompletion {
+                output_permit: None,
+                _job_permit: None,
+                key: SubChunkKey::new(0, 1_000 + index as i32, 0, 0),
+                revision: 0,
+                source: Arc::clone(&source),
+                biome_sources: biome_sources.clone(),
+                biome,
+                tint_identity: stream.biome_tint_identity(),
+                mesh,
+                dependency_mask: MeshDependencyMask::default(),
+                light_halo: Default::default(),
+                queue_wait: Duration::ZERO,
+                dispatch_wait: Duration::ZERO,
+                duration: Duration::ZERO,
+                urgent: false,
+            });
     }
     assert!(stream.predict_block(position, 0, 1));
-    let generation = stream.revisions.dirty(key).unwrap().revision;
+    let generation = stream.mesh.revisions.dirty(key).unwrap().revision;
     assert_eq!(
         polls_until_published(&mut stream, camera_position, key, generation),
         0
     );
-    assert_eq!(stream.staged_mesh_completions.len(), backlog);
+    assert_eq!(stream.mesh.staged_mesh_completions.len(), backlog);
 }
 
 /// A prediction outside a decoding server batch is not replayed over newer server terrain
@@ -869,11 +882,12 @@ fn a_prediction_outside_a_decoding_batch_yields_to_newer_server_terrain() {
     assert!(stream.predict_block(cell, 0, air));
     stream.submit(4, column(1)).unwrap();
     let index = stream
+        .decode
         .pending_decode
         .iter()
         .position(|queued| matches!(queued.job, super::DecodeJob::InlineLevelChunk { .. }))
         .expect("the newer column is queued");
-    let job = stream.pending_decode.remove(index).unwrap();
+    let job = stream.decode.pending_decode.remove(index).unwrap();
     complete_decode_job(&mut stream, job);
     stream.apply_ready();
     assert_eq!(

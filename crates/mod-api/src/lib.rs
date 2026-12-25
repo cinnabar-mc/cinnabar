@@ -113,6 +113,18 @@ pub const UPDATE_URL_SECTION: &str = "cinnabar:extension/update-url@1";
 pub const COMPATIBILITY_REVISIONS_JSON: &str = include_str!("../compatibility-revisions.json");
 /// JSON source and full revision identity used only by the official Cinnabar package.
 pub const REVISION_UPDATE_SECTION: &str = "cinnabar:extension/revision-update@1";
+/// Optional top-level component data naming the mod with one stable identifier of
+/// [`is_mod_id`] bytes, such as `example.zoom`. Servers address mods by it.
+pub const MOD_ID_SECTION: &str = "cinnabar:extension/mod-id@1";
+/// Longest stable mod identifier.
+pub const MAX_MOD_ID_BYTES: usize = 128;
+/// Whether `id` can name a mod: 1 to [`MAX_MOD_ID_BYTES`] ASCII letters, digits and `_.:-`.
+pub fn is_mod_id(id: &str) -> bool {
+    (1..=MAX_MOD_ID_BYTES).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+}
 /// Bounded icon source and decoded side length; an icon outside them shows the placeholder.
 pub const MAX_ICON_BYTES: usize = 256 * 1024;
 pub const MAX_ICON_SIDE: u32 = 256;
@@ -285,23 +297,3 @@ pub const MAX_MATERIAL_SHADER_BYTES: usize = MAX_SHADER_BYTES;
 pub const MAX_MATERIAL_SHADER_EXPRESSIONS: u32 = MAX_SHADER_EXPRESSIONS;
 /// Largest linear emission component delivered to the world HDR pipeline.
 pub const MAX_MATERIAL_EMISSION: f32 = 16.0;
-
-#[cfg(test)]
-mod angle_convention_tests {
-    use super::bedrock_view_angles;
-
-    #[test]
-    fn bedrock_view_angles_round_trip_both_pitch_conventions() {
-        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (180.0, -60.0), (270.0, 89.9)] {
-            let [bedrock_yaw, bedrock_pitch] = bedrock_view_angles(yaw, pitch);
-            assert!((bedrock_yaw - (180.0 - yaw).rem_euclid(360.0)).abs() < 0.001);
-            assert!((bedrock_pitch + pitch).abs() < 0.001);
-            let [engine_yaw, engine_pitch] = bedrock_view_angles(bedrock_yaw, bedrock_pitch);
-            assert!((engine_yaw - yaw).abs() < 0.001, "{yaw} -> {engine_yaw}");
-            assert!(
-                (engine_pitch - pitch).abs() < 0.001,
-                "{pitch} -> {engine_pitch}"
-            );
-        }
-    }
-}

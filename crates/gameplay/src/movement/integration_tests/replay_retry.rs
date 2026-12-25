@@ -139,7 +139,7 @@ fn retained_correction_replays_physics_and_replaces_only_unsent_fifo_ticks() {
     assert!(before.iter().all(|pending| pending.snapshot.flags.bits()
         & PlayerInputFlags::HORIZONTAL_COLLISION.bits()
         == 0));
-    for pending in &mut ticker.outbox {
+    for pending in &mut ticker.queues.outbox {
         pending.snapshot.delta = [99.0; 3];
         pending.snapshot.flags |= PlayerInputFlags::HORIZONTAL_COLLISION;
     }

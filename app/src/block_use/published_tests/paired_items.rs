@@ -43,9 +43,8 @@ fn holding(identifier: &str) -> (World, client_session::CapturedPackets) {
     };
     assert!(
         world
-            .resource_mut::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_mut()
+            .resource_mut::<session_world::ClientWorld>()
+            .stream_mut()
             .unwrap()
             .seed_item_registry(registry.clone())
     );
@@ -74,8 +73,8 @@ fn holding(identifier: &str) -> (World, client_session::CapturedPackets) {
 
 /// Applies the block the server reports at `position`, ahead of the next frame.
 fn server_places(world: &mut World, position: [i32; 3], network_id: u32) {
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
         .submit(
@@ -227,8 +226,8 @@ fn a_door_press_predicts_both_halves() {
     settle(&mut world, &mut router);
     step(&mut world, &mut router, &mut captured);
 
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
     let collisions = world.resource::<PhysicsCollisionRegistries>();
     let palette = sim::PaletteWorld::new(
         stream.collision_store(),

@@ -34,29 +34,22 @@ impl SpecializerKey for Key {
 
 struct MaskSpecializer;
 
-/// The placement group never includes the private writable depth attachment.
-fn placement_layout() -> BindGroupLayoutDescriptor {
-    BindGroupLayoutDescriptor::new(
-        "mask placement",
-        &[BindGroupLayoutEntry {
-            binding: 0,
-            visibility: ShaderStages::VERTEX,
-            ty: BindingType::Buffer {
-                ty: BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: BufferSize::new(PLACEMENT_BYTES),
-            },
-            count: None,
-        }],
-    )
-}
-
-/// Sampled companion depth is present only in the later dissolve-colour pass.
-fn dissolve_layout(multisampled: bool) -> BindGroupLayoutDescriptor {
-    BindGroupLayoutDescriptor::new(
-        "mask dissolve depth",
-        &[BindGroupLayoutEntry {
-            binding: 0,
+/// The mask pass's own group. The companion depth, given by its sample mode, is present only in
+/// the dissolve-colour pass, so the prepass never binds the private depth it writes.
+fn mask_layout(companion_multisampled: Option<bool>) -> BindGroupLayoutDescriptor {
+    let mut entries = vec![BindGroupLayoutEntry {
+        binding: 0,
+        visibility: ShaderStages::VERTEX,
+        ty: BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: BufferSize::new(PLACEMENT_BYTES),
+        },
+        count: None,
+    }];
+    entries.extend(
+        companion_multisampled.map(|multisampled| BindGroupLayoutEntry {
+            binding: 1,
             visibility: ShaderStages::FRAGMENT,
             ty: BindingType::Texture {
                 sample_type: TextureSampleType::Depth,
@@ -64,8 +57,9 @@ fn dissolve_layout(multisampled: bool) -> BindGroupLayoutDescriptor {
                 multisampled,
             },
             count: None,
-        }],
-    )
+        }),
+    );
+    BindGroupLayoutDescriptor::new("mask placement", &entries)
 }
 
 /// Identifies the private companion independently of authored material flags.
@@ -84,7 +78,11 @@ impl Specializer<RenderPipeline> for MaskSpecializer {
         descriptor: &mut RenderPipelineDescriptor,
     ) -> Result<Canonical<Key>, BevyError> {
         let contract = ActorPipelineSpecializer.specialize(key.actor, descriptor)?;
-        descriptor.layout.push(placement_layout());
+        let dissolve = key.actor.material & assets::EntityRenderMaterialState::KIND_MASK
+            == assets::EntityRenderMaterial::DissolveColor as u32;
+        descriptor.layout.push(mask_layout(
+            dissolve.then_some(key.actor.msaa.samples() > 1),
+        ));
         descriptor
             .vertex
             .shader_defs
@@ -107,12 +105,7 @@ impl Specializer<RenderPipeline> for MaskSpecializer {
         });
         let fragment = descriptor.fragment.as_mut().unwrap();
         fragment.entry_point = Some("actor_mask_fragment".into());
-        let dissolve = key.actor.material & assets::EntityRenderMaterialState::KIND_MASK
-            == assets::EntityRenderMaterial::DissolveColor as u32;
         if dissolve {
-            descriptor
-                .layout
-                .push(dissolve_layout(key.actor.msaa.samples() > 1));
             fragment.shader_defs.push(bevy::shader::ShaderDefVal::Bool(
                 "MASK_DISSOLVE".into(),
                 true,
@@ -151,6 +144,7 @@ pub(crate) struct MaskTarget {
     _resolved: Option<Texture>,
     pub(crate) view: TextureView,
     dissolve_view: TextureView,
+    /// The placement with the companion depth the dissolve-colour pass samples.
     dissolve_binding: Option<BindGroup>,
     placement: Buffer,
     placement_binding: BindGroup,
@@ -218,7 +212,7 @@ impl MaskTarget {
         });
         let placement_binding = device.create_bind_group(
             "mask placement",
-            &cache.get_bind_group_layout(&placement_layout()),
+            &cache.get_bind_group_layout(&mask_layout(None)),
             &[BindGroupEntry {
                 binding: 0,
                 resource: placement.as_entire_binding(),
@@ -340,8 +334,7 @@ pub(crate) fn install_graph(world: &mut World) {
                     .in_set(MaskLabel)
                     .after(Core3dSystems::PostProcess)
                     .before(crate::mod_render::ModPassLabel)
-                    .before(crate::ui_render::UiOverlayLabel)
-                    .before(crate::ui_render::overlay::UiOverlayPostLabel),
+                    .before(crate::ui_render::UiOverlayLabel),
             );
         })
         .is_ok()
@@ -395,6 +388,7 @@ fn admit_groups(groups: &mut Vec<&mod_render::masks::Mask>, bytes: Option<u64>) 
 }
 
 /// Selects only admitted draw spans, splitting shared spans at authorized entity boundaries.
+/// A closing mask draws nothing visible, so it adds no coverage.
 fn selection(
     mask: &mod_render::masks::Mask,
     gpu: &ActorGpu,
@@ -409,6 +403,9 @@ fn selection(
     } else {
         &gpu.mask_spans
     } {
+        if span.material & crate::actor::material::CLOSING_MASK != 0 {
+            continue;
+        }
         for first in span.first..span.first.checked_add(span.count)? {
             let entry = gpu.manifest.get(first as usize)?;
             if !selected(mask, &entry.identity) {
@@ -561,7 +558,6 @@ pub(crate) fn prepare(
                 let actor = ActorPipelineKey {
                     msaa: *msaa,
                     hdr: false,
-                    enhanced: false,
                     material: span.material,
                     raster: span.raster,
                 };
@@ -576,15 +572,8 @@ pub(crate) fn prepare(
                     continue;
                 };
                 ready &= cache.get_render_pipeline(id).is_some();
-                ready &= if span.page == 0 {
-                    gpu.bind_group.is_some()
-                } else {
-                    gpu.artwork_current
-                        && gpu
-                            .artwork
-                            .page(usize::from(span.page) - 1)
-                            .is_some_and(|page| page.bind_group.is_some())
-                };
+                ready &=
+                    (span.page == 0 || gpu.artwork_current) && gpu.bind_groups(span.page).is_some();
                 let kind = span.material & assets::EntityRenderMaterialState::KIND_MASK;
                 let companion = dissolve_depth(span.material)
                     || kind == assets::EntityRenderMaterial::DissolveColor as u32;
@@ -602,11 +591,17 @@ pub(crate) fn prepare(
                     gpu_allocation::checked(&device, "mask dissolve binding", 0, || {
                         device.create_bind_group(
                             "mask dissolve binding",
-                            &cache.get_bind_group_layout(&dissolve_layout(msaa.samples() > 1)),
-                            &[BindGroupEntry {
-                                binding: 0,
-                                resource: BindingResource::TextureView(&target.dissolve_view),
-                            }],
+                            &cache.get_bind_group_layout(&mask_layout(Some(msaa.samples() > 1))),
+                            &[
+                                BindGroupEntry {
+                                    binding: 0,
+                                    resource: target.placement.as_entire_binding(),
+                                },
+                                BindGroupEntry {
+                                    binding: 1,
+                                    resource: BindingResource::TextureView(&target.dissolve_view),
+                                },
+                            ],
                         )
                     });
             }
@@ -741,22 +736,18 @@ fn draw(
                     let Some(pipeline) = cache.get_render_pipeline(*id) else {
                         continue;
                     };
-                    let binding = if span.page == 0 {
-                        gpu.bind_group.as_ref()
-                    } else {
-                        gpu.artwork
-                            .page(usize::from(span.page) - 1)
-                            .and_then(|page| page.bind_group.as_ref())
-                    };
-                    let Some(binding) = binding else {
+                    let Some((frame, artwork)) = gpu.bind_groups(span.page) else {
                         continue;
                     };
+                    let mask = if !prepass && paired {
+                        target.dissolve_binding.as_ref().unwrap()
+                    } else {
+                        &target.placement_binding
+                    };
                     pass.set_render_pipeline(pipeline);
-                    pass.set_bind_group(0, binding, &[offset.offset]);
-                    pass.set_bind_group(2, &target.placement_binding, &[]);
-                    if !prepass && paired {
-                        pass.set_bind_group(3, target.dissolve_binding.as_ref().unwrap(), &[]);
-                    }
+                    pass.set_bind_group(0, frame, &[offset.offset]);
+                    pass.set_bind_group(2, artwork, &[]);
+                    pass.set_bind_group(3, mask, &[]);
                     pass.draw(0..span.vertex_count, span.first..span.first + span.count);
                 }
             }

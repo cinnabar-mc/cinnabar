@@ -20,6 +20,16 @@ mod session_palette;
 mod sleeping;
 mod tags;
 
+/// Custom blocks use a solid material whatever their collision box.
+const CUSTOM_BLOCK_FLOW: sim::FlowBlockFacts = sim::FlowBlockFacts {
+    blocks_motion: true,
+    is_solid: true,
+    blocked_faces: 0,
+    allowed_faces: 0x3f,
+    stairs: false,
+    liquid_depth: None,
+};
+
 /// Interaction facts shared by both runtime identity spaces.
 #[derive(Debug, Clone)]
 struct InteractionBlock {
@@ -123,7 +133,7 @@ impl PhysicsCollisionRegistries {
     /// [`PhysicsCollisionRegistryError::ProtocolMismatch`], naming both
     /// protocols and both artifact paths (the installed physics registry and
     /// the loaded world carrier). Without this comparison, a future partial
-    /// flip (world 2225 + physics 1001 or reverse) would recreate the live
+    /// flip (world 2259 + physics 1001 or reverse) would recreate the live
     /// block-identity aliasing mechanism with zero decode errors. Malformed
     /// headers fall through to the full decoder so structural errors keep
     /// their precise existing messages.
@@ -145,8 +155,9 @@ impl PhysicsCollisionRegistries {
             }
             _ => {}
         }
-        let records = assets::read_registry_for_protocol(breg_bytes, expected_protocol)?;
-        Self::from_assets(breg_bytes, &records, preg_bytes, expected_protocol)
+        let (records, physics) =
+            assets::PhysicsRegistry::read_with_blocks(preg_bytes, breg_bytes, expected_protocol)?;
+        Self::from_decoded(&records, &physics)
     }
 
     pub fn from_assets(
@@ -164,10 +175,43 @@ impl PhysicsCollisionRegistries {
         Self::from_decoded(records, &physics)
     }
 
+    /// Like [`Self::from_assets`] for one id mode. The other holds no blocks and admits no session.
+    pub fn from_assets_for_mode(
+        breg_bytes: &[u8],
+        records: &[RegistryRecord],
+        preg_bytes: &[u8],
+        expected_protocol: u32,
+        mode: assets::NetworkIdMode,
+    ) -> Result<Self, PhysicsCollisionRegistryError> {
+        let physics = assets::read_physics_registry_for_protocol(
+            preg_bytes,
+            breg_bytes,
+            records,
+            expected_protocol,
+        )?;
+        Self::build(records, &physics, &[mode])
+    }
+
     /// Builds collision views from the exact block records used to validate `physics`.
     pub fn from_decoded(
         records: &[RegistryRecord],
         physics: &assets::PhysicsRegistry,
+    ) -> Result<Self, PhysicsCollisionRegistryError> {
+        Self::build(
+            records,
+            physics,
+            &[
+                assets::NetworkIdMode::Sequential,
+                assets::NetworkIdMode::Hashed,
+            ],
+        )
+    }
+
+    /// Builds the views of the given id modes and leaves any other empty.
+    fn build(
+        records: &[RegistryRecord],
+        physics: &assets::PhysicsRegistry,
+        modes: &[assets::NetworkIdMode],
     ) -> Result<Self, PhysicsCollisionRegistryError> {
         // The registry retains the protocol and digest already validated by its decoder.
         let sequential_identity = CollisionRegistryIdentity {
@@ -203,12 +247,6 @@ impl PhysicsCollisionRegistries {
                     .ok_or_else(|| assets::AssetError::InvalidPhysicsRegistry {
                         detail: "missing compiled block shapes; run make assets".into(),
                     })?;
-            let boxes = fact
-                .boxes
-                .iter()
-                .copied()
-                .map(collision_box_to_aabb)
-                .collect::<Vec<_>>();
             let full_cube = shapes
                 .flags
                 .contains(assets::block_shapes::ShapeFlags::FULL_CUBE);
@@ -245,11 +283,7 @@ impl PhysicsCollisionRegistries {
                     multipart::second_part_offset(block_facts.get(record.sequential_id), states)
                 }),
             };
-            interaction_blocks.insert(record.sequential_id, binding.clone());
-            hashed_interaction_blocks.insert(record.network_hash, binding);
             let state: Arc<str> = Arc::from(record.canonical_state.as_ref());
-            canonical_states.insert(record.sequential_id, Arc::clone(&state));
-            hashed_canonical_states.insert(record.network_hash, state);
             if let (Some(states), Some(identity)) =
                 (states, block_facts.get(record.sequential_id).identity)
             {
@@ -261,25 +295,40 @@ impl PhysicsCollisionRegistries {
                     (record.sequential_id, record.network_hash),
                 );
             }
-            let register = |registry: &mut CollisionRegistry, runtime_id, boxes: Vec<Aabb>| {
+            for mode in modes {
+                let (registry, blocks, canonical, id) = match mode {
+                    assets::NetworkIdMode::Sequential => (
+                        &mut sequential,
+                        &mut interaction_blocks,
+                        &mut canonical_states,
+                        record.sequential_id,
+                    ),
+                    assets::NetworkIdMode::Hashed => (
+                        &mut hashed,
+                        &mut hashed_interaction_blocks,
+                        &mut hashed_canonical_states,
+                        record.network_hash,
+                    ),
+                };
+                blocks.insert(id, binding.clone());
+                canonical.insert(id, Arc::clone(&state));
                 registry.register_primitives(
-                    runtime_id,
-                    boxes,
+                    id,
+                    fact.boxes.iter().copied().map(collision_box_to_aabb),
                     f64::from(fact.friction_q1e8) * COLLISION_COORDINATE_SCALE,
                     f64::from(fact.horizontal_speed_q1e8) * COLLISION_COORDINATE_SCALE,
                     f64::from(fact.vertical_speed_q1e8) * COLLISION_COORDINATE_SCALE,
                     f64::from(fact.fluid_height_q1e8) * COLLISION_COORDINATE_SCALE,
                     fact.flags.bits(),
                     fact.surface_response as u8,
-                )
-            };
-            register(&mut sequential, record.sequential_id, boxes.clone())?;
-            register(&mut hashed, record.network_hash, boxes)?;
-            for (registry, id) in [
-                (&mut sequential, record.sequential_id),
-                (&mut hashed, record.network_hash),
-            ] {
+                )?;
                 registry.set_compiled_selection(id, shapes);
+                if record
+                    .traits
+                    .contains(assets::registry::BlockTraits::ONE_WAY_COLLIDABLE)
+                {
+                    registry.set_one_way(id);
+                }
                 if let Some(flow) = shapes.flow {
                     registry.set_flow_facts(
                         id,
@@ -288,6 +337,7 @@ impl PhysicsCollisionRegistries {
                             is_solid: flow.is_solid,
                             blocked_faces: flow.blocked_faces,
                             allowed_faces: flow.allowed_faces,
+                            stairs: flow.stairs,
                             liquid_depth: flow.liquid_depth,
                         },
                     );
@@ -345,12 +395,19 @@ impl PhysicsCollisionRegistries {
         let available_record_count = physics.len();
         let preg_sha256 = physics.sha256();
         let breg_sha256 = physics.breg_sha256();
+        let count = |mode| {
+            if modes.contains(&mode) {
+                available_record_count
+            } else {
+                0
+            }
+        };
         Ok(Self {
             sequential,
             hashed,
             available_record_count,
-            sequential_count: physics.len(),
-            hashed_count: physics.len(),
+            sequential_count: count(assets::NetworkIdMode::Sequential),
+            hashed_count: count(assets::NetworkIdMode::Hashed),
             preg_sha256,
             breg_sha256,
             interaction_blocks: Arc::new(interaction_blocks),
@@ -373,14 +430,20 @@ impl PhysicsCollisionRegistries {
     /// Registers this session's StartGame custom blocks at the sequential ids
     /// after the vanilla palette and returns that id range plus the wire remap
     /// for customs whose names sort among vanilla. Returns `None` when a custom
-    /// name equals a vanilla name or the carrier order cannot be interleaved.
+    /// name equals a vanilla name, the carrier order cannot be interleaved or
+    /// sequential ids were not built.
     pub fn begin_session_custom_blocks(
         &mut self,
         custom: &protocol::CustomBlocks,
     ) -> Option<(Range<u32>, assets::SequentialIdRemap)> {
+        if !self.has_mode(assets::NetworkIdMode::Sequential) {
+            return None;
+        }
         let first = u32::try_from(self.sequential_count).ok()?;
         self.sequential.remove_runtime_ids_from(first);
-        Arc::make_mut(&mut self.interaction_blocks).split_off(&first);
+        if self.interaction_blocks.range(first..).next().is_some() {
+            Arc::make_mut(&mut self.interaction_blocks).split_off(&first);
+        }
         Arc::make_mut(&mut self.session_defaults).clear();
         let vanilla_remap = self.admit_server_definitions(custom);
         if custom.blocks.is_empty() {
@@ -436,6 +499,7 @@ impl PhysicsCollisionRegistries {
                 self.sequential
                     .register_with_friction(next, boxes, custom_block_friction(&effective))
                     .ok()?;
+                self.sequential.set_flow_facts(next, CUSTOM_BLOCK_FLOW);
                 apply_selection(
                     &mut self.sequential,
                     next,
@@ -473,6 +537,7 @@ impl PhysicsCollisionRegistries {
                     .register_with_friction(state.hash, boxes, custom_block_friction(&effective))
                     .is_ok()
                 {
+                    self.hashed.set_flow_facts(state.hash, CUSTOM_BLOCK_FLOW);
                     Arc::make_mut(&mut self.hashed_interaction_blocks).insert(
                         state.hash,
                         InteractionBlock {
@@ -654,16 +719,23 @@ impl PhysicsCollisionRegistries {
         }
     }
 
+    /// Whether `mode` was built, so its lookups can find blocks.
+    #[must_use]
+    pub const fn has_mode(&self, mode: assets::NetworkIdMode) -> bool {
+        self.registered_count(mode) == self.available_record_count
+    }
+
     #[must_use]
     pub const fn available_record_count(&self) -> usize {
         self.available_record_count
     }
 
+    /// Whether a session can use these tables in the id modes they were built for.
     #[must_use]
     pub fn is_complete(&self) -> bool {
         self.available_record_count != 0
-            && self.sequential_count == self.available_record_count
-            && self.hashed_count == self.available_record_count
+            && (self.has_mode(assets::NetworkIdMode::Sequential)
+                || self.has_mode(assets::NetworkIdMode::Hashed))
             && self.preg_sha256 != [0; 32]
             && self.breg_sha256 != [0; 32]
     }

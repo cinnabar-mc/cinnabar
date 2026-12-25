@@ -21,32 +21,28 @@ fn cube_and_cropped_model_faces_preserve_exponents_before_light_interpolation() 
     let cube = include_str!("../../src/chunk.wesl");
     let cube_lighting = &cube[cube
         .find("    let ao = material_ambient_occlusion(")
-        .unwrap()..cube.find("    // Native RenderChunk").unwrap()];
+        .unwrap()
+        ..cube
+            .find("    out.uniform_tint_gamma = vec4(0.0);")
+            .unwrap()];
     let source = format!(
         "{}\n{FIXTURE}\n{coordinates}\n{LIGHTING_FIXTURE}\n{lighting}\nreturn out;\n}}\n{CUBE_LIGHTING_FIXTURE}\n{cube_lighting}\nreturn out;\n}}\n{LIGHTING_WITNESS}",
         include_str!("../../src/material.wesl"),
     )
     .replace("SURFACE_TILE_MASK", &format!("{}u", meshing::surface::TILE_MASK))
     .replace("SURFACE_BORDER_REL_SHIFT", &format!("{}u", meshing::surface::BORDER_SHIFT - meshing::surface::TILE_SHIFT));
-    for definitions in [&[][..], &["ENHANCED"][..]] {
-        let shader = shader_source::standalone(&source, definitions);
-        let pixels = gpu.render(
-            &shader,
-            "lighting_vertex",
-            &[Draw {
-                fragment: "lighting_fragment",
-                vertices: 0..3,
-                bindings: &[],
-                blend: None,
-                write_depth: false,
-            }],
-        );
-        assert_eq!(
-            &pixels[(128 * 256 + 128) * 4..][..4],
-            &[0, 255, 0, 255],
-            "{definitions:?}"
-        );
-    }
+    let pixels = gpu.render(
+        &shader_source::standalone(&source, &[]),
+        "lighting_vertex",
+        &[Draw {
+            fragment: "lighting_fragment",
+            vertices: 0..3,
+            bindings: &[],
+            blend: None,
+            write_depth: false,
+        }],
+    );
+    assert_eq!(&pixels[(128 * 256 + 128) * 4..][..4], &[0, 255, 0, 255]);
 }
 
 #[test]
@@ -129,8 +125,7 @@ struct Witness { @builtin(position) position: vec4<f32> }
 
 const LIGHTING_FIXTURE: &str = r#"
 struct LightingOutput {
-    normal: vec3<f32>, lighting: vec3<f32>, sky_light: f32,
-    ambient_occlusion: f32, native_light_levels: vec2<f32>, native_ao_face: f32,
+    normal: vec3<f32>, lighting: vec3<f32>, native_light_levels: vec2<f32>, native_ao_face: f32,
 }
 /// Selects constant samples or four distinct corner samples on the same face.
 fn model_light_sample(quad: ModelQuad, corner: u32) -> u32 {
@@ -140,14 +135,12 @@ fn model_light_sample(quad: ModelQuad, corner: u32) -> u32 {
 fn light_ao_factor(value: u32) -> f32 { return array(0.2, 0.4, 0.6, 0.9)[value]; }
 /// Leaves sample occlusion enabled for the exponent witness.
 fn material_ambient_occlusion(ao: f32, flags: u32) -> f32 { return ao; }
-/// Retains the supplied normal for this axis-aligned face.
-fn model_shade_normal(normal: vec3<f32>, sample: u32) -> vec3<f32> { return normal; }
+/// Supplies the outward normal of this axis-aligned face.
+fn model_shade_normal(quad: ModelQuad, sample: u32, flags: u32) -> vec3<f32> { return vec3(0.0, 0.0, -1.0); }
 /// Supplies a non-unit face coefficient so it must be exponentiated too.
 fn material_face_shade(normal: vec3<f32>, flat: bool, flags: u32) -> f32 { return 0.8; }
 /// Keeps RGB lighting neutral while the production code shades it.
 fn light_colour(sample: u32) -> vec3<f32> { return vec3(1.0); }
-/// Keeps sky light constant while the production code crops it.
-fn sky_illumination(sample: u32) -> f32 { return 1.0; }
 /// Keeps native light coordinates constant while the production code crops them.
 fn terrain_light_levels(sample: u32) -> vec2<f32> { return vec2(1.0); }
 /// Runs the production lighting block with controlled face samples and AO exponent bits.
@@ -175,15 +168,13 @@ const LIGHTING_WITNESS: &str = r#"
             let b = patch_lighting(face, 1u, exponent).lighting.x;
             let c = patch_lighting(face, 2u, exponent).lighting.x;
             let d = patch_lighting(face, 3u, exponent).lighting.x;
-            @if(ENHANCED)
             for (var corner = 0u; corner < 4u; corner += 1u) {
                 let sample = model_light_sample(face, corner);
                 let ao = array(0.2, 0.4, 0.6, 0.9)[sample >> 8u];
                 let expected = pow(ao * 0.8, select(1.0, 0.8, encoded != 0u));
-                let actual = cube_lighting(sample, exponent);
-                valid = valid && all(abs(actual.lighting - vec3(expected)) < vec3(0.00001));
-                valid = valid && abs(actual.lighting.x - array(a, b, c, d)[corner]) < 0.00001;
-                valid = valid && abs(actual.ambient_occlusion - ao) < 0.00001;
+                let actual = cube_lighting(sample, exponent).native_ao_face;
+                valid = valid && abs(actual - expected) < 0.00001;
+                valid = valid && abs(actual - array(a, b, c, d)[corner]) < 0.00001;
             }
             for (var tile = 0u; tile < 9u; tile += 1u) {
                 let tile_quad = ModelQuad(tile | (16u << 4u), face.quad_flags);
@@ -192,7 +183,6 @@ const LIGHTING_WITNESS: &str = r#"
                     let expected = mix(mix(a, b, point.x), mix(d, c, point.x), point.y);
                     let actual = patch_lighting(tile_quad, corner, exponent);
                     valid = valid && all(abs(actual.lighting - vec3(expected)) < vec3(0.00001));
-                    @if(!ENHANCED)
                     valid = valid && abs(actual.native_ao_face - expected) < 0.00001;
                 }
             }

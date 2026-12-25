@@ -5,6 +5,7 @@ use protocol::{
     CameraAimAssistAction, CameraAimAssistActorPriority, CameraAimAssistCategory,
     CameraAimAssistPreset, CameraAimAssistRegistry, CameraAimAssistSettings, CameraEvent,
 };
+use session_scope::SessionScoped;
 
 /// Borrowed per-item rules; lookup never copies a registry or allocates.
 #[derive(Debug, Clone, Copy)]
@@ -27,17 +28,21 @@ pub struct ServerAimAssist {
     revision: u64,
 }
 
+impl SessionScoped for ServerAimAssist {
+    /// The revision keeps rising, so cached targets see the server's policy go.
+    fn next_session(&mut self) -> Self {
+        Self {
+            semantic_skips: self.semantic_skips,
+            revision: self.revision.wrapping_add(1),
+            ..Self::default()
+        }
+    }
+}
+
 impl ServerAimAssist {
-    /// Dimensions invalidate targets; level-owned policy survives until the session changes.
+    /// A new dimension invalidates targets; level-owned policy lasts until the session ends.
     pub fn observe_identity(&mut self, identity: Option<(u64, i32)>) {
         if self.identity != identity {
-            if self.identity.map(|identity| identity.0) != identity.map(|identity| identity.0) {
-                self.categories.clear();
-                self.presets.clear();
-                self.actor_priorities.clear();
-                self.settings = None;
-                self.last_sequence = 0;
-            }
             self.identity = identity;
             self.revision = self.revision.wrapping_add(1);
         }

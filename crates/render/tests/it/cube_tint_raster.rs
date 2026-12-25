@@ -1,4 +1,5 @@
-//! Uniform cube tints may skip fragment lookup; mixed and swamp grass retain per-block colour.
+//! Cube tints resolve in the vertex stage (uniform records, one-block mixed faces); fragments
+//! only resolve positional uniform swamp grass and invalid records, never the lattice blend.
 use crate::{chunk_constants, gpu_snapshot, material_shader, shader_source, tint_bake_plan};
 use bevy::math::{Mat4, Vec3};
 use gpu_snapshot::{Draw, Gpu};
@@ -213,7 +214,7 @@ fn calls(module: &naga::Module, statement: &naga::Statement, name: &str) -> bool
 }
 
 #[test]
-fn uniform_cube_tints_return_before_fragment_biome_work() {
+fn cube_tints_take_vertex_tint_without_fragment_lattice_blend() {
     let source = shader_source::standalone(include_str!("../../src/chunk.wesl"), &[]);
     let module = naga::front::wgsl::parse_str(&source).unwrap();
     let helper = module
@@ -253,11 +254,19 @@ fn uniform_cube_tints_return_before_fragment_biome_work() {
             .any(|statement| calls(&module, statement, "blended_biome_tint"))
     );
     assert!(
-        helper
+        !helper
             .body
             .iter()
             .any(|statement| calls(&module, statement, "blended_biome_tint")),
-        "mixed records retain the shared blender"
+        "the lattice blend must not be compiled into ordinary fragments"
+    );
+    assert!(
+        helper.body.iter().any(|statement| calls(
+            &module,
+            statement,
+            "positional_uniform_tint_gamma"
+        )),
+        "positional uniform records retain their fragment residue"
     );
     let vertex = module
         .entry_points
@@ -284,34 +293,29 @@ fn uniform_cube_tints_return_before_fragment_biome_work() {
 }
 
 #[test]
-fn enhanced_and_shadow_cube_vertices_do_not_resolve_biome_tint() {
-    for definitions in [
-        &["ENHANCED"][..],
-        &["ENHANCED_SHADOW"][..],
-        &["OPAQUE_OVERDRAW"][..],
-    ] {
-        let source = shader_source::standalone(include_str!("../../src/chunk.wesl"), definitions);
-        let module = naga::front::wgsl::parse_str(&source).unwrap();
-        let vertex = module
-            .entry_points
-            .iter()
-            .find(|entry| entry.stage == naga::ShaderStage::Vertex)
-            .unwrap();
-        for name in ["uniform_biome_tint_gamma", "blended_biome_tint"] {
-            assert!(
-                !vertex
-                    .function
-                    .body
-                    .iter()
-                    .any(|statement| calls(&module, statement, name)),
-                "{definitions:?} vertex reaches {name}"
-            );
-        }
+fn overdraw_cube_vertices_do_not_resolve_biome_tint() {
+    let source =
+        shader_source::standalone(include_str!("../../src/chunk.wesl"), &["OPAQUE_OVERDRAW"]);
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let vertex = module
+        .entry_points
+        .iter()
+        .find(|entry| entry.stage == naga::ShaderStage::Vertex)
+        .unwrap();
+    for name in ["uniform_biome_tint_gamma", "blended_biome_tint"] {
+        assert!(
+            !vertex
+                .function
+                .body
+                .iter()
+                .any(|statement| calls(&module, statement, name)),
+            "vertex reaches {name}"
+        );
     }
 }
 
 #[test]
-fn uniform_cube_pixels_match_fragment_reference_and_mixed_fallback() {
+fn cube_pixels_match_fragment_reference_except_wide_mixed_faces() {
     render_fixture(false);
 }
 
@@ -492,73 +496,148 @@ impl Fixture {
     }
 }
 
-/// Checks either exact old pixels or observable admission without requiring the new varying in both.
+/// Checks reference pixels per record row, or observable admission without requiring the new varying in both.
 fn render_fixture(cache_admission: bool) {
-    let Some(gpu) = Gpu::for_fixture("uniform cube tint raster") else {
+    let Some(mut gpu) = Gpu::for_fixture("uniform cube tint raster") else {
         return;
     };
-    let fixture = Fixture::new(gpu, [16, 8]);
-    let gpu = &fixture.gpu;
-    let bindings = fixture.bindings(LIGHTMAP_BINDING);
-    let draw = |fragment| Draw {
-        fragment,
-        vertices: 0..CASES as u32 * 6,
-        bindings: &bindings,
-        blend: None,
-        write_depth: true,
-    };
-    let reference = source(true);
-    let candidate = source(false);
     if !cache_admission {
-        for fragment in ["fragment", "fragment_solid"] {
-            let expected = gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(fragment)]);
-            let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(fragment)]);
-            let mismatched = expected
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .zip(actual.as_chunks::<4>().0.iter())
-                .filter(|(left, right)| left != right)
-                .count();
-            assert_eq!(
-                mismatched, 0,
-                "{fragment}: cached and per-fragment tint must be identical"
-            );
-            assert!(
-                actual
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel != &actual[..4]),
-                "fixture must draw coloured terrain"
-            );
+        // Wide faces take the fragment residue; one-block faces, the vertex blend mixed records mesh as.
+        for extent in [[16, 8], [1, 1]] {
+            let fixture = Fixture::new(gpu, extent);
+            match_fragment_reference(&fixture, extent != [1, 1]);
+            gpu = fixture.gpu;
         }
         return;
     }
+    let fixture = Fixture::new(gpu, [16, 8]);
+    let gpu = &fixture.gpu;
+    let bindings = fixture.bindings(LIGHTMAP_BINDING);
     let markers = gpu.render_srgb(
-        &format!("{candidate}\n{MARKER}"),
+        &format!("{}\n{MARKER}", source(false)),
         "tint_cube_vertex",
-        &[draw("cache_marker")],
+        &[draw(&bindings, "cache_marker")],
     );
-    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
     for case in 0..CASES {
         let row = case / COLUMNS;
         let column = case % COLUMNS;
-        let offset = (((row * 2 + 1) * side / (ROWS * 2)) * side
-            + (column * 2 + 1) * side / (COLUMNS * 2))
-            * 4;
         let cached = row == 0 || (row == 1 && column >= 2) || row == 4;
         assert_eq!(
-            markers[offset + 3],
+            markers[cell_centre(case) + 3],
             if cached { 255 } else { 0 },
             "case {case}: uniform admission and fallback"
         );
     }
 }
 
+/// Byte offset of the pixel at the centre of `case`'s cell.
+fn cell_centre(case: usize) -> usize {
+    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+    let row = case / COLUMNS;
+    let column = case % COLUMNS;
+    (((row * 2 + 1) * side / (ROWS * 2)) * side + (column * 2 + 1) * side / (COLUMNS * 2)) * 4
+}
+
+/// Byte offsets of the pixels whose centres lie in the middle 80% of `case`'s cell on each axis.
+fn cell_interior(case: usize) -> impl Iterator<Item = usize> {
+    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+    let inside = move |pixel: usize, cells: usize, cell: usize| {
+        let at = (pixel as f32 + 0.5) * cells as f32 / side as f32 - cell as f32;
+        (0.1..0.9).contains(&at)
+    };
+    (0..side * side)
+        .filter(move |pixel| {
+            inside(pixel % side, COLUMNS, case % COLUMNS)
+                && inside(pixel / side, ROWS, case / COLUMNS)
+        })
+        .map(|pixel| pixel * 4)
+}
+
+/// Every fixture quad drawn through `fragment` with `bindings`.
+fn draw<'a>(bindings: &'a [wgpu::BindGroupEntry<'a>], fragment: &'a str) -> Draw<'a> {
+    Draw {
+        fragment,
+        vertices: 0..CASES as u32 * 6,
+        bindings,
+        blend: None,
+        write_depth: true,
+    }
+}
+
+/// Requires every record row to draw the per-fragment reference pixels, except that wide mixed
+/// faces, which the mesher never emits, must differ when `wide`.
+fn match_fragment_reference(fixture: &Fixture, wide: bool) {
+    let gpu = &fixture.gpu;
+    let bindings = fixture.bindings(LIGHTMAP_BINDING);
+    let reference = source(true);
+    let candidate = source(false);
+    for fragment in ["fragment", "fragment_solid"] {
+        let expected =
+            gpu.render_srgb(&reference, "tint_cube_vertex", &[draw(&bindings, fragment)]);
+        let actual = gpu.render_srgb(&candidate, "tint_cube_vertex", &[draw(&bindings, fragment)]);
+        assert!(
+            actual
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|pixel| pixel != &actual[..4]),
+            "fixture must draw coloured terrain"
+        );
+        if !wide {
+            // The identity view puts some face edges along the view ray, so seam seals reach
+            // 1/64 block into the neighbour the reference samples; compare each face's interior.
+            for case in 0..CASES {
+                let pixels: Vec<_> = cell_interior(case)
+                    .map(|at| (&expected[at..at + 4], &actual[at..at + 4]))
+                    .collect();
+                // Cutout texels alternate, so a fully discarded interior would draw one colour.
+                assert!(
+                    pixels.iter().any(|(_, pixel)| pixel != &pixels[0].1),
+                    "{fragment}: one-block case {case} must draw visible texels"
+                );
+                assert!(
+                    pixels.iter().all(|(left, right)| left == right),
+                    "{fragment}: one-block case {case} must match the fragment reference"
+                );
+            }
+            continue;
+        }
+        // Rows are the fixture records in order: normal uniform, swamp uniform, mixed,
+        // invalid magic, out-of-range uniform index, absent record.
+        let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+        let mut mismatched_by_row = [0usize; ROWS];
+        for (pixel, (left, right)) in expected
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(actual.as_chunks::<4>().0.iter())
+            .enumerate()
+        {
+            if left != right {
+                // Pixel centres own the fractional cell bands, as in the marker sampling.
+                mismatched_by_row[((pixel / side * 2 + 1) * ROWS) / (2 * side)] += 1;
+            }
+        }
+        for (row, mismatched) in mismatched_by_row.iter().enumerate() {
+            if row == 2 {
+                assert!(
+                    *mismatched > 0,
+                    "{fragment}: wide mixed faces must drop the fragment blend"
+                );
+            } else {
+                assert_eq!(
+                    *mismatched, 0,
+                    "{fragment}: row {row} tint must match the fragment reference"
+                );
+            }
+        }
+    }
+}
+
 /// One-block faces of mixed, swamp and invalid records take the vertex blend. The production
 /// bake kernel fills their cache entries, and reading them must draw exactly the uncached
-/// pixels; a zeroed cache computes in the vertex stage, and a valid entry is what the face draws.
+/// pixels; the cached vertex shader carries no blend, so a zeroed or cleared entry draws
+/// those faces untinted until its bake lands, and a valid entry is what the face draws.
 #[test]
 fn baked_one_block_tints_draw_the_uncached_blend() {
     let name = "one-block tint cache raster";
@@ -613,10 +692,6 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
     });
     let cached_source = source_with(false, &["TERRAIN_TINT_CACHE"], CACHED_LIGHTMAP_BINDING);
     let render = || gpu.render_srgb(&cached_source, "tint_cube_vertex", &[draw(&cached)]);
-    assert!(
-        render() == expected,
-        "a zeroed cache computes the blend in the vertex stage"
-    );
     bake(&fixture, &cache);
     let entries = read_words(gpu, &cache);
     let entries = entries.as_chunks::<4>().0;
@@ -633,6 +708,31 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
         render() == expected,
         "baked entries draw the uncached blend"
     );
+    // The untinted reference: every valid entry replaced by white, independently of what a
+    // zeroed or cleared entry draws.
+    let untinted_entries: Vec<u32> = entries
+        .iter()
+        .flat_map(|entry| {
+            if entry[3] == 1 {
+                [1.0_f32.to_bits(), 1.0_f32.to_bits(), 1.0_f32.to_bits(), 1]
+            } else {
+                *entry
+            }
+        })
+        .collect();
+    gpu.queue
+        .write_buffer(&cache, 0, bytemuck::cast_slice(&untinted_entries));
+    let untinted = render();
+    assert!(
+        untinted != expected,
+        "baked one-block faces draw a tint the untinted reference lacks"
+    );
+    gpu.queue
+        .write_buffer(&cache, 0, bytemuck::cast_slice(&vec![0; CASES * 4]));
+    assert!(
+        render() == untinted,
+        "a zeroed cache draws one-block faces untinted in the cached vertex shader"
+    );
     let poisoned: Vec<u32> = entries
         .iter()
         .flat_map(|entry| {
@@ -645,14 +745,22 @@ fn baked_one_block_tints_draw_the_uncached_blend() {
         .collect();
     gpu.queue
         .write_buffer(&cache, 0, bytemuck::cast_slice(&poisoned));
-    assert!(render() != expected, "faces draw their valid cache entries");
-    // A reused slot whose bake cannot run yet is cleared, and the vertex stage computes it.
+    let poisoned_render = render();
+    assert!(
+        poisoned_render != expected,
+        "faces draw their valid cache entries"
+    );
+    assert!(
+        poisoned_render != untinted,
+        "valid entries draw their own tint, not the untinted fallback"
+    );
+    // A reused slot whose bake cannot run yet is cleared, and draws untinted until it lands.
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     tint_bake_plan::clear(&mut encoder, &cache, &fixture_jobs(&cache));
     gpu.queue.submit([encoder.finish()]);
     assert!(
-        render() == expected,
-        "cleared entries draw the uncached blend"
+        render() == untinted,
+        "cleared entries draw untinted until their bake lands"
     );
 }
 
@@ -935,6 +1043,8 @@ const VERTEX: &str = r#"
     let quad = index / 6u;
     let corner = indices[index % 6u];
     var out = cube_vertex(quad * 4u + corner, quad);
+    let interpolation_error = 1.0 / 32768.0;
+    out.world_position.x += interpolation_error;
     let cell = vec2(f32(quad % u32(COLUMNS)), f32(quad / u32(COLUMNS)));
     let position = (cell + corners[corner]) / vec2(COLUMNS, ROWS);
     out.clip_position = vec4(position * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.5, 1.0);
@@ -953,7 +1063,7 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
             in.material_flags,
             in.biome_record,
             in.local_position - quad_shape_normal(in.quad_shape) * 0.001,
-            in.world_position - in.local_position,
+            vec3<f32>(chunk_origins(0u).value.xyz),
         ).rgb;
     }
     let native_colour = native_cube_colour(

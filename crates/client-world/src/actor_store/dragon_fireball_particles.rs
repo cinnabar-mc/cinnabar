@@ -23,7 +23,7 @@ impl ActorStore {
                 continue;
             }
             super::dragon_particles::push_effect(
-                &mut self.particle_effects,
+                &mut self.notices.particle_effects,
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {

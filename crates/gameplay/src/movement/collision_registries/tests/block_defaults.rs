@@ -3,16 +3,16 @@ use std::sync::Arc;
 
 use assets::NetworkIdMode::{Hashed, Sequential};
 
-use super::{BREG_V2225, active_content_registry_protocol, bind, custom_block, synthetic_preg};
+use super::{BREG_V2259, active_content_registry_protocol, bind, custom_block, synthetic_preg};
 
 /// Vanilla names read the carrier's first permutation, and session names read this
 /// session's first palette state until the next session replaces them.
 #[test]
 fn block_defaults_cover_vanilla_and_session_blocks_in_both_id_spaces() {
     let records =
-        assets::read_registry_for_protocol(BREG_V2225, active_content_registry_protocol()).unwrap();
-    let preg = synthetic_preg(active_content_registry_protocol(), BREG_V2225, &records);
-    let mut registries = bind(BREG_V2225, &preg, active_content_registry_protocol()).unwrap();
+        assets::read_registry_for_protocol(BREG_V2259, active_content_registry_protocol()).unwrap();
+    let preg = synthetic_preg(active_content_registry_protocol(), BREG_V2259, &records);
+    let mut registries = bind(BREG_V2259, &preg, active_content_registry_protocol()).unwrap();
 
     let wheat = records
         .iter()

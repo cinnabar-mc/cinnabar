@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "culling_tests.rs"]
 mod culling;
+#[path = "frame_tests.rs"]
+mod frames;
 #[path = "pack_texture_tests.rs"]
 mod pack_textures;
 
@@ -328,6 +330,66 @@ fn dropped_crossed_plants_use_sprites_while_falling_blocks_keep_their_model() {
     );
 }
 
+// The compiler codes a tilted component face as the block face nearest it, which is not its normal.
+#[test]
+fn falling_component_blocks_shade_tilted_faces_by_their_corners() {
+    let north = BlockFace::North.model_quad_face_id();
+    let tilted = assets::ModelQuad {
+        positions: [[256, 0, 128], [0, 0, 128], [0, 222, 0], [256, 222, 0]],
+        uvs: [[0, 0], [4096, 0], [4096, 4096], [0, 4096]],
+        material: 0,
+        flags: north,
+    };
+    // Wound inwards, as a mirrored model leaves a face whose code is exact.
+    let flat = assets::ModelQuad {
+        positions: [[0, 0, 0], [256, 0, 0], [256, 256, 0], [0, 256, 0]],
+        ..tilted
+    };
+    let normals = |flags: u32| {
+        let overlay = assets::BlockOverlay {
+            visuals: vec![assets::BlockVisual {
+                kind: VisualKind::Model,
+                support: assets::VisualSupport::Exact,
+                model_template: 0,
+                ..assets::BlockVisual::diagnostic(
+                    assets::BlockFlags::empty(),
+                    assets::ContributorRole::Primary,
+                )
+            }],
+            light_properties: vec![assets::LightProperties::default()],
+            materials: vec![assets::Material {
+                flags,
+                ..assets::Material::unvaried()
+            }],
+            model_templates: vec![assets::ModelTemplate {
+                quad_start: 0,
+                quad_count: 2,
+                flags: 0,
+            }],
+            model_quads: vec![tilted, flat],
+            ..Default::default()
+        };
+        let assets = RuntimeAssets::diagnostic()
+            .with_block_overlay(1, &overlay)
+            .unwrap();
+        let model = block_template(&assets, NetworkIdMode::Sequential, 1).unwrap();
+        let vertices = render_model::dropped_item::block_mesh(&model, 0, 16).unwrap();
+        [vertices[0].normal, vertices[6].normal].map(glam::Vec3::from_array)
+    };
+    let axis = glam::Vec3::NEG_Z;
+    let [turned, exact] = normals(assets::MATERIAL_FLAG_NORMAL_DIMMING);
+    assert!(
+        turned.abs_diff_eq(glam::Vec3::new(0.0, -0.5, -0.866), 1e-3),
+        "{turned}"
+    );
+    assert_eq!(exact, axis);
+    assert_eq!(
+        normals(0),
+        [axis; 2],
+        "ordinary models keep their authored normals"
+    );
+}
+
 use assets::{CompiledAssets, RegistryRecord};
 use std::fs;
 /// Compiles real barrel selectors with original opaque sprite artwork for held-consumer checks.
@@ -411,7 +473,7 @@ fn dropped_barrel_models_use_authored_carried_faces_for_both_id_modes() {
     });
     let sprite = assets::compose_block_item_sheet(&tiles).unwrap();
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[sprite],
             &[],
@@ -419,6 +481,9 @@ fn dropped_barrel_models_use_authored_carried_faces_for_both_id_modes() {
                 visual: assets::BlockVisualId(record.sequential_id),
                 sprite: 0,
             }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -465,11 +530,14 @@ fn carried_actor_blocks_use_world_art_once_a_pack_retextures_them() {
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[assets::compose_block_item_sheet(&tiles).unwrap()],
             &[],
             &[assets::IconBlockSheet { visual, sprite: 0 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -571,11 +639,14 @@ fn retextured_carried_cubes_without_a_world_model_keep_their_startup_faces() {
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[assets::compose_block_item_sheet(&tiles).unwrap()],
             &[],
             &[assets::IconBlockSheet { visual, sprite: 0 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -652,7 +723,7 @@ fn static_cube_items_prefer_session_artwork_and_retain_carried_fallbacks() {
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             runtime.provenance().source_manifest_sha256,
             &[assets::compose_block_item_sheet(&tiles).unwrap()],
             &[assets::IconEntry {
@@ -661,6 +732,9 @@ fn static_cube_items_prefer_session_artwork_and_retain_carried_fallbacks() {
                 sprite: 0,
             }],
             &[assets::IconBlockSheet { visual, sprite: 0 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )

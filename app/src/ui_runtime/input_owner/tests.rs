@@ -93,7 +93,7 @@ fn app_with(screens: &[Screen]) -> (App, Entity) {
         open(*screen, &mut runtime, &mut player);
     }
     let (network, packets) = client_runtime::network::NetworkHandle::<
-        crate::runtime::network::resource_packs::PackApplication,
+        client_packs::resource_packs::PackApplication,
     >::stub_capturing_packets();
     // Its packets are unread, and the capture stays alive so a screen's answer can be sent.
     Box::leak(Box::new(packets));
@@ -107,11 +107,11 @@ fn app_with(screens: &[Screen]) -> (App, Entity) {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .init_resource::<FrameInputOwner>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(mini_engine_presentation()))
+        .insert_resource(UiPresentationResource(Box::new(mini_engine_presentation())))
         .add_systems(
             Update,
             (
@@ -262,4 +262,32 @@ fn a_frame_is_read_only_by_what_owned_it_throughout() {
     assert!(!frame(Scene::SignEditor, Scene::Gameplay).reads(|scene| scene == Scene::Gameplay));
     assert!(frame(Scene::Container, Scene::ServerForm).covers(Scene::SignEditor));
     assert!(!frame(Scene::Container, Scene::Container).covers(Scene::SignEditor));
+}
+
+/// A tap that dismisses chat leaves that frame's keys, meant for the draft, out of gameplay.
+#[test]
+fn keys_of_the_frame_a_tap_dismisses_chat_open_nothing() {
+    for chat in [false, true] {
+        let (mut app, window) = if chat {
+            app_with(&[Screen::Chat])
+        } else {
+            app_with(&[])
+        };
+        app.add_systems(
+            Update,
+            (|mut runtime: ResMut<UiRuntimeResource>| {
+                runtime.dismiss_chat();
+            })
+            .after(decide_input_owner)
+            .before(drive_sign_editor),
+        );
+        press(&mut app, window, KeyCode::Slash, Some("/"));
+        app.update();
+        assert_eq!(is_open(&app, Screen::Chat), !chat);
+        if chat {
+            // Later systems read the held keys, such as Drop.
+            let keys = app.world().resource::<ButtonInput<KeyCode>>();
+            assert!(!keys.just_pressed(KeyCode::Slash));
+        }
+    }
 }

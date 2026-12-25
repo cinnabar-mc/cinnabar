@@ -8,7 +8,7 @@ fn packed_stream() -> (WorldStream, SubChunkKey) {
         .authority
         .update_block(key, BlockUpdate::new(8, 8, 8, 0, 1), 0)
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
     complete_one_light(&mut stream, [8.0; 3]);
     (stream, key)
@@ -132,7 +132,7 @@ fn independently_owned_packed_channels_and_provenance_reuse_equality() {
         );
     }
     stream.lighting.store.insert_known_air(key, previous);
-    stream.lighting.direct_sky.get_mut(&key).unwrap().mask = Arc::new(direct_bit([0, 5, 7]));
+    stream.lighting.sections.direct_sky_mut(key).mask = Arc::new(direct_bit([0, 5, 7]));
     let (completion, worker) = lighting::equality::work::measure(|| {
         prepare_output(&mut stream, key, replacement, direct_bit([0, 5, 7]))
     });
@@ -184,14 +184,9 @@ fn missing_or_invalid_prior_provenance_keeps_original_work_and_policy() {
         let neighbour = offset_sub_chunk_key(key, [-1, 0, 0]).unwrap();
         install_current_light(&mut stream, neighbour, 15, 15, false);
         if invalid {
-            stream
-                .lighting
-                .direct_sky
-                .get_mut(&key)
-                .unwrap()
-                .light_revision += 1;
+            stream.lighting.sections.direct_sky_mut(key).light_revision += 1;
         } else {
-            stream.lighting.direct_sky.remove(&key);
+            stream.lighting.sections.take_direct_sky(key);
         }
         let replacement = stream.lighting.store.light(key).unwrap().as_ref().clone();
         let (completion, worker) = lighting::equality::work::measure(|| {
@@ -203,12 +198,7 @@ fn missing_or_invalid_prior_provenance_keeps_original_work_and_policy() {
         assert!(solved.direct_sky_changed);
         assert_eq!(worker[0], LIGHT_NEIGHBOUR_OFFSETS.len());
         assert!(worker[1] > 0);
-        stream
-            .lighting
-            .waiters
-            .entry(key)
-            .or_default()
-            .insert(neighbour);
+        stream.lighting.waiters.await_input(key, neighbour);
         let before = stream.stats();
 
         let (_, owner) =
@@ -241,19 +231,14 @@ fn same_generation_mask_replacement_falls_back_for_gains_losses_and_equal_values
                 DirectSkyMask::Uniform(false)
             }
         };
-        stream.lighting.direct_sky.get_mut(&key).unwrap().mask = Arc::new(mask(captured));
+        stream.lighting.sections.direct_sky_mut(key).mask = Arc::new(mask(captured));
         let replacement = stream.lighting.store.light(key).unwrap().as_ref().clone();
         let completion = prepare_output(&mut stream, key, replacement, mask(captured));
         assert!(completion.result.as_ref().unwrap().equal_prior.is_some());
-        let direct = stream.lighting.direct_sky.get_mut(&key).unwrap();
+        let direct = stream.lighting.sections.direct_sky_mut(key);
         let revision = direct.light_revision;
         direct.mask = Arc::new(mask(current));
-        stream
-            .lighting
-            .waiters
-            .entry(key)
-            .or_default()
-            .insert(neighbour);
+        stream.lighting.waiters.await_input(key, neighbour);
         let before = stream.stats();
 
         let (_, owner) =
@@ -266,9 +251,9 @@ fn same_generation_mask_replacement_falls_back_for_gains_losses_and_equal_values
             !captured && current
         );
         assert_eq!(stream.stats().noop_light_jobs, before.noop_light_jobs + 1);
-        assert_eq!(stream.lighting.direct_sky[&key].light_revision, revision);
+        assert_eq!(stream.lighting.sections.sky(key).light_revision, revision);
         assert_eq!(
-            stream.lighting.direct_sky[&key].mask.as_ref(),
+            stream.lighting.sections.sky(key).mask.as_ref(),
             &mask(current)
         );
     }
@@ -293,12 +278,7 @@ fn same_generation_light_replacement_falls_back_for_gains_losses_and_equal_value
             .set(LightChannel::Block, 0, 5, 7, u8::try_from(value).unwrap())
             .unwrap();
         stream.lighting.store.insert_resident(key, current);
-        stream
-            .lighting
-            .waiters
-            .entry(key)
-            .or_default()
-            .insert(neighbour);
+        stream.lighting.waiters.await_input(key, neighbour);
         let before = stream.stats();
 
         let (_, owner) =
@@ -324,14 +304,9 @@ fn changed_or_removed_provenance_revision_rejects_equal_noop() {
         let (mut stream, key) = packed_stream();
         let completion = unchanged_completion(&mut stream, key);
         if remove {
-            stream.lighting.direct_sky.remove(&key);
+            stream.lighting.sections.take_direct_sky(key);
         } else {
-            stream
-                .lighting
-                .direct_sky
-                .get_mut(&key)
-                .unwrap()
-                .light_revision += 1;
+            stream.lighting.sections.direct_sky_mut(key).light_revision += 1;
         }
         let before = stream.stats();
 
@@ -379,7 +354,7 @@ fn edited_or_evicted_equal_completion_is_rejected_before_boundary_work() {
 fn equality_identity_does_not_retain_retired_snapshots() {
     let (mut stream, key) = packed_stream();
     let light = Arc::downgrade(stream.lighting.store.light(key).unwrap());
-    let direct = Arc::downgrade(&stream.lighting.direct_sky[&key].mask);
+    let direct = Arc::downgrade(&stream.lighting.sections.sky(key).mask);
     let completion = unchanged_completion(&mut stream, key);
     let prior = completion
         .result
@@ -390,7 +365,7 @@ fn equality_identity_does_not_retain_retired_snapshots() {
         .unwrap();
     assert!(prior.matches(
         stream.lighting.store.light(key),
-        stream.lighting.direct_sky.get(&key)
+        stream.lighting.sections.direct_sky(key)
     ));
 
     drop(stream);
@@ -405,11 +380,10 @@ fn changed_outputs_keep_original_worker_and_owner_boundary_work() {
     for case in 0..4 {
         let (mut stream, key) = packed_stream();
         if case == 3 {
-            stream.lighting.direct_sky.get_mut(&key).unwrap().mask =
-                Arc::new(direct_bit([0, 5, 7]));
+            stream.lighting.sections.direct_sky_mut(key).mask = Arc::new(direct_bit([0, 5, 7]));
         }
         let previous = stream.lighting.store.light(key).unwrap().clone();
-        let direct_before = stream.lighting.direct_sky[&key].mask.clone();
+        let direct_before = stream.lighting.sections.sky(key).mask.clone();
         let mut replacement = previous.as_ref().clone();
         if case < 2 {
             let level = replacement.get(LightChannel::Block, 0, 5, 7).unwrap();

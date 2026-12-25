@@ -418,6 +418,40 @@ fn dynamic_geometry_reclaims_staged_capacity() {
     assert!(builder.contains_geometry(dynamic));
 }
 
+/// A refused replacement empties its id, and the page it released serves the rest of the batch.
+#[test]
+fn refused_replacements_leave_no_superseded_mesh() {
+    let (kept, reused, added) = (EntityRigId(1), EntityRigId(2), EntityRigId(3));
+    for staged in [false, true] {
+        let mut builder =
+            ActorRigFrameBuilder::new([distinct(kept, 1.0, 6), distinct(reused, 2.0, 12)]).unwrap();
+        builder.catalog.maximum_vertices = builder.catalog.vertices.len();
+        if staged {
+            builder
+                .replace_pack_geometries(vec![pack_geometry(0, 12)])
+                .unwrap();
+        }
+        let revision = builder.catalog.revision;
+        builder.replace_geometries(vec![distinct(added, 3.0, 12), distinct(reused, 4.0, 24)]);
+        assert_ne!(builder.catalog.revision, revision, "staged {staged}");
+        assert!(!builder.contains_geometry(reused), "staged {staged}");
+        assert!(builder.contains_geometry(kept) && builder.contains_geometry(added));
+        let frame = builder.build(0.5, None, [draws(1, reused), draws(2, added)]);
+        assert_eq!(frame.instances.len(), 1);
+        assert_eq!(frame.manifest[0].rig, added);
+        assert_spans(&builder.catalog);
+
+        // The emptied id accepts a later mesh, and a repeated id keeps no earlier mesh.
+        let fitting = distinct(reused, 5.0, 12);
+        builder.replace_geometries(vec![distinct(added, 6.0, 24), fitting.clone()]);
+        assert_eq!(builder.geometry(reused), Some(&fitting));
+        assert!(!builder.contains_geometry(added));
+        builder.replace_geometries(vec![distinct(reused, 7.0, 6), distinct(reused, 8.0, 24)]);
+        assert!(!builder.contains_geometry(reused));
+        assert_spans(&builder.catalog);
+    }
+}
+
 /// Rejected poses neither claim fresh pack capacity nor protect a previously resident rig.
 #[test]
 fn invalid_staged_poses_cannot_starve_a_valid_draw() {

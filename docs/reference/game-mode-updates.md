@@ -107,13 +107,15 @@ Build or Mine, so a player without those grants still cannot edit. A deny marker
 refuses the edit. Without a marker, the ordinary game-mode rule stands. Neither
 marker affects item use, so doors, levers and containers still work above them.
 
-World builder authority is the WorldBuilder ability alone, as `Actor::isWorldBuilder`
-reads it through the ability layers; when no layer defines it, nobody has it,
-operators included. World builders bypass the
-Adventure rule and marker authority and can edit the marker blocks themselves, while
-Build and Mine still decide their edit. Marker hardness is -1; because the shared
-destroy carrier records them as breakable, Cinnabar substitutes that hardness so a
-destroy the gate admits without world builder authority makes no progress.
+Marker authority is the WorldBuilder ability, or the OperatorCommands ability while in
+Creative. Both read through the ability layers; when no layer defines them, nobody has
+them. Operator authority therefore follows the ability bit, not the permission level: a
+Creative player whose custom permissions keep operator commands qualifies, and a Survival
+operator does not. Both authorities bypass the Adventure rule and marker authority and can
+edit the marker blocks themselves, while Build and Mine still decide their edit. Marker
+hardness is -1; because the shared destroy carrier records them as breakable, Cinnabar
+substitutes that hardness so a destroy the gate admits without marker authority makes no
+progress.
 
 Cinnabar applies this rule to predicted placement, local destroy prediction and
 mod-requested breaks. Server-owned world changes, such as commands, pistons and

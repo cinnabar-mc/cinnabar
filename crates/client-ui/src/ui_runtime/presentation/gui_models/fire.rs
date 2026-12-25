@@ -70,7 +70,7 @@ impl UiPresentationRuntime {
         if start + pages.len() > MODEL_PAGES
             && self
                 .gui_models
-                .discard_optional_models(self.textures.dynamic_start() + MODEL_PAGE)
+                .discard_optional_models(self.images.textures.dynamic_start() + MODEL_PAGE)
         {
             start = self.gui_models.sources.pages.len();
         }
@@ -82,7 +82,7 @@ impl UiPresentationRuntime {
             );
             return;
         }
-        let first = (self.textures.dynamic_start() + MODEL_PAGE + start) as u16;
+        let first = (self.images.textures.dynamic_start() + MODEL_PAGE + start) as u16;
         for frame in &mut frames {
             frame.page += first;
         }
@@ -131,19 +131,9 @@ pub(super) fn native_player_overlay(actor: &client_world::ActorSnapshot) -> [f32
     if actor.status.overlay_active() {
         return [1.0, 0.0, 0.0, 0.25];
     }
-    let Some(ticks) = actor.status.on_fire_time() else {
-        return [0.0; 4];
-    };
-    let fade = if actor.is_on_fire() {
-        ticks as f32
-    } else {
-        client_world::FIRE_FADE_TICKS.saturating_sub(ticks) as f32
-    } / client_world::FIRE_FADE_TICKS as f32;
-    let blend = fade.clamp(0.0, 1.0);
-    let alpha = blend * blend * (3.0 - 2.0 * blend) * 0.7;
-    // This is the authored Molang pulse period in ticks, independent of the simulation rate.
-    let pulse = ((ticks as f32 / 20.0) * std::f32::consts::TAU).sin();
-    [0.8, 0.3 + (0.15 - 0.3) * pulse * pulse, 0.0, alpha]
+    actor.status.on_fire_time().map_or([0.0; 4], |ticks| {
+        actor_animation::default_on_fire_color(actor.is_on_fire(), ticks)
+    })
 }
 
 #[cfg(test)]

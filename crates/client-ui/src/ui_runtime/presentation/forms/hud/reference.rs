@@ -162,7 +162,7 @@ pub(super) fn hud_model(
             .hud()
             .actionbar_request()
             .map(|text| text.fifo_sequence),
-        tip: visible(runtime.hud().tip(), now).map(timed),
+        tip: runtime.hud().tip_request().map(timed),
         item_name: item_name.filter(|_| popup.is_none()),
         popup,
         jukebox_popup: visible(runtime.hud().jukebox_popup(), now)
@@ -272,8 +272,6 @@ pub(super) fn sidebar_model(
                 (bounded_visible_text(&row.label).to_owned(), score)
             })
             .collect(),
-        background_opacity: SIDEBAR_OPACITY,
-        title_background_opacity: SIDEBAR_TITLE_OPACITY,
     }
 }
 

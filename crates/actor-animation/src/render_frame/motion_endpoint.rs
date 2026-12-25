@@ -33,7 +33,7 @@ impl MotionEndpointState {
         &'a self,
         base: evaluation::Evaluator<'a>,
         state: &ActorRigState,
-        (amount, swing): (f32, Option<f32>),
+        (amount, swing, moving): (f32, Option<f32>, super::sampling::Moving),
         camera: Option<&'a ActorTickContext>,
         publish: bool,
         budget: &mut EvalBudget<'_>,
@@ -64,7 +64,13 @@ impl MotionEndpointState {
             budget,
         )?;
         if let Some(script) = evaluator.assets.rig_bindings()[state.rig_binding].pre_animation {
-            evaluator.run(script as usize, &mut variables, 0.0, budget)?;
+            super::sampling::run_setup(
+                &evaluator,
+                script as usize,
+                moving,
+                &mut variables,
+                budget,
+            )?;
         }
         if state.complete_spear_variables {
             evaluator.layout.engine.spear.apply(

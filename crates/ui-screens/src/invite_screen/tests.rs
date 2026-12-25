@@ -96,19 +96,6 @@ fn checkboxes_route_to_their_own_list_and_row() {
 }
 
 #[test]
-fn the_pause_invite_button_answers_only_while_hosting() {
-    let mut pause = MenuView::new(true, "Host".to_owned());
-    pause.screen = MenuScreen::Pause;
-    let invite = region(HitKind::Button, Some("button.menu_invite_players"), None);
-    assert_eq!(action_for(&pause, &invite), None);
-    pause.hosting = true;
-    assert_eq!(
-        action_for(&pause, &invite),
-        Some(MenuAction::Invite(Action::Open))
-    );
-}
-
-#[test]
 fn the_send_button_counts_the_picks() {
     let none = |_: &str| -> Option<Arc<str>> { None };
     assert_eq!(super::send_label(0, &none), super::SEND);
@@ -129,7 +116,7 @@ fn render(view: &MenuView) -> Option<json_ui::ScreenRender> {
             .map(|file| (&*file.path, &*file.bytes)),
     )
     .ok()?;
-    let screen = screen_data(view, &|_| None, 0)?;
+    let screen = screen_data(view, &|_| None)?;
     let env = json_ui::LayoutEnv {
         text: &crate::test_support::FixedText,
         textures: &crate::test_support::NoTextures,

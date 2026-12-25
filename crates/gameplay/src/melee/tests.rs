@@ -1,6 +1,7 @@
+use hashbrown::HashMap;
 use protocol_ids::ActorDataKey;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use client_world::{ActorSnapshot, WorldAuthority};
 use protocol::test_support::transactions::observe_transaction;
@@ -181,7 +182,9 @@ pub(super) fn press(input_mode: PlayerInputMode) -> PressContext {
                 .unwrap(),
         }),
         swing_duration: 6,
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1_000,
     }
 }
@@ -200,18 +203,22 @@ const ZOMBIE: Crosshair = Crosshair::Actor(ActorHit {
 });
 
 #[test]
-fn one_press_attacks_once_before_its_swing_and_held_frames_do_nothing() {
+fn one_press_swings_around_one_attack_and_held_frames_do_nothing() {
     let mut runtime = MeleeRuntime::default();
     let mut swings = SwingTracker::default();
     assert!(runtime.observe_input(true, true));
     let outcome = runtime.resolve(ZOMBIE, &press(PlayerInputMode::Mouse), &mut swings);
     assert_eq!(
         kinds(&outcome.packets),
-        ["InventoryTransactionPacket", "AnimatePacket"]
+        [
+            "AnimatePacket",
+            "InventoryTransactionPacket",
+            "AnimatePacket"
+        ]
     );
     assert!(!outcome.missed_swing);
     assert!(runtime.actor_in_front());
-    assert!(runtime.blocks_use_at(1_199) && !runtime.blocks_use_at(1_200));
+    assert!(runtime.blocks_use_at(1_200) && !runtime.blocks_use_at(1_201));
     for _ in 0..5 {
         assert!(runtime.observe_input(false, true));
         let held = runtime.resolve(ZOMBIE, &press(PlayerInputMode::Mouse), &mut swings);
@@ -270,7 +277,7 @@ fn a_sizeless_player_is_picked() {
         uuid: [6; 16],
         username: "p".into(),
     };
-    let hit = pick_actor([player].iter(), None, EYE, NORTH, 5.7).unwrap();
+    let hit = pick_actor([player].iter(), EYE, NORTH, 5.7).unwrap();
     assert_eq!(hit.runtime_id, 6);
 }
 
@@ -286,7 +293,7 @@ fn a_press_deferred_on_unavailable_block_evidence_is_bounded() {
         &press(PlayerInputMode::Mouse),
         &mut SwingTracker::default(),
     );
-    assert_eq!(outcome.packets.len(), 2, "the deferred press still attacks");
+    assert_eq!(outcome.packets.len(), 3, "the deferred press still attacks");
 
     runtime.observe_input(true, true);
     runtime.defer(50);
@@ -615,7 +622,7 @@ fn assert_published_press_retry(crosshair: Crosshair, duration: i32) {
         );
         if let Crosshair::Actor(hit) = crosshair {
             let observed =
-                observe_transaction(&packets[0]).expect("the actor transaction precedes its swing");
+                observe_transaction(&packets[1]).expect("the actor transaction follows its swing");
             let transaction = observed
                 .actor_use()
                 .expect("the original actor attack survives backpressure");
@@ -883,13 +890,18 @@ fn assert_fresh_published_press_waits(crosshair: Crosshair, foreign_retry: bool)
     );
     assert_eq!(swings.take_started(), None);
     press.tick += 1;
+    press.now_millis += 201;
     let missed = resolve_and_send(&mut runtime, &mut swings, crosshair, &press, 2, |packets| {
         assert_eq!(
             kinds(&packets),
             if crosshair == Crosshair::Miss {
                 vec!["AnimatePacket"]
             } else {
-                vec!["InventoryTransactionPacket", "AnimatePacket"]
+                vec![
+                    "AnimatePacket",
+                    "InventoryTransactionPacket",
+                    "AnimatePacket",
+                ]
             }
         );
         Ok(())

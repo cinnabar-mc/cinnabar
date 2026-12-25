@@ -623,7 +623,7 @@ fn spears_and_tridents_keep_native_hands_in_both_views_and_reload_cleanly() {
         }
         runtime.set_pack_layer(None);
         assert!(!runtime.uses_native_item_mesh(identifier, true));
-        assert!(runtime.native_meshes.is_empty());
+        assert!(runtime.rigs.native.is_empty());
     }
 }
 

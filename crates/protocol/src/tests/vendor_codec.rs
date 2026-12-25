@@ -1,8 +1,8 @@
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     ClientboundDataDrivenUIReload, MapInfoRequest, NetworkChunkPublisherUpdate,
 };
-use bedrock_protocol_1_26_60::types::{ChunkPos, PixelRequest};
-use bedrock_protocol_1_26_60::wire::{self, Decode, Encode};
+use bedrock_protocol_1_26_70::types::{ChunkPos, PixelRequest};
+use bedrock_protocol_1_26_70::wire::{self, Decode, Encode};
 
 /// Empty elements need no payload bytes, but their count still obeys reader limits.
 #[test]

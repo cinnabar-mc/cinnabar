@@ -3,10 +3,12 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::OnceLock};
 
-use crate::{BlockEntityRouteKind, NetworkIdMode, RuntimeAssets, VisualKind};
+use crate::{
+    BlockEntityRouteKind, NetworkIdMode, RuntimeAssets, VisualKind, registry::RegistryIdentity,
+};
 
 /// The generated routing table owned by the active block registry.
-pub const BLOCK_ENTITY_FACTS_PATH: &str = "crates/assets/data/block-entities-v2225.json";
+pub const BLOCK_ENTITY_FACTS_PATH: &str = "crates/assets/data/block-entities-v2259.json";
 
 /// The renderer that consumes an admitted block entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -143,15 +145,37 @@ pub struct BlockEntityFacts {
     blocks: HashMap<Box<str>, usize>,
 }
 
+impl BlockEntityFactsPayload {
+    /// Rejects a table generated from another registry than the one with digest `hash`.
+    fn check_registry(&self, hash: &[u8; 32]) -> Result<(), String> {
+        let digest: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        if self.schema != 1 || self.registry_sha256 != digest {
+            return Err("block-entity registry binding mismatch".into());
+        }
+        Ok(())
+    }
+}
+
 impl BlockEntityFacts {
     /// Loads the committed table once and verifies its exact registry binding.
     pub fn pinned() -> &'static Self {
         static FACTS: OnceLock<BlockEntityFacts> = OnceLock::new();
         FACTS.get_or_init(|| {
-            let bytes = include_bytes!("../../data/block-entities-v2225.json");
-            Self::decode(bytes, crate::pinned_block_registry_bytes())
+            serde_json::from_slice(include_bytes!("../../data/block-entities-v2259.json"))
+                .map_err(|e| e.to_string())
+                .and_then(Self::bind_pinned)
                 .expect("valid generated block-entity facts; regenerate with registryc")
         })
+    }
+
+    /// Binds a table to the pinned registry, rejecting one stamped for another protocol.
+    pub(crate) fn bind_pinned(payload: BlockEntityFactsPayload) -> Result<Self, String> {
+        if payload.protocol != crate::active_content_registry_protocol() {
+            return Err("block-entity table is for another protocol".into());
+        }
+        let hash = crate::pinned_world_provenance().block_registry_sha256;
+        payload.check_registry(&hash)?;
+        Self::bind(payload, hash, crate::registry::pinned_block_identities())
     }
 
     /// Rejects another palette, invalid state identities, duplicate bindings or empty routes.
@@ -160,13 +184,19 @@ impl BlockEntityFacts {
         let payload: BlockEntityFactsPayload =
             serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
         let hash: [u8; 32] = Sha256::digest(registry).into();
-        if payload.schema != 1
-            || payload.registry_sha256 != format!("{:x}", Sha256::digest(registry))
-        {
-            return Err("block-entity registry binding mismatch".into());
-        }
+        payload.check_registry(&hash)?;
         let records = crate::read_registry_for_protocol(registry, payload.protocol)
             .map_err(|e| e.to_string())?;
+        let identities: Box<[_]> = records.iter().map(Into::into).collect();
+        Self::bind(payload, hash, &identities)
+    }
+
+    /// Indexes a table already checked against the registry with digest `hash`.
+    fn bind(
+        payload: BlockEntityFactsPayload,
+        hash: [u8; 32],
+        records: &[RegistryIdentity<'_>],
+    ) -> Result<Self, String> {
         if !payload
             .entries
             .windows(2)
@@ -186,10 +216,7 @@ impl BlockEntityFacts {
                 .ok_or("invalid block-entity entry")?;
             if record.sequential_id != state.sequential_id
                 || record.network_hash != state.network_hash
-                || !entry
-                    .backing_blocks
-                    .iter()
-                    .any(|name| name == record.name.as_ref())
+                || !entry.backing_blocks.iter().any(|name| name == record.name)
                 || states[state.sequential_id as usize]
                     .replace(*state)
                     .is_some()

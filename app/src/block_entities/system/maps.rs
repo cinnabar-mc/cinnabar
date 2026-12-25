@@ -5,7 +5,8 @@ use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 
 use super::BlockEntityRuntime;
-use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
+use client_packs::resource_packs::PackApplication;
+use session_world::ClientWorld;
 
 /// Requests each missing held or framed map once per session after output admission.
 pub(super) fn request_missing_maps(
@@ -19,7 +20,7 @@ pub(super) fn request_missing_maps(
         runtime.missing_maps.clear();
         return;
     };
-    let Some(stream) = world.stream.as_ref() else {
+    let Some(stream) = world.stream() else {
         runtime.missing_maps.clear();
         return;
     };
@@ -42,7 +43,7 @@ pub(super) fn request_missing_maps(
     runtime.missing_maps.extend(held);
     runtime.missing_maps.sort_unstable();
     runtime.missing_maps.dedup();
-    let Some(stream) = world.stream.as_mut() else {
+    let Some(stream) = world.stream_mut() else {
         return;
     };
     for id in std::mem::take(&mut runtime.missing_maps) {

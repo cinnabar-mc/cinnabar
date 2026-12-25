@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 use {super::super::*, launcher::menu::MenuView};
 
 pub(in crate::ui_runtime::presentation) struct RetainedMenu {
-    view: Arc<MenuView>,
+    pub(in crate::ui_runtime::presentation) view: Arc<MenuView>,
     frame: ([u32; 2], f32, SafeArea),
     font: Arc<RuntimeFontCatalog>,
     textures: Arc<UiRenderTextureArray>,
@@ -23,7 +23,7 @@ impl UiPresentationRuntime {
         if runtime.session.experiences.active || runtime.session.experiences.holds_world_entry() {
             return None;
         }
-        let view = self.menu_view.as_deref()?;
+        let view = self.menu.menu_view.as_deref()?;
         (view.visible
             && !view.touch_editor_open
             && !view.over_world
@@ -45,14 +45,7 @@ impl UiPresentationRuntime {
                 && !view.mods.library.update_progress.is_empty())
             && view.disconnect_message.is_none()
             && !view.auth_state.awaiting_browser()
-            && !(view.screen == MenuScreen::Home
-                && view
-                    .feeds
-                    .home
-                    .live_event
-                    .as_ref()
-                    .is_some_and(|event| event.countdown))
-            && !(view.screen == MenuScreen::Home && self.player_preview_icon.is_some())
+            && !(view.screen == MenuScreen::Home && self.preview.player_preview_icon.is_some())
             && self.loading_stage.is_none()
             && !runtime.session.chat_focused
             && !runtime.session.inventory_open
@@ -75,22 +68,26 @@ impl UiPresentationRuntime {
         runtime: &UiRuntime,
         frame: ([u32; 2], f32, SafeArea),
     ) -> Option<UiRenderInput> {
-        self.last_frame.as_ref()?;
+        self.publication.last_frame.as_ref()?;
         let view = self.retainable_menu(runtime)?;
-        let saved = self.retained_menu.as_ref()?;
-        ((Arc::ptr_eq(&saved.view, self.menu_view.as_ref()?) || saved.view.as_ref() == view)
+        let saved = self.menu.retained_menu.as_ref()?;
+        ((Arc::ptr_eq(&saved.view, self.menu.menu_view.as_ref()?) || saved.view.as_ref() == view)
             && saved.frame == frame
             && saved.scale == self.gui_scale_preference
-            && Arc::ptr_eq(&saved.font, &self.font)
-            && Arc::ptr_eq(&saved.textures, &self.textures)
+            && Arc::ptr_eq(&saved.font, &self.text.font)
+            && Arc::ptr_eq(&saved.textures, &self.images.textures)
             && Arc::ptr_eq(&saved.settings, &self.screen_settings)
             && saved.text_generation == runtime.text_generation()
             && saved.session == runtime.session_id()
             && saved.look == self.screens.oreui.look
-            && saved.offsets == *self.menu_scrolls.offsets()
-            && !self.menu_scrolls.active()
-            && !self.screens.oreui.transitions.active(self.clock.seconds()))
-        .then(|| self.last_input.clone())
+            && saved.offsets == *self.menu.menu_scrolls.offsets()
+            && !self.menu.menu_scrolls.active()
+            && !self
+                .screens
+                .oreui
+                .transitions
+                .active(self.time.clock.seconds()))
+        .then(|| self.publication.last_input.clone())
         .flatten()
     }
 
@@ -101,26 +98,30 @@ impl UiPresentationRuntime {
         frame: ([u32; 2], f32, SafeArea),
     ) {
         // Only a retainable menu reads the transition clock.
-        let view = if self.last_frame.is_some()
-            && !self.menu_scrolls.active()
+        let view = if self.publication.last_frame.is_some()
+            && !self.menu.menu_scrolls.active()
             && self.retainable_menu(runtime).is_some()
-            && !self.screens.oreui.transitions.active(self.clock.seconds())
+            && !self
+                .screens
+                .oreui
+                .transitions
+                .active(self.time.clock.seconds())
         {
-            self.menu_view.as_ref().map(Arc::clone)
+            self.menu.menu_view.as_ref().map(Arc::clone)
         } else {
             None
         };
-        self.retained_menu = view.map(|view| RetainedMenu {
+        self.menu.retained_menu = view.map(|view| RetainedMenu {
             view,
             frame,
-            font: Arc::clone(&self.font),
-            textures: Arc::clone(&self.textures),
+            font: Arc::clone(&self.text.font),
+            textures: Arc::clone(&self.images.textures),
             settings: Arc::clone(&self.screen_settings),
             text_generation: runtime.text_generation(),
             session: runtime.session_id(),
             scale: self.gui_scale_preference,
             look: self.screens.oreui.look,
-            offsets: self.menu_scrolls.offsets().clone(),
+            offsets: self.menu.menu_scrolls.offsets().clone(),
         });
     }
 }

@@ -5,7 +5,7 @@ use client_ui::ui_runtime::scene_stack::Scene;
 
 use super::emotes::{EmoteIdentity, local_emote_identity};
 use super::input_owner::top_scene;
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// Screen drivers whose work on a frame without raw input, with gameplay on top, the menu
 /// hidden and no editor, emote or mob effects screen open, requested or playing, is only to
@@ -50,7 +50,7 @@ pub(crate) fn screen_readers_due(
         || runtime.mob_effect_screen().is_open()
         || world
             .as_deref()
-            .and_then(|world| world.stream.as_ref())
+            .and_then(|world| world.stream())
             .is_some_and(|stream| stream.authority().has_pending_sign_edit())
         || top_scene(&runtime, &player, menu.as_deref()) != Scene::Gameplay;
     let due = busy || *busy_before;

@@ -25,14 +25,14 @@ func TestActiveSharedCarriersRegenerateWithoutExternalSources(t *testing.T) {
 	root := filepath.Join("..", "..")
 	temp := t.TempDir()
 	breg, lreg, manifest := filepath.Join(temp, "block.bin"), filepath.Join(temp, "light.bin"), filepath.Join(temp, "projection.json")
-	if err := writeV2225BlockProjection(filepath.Join(root, "crates/assets/data/block-registry-v1001.bin"), filepath.Join(root, v2225RetailItemsPath), breg, lreg, manifest); err != nil {
+	if err := writeV2259BlockProjection(filepath.Join(root, "crates/assets/data/block-registry-v1001.bin"), filepath.Join(root, v2259RetailItemsPath), breg, lreg, manifest); err != nil {
 		t.Fatal(err)
 	}
 	physics := filepath.Join(temp, "physics.bin")
-	if err := writeV2225PhysicsProjection(breg, physics, "", manifest); err != nil {
+	if err := writeV2259PhysicsProjection(breg, physics, "", manifest); err != nil {
 		t.Fatal(err)
 	}
-	for _, pair := range [][2]string{{breg, v2225BlockOutputPath}, {lreg, v2225LightOutputPath}, {manifest, "assets/block-projection-v2225.json"}, {physics, v2225PhysicsOutputPath}} {
+	for _, pair := range [][2]string{{breg, v2259BlockOutputPath}, {lreg, v2259LightOutputPath}, {manifest, "assets/block-projection-v2259.json"}, {physics, v2259PhysicsOutputPath}} {
 		actual, err := os.ReadFile(pair[0])
 		if err != nil {
 			t.Fatal(err)

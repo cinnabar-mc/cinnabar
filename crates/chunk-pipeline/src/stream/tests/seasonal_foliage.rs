@@ -24,7 +24,7 @@ fn seasonal_roof_add_remove_invalidates_only_leaf_meshes_below_in_the_same_colum
             .authority
             .commit_sub_chunk(key, uniform_sub_chunk(1))
             .unwrap();
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
         let generation = stream.mark_dirty_exact(key, Instant::now());
         assert!(stream.register_mesh_dependency_mask(
             key,
@@ -32,20 +32,20 @@ fn seasonal_roof_add_remove_invalidates_only_leaf_meshes_below_in_the_same_colum
             MeshDependencyMask::default().with_seasonal_foliage(key != plain)
         ));
     }
-    stream.mesh_jobs.pending.clear();
-    let plain_generation = stream.revisions.dirty(plain).unwrap().revision;
-    let neighbour_generation = stream.revisions.dirty(neighbor).unwrap().revision;
+    stream.mesh.mesh_jobs.pending.clear();
+    let plain_generation = stream.mesh.revisions.dirty(plain).unwrap().revision;
+    let neighbour_generation = stream.mesh.revisions.dirty(neighbor).unwrap().revision;
     for _mutation in ["add roof", "remove roof"] {
-        let previous = stream.revisions.dirty(leaf).unwrap().revision;
+        let previous = stream.mesh.revisions.dirty(leaf).unwrap().revision;
         stream.mark_live_mutation_changed(above, Instant::now(), false);
-        let current = stream.revisions.dirty(leaf).unwrap().revision;
+        let current = stream.mesh.revisions.dirty(leaf).unwrap().revision;
         assert_ne!(current, previous);
         assert_eq!(
-            stream.revisions.dirty(plain).unwrap().revision,
+            stream.mesh.revisions.dirty(plain).unwrap().revision,
             plain_generation
         );
         assert_eq!(
-            stream.revisions.dirty(neighbor).unwrap().revision,
+            stream.mesh.revisions.dirty(neighbor).unwrap().revision,
             neighbour_generation
         );
         assert!(stream.register_mesh_dependency_mask(
@@ -53,7 +53,7 @@ fn seasonal_roof_add_remove_invalidates_only_leaf_meshes_below_in_the_same_colum
             current,
             MeshDependencyMask::default().with_seasonal_foliage(true)
         ));
-        stream.mesh_jobs.pending.clear();
+        stream.mesh.mesh_jobs.pending.clear();
     }
 }
 

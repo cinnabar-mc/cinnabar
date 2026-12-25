@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::{camera::ScriptedCamera, capture::Recording};
 use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalViewPose,
-    client_shell::menu::MenuRuntime,
+    client_presentation::local_player::LocalViewPose, client_shell::menu::MenuRuntime,
+    session_world::ClientWorld,
 };
 
 /// Waits without a timeout give up after this long so a controller is never wedged.
@@ -81,8 +81,7 @@ fn evaluate(world: &World, condition: &Condition) -> Result<Value, String> {
         Condition::ChunksLoaded { radius } => {
             let stream = world
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .ok_or("no world yet")?;
             let radius = u16::try_from(*radius).unwrap_or(u16::MAX);
             let position = world.get_resource::<LocalViewPose>().map_or_else(
@@ -132,18 +131,26 @@ fn evaluate(world: &World, condition: &Condition) -> Result<Value, String> {
         Condition::InventoryReady | Condition::InventorySettled => {
             super::inventory::evaluate(world, condition)
         }
+        Condition::Ticks { .. }
+        | Condition::Grounded { .. }
+        | Condition::Moved { .. }
+        | Condition::Dimension { .. }
+        | Condition::Health { .. }
+        | Condition::Item { .. }
+        | Condition::Chat { .. }
+        | Condition::Form { .. } => Err("evaluated only by the renderer-free client".to_owned()),
     }
 }
 
 fn player_position(world: &World) -> Option<[f32; 3]> {
-    let stream = world.resource::<ClientWorld>().stream.as_ref()?;
+    let stream = world.resource::<ClientWorld>().stream()?;
     Some(stream.authority().resolved_server_position().position)
 }
 
 /// The local player's integer skin ID actor metadata, which `query.skin_id` reads, once the
 /// server has sent it.
 fn local_skin_id(world: &World) -> Option<i64> {
-    let stream = world.resource::<ClientWorld>().stream.as_ref()?;
+    let stream = world.resource::<ClientWorld>().stream()?;
     let key = protocol_ids::ActorDataKey::SkinID.wire_value();
     match stream.authority().local_actor()?.metadata.get(&key)? {
         protocol::ActorMetadataValue::Byte(value) => Some(i64::from(*value)),
@@ -173,7 +180,7 @@ fn screens(world: &World) -> Vec<String> {
 }
 
 fn actors(world: &World) -> Vec<Value> {
-    let Some(stream) = world.resource::<ClientWorld>().stream.as_ref() else {
+    let Some(stream) = world.resource::<ClientWorld>().stream() else {
         return Vec::new();
     };
     let eye = world
@@ -253,7 +260,7 @@ fn visible_parts<'a>(
 }
 
 fn player_motion(world: &World) -> Option<Value> {
-    let stream = world.get_resource::<ClientWorld>()?.stream.as_ref()?;
+    let stream = world.get_resource::<ClientWorld>()?.stream()?;
     let player = world.get_resource::<client_state::PlayerRuntime>()?;
     let physics = world.get_resource::<client_interaction::movement::LocalPhysicsController>()?;
     let authority = stream.authority();
@@ -302,9 +309,9 @@ fn player_motion(world: &World) -> Option<Value> {
         "jump_held": jump_held,
         "flying": player.facts.game_mode_capabilities().map(|abilities| abilities.flight.is_flying()),
         "dimension_transfer": world.get_resource::<ClientWorld>()
-            .map(|world| world.dimension_transfer.active()),
+            .map(|world| world.dimension_transfer_active()),
         "respawn_input_held": world.get_resource::<ClientWorld>()
-            .map(|world| world.respawn.input_held()),
+            .map(|world| world.respawn_holds_input()),
         "mount_unique_id": player.facts.mount_unique_id(),
         "java": {
             "walked": java.walked,
@@ -318,7 +325,7 @@ fn player_motion(world: &World) -> Option<Value> {
 
 pub(super) fn snapshot(world: &World) -> Value {
     let view = world.get_resource::<LocalViewPose>();
-    let stream = world.resource::<ClientWorld>().stream.as_ref();
+    let stream = world.resource::<ClientWorld>().stream();
     let health = world
         .get_resource::<UiRuntimeResource>()
         .and_then(|ui| ui.hud().health())
@@ -363,6 +370,8 @@ pub(super) fn snapshot(world: &World) -> Value {
         "hud": world.get_resource::<UiRuntimeResource>().map(|ui| hud_snapshot(ui.hud())),
         "java_animations": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
             .map(|settings| settings.feel().java_animations),
+        "combat_visuals": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
+            .map(|settings| format!("{:?}", settings.feel().combat_visuals)),
         "perspective": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
             .map(|settings| format!("{:?}", settings.perspective())),
         "view_tilt": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
@@ -429,22 +438,26 @@ pub(super) fn snapshot(world: &World) -> Value {
             "skips": format!("{:?}", camera.skips()),
         })),
         "aim_assist": aim_assist(world),
-        "cave_visibility": world.get_resource::<crate::runtime::visibility::CaveVisibilityCache>()
-            .map(crate::runtime::visibility::CaveVisibilityCache::telemetry_snapshot),
+        "cave_visibility": world.get_resource::<session_world::visibility::CaveVisibilityCache>()
+            .map(session_world::visibility::CaveVisibilityCache::telemetry_snapshot),
         "recording": world.get_resource::<Recording>().map(Recording::summary),
         "game_seconds": world.resource::<Time>().elapsed_secs_f64(),
         "frame_count": world.get_resource::<bevy::diagnostic::FrameCount>().map(|count| count.0),
-        "placement_frames": world.get_resource::<client_interaction::block_use::BlockUseRuntime>().map(|runtime| json!({
-            "committed": runtime.prediction_frames.committed_frame,
-            "staged": runtime.prediction_frames.staged_frame,
-            "upload_acknowledged": runtime.prediction_frames.upload_acknowledged_frame,
-        })),
     });
     // Keep added diagnostics outside the large snapshot macro's expansion budget.
+    snapshot["placement_frames"] = json!(
+        world
+            .get_resource::<client_interaction::block_use::BlockUseRuntime>()
+            .map(|runtime| json!({
+                "committed": runtime.prediction_frames.committed_frame,
+                "staged": runtime.prediction_frames.staged_frame,
+                "upload_acknowledged": runtime.prediction_frames.upload_acknowledged_frame,
+            }))
+    );
     snapshot["frame_stats"] = frame_stats(world);
     snapshot["terrain_culling"] = json!({
         "occlusion_enabled": world.get_resource::<render_scene::ChunkOcclusionCulling>().map(|preference| preference.0),
-        "sections": world.get_resource::<crate::runtime::visibility::CaveVisibilityCache>().map(|cache| json!({
+        "sections": world.get_resource::<session_world::visibility::CaveVisibilityCache>().map(|cache| json!({
             "resident": cache.rendered.len(),
             "cave_visible": cache.visible_rendered,
         })),

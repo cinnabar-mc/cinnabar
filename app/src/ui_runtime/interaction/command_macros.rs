@@ -1,15 +1,16 @@
 //! Macro presses consume one control even when the chat queue cannot accept a send.
-use bevy::prelude::MouseButton;
+use bevy::prelude::{MouseButton, ResMut};
 use client_ui::ui_runtime::UiRuntime;
 use semantic_input::PhysicalControl;
 
 use crate::semantic_controls::SemanticInputRuntime;
-use client_shell::menu::MenuRuntime;
+use client_shell::{menu::MenuRuntime, ui_resources::UiRuntimeResource};
 
-/// Sends the matching gameplay macro and retires only its sampled control.
+/// Sends the matching gameplay macro and retires only its sampled control. A press that runs no
+/// macro leaves the runtime unchanged.
 pub(super) fn dispatch(
     menu: Option<&MenuRuntime>,
-    runtime: &mut UiRuntime,
+    runtime: &mut ResMut<UiRuntimeResource>,
     player: &player_state::PlayerState,
     modifiers: semantic_input::ModifierChord,
     control: Option<PhysicalControl>,
@@ -49,7 +50,7 @@ pub(in crate::ui_runtime) fn command(
 /// Matches pointer presses using the same binding codes as capture and gameplay.
 pub(super) fn dispatch_mouse(
     menu: Option<&MenuRuntime>,
-    runtime: &mut UiRuntime,
+    runtime: &mut ResMut<UiRuntimeResource>,
     player: &player_state::PlayerState,
     modifiers: semantic_input::ModifierChord,
     button: MouseButton,

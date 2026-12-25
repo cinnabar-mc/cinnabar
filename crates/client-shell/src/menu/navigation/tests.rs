@@ -37,10 +37,10 @@ fn chat_settings_back_returns_to_the_world_without_pause() {
 #[test]
 fn a_loaded_self_profile_can_open_dressing_room_from_keyboard_focus() {
     let mut menu = MenuRuntime::new(true, 2, "BugTest".into());
-    menu.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);
-    menu.feeds.profile.loaded = true;
-    menu.feeds.profile.avatar_loaded = true;
-    menu.feeds.profile.featured_screenshot_loaded = true;
+    menu.account.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);
+    menu.catalog.feeds.profile.loaded = true;
+    menu.catalog.feeds.profile.avatar_loaded = true;
+    menu.catalog.feeds.profile.featured_screenshot_loaded = true;
     menu.activate(MenuAction::Navigate(MenuScreen::Profile));
     let action = MenuAction::Navigate(MenuScreen::DressingRoom);
     menu.focus_pointer(action);
@@ -188,7 +188,7 @@ fn tab_shortcuts_leave_the_tabs_alone_while_a_text_field_has_focus() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.activate(MenuAction::Navigate(MenuScreen::Play));
     menu.focus_field(MenuField::Name);
-    assert_eq!(menu.field, Some(MenuField::Name));
+    assert_eq!(menu.text.field, Some(MenuField::Name));
     menu.step_play_tab(1);
     assert_eq!(menu.screen(), MenuScreen::Play);
 }

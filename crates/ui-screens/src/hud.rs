@@ -20,19 +20,30 @@ use ui_engine::{
     frame::EngineFrame,
 };
 
-use crate::hud_renderers::{HudPaint, HudRenderer, HungerAnimation};
+use crate::hud_renderers::{HudPaint, HudRenderer, HungerAnimation, PaintedCursor, vignette};
 
 mod chat;
 #[cfg(test)]
 mod color_tests;
 #[cfg(test)]
 mod crisp_tests;
+mod effects;
 #[cfg(test)]
 mod image_tests;
+mod pack_cursor;
+#[cfg(test)]
+mod pack_cursor_tests;
+#[cfg(test)]
+mod placement_tests;
 pub mod prepared;
 #[cfg(test)]
 mod retention_tests;
+mod scoreboard;
+#[cfg(test)]
+mod scoreboard_tests;
 mod titles;
+#[cfg(test)]
+mod vignette_tests;
 #[cfg(test)]
 mod visibility_tests;
 
@@ -88,6 +99,15 @@ pub fn register(registry: &mut ScreenRegistry) {
         authored: titles::authored,
         restore: titles::restore,
     });
+    catalog.restore_before(CarrierRestore {
+        authored: effects::authored,
+        restore: effects::restore,
+    });
+    catalog.restore_before(CarrierRestore {
+        authored: scoreboard::authored,
+        restore: scoreboard::restore,
+    });
+    catalog.after_layers(scoreboard::follow_score_color);
     catalog.after_layers(chat::prefer_builtin);
 }
 
@@ -136,26 +156,50 @@ struct RetainedHud {
     /// drew.
     drawn: Option<(HudPaint, Vec<IconRef>, ChatColors)>,
     /// Hunger controls the paint advanced, advanced again whenever it is reused.
-    hunger: Vec<(String, Option<u64>)>,
+    hunger: Vec<HungerControl>,
     /// Whether the screen's last paint reused the retained one.
     reused: bool,
     /// Actual effect artwork bounds, retained alongside its paint.
     effect_bounds: Option<[f32; 4]>,
+    /// The cursors the paint reached, retained alongside it.
+    cursors: Vec<PaintedCursor>,
+}
+
+/// A hunger control one paint drew.
+struct HungerControl {
+    key: String,
+    instance: Option<u64>,
+    /// The update count its row drew at.
+    updates: u64,
 }
 
 /// The chat message and mention formatting colours a HUD paint's labels read.
 type ChatColors = [Option<char>; 2];
 
 impl RetainedHud {
-    /// Whether a paint of `paint`, `icons` and `colors` would draw what the retained one did.
-    /// Shaking hunger icons change with every paint, so they always paint.
-    fn unchanged(&self, paint: &HudPaint, icons: &[IconRef], colors: ChatColors) -> bool {
+    /// Whether a paint of `paint`, `icons` and `colors` would draw what the retained one did,
+    /// with its hunger controls advanced once more from `hunger`.
+    fn unchanged(
+        &self,
+        paint: &HudPaint,
+        icons: &[IconRef],
+        colors: ChatColors,
+        hunger: &HungerAnimation,
+    ) -> bool {
         self.drawn
             .as_ref()
             .is_some_and(|(drawn, drawn_icons, drawn_colors)| {
                 drawn.paints_as(paint) && drawn_icons.as_slice() == icons && *drawn_colors == colors
             })
-            && (!paint.hunger.saturation_empty || self.hunger.is_empty())
+            && self.hunger_holds(paint, hunger)
+    }
+
+    /// Whether every hunger control draws at its next update what it last drew.
+    fn hunger_holds(&self, paint: &HudPaint, hunger: &HungerAnimation) -> bool {
+        self.hunger.iter().all(|control| {
+            let next = hunger.next(&control.key, control.instance);
+            paint.hunger.draws_alike(control.updates, next)
+        })
     }
 }
 
@@ -183,6 +227,12 @@ impl HudScreens {
         self.crosshair.invalidate_textures();
         self.toast.invalidate_textures();
         self.loading.invalidate_textures();
+    }
+
+    /// Drops what the HUD and crosshair latched, as a new session creates both screens again.
+    pub fn restart_bindings(&mut self) {
+        self.hud.restart_bindings();
+        self.crosshair.restart_bindings();
     }
 
     /// The HUD screens' context: `base` with the HUD flags and `placement`'s chat and hotbar.
@@ -243,7 +293,8 @@ impl HudScreens {
 
     /// Paints the HUD screen, or its crosshair overlay, returning its laid-out frame; `frame`'s
     /// renderers draw ahead of the HUD's native and item renderers. A paint whose inputs all
-    /// match the screen's last one, with no animation or hunger shake running, reuses its output.
+    /// match the screen's last one, with no animation past its `wait` running and no hunger row
+    /// about to shake or settle, reuses its output.
     pub fn paint(
         &mut self,
         engine: &FormEngine,
@@ -266,11 +317,17 @@ impl HudScreens {
         };
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let language = frame.language;
+        let now = frame.now;
         let hunger_animation = std::cell::RefCell::new(&mut self.hunger_animation);
         let advanced = std::cell::RefCell::new(Vec::new());
         let advance_hunger = |key: &str, instance| {
-            advanced.borrow_mut().push((key.to_owned(), instance));
-            hunger_animation.borrow_mut().advance(key, instance)
+            let updates = hunger_animation.borrow_mut().advance(key, instance);
+            advanced.borrow_mut().push(HungerControl {
+                key: key.to_owned(),
+                instance,
+                updates,
+            });
+            updates
         };
         let color = self.chat_color;
         let mention = self.chat_mention_color;
@@ -290,10 +347,11 @@ impl HudScreens {
                     .then_some(self.chat_local_player.as_ref()),
             )
         };
+        let clocks = &self.clocks;
         let art = ScreenArt {
             text_format: Some(&text_format),
             nearest_sampling: true,
-            clocks: Some(&self.clocks),
+            clocks: Some(clocks),
             ..ScreenArt::default()
         };
         let mut items = ItemRenderer { icons, id_aux: &[] };
@@ -302,16 +360,21 @@ impl HudScreens {
         } else {
             (&mut self.hud, &mut self.hud_paint)
         };
-        let reuse = renderers_unchanged && retained.unchanged(paint, icons, [color, mention]);
+        screen.keeps_bindings = true;
+        screen.tree_hook = (!crosshair).then_some(pack_cursor::drop_fixed);
+        let reuse = renderers_unchanged
+            && retained.unchanged(paint, icons, [color, mention], &hunger_animation.borrow());
         let paints = retained.paint.paints;
         let caller = std::mem::take(&mut frame.renderers);
         let effect_bounds = ui_engine::engine::PaintBounds::default();
+        let cursors = std::cell::RefCell::default();
         let drawn = {
             let mut hud_renderer = HudRenderer {
                 hud: paint,
                 hunger_update: Some(&advance_hunger),
                 bounds: None,
                 effect_bounds: Some(&effect_bounds),
+                cursors: Some(&cursors),
             };
             let mut renderers: Vec<&mut dyn CustomRenderer> = Vec::with_capacity(caller.len() + 2);
             for renderer in caller.iter_mut() {
@@ -326,7 +389,11 @@ impl HudScreens {
                 art,
                 &mut paint_frame,
                 |env, root| {
-                    screen.render(reference, catalog, context, data, (root, px, language), env)
+                    screen.render(reference, catalog, context, data, (root, px, language), env)?;
+                    let mut animator = engine.animator();
+                    // `art` scales no opacity, so a fade's painted alpha is all it changes.
+                    animator.hold_fades();
+                    screen.animate(env, &mut animator, now, Some(clocks))
                 },
             )
         };
@@ -335,11 +402,12 @@ impl HudScreens {
         retained.reused = retained.paint.paints == paints && matches!(drawn, Ok(Some(_)));
         if retained.reused {
             // The reused paint's hunger controls advance as painting them would have.
-            for (key, instance) in &retained.hunger {
-                hunger_animation.advance(key, *instance);
+            for control in &retained.hunger {
+                hunger_animation.advance(&control.key, control.instance);
             }
-        } else if retained.paint.paints != paints {
+        } else {
             retained.effect_bounds = effect_bounds.get();
+            retained.cursors = cursors.into_inner();
             retained.drawn = matches!(drawn, Ok(Some(_)))
                 .then(|| (paint.clone(), icons.to_vec(), [color, mention]));
             retained.hunger = advanced.into_inner();
@@ -347,22 +415,38 @@ impl HudScreens {
         drawn
     }
 
-    /// Whether the HUD screen's, or the crosshair overlay's, last paint would be reused while
-    /// everything it was painted from holds: it was kept, no animation it drew still runs, and no
-    /// hunger icon shakes.
-    pub fn settled(&self, engine: &FormEngine, crosshair: bool) -> bool {
-        let retained = if crosshair {
+    /// The clock value, in seconds, until which the HUD screen's, or the crosshair overlay's, last
+    /// paint would be reused while everything it was painted from holds; infinite once settled.
+    /// None when it was not kept or an animation it drew still changes it. A fade that may still
+    /// paint alike bounds nothing: [`Self::repeat_settled_animations`] finds the frame it changes
+    /// on. The renderers that step once a paint are apart from the clock too: see
+    /// [`Self::native_paint_holds`].
+    pub fn holds_until(&self, engine: &FormEngine, crosshair: bool) -> Option<f64> {
+        let retained = self.retained(crosshair);
+        retained.drawn.as_ref()?;
+        engine.retained_holds_until(&retained.paint)
+    }
+
+    /// Whether painting the HUD screen, or the crosshair overlay, once more would step its hunger
+    /// rows and the vignette, whose light would become `light`, without drawing them differently.
+    pub fn native_paint_holds(&self, crosshair: bool, light: Option<f32>) -> bool {
+        let retained = self.retained(crosshair);
+        retained.drawn.as_ref().is_some_and(|(paint, _, _)| {
+            let alpha = |light: Option<f32>| light.map(vignette::drawn_alpha);
+            alpha(paint.vignette) == alpha(light)
+                && retained.hunger_holds(paint, &self.hunger_animation)
+        })
+    }
+
+    fn retained(&self, crosshair: bool) -> &RetainedHud {
+        if crosshair {
             &self.crosshair_paint
         } else {
             &self.hud_paint
-        };
-        engine.retained_settled(&retained.paint)
-            && retained.drawn.as_ref().is_some_and(|(paint, _, _)| {
-                !paint.hunger.saturation_empty || retained.hunger.is_empty()
-            })
+        }
     }
 
-    /// Ticks a settled paint's animations at `now` for a frame that is not built, as reusing it
+    /// Ticks a held paint's animations at `now` for a frame that is not built, as reusing it
     /// would; `false` when the HUD screen's, or the crosshair overlay's, paint would now draw
     /// differently. Ticking again at the same `now` changes nothing.
     pub fn repeat_settled_animations(
@@ -371,12 +455,7 @@ impl HudScreens {
         crosshair: bool,
         now: f64,
     ) -> bool {
-        let retained = if crosshair {
-            &self.crosshair_paint
-        } else {
-            &self.hud_paint
-        };
-        engine.repeat_retained(&retained.paint, now)
+        engine.repeat_retained(&self.retained(crosshair).paint, now)
     }
 
     /// Advances the hunger controls a reused paint of the HUD screen, or the crosshair overlay,
@@ -387,8 +466,9 @@ impl HudScreens {
         } else {
             &self.hud_paint
         };
-        for (key, instance) in &retained.hunger {
-            self.hunger_animation.advance(key, *instance);
+        for control in &retained.hunger {
+            self.hunger_animation
+                .advance(&control.key, control.instance);
         }
     }
 
@@ -397,14 +477,28 @@ impl HudScreens {
         self.hud_paint.effect_bounds
     }
 
+    /// Blanks, in the crosshair overlay's painted `nodes`, each cursor the HUD's last paint put a
+    /// pack cursor over, and returns whether that left none. `screen` is the window's size in
+    /// logical pixels, and `px` a GUI pixel's.
+    pub fn hide_cancelled_cursors(
+        &self,
+        screen: [f32; 2],
+        px: f32,
+        nodes: &mut [ui::UiNode],
+    ) -> bool {
+        pack_cursor::blank_cancelled(
+            &self.hud_paint.cursors,
+            &self.crosshair_paint.cursors,
+            screen,
+            px,
+            nodes,
+        )
+    }
+
     /// Whether the HUD screen's, or the crosshair overlay's, last paint reused its previous
     /// output instead of running its renderers.
     pub fn reused(&self, crosshair: bool) -> bool {
-        if crosshair {
-            self.crosshair_paint.reused
-        } else {
-            self.hud_paint.reused
-        }
+        self.retained(crosshair).reused
     }
 
     /// Paints each HUD screen ran rather than reused: `[hud, crosshair]`.

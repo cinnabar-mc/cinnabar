@@ -62,6 +62,7 @@ mod quick_move;
 #[cfg(test)]
 mod quick_move_role_tests;
 mod recipe_allocation;
+pub(crate) use recipe_allocation::HeldIngredients;
 mod recovery;
 #[cfg(test)]
 mod recovery_tests;
@@ -79,11 +80,12 @@ mod screens_tests;
 #[cfg(test)]
 mod server_menu_tests;
 mod validation;
+mod virtual_container;
 mod windows;
 
 pub use armor_equip::ArmorEquipPreview;
 use cells::{Cell, CellSurface, Cells};
-pub use crafting::{CraftGridCell, CraftSink, CraftingGrid, CreativeDestination, ShieldCraft};
+pub use crafting::{CraftGridCell, CraftSink, CraftingGrid, CreativeDestination, SpecialCraft};
 pub use distribute::{DistributeMode, DragDistribution, MAX_DISTRIBUTION_CELLS};
 pub use gesture::{CellGesture, InventoryTarget};
 pub use moves::DropSource;
@@ -145,6 +147,8 @@ pub enum PlayerInventorySlot<'a> {
 #[derive(Debug, Clone)]
 struct StorageWindow {
     trade: Option<TradeState>,
+    /// Title of a server-managed virtual container; `None` for world-backed windows.
+    virtual_title: Option<std::sync::Arc<str>>,
     window_id: i32,
     window_type: i8,
     kind: protocol::WindowKind,
@@ -233,6 +237,10 @@ pub struct PlayerInventoryLedger {
     pending_world_drops: usize,
     /// Excess container opens awaiting a delivery acknowledgement, bounded like requests.
     pending_open_warnings: usize,
+    /// Queued virtual container close replies/rejections awaiting transport admission.
+    pending_virtual_closes: VecDeque<(u64, protocol::VirtualContainerCloseCause)>,
+    /// Sessions whose user close left through that queue and still awaits `Confirmed`.
+    unconfirmed_virtual_closes: VecDeque<u64>,
     next_request_id: i32,
     session_generation: u64,
     next_open_generation: u64,
@@ -247,8 +255,8 @@ pub struct PlayerInventoryLedger {
     /// Admitted requests abandoned unanswered and the surfaces each put into
     /// recovery, oldest first: a late rejection lifts that recovery.
     abandoned: VecDeque<queue::AbandonedRequest>,
-    /// When the current unverified state first refused gestures.
-    recovery_since_millis: Option<u64>,
+    /// When each surface, indexed by discriminant, first refused gestures.
+    recovery_since_millis: [Option<u64>; CellSurface::ALL.len()],
     player_resync_required: bool,
     cursor_resync_required: bool,
     armor_resync_required: bool,
@@ -285,6 +293,8 @@ impl Default for PlayerInventoryLedger {
             queue: VecDeque::new(),
             pending_world_drops: 0,
             pending_open_warnings: 0,
+            pending_virtual_closes: VecDeque::new(),
+            unconfirmed_virtual_closes: VecDeque::new(),
             next_request_id: -3,
             session_generation: 0,
             next_open_generation: 1,
@@ -294,7 +304,7 @@ impl Default for PlayerInventoryLedger {
             recipe_placement: None,
             controls: control::WindowControls::default(),
             abandoned: VecDeque::new(),
-            recovery_since_millis: None,
+            recovery_since_millis: [None; CellSurface::ALL.len()],
             player_resync_required: false,
             cursor_resync_required: false,
             armor_resync_required: false,
@@ -310,6 +320,11 @@ impl PlayerInventoryLedger {
     /// Installs the accepted local actor's effective permissions before building a command.
     pub fn set_permissions(&mut self, permissions: InventoryPermissions) {
         self.permissions = permissions;
+    }
+
+    /// The permissions commands are checked against.
+    pub const fn permissions(&self) -> InventoryPermissions {
+        self.permissions
     }
 
     /// Returns only personal cells authoritatively written by the latest inventory event.
@@ -440,7 +455,10 @@ impl PlayerInventoryLedger {
     /// Where the open window's container sits in the world.
     #[must_use]
     pub fn window_position(&self) -> Option<[i32; 3]> {
-        Some(self.storage.as_ref()?.position)
+        self.storage
+            .as_ref()
+            .filter(|storage| storage.virtual_title.is_none())
+            .map(|storage| storage.position)
     }
 
     /// The actor the open window belongs to, such as a mount's inventory.
@@ -583,16 +601,9 @@ impl PlayerInventoryLedger {
 
     #[must_use]
     pub fn resync_required(&self) -> bool {
-        [
-            CellSurface::Player,
-            CellSurface::Cursor,
-            CellSurface::Storage,
-            CellSurface::Armor,
-            CellSurface::Offhand,
-            CellSurface::Crafting,
-        ]
-        .into_iter()
-        .any(|surface| self.surface_flagged(surface))
+        CellSurface::ALL
+            .into_iter()
+            .any(|surface| self.surface_flagged(surface))
     }
 
     /// Whether gestures touching `surface` must wait for authority.
@@ -635,6 +646,9 @@ impl PlayerInventoryLedger {
                 protocol::repeated_container_open_warning_packet(),
                 1,
             )));
+        }
+        if let Some(close) = self.pending_virtual_close_packet()? {
+            return Ok(Some((close, 1)));
         }
         if let Some(control) = self.pending_control_packet()? {
             return Ok(Some((control, 1)));
@@ -685,6 +699,9 @@ impl PlayerInventoryLedger {
             self.pending_open_warnings -= 1;
             return true;
         }
+        if self.mark_virtual_close_enqueued() {
+            return true;
+        }
         if self.mark_control_enqueued(now_millis) {
             return true;
         }
@@ -714,6 +731,7 @@ impl PlayerInventoryLedger {
     /// rolls every one of them back.
     pub fn note_transport_pressure(&mut self, now_millis: u64) {
         if self.pending_open_warnings != 0
+            || !self.pending_virtual_closes.is_empty()
             || self.pending_control().is_some()
             || matches!(
                 self.personal,
@@ -762,6 +780,8 @@ impl PlayerInventoryLedger {
 
     pub fn transport_closed(&mut self) {
         self.controls = control::WindowControls::default();
+        self.pending_virtual_closes.clear();
+        self.unconfirmed_virtual_closes.clear();
         self.personal = None;
         self.abandon_requests(|_| true);
         self.confirmed.clear_result();
@@ -942,17 +962,22 @@ impl PlayerInventoryLedger {
 
     /// Marks a cell unverified while retaining its confirmed metadata.
     fn require_cell_recovery(&mut self, cell: Cell) {
-        match cell.surface() {
-            CellSurface::Player => self.player_resync_required = true,
-            CellSurface::Cursor => self.cursor_resync_required = true,
+        self.set_surface_recovering(cell.surface(), true);
+    }
+
+    /// Sets a surface's own flag, leaving timed-out requests' gates alone.
+    fn set_surface_recovering(&mut self, surface: CellSurface, recovering: bool) {
+        match surface {
+            CellSurface::Player => self.player_resync_required = recovering,
+            CellSurface::Cursor => self.cursor_resync_required = recovering,
             CellSurface::Storage => {
                 if let Some(storage) = self.storage.as_mut() {
-                    storage.resync_required = true;
+                    storage.resync_required = recovering;
                 }
             }
-            CellSurface::Armor => self.armor_resync_required = true,
-            CellSurface::Offhand => self.offhand_resync_required = true,
-            CellSurface::Crafting => self.crafting_resync_required = true,
+            CellSurface::Armor => self.armor_resync_required = recovering,
+            CellSurface::Offhand => self.offhand_resync_required = recovering,
+            CellSurface::Crafting => self.crafting_resync_required = recovering,
         }
     }
 }

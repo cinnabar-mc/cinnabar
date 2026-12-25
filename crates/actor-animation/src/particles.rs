@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn particle_anim_time_uses_elapsed_ticks_after_spawn_and_reset() {
         use crate::{ActorTickContext, test_support::counting_random_assets};
-        use std::collections::HashMap;
+        use hashbrown::HashMap;
 
         let actor = crate::tests::actor_with_metadata(Default::default());
         let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
