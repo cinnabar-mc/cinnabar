@@ -305,10 +305,13 @@ fn build_world(
         .and_then(|bytes| assets::VanillaEntityRefs::from_json(&bytes))
         .or_else(|| loaded.vanilla_entity_refs.take());
     let pack = pack_path.map(|path| {
-        let view = super::super::local_pack::local_pack_view_at(path).unwrap();
+        let view = client_packs::local_pack::local_pack_view_at(path).unwrap();
         let pack = pack_runtime::entity_pack::compile(&view, vanilla_refs.as_ref(), None, None)
             .expect("the pack defines entities");
-        (pack, super::pack_property_defaults(&view))
+        (
+            pack,
+            client_packs::property_defaults::pack_property_defaults(&view),
+        )
     });
 
     let mut stream = WorldStream::new_with_asset_sets(

@@ -15,13 +15,20 @@ struct Page {
     requests: Vec<FontRect>,
 }
 
-/// Keeps source UV interpolation unchanged; the fragment sampler applies the flat atlas offset.
+/// One GPU vertex: the source vertex, whose UV interpolation stays unchanged, and where its
+/// page's texels are resident.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FontAtlasVertex {
     pub source: UiRenderVertex,
+    /// Added to the interpolated UV by the fragment sampler.
     pub atlas_offset: [f32; 2],
+    /// Layer of the page's texture array, so one draw can sample several pages.
+    pub texture_layer: u32,
 }
+
+/// Marks a vertex no batch has placed yet; real layers stay below `MAX_UI_TEXTURE_LAYERS`.
+const UNPLACED_LAYER: u32 = u32::MAX;
 
 #[derive(Default)]
 pub struct FontAtlasFrame {
@@ -63,6 +70,7 @@ impl FontAtlasFrame {
     }
 
     /// Prepares an admitted publication, issuing writes only after every glyph has a slot.
+    /// Rejects a vertex drawn from pages on different texture layers, since it names only one.
     pub fn prepare(
         &mut self,
         input: &UiRenderInput,
@@ -146,20 +154,27 @@ impl FontAtlasFrame {
             .extend(input.vertices.iter().map(|&source| FontAtlasVertex {
                 source,
                 atlas_offset: [f32::NAN; 2],
+                texture_layer: UNPLACED_LAYER,
             }));
+        let locations = input.textures.resident_plan().locations();
         for batch in input.batches.iter() {
             let index = batch.texture_page as usize;
             let source = &input.textures.pages()[index];
+            let layer = locations[index].layer;
+            let indices = &input.indices
+                [batch.first_index as usize..(batch.first_index + batch.index_count) as usize];
+            for &vertex in indices {
+                let target = &mut self.vertices[vertex as usize].texture_layer;
+                if *target != UNPLACED_LAYER && *target != layer {
+                    return Err(UiRenderRejectReason::InvalidTextureExtent);
+                }
+                *target = layer;
+            }
             if source.font_atlas_side().is_none() {
                 continue;
             }
             let page = &self.pages[index];
-            for triangle in input.indices
-                [batch.first_index as usize..(batch.first_index + batch.index_count) as usize]
-                .as_chunks::<3>()
-                .0
-                .iter()
-            {
+            for triangle in indices.as_chunks::<3>().0.iter() {
                 let rect = triangle_rect(input, triangle, source.dimensions())?;
                 let Some(origin) = page.atlas.origin(rect) else {
                     if !source.is_glyph_sheet() {
@@ -186,6 +201,9 @@ impl FontAtlasFrame {
         for vertex in &mut self.vertices {
             if vertex.atlas_offset[0].is_nan() {
                 vertex.atlas_offset = [0.; 2];
+            }
+            if vertex.texture_layer == UNPLACED_LAYER {
+                vertex.texture_layer = 0;
             }
         }
         for (index, page) in self.pages.iter().enumerate() {
@@ -301,5 +319,73 @@ fn copy_glyph(
             let to = (offset[1] + row) as usize * row_bytes + (offset[0] + col) as usize * stride;
             target[to..to + stride].copy_from_slice(&pixels[from..from + stride]);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::{UiRenderBatch, UiScissor, UiTextureCatalog, UiTexturePage};
+
+    /// One triangle per page, over three equal pages and a larger one.
+    fn input(indices: &[u32]) -> UiRenderInput {
+        let page = |side: u32, value: u8| {
+            UiTexturePage::owned([side; 2], vec![value; (side * side * 4) as usize].into()).unwrap()
+        };
+        let vertex = UiRenderVertex {
+            position: [0.; 2],
+            clip_z: 0.,
+            clip_w: 1.,
+            uv: [0.; 2],
+            color: [255; 4],
+            style_flags: 0,
+            alpha_cutoff: -1.,
+            model_light: 1.,
+            overlay_color: [0.; 4],
+        };
+        UiRenderInput {
+            models: Default::default(),
+            revision: 1,
+            viewport_size: [64; 2],
+            safe_area: [0; 4],
+            vertices: vec![vertex; 13].into(),
+            indices: indices.into(),
+            batches: [2, 0, 3, 1]
+                .into_iter()
+                .zip(0..)
+                .map(|(page, batch)| {
+                    UiRenderBatch::new(page, UiScissor::new(0, 0, 64, 64), batch * 3, 3, 0)
+                })
+                .collect(),
+            textures: Arc::new(
+                UiTextureCatalog::new(vec![page(1, 1), page(1, 2), page(1, 3), page(2, 4)], 4)
+                    .unwrap(),
+            ),
+        }
+    }
+
+    /// Every drawn vertex names its page's array layer; an undrawn one stays valid.
+    #[test]
+    fn vertices_carry_the_layer_of_the_page_that_draws_them() {
+        let indices: Vec<u32> = (0..12).collect();
+        let mut frame = FontAtlasFrame::default();
+        frame
+            .prepare(&input(&indices), |_, _, _, _| panic!("no font pages"))
+            .unwrap();
+        let layers: Vec<_> = frame.vertices.iter().map(|v| v.texture_layer).collect();
+        assert_eq!(layers, [2, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0]);
+    }
+
+    /// One vertex cannot sample two layers, so such a frame is refused rather than misdrawn.
+    #[test]
+    fn a_vertex_shared_between_layers_is_rejected() {
+        let mut indices: Vec<u32> = (0..12).collect();
+        indices[3] = 0;
+        assert_eq!(
+            FontAtlasFrame::default().prepare(&input(&indices), |_, _, _, _| {}),
+            Err(UiRenderRejectReason::InvalidTextureExtent)
+        );
     }
 }

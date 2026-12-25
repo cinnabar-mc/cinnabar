@@ -3,6 +3,15 @@
 use super::*;
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 
+/// Item lookups an actor's motion facts share with the rest of its tick context.
+#[derive(Clone, Copy)]
+struct HeldLookups<'a> {
+    lifetime: ActorLifetimeId,
+    right: Option<&'a crate::ActorEquipmentSnapshot>,
+    left: Option<&'a crate::ActorEquipmentSnapshot>,
+    attack: Option<&'a protocol::ItemAttackTiming>,
+}
+
 impl ActorStore {
     /// Local torso and leg ticks follow this simulation identity rather than the remote actor clock.
     pub(crate) fn set_local_motion_authority(
@@ -67,6 +76,7 @@ impl ActorStore {
                 .map(|(runtime_id, actor)| movement_interpolation::PickState {
                     runtime_id: *runtime_id,
                     previous_yaw: actor.yaw,
+                    previous_position: actor.position,
                     state: actor.motion_state(),
                 }),
         );
@@ -76,6 +86,7 @@ impl ActorStore {
         for _ in 0..ticks {
             for pick in &mut self.pick_states {
                 pick.previous_yaw = pick.state.pose.yaw;
+                pick.previous_position = pick.state.pose.position;
                 pick.state.tick();
             }
             self.hold_local_vehicle_pick();
@@ -165,6 +176,7 @@ impl ActorStore {
                     self.remote_state_excluded_runtime_id,
                     |actor| self.appearance_ready(actor),
                 ));
+        let mut riding = std::mem::take(&mut self.riding.scratch);
         for tick in 0..ticks.max(u32::from(prepare_frame)) {
             if !prepare_frame {
                 if let Some(pending) = &mut self.vitals.pending_local_damage {
@@ -173,12 +185,14 @@ impl ActorStore {
                 self.step_motion();
                 self.show_local_vehicle_render();
                 self.seat_riders();
+                self.hold_caught_fishing_hooks();
             }
             if !prepare_frame {
                 self.advance_pickup_visuals();
                 self.advance_dragon_animation();
                 self.advance_dragon_beams();
                 self.advance_dragon_particles();
+                self.advance_mob_effect_particles();
                 self.advance_synchronized_audio();
             }
             let (session_id, dimension) = (self.session_id, self.dimension);
@@ -186,7 +200,8 @@ impl ActorStore {
             let (rider_to_ridden, items) = (&self.riding.rider_to_ridden, &self.items);
             // A local player that got off on the client no longer shows riding.
             let left_rider = self.riding.local_vehicle.left_rider;
-            let rider_contexts = rider_contexts(
+            rider_contexts(
+                &mut riding.riders,
                 rider_to_ridden
                     .iter()
                     .filter(|(rider, _)| Some(**rider) != left_rider)
@@ -200,6 +215,7 @@ impl ActorStore {
             );
             let camera_rotation = self.view.camera_rotation;
             let camera_position = self.view.camera_position;
+            let world_time = self.view.world_time;
             let combat_visuals = self.view.combat_visuals;
             let property_registry = &self.facts.property_registry;
             let prepared = self.animation.has_skin_preparation();
@@ -223,6 +239,11 @@ impl ActorStore {
             let air_block_network_id = self.facts.air_block_network_id;
             let local_hands = self.hands.local_hands.clone();
             let local_equipment_count = self.hands.local_equipment_count;
+            let slot_items = slot_items(&self.items, &self.hands.local_slot_ids);
+            if *self.hands.local_slot_items != slot_items {
+                self.hands.local_slot_items = std::sync::Arc::new(slot_items);
+            }
+            let local_slot_items = std::sync::Arc::clone(&self.hands.local_slot_items);
             let local_held_network_ids = self.hands.local_held_network_ids;
             let local_item_use = self.hands.local_item_use;
             let local_main_metadata = self.hands.local_main_metadata;
@@ -233,13 +254,15 @@ impl ActorStore {
             let local_java_swing_ticks = self.hands.local_java_swing_ticks;
             let view = self.view.animation_view.as_ref();
             // A locked seat turns its rider's body along the seat's facing.
-            let seat_facings: HashMap<i64, f32> = self
-                .riding
-                .rider_to_ridden
-                .keys()
-                .filter_map(|rider| Some((*rider, self.rider_view_lock(*rider, 1.0)?.facing())))
-                .collect();
-            let context = |actor: &ActorSnapshot| {
+            riding.facings.clear();
+            riding.facings.extend(
+                rider_to_ridden.keys().filter_map(|rider| {
+                    Some((*rider, self.rider_view_lock(*rider, 1.0)?.facing()))
+                }),
+            );
+            let RidingScratch { riders, facings } = &riding;
+            // Every actor's motion reads these; the rest waits until the view admits its rig.
+            let motion = |actor: &ActorSnapshot| {
                 let lifetime = ActorLifetimeId {
                     session_id,
                     dimension,
@@ -255,110 +278,50 @@ impl ActorStore {
                         .filter(|equipment| equipment.item.identity.network_id != 0)
                         .and_then(|equipment| equipment.item.identifier.clone())
                 };
-                let mut hand_charged = [right, left].into_iter().any(|equipment| {
-                    equipment.is_some_and(|equipment| equipment.item.charged_projectile.is_some())
-                });
                 let main_hand = if is_local {
                     local_hands[0].clone()
                 } else {
                     held_identifier(right)
-                };
-                let main_hand_metadata = if is_local {
-                    local_main_metadata
-                } else {
-                    right.map_or(0, |equipment| {
-                        equipment
-                            .item
-                            .damage
-                            .unwrap_or(equipment.item.identity.metadata)
-                    })
-                };
-                let main_hand_use = items.held_use_profile(
-                    lifetime,
-                    protocol::ActorHandedness::Right,
-                    is_local.then_some(local_held_network_ids[0]),
-                );
-                let mut main_hand_max_use_ticks = main_hand_use.ticks.unwrap_or(0);
-                let local_item_use_ticks = if is_local
-                    && let LocalItemUse::Predicted {
-                        elapsed_ticks,
-                        max_ticks,
-                        charged,
-                    } = local_item_use
-                {
-                    main_hand_max_use_ticks = max_ticks;
-                    hand_charged = charged;
-                    Some(elapsed_ticks.unwrap_or(0).min(max_ticks))
-                } else {
-                    None
                 };
                 let off_hand = if is_local {
                     local_hands[1].clone()
                 } else {
                     held_identifier(left)
                 };
-                let off_hand_max_use_ticks = items
-                    .held_use_profile(
-                        lifetime,
-                        protocol::ActorHandedness::Left,
-                        is_local.then_some(local_held_network_ids[1]),
-                    )
-                    .ticks
-                    .unwrap_or(0);
                 let attack = main_hand.as_deref().and_then(|id| items.attack_timing(id));
-                let main_hand_kinetic = attack.and_then(|attack| attack.kinetic_weapon);
-                let main_hand_is_spear = attack.is_some_and(|attack| attack.is_spear);
-                let main_hand_swing_seconds = attack
-                    .and_then(|attack| attack.swing_duration_ticks)
-                    .map(|ticks| ticks as f32 * simulation_clock::TICK_DURATION.as_secs_f32());
-                let kind_of = |unique_id: &i64| {
-                    unique_to_runtime
-                        .get(unique_id)
-                        .and_then(|runtime_id| actors.get(runtime_id))
-                        .map(|actor| &actor.kind)
+                let skin_geometry = match &actor.kind {
+                    ActorKind::Player { uuid, .. } => players
+                        .get(uuid)
+                        .or_else(|| unlisted.get(uuid))
+                        .and_then(|profile| match &profile.skin {
+                            protocol::PlayerSkin::Standard(skin) => skin.geometry.as_ref(),
+                            protocol::PlayerSkin::Unavailable(_) => None,
+                        }),
+                    ActorKind::Entity { .. } => None,
                 };
-                let (has_rider, has_player_rider) = rider_contexts
-                    .get(&actor.unique_id)
-                    .copied()
-                    .unwrap_or_default();
-                let held_item_facts = [
-                    protocol::ActorHandedness::Right,
-                    protocol::ActorHandedness::Left,
-                ]
-                .map(|hand| {
-                    let network_id = if is_local {
-                        local_held_network_ids[usize::from(hand == protocol::ActorHandedness::Left)]
-                    } else {
-                        items
-                            .get_in_hand(lifetime, hand)
-                            .map_or(0, |equipment| equipment.item.identity.network_id)
-                    };
-                    items.animation_fact(network_id)
-                });
-                // A declared use animation component overrides the item's native one.
-                let main_hand_use_animation = held_item_facts[0]
-                    .use_animation
-                    .or_else(|| main_hand_use.animation.fact());
-                actor_animation::ActorTickContext {
+                let context = actor_animation::ActorTickContext {
                     combat_visuals,
                     appearance_pending: !self.roster.ready_appearances.admits(
-                        actor, prepared, &self.roster.players, &self.roster.unlisted_players,
+                        actor,
+                        prepared,
+                        &self.roster.players,
+                        &self.roster.unlisted_players,
                     ),
-                    frame_alpha: 0.0,
-                    // The last two evaluations split the interval, so script time advances once.
-                    animation_elapsed_ticks: frame.then_some(if ticks == 0 || tick + 1 == ticks {
-                        ticks.min(1)
-                    } else {
-                        ticks - 1
-                    }),
                     is_riding: rider_to_ridden.contains_key(&actor.unique_id)
                         && left_rider != Some(actor.unique_id),
-                    seat_facing: seat_facings.get(&actor.unique_id).copied(),
-                    hand_charged,
+                    seat_facing: facings.get(&actor.unique_id).copied(),
                     main_hand,
-                    held_item_facts,
-                    main_hand_use_animation,
-                    main_hand_metadata,
+                    off_hand,
+                    main_hand_metadata: if is_local {
+                        local_main_metadata
+                    } else {
+                        right.map_or(0, |equipment| {
+                            equipment
+                                .item
+                                .damage
+                                .unwrap_or(equipment.item.identity.metadata)
+                        })
+                    },
                     held_variants: if is_local {
                         local_held_variants
                     } else {
@@ -375,90 +338,171 @@ impl ActorStore {
                             .map(|equipment| equipment.item.identity.stack_network_id)
                             .filter(|id| *id > 0)
                     },
+                    main_hand_slot: if is_local {
+                        local_main_slot
+                    } else {
+                        right.map_or(0, |equipment| equipment.selected_slot)
+                    },
+                    main_hand_is_spear: attack.is_some_and(|attack| attack.is_spear),
                     bedrock_swing_ticks: if is_local {
                         local_bedrock_swing_ticks
                     } else {
-                        actor
-                            .status
-                            .swing_effects
-                            .bedrock_ticks(combat_visuals)
+                        actor.status.swing_effects.bedrock_ticks(combat_visuals)
                     },
                     java_swing_ticks: if is_local {
                         local_java_swing_ticks
                     } else {
                         actor.status.swing_effects.ticks()
                     },
-                    main_hand_slot: if is_local {
-                        local_main_slot
-                    } else {
-                        right.map_or(0, |equipment| equipment.selected_slot)
+                    local_item_use_ticks: match local_item_use {
+                        LocalItemUse::Predicted {
+                            elapsed_ticks,
+                            max_ticks,
+                            ..
+                        } if is_local => Some(elapsed_ticks.unwrap_or(0).min(max_ticks)),
+                        _ => None,
                     },
-                    main_hand_max_use_ticks,
-                    main_hand_consumption: main_hand_use.consumption,
-                    local_item_use_ticks,
-                    off_hand_max_use_ticks,
-                    main_hand_kinetic,
-                    main_hand_is_spear,
-                    main_hand_swing_seconds,
-                    off_hand,
-                    ridden: rider_to_ridden
-                        .get(&actor.unique_id)
-                        .filter(|_| left_rider != Some(actor.unique_id))
-                        .and_then(kind_of)
-                        .map(|kind| match kind {
-                            ActorKind::Player { .. } => std::sync::Arc::from(assets::facts::entity::NativeEntityClass::Player.identifier().expect("pinned player identity")),
-                            ActorKind::Entity { identifier } => std::sync::Arc::clone(identifier),
-                        }),
-                    has_rider,
-                    has_player_rider,
-                    attachable: None,
-                    air_block_network_id,
                     is_local_first_person: local_first_person == Some(actor.runtime_id),
                     is_local_player: is_local,
                     view_bobbing: is_local.then_some(local_view_bobbing),
                     is_local,
                     is_flying: is_local && local_flying,
-                    world_game_mode,
-                    is_in_ui: false,
-                    is_paperdoll: false,
                     camera_rotation,
                     camera_position,
-                    armor: worn_armor(items, items.armor(actor.runtime_id)),
-                    equipment_count: if is_local { local_equipment_count } else { items.armor(actor.runtime_id).map_or(0, |armor| armor.equipment_count()) },
+                    ..Default::default()
+                };
+                let held = HeldLookups {
+                    lifetime,
+                    right,
+                    left,
+                    attack,
+                };
+                (context, skin_geometry, held)
+            };
+            let complete = |actor: &ActorSnapshot,
+                            facts: actor_animation::ActorTickContext,
+                            HeldLookups {
+                                lifetime,
+                                right,
+                                left,
+                                attack,
+                            }: HeldLookups<'_>| {
+                let is_local = facts.is_local;
+                let held_ids = if is_local {
+                    local_held_network_ids
+                } else {
+                    [right, left].map(|equipment| {
+                        equipment.map_or(0, |equipment| equipment.item.identity.network_id)
+                    })
+                };
+                let use_profile =
+                    |hand, network_id| items.held_use_profile(lifetime, hand, Some(network_id));
+                let main_hand_use = use_profile(protocol::ActorHandedness::Right, held_ids[0]);
+                let off_hand_use = use_profile(protocol::ActorHandedness::Left, held_ids[1]);
+                let (main_hand_max_use_ticks, hand_charged) = match local_item_use {
+                    LocalItemUse::Predicted {
+                        max_ticks, charged, ..
+                    } if is_local => (max_ticks, charged),
+                    _ => (
+                        main_hand_use.ticks.unwrap_or(0),
+                        [right, left]
+                            .into_iter()
+                            .flatten()
+                            .any(|equipment| equipment.item.charged_projectile.is_some()),
+                    ),
+                };
+                let kind_of = |unique_id: &i64| {
+                    unique_to_runtime
+                        .get(unique_id)
+                        .and_then(|runtime_id| actors.get(runtime_id))
+                        .map(|actor| &actor.kind)
+                };
+                let (has_rider, has_player_rider) =
+                    riders.get(&actor.unique_id).copied().unwrap_or_default();
+                let held_item_facts = held_ids.map(|id| items.animation_fact(id));
+                let armor = items.armor(actor.runtime_id);
+                let profile = match &actor.kind {
+                    ActorKind::Player { uuid, .. } => {
+                        players.get(uuid).or_else(|| unlisted.get(uuid))
+                    }
+                    ActorKind::Entity { .. } => None,
+                };
+                let skin = profile.and_then(|profile| match &profile.skin {
+                    protocol::PlayerSkin::Standard(skin) => Some(skin),
+                    protocol::PlayerSkin::Unavailable(_) => None,
+                });
+                actor_animation::ActorTickContext {
+                    // The last two evaluations split the interval, so script time advances once.
+                    animation_elapsed_ticks: frame.then_some(if ticks == 0 || tick + 1 == ticks {
+                        ticks.min(1)
+                    } else {
+                        ticks - 1
+                    }),
+                    hand_charged,
+                    held_item_facts,
+                    held_custom_tags: held_ids.map(|id| items.held_custom_tags(id)),
+                    // A declared use animation component overrides the item's native one.
+                    main_hand_use_animation: held_item_facts[0]
+                        .use_animation
+                        .or_else(|| main_hand_use.animation.fact()),
+                    main_hand_max_use_ticks,
+                    main_hand_consumption: main_hand_use.consumption,
+                    off_hand_max_use_ticks: off_hand_use.ticks.unwrap_or(0),
+                    main_hand_kinetic: attack.and_then(|attack| attack.kinetic_weapon),
+                    main_hand_swing_seconds: attack
+                        .and_then(|attack| attack.swing_duration_ticks)
+                        .map(|ticks| ticks as f32 * simulation_clock::TICK_DURATION.as_secs_f32()),
+                    ridden: rider_to_ridden
+                        .get(&actor.unique_id)
+                        .filter(|_| left_rider != Some(actor.unique_id))
+                        .and_then(kind_of)
+                        .map(|kind| match kind {
+                            ActorKind::Player { .. } => std::sync::Arc::from(
+                                assets::facts::entity::NativeEntityClass::Player
+                                    .identifier()
+                                    .expect("pinned player identity"),
+                            ),
+                            ActorKind::Entity { identifier } => std::sync::Arc::clone(identifier),
+                        }),
+                    has_rider,
+                    has_player_rider,
+                    air_block_network_id,
+                    world_game_mode,
+                    world_time,
+                    slot_items: is_local.then(|| std::sync::Arc::clone(&local_slot_items)),
+                    armor: worn_armor(items, armor),
+                    equipment_count: if is_local {
+                        local_equipment_count
+                    } else {
+                        armor.map_or(0, |armor| armor.equipment_count())
+                    },
                     properties: property_registry.for_kind(&actor.kind),
-                    skin_geometry: match &actor.kind {
-                        ActorKind::Player { uuid, .. } => players.get(uuid).or_else(|| unlisted.get(uuid)).and_then(|profile| {
-                            match &profile.skin {
-                                protocol::PlayerSkin::Standard(skin) => skin.geometry.clone(),
-                                protocol::PlayerSkin::Unavailable(_) => None,
-                            }
-                        }),
-                        ActorKind::Entity { .. } => None,
-                    },
-                    has_cape: match &actor.kind {
-                        ActorKind::Player { uuid, .. } => players.get(uuid).or_else(|| unlisted.get(uuid)).is_some_and(|profile| {
-                            matches!(&profile.skin, protocol::PlayerSkin::Standard(skin) if skin.cape.is_some())
-                        }),
-                        ActorKind::Entity { .. } => false,
-                    },
+                    skin_geometry: skin.and_then(|skin| skin.geometry.clone()),
+                    has_cape: skin.is_some_and(|skin| skin.cape.is_some()),
+                    ..facts
                 }
             };
             if prepare_frame {
                 self.animation
-                    .prepare_frame(actors, view, local_runtime, refresh_view, context);
+                    .prepare_frame(actors, view, local_runtime, refresh_view, |actor| {
+                        let (context, _, held) = motion(actor);
+                        complete(actor, context, held)
+                    });
             } else {
                 // The last two ticks evaluate, so the drawn blend spans exactly one tick.
-                self.animation.advance_tick(
+                self.animation.advance_tick_in_parts(
                     actors,
                     view,
                     local_runtime,
                     !frame || tick + 2 >= ticks,
                     !frame || tick == 0,
-                    context,
+                    motion,
+                    complete,
                 );
-                self.actions.advance_tick();
+                self.actions_this_tick = 0;
             }
         }
+        self.riding.scratch = riding;
     }
 }
 
@@ -477,18 +521,35 @@ fn worn_armor(
     snapshot.map_or_else(Default::default, |armor| armor.pieces().map(piece))
 }
 
-/// Aggregates the rider flags used by each actor's animation context.
+/// Names what the local player's own slots hold.
+fn slot_items(
+    items: &crate::item::ItemStateStore,
+    ids: &crate::LocalSlotIds,
+) -> actor_animation::SlotItems {
+    let name = |id: i32| {
+        (id != 0)
+            .then(|| items.identifier_for_network_id(id))
+            .flatten()
+    };
+    actor_animation::SlotItems {
+        armor: ids.armor.map(name),
+        hotbar: ids.hotbar.map(name),
+        inventory: ids.inventory.map(name),
+    }
+}
+
+/// Replaces `contexts` with the rider flags used by each ridden actor's animation context.
 fn rider_contexts(
+    contexts: &mut HashMap<i64, (bool, bool)>,
     links: impl Iterator<Item = (i64, i64)>,
     mut is_player: impl FnMut(i64) -> bool,
-) -> HashMap<i64, (bool, bool)> {
-    let mut contexts = HashMap::new();
+) {
+    contexts.clear();
     for (rider, ridden) in links {
         let flags = contexts.entry(ridden).or_insert((false, false));
         flags.0 = true;
         flags.1 |= is_player(rider);
     }
-    contexts
 }
 
 #[cfg(test)]
@@ -500,7 +561,9 @@ mod tests {
         let links = [(1, 20), (99, 30)]
             .into_iter()
             .inspect(|_| visits.set(visits.get() + 1));
-        let flags = rider_contexts(links, |rider| rider == 1);
+        let mut flags = HashMap::from([(7, (true, true))]);
+        rider_contexts(&mut flags, links, |rider| rider == 1);
+        assert_eq!(flags.get(&7), None, "last tick's riders are gone");
         assert_eq!(flags.get(&20), Some(&(true, true)));
         assert_eq!(flags.get(&30), Some(&(true, false)));
         assert_eq!(visits.get(), 2);

@@ -58,6 +58,7 @@ fn builder<'a>(
         vanilla_carried: Vec::new(),
         materials: Default::default(),
         state_masks: Default::default(),
+        legacy_faces: false,
         unresolved_masks: Default::default(),
         pbr: Default::default(),
         visuals: Default::default(),

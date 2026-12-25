@@ -51,20 +51,9 @@ pub enum Fixture {
     ArmorTrims {
         trimmed: bool,
     },
-    /// Unequal mask edges and high-resolution sprite minification.
-    MaskRegression,
     /// Opaque black-backed cursor art on contrasting backgrounds.
     CrosshairCoverage {
         fixed: bool,
-    },
-    /// Original sprite samples before and after alpha-only outline shading.
-    SpriteOutline {
-        outline: bool,
-    },
-    /// Adjacent sparse saturation masks before and after overlap-aware exclusion.
-    SaturationOverlap {
-        crop: bool,
-        source_alpha: u8,
     },
     /// A label whose unavailable primary face selects its installed backup.
     BackupFont,
@@ -146,9 +135,11 @@ pub enum Fixture {
     /// Retained Add Server focus after a simulated keyboard reduces the visible height.
     #[cfg(feature = "test-support")]
     MenuKeyboard,
-    /// A damaged stack picked up from the survival inventory.
+    /// A damaged stack picked up from the survival inventory by the mouse or a controller.
     #[cfg(feature = "test-support")]
-    CursorDurability,
+    CursorDurability {
+        controller: bool,
+    },
     /// Survival recipe-book inputs admitted by the inventory session and wire decoder.
     #[cfg(feature = "test-support")]
     CraftOverlap {

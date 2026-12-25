@@ -470,14 +470,12 @@ pub(in crate::chunk) fn transparent_model_direct_draw_command(
     model_draw_command(allocation, addresses)
 }
 
-pub(in crate::chunk) fn model_ref_count_for_witness(allocation: &GpuChunkAllocation) -> usize {
+fn packed_model_ref_count(allocation: &GpuChunkAllocation) -> usize {
     allocation.model_range.as_ref().map_or(0, |range| {
         range.end.saturating_sub(range.start) as usize
             / (PACKED_MODEL_REF_BYTES / GEOMETRY_STREAM_WORD_BYTES) as usize
     })
 }
-
-pub(in crate::chunk) const LEGACY_FIXED_MODEL_QUADS_PER_REF: usize = 32;
 
 pub(in crate::chunk) fn summarize_model_workload<'a>(
     allocations: impl IntoIterator<Item = &'a GpuChunkAllocation>,
@@ -492,7 +490,7 @@ pub(in crate::chunk) fn summarize_model_workload<'a>(
                     || transparent_model_direct_draw_command(allocation).is_some())
         })
         .fold(ModelWorkloadCount::default(), |mut total, allocation| {
-            let model_ref_count = model_ref_count_for_witness(allocation);
+            let model_ref_count = packed_model_ref_count(allocation);
             let model_draw_ref_count = allocation
                 .model_draw_range
                 .as_ref()
@@ -508,13 +506,6 @@ pub(in crate::chunk) fn summarize_model_workload<'a>(
             total.model_draw_ref_count = total
                 .model_draw_ref_count
                 .saturating_add(model_draw_ref_count);
-            total.legacy_fixed_slot_quad_invocations_avoided = total
-                .legacy_fixed_slot_quad_invocations_avoided
-                .saturating_add(
-                    model_ref_count
-                        .saturating_mul(LEGACY_FIXED_MODEL_QUADS_PER_REF)
-                        .saturating_sub(model_draw_ref_count),
-                );
             total
         })
 }

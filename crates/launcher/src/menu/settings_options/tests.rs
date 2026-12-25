@@ -400,6 +400,38 @@ fn gamepad_remaps_reach_router_and_reset_independently() {
     );
 }
 
+/// Untouched trigger rows follow the default layout; a saved row keeps the player's choice.
+#[test]
+fn trigger_rows_default_to_right_attack_and_left_use_and_keep_saved_choices() {
+    let trigger = |axis| {
+        Some(PhysicalControl::GamepadAxis {
+            axis,
+            direction: semantic_input::AxisDirection::Positive,
+        })
+    };
+    let (left, right) = (trigger(4), trigger(5));
+    for (saved, attack, use_item) in [
+        (r#"{"keys":{}}"#, right, left),
+        (r#"{"keys":{"gamepad:key.attack":773}}"#, right, left),
+        (
+            r#"{"keys":{"gamepad:key.attack":773,"gamepad:key.use":772}}"#,
+            right,
+            left,
+        ),
+        (
+            r#"{"keys":{"gamepad:key.attack":772,"gamepad:key.use":773}}"#,
+            left,
+            right,
+        ),
+    ] {
+        let settings = SettingsOptions::decode(saved.as_bytes()).unwrap();
+        for (id, expected) in [(BindingId::Attack, attack), (BindingId::Use, use_item)] {
+            let row = id.row(true).unwrap();
+            assert_eq!(settings.key_control(row), expected, "{id:?} in {saved}");
+        }
+    }
+}
+
 #[test]
 fn resetting_a_ui_key_keeps_another_action_on_the_shared_default() {
     use super::EXTRA_KEYS;
@@ -727,26 +759,6 @@ fn view_bobbing_preserves_toggle_values_and_persists_minimal() {
         settings.user_settings().video.view_bobbing,
         ui::ViewBobbing::Full
     );
-}
-
-#[test]
-fn animations_migrate_legacy_toggle_without_overriding_a_saved_selection() {
-    for (toggle, choice) in [(0, 1), (1, 0)] {
-        let legacy = serde_json::json!({ "values": { "java_animations": toggle } });
-        let loaded = SettingsOptions::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert_eq!(loaded.value(SettingId::Animations), choice);
-        let video = loaded.user_settings().video;
-        assert_eq!(video.java_animations, toggle != 0);
-        assert_eq!(video.combat_visuals, render_api::CombatVisuals::Legacy112);
-        let saved = serde_json::to_value(&loaded).unwrap();
-        assert!(saved["values"].get("java_animations").is_none());
-        assert_eq!(saved["values"]["animations"], choice);
-        let selected = serde_json::json!({
-            "values": { "java_animations": toggle, "animations": toggle }
-        });
-        let loaded = SettingsOptions::decode(&serde_json::to_vec(&selected).unwrap()).unwrap();
-        assert_eq!(loaded.value(SettingId::Animations), toggle);
-    }
 }
 
 #[test]

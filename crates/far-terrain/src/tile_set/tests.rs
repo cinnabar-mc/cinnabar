@@ -1,6 +1,14 @@
 use super::*;
 use crate::{MaterialId, Versioned};
 
+/// Tiles built as they are dispatched, for the next update to collect.
+fn inline_tiles() -> FarTiles {
+    FarTiles::new(MAX_TILE_BUILDS, |build| {
+        let (results, tile) = build.run();
+        let _ = results.send(tile);
+    })
+}
+
 /// Ground that is nothing but its height.
 fn flat() -> ColumnSummary {
     ColumnSummary::flat(64, MaterialId::UNKNOWN)
@@ -37,7 +45,7 @@ fn full_tile() -> (TileKey, SummaryStore) {
 #[test]
 fn gathering_counts_every_halo_lookup_and_resumes() {
     let (key, mut store) = full_tile();
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let now = Instant::now();
     for frame in 1..=4 {
@@ -62,6 +70,42 @@ fn gathering_counts_every_halo_lookup_and_resumes() {
         tiles.update(&mut store, now);
         tiles.ready(ColumnPos::new(0, 0))
     });
+}
+
+/// Builds run only where the owner sends them, and no more at once than its workers allow.
+#[test]
+fn builds_wait_for_the_given_executor() {
+    let (queue, queued) = unbounded();
+    let mut tiles = FarTiles::new(2, move |build| {
+        let _ = queue.send(build);
+    });
+    let mut store = SummaryStore::new(usize::MAX);
+    let keys = [0, 1, 2].map(|x| TileKey { level: 0, x, z: 0 });
+    for key in keys {
+        tiles.selected.insert(key, Tile::default());
+        for pos in key.columns() {
+            store.admit(pos, &flat());
+        }
+    }
+    let ready = |tiles: &FarTiles| {
+        keys.map(|key| tiles.ready(key.columns().next().unwrap()))
+            .into_iter()
+            .filter(|ready| *ready)
+            .count()
+    };
+    let now = Instant::now();
+    for _ in 0..3 {
+        tiles.update(&mut store, now);
+    }
+    assert_eq!(queued.len(), 2, "the third waits for a free worker");
+    assert_eq!(ready(&tiles), 0, "nothing else built them");
+    for built in 1..=keys.len() {
+        let (results, tile) = queued.try_recv().unwrap().run();
+        results.send(tile).unwrap();
+        tiles.update(&mut store, now);
+        assert_eq!(ready(&tiles), built);
+    }
+    assert!(queued.is_empty());
 }
 
 /// Retained bytes stop gathering before the column cap, without repeating earlier lookups.
@@ -125,7 +169,7 @@ fn empty_gathers_are_bounded_and_finish_without_a_grid() {
         x: 0,
         z: 0,
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let mut store = SummaryStore::new(0);
     let now = Instant::now();
@@ -148,7 +192,7 @@ fn empty_gathers_are_bounded_and_finish_without_a_grid() {
 #[test]
 fn edits_during_gathering_are_not_reported_ready() {
     let (key, mut store) = full_tile();
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let now = Instant::now();
     tiles.update(&mut store, now);
@@ -174,7 +218,7 @@ fn edits_during_gathering_are_not_reported_ready() {
 #[test]
 fn clearing_abandons_partial_gathers() {
     let (key, mut store) = full_tile();
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     tiles.update(&mut store, Instant::now());
     tiles.clear();
@@ -216,7 +260,7 @@ fn empty_summary_evidence_is_limited_to_its_decoded_column() {
             summary: invalid,
         },
     );
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let now = Instant::now();
     test_time::eventually("partial empty tile builds", || {
@@ -248,7 +292,7 @@ fn incomplete_summaries_cannot_retire_visible_coverage() {
         for &column in &columns {
             store.admit(column, &solid);
         }
-        let mut tiles = FarTiles::default();
+        let mut tiles = inline_tiles();
         tiles.selected.insert(old_key, Tile::default());
         let now = Instant::now();
         test_time::eventually("original solid coverage builds", || {
@@ -313,7 +357,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
     });
     let solid = flat_surface();
     for empty in [false, true] {
-        let mut tiles = FarTiles::default();
+        let mut tiles = inline_tiles();
         for &key in &children {
             let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
             tiles.retire(Arc::new(mesh_tile(&TileGrid::build(key, &columns))));
@@ -334,7 +378,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
                 ..Default::default()
             },
         );
-        tiles.accept_mesh(Built {
+        tiles.accept_mesh(BuiltTile {
             key: parent,
             token: 1,
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
@@ -360,7 +404,7 @@ fn partial_coarsening_keeps_all_children_drawn() {
             .map(|pos| (pos, replacement.clone()))
             .collect();
         tiles.selected.get_mut(&parent).unwrap().building = Some(2);
-        tiles.accept_mesh(Built {
+        tiles.accept_mesh(BuiltTile {
             key: parent,
             token: 2,
             mesh: mesh_tile(&TileGrid::build(parent, &columns)),
@@ -389,7 +433,7 @@ fn tile_limits_coarsen_before_the_horizon_comes_in() {
     let mut coarsest = 0;
     let mut came_in = false;
     for limit in [usize::MAX, 384, 300, 240, 200, 40] {
-        let mut tiles = FarTiles::default();
+        let mut tiles = inline_tiles();
         tiles.set_limits(TileLimits {
             tiles: limit,
             keep_blocks,
@@ -459,7 +503,7 @@ fn distant_near_columns_keep_the_horizon_within_tile_storage() {
         let case = format!("{slots} slots, near {near_radius}, drawn {drawn}");
         let (view, columns) = handover_view(near_radius, drawn, horizon);
         let limits = TileLimits::within_storage(slots, u32::MAX, (drawn * 16) as f32);
-        let mut tiles = FarTiles::default();
+        let mut tiles = inline_tiles();
         tiles.set_limits(limits);
         tiles.set_view(view);
         assert!(tiles.selected.len() <= limits.tiles, "{case}");
@@ -494,7 +538,7 @@ fn refining_waits_for_room_for_the_finer_steps_tiles() {
     let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
     let mesh = Arc::new(mesh_tile(&TileGrid::build(key, &columns)));
     for (budget, pressure) in [(2, 1), (8, 0)] {
-        let mut tiles = FarTiles::default();
+        let mut tiles = inline_tiles();
         tiles.set_view(view);
         tiles.pressure = 1;
         tiles.reselect();
@@ -537,7 +581,7 @@ fn translucent_quads_count_toward_the_budget() {
     let (total, translucent) = (mesh.quads.len(), mesh.translucent as usize);
     assert!(translucent > 0 && translucent < total);
     for (quads, pressure) in [(total, 0), (total - translucent, 1)] {
-        let mut tiles = FarTiles::default();
+        let mut tiles = inline_tiles();
         tiles.selected.insert(
             key,
             Tile {
@@ -565,7 +609,7 @@ fn retired_tiles_still_draw_past_the_render_distance() {
     let columns: Vec<_> = key.columns().map(|pos| (pos, solid.clone())).collect();
     let mut tiles = FarTiles {
         view: Some(handover_view(4, 4, 32).0),
-        ..Default::default()
+        ..inline_tiles()
     };
     let successor = TileKey {
         level: 2,
@@ -601,7 +645,7 @@ fn quad_limits_coarsen_without_holes() {
     let settled = |tiles: &FarTiles| {
         tiles.retired.is_empty() && tiles.selected.values().all(|tile| tile.mesh.is_some())
     };
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.set_view(view);
     let now = Instant::now();
     test_time::eventually("full detail builds", || {
@@ -652,7 +696,7 @@ fn a_new_palette_recolours_tiles_from_the_same_summaries() {
     store.admit(column, &ColumnSummary::flat(64, ground));
     let stored = store.encoded(column).unwrap().clone();
     store.take_changed();
-    let mut tiles = FarTiles::default();
+    let mut tiles = inline_tiles();
     tiles.selected.insert(key, Tile::default());
     let mut now = Instant::now();
     for rgb in [[200, 180, 100], [30, 60, 90]] {
@@ -675,4 +719,67 @@ fn a_new_palette_recolours_tiles_from_the_same_summaries() {
         &store.encoded(column).unwrap().bytes
     ));
     assert!(store.take_changed().is_empty());
+}
+
+/// Empty tiles settle synchronously without consuming a worker slot, so `max_builds = 1` does
+/// not stall behind them one update per empty tile while still capping concurrent builds.
+#[test]
+fn empty_tiles_do_not_consume_worker_slots_when_max_builds_is_one() {
+    let (queue, queued) = unbounded();
+    let mut tiles = FarTiles::new(1, move |build| {
+        let _ = queue.send(build);
+    });
+    let mut store = SummaryStore::new(usize::MAX);
+    // Leave a one-tile gap before the populated tiles so the empty tiles' 1-column halos stay empty.
+    for x in [0, 1, 2, 3, 4, 6, 8] {
+        tiles
+            .selected
+            .insert(TileKey { level: 0, x, z: 0 }, Tile::default());
+    }
+    let populated = [6, 8].map(|x| TileKey { level: 0, x, z: 0 });
+    for key in populated {
+        store.admit(key.columns().next().unwrap(), &flat());
+    }
+    let now = Instant::now();
+    tiles.update(&mut store, now);
+    // All five empty tiles finish within the single update's gather budget and the first populated
+    // tile is dispatched, while the second waits for the single worker slot.
+    assert_eq!(queued.len(), 1);
+    for x in 0..5 {
+        let tile = &tiles.selected[&TileKey { level: 0, x, z: 0 }];
+        assert!(
+            tile.mesh.is_some() && tile.building.is_none(),
+            "empty tile {x} settled in one update"
+        );
+    }
+    let (results, tile) = queued.try_recv().unwrap().run();
+    results.send(tile).unwrap();
+    tiles.update(&mut store, now);
+    assert!(tiles.ready(populated[0].columns().next().unwrap()));
+    assert_eq!(queued.len(), 1, "second populated tile dispatched next");
+}
+
+/// Many empty tiles still respect the per-update column gather budget instead of draining
+/// every due tile in a single frame.
+#[test]
+fn empty_tiles_still_stop_at_the_gather_column_budget() {
+    let mut tiles = FarTiles::new(1, |_| panic!("empty tiles dispatch no worker builds"));
+    let mut store = SummaryStore::new(usize::MAX);
+    // Each level-0 tile checks a 6x6 halo (36 columns), so 40 tiles exceed 1,024 columns.
+    for x in 0..40 {
+        tiles
+            .selected
+            .insert(TileKey { level: 0, x, z: 0 }, Tile::default());
+    }
+    tiles.update(&mut store, Instant::now());
+    let settled = tiles
+        .selected
+        .values()
+        .filter(|tile| tile.mesh.is_some())
+        .count();
+    assert!(
+        settled > 1 && settled < 40,
+        "expected budget-capped progress across empty tiles, settled {settled}/40"
+    );
+    assert!(tiles.gathering.is_some(), "paused mid-tile at the budget");
 }

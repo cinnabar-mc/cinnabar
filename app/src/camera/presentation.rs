@@ -1,12 +1,15 @@
 //! Borrows current gameplay observations before camera presentation.
-use bevy::prelude::{DetectChanges, Local, Projection, Query, Res, ResMut, Time, Transform, With};
-use client_presentation::camera::presentation::{FirstPersonHandMotion, ScreenEffectFacts};
+use bevy::prelude::{DetectChanges, Local, Query, Res, ResMut, Time, Transform, With};
+use client_presentation::camera::presentation::{
+    FirstPersonHandMotion, PresentedCamera, ScreenEffectFacts,
+};
 use client_presentation::camera::{
     CameraFovInputs, CameraHurtState, CameraSettingsAuthority, FlyCamera, HeadMedium,
     HeadMediumCache, PortalProgress, ScreenOverlays, ServerCameraView, VisionEffects, WalkBobState,
 };
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_shell::ui_resources::UiRuntimeResource;
+use render_scene::CameraPositionRemainder;
 use {
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::local_player::LocalViewPose,
@@ -54,17 +57,19 @@ pub(crate) fn apply_actor_damage_camera_rotation(
     hand: ResMut<FirstPersonHandMotion>,
     shake: ResMut<client_presentation::camera::actor_effects::PresentedDamageShake>,
     legacy: Option<Res<client_presentation::camera::legacy::LegacyCameraMotion>>,
+    java: Option<Res<client_presentation::camera::java::JavaCameraState>>,
     server: Res<ServerCameraView>,
     world: Option<Res<ClientWorld>>,
     partial_tick: Option<Res<client_presentation::actor_publication::ActorFramePartialTick>>,
     physics: Option<Res<LocalPhysicsController>>,
-    cameras: Query<&mut Transform, With<FlyCamera>>,
+    cameras: Query<(&mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
 ) {
     client_presentation::camera::actor_effects::apply_actor_damage_camera_rotation(
         settings,
         hand,
         shake,
         legacy,
+        java,
         server,
         world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
@@ -176,7 +181,7 @@ pub(crate) fn apply_camera_presentation(
     client_world: Option<Res<ClientWorld>>,
     collisions: Option<Res<PhysicsCollisionRegistries>>,
     server: ResMut<ServerCameraView>,
-    cameras: Query<(&mut Transform, Option<&mut Projection>), With<FlyCamera>>,
+    cameras: Query<PresentedCamera, With<FlyCamera>>,
 ) {
     client_presentation::camera::presentation::apply_camera_presentation(
         time,

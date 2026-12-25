@@ -24,6 +24,8 @@ lost offhand priority and the main-hand Bow predicate for an offhand Shield.
 
 The server's player tick sets flag 72. Its eligibility checks include cooldown, sneak/using state,
 vehicle/swimming state and the actor's scaffolding flags 69/70.
+Holding no Shield passes them, so a vanilla server also flags unarmed players who
+sneak or ride: flag 72 alone does not mean a Shield is raised.
 The distinct Shield-blocked flags are 74/75. None of those metadata flags
 are additional PlayerAuthInput bits.
 The client's sneak trigger updates the processed sneak/swim/crawl flags but

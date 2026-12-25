@@ -570,3 +570,99 @@ fn released_reads_free_their_payloads_and_inflate_again_with_the_same_hash() {
         <[u8; 32]>::from(sha2::Sha256::digest(b"aaaa"))
     );
 }
+
+/// One pack of `id` at `version` whose files are `files`, as a stack of its own.
+#[cfg(feature = "handoff")]
+fn offered(
+    id: u128,
+    version: [u32; 3],
+    subpack: &str,
+    files: &[(&str, &[u8])],
+) -> std::sync::Arc<ValidatedPackStack> {
+    let id = Uuid::from_u128(id);
+    let manifest = format!(
+        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":{version:?}}},"modules":[{{"type":"resources"}}],"subpacks":[{{"folder_name":"high","name":"High","memory_tier":1}}]}}"#
+    );
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let manifest = std::iter::once(("manifest.json", manifest.as_bytes()));
+    for (path, bytes) in manifest.chain(files.iter().copied()) {
+        writer
+            .start_file(path, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(bytes).unwrap();
+    }
+    crate::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
+        protocol::ResourcePackArchive::unencrypted(
+            id,
+            version.map(|part| part.to_string()).join("."),
+            subpack.into(),
+            writer.finish().unwrap().into_inner(),
+        ),
+    ]))
+}
+
+/// The text the top layer of `path` holds.
+#[cfg(feature = "handoff")]
+fn top_text(stack: &ValidatedPackStack, path: &str) -> String {
+    let mut layers = stack.packs().iter().rev();
+    let bytes = layers.find_map(|pack| pack.read_file(path).unwrap());
+    String::from_utf8(bytes.unwrap().into_vec()).unwrap()
+}
+
+#[test]
+#[cfg(feature = "handoff")]
+fn an_installed_copy_takes_the_offered_packs_place_and_no_more() {
+    let base = offered(
+        1,
+        [1, 1, 31],
+        "",
+        &[("a.txt", b"server"), ("b.txt", b"server")],
+    );
+    let top = offered(2, [1, 0, 0], "", &[("b.txt", b"server top")]);
+    let server = ValidatedPackStack::compose(&base, &top).unwrap();
+    let files: &[(&str, &[u8])] = &[("a.txt", b"player"), ("b.txt", b"player")];
+    for (id, version, replaces) in [
+        (1, [1, 1, 31], true),
+        (1, [1, 1, 32], false),
+        (1, [1, 1, 30], false),
+        (3, [1, 1, 31], false),
+    ] {
+        let player = offered(id, version, "", files);
+        let stack = ValidatedPackStack::compose_session(&player, &server).unwrap();
+        let expected = if replaces { "player" } else { "server" };
+        assert_eq!(top_text(&stack, "a.txt"), expected, "{id} {version:?}");
+        assert_eq!(top_text(&stack, "b.txt"), "server top");
+        assert_eq!(stack.packs().len(), if replaces { 2 } else { 3 });
+        let own = stack.top_layers_of(&server);
+        assert!(
+            own.same_contents(&server),
+            "the server's layers stay its own"
+        );
+    }
+}
+
+#[test]
+#[cfg(feature = "handoff")]
+fn an_installed_copy_is_read_through_the_servers_subpack() {
+    let server = offered(1, [1, 0, 0], "high", &[("a.txt", b"server")]);
+    let files: &[(&str, &[u8])] = &[("a.txt", b"root"), ("subpacks/high/a.txt", b"high")];
+    let player = offered(1, [1, 0, 0], "", files);
+    let stack = ValidatedPackStack::compose_session(&player, &server).unwrap();
+    assert_eq!(top_text(&stack, "a.txt"), "high");
+    assert_eq!(stack.packs()[0].sub_pack_name(), "high");
+}
+
+#[test]
+fn an_encrypted_offer_keeps_the_servers_copy() {
+    let server = stack(
+        vec![admit(encrypted_archive(), "", ContentKey::new(PACK_KEY))],
+        &[],
+    );
+    let player = stack(
+        vec![admit(zip_files(&[("a.txt", b"player")]), "", None)],
+        &[],
+    );
+    let composed = ValidatedPackStack::compose_session(&player, &server).unwrap();
+    assert_eq!(composed.packs().len(), 2);
+    assert!(!composed.packs()[1].contains("a.txt"));
+}

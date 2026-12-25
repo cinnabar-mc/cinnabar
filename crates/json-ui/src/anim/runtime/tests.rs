@@ -97,3 +97,145 @@ fn a_shared_wait_holds_only_until_its_heads_end_it() {
     assert!(animator.replay(&record, 0.499));
     assert!(!animator.replay(&record, 0.5));
 }
+
+/// A form drawn after a reused HUD paint must not inherit the HUD's samples or stepped fades.
+#[test]
+fn a_replayed_screen_leaves_nothing_for_the_next_paint_to_record() {
+    let anim = control(vec![node("alpha", 1.0, 0.0)], vec![0]);
+    let lay_out = |animator: &mut Animator| {
+        animator.hold_fades();
+        animator.record_layout(|animator| {
+            animator.sample_layout(&anim, 0.0, None, &Ready);
+        });
+    };
+    let mut animator = Animator::new();
+    lay_out(&mut animator);
+    animator.record();
+    let painted = animator.finish_record();
+    assert!(painted.holds_fades && !painted.sampled.is_empty());
+    for lays_out in [true, false] {
+        if lays_out {
+            lay_out(&mut animator);
+        } else {
+            animator.hold_fades();
+        }
+        assert!(animator.replay(&painted, 0.0));
+        animator.record();
+        let next = animator.finish_record();
+        assert!(!next.holds_fades && next.sampled.is_empty(), "{lays_out}");
+    }
+}
+
+/// Layout samples a control that may also move before its paint does, on the same clock value, so
+/// it must already step the fade.
+#[test]
+fn a_held_fade_steps_when_layout_samples_it_first() {
+    let anim = control(vec![node("alpha", 1.0, 0.0)], vec![0]);
+    let mut animator = Animator::new();
+    for (now, expected) in [(0.0, 1.0), (0.1, 0.904), (0.111, 0.904), (0.112, 0.888)] {
+        animator.hold_fades();
+        animator.record_layout(|animator| {
+            animator.sample_layout(&anim, now, None, &Ready);
+        });
+        animator.record();
+        let alpha = animator.sample(&anim, now, None).alpha.unwrap();
+        assert!((alpha - expected).abs() < 1e-5, "{alpha} at {now}");
+        assert!(!animator.finish_record().playing(), "at {now}");
+        animator.end_frame();
+    }
+}
+
+/// Holding one screen's fades must not reach a screen drawn after it.
+#[test]
+fn only_the_screen_that_asked_holds_its_fades() {
+    let anim = control(vec![node("alpha", 1.0, 0.0)], vec![0]);
+    let mut animator = Animator::new();
+    animator.sample(&anim, 0.0, None);
+    animator.hold_fades();
+    animator.record_layout(|_| {});
+    // The first screen repeats without recording a paint.
+    animator.record_layout(|_| {});
+    animator.record();
+    let alpha = animator.sample(&anim, 0.111, None).alpha.unwrap();
+    assert!((alpha - 0.889).abs() < 1e-5, "{alpha}");
+    assert!(animator.finish_record().playing());
+}
+
+/// An offset from 40 to 0 that waits for its screen to open.
+fn entrance() -> AnimNode {
+    let mut entrance = node("offset", 40.0, 0.0);
+    entrance.play_event = Some("screen.entrance_push".into());
+    entrance.end_event = Some("entered".into());
+    entrance
+}
+
+/// The clocks of a screen opened at `at`.
+fn opened(at: f64) -> BTreeMap<String, f64> {
+    [("screen.entrance_push".to_owned(), at)].into()
+}
+
+// Catching up with a clock that started between frames must not hurry other animations.
+#[test]
+fn a_late_entrance_advances_only_what_it_starts() {
+    let mut fade = node("alpha", 0.0, 1.0);
+    fade.duration = 4.0;
+    let mut anim = control(vec![entrance(), fade], vec![0, 1]);
+    for (reset, drawn_before, faded) in [
+        (None, true, 1.25),
+        (None, false, 0.0),
+        (Some("screen_animation_reset"), true, 0.25),
+    ] {
+        Arc::make_mut(&mut anim).reset_name = reset.map(str::to_owned);
+        let mut animator = Animator::new();
+        if drawn_before {
+            animator.sample(&anim, 9.0, None);
+        }
+        let written = animator.sample(&anim, 10.25, Some(&opened(10.0)));
+        assert_eq!(written.offset, Some([30.0, 0.0]), "{reset:?}");
+        assert_eq!(written.alpha, Some(faded / 4.0), "{reset:?}");
+    }
+}
+
+// Only the entrance ends unheard, even where another chain ends in the same node.
+#[test]
+fn an_entrance_silences_no_other_animation() {
+    let mut fade = node("alpha", 0.0, 1.0);
+    fade.duration = 2.0;
+    fade.end_event = Some("faded".into());
+    let mut linger = node("wait", 0.0, 0.0);
+    linger.end_event = Some("lingered".into());
+    for (next, heard) in [(None, "faded"), (Some(2), "lingered")] {
+        let mut nodes = vec![entrance(), fade.clone(), linger.clone()];
+        nodes[0].next = next;
+        nodes[1].next = next;
+        let anim = control(nodes, vec![0, 1]);
+        let mut animator = Animator::new();
+        for now in [10.0, 20.0] {
+            animator.sample(&anim, now, Some(&opened(10.0)));
+        }
+        assert_eq!(animator.take_events(), [AnimEvent::End(heard.into())]);
+    }
+}
+
+// An owner stops an entrance by withdrawing its clock, which must not leave it moving.
+#[test]
+fn an_entrance_settles_once_its_clock_goes() {
+    let mut fade = node("alpha", 0.0, 1.0);
+    fade.duration = 4.0;
+    let mut entrance = entrance();
+    entrance.next = Some(2);
+    let nodes = vec![entrance, fade, node("offset", 0.0, 8.0)];
+    let anim = control(nodes, vec![0, 1]);
+    let clocks = opened(10.0);
+    let mut animator = Animator::new();
+    for (now, clocks, offset) in [
+        (10.0, Some(&clocks), 40.0),
+        (10.25, Some(&clocks), 30.0),
+        (10.5, None, 8.0),
+        (10.75, Some(&clocks), 8.0),
+    ] {
+        let written = animator.sample(&anim, now, clocks);
+        assert_eq!(written.offset, Some([offset, 0.0]), "at {now}");
+        assert_eq!(written.alpha, Some((now - 10.0) as f32 / 4.0), "at {now}");
+    }
+}

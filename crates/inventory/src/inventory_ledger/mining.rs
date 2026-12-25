@@ -105,6 +105,7 @@ impl PlayerInventoryLedger {
                 storage_generation: None,
                 personal_generation: None,
                 storage_identity: None,
+                bundle: None,
                 trade_purchase: None,
                 requires_distinct_stack_ids: false,
                 registry_bound_merge: false,

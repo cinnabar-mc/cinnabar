@@ -3,9 +3,10 @@ use crate::{
     items::Items,
     messages::Messages,
     motion::Motion,
-    terrain::{Terrain, WorldStart},
+    terrain::{Terrain, WorldStart, session_registries},
 };
 use anyhow::{Context, Result, bail, ensure};
+use assets::NetworkIdMode;
 use client_session::{
     NetworkConfig, NetworkControlEvent as Control, NetworkHandle, PreparedSession,
     SessionTransferTarget, WorldIngress,
@@ -119,7 +120,7 @@ impl Session {
     pub fn command(
         &mut self,
         command: Request,
-        physics: &PhysicsCollisionRegistries,
+        physics: Option<&PhysicsCollisionRegistries>,
     ) -> Result<Value> {
         let t = self.terrain.as_mut().context("world is loading")?;
         let now = t.now_millis();
@@ -192,15 +193,16 @@ impl Session {
         })
     }
 
-    /// Runs due work, returning the target once the server transfers the player elsewhere.
+    /// Runs due work, returning the target once the server transfers the player elsewhere. A
+    /// world's arrival leaves its server's tables in `physics`.
     pub fn pump(
         &mut self,
-        physics: &mut PhysicsCollisionRegistries,
+        physics: &mut Option<PhysicsCollisionRegistries>,
     ) -> Result<Option<SessionTransferTarget>> {
         if let Some(target) = self.drain_controls(physics)? {
             return Ok(Some(target));
         }
-        let played = self.play(physics);
+        let played = self.play(physics.as_ref());
         // The worker reports why it ended before its closed queue fails a send.
         if played.is_err()
             && let Some(target) = self.drain_controls(physics)?
@@ -212,7 +214,7 @@ impl Session {
 
     fn drain_controls(
         &mut self,
-        physics: &mut PhysicsCollisionRegistries,
+        physics: &mut Option<PhysicsCollisionRegistries>,
     ) -> Result<Option<SessionTransferTarget>> {
         let net = &mut self.network;
         while let Ok(event) = net.control_events_mut().try_recv() {
@@ -262,6 +264,12 @@ impl Session {
                         server_authoritative_block_breaking,
                         true,
                     );
+                    let mode = if world.block_network_ids_are_hashes {
+                        NetworkIdMode::Hashed
+                    } else {
+                        NetworkIdMode::Sequential
+                    };
+                    let physics = session_registries(physics, mode)?;
                     let registration = physics
                         .begin_session_blocks(&custom_blocks, world.block_network_ids_are_hashes);
                     ensure!(registration.supported, "unsupported collision palette");
@@ -284,6 +292,7 @@ impl Session {
                         items: Items::new(player),
                         item_registry,
                         overworld: overworld_range,
+                        base_game_version,
                         packs,
                         blocks: registration,
                         custom_blocks: &custom_blocks,
@@ -333,8 +342,10 @@ impl Session {
         Ok(None)
     }
 
-    fn play(&mut self, physics: &PhysicsCollisionRegistries) -> Result<()> {
-        self.receive(physics)?;
+    fn play(&mut self, physics: Option<&PhysicsCollisionRegistries>) -> Result<()> {
+        if let Some(physics) = physics {
+            self.receive(physics)?;
+        }
         let now = Instant::now();
         if now >= self.next {
             self.next = (self.next + TICK_DURATION).max(now);
@@ -373,9 +384,9 @@ impl Session {
     }
 
     /// Runs one client tick; without a world only time passes.
-    pub(crate) fn tick(&mut self, physics: &PhysicsCollisionRegistries) -> Result<()> {
+    pub(crate) fn tick(&mut self, physics: Option<&PhysicsCollisionRegistries>) -> Result<()> {
         self.ticks += 1;
-        if let Some(t) = &mut self.terrain {
+        if let Some((t, physics)) = self.terrain.as_mut().zip(physics) {
             let now = t.now_millis();
             t.items.flush(&self.network, now)?;
             t.step(physics, &self.network)?;
@@ -427,7 +438,7 @@ pub(crate) fn apply(
 #[cfg(test)]
 mod state_tests {
     use super::*;
-    use crate::terrain::{registries, tests::fixture};
+    use crate::terrain::tests::{fixture, registries};
     use protocol::UiEvent;
 
     /// Server state this client does not model must show up in `state`.
@@ -447,7 +458,7 @@ mod state_tests {
         }
         let session = Session::fixture(NetworkHandle::disconnected(), terrain);
         assert_eq!(
-            session.state(&physics)["ignored_events"],
+            session.state(Some(&physics))["ignored_events"],
             json!({"PublisherUpdate": 1, "ServerPolicy": 2})
         );
         Ok(())
@@ -481,7 +492,7 @@ mod state_tests {
         let rig = crate::interact::tests::Rig::new(crate::items::tests::holding(3))?;
         let mut session = Session::fixture(rig.net, rig.terrain);
         session.terrain.as_mut().unwrap().items.health = Some([12., 20.]);
-        let state = session.state(&rig.physics);
+        let state = session.state(Some(&rig.physics));
         assert_eq!(state["in_world"], true);
         assert_eq!(state["player_motion"]["on_ground"], true);
         assert_eq!(state["player_motion"]["mode"], "Walking");

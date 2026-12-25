@@ -1,10 +1,7 @@
-use super::{
-    bootstrap_timing,
-    resource_packs::{self, PackApplication},
-    server_animation,
-};
+use super::{bootstrap_timing, server_animation};
 use bevy::{log::warn, prelude::Mut};
 use chunk_pipeline::WorldStream;
+use client_packs::resource_packs::{self, PackApplication};
 use client_runtime::publication::PublicationController;
 use gameplay::movement::PhysicsCollisionRegistries;
 use render_scene::{BlockEntitySceneResource, ChunkTextureAssets};
@@ -14,6 +11,8 @@ use std::{sync::Arc, time::Duration};
 /// Server facts needed by the new stream, independent of UI and player authority.
 pub(super) struct StreamBootstrap<'a> {
     pub world: protocol::WorldBootstrap,
+    /// The login UUID the server lists the local player under.
+    pub local_player_uuid: Option<[u8; 16]>,
     pub custom_blocks: &'a protocol::CustomBlocks,
     pub item_registry: Option<protocol::ItemRegistryEvent>,
     pub world_default_game_mode: protocol::GameModeUpdate,
@@ -21,6 +20,7 @@ pub(super) struct StreamBootstrap<'a> {
     pub terrain_before_spawn: bool,
     /// StartGame's generator-selected overworld range.
     pub overworld_range: protocol::DimensionRange,
+    pub base_game_version: protocol::BaseGameVersion,
     /// StartGame's hashed world identity.
     pub level_identity: Option<u64>,
 }
@@ -40,19 +40,21 @@ pub(super) struct StreamResources<'a> {
 pub(super) fn build(
     input: StreamBootstrap<'_>,
     packs: &PackApplication,
-    registries: super::session_registries::PreparedSessionRegistries,
+    registries: client_packs::session_registries::PreparedSessionRegistries,
     current: [f32; 3],
     resources: StreamResources<'_>,
     timings: &mut bootstrap_timing::BootstrapTimings,
 ) -> WorldSession {
     let StreamBootstrap {
         world: bootstrap,
+        local_player_uuid,
         custom_blocks,
         item_registry,
         world_default_game_mode,
         player_game_mode_uses_world_default,
         terrain_before_spawn,
         overworld_range,
+        base_game_version,
         level_identity,
     } = input;
     let StreamResources {
@@ -112,8 +114,10 @@ pub(super) fn build(
     if bridge::latency_trace::active().is_some() {
         stream.observe_commits(super::world_ingress::trace_committed);
     }
+    stream.set_local_player_uuid(local_player_uuid);
     stream.set_server_animation_compiler(server_animation::compile_stop);
     stream.set_start_game_overworld_range(overworld_range);
+    stream.set_base_game_version(base_game_version.version());
     stream.set_world_default_game_mode(world_default_game_mode);
     stream.set_local_game_mode_follows_default(player_game_mode_uses_world_default);
     stream.set_display_interval(display_interval);
@@ -214,7 +218,7 @@ mod tests {
         for seed in [1, 2] {
             let captured = stack_artwork(1);
             let stack = stack_artwork(seed);
-            let base = super::super::resource_packs::entity_artwork_base(&captured, Some(&stack));
+            let base = resource_packs::entity_artwork_base(&captured, Some(&stack));
             let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
             let mut current = ActorArtworkPages::default();
             assert!(!prepared.matches_sources(&current, None, None));
@@ -240,7 +244,7 @@ mod tests {
     #[test]
     fn packless_transfer_never_reinstalls_the_retired_servers_artwork() {
         let retired = stack_artwork(1);
-        let base = super::super::resource_packs::entity_artwork_base(&retired, None);
+        let base = resource_packs::entity_artwork_base(&retired, None);
         let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
         let startup = ActorArtworkPages::default();
         let mut current = startup.clone();
@@ -255,7 +259,7 @@ mod tests {
     fn same_stack_transfer_installs_the_prepared_base() {
         let captured = stack_artwork(4);
         let stack = stack_artwork(4);
-        let base = super::super::resource_packs::entity_artwork_base(&captured, Some(&stack));
+        let base = resource_packs::entity_artwork_base(&captured, Some(&stack));
         let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
         let mut current = ActorArtworkPages::default();
         install_prepared_artwork(&mut current, Some(&prepared), Some(&stack));

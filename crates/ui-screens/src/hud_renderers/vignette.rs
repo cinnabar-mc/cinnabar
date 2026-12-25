@@ -13,12 +13,14 @@ pub const FULL_SLEEP_TICKS: u64 = 60;
 const SLEEP_LIGHT: f32 = 0.7;
 /// Share of the remaining difference the light covers on each HUD paint.
 const LIGHT_SMOOTHING: f32 = 0.95;
+/// Difference from its target the light no longer smooths: a quarter step of the 8-bit edge alpha.
+const SETTLED_LIGHT: f32 = 1.0 / (4.0 * 255.0);
 /// Edge alpha in complete darkness.
 const DARK_EDGE_ALPHA: f32 = 0.9;
 /// Edge alpha up to which nothing draws.
 const HIDDEN_EDGE_ALPHA: f64 = 0.02;
 
-/// Corners of the control, then the clear ring inside it, in the control's unit square.
+/// Corners of the window, then the clear ring inside it, in the window's unit square.
 const POINTS: [[f32; 2]; 12] = [
     [0.0, 0.0],
     [0.0, 1.0],
@@ -66,14 +68,14 @@ impl VignetteLight {
     /// Steps the light toward `target` for one HUD paint; a held target is soon met exactly.
     pub fn advance(&mut self, target: f32) -> f32 {
         self.0 += (target - self.0) * LIGHT_SMOOTHING;
-        if (target - self.0).abs() < f32::EPSILON {
+        if (target - self.0).abs() < SETTLED_LIGHT {
             self.0 = target;
         }
         self.0
     }
 }
 
-/// Alpha at the control's corners for `light`.
+/// Alpha at the window's corners for `light`.
 fn edge_alpha(light: f32) -> f32 {
     ((1.0 - light) * DARK_EDGE_ALPHA).clamp(0.0, 1.0)
 }
@@ -92,18 +94,14 @@ fn opacity_override(data: &BTreeMap<String, Value>) -> Option<f32> {
         .map(|value| value.as_f64().unwrap_or(0.0) as f32)
 }
 
-/// Draws the vignette over `dest`. Like the crosshair, it ignores the HUD's opacity.
-pub(super) fn paint(
-    canvas: &mut Canvas<'_>,
-    light: f32,
-    data: &BTreeMap<String, Value>,
-    dest: [f32; 4],
-) {
+/// Draws the vignette over the whole window, wherever its control lies. Like the crosshair, it
+/// ignores the HUD's opacity.
+pub(super) fn paint(canvas: &mut Canvas<'_>, light: f32, data: &BTreeMap<String, Value>) {
     let light = opacity_override(data).unwrap_or(light);
     if let Some(alpha) = drawn_alpha(light)
         && let Ok(mesh) = mesh(canvas.solid_page(), alpha)
     {
-        let _ = canvas.push(UiVisual::Mesh(Arc::new(mesh)), dest);
+        let _ = canvas.push_over_window(UiVisual::Mesh(Arc::new(mesh)));
     }
 }
 
@@ -176,6 +174,17 @@ mod tests {
         }
     }
 
+    /// A light still closing in on its target could move the edge alpha long after it looks still.
+    #[test]
+    fn a_held_target_is_met_exactly_within_three_paints() {
+        let targets = [0.0, 1.0, 0.0, 0.35, 0.349, 0.7, 0.695, 1.0];
+        let mut light = VignetteLight::default();
+        for target in targets {
+            let paints: [f32; 4] = std::array::from_fn(|_| light.advance(target));
+            assert_eq!(paints[2..], [target; 2], "{paints:?}");
+        }
+    }
+
     #[test]
     fn an_edge_at_or_below_the_cutoff_is_hidden() {
         let at_cutoff = 1.0 - 0.02 / 0.9;
@@ -185,7 +194,7 @@ mod tests {
         assert_eq!(drawn_alpha(2.0), None);
     }
 
-    /// The mesh fills the control outside the ring once, with one winding and no overlap.
+    /// The mesh fills the window outside the ring once, with one winding and no overlap.
     #[test]
     fn mesh_darkens_the_corners_and_clears_the_ring() {
         let mesh = mesh(3, 200).unwrap();

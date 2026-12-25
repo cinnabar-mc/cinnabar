@@ -107,6 +107,9 @@ pub const EXPERIENCE_ADDRESS_PREFIX: &str = bridge::contract::GATHERING_TARGET_P
 /// Marks an address as the friend world hosted by this XUID.
 pub const FRIEND_ADDRESS_PREFIX: &str = bridge::contract::FRIEND_TARGET_PREFIX;
 
+/// Marks an address as the LAN world with this NetherNet network ID.
+pub const LAN_ADDRESS_PREFIX: &str = bridge::contract::LAN_TARGET_PREFIX;
+
 /// Marks a Realm's join target, followed by its service id.
 pub const REALM_ADDRESS_PREFIX: &str = bridge::contract::REALM_TARGET_PREFIX;
 
@@ -227,11 +230,8 @@ pub struct MenuFeeds {
     pub selected_saved: Option<usize>,
     /// The Realm the Realms tab's details show.
     pub selected_realm: Option<usize>,
-    /// RakNet pongs keyed by the address the row joins.
+    /// Server statuses keyed by the address the row joins.
     pub pings: HashMap<String, PingInfo>,
-    /// The info panel's description and news are expanded past "read more".
-    pub description_expanded: bool,
-    pub news_expanded: bool,
     pub home: MenuHome,
     /// The join the progress screen reports while connecting.
     pub join: JoinProgress,
@@ -356,14 +356,13 @@ impl JoinProgress {
 }
 
 /// The start screen's service data: messaging tile art, inbox and invite
-/// counts, the live event button and the rendered persona head.
+/// counts and the rendered persona head.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuHome {
     pub play_art: Option<ButtonArt>,
     pub inbox_unread: u32,
     pub inbox_counts: std::collections::BTreeMap<usize, u32>,
     pub realm_invites: u32,
-    pub live_event: Option<LiveEventCard>,
     pub persona_head: String,
     /// Inbox messages, newest first as the service lists them.
     pub inbox: Vec<InboxItem>,
@@ -394,25 +393,9 @@ pub struct ButtonArt {
     pub banner: String,
 }
 
-/// The live gathering the start screen's event button leads to.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct LiveEventCard {
-    pub button_text: String,
-    pub caption: String,
-    pub countdown: bool,
-    pub start_unix: i64,
-    pub badge_path: String,
-    pub address: String,
-    pub route_to_servers: bool,
-}
-
 impl MenuFeeds {
-    /// Show another featured server; its panel opens collapsed.
+    /// Show another featured server.
     pub fn select(&mut self, index: usize) {
-        if self.selected_featured != Some(index) {
-            self.description_expanded = false;
-            self.news_expanded = false;
-        }
         self.selected_featured = Some(index);
         self.selected_saved = None;
     }
@@ -421,13 +404,6 @@ impl MenuFeeds {
     pub fn select_saved(&mut self, index: usize) {
         self.selected_saved = Some(index);
         self.selected_featured = None;
-    }
-
-    pub fn toggle_read_more(&mut self, section: u8) {
-        match section {
-            0 => self.description_expanded = !self.description_expanded,
-            _ => self.news_expanded = !self.news_expanded,
-        }
     }
 }
 
@@ -449,6 +425,21 @@ pub struct MenuFriendCard {
     pub xuid: String,
     /// The world's player limit; zero when the host did not publish one.
     pub max_members: u32,
+}
+
+/// One world found on the local network.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MenuLanCard {
+    pub level_name: String,
+    /// The host's name, usually its player name.
+    pub server_name: String,
+    /// The advertised game mode, such as Survival.
+    pub game_mode: String,
+    pub hardcore: bool,
+    /// The player count line, such as `1/8 players`.
+    pub players: String,
+    /// What joins it: `LAN_ADDRESS_PREFIX` and its network ID.
+    pub address: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -526,6 +517,8 @@ pub struct MenuView {
     pub featured: MenuList<MenuServerCard>,
     pub realms: MenuList<MenuRealmCard>,
     pub friends: MenuList<MenuFriendCard>,
+    /// Worlds on the local network, listed after friends' worlds.
+    pub lan_worlds: MenuList<MenuLanCard>,
     pub featured_icon: Option<IconRef>,
     pub realm_icon: Option<IconRef>,
     pub friend_icon: Option<IconRef>,
@@ -738,11 +731,6 @@ impl MenuView {
         self.input_owner() == MenuInputOwner::SignIn
     }
 
-    /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.
-    pub fn auth_state_awaiting_browser(&self) -> bool {
-        self.auth_state.awaiting_browser()
-    }
-
     /// Creates the empty home view used before host settings and service feeds are loaded.
     pub fn new(visible: bool, display_name: String) -> Self {
         Self {
@@ -798,6 +786,7 @@ impl MenuView {
             featured: MenuList::default(),
             realms: MenuList::default(),
             friends: MenuList::default(),
+            lan_worlds: MenuList::default(),
             featured_icon: None,
             realm_icon: None,
             friend_icon: None,

@@ -37,6 +37,7 @@ pub mod look;
 pub mod motion_blur;
 mod overlay;
 pub mod overlay_publish;
+mod placement;
 pub mod portal_diagnostics;
 mod portal_projection;
 pub mod presentation;
@@ -62,20 +63,21 @@ pub use overlay::{
     HeadMedium, HeadMediumCache, OverlayKind, OverlayLayer, PortalProgress, ScreenEffectInputs,
     ScreenOverlays, VisionEffects, compute_overlays,
 };
+pub use placement::{CameraAim, PlacedCamera};
 pub use portal_projection::{
     first_person_hand_fov, perspective_ref, set_camera_projection_fov, update_camera_fov,
 };
 pub use presentation::{FirstPersonHandMotion, ScreenEffectFacts};
 pub use rig::{
-    collision_safe_perspective_pose, collision_safe_rig_pose, perspective_pose, rig_pose,
-    unavailable_world_perspective_pose,
+    CameraBoom, collision_safe_perspective_pose, collision_safe_rig_pose, perspective_pose,
+    rig_pose, unavailable_world_perspective_pose,
 };
 pub use server_view::{ActorView, ServerCameraSkips, ServerCameraView, ViewContext};
 pub use settings::{
     CameraFeelSettings, CameraRig, CameraSettingsAuthority, CameraSettingsError, FREELOOK_FEATURE,
     PresentedView, ViewTilt, next_perspective,
 };
-pub use spectator::{SpectatorCamera, spectated_player_pose};
+pub use spectator::{SpectatorCamera, spectated_player_pose, spectated_player_remainder};
 pub use vehicle_look::{VehicleLookFollow, predicted_heading};
 
 pub const PITCH_LIMIT: f32 = 89.9_f32.to_radians();
@@ -93,6 +95,7 @@ pub const AUTO_FLY_MAX_HORIZONTAL_BLOCKS: f32 = 128.0;
 
 /// Marks and configures the app's player-attached camera rig.
 #[derive(Component, Debug, Clone, Copy)]
+#[require(render_scene::CameraPositionRemainder, CameraAim)]
 pub struct FlyCamera {
     pub speed: f32,
 }
@@ -198,7 +201,7 @@ impl Plugin for CameraPresentationPlugin {
             .init_resource::<VisionEffects>()
             .init_resource::<ScreenOverlays>()
             .init_resource::<ScreenEffectFacts>()
-            .init_resource::<FirstPersonHandMotion>()
+            .init_session_resource::<FirstPersonHandMotion>()
             .init_resource::<actor_effects::PresentedDamageShake>()
             .init_resource::<LocalViewPose>()
             .init_resource::<CameraPose>()

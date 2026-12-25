@@ -141,8 +141,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         .is_some_and(|recovery| recovery.recovering);
 
     for entity in removed_instances.read() {
-        if let Some(coverage) = coverage.as_deref_mut() {
-            coverage.invalidate();
+        if let Some(coverage) = coverage.as_deref_mut()
+            && let Some(resident) = arena.allocations.get(&entity)
+        {
+            coverage.invalidate_column(resident.gpu.key.chunk());
         }
         arena.pending_removals.insert(entity);
         // Stop drawing immediately; GPU ranges retire behind their completion fence.
@@ -635,6 +637,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         commands.entity(entity).insert(gpu.clone());
         arena.tint_cache.queue_bake(entity, &gpu.quad_range);
         if let Some(coverage) = coverage.as_deref_mut() {
+            // A reused entity may leave another column.
+            if let Some(old) = &old {
+                coverage.invalidate_column(old.gpu.key.chunk());
+            }
             coverage.publish_full(instance.key, instance.generation);
         }
         arena.transparent_liquids.record(entity, &gpu);

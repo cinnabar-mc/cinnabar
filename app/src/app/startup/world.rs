@@ -158,7 +158,6 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         assets,
         actor,
         equipment,
-        authored_texture_loading,
     } = core;
     super::super::logging::loaded_assets(&assets);
     let entities = Arc::clone(assets.entities.runtime());
@@ -167,7 +166,7 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
     let default_skin =
         client_shell::player_skin::LocalPlayerSkin::generated_default("").standard_skin();
     let hand_geometry = render_model::ViewmodelGeometry::from_runtime(&entities, &artwork);
-    crate::runtime::network::install_vanilla_item_assets(&entities, &ui.icons);
+    client_packs::item_icons::install_vanilla_item_assets(&entities, &ui.icons);
     let (equipment_runtime, artwork, geometries) =
         client_presentation::presentation::equipment::EquipmentRuntime::build(
             Arc::clone(&entities),
@@ -184,8 +183,8 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         client_presentation::actor_publication::WorldActorFlames::prepare(artwork, flame);
     let mut block_scene = crate::block_entities::block_entity_scene(block_entities.as_deref());
     block_scene.install_entity_assets(&entities);
-    crate::runtime::network::block_entity_art::install_base(block_entities, &block_scene);
-    crate::runtime::network::set_base_actor_artwork(artwork.clone(), entities.clone());
+    client_packs::block_entity_art::install_base(block_entities, &block_scene);
+    client_packs::entity_texture_reload::set_base_actor_artwork(artwork.clone(), entities.clone());
     let gui = render_scene::startup_timing::measure("gui_models", || {
         ui.gui
             .prepare(&assets.runtime, &entities, equipment.as_deref())
@@ -251,7 +250,6 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         world.insert_resource(collision);
         world.insert_resource(biome);
         world.insert_resource(render_scene::ChunkTextureAssets::new(runtime));
-        world.insert_resource(authored_texture_loading);
         world.insert_resource(render_scene::BlockEntitySceneResource(block_scene));
         if let Some(geometry) = hand_geometry {
             world.insert_resource(render_scene::ViewmodelGeometryResource(geometry));
@@ -264,13 +262,11 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         let atmosphere = world
             .resource::<render_scene::AtmosphereTextureAssets>()
             .clone();
-        world.insert_resource(
-            crate::runtime::network::reload_environment::EnvironmentBase::new(
-                atmosphere,
-                particles,
-                weather.clone(),
-            ),
-        );
+        world.insert_resource(client_packs::reload_environment::EnvironmentBase::new(
+            atmosphere,
+            particles,
+            weather.clone(),
+        ));
         world.insert_resource(weather);
         world.insert_resource(WorldReady);
     });

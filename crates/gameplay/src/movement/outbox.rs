@@ -376,7 +376,10 @@ impl MovementTicker {
             self.confirm_sent(&pending.sample);
             self.confirm_held_release_facing(identity.tick.get());
         }
-        if identity.session_generation.get() == self.session_generation {
+        // A tick without terrain launches nothing, so an admitted launch outlives its receipt.
+        if identity.session_generation.get() == self.session_generation
+            && pending.sample.waiting_facing.is_none()
+        {
             self.confirm_riptide_input_written(identity.tick.get());
         }
         self.counts.sent_physics_packet_count =

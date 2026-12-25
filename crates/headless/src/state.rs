@@ -133,9 +133,10 @@ impl Session {
             .filter(|t| t.motion.ticker.sent_physics_packet_count() > 0)
     }
 
-    pub fn state(&self, physics: &PhysicsCollisionRegistries) -> Value {
-        let mut state = match self.playing() {
-            Some(t) => world(t, physics),
+    /// The session's snapshot; `physics` is present once its world has arrived.
+    pub fn state(&self, physics: Option<&PhysicsCollisionRegistries>) -> Value {
+        let mut state = match self.playing().zip(physics) {
+            Some((t, physics)) => world(t, physics),
             None => json!({
                 "session_active": true,
                 "in_world": false,

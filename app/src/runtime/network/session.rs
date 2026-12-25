@@ -1,6 +1,6 @@
 //! Bevy ownership and presentation hooks for the session domain.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 #[cfg(not(target_arch = "wasm32"))]
 use client_runtime::network::NetworkHandle;
 #[cfg(not(target_arch = "wasm32"))]
@@ -18,7 +18,7 @@ pub type NetworkControlEvent = client_session::NetworkControlEvent<PackApplicati
 #[cfg(not(target_arch = "wasm32"))]
 pub struct NetworkConfig {
     /// Immutable world and collision inputs captured for this join.
-    pub(crate) registry_base: super::session_registries::RegistryBase,
+    pub(crate) registry_base: client_packs::session_registries::RegistryBase,
     pub session_generation: simulation_clock::identity::SessionGeneration,
     pub socket_dir: PathBuf,
     pub display_name: String,
@@ -81,7 +81,6 @@ pub fn spawn_network(
         client_session::SessionTrace {
             movement_line: gameplay::movement::pending_trace_line,
             write_movement: gameplay::movement::write_trace_line,
-            packet_trace: emit_packet_trace,
             fast_transfer_action_marker: Some(client_ui::diagnostic_markers::FAST_TRANSFER_ACTION),
         },
         packet_relay,
@@ -152,17 +151,6 @@ fn unix_time_ms() -> u64 {
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
-}
-
-/// Attaches the acceptance-owned marker to the transport's serialized observation.
-fn emit_packet_trace(trace: &str) {
-    diagnostics::write_stdout_marker(
-        &mut diagnostics::console::stdout(),
-        &format!(
-            "{}={trace}",
-            diagnostics::markers::FAST_TRANSFER_PACKET_TRACE
-        ),
-    );
 }
 
 #[cfg(test)]

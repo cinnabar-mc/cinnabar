@@ -2,7 +2,7 @@ use super::*;
 use particles::{EmptyWorld, ParticleView};
 use protocol::{
     ActorEvent, ActorKind, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadataValue,
-    ActorSpawnEvent, WorldEvent,
+    ActorMoveEvent, ActorPositionOrigin, ActorSpawnEvent, WorldEvent,
 };
 use protocol_ids::ActorDataKey;
 use std::sync::Arc;
@@ -566,5 +566,76 @@ fn bound_spell_particles_use_actor_color_at_spawn_and_after_metadata_updates() {
         let draws = system.build_draw(&view, &EmptyWorld);
         assert!(!draws.opaque.is_empty());
         assert!(draws.opaque.iter().all(|draw| draw.color == expected));
+    }
+}
+
+/// Puts the actor at `origin` and lets it take the first tick of a step away from there.
+fn step_from(stream: &mut WorldStream, origin: [f32; 3]) {
+    let target = [origin[0] + 0.75, origin[1], origin[2] - 0.75];
+    for (sequence, position, teleported) in [(2, origin, true), (3, target, false)] {
+        stream
+            .submit(
+                sequence,
+                WorldEvent::Actor(ActorEvent::Move(ActorMoveEvent {
+                    dimension: 0,
+                    runtime_id: 42,
+                    position: position.map(Some),
+                    position_origin: ActorPositionOrigin::Feet,
+                    pitch: None,
+                    yaw: None,
+                    head_yaw: None,
+                    on_ground: None,
+                    teleported,
+                    force_local_move: false,
+                    player_mode: None,
+                    source_tick: None,
+                    interpolation: Default::default(),
+                })),
+            )
+            .unwrap();
+        stream.advance_actor_interpolation_ticks(1);
+    }
+}
+
+#[test]
+fn controller_effects_are_drawn_alike_near_and_far_from_the_origin() {
+    for (kind, effect) in [
+        ("on the actor", r#"{"effect":"idle"}"#),
+        ("on a locator", r#"{"effect":"idle","locator":"tip"}"#),
+        (
+            "left behind by a locator",
+            r#"{"effect":"idle","locator":"tip","bind_to_actor":false}"#,
+        ),
+    ] {
+        let controller = CONTROLLER.replace(r#"{"effect":"idle"}"#, effect);
+        // 32-bit positions are 1/128 block apart at the second place.
+        let [near, far] = [[0.0, 64.0, 0.0], [100_000.0, 64.0, -100_000.0]].map(|origin| {
+            let mut stream = stream_with_animation(&controller, "10");
+            step_from(&mut stream, origin);
+            let mut system = particle_system(&controller);
+            system.set_camera(origin);
+            let mut frame = ActorParticleFrame::new(&stream, 0.3);
+            let mut queue = Vec::new();
+            queue_actor_particles(&mut frame, &mut system, &mut queue);
+            route_actor_particles(&mut system, &mut queue);
+            follow_actor_particles(&mut system, &mut frame);
+            system.tick(0.2, &EmptyWorld);
+            let [x, y, z] = origin.map(f64::from);
+            let view = ParticleView {
+                position: [x, y, z + 4.0],
+                right: [1.0, 0.0, 0.0],
+                up: [0.0, 1.0, 0.0],
+                forward: [0.0, 0.0, -1.0],
+                half_diagonal: 1.0,
+            };
+            let drawn = system.build_draw(&view, &EmptyWorld).opaque[0];
+            [0, 1, 2].map(|axis| {
+                f64::from(drawn.center_light[axis]) + f64::from(drawn.center_remainder()[axis])
+                    - f64::from(origin[axis])
+            })
+        });
+        assert!(near[0] > 0.0, "{kind} moves with the actor: {near:?}");
+        let alike = (0..3).all(|axis| (near[axis] - far[axis]).abs() < 1.0e-5);
+        assert!(alike, "{kind}: {near:?} {far:?}");
     }
 }

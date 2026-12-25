@@ -79,8 +79,7 @@ impl ActorStore {
             actor_animation::ActorAnimationStore::with_assets(catalog),
             crate::item::ItemStateStore::with_assets(std::sync::Arc::clone(&entity_assets)),
         );
-        store.facts.entity_assets = Some(std::sync::Arc::clone(&entity_assets));
-        store.actions = crate::action::RemoteActionStore::with_assets(entity_assets);
+        store.facts.entity_assets = Some(entity_assets);
         store
     }
     /// Starts fresh actor state around the caller's prepared evaluator and item storage.
@@ -131,12 +130,14 @@ impl ActorStore {
                 local_vehicle: Default::default(),
                 seat_bindings: HashMap::new(),
                 seat_bases: HashMap::new(),
+                scratch: Default::default(),
             },
             animation,
             items,
-            actions: crate::action::RemoteActionStore::diagnostic(),
+            actions_this_tick: 0,
             remote_state_excluded_runtime_id: None,
             local_unique_id: None,
+            local_uuid: None,
             vitals: LocalVitals {
                 pending_local_health: None,
                 pending_local_damage: None,
@@ -167,6 +168,8 @@ impl ActorStore {
             hands: LocalHands {
                 local_hands: [None, None],
                 local_equipment_count: 0,
+                local_slot_ids: Default::default(),
+                local_slot_items: Default::default(),
                 local_held_network_ids: [0; 2],
                 local_main_metadata: 0,
                 local_held_variants: Default::default(),
@@ -180,6 +183,7 @@ impl ActorStore {
                 view_revision: tracked_actors::ViewStamp(tracked_actors::next_revision()),
                 camera_rotation: [0.0; 2],
                 camera_position: [0.0; 3],
+                world_time: None,
                 animation_view: None,
                 combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             },
@@ -235,6 +239,11 @@ impl ActorStore {
         self.local_unique_id = Some(unique_id);
     }
 
+    /// Names the UUID the server lists the local player under; call before its player list.
+    pub(crate) fn set_local_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.local_uuid = uuid;
+    }
+
     /// Records how this session's block metadata encodes air.
     pub(crate) fn set_air_block_network_id(&mut self, network_id: Option<u32>) {
         self.facts.air_block_network_id = network_id;
@@ -245,7 +254,6 @@ impl ActorStore {
         self.items.set_persistent_armor_runtime(runtime_id);
         if let Some(lifetime) = self.lifetime(runtime_id) {
             self.items.remove(lifetime);
-            self.actions.remove(lifetime);
         }
     }
 
@@ -300,6 +308,8 @@ impl ActorStore {
         self.local_feed.local_view_dirty |=
             self.hands.local_equipment_count != feed.equipment_count;
         self.hands.local_equipment_count = feed.equipment_count;
+        self.local_feed.local_view_dirty |= self.hands.local_slot_ids != feed.slot_network_ids;
+        self.hands.local_slot_ids = feed.slot_network_ids;
         self.hands.local_held_network_ids = feed.held_network_ids;
         self.hands.local_main_metadata = feed.main_hand_metadata;
         self.hands.local_held_variants = feed.held_variants;
@@ -430,13 +440,7 @@ impl ActorStore {
     ) -> ([u8; 16], std::sync::Arc<str>) {
         let synthetic = self.synthetic.synthetic_local_uuid;
         if !feed.prefer_client_skin
-            && let Some((uuid, username)) = self
-                .roster
-                .players
-                .iter()
-                .chain(self.roster.unlisted_players.iter())
-                .find(|(uuid, profile)| Some(**uuid) != synthetic && profile.unique_id == unique_id)
-                .map(|(uuid, profile)| (*uuid, std::sync::Arc::clone(&profile.username)))
+            && let Some((uuid, username)) = self.listed_local_identity(unique_id)
         {
             if let Some(stale) = self.synthetic.synthetic_local_uuid.take()
                 && stale != uuid
@@ -476,6 +480,7 @@ impl ActorStore {
                 uuid,
                 PlayerProfile {
                     unique_id,
+                    listed_unique_id: unique_id,
                     username: std::sync::Arc::clone(&feed.username),
                     verified: false,
                     xuid: "".into(),
@@ -529,7 +534,7 @@ impl ActorStore {
         self.animation.clear();
         self.roster.ready_appearances = Default::default();
         self.items.clear();
-        self.actions.clear();
+        self.actions_this_tick = 0;
         self.local_feed.local_server_swings.clear();
         self.notices.status_notices.clear();
         self.notices.pickup_visuals.clear();
@@ -582,7 +587,7 @@ impl ActorStore {
         self.animation.clear();
         self.roster.ready_appearances = Default::default();
         self.items.clear_actor_state();
-        self.actions.clear();
+        self.actions_this_tick = 0;
         self.notices.status_notices.clear();
         self.notices.pickup_visuals.clear();
         self.notices.particle_effects.clear();
@@ -712,6 +717,7 @@ impl ActorStore {
                                 *uuid,
                                 PlayerProfile {
                                     unique_id: *unique_id,
+                                    listed_unique_id: *unique_id,
                                     username: username.clone(),
                                     verified: *verified,
                                     xuid: xuid.clone(),
@@ -816,11 +822,6 @@ impl ActorStore {
         &mut self,
         assets: Option<(std::sync::Arc<assets::RuntimeEntityAssets>, Vec<u32>)>,
     ) {
-        self.actions.set_pack(
-            assets
-                .as_ref()
-                .map(|(catalog, _)| std::sync::Arc::clone(catalog)),
-        );
         self.animation.set_pack(assets);
         // Cinnabar live reload also rebinds actors already present in the world.
         for actor in self.actors.values() {
@@ -900,47 +901,34 @@ impl ActorStore {
                     let Some(actor) = self.actors.get(&runtime_id) else {
                         continue;
                     };
-                    let rig = self.animation.get(runtime_id).map(|snapshot| snapshot.rig);
-                    targets.push((self.lifetime_for(actor), rig));
+                    targets.push((runtime_id, actor.status.swing_effects));
                 }
                 if targets.is_empty() {
                     return ActorApplyResult::MissingActor;
                 }
-                if !self.actions.can_accept(targets.len()) {
+                let admitted = self.actions_this_tick + targets.len();
+                if admitted > MAX_ACTION_EVENTS_PER_TICK {
                     return ActorApplyResult::CapacityRejected;
                 }
+                if !action.data.is_finite() {
+                    return ActorApplyResult::MissingActor;
+                }
+                self.actions_this_tick = admitted;
                 let prepared = self.animation.prepare_server_animation(&action);
-                let mut accepted = false;
-                for (lifetime, rig) in targets {
-                    let source_tick = ActorSourceTick::IngressSequence(sequence);
-                    let applied = self
-                        .actions
-                        .apply(lifetime, rig, sequence, source_tick, &action);
-                    if applied && matches!(action.kind, protocol::ActorActionKind::SwingArm) {
-                        let effects = self
-                            .actors
-                            .get(&lifetime.runtime_id)
-                            .map(|actor| actor.status.swing_effects)
-                            .unwrap_or_default();
+                for (runtime_id, effects) in targets {
+                    if matches!(action.kind, protocol::ActorActionKind::SwingArm) {
                         self.animation.start_swing(
-                            lifetime.runtime_id,
+                            runtime_id,
                             effects.bedrock_ticks(self.view.combat_visuals),
                             effects.ticks(),
                         );
                     }
-                    if applied && let Some(request) = prepared.as_ref() {
-                        self.animation.start_server_animation(
-                            lifetime.runtime_id,
-                            std::sync::Arc::clone(request),
-                        );
+                    if let Some(request) = prepared.as_ref() {
+                        self.animation
+                            .start_server_animation(runtime_id, std::sync::Arc::clone(request));
                     }
-                    accepted |= applied;
                 }
-                if accepted {
-                    ActorApplyResult::Updated
-                } else {
-                    ActorApplyResult::MissingActor
-                }
+                ActorApplyResult::Updated
             }
         }
     }

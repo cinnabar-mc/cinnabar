@@ -9,12 +9,12 @@ use gameplay::item_use::selection::{
     loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
 };
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Real, Res, ResMut, Resource, Time, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerGameMode;
 use semantic_input::Action;
@@ -265,10 +265,12 @@ fn produce_use(
     let button = use_button(&player_runtime, &context);
     let admitted = button.admitted;
     if use_phase.pressed && context.input.snapshot().is_some() && !admitted {
-        let reason = if button.gameplay_focused {
+        let reason = if !button.gameplay_focused {
+            "screen_open"
+        } else if !item_use_allowed(&player_runtime) {
             "spectator"
         } else {
-            "screen_open"
+            "selection_changed"
         };
         gameplay::movement::note_click_drop("use", reason);
     }
@@ -361,7 +363,7 @@ struct UseButton {
     /// Gameplay has input focus: the window is focused and no menu or UI holds it.
     gameplay_focused: bool,
     /// Use input reaches item use: focused gameplay, a game mode allowing
-    /// item use, and an input snapshot.
+    /// item use, an input snapshot and a matching selection for touch eating.
     admitted: bool,
     /// The admitted use button is down at the ordered input cursor.
     held: bool,
@@ -391,8 +393,10 @@ fn use_button(player_runtime: &client_state::PlayerRuntime, context: &ItemUseCon
     let focused =
         !context.focus.menu_visible && context.windows.single().is_ok_and(|window| window.focused);
     let gameplay_focused = focused && !context.focus.ui_focused && !context.focus.absorbs_input;
-    let admitted =
-        context.input.snapshot().is_some() && gameplay_focused && item_use_allowed(player_runtime);
+    let admitted = context.input.snapshot().is_some()
+        && gameplay_focused
+        && item_use_allowed(player_runtime)
+        && context.press_target.allows_item_use(player_runtime);
     let held = admitted
         && crate::ordered_interactions::held(
             context.ordered.as_deref(),

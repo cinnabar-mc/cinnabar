@@ -55,26 +55,38 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
-        let textures = self.art();
-        let required = reusable(&art).then_some(&mut retained.required);
-        let Some(render) = prepare_with(textures, frame, art, draw, required) else {
-            retained.forget();
-            return Ok(None);
-        };
-        let render = render.borrow();
-        if reuse
-            && reusable(&art)
-            && let Some(painted) = retained.replay(textures, frame, art, render)
-        {
-            return Ok(Some(painted));
-        }
-        retained.paints += 1;
-        if !reusable(&art) {
-            retained.forget();
-            return paint(textures, frame, art, render, None);
-        }
-        paint(textures, frame, art, render, Some(retained))
+        draw_reusing(self.art(), retained, reuse, art, frame, draw)
     }
+}
+
+/// [`FormEngine::draw_retained`] over borrowed `textures`, for a caller that also borrows the
+/// engine's layout caches.
+pub(super) fn draw_reusing<R: Borrow<FormRender>>(
+    textures: Art<'_>,
+    retained: &mut RetainedPaint,
+    reuse: bool,
+    art: ScreenArt<'_>,
+    frame: &mut PaintFrame<'_>,
+    draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+) -> Result<Option<EngineFrame>, PaintError> {
+    let required = reusable(&art).then_some(&mut retained.required);
+    let Some(render) = prepare_with(textures, frame, art, draw, required) else {
+        retained.forget();
+        return Ok(None);
+    };
+    let render = render.borrow();
+    if reuse
+        && reusable(&art)
+        && let Some(painted) = retained.replay(textures, frame, art, render)
+    {
+        return Ok(Some(painted));
+    }
+    retained.paints += 1;
+    if !reusable(&art) {
+        retained.forget();
+        return paint(textures, frame, art, render, None);
+    }
+    paint(textures, frame, art, render, Some(retained))
 }
 
 /// Measures a screen and requests all textures its laid-out nodes and renderers use. A retained
@@ -93,7 +105,9 @@ fn prepare_with<R: Borrow<FormRender>>(
     ];
     let render = {
         let cache = RefCell::new(&mut *frame.layouts);
-        let atlas = textures.set.lock();
+        let mut atlas = textures.set.lock();
+        // A layout omits images whose size is unknown, so finished reads must arrive before it.
+        atlas.poll_native_images();
         let view = Textures {
             assets: textures.assets,
             set: textures.set,
@@ -181,10 +195,9 @@ fn paint(
     let inputs = retained.is_some().then(|| PaintInputs::of(&*frame, &art));
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-    let mut atlas = textures.set.lock();
+    let atlas = textures.set.lock();
     let layouts = &mut *frame.layouts;
     let mut canvas = Canvas {
-        prepared: Default::default(),
         textures: Textures {
             assets: textures.assets,
             set: textures.set,
@@ -196,6 +209,12 @@ fn paint(
         art,
         now: frame.now,
         screen: [0.0, 0.0, frame.content[0], frame.content[1]],
+        window: [
+            -frame.safe_area.left(),
+            -frame.safe_area.top(),
+            frame.content[0] + frame.safe_area.right(),
+            frame.content[1] + frame.safe_area.bottom(),
+        ],
         layouts,
         font: frame.font,
         metrics: frame.metrics,
@@ -220,17 +239,12 @@ fn paint(
     // Recording stops even when painting failed, so later samples are not collected.
     let animation = inputs.is_some().then(|| canvas.animator.finish_record());
     let top = painted?;
-    let prepared = std::mem::take(&mut canvas.prepared);
+    // Presses land where controls are drawn, not where a moving screen will settle.
+    let hits = canvas.animator.drawn_hits(&render.hits);
     drop(canvas);
-    let rasters = prepared.publish(
-        &mut atlas,
-        textures.set.server_page,
-        frame.nodes,
-        textures.set,
-    )?;
     let origin = [frame.safe_area.left(), frame.safe_area.top()];
     let painted = EngineFrame {
-        hits: render.hits.clone(),
+        hits,
         report: render.report.clone(),
         cancel_target: render.cancel_target.clone(),
         origin,
@@ -261,7 +275,6 @@ fn paint(
                 .unwrap_or_else(|poison| poison.into_inner())
                 .events_fired(),
             animation,
-            rasters,
             nodes: frame.nodes[start..].to_vec(),
             next: *frame.next,
             frame: painted.clone(),
@@ -324,7 +337,7 @@ fn edit_texts(
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
         .filter_map(|region| {
-            let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
+            let (target, ..) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
                 Draw::Text {
                     text,

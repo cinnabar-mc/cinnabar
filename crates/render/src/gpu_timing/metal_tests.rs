@@ -217,7 +217,7 @@ fn metal_deferred_pass_markers_emit_readable_timestamps() {
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
-    let mut timestamps = GpuTimestamps::new(&device, &queue, false).unwrap();
+    let mut timestamps = GpuTimestamps::new(&device, &queue, true).unwrap();
     timestamps.begin(0, |_, _, _| unreachable!("first frame has no readback"));
     let mut world = World::new();
     world.insert_resource(timestamps);
@@ -334,7 +334,7 @@ fn metal_depth_resolve_uses_owned_pass_queries_without_extra_passes() {
     );
     let mut resolved = ResolvedDepth::new(&device, &depth, RuntimeStage::GpuShadows, None).unwrap();
     let retained = resolved.view.id();
-    let mut timestamps = GpuTimestamps::new(&device, &queue, false).unwrap();
+    let mut timestamps = GpuTimestamps::new(&device, &queue, true).unwrap();
     timestamps.begin(0, |_, _, _| unreachable!("first frame has no readback"));
     let mut world = World::new();
     world.insert_resource(timestamps);

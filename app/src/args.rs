@@ -34,71 +34,18 @@ Options:
   --vsync                      Force FIFO presentation and disable driver workarounds
   --no-vsync                   Allow tearing and disable display-rate synchronization
   --frame-cap <FPS>            Cap acceptance updates to 1-1000 FPS
-  --render-mode <MODE>         vanilla, enhanced or shaderpack; CINNABAR_RENDER_MODE is the fallback
+  --render-mode <MODE>         vanilla or shaderpack; CINNABAR_RENDER_MODE is the fallback
   --shader-pack <PATH>         Draw this Java shader pack (zip or folder) for the session only
   --hide-toasts                Developer builds: never draw toasts (join requests, achievements) in captures
   --fixed-time <TICKS>         Developer builds: draw at this time of day (0 = sunrise), ignoring the server clock
   --frame-time-counter <SECONDS>  Developer builds: freeze shader packs' frameTimeCounter (0 to <3600)
   --gui-scale <1-4|auto>       Fix the GUI scale (default: auto, the Bedrock desktop rule)
-  --dev-debug-overlay          Compatibility alias; F3 debug controls are always available
   --language <ll_CC>           UI language (default: from LC_ALL/LC_MESSAGES/LANG, else en_US)
-  --full-view-teleport-gate    Measure a dedicated no-overlap teleport
   --require-transparent-presentation
                                Wait up to 2s for GPU-presented water at timed exit
-  --transparent-witness-request <PATH>
-                               Poll an ignored-local exact transparent witness request
-  --model-witness-request <PATH>
-                               Poll an ignored-local exact packed-model witness request
-  --movement-evidence-target <TARGET>
-                               Bind movement evidence to Bds, Lunar, Zeqa, Lbsg, or Zeno
-  --movement-candidate-physics
-                               Request fail-closed candidate Physics authority for movement evidence
   -h, --help                   Print this help
 "
 );
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EvidenceTarget {
-    Bds,
-    Lunar,
-    Zeqa,
-    Lbsg,
-    Zeno,
-    Venity,
-}
-
-impl EvidenceTarget {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Bds => "Bds",
-            Self::Lunar => "Lunar",
-            Self::Zeqa => "Zeqa",
-            Self::Lbsg => "Lbsg",
-            Self::Zeno => "Zeno",
-            Self::Venity => "Venity",
-        }
-    }
-
-    fn parse(value: String) -> Result<Self, ArgsError> {
-        match value.as_str() {
-            "Bds" => Ok(Self::Bds),
-            "Lunar" => Ok(Self::Lunar),
-            "Zeqa" => Ok(Self::Zeqa),
-            "Lbsg" => Ok(Self::Lbsg),
-            "Zeno" => Ok(Self::Zeno),
-            "Venity" => Ok(Self::Venity),
-            _ => Err(ArgsError::InvalidEvidenceTarget(value)),
-        }
-    }
-}
-
-#[cfg(feature = "acceptance")]
-impl acceptance::movement_evidence::EvidenceTargetLabel for EvidenceTarget {
-    /// Publishes the argument's stable label to the optional evidence consumer.
-    fn evidence_label(self) -> &'static str {
-        self.as_str()
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientArgs {
@@ -140,17 +87,9 @@ pub struct ClientArgs {
     /// Shader packs' `frameTimeCounter` frozen at this many milliseconds (developer-control
     /// builds only), for captures that match a reference's animation phase.
     pub frame_time_counter_ms: Option<u32>,
-    /// Enables F3 debug controls; the overlay starts hidden until F3 is pressed.
-    /// `--dev-debug-overlay` remains accepted for older launch commands.
-    pub dev_debug_overlay: bool,
     /// Requested UI language code; `None` follows the environment locale.
     pub language: Option<String>,
-    pub full_view_teleport_gate: bool,
     pub require_transparent_presentation: bool,
-    pub transparent_witness_request: Option<PathBuf>,
-    pub model_witness_request: Option<PathBuf>,
-    pub movement_evidence_target: Option<EvidenceTarget>,
-    pub movement_candidate_physics: bool,
 }
 
 impl Default for ClientArgs {
@@ -179,14 +118,8 @@ impl Default for ClientArgs {
             hide_toasts: false,
             fixed_time: None,
             frame_time_counter_ms: None,
-            dev_debug_overlay: true,
             language: None,
-            full_view_teleport_gate: false,
             require_transparent_presentation: false,
-            transparent_witness_request: None,
-            model_witness_request: None,
-            movement_evidence_target: None,
-            movement_candidate_physics: false,
         }
     }
 }
@@ -240,7 +173,7 @@ pub enum ArgsError {
     #[error("--gui-scale must be an integer from 1 through 4, got {0:?}")]
     InvalidGuiScale(String),
 
-    #[error("--render-mode must be vanilla, enhanced or shaderpack, got {0:?}")]
+    #[error("--render-mode must be vanilla or shaderpack, got {0:?}")]
     InvalidRenderMode(String),
 
     #[error("--shader-pack requires a non-empty path")]
@@ -263,19 +196,6 @@ pub enum ArgsError {
 
     #[error("--vsync and --no-vsync cannot be used together")]
     ConflictingVsyncFlags,
-
-    #[error(
-        "--movement-evidence-target must be one of Bds, Lunar, Zeqa, Lbsg, Zeno, or Venity, got {0:?}"
-    )]
-    InvalidEvidenceTarget(String),
-
-    #[error("--movement-candidate-physics requires an attributable --movement-evidence-target run")]
-    MovementCandidateRequiresEvidence,
-
-    #[error(
-        "--movement-evidence-target requires --acceptance-seconds and --metrics-out for attributable evidence"
-    )]
-    MovementEvidenceRequiresAttributableRun,
 }
 
 impl ClientArgs {
@@ -300,12 +220,7 @@ impl ClientArgs {
     pub(crate) fn validate_acceptance_support(&self, available: bool) -> Result<(), ArgsError> {
         let requested = self.acceptance_seconds.is_some()
             || self.metrics_out.is_some()
-            || self.full_view_teleport_gate
-            || self.require_transparent_presentation
-            || self.transparent_witness_request.is_some()
-            || self.model_witness_request.is_some()
-            || self.movement_evidence_target.is_some()
-            || self.movement_candidate_physics;
+            || self.require_transparent_presentation;
         if !available && requested {
             return Err(ArgsError::AcceptanceFeatureRequired);
         }
@@ -372,14 +287,11 @@ impl ClientArgs {
                 }
                 Some("--auto-fly") => parsed.auto_fly = true,
                 Some("--freecam") => parsed.freecam = true,
-                Some("--dev-debug-overlay") => parsed.dev_debug_overlay = true,
                 Some("--vsync") => parsed.force_vsync = true,
                 Some("--no-vsync") => parsed.no_vsync = true,
-                Some("--full-view-teleport-gate") => parsed.full_view_teleport_gate = true,
                 Some("--require-transparent-presentation") => {
                     parsed.require_transparent_presentation = true;
                 }
-                Some("--movement-candidate-physics") => parsed.movement_candidate_physics = true,
                 Some("--address" | "-address") => {
                     let value = next_value(&mut arguments, "--address")?
                         .into_string()
@@ -428,26 +340,6 @@ impl ClientArgs {
                             .filter(|&seconds| seconds != 0)
                             .ok_or_else(|| ArgsError::InvalidMetricsSampleSeconds(value.clone()))?,
                     );
-                }
-                Some("--transparent-witness-request") => {
-                    parsed.transparent_witness_request = Some(PathBuf::from(next_value(
-                        &mut arguments,
-                        "--transparent-witness-request",
-                    )?));
-                }
-                Some("--model-witness-request") => {
-                    parsed.model_witness_request = Some(PathBuf::from(next_value(
-                        &mut arguments,
-                        "--model-witness-request",
-                    )?));
-                }
-                Some("--movement-evidence-target") => {
-                    let value = next_value(&mut arguments, "--movement-evidence-target")?
-                        .into_string()
-                        .map_err(|_| ArgsError::InvalidUtf8 {
-                            flag: "--movement-evidence-target",
-                        })?;
-                    parsed.movement_evidence_target = Some(EvidenceTarget::parse(value)?);
                 }
                 Some("--display-name") => {
                     let value = next_value(&mut arguments, "--display-name")?
@@ -563,9 +455,6 @@ impl ClientArgs {
                 _ => return Err(ArgsError::Unknown(argument)),
             }
         }
-        if parsed.movement_candidate_physics && parsed.movement_evidence_target.is_none() {
-            return Err(ArgsError::MovementCandidateRequiresEvidence);
-        }
         if parsed.shader_pack.is_some() {
             match parsed.render_mode {
                 None | Some(RenderMode::ShaderPack) => {
@@ -578,11 +467,6 @@ impl ClientArgs {
         }
         if parsed.force_vsync && parsed.no_vsync {
             return Err(ArgsError::ConflictingVsyncFlags);
-        }
-        if parsed.movement_evidence_target.is_some()
-            && (parsed.acceptance_seconds.is_none() || parsed.metrics_out.is_none())
-        {
-            return Err(ArgsError::MovementEvidenceRequiresAttributableRun);
         }
         parsed.validate_acceptance_support(cfg!(feature = "acceptance"))?;
         parsed.validate_developer_support(cfg!(feature = "developer-control"))?;

@@ -387,7 +387,7 @@ mod tests {
                 .add_message::<MouseButtonInput>()
                 .init_resource::<UiTouchStarts>()
                 .init_resource::<UiTouchStep>()
-                .insert_resource(UiPresentationResource(presentation))
+                .insert_resource(UiPresentationResource(Box::new(presentation)))
                 .add_systems(Update, emulate_ui_pointer);
             let window = app
                 .world_mut()

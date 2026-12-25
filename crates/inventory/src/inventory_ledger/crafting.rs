@@ -406,7 +406,11 @@ impl PlayerInventoryLedger {
         let request_id = self.peek_request_id()?;
         let mut stack = item.stack.clone();
         stack.count = u16::from(amount);
-        stack.stack_network_id = request_id;
+        // A normal transaction carries no request to name the stack, so it keeps no identity.
+        if self.authority != Some(protocol::InventoryAuthority::Client) {
+            stack.stack_network_id = request_id;
+        }
+        let created_id = stack.stack_network_id;
         let source = helpers::request_slot(Cell::CreatedOutput, request_id, None)?;
         let transfer = match destination {
             CreativeDestination::Cursor => StackRequestAction::Take {
@@ -441,7 +445,7 @@ impl PlayerInventoryLedger {
                 DeltaGroup::Set {
                     cell: Cell::CreatedOutput,
                     held: Held {
-                        source_stack_id: Some(stack.stack_network_id),
+                        source_stack_id: Some(created_id),
                         source_origin: None,
                         stack,
                         overlay: None,
@@ -453,14 +457,14 @@ impl PlayerInventoryLedger {
                         source: Cell::CreatedOutput,
                         destination: target,
                         amount: u16::from(amount),
-                        source_id: request_id,
+                        source_id: created_id,
                         destination_id: None,
                         capacity: None,
                     },
                     None => DeltaGroup::Shrink {
                         source: Cell::CreatedOutput,
                         amount: u16::from(amount),
-                        source_id: request_id,
+                        source_id: created_id,
                     },
                 },
             ],

@@ -8,6 +8,7 @@ use crate::presentation::{
     skin_layers::ActorLayerCache,
     skin_rig::SkinRigCache,
 };
+use actor_animation::{ActorRenderLayers, SharedRenderLayers};
 
 /// Sampled actor poses used by equipment, capes and skin layers.
 pub(super) struct LayerPoses<'a> {
@@ -92,25 +93,14 @@ pub(super) fn attach(
             render_frame.as_deref_mut(),
             &poses,
             (partial_tick, delta_seconds, glint_settings, local_coverage),
-            |body, runtime_skin, render_frame| {
-                let runtime_id = body.input.identity.runtime_id;
-                let render_frame = render_frame?;
-                let mut style = |layers: &[actor_animation::RenderTextureLayer]| {
-                    crate::presentation::entity_layers::controller_style(
-                        body,
-                        layers,
-                        artwork,
-                        layer_poses,
-                        runtime_skin,
-                    )
-                };
-                Some(if let Some(pose) = poses.emote(runtime_id) {
-                    style(&pose.render)
-                } else if local_coverage && runtime_id == local_runtime_id {
-                    style(&stream.authority().actor_ui_layers(runtime_id)?.render)
-                } else {
-                    style(&render_frame.layers_with_skin(runtime_id)?.render)
-                })
+            |body, runtime_skin, layers| {
+                crate::presentation::entity_layers::controller_style(
+                    body,
+                    layers,
+                    artwork,
+                    layer_poses,
+                    runtime_skin,
+                )
             },
         )
     } else {
@@ -121,14 +111,14 @@ pub(super) fn attach(
     let mut layers_of = |runtime_id| {
         let render_frame = render_frame.as_mut()?;
         let layers = if local_coverage && runtime_id == local_runtime_id {
-            Arc::new(stream?.authority().actor_ui_layers(runtime_id)?)
+            SharedRenderLayers::from(stream?.authority().actor_ui_layers(runtime_id)?)
         } else {
             render_frame.layers_with_skin(runtime_id)?
         };
         let Some(pose) = poses.emote(runtime_id) else {
             return Some(layers);
         };
-        Some(Arc::new(actor_animation::ActorRenderLayers {
+        Some(SharedRenderLayers::from(ActorRenderLayers {
             render: std::borrow::Cow::Borrowed(pose.render.as_slice()),
             // Composing controller layers reads no persona layers.
             skin: std::borrow::Cow::Borrowed(&[]),
@@ -267,14 +257,24 @@ pub fn mod_actor_facts(
     }
 }
 
+/// What the drawn actors need from the effect passes after styling, learned while each is looked
+/// up, so a pass no actor needs is skipped whole.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct EffectNeeds {
+    pub burning: bool,
+    /// Some actor is not a player, and so may carry or wear a block.
+    pub carried_blocks: bool,
+}
+
 /// Applies cosmetic overlays before hiding body layers, leaving armor and held items visible.
 pub(super) fn apply_style_and_visibility(
     batch: &mut ActorPresentationBatch,
     stream: Option<&WorldStream>,
     style: Option<&ActorPresentationStyle>,
-) {
+) -> EffectNeeds {
+    let mut needs = EffectNeeds::default();
     if style.is_none() && stream.is_none() {
-        return;
+        return needs;
     }
     // Each submission's overlay and route depend only on itself, so one pass with one lookup
     // per run of an actor's adjacent layers matches separate style and visibility passes.
@@ -286,6 +286,11 @@ pub(super) fn apply_style_and_visibility(
             _ => {
                 let actor = stream.and_then(|stream| stream.authority().actor(identity.runtime_id));
                 looked_up = Some((identity.runtime_id, actor));
+                if let Some(actor) = actor {
+                    needs.burning |= actor.is_on_fire();
+                    needs.carried_blocks |=
+                        !matches!(actor.kind, protocol::ActorKind::Player { .. });
+                }
                 actor
             }
         };
@@ -313,4 +318,5 @@ pub(super) fn apply_style_and_visibility(
             submission.route = render_model::ActorRigRoute::NoDraw;
         }
     }
+    needs
 }

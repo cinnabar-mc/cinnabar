@@ -1,10 +1,10 @@
 //! Native GPU replay of captured lobby actors; no socket or live server is used.
 use bevy::{
     asset::AssetPlugin,
-    camera::{Camera3dDepthTextureUsage, CameraPlugin, Hdr, RenderTarget},
+    camera::{Camera3dDepthTextureUsage, CameraPlugin, RenderTarget},
     core_pipeline::{CorePipelinePlugin, tonemapping::Tonemapping},
     mesh::MeshPlugin,
-    post_process::{PostProcessPlugin, bloom::Bloom},
+    post_process::PostProcessPlugin,
     prelude::*,
     render::{RenderApp, RenderPlugin, render_resource::*, renderer::RenderDevice},
     window::WindowPlugin,
@@ -43,7 +43,6 @@ fn gpu_app(camera: Transform) -> App {
             render::ParticleRenderPlugin,
             render::DroppedItemRenderPlugin,
             render::ScreenOverlayRenderPlugin,
-            render::EnhancedRenderPlugin,
         ));
     app.finish();
     app.cleanup();
@@ -71,10 +70,7 @@ fn gpu_app(camera: Transform) -> App {
         Camera::default(),
         RenderTarget::Image(image.into()),
         support.msaa(ui::DEFAULT_ANTI_ALIASING_SAMPLES),
-        Hdr,
         Tonemapping::Linear,
-        Bloom::default(),
-        render_scene::EnhancedRendering::default(),
         camera,
     ));
     app
@@ -126,8 +122,8 @@ fn publish_ui(
 }
 
 #[test]
-#[ignore = "requires the local captured lobby and its resource pack"]
-fn enhanced_lobby_replay_on_native_gpu() {
+#[ignore = "manual: requires the local captured lobby and its resource pack"]
+fn lobby_replay_on_native_gpu() {
     let player_runtime = client_state::PlayerRuntime(player_state::PlayerState::new(1));
 
     let capture = std::env::var_os("CINNABAR_LOBBY_CAPTURE").expect("offline capture path");
@@ -160,6 +156,7 @@ fn enhanced_lobby_replay_on_native_gpu() {
     let mut atlas = client_ui::ui_runtime::presentation::nametag_atlas::NametagAtlas::default();
     let mut clock = Instant::now();
     let mut next = 0;
+    let mut complete_actors = false;
     for frame in 0..120 {
         let due = rest.len() * (frame + 1) / 120;
         {
@@ -212,7 +209,7 @@ fn enhanced_lobby_replay_on_native_gpu() {
                 })
                 .collect();
             app.world_mut()
-                .insert_resource(render_scene::NametagSceneResource(
+                .insert_resource(render_scene::NametagSceneResource::from(
                     nametags::build_nametag_scene(
                         &anchors,
                         None,
@@ -229,6 +226,7 @@ fn enhanced_lobby_replay_on_native_gpu() {
             .resource::<RenderDevice>()
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
+        complete_actors |= render::publication_actor_frame_complete(&app);
     }
     let cache = app.sub_app(RenderApp).world().resource::<PipelineCache>();
     for pipeline in cache.pipelines() {
@@ -237,9 +235,7 @@ fn enhanced_lobby_replay_on_native_gpu() {
         }
     }
     assert!(
-        !app.world()
-            .resource::<render_scene::ActorPresentationGate>()
-            .drain()
-            .is_empty()
+        complete_actors,
+        "one frame must draw every prepared actor and complete on the GPU"
     );
 }

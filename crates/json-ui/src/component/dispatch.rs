@@ -41,6 +41,9 @@ pub struct PointerInput {
 pub struct Dispatch {
     pub events: Vec<ScreenEvent>,
     pub consumed: bool,
+    /// Whether [`Dispatcher::pointer`] changed a control's hover, press or bag. Other inputs
+    /// leave it unset.
+    pub pointer_changed: bool,
 }
 
 /// The per-screen input state vanilla keeps on its input components.
@@ -184,9 +187,6 @@ impl Dispatcher {
                 if !region.contains(point) || !region.input.hover_enabled {
                     continue;
                 }
-                if input.mode == InputMode::Touch && region.input.prevent_touch_input {
-                    continue;
-                }
                 hovered.push(region.key.clone());
                 if cycler::passes_input(region) {
                     continue;
@@ -202,6 +202,7 @@ impl Dispatcher {
             let was = self.hovered.contains(&region.key);
             let is = hovered.contains(&region.key);
             if was != is {
+                out.pointer_changed = true;
                 self.hover_changed(regions, region, is, &mut view.components, &input, &mut out);
             }
         }
@@ -209,7 +210,8 @@ impl Dispatcher {
         let focus_hovers = input.mode == InputMode::Gamepad
             || (input.point.is_none() && input.mode != InputMode::Touch);
         let focused = view.focused.as_deref().filter(|_| focus_hovers);
-        tooltip::follow_hover(regions, &hovered, focused, &mut view.components);
+        out.pointer_changed |=
+            tooltip::follow_hover(regions, &hovered, focused, &mut view.components);
         view.hovered = top;
         // A button losing its hover lets go of its press.
         if input.mode != InputMode::Gamepad
@@ -219,6 +221,7 @@ impl Dispatcher {
                 .is_some_and(|key| !hovered.contains(key))
         {
             view.pressed = None;
+            out.pointer_changed = true;
         }
         self.hovered = hovered;
         if let (Some((key, last)), Some(point)) = (self.gesture.as_mut(), input.point) {
@@ -226,6 +229,7 @@ impl Dispatcher {
             *last = Some(point);
             let key = key.clone();
             write_gesture(&key, delta, &mut view.components);
+            out.pointer_changed = true;
         }
         if let (Some(key), Some(point), true) = (self.track.clone(), input.point, input.held)
             && let Some(region) = regions.iter().find(|region| region.key == key)

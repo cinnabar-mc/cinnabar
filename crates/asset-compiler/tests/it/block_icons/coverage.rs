@@ -41,7 +41,6 @@ fn pinned_sprite_items_draw_their_own_texture() {
     let source = |path: &str| {
         catalog
             .sources()
-            .unwrap()
             .iter()
             .find(|source| source.path.as_ref() == path)
             .map(|source| source.sprite as usize)

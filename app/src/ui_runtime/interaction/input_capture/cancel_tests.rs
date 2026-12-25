@@ -45,7 +45,7 @@ fn consumed_mouse_back_does_not_reopen_chat_or_inventory_after_bed_or_sign() {
                 ));
             }
             let (network, captured) = client_runtime::network::NetworkHandle::<
-                crate::runtime::network::resource_packs::PackApplication,
+                client_packs::resource_packs::PackApplication,
             >::stub_capturing_packets();
             let mut app = App::new();
             app.add_message::<KeyboardInput>()
@@ -62,9 +62,9 @@ fn consumed_mouse_back_does_not_reopen_chat_or_inventory_after_bed_or_sign() {
                 .insert_resource(player)
                 .insert_resource(menu)
                 .insert_resource(UiRuntimeResource(runtime))
-                .insert_resource(UiPresentationResource(
+                .insert_resource(UiPresentationResource(Box::new(
                     UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-                ))
+                )))
                 .insert_resource(network)
                 .insert_non_send(captured)
                 .add_systems(

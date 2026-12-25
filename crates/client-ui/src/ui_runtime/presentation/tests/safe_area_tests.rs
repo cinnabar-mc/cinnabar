@@ -85,11 +85,13 @@ fn render_input_carries_the_physical_safe_area_insets() {
 }
 
 #[test]
-fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
+fn crosshair_and_vignette_follow_the_window_while_edge_hud_respects_insets() {
     use json_ui::vanilla::Reference;
     use serde_json::json;
     use ui_screens::hud_renderers::{CROSSHAIR_SIDE, CROSSHAIR_TEXTURE, CURSOR_RENDERER};
 
+    /// The vignette's corner alpha in complete darkness.
+    const VIGNETTE_CORNER_ALPHA: u8 = 229;
     let physical = [1280, 720];
     let scale = ui::gui_scale(physical, None) as f32;
     let mut player = player_state::PlayerState::new(1);
@@ -112,6 +114,7 @@ fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
         json!({"type":"image", "texture":CROSSHAIR_TEXTURE}),
     ] {
         let mut presentation = hud_presentation(None, SafeArea::ZERO);
+        presentation.hud_frame_mut().ambient_brightness = Some(0.0);
         presentation
             .enable_json_ui_inline(crate::test_support::mini_carrier())
             .unwrap();
@@ -151,7 +154,7 @@ fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
                                 "absorbs_input":false, "is_showing_menu":false, "controls":[{
                                 "edge":{"type":"image", "texture":CROSSHAIR_TEXTURE,
                                     "size":[8,8], "anchor_from":"top_left", "anchor_to":"top_left"}
-                            }]}
+                            }, {"vignette":{"type":"custom", "renderer":"vignette_renderer"}}]}
                         })
                         .to_string()
                         .into_bytes(),
@@ -220,6 +223,36 @@ fn crosshair_stays_in_the_world_center_while_edge_hud_respects_insets() {
                         .expect("painted edge HUD control");
                     assert!((edge[0] - safe_area.left() * dpi).abs() < 0.01);
                     assert!((edge[1] - safe_area.top() * dpi).abs() < 0.01);
+                    // The vignette's corners are the only near-opaque black vertices.
+                    let corner = |index: &u32| {
+                        input.vertices[*index as usize].color == [0, 0, 0, VIGNETTE_CORNER_ALPHA]
+                    };
+                    let corners = input
+                        .indices
+                        .iter()
+                        .filter(|index| corner(index))
+                        .map(|index| input.vertices[*index as usize].position)
+                        .collect::<Vec<_>>();
+                    for [x, y] in [[0, 0], [physical[0], 0], [0, physical[1]], physical] {
+                        assert!(
+                            corners.iter().any(|at| (at[0] - x as f32).abs() < 0.01
+                                && (at[1] - y as f32).abs() < 0.01),
+                            "no vignette corner at {x},{y} with {safe_area:?}"
+                        );
+                    }
+                    let vignette = input
+                        .batches
+                        .iter()
+                        .find(|batch| {
+                            let first = batch.first_index as usize;
+                            let end = first + batch.index_count as usize;
+                            input.indices[first..end].iter().any(corner)
+                        })
+                        .expect("painted vignette");
+                    assert_eq!(
+                        vignette.scissor,
+                        render_model::UiScissor::new(0, 0, physical[0], physical[1])
+                    );
                 }
             }
         }
@@ -335,29 +368,4 @@ fn six_pixel_glyph_in_one_pixel_label_still_has_a_layout() {
         "ink stays inside the one-pixel control"
     );
     super::super::forms::snapshot::write(&input, "overflowing-glyph-clipped");
-}
-
-#[test]
-fn installed_launcher_text_snapshot() {
-    let Some(mut presentation) = super::super::forms::pack_harness::engine_presentation() else {
-        eprintln!(
-            "skipping installed_launcher_text_snapshot: missing local UI carrier (make assets)"
-        );
-        return;
-    };
-    let runtime = super::super::forms::pack_harness::menu_runtime();
-    let player = player_state::PlayerState::new(0);
-    let mut view = launcher::menu::MenuView::new(true, "Fixture".into());
-    view.screen = launcher::menu::MenuScreen::Settings;
-    presentation.set_menu_view(Some(view));
-    let input = presentation
-        .build(
-            &player,
-            &runtime,
-            0,
-            [1280, 720],
-            ui::DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "installed-launcher-text-normal");
 }

@@ -9,7 +9,7 @@ use mod_host::{
     CameraDelta, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModGrants,
 };
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_state::SemanticInputSnapshot;
 use session_world::ClientWorld;
@@ -297,12 +297,6 @@ impl GameplayContext<'_> {
             on_ground: state.on_ground,
             jump_held: self.input.as_ref()?.snapshot()?.phases
                 [semantic_input::Action::Jump as usize]
-                .held,
-            sprint_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sprint as usize]
-                .held,
-            sneak_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sneak as usize]
                 .held,
             eligible: true,
             knockback_sequence: physics.knockback_sequence(),

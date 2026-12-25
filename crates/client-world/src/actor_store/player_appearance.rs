@@ -3,16 +3,18 @@
 use super::*;
 
 impl ActorStore {
-    /// The entity ID a remote player with `uuid` spawned with, if one is present.
+    /// The entity ID the player with `uuid` spawned with, if one is present.
     ///
     /// Bedrock links a roster appearance to its player by UUID. Some servers list a different
-    /// entity ID (such as the XUID) than the player spawns with, so the spawned ID wins.
+    /// entity ID (such as the XUID) than the player spawns with, so the spawned ID wins. The local
+    /// player is present from login, but gives way to a remote player spawned under its UUID.
     pub(super) fn spawned_player_unique_id(&self, uuid: &[u8; 16]) -> Option<i64> {
         self.actors.values().find_map(|actor| {
             (self.remote_state_excluded_runtime_id != Some(actor.runtime_id)
                 && matches!(&actor.kind, ActorKind::Player { uuid: actor_uuid, .. } if actor_uuid == uuid))
             .then_some(actor.unique_id)
         })
+        .or_else(|| self.local_unique_id.filter(|_| self.local_uuid == Some(*uuid)))
     }
 
     /// [`Self::spawned_player_unique_id`] for every spawned UUID from one pass over the actors.
@@ -27,7 +29,37 @@ impl ActorStore {
                 ids.entry(*uuid).or_insert(actor.unique_id);
             }
         }
+        if let (Some(uuid), Some(unique_id)) = (self.local_uuid, self.local_unique_id) {
+            ids.entry(uuid).or_insert(unique_id);
+        }
         ids
+    }
+
+    /// The roster identity whose appearance the local player wears: the entry under its login
+    /// UUID, else one listed with its entity ID. The synthetic profile never counts.
+    pub(super) fn listed_local_identity(
+        &self,
+        unique_id: i64,
+    ) -> Option<([u8; 16], std::sync::Arc<str>)> {
+        let PlayerRoster {
+            players,
+            unlisted_players,
+            ..
+        } = &self.roster;
+        self.local_uuid
+            .and_then(|uuid| {
+                players
+                    .get_key_value(&uuid)
+                    .or_else(|| unlisted_players.get_key_value(&uuid))
+            })
+            .into_iter()
+            .chain(players.iter())
+            .chain(unlisted_players.iter())
+            .find(|(uuid, profile)| {
+                Some(**uuid) != self.synthetic.synthetic_local_uuid
+                    && profile.unique_id == unique_id
+            })
+            .map(|(uuid, profile)| (*uuid, std::sync::Arc::clone(&profile.username)))
     }
 
     /// Relinks the listed appearance of the remote player at `runtime_id` to its spawned ID.
@@ -333,6 +365,123 @@ mod tests {
         for uuid in [[1; 16], [4; 16]] {
             assert_eq!(&*store.roster.players[&uuid].xuid, ROSTER_XUID);
         }
+    }
+
+    /// A store whose local player is runtime 2, entity ID 1 and login UUID `[1; 16]`.
+    fn local_store() -> ActorStore {
+        let mut store = ActorStore::new(1, 0);
+        store.exclude_remote_state_for(2);
+        store.set_local_unique_id(1);
+        store.set_local_uuid(Some([1; 16]));
+        store
+    }
+
+    /// The skin `event` lists for its first player.
+    fn listed_skin(event: ActorEvent) -> PlayerSkin {
+        let ActorEvent::PlayerList(update) = event else {
+            unreachable!()
+        };
+        let PlayerListEntry::Add { skin, .. } = &update.entries[0] else {
+            unreachable!()
+        };
+        skin.clone()
+    }
+
+    /// A costume reached the tab list but not the local body when the server listed the player
+    /// under an entity ID other than the one it joined with.
+    #[test]
+    fn the_local_player_wears_costumes_listed_under_another_entity_id() {
+        const XUID: i64 = 2_535_468_296_790_551;
+        let feed = super::super::local_tests::local_feed(0.0, 0.0);
+        for listed_first in [false, true] {
+            let mut store = local_store();
+            if !listed_first {
+                store.sync_local_player(2, 1, &feed);
+                assert_eq!(store.player_profile(2).unwrap().skin, feed.skin);
+            }
+            store.apply(1, 1, add_listed_as(XUID));
+            store.sync_local_player(2, 1, &feed);
+            assert_eq!(
+                store.player_profile(2).unwrap().skin,
+                listed_skin(add_listed_as(XUID))
+            );
+
+            let costume = listed_skin(add(7));
+            store.apply(
+                1,
+                2,
+                ActorEvent::Skin {
+                    uuid: [1; 16],
+                    skin: costume.clone(),
+                },
+            );
+            store.sync_local_player(2, 1, &feed);
+            assert_eq!(store.player_profile(2).unwrap().skin, costume);
+            assert_eq!(store.player_list_skin(&[1; 16]), Some(&costume));
+            assert_eq!(
+                store.roster.retained_player_skin_bytes,
+                retained_skin_bytes(&costume)
+            );
+
+            // A relisting keeps the link before the next pose feed, in either roster path.
+            for (sequence, entries) in [(3, 1), (4, 2)] {
+                let ActorEvent::PlayerList(update) = add_listed_as(XUID) else {
+                    unreachable!()
+                };
+                let entries = vec![update.entries[0].clone(); entries].into();
+                store.apply(
+                    1,
+                    sequence,
+                    ActorEvent::PlayerList(PlayerListUpdateEvent { entries }),
+                );
+                assert_eq!(
+                    store.player_profile(2).unwrap().skin,
+                    listed_skin(add_listed_as(XUID))
+                );
+            }
+        }
+    }
+
+    /// Another listed player may carry the local entity ID; the login UUID decides.
+    #[test]
+    fn the_local_player_never_wears_another_players_entry_over_its_own() {
+        let mut store = local_store();
+        let own = listed_skin(add(9));
+        let entry = |uuid, unique_id, skin| PlayerListEntry::Add {
+            uuid,
+            unique_id,
+            username: "player".into(),
+            verified: true,
+            xuid: "".into(),
+            skin,
+        };
+        let mut entries = vec![entry([1; 16], 40, own.clone())];
+        entries.extend((3..11).map(|byte| entry([byte; 16], 1, listed_skin(add(byte)))));
+        store.apply(
+            1,
+            1,
+            ActorEvent::PlayerList(PlayerListUpdateEvent {
+                entries: entries.into(),
+            }),
+        );
+        let feed = super::super::local_tests::local_feed(0.0, 0.0);
+        store.sync_local_player(2, 1, &feed);
+        assert_eq!(store.player_profile(2).unwrap().skin, own);
+    }
+
+    /// Linking the local player must not hide a remote player spawned under the same UUID.
+    #[test]
+    fn a_remote_player_spawned_under_the_login_uuid_keeps_its_appearance() {
+        let mut store = ActorStore::new(1, 0);
+        store.exclude_remote_state_for(3);
+        store.set_local_unique_id(5);
+        store.set_local_uuid(Some([1; 16]));
+        store.apply(1, 1, spawn());
+        store.apply(1, 2, add_listed_as(40));
+        let feed = super::super::local_tests::local_feed(0.0, 0.0);
+        store.sync_local_player(3, 5, &feed);
+        assert_eq!(store.player_profile(2).unwrap().skin, listed_skin(add(9)));
+        assert_eq!(store.player_profile(3).unwrap().skin, feed.skin);
     }
 
     #[test]

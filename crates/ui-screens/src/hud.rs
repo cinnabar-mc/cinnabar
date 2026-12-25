@@ -7,7 +7,10 @@
 use json_ui::vanilla::Reference;
 use std::{collections::BTreeMap, sync::Arc};
 
-use json_ui::{Catalog, Context, DataSource, HudBindings, HudChanges, HudModel, hud_clocks};
+use json_ui::{
+    Catalog, Context, DataSource, HitRegion, HudBindings, HudChanges, HudModel, ViewState,
+    hud_clocks,
+};
 use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef};
 use ui_engine::{
     cached_screen::CachedScreen,
@@ -20,7 +23,7 @@ use ui_engine::{
     frame::EngineFrame,
 };
 
-use crate::hud_renderers::{HudPaint, HudRenderer, HungerAnimation, vignette};
+use crate::hud_renderers::{HudPaint, HudRenderer, HungerAnimation, PaintedCursor, vignette};
 
 mod chat;
 #[cfg(test)]
@@ -30,6 +33,9 @@ mod crisp_tests;
 mod effects;
 #[cfg(test)]
 mod image_tests;
+mod pack_cursor;
+#[cfg(test)]
+mod pack_cursor_tests;
 #[cfg(test)]
 mod placement_tests;
 pub mod prepared;
@@ -39,10 +45,15 @@ mod scoreboard;
 #[cfg(test)]
 mod scoreboard_tests;
 mod titles;
+mod touch;
+#[cfg(test)]
+mod touch_tests;
 #[cfg(test)]
 mod vignette_tests;
 #[cfg(test)]
 mod visibility_tests;
+
+pub use touch::{HudAction, HudContact, HudTouchPhase, HudTouched, press_target};
 
 /// The built-in Java-styled HUD pack: `(pack path, namespace, bytes)`, layered
 /// under every server pack.
@@ -143,6 +154,8 @@ pub struct HudScreens {
     hud_paint: RetainedHud,
     /// The crosshair overlay's last paint.
     crosshair_paint: RetainedHud,
+    /// What touches did to the HUD screen's controls.
+    touch: touch::HudTouch,
 }
 
 /// One HUD screen's retained paint and the HUD state it was painted from.
@@ -158,6 +171,8 @@ struct RetainedHud {
     reused: bool,
     /// Actual effect artwork bounds, retained alongside its paint.
     effect_bounds: Option<[f32; 4]>,
+    /// The cursors the paint reached, retained alongside it.
+    cursors: Vec<PaintedCursor>,
 }
 
 /// A hunger control one paint drew.
@@ -228,6 +243,17 @@ impl HudScreens {
     pub fn restart_bindings(&mut self) {
         self.hud.restart_bindings();
         self.crosshair.restart_bindings();
+        self.touch = touch::HudTouch::default();
+    }
+
+    /// Passes a finger's step to the HUD screen's controls, as last laid out in `hits`.
+    pub fn touch(&mut self, hits: &[HitRegion], contact: HudContact) -> HudTouched {
+        self.touch.apply(hits, contact)
+    }
+
+    /// Lets go of a held HUD press without completing it. Whether the HUD now draws differently.
+    pub fn cancel_touch(&mut self) -> bool {
+        self.touch.cancel()
     }
 
     /// The HUD screens' context: `base` with the HUD flags and `placement`'s chat and hotbar.
@@ -267,14 +293,14 @@ impl HudScreens {
                     self.model_clocks = hud_clocks(model);
                 }
                 self.clocks.clone_from(&self.model_clocks);
-                let mut data = self.bindings.update(model, changes);
+                // Only the last step's handle is kept, so none of them copies the data to write it.
+                drop(self.bindings.update(model, changes));
                 if changes.status || self.opacity != Some(opacity) {
                     // A status refresh restores the default alpha binding.
-                    drop(data);
-                    data = self.bindings.set_opacity(opacity);
+                    drop(self.bindings.set_opacity(opacity));
                     self.opacity = Some(opacity);
                 }
-                data
+                self.bindings.set_components(&self.touch.view.components)
             }
         };
         self.clocks.extend(
@@ -350,23 +376,27 @@ impl HudScreens {
             ..ScreenArt::default()
         };
         let mut items = ItemRenderer { icons, id_aux: &[] };
-        let (screen, retained) = if crosshair {
-            (&mut self.crosshair, &mut self.crosshair_paint)
+        let untouched = ViewState::default();
+        let (screen, retained, view) = if crosshair {
+            (&mut self.crosshair, &mut self.crosshair_paint, &untouched)
         } else {
-            (&mut self.hud, &mut self.hud_paint)
+            (&mut self.hud, &mut self.hud_paint, &self.touch.view)
         };
         screen.keeps_bindings = true;
+        screen.tree_hook = (!crosshair).then_some(pack_cursor::drop_fixed);
         let reuse = renderers_unchanged
             && retained.unchanged(paint, icons, [color, mention], &hunger_animation.borrow());
         let paints = retained.paint.paints;
         let caller = std::mem::take(&mut frame.renderers);
         let effect_bounds = ui_engine::engine::PaintBounds::default();
+        let cursors = std::cell::RefCell::default();
         let drawn = {
             let mut hud_renderer = HudRenderer {
                 hud: paint,
                 hunger_update: Some(&advance_hunger),
                 bounds: None,
                 effect_bounds: Some(&effect_bounds),
+                cursors: Some(&cursors),
             };
             let mut renderers: Vec<&mut dyn CustomRenderer> = Vec::with_capacity(caller.len() + 2);
             for renderer in caller.iter_mut() {
@@ -381,12 +411,12 @@ impl HudScreens {
                 art,
                 &mut paint_frame,
                 |env, root| {
-                    screen.render(reference, catalog, context, data, (root, px, language), env)?;
+                    let at = (root, px, language);
+                    screen.render_shared_with(reference, catalog, context, data, at, env, view)?;
                     let mut animator = engine.animator();
-                    let render = screen.animate(env, &mut animator, now, Some(clocks));
                     // `art` scales no opacity, so a fade's painted alpha is all it changes.
                     animator.hold_fades();
-                    render
+                    screen.animate(env, &mut animator, now, Some(clocks))
                 },
             )
         };
@@ -400,6 +430,7 @@ impl HudScreens {
             }
         } else {
             retained.effect_bounds = effect_bounds.get();
+            retained.cursors = cursors.into_inner();
             retained.drawn = matches!(drawn, Ok(Some(_)))
                 .then(|| (paint.clone(), icons.to_vec(), [color, mention]));
             retained.hunger = advanced.into_inner();
@@ -467,6 +498,24 @@ impl HudScreens {
     /// The last HUD paint's visible effect artwork, in logical pixels relative to safe content.
     pub fn effect_bounds(&self) -> Option<[f32; 4]> {
         self.hud_paint.effect_bounds
+    }
+
+    /// Blanks, in the crosshair overlay's painted `nodes`, each cursor the HUD's last paint put a
+    /// pack cursor over, and returns whether that left none. `screen` is the window's size in
+    /// logical pixels, and `px` a GUI pixel's.
+    pub fn hide_cancelled_cursors(
+        &self,
+        screen: [f32; 2],
+        px: f32,
+        nodes: &mut [ui::UiNode],
+    ) -> bool {
+        pack_cursor::blank_cancelled(
+            &self.hud_paint.cursors,
+            &self.crosshair_paint.cursors,
+            screen,
+            px,
+            nodes,
+        )
     }
 
     /// Whether the HUD screen's, or the crosshair overlay's, last paint reused its previous

@@ -4,8 +4,8 @@ use super::*;
 use pack_compile_input::json::parse_unique_json;
 use std::cmp::Ordering;
 
-/// Selected entity documents and their source paths, keyed by identifier.
-type SelectedDefinitions = BTreeMap<Box<str>, (Box<str>, Value)>;
+/// Source paths of the selected entity documents, keyed by identifier.
+type SelectedDefinitions = BTreeMap<Box<str>, Box<str>>;
 
 /// An engine version ordered by its numeric components, then its prerelease.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15,7 +15,8 @@ pub struct Version {
 }
 
 impl Version {
-    fn release(parts: [u16; 3]) -> Self {
+    /// The version of `parts` without a prerelease.
+    pub fn release(parts: [u16; 3]) -> Self {
         Self {
             parts,
             prerelease: "".into(),
@@ -162,10 +163,21 @@ pub fn minimum_engine_version(document: &Value) -> Option<Version> {
         .and_then(version)
 }
 
-/// Loads installed entity documents by identifier using the pack's engine ceiling.
+/// The identifier a client entity document declares.
+fn declared_identifier(definition: &Value) -> Result<Box<str>, AssetError> {
+    animation::roots::description(definition)
+        .ok_or_else(|| invalid("client entity description is absent"))?
+        .get("identifier")
+        .and_then(Value::as_str)
+        .map(Box::from)
+        .ok_or_else(|| invalid("client entity identifier is absent"))
+}
+
+/// Loads the installed entity documents the pack's engine ceiling admits, by identifier: every
+/// version of each, in path order.
 pub fn load_vanilla_entity_definitions(
     root: &Path,
-) -> Result<BTreeMap<Box<str>, Value>, AssetError> {
+) -> Result<BTreeMap<Box<str>, Vec<Value>>, AssetError> {
     let mut files = Vec::new();
     collect_optional_file(root, "manifest.json", &mut files)?;
     let payloads = files
@@ -173,17 +185,20 @@ pub fn load_vanilla_entity_definitions(
         .map(|(relative, absolute)| Ok((relative, read_bounded_source(root, &absolute)?.into())))
         .collect::<Result<SourcePayloads, AssetError>>()?;
     collect_optional_family(root, "entity", &["json"], &mut files)?;
-    let definitions = files.into_iter().map(|(relative, absolute)| {
+    let ceiling = Some(ceiling(&payloads)?);
+    let mut definitions = BTreeMap::<Box<str>, Vec<Value>>::new();
+    for (_, absolute) in files {
         let bytes = read_bounded_source(root, &absolute)?;
-        Ok((relative, parse_unique_json(&absolute, &bytes)?))
-    });
-    Ok(select_definitions(definitions, ceiling(&payloads)?)?
-        .into_iter()
-        .map(|(identifier, (_, definition))| (identifier, definition))
-        .collect())
+        let definition = parse_unique_json(&absolute, &bytes)?;
+        let identifier = declared_identifier(&definition)?;
+        if minimum_engine_version(&definition) <= ceiling {
+            definitions.entry(identifier).or_default().push(definition);
+        }
+    }
+    Ok(definitions)
 }
 
-/// Keeps the same versioned definitions used when loading installed entity documents.
+/// Keeps the definition vanilla draws each entity with when no pack changes it.
 pub(super) fn select_vanilla_definitions(
     symbols: &mut BTreeMap<(EntityAssetKind, Box<str>, Box<str>), PendingSymbol>,
     payloads: &SourcePayloads,
@@ -203,7 +218,7 @@ pub(super) fn select_vanilla_definitions(
         symbol.kind != EntityAssetKind::Entity
             || selected
                 .get(&symbol.identifier)
-                .is_some_and(|(path, _)| *path == symbol.source_path)
+                .is_some_and(|path| *path == symbol.source_path)
     });
     Ok(())
 }
@@ -214,42 +229,37 @@ fn select_definitions(
     ceiling: Version,
 ) -> Result<SelectedDefinitions, AssetError> {
     let ceiling = Some(ceiling);
-    let mut selected = BTreeMap::<Box<str>, (Option<Version>, Box<str>, Value, bool)>::new();
+    let mut selected = BTreeMap::<Box<str>, (Option<Version>, Box<str>, bool)>::new();
     for definition in definitions {
         let (path, definition) = definition?;
-        let description = animation::roots::description(&definition)
-            .ok_or_else(|| invalid("client entity description is absent"))?;
-        let identifier = description
-            .get("identifier")
-            .and_then(Value::as_str)
-            .ok_or_else(|| invalid("client entity identifier is absent"))?;
+        let identifier = declared_identifier(&definition)?;
         let minimum = minimum_engine_version(&definition);
         if minimum > ceiling {
             continue;
         }
-        let entry = selected.entry(identifier.into());
+        let entry = selected.entry(identifier);
         match entry {
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert((minimum, path, definition, false));
+                entry.insert((minimum, path, false));
             }
             std::collections::btree_map::Entry::Occupied(mut entry) => {
                 let current = entry.get_mut();
                 if minimum > current.0 {
-                    *current = (minimum, path, definition, false);
+                    *current = (minimum, path, false);
                 } else if minimum == current.0 {
-                    current.3 = true;
+                    current.2 = true;
                 }
             }
         }
     }
-    if let Some((identifier, _)) = selected.iter().find(|(_, (_, _, _, tied))| *tied) {
+    if let Some((identifier, _)) = selected.iter().find(|(_, (_, _, tied))| *tied) {
         return Err(invalid(format!(
             "equally versioned client definitions require pack-order merging: {identifier}"
         )));
     }
     Ok(selected
         .into_iter()
-        .map(|(identifier, (_, path, definition, _))| (identifier, (path, definition)))
+        .map(|(identifier, (_, path, _))| (identifier, path))
         .collect())
 }
 

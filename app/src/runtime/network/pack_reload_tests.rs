@@ -1,10 +1,8 @@
 //! Offline reload evidence: no transport or server is constructed by these tests.
 
-use super::{
-    pack_reload::{PackReload, reload_resource_packs},
-    resource_packs,
-};
+use super::pack_reload::{PackReload, reload_resource_packs};
 use bevy::prelude::{App, Update};
+use client_packs::resource_packs;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::UiRuntime;
 use pack_runtime::PackInputs;
@@ -16,9 +14,22 @@ use web_time::Instant;
 
 /// Builds original test data into the same archive admission path used at runtime.
 pub(super) fn stack(files: &[(&str, &[u8])]) -> Arc<ValidatedPackStack> {
-    let id = "00000000-0000-0000-0000-00000000000a";
+    stack_as("00000000-0000-0000-0000-00000000000a", [1, 0, 0], files)
+}
+
+/// The player's own pack, which is not a copy of the one [`stack`] offers.
+pub(super) fn player_stack(files: &[(&str, &[u8])]) -> Arc<ValidatedPackStack> {
+    stack_as("00000000-0000-0000-0000-00000000000b", [1, 0, 0], files)
+}
+
+/// A one-pack stack with the given manifest identity.
+pub(super) fn stack_as(
+    id: &str,
+    version: [u32; 3],
+    files: &[(&str, &[u8])],
+) -> Arc<ValidatedPackStack> {
     let manifest = format!(
-        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":[1,0,0]}},"modules":[{{"type":"resources"}}]}}"#
+        r#"{{"format_version":2,"header":{{"uuid":"{id}","version":{version:?}}},"modules":[{{"type":"resources"}}]}}"#
     );
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for (name, bytes) in
@@ -31,7 +42,7 @@ pub(super) fn stack(files: &[(&str, &[u8])]) -> Arc<ValidatedPackStack> {
     resource_pack::validate_handoff(protocol::ResourcePackHandoff::from_archives(vec![
         protocol::ResourcePackArchive::unencrypted(
             id.parse().unwrap(),
-            "1.0.0".into(),
+            version.map(|part| part.to_string()).join("."),
             String::new(),
             zip.finish().unwrap().into_inner(),
         ),

@@ -1,15 +1,8 @@
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock, apply_environment_control};
 use client_runtime::network::NetworkHandle;
-#[cfg(feature = "acceptance")]
-use {
-    crate::runtime::movement_evidence::MovementEvidenceEmitter,
-    acceptance::movement_evidence::MovementEvidenceEventKind,
-};
-#[cfg(feature = "acceptance")]
-use {acceptance::model_witness::ModelWitnessFileSource, diagnostics::write_stdout_marker};
 pub(crate) mod camera_environment;
 pub(super) mod committed_ui;
 mod control_apply;
@@ -33,14 +26,10 @@ pub(crate) use sub_chunk_requests::sub_chunk_request_center;
 pub(crate) use terrain_generation::synchronize_terrain_generation;
 
 #[cfg(feature = "acceptance")]
-use acceptance::committed_control::{
-    model_gallery_camera_committed_marker, refresh_mutation_anchor_from_committed_control,
-};
+use acceptance::committed_control::refresh_mutation_anchor_from_committed_control;
 pub(crate) use control_apply::{MovePlayerRotation, apply_committed_aim, apply_committed_control};
 
 use assets::RuntimeAssets;
-#[cfg(feature = "acceptance")]
-use bevy::prelude::Vec3;
 use bevy::{
     ecs::system::SystemParam,
     log::info,
@@ -75,12 +64,6 @@ use {
         world_stream_fatal_message,
     },
 };
-
-#[cfg(feature = "acceptance")]
-fn position_distance(from: [f32; 3], to: [f32; 3]) -> f32 {
-    let delta = Vec3::from_array(to) - Vec3::from_array(from);
-    delta.length()
-}
 
 #[derive(SystemParam)]
 pub(crate) struct AppWorldState<'w> {
@@ -166,12 +149,10 @@ pub(crate) fn reconcile_world_stream_before_physics(
     network: Option<Res<NetworkHandle<PackApplication>>>,
     #[cfg(feature = "acceptance")] mut acceptance: ResMut<AcceptanceRun>,
     upload_budget: Res<ChunkUploadBudget>,
-    #[cfg(feature = "acceptance")] model_witness_source: Res<ModelWitnessFileSource>,
     mut camera_settings: ResMut<CameraSettingsAuthority>,
     mut view: ResMut<LocalViewPose>,
     mut local_frame: ResMut<LocalPlayerFrameCarrier>,
     mut interaction: ResMut<InteractionOriginSnapshot>,
-    #[cfg(feature = "acceptance")] mut movement_evidence: ResMut<MovementEvidenceEmitter>,
     mut frame_poll: ResMut<WorldStreamFramePoll>,
     mut audio: MessageWriter<SequencedAudioEvent>,
     mut server_camera: ResMut<ServerCameraInstructions>,
@@ -459,6 +440,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
             collisions.registry(stream.network_id_mode()),
             movement_colliders,
         );
+        let mut corrected = None;
         let disposition = gameplay::committed_control::CommittedGameplayState {
             movement: &mut movement,
             physics: &mut local_physics,
@@ -489,23 +471,12 @@ pub(crate) fn reconcile_world_stream_before_physics(
                     let _ =
                         refresh_mutation_anchor_from_committed_control(&mut acceptance, &control);
                 }
-                #[cfg(feature = "acceptance")]
-                ControlObservation::Correction {
-                    outcome,
-                    previous,
-                    position,
-                } => {
-                    movement_evidence
-                        .note_correction(outcome, position_distance(previous, position));
-                }
-                #[cfg(feature = "acceptance")]
-                ControlObservation::Dimension => {
-                    movement_evidence.note_event(MovementEvidenceEventKind::Dimension);
-                }
                 #[cfg(not(feature = "acceptance"))]
-                ControlObservation::BeforeSpatial(_)
-                | ControlObservation::Correction { .. }
-                | ControlObservation::Dimension => {}
+                ControlObservation::BeforeSpatial(_) => {}
+                ControlObservation::Correction {
+                    previous, position, ..
+                } => corrected = Some((previous, position)),
+                ControlObservation::Dimension => {}
             }
         });
         use gameplay::committed_control::{ControlDisposition, SpatialReset};
@@ -537,11 +508,14 @@ pub(crate) fn reconcile_world_stream_before_physics(
         };
         local_frame.reset(reset);
         interaction.invalidate();
-        #[cfg(feature = "acceptance")]
-        let _ = acceptance.observe_committed_full_view_control(&control);
-        #[cfg(feature = "acceptance")]
-        let camera_marker =
-            model_gallery_camera_committed_marker(model_witness_source.configured(), &control);
+        if let (
+            CommittedControlEvent::VehicleMovementCorrection { .. },
+            Some((previous, position)),
+        ) = (control, corrected)
+        {
+            control_apply::apply_vehicle_correction(&mut view, previous, position);
+            continue;
+        }
         apply_committed_control(
             control,
             &mut view,
@@ -549,10 +523,5 @@ pub(crate) fn reconcile_world_stream_before_physics(
             pending_surface_spawn,
             &mut rotation_filter,
         );
-        #[cfg(feature = "acceptance")]
-        if let Some(marker) = camera_marker {
-            let mut stdout = diagnostics::console::stdout();
-            write_stdout_marker(&mut stdout, &marker);
-        }
     }
 }

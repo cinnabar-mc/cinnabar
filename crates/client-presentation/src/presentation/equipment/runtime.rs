@@ -180,6 +180,8 @@ struct MeshSlots {
 struct PoseCaches {
     memo: PoseMemo,
     attachments: placement_cache::PlacementCache,
+    /// Storage for the controllers of the held model being drawn; empty between models.
+    held: Vec<modern::HeldDraw>,
     /// One armor piece's previous and current poses, refilled per piece.
     armor: [Vec<RenderBoneTransform>; 2],
 }
@@ -957,6 +959,7 @@ pub(super) fn layer_presentation(
                 reset_generation: body.input.reset_generation,
             },
             world_from_actor: body.world_from_actor,
+            position_remainder: body.position_remainder,
             texture_layer: location.layer(),
             route: ActorRigRoute::Compiled,
             tint,

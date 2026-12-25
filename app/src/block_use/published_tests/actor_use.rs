@@ -1,7 +1,7 @@
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
-use protocol::ActorUseAction;
-use protocol::test_support::transactions::{TransactionBody, observe_transaction};
+use protocol::test_support::transactions::{ItemUseAction, TransactionBody, observe_transaction};
+use protocol::{ActorMetadataValue, ActorUseAction};
 use {super::*, gameplay::block_use::RepeatClock};
 
 /// Adds a selectable actor after the fixture's latest terrain update.
@@ -130,310 +130,264 @@ fn a_refused_actor_press_remains_pending_without_consuming_air_use() {
     assert!(world.resource::<BlockUseRuntime>().press_consumed());
 }
 
-/// Uses a snowball on a player after the server set `interact_text`, returning the packet kinds.
-fn throw_at_player(interact_text: &str) -> Vec<&'static str> {
+/// Syncs data to the local player through the committed world events the server sends.
+pub(super) fn sync_local_player(
+    world: &mut World,
+    key: protocol_ids::ActorDataKey,
+    value: ActorMetadataValue,
+) {
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
+    let sequence = stream.committed_sequence() + 1;
+    stream
+        .submit(
+            sequence,
+            protocol::WorldEvent::Actor(protocol::ActorEvent::Metadata(
+                protocol::ActorMetadataUpdateEvent {
+                    dimension: 0,
+                    runtime_id: stream.local_player_runtime_id(),
+                    metadata: [protocol::ActorMetadata {
+                        key: key.wire_value(),
+                        value,
+                    }]
+                    .into(),
+                    properties: [].into(),
+                    tick: 0,
+                },
+            )),
+        )
+        .unwrap();
+    test_time::eventually("local player data", || {
+        stream.poll([4.5, 2.620_01, 8.5], 0);
+        stream.committed_sequence() >= sequence
+    });
+}
+
+/// Resolves one press through block use and then item use, returning its transactions in order.
+fn press_transactions(
+    world: &mut World,
+    captured: &mut client_session::CapturedPackets,
+) -> Vec<TransactionBody> {
+    world.run_system_cached(produce_block_use).unwrap();
+    produce_air_use(world);
+    captured
+        .drain()
+        .iter()
+        .filter_map(observe_transaction)
+        .map(|transaction| transaction.body)
+        .collect()
+}
+
+/// Names each transaction, checking that actor uses are interactions with the fixture actor.
+fn kinds(transactions: &[TransactionBody]) -> Vec<&'static str> {
+    transactions
+        .iter()
+        .map(|body| match body {
+            TransactionBody::ItemUseOnActor(tx) => {
+                assert_eq!(tx.action, Some(ActorUseAction::Interact));
+                assert_eq!(tx.runtime_id, 99);
+                "interact"
+            }
+            TransactionBody::ItemUse(_) => "use",
+            _ => "other",
+        })
+        .collect()
+}
+
+/// Presses use with one `item` on a fresh `kind` after the server synced `interact_text`.
+fn use_item_on(kind: protocol::ActorKind, item: &str, interact_text: &str) -> Vec<&'static str> {
+    let (mut world, mut captured) = fixture();
+    super::item_use_tests::hold_air_item(&mut world, item, 1, [].into());
+    spawn_kind(&mut world, 7.5, kind);
+    sync_local_player(
+        &mut world,
+        protocol_ids::ActorDataKey::InteractText,
+        ActorMetadataValue::String(interact_text.into()),
+    );
+    kinds(&press_transactions(&mut world, &mut captured))
+}
+
+fn entity(identifier: &str) -> protocol::ActorKind {
+    protocol::ActorKind::Entity {
+        identifier: identifier.into(),
+    }
+}
+
+/// Throwables and held uses must start at any mob the server offers no interaction for, in
+/// the same press and after the interact transaction.
+#[test]
+fn a_held_item_is_used_after_interacting_with_an_actor_that_offers_nothing() {
+    let player = protocol::ActorKind::Player {
+        uuid: [7; 16],
+        username: "target".into(),
+    };
+    for (kind, item) in [
+        (player, "minecraft:snowball"),
+        (entity("minecraft:zombie"), "minecraft:snowball"),
+        (entity("minecraft:skeleton"), "minecraft:egg"),
+        (entity("minecraft:cow"), "minecraft:snowball"),
+        (entity("minecraft:cow"), "minecraft:ender_pearl"),
+        (entity("minecraft:horse"), "minecraft:splash_potion"),
+        (entity("minecraft:iron_golem"), "minecraft:snowball"),
+        (entity("minecraft:creeper"), "minecraft:potion"),
+    ] {
+        assert_eq!(
+            use_item_on(kind.clone(), item, ""),
+            ["interact", "use"],
+            "{item} at {kind:?}"
+        );
+    }
+}
+
+#[test]
+fn a_server_offered_interaction_consumes_the_use() {
+    let player = protocol::ActorKind::Player {
+        uuid: [7; 16],
+        username: "target".into(),
+    };
+    for kind in [
+        player,
+        entity("minecraft:cow"),
+        entity("minecraft:horse"),
+        entity("minecraft:villager_v2"),
+    ] {
+        assert_eq!(
+            use_item_on(
+                kind.clone(),
+                "minecraft:snowball",
+                "action.interact.fixture"
+            ),
+            ["interact"],
+            "{kind:?}"
+        );
+    }
+}
+
+/// Villagers, armor stands and NPCs never have a held item used on them.
+#[test]
+fn an_actor_that_prevents_default_interaction_keeps_the_held_item() {
+    for identifier in [
+        "minecraft:villager_v2",
+        "minecraft:wandering_trader",
+        "minecraft:armor_stand",
+        "minecraft:npc",
+    ] {
+        assert_eq!(
+            use_item_on(entity(identifier), "minecraft:snowball", ""),
+            ["interact"],
+            "{identifier}"
+        );
+    }
+}
+
+/// Both transactions carry the pre-tick eye, slot and stack; the throw names no block.
+#[test]
+fn a_throw_at_a_mob_follows_its_interaction_with_the_same_stack_and_position() {
     let (mut world, mut captured) = fixture();
     super::item_use_tests::hold_snowball(&mut world);
-    spawn_kind(
-        &mut world,
-        7.5,
-        protocol::ActorKind::Player {
-            uuid: [7; 16],
-            username: "target".into(),
-        },
-    );
-    world
-        .resource_mut::<UiRuntimeResource>()
-        .apply_local_metadata(
-            7,
-            u64::MAX,
-            &[protocol::ActorMetadata {
-                key: 100,
-                value: protocol::ActorMetadataValue::String(interact_text.into()),
-            }],
-        )
-        .unwrap();
-    world.run_system_cached(produce_block_use).unwrap();
-    produce_air_use(&mut world);
-    captured
-        .drain()
-        .into_iter()
-        .filter_map(|packet| match observe_transaction(&packet)?.body {
-            TransactionBody::ItemUseOnActor(tx) => {
-                assert_eq!(tx.action, Some(ActorUseAction::Interact));
-                assert_eq!(tx.runtime_id, 99);
-                Some("interact")
-            }
-            TransactionBody::ItemUse(_) => Some("use"),
-            _ => None,
-        })
-        .collect()
-}
-
-/// A throwable used on a player with no interaction must still throw, after the interact.
-#[test]
-fn a_throwable_used_on_a_player_without_an_interaction_still_throws() {
-    assert_eq!(throw_at_player(""), ["interact", "use"]);
-}
-
-#[test]
-fn a_server_offered_player_interaction_consumes_the_use() {
-    assert_eq!(throw_at_player("action.interact.ride.horse"), ["interact"]);
-}
-
-/// Uses original component facts with the production actor and held-item FIFO producers.
-fn throw_at_entity(
-    identifier: &str,
-    offered_use: assets::entity::offered_use::EntityUseAdmission,
-    interact_text: &str,
-) -> Vec<&'static str> {
-    throw_at_entity_in_session(identifier, offered_use, interact_text, false, None)
-}
-
-/// Replays negotiated native startup and an optional empty live registry before selecting a stack.
-/// `held` replaces the snowball with one stack of that item.
-fn throw_at_entity_in_session(
-    identifier: &str,
-    offered_use: assets::entity::offered_use::EntityUseAdmission,
-    interact_text: &str,
-    native_startup_then_empty: bool,
-    held: Option<&str>,
-) -> Vec<&'static str> {
-    let mut compiled =
-        assets::carriers::startup::test_carriers::synthetic_interaction_assets(identifier);
-    let mut sources = compiled.sources.into_vec();
-    sources.insert(
-        0,
-        assets::EntityAssetSource {
-            path: "behavior/entities/fixture.json".into(),
-            source_bytes: 1,
-            source_sha256: [1; 32],
-        },
-    );
-    let (source_bytes, source_sha256) = assets::item_use::source_identity();
-    sources.push(assets::EntityAssetSource {
-        path: assets::item_use::SOURCE_PATH.into(),
-        source_bytes,
-        source_sha256,
-    });
-    compiled.symbols[0].source_index += 1;
-    compiled.sources = sources.into();
-    compiled.item_use_profiles = assets::item_use::compile(&compiled.item_visuals);
-    compiled
-        .interaction_traits
-        .iter_mut()
-        .find(|entry| entry.identifier.as_ref() == identifier)
-        .unwrap()
-        .offered_use = offered_use;
-    let entities = std::sync::Arc::new(
-        assets::RuntimeEntityAssets::decode(&assets::encode_entity_blob(&compiled).unwrap())
-            .unwrap(),
-    );
-    let (mut world, mut captured) = super::fixture_with_entity_assets(
-        NetworkHandle::<PackApplication>::stub_capturing_packets(),
-        Some(entities),
-    );
-    if native_startup_then_empty {
-        let mut entry = protocol::vanilla_item_registry()
-            .iter()
-            .find(|entry| entry.identifier.as_ref() == "minecraft:snowball")
-            .unwrap()
-            .clone();
-        entry.component_based = true;
-        entry.version = protocol::ItemRegistryVersion::None;
-        entry.components = None;
-        entry.canonical_empty_component_data = true;
-        assert!(entry.component_based);
-        assert_eq!(entry.version, protocol::ItemRegistryVersion::None);
-        assert!(entry.canonical_empty_component_data);
-        assert!(entry.components.is_none());
-        assert!(entry.item_tags.is_empty());
-        let network_id = entry.network_id;
-        let startup = protocol::ItemRegistryEvent {
-            entries: [entry].into(),
-        };
-        let live = protocol::ItemRegistryEvent { entries: [].into() };
-        {
-            let mut client = world.resource_mut::<session_world::ClientWorld>();
-            let stream = client.stream_mut().unwrap();
-            assert!(stream.seed_item_registry(startup.clone()));
-            let sequence = stream.committed_sequence() + 1;
-            stream
-                .submit(
-                    sequence,
-                    protocol::WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(
-                        live.clone(),
-                    )),
-                )
-                .unwrap();
-            test_time::eventually_within(
-                Duration::from_secs(5),
-                "empty live item registry",
-                || {
-                    stream.poll([4.5, 2.620_01, 8.5], 0);
-                    stream.committed_sequence() >= sequence
-                },
-            );
-        }
-        {
-            let mut player = world.resource_mut::<client_state::PlayerRuntime>();
-            player.inventory.ledger_mut().apply_registry(&startup);
-            player.inventory.ledger_mut().apply_registry(&live);
-        }
-        super::item_use_tests::hold_air_stack(&mut world, network_id, 16, [].into());
-    } else if let Some(item) = held {
-        super::item_use_tests::hold_air_item(&mut world, item, 1, [].into());
-    } else {
-        super::item_use_tests::hold_snowball(&mut world);
-    }
-    spawn_kind(
-        &mut world,
-        7.5,
-        protocol::ActorKind::Entity {
-            identifier: identifier.into(),
-        },
-    );
-    world
-        .resource_mut::<UiRuntimeResource>()
-        .apply_local_metadata(
-            7,
-            u64::MAX,
-            &[protocol::ActorMetadata {
-                key: protocol_ids::ActorDataKey::InteractText.wire_value(),
-                value: protocol::ActorMetadataValue::String(interact_text.into()),
-            }],
-        )
-        .unwrap();
-    world.run_system_cached(produce_block_use).unwrap();
-    produce_air_use(&mut world);
-    captured
-        .drain()
-        .into_iter()
-        .filter_map(|packet| match observe_transaction(&packet)?.body {
-            TransactionBody::ItemUseOnActor(tx) => {
-                assert_eq!(tx.runtime_id, 99);
-                assert_eq!(tx.action, Some(ActorUseAction::Interact));
-                Some("interact")
-            }
-            TransactionBody::ItemUse(_) => Some("use"),
-            _ => None,
-        })
-        .collect()
-}
-
-/// A no-offering descriptor is evidence only alongside the actor's verified resolver disposition.
-fn no_component_offering() -> assets::entity::offered_use::EntityUseAdmission {
-    assets::entity::offered_use::EntityUseAdmission::Components {
-        source: 0,
-        offerings: Box::new([]),
-    }
-}
-
-#[test]
-fn a_throwable_used_on_a_zombie_without_an_offering_still_throws_after_interact() {
-    assert_eq!(
-        throw_at_entity("minecraft:zombie", no_component_offering(), ""),
-        ["interact", "use"]
-    );
-}
-
-#[test]
-fn a_held_use_aimed_at_an_actor_without_an_offering_starts_after_interact() {
-    for actor in ["minecraft:creeper", "minecraft:skeleton"] {
-        assert_eq!(
-            throw_at_entity_in_session(
-                actor,
-                no_component_offering(),
-                "",
-                false,
-                Some("minecraft:potion")
-            ),
-            ["interact", "use"],
-            "{actor}"
-        );
-    }
-}
-
-#[test]
-fn server_text_native_prevent_default_and_unresolved_actors_preserve_interaction() {
-    assert_eq!(
-        throw_at_entity(
-            "minecraft:zombie",
-            no_component_offering(),
-            "action.interact.fixture"
-        ),
-        ["interact"]
-    );
-    assert_eq!(
-        throw_at_entity("minecraft:armor_stand", no_component_offering(), ""),
-        ["interact"]
-    );
-    assert_eq!(
-        throw_at_entity("minecraft:villager_v2", no_component_offering(), ""),
-        ["interact"]
-    );
-    assert_eq!(
-        throw_at_entity("minecraft:zombie", Default::default(), ""),
-        ["interact"]
-    );
-}
-
-#[test]
-fn possible_ride_feed_equipment_and_offhand_offerings_consume_the_actor_press() {
-    use assets::entity::offered_use::{
-        ComponentUse, EntityUseAdmission, UseCondition, UseSelector,
+    spawn_kind(&mut world, 7.5, entity("minecraft:cow"));
+    let (point, _) = ray_hit(&world);
+    let transactions = press_transactions(&mut world, &mut captured);
+    let [
+        TransactionBody::ItemUseOnActor(interact),
+        TransactionBody::ItemUse(throw),
+    ] = &transactions[..]
+    else {
+        panic!("{transactions:?}");
     };
-    for (identifier, component, condition) in [
-        (
-            "minecraft:horse",
-            "minecraft:rideable",
-            UseCondition::Unresolved,
-        ),
-        (
-            "minecraft:happy_ghast",
-            "minecraft:ageable",
-            UseCondition::HeldItem {
-                identifier: "minecraft:snowball".into(),
-                metadata: None,
-            },
-        ),
-        (
-            "minecraft:zombie",
-            "minecraft:equippable",
-            UseCondition::HeldItem {
-                identifier: "minecraft:snowball".into(),
-                metadata: None,
-            },
-        ),
-        (
-            "minecraft:zombie",
-            "minecraft:interact",
-            UseCondition::Unresolved,
-        ),
-    ] {
-        let definition = EntityUseAdmission::Components {
-            source: 0,
-            offerings: Box::from([ComponentUse {
-                selector: UseSelector::UnresolvedComponentGroup { group: 0 },
-                component: component.into(),
-                condition,
-            }]),
-        };
-        assert_eq!(
-            throw_at_entity(identifier, definition, ""),
-            ["interact"],
-            "{component}"
-        );
-    }
+    assert_eq!(interact.action, Some(ActorUseAction::Interact));
+    assert_eq!(interact.runtime_id, 99);
+    assert_eq!(interact.slot, 0);
+    assert_eq!((interact.item.network_id, interact.item.count), (300, 16));
+    assert_eq!(interact.from_position, [4.5, 2.620_01, 8.5]);
+    assert_eq!(interact.hit_position, point);
+    assert_eq!(throw.action, ItemUseAction::ClickAir);
+    assert_eq!((throw.position, throw.face), ([0; 3], 255));
+    assert_eq!(throw.slot, interact.slot);
+    assert_eq!(throw.item, interact.item);
+    assert_eq!(throw.from_position, interact.from_position);
 }
 
+/// What a use of the held item on the fixture actor would do now.
+pub(super) fn outcome(world: &World) -> client_world::ActorUseOutcome {
+    let client = world.resource::<session_world::ClientWorld>();
+    let authority = client.stream().unwrap().authority();
+    let selection = client_interaction::block_use::verified_use_selection(
+        world.resource::<client_state::PlayerRuntime>(),
+        world.resource::<UiRuntimeResource>(),
+    )
+    .unwrap();
+    authority
+        .actor_use(authority.actor(99).unwrap(), &selection.item)
+        .outcome
+}
+
+/// Sending the use withdraws a ride offer, so only the first press on the actor is blocked.
+#[test]
+fn a_sent_actor_use_withdraws_the_servers_ride_offer() {
+    let (mut world, mut captured) = fixture();
+    super::item_use_tests::hold_snowball(&mut world);
+    spawn_kind(&mut world, 7.5, entity("minecraft:cow"));
+    sync_local_player(
+        &mut world,
+        protocol_ids::ActorDataKey::CanRideTarget,
+        ActorMetadataValue::Byte(1),
+    );
+    assert_eq!(outcome(&world), client_world::ActorUseOutcome::Blocked);
+    assert_eq!(
+        kinds(&press_transactions(&mut world, &mut captured)),
+        ["interact"]
+    );
+    assert_eq!(outcome(&world), client_world::ActorUseOutcome::UsesItem);
+}
+
+/// A negotiated startup registry followed by an empty live one keeps the native throw.
 #[test]
 fn native_startup_then_empty_live_registry_still_throws_after_actor_interact() {
+    let (mut world, mut captured) = fixture();
+    let mut entry = protocol::vanilla_item_registry()
+        .iter()
+        .find(|entry| entry.identifier.as_ref() == "minecraft:snowball")
+        .unwrap()
+        .clone();
+    entry.component_based = true;
+    entry.version = protocol::ItemRegistryVersion::None;
+    entry.components = None;
+    entry.canonical_empty_component_data = true;
+    let network_id = entry.network_id;
+    let startup = protocol::ItemRegistryEvent {
+        entries: [entry].into(),
+    };
+    let live = protocol::ItemRegistryEvent { entries: [].into() };
+    {
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
+        assert!(stream.seed_item_registry(startup.clone()));
+        let sequence = stream.committed_sequence() + 1;
+        stream
+            .submit(
+                sequence,
+                protocol::WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(live.clone())),
+            )
+            .unwrap();
+        test_time::eventually("empty live item registry", || {
+            stream.poll([4.5, 2.620_01, 8.5], 0);
+            stream.committed_sequence() >= sequence
+        });
+    }
+    {
+        let mut player = world.resource_mut::<client_state::PlayerRuntime>();
+        player.inventory.ledger_mut().apply_registry(&startup);
+        player.inventory.ledger_mut().apply_registry(&live);
+    }
+    super::item_use_tests::hold_air_stack(&mut world, network_id, 16, [].into());
+    spawn_kind(&mut world, 7.5, entity("minecraft:zombie"));
     assert_eq!(
-        throw_at_entity_in_session("minecraft:zombie", no_component_offering(), "", true, None),
+        kinds(&press_transactions(&mut world, &mut captured)),
         ["interact", "use"]
     );
 }
+
 /// Removes the fixture chest so the eye ray reaches actors beyond it.
 pub(super) fn clear_line(world: &mut World) {
     {

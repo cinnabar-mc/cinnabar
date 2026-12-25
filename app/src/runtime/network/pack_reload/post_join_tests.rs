@@ -9,7 +9,7 @@ fn first_reload_skips_unused_file_reads() {
             "extras/unused.bin",
             b"unconsumed server payload",
         )]);
-        let globals = super::super::pack_reload_tests::stack(&[(
+        let globals = super::super::pack_reload_tests::player_stack(&[(
             "extras/unused.bin",
             b"unconsumed global payload",
         )]);
@@ -51,7 +51,7 @@ fn first_reload_skips_unused_file_reads() {
 fn global_packs_only_recompile_subscribers_with_changed_reads() {
     let server = super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"server=value")]);
     let joined = resource_packs::prepare_validated_application(server, Arc::default());
-    let globals = super::super::pack_reload_tests::stack(&[
+    let globals = super::super::pack_reload_tests::player_stack(&[
         ("texts/en_US.lang", b"global=value"),
         ("extras/global.txt", b"global-only"),
     ]);
@@ -247,7 +247,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
         }
         reload.previous = Some(previous);
         reload.previous_assets = Some(first.assets.clone());
-        reload.request_globals(super::super::pack_reload_tests::stack(&[(
+        reload.request_globals(super::super::pack_reload_tests::player_stack(&[(
             "texts/en_US.lang",
             b"global=value",
         )]));
@@ -323,7 +323,7 @@ fn a_reload_compiles_entities_against_its_installed_context() {
         ..Default::default()
     });
     let file = format!("{path}.png");
-    reload.request_globals(super::super::pack_reload_tests::stack(&[(
+    reload.request_globals(super::super::pack_reload_tests::player_stack(&[(
         file.as_str(),
         png.get_ref().as_slice(),
     )]));
@@ -369,9 +369,10 @@ fn pack_application_clones_do_no_dependency_sized_work() {
 /// server sent in between.
 #[test]
 fn joining_compiles_the_players_packs_below_the_servers() {
-    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
+    let _cache = client_packs::test_support::overlay_cache();
     let catalog = Arc::new(
         json_ui::Catalog::from_files([
             ("ui/_global_variables.json", b"{}".as_slice()),
@@ -379,7 +380,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
         ])
         .unwrap(),
     );
-    let globals = super::super::pack_reload_tests::stack(&[
+    let globals = super::super::pack_reload_tests::player_stack(&[
         ("texts/en_US.lang", b"shared=player\nplayer=kept"),
         ("textures/ui/player.png", b"player art"),
         (MARKER_PATH, b"player marker"),
@@ -452,7 +453,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
 /// The player's working packs never stand in for a required server pack that failed.
 #[test]
 fn the_players_packs_do_not_satisfy_a_required_server_pack() {
-    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
 
     let globals =
         super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"player=kept".as_slice())]);
@@ -476,4 +477,154 @@ fn the_players_packs_do_not_satisfy_a_required_server_pack() {
     )
     .expect("an uncancelled join completes");
     assert!(joined.is_err());
+}
+
+const LANG: &str = "texts/en_US.lang";
+
+/// Hands `stack`'s archives over again, as a server or the pack folder would.
+fn handoff(stack: &ValidatedPackStack) -> protocol::ResourcePackHandoff {
+    let archives = stack.packs().iter().map(|pack| {
+        protocol::ResourcePackArchive::unencrypted(
+            pack.pack_id(),
+            "1.0.0".into(),
+            String::new(),
+            pack.archive_bytes().to_vec(),
+        )
+    });
+    protocol::ResourcePackHandoff::from_archives(archives.collect())
+}
+
+/// Runs the preparation a session worker does for one join.
+fn run_join(
+    handoff: protocol::ResourcePackHandoff,
+    globals: Option<Arc<ValidatedPackStack>>,
+    cancelled: &(dyn Fn() -> bool + Sync),
+) -> Option<Result<PackApplication, String>> {
+    let joined = crate::runtime::network::session::Preparation {
+        registry_base: client_packs::test_support::registry_base(),
+        session_generation: Default::default(),
+        actor_artwork: None,
+        ui_catalog: None,
+        globals,
+        entity_context: CompileContext::default(),
+        physical_memory_bytes: u64::MAX,
+    }
+    .run(handoff, &protocol::GameData::default(), cancelled)?;
+    Some(joined.map(|session| session.packs))
+}
+
+/// How many times [`LANG`] was inflated from the stack's first pack.
+fn lang_reads(stack: &ValidatedPackStack) -> usize {
+    resource_pack::test_support::file_read_count(&stack.packs()[0], LANG).unwrap()
+}
+
+/// Asserts that `work` read [`LANG`] but left no copy in memory, and that it still reads alike.
+fn assert_lang_freed(stack: &ValidatedPackStack, contents: &[u8], work: &str) {
+    let compiled = lang_reads(stack);
+    assert!(compiled > 0, "the {work} compiles the file");
+    assert_eq!(
+        stack.packs()[0].read_file(LANG).unwrap().as_deref(),
+        Some(contents),
+        "a later read inflates the file again"
+    );
+    assert_eq!(
+        lang_reads(stack),
+        compiled + 1,
+        "the {work} left the file in memory"
+    );
+}
+
+/// Nothing keeps the packs' inflated files once a join or reload has compiled them, and a later
+/// read still gets the same bytes.
+#[test]
+fn joins_and_reloads_free_the_pack_files_they_read() {
+    let _cache = client_packs::test_support::overlay_cache();
+    let globals = super::super::pack_reload_tests::player_stack(&[(LANG, b"player=kept")]);
+    let server = super::super::pack_reload_tests::stack(&[(LANG, b"server=kept")]);
+    let joined = run_join(handoff(&server), Some(globals.clone()), &|| false)
+        .expect("an uncancelled join completes")
+        .expect("optional packs never refuse the join");
+    let server = joined.server.stack().expect("the server's packs");
+    let assert_freed = |work: &str| {
+        assert_lang_freed(&globals, b"player=kept", work);
+        assert_lang_freed(server, b"server=kept", work);
+    };
+    assert_freed("join");
+
+    let mut reload = PackReload::default();
+    reload.request_globals(globals.clone());
+    reload.begin_session(1, &joined);
+    let base = Arc::new(assets::RuntimeAssets::diagnostic());
+    prepare_reload(&mut reload, &base, None);
+    assert_freed("reload");
+}
+
+/// The join reads the server's marker from its own pack even where the player's copy replaces it.
+#[test]
+fn a_join_frees_the_server_pack_an_installed_copy_replaces() {
+    use server_experience::policy::MARKER_PATH;
+
+    let _cache = client_packs::test_support::overlay_cache();
+    let copy = super::super::pack_reload_tests::stack(&[(LANG, b"player=kept")]);
+    let server = super::super::pack_reload_tests::stack(&[(MARKER_PATH, b"server marker")]);
+    let joined = run_join(handoff(&server), Some(copy), &|| false)
+        .expect("an uncancelled join completes")
+        .expect("optional packs never refuse the join");
+    let pack = &joined.server.stack().expect("the server's packs").packs()[0];
+    let reads = || resource_pack::test_support::file_read_count(pack, MARKER_PATH).unwrap();
+    let joining = reads();
+    assert!(joining > 0, "the join reads the server's marker");
+    assert_eq!(
+        pack.read_file(MARKER_PATH).unwrap().as_deref(),
+        Some(b"server marker".as_slice())
+    );
+    assert_eq!(reads(), joining + 1, "the join left the marker in memory");
+}
+
+/// In the menu, a reload of the packs the last session kept compiles the kept archives.
+#[test]
+fn a_menu_reload_frees_the_kept_pack_files_it_read() {
+    let packs = super::super::pack_reload_tests::stack(&[(LANG, b"player=kept")]);
+    let kept: &'static _ = Box::leak(Box::new(resource_packs::reuse::CompiledStacks::from(
+        packs.clone(),
+    )));
+    kept.keep_for_rejoin();
+    let mut reload = PackReload::with_kept_stacks(kept);
+    reload.request_globals(resource_pack::validate_handoff(handoff(&packs)));
+    let base = Arc::new(assets::RuntimeAssets::diagnostic());
+    prepare_reload(&mut reload, &base, None);
+    assert_lang_freed(&packs, b"player=kept", "reload");
+}
+
+/// A rejoin compiles the kept archives, so they must not hold its files when it is refused or
+/// cancelled either.
+#[test]
+fn abandoned_rejoins_free_the_kept_pack_files_they_read() {
+    let _cache = client_packs::test_support::overlay_cache();
+    let server = super::super::pack_reload_tests::stack(&[(LANG, b"server=kept")]);
+    let with_broken_pack = || {
+        let mut archives = handoff(&server).into_archives();
+        archives.push(protocol::ResourcePackArchive::unencrypted(
+            "00000000-0000-0000-0000-00000000000b".parse().unwrap(),
+            "1.0.0".into(),
+            String::new(),
+            vec![0; 32],
+        ));
+        protocol::ResourcePackHandoff::from_archives(archives)
+    };
+    for cancel in [false, true] {
+        let joined = run_join(with_broken_pack(), None, &|| false)
+            .expect("an uncancelled join completes")
+            .expect("optional packs never refuse the join");
+        let kept = joined.server.stack().expect("the server's packs");
+        resource_packs::compiled_stacks().keep_for_rejoin();
+        let before = lang_reads(kept);
+        let rejoined = run_join(with_broken_pack().with_required(!cancel), None, &|| {
+            cancel && lang_reads(kept) > before
+        });
+        assert_eq!(rejoined.is_none(), cancel);
+        assert!(rejoined.is_none_or(|joined| joined.is_err()));
+        assert!(lang_reads(kept) > before, "the rejoin reads the kept packs");
+        assert_lang_freed(kept, b"server=kept", "rejoin");
+    }
 }

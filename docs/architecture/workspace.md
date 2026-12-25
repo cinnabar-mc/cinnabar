@@ -6,11 +6,10 @@ How the client, the Go core and their libraries fit together, and what each crat
 
 ```text
 cinnabar (Rust)  ── local socket ──  bedrock-core (Go, gophertunnel)
-                                             ├─ go-raknet ──── servers and BDS
-                                             └─ go-nethernet ─ Realms and friend worlds
+                                             └─ go-nethernet ─ servers, BDS, Realms and friend worlds
 ```
 
-Rust never implements Xbox authentication, encryption, RakNet or NetherNet; the core owns those
+Rust never implements Xbox authentication, encryption or NetherNet; the core owns those
 and relays packets over a local stream.
 
 | Library | Used for |
@@ -18,8 +17,7 @@ and relays packets over a local stream.
 | [protocolgen](https://github.com/cinnabar-mc/protocolgen) | Generates the Bedrock packet codec vendored in `crates/protocol/vendor`. |
 | [Axolotl Stack](https://github.com/axolotl-stack/axolotl-stack) | Jolyne (client session library), whose raw packet entries and spawn sequence `crates/protocol` adapts. MIT; see `THIRD_PARTY_NOTICES.md`. |
 | [gophertunnel](https://github.com/Sandertv/gophertunnel) | Bedrock login, encryption, resource packs and the packet relay. |
-| [go-raknet](https://github.com/Sandertv/go-raknet) | RakNet transport to servers, plus server-list pings. |
-| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for Realms and friend worlds. |
+| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for servers, Realms and friend worlds. |
 | [go-xsapi](https://github.com/df-mc/go-xsapi) | Xbox Live identity, friends, presence and signaling. |
 | [go-playfab](https://github.com/df-mc/go-playfab) | PlayFab sign-in and the menu catalog (featured servers). |
 | [dragonfly](https://github.com/df-mc/dragonfly) | Checkout-only server and mod development tools in `tools/localserver`; player worlds use BDS. |
@@ -60,8 +58,9 @@ coordinates work that crosses these owners.
 | `crates/client-ui` | `client-ui` | Retained client UI state, input routing and frame publication; call its UI runtime with borrowed `client-world::ui_read` contracts from client adapters. | `ui-screens`, `oreui` and `mod-ui` draw screen families; `ui-engine` retains their nodes. |
 | `crates/client-presentation` | `client-presentation` | Camera, actor, equipment and environment frame preparation; use its plugin, environment state and borrowed observation inputs. | `actor-animation` evaluates poses; `render-model` defines CPU data; `render` submits it. |
 | `crates/client-audio` | `client-audio` | Sound admission, playback and local audio cues; install its audio plugin. | `assets` supplies sound data; interaction and session adapters publish observations. |
+| `crates/client-packs` | `client-packs` | One session's compiled resource packs: icons, glyphs, UI, environment, block registries and kept stacks, for joins and live reloads; use `prepare_join`, `prepare_diffed_application` and the carrier installers. | `block-overlay` and `pack-runtime` compile blocks and entities; `cinnabar` schedules reloads and publishes the result; `client-runtime` queues the browser's pack jobs. |
 | `crates/client-extensions` | `client-extensions` | Local mod and server Experience adapters, including consent input; install its extension plugin. | `mod-host` executes guests; `server-experience` negotiates them; `mod-ui` draws their surfaces. |
-| `crates/render-mode` | `render-mode` | Native render-mode setting, per-camera opt-ins, shader-pack library and options host, and authored Enhanced map loading; install `RenderModePlugin` and supply `AuthoredTextureLoading`. | `render` draws the modes; `shaderpack` loads packs; `client-shell` owns the menu requests; `cinnabar` publishes shader-pack frame inputs. |
+| `crates/render-mode` | `render-mode` | Native render-mode setting, the per-camera shader-pack opt-in, and the shader-pack library and options host; install `RenderModePlugin`. | `render` draws the modes; `shaderpack` loads packs; `client-shell` owns the menu requests; `cinnabar` publishes shader-pack frame inputs. |
 
 ### Game state and input
 
@@ -70,7 +69,7 @@ coordinates work that crosses these owners.
 | `crates/world` | `world` | Palette-native chunks and world storage; use its block, chunk and coordinate types. | `client-world` admits network state; `meshing` produces geometry. |
 | `crates/client-world` | `client-world` | Authoritative world, actor and local-player facts, decoding, ordered commits and terrain request packing; use its ingestion, committed views and narrow UI reads. | `world` owns storage; `inventory` admits numeric session item facts; `chunk-pipeline` schedules terrain; `player-state` joins player authorities. |
 | `crates/chunk-pipeline` | `chunk-pipeline` | Bounded terrain residency, worker scheduling and publication; use its world stream and publication snapshots. | `client-world` owns admitted state; `render-api` owns shared request bounds and receipts; the app encodes outbound requests through `protocol`; `meshing` builds geometry; `render` consumes publications. |
-| `crates/far-terrain` | `far-terrain` | Far-terrain level of detail from received terrain: per-column vertical summaries of spans, material identities and light, the palette that colours them, tile meshes of every span in a solid and a translucent layer, their caches and bounds; use its summaries and config. | `chunk-pipeline` extracts summaries on its workers; `render` draws the far pass. |
+| `crates/far-terrain` | `far-terrain` | Far-terrain level of detail from received terrain: per-column vertical summaries of spans, material identities and light, the palette that colours them, tile meshes of every span in a solid and a translucent layer, their caches and bounds; use its summaries and config. | `chunk-pipeline` extracts summaries and builds tile meshes on its workers; `render` draws the far pass. |
 | `crates/inventory` | `inventory` | Inventory authority, prediction, crafting and commands; use its session, ledger and router APIs. | `player-state` shares it with gameplay and UI; `protocol` defines wire requests. |
 | `crates/player-state` | `player-state` | Shared inventory and local-player authority; use `PlayerState` to keep both on one session generation. | `inventory` owns stacks and crafting; `client-world` owns player facts. |
 | `crates/gameplay` | `gameplay` | Local interaction decisions, prediction and ordered admission; use its mining, placement, item-use and movement APIs. | `sim` owns physics; `client-interaction` binds decisions to ECS; `client-session` sends packets. |
@@ -201,7 +200,7 @@ the SDK for their own host contract; they do not import client runtime authority
 | --- | --- | --- | --- |
 | `crates/diagnostics` | `diagnostics` | Runtime metrics, the process `tracing` subscriber and log categories, the ordered console writer, bounded per-session log files, the redacted performance report text and shared diagnostic markers; install logging through it before anything logs. | `acceptance` evaluates evidence; subsystem owners produce observations; `app` adds Bevy-only profiler layers. |
 | `crates/crash-report` | `crash-report` | Crash report schema, `crashes/<UTC time>-<id>/` folder layout, session log sections and retention; write, read, list and prune reports through it with caller-supplied time. | `launcher-host` installs the crash handlers that write reports; `devtool` bundles them; `diagnostics` owns the session identity. |
-| `crates/acceptance` | `acceptance` | Optional acceptance evidence over committed runtime observations; use its control and witness adapters. | `diagnostics` owns marker contracts; world and render owners publish committed observations. |
+| `crates/acceptance` | `acceptance` | Optional timed runs, their world-ready gate and metrics output over committed runtime observations. | `diagnostics` owns marker contracts; world and render owners publish committed observations. |
 | `crates/headless` | `cinnabar-headless` | Renderer-free local fixture client for simulation, input, interaction, inventory, form, transfer and reconnect testing. | `client-session` runs the transport, `client-world` packs terrain requests, `client-world` and `gameplay` own dimension and respawn handshakes, `gameplay` owns interactions and collision data, `player-state` owns player facts and `pack-runtime` admits packs. |
 | `crates/video-encode` | `video-encode` | Desktop FFmpeg discovery and raw-frame encoder arguments; use it wherever the client writes video. | `app` and `developer-control` own capture, frame pacing and the encoder process. |
 | `crates/developer-control` | `developer-control` | Authenticated loopback control protocol, client/server and recording primitives; use it to drive developer builds. | `app` applies commands; `cinnabar-mcp` exposes them as tools. |

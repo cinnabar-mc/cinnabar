@@ -1,5 +1,8 @@
 use bevy::prelude::{App, Last};
-use far_terrain::{ColumnSummary, MaterialId, config::WORLD_PROBE_COLUMNS};
+use far_terrain::{
+    ColumnSummary, MaterialId,
+    config::{MAX_TILE_BUILDS, WORLD_PROBE_COLUMNS},
+};
 
 use super::*;
 
@@ -74,6 +77,22 @@ fn default_off_runs_no_far_terrain_work_until_opted_in() {
     set_mode(&mut app, render_api::far_terrain::FarTerrainMode::On);
     assert!(running(&app));
     assert!(root.exists());
+}
+
+/// Far terrain's main-thread share is its own stage, not unnamed world publication time.
+#[test]
+fn updates_are_timed_as_the_far_terrain_stage() {
+    let profiler = RuntimeStageProfiler::new(true);
+    let mut app = far_terrain_app(64);
+    app.insert_resource(profiler.clone());
+    app.update();
+    app.update();
+    let snapshot = profiler
+        .take_snapshot_if_due(Duration::ZERO)
+        .expect("enabled profiler");
+    let sample = snapshot.samples[RuntimeStage::FarTerrain as usize];
+    assert_eq!(sample.count, 2);
+    assert!(!sample.total.is_zero());
 }
 
 /// A new world rebuilds coverage even when its position, radius and revision coincide.
@@ -219,11 +238,14 @@ fn horizon_is_independent_of_the_requested_chunk_radius() {
                 &ColumnSummary::decode(&flat(64).bytes).unwrap(),
             );
         test_time::eventually("cached terrain is drawn past the render distance", || {
-            app.update();
-            app.world()
-                .resource::<FarTerrain>()
-                .horizon_blocks()
-                .is_some()
+            // Gathering this horizon takes about 60 frames, so do not sleep between each.
+            (0..16).any(|_| {
+                app.update();
+                app.world()
+                    .resource::<FarTerrain>()
+                    .horizon_blocks()
+                    .is_some()
+            })
         });
         assert_eq!(
             app.world().resource::<FarTerrain>().horizon_blocks(),
@@ -566,7 +588,11 @@ fn disabling_mid_join_keeps_far_terrain_out_of_the_old_radius() {
     }
     let (centre, full_detail, loaded, horizon) = ([0, 0], 8, 16, 32);
     let mut radius = NearRadius::default();
-    let mut tiles = FarTiles::default();
+    // Built inline, as only the selection matters here; `far_tiles` builds fewer on few cores.
+    let mut tiles = FarTiles::new(MAX_TILE_BUILDS, |build| {
+        let (results, tile) = build.run();
+        let _ = results.send(tile);
+    });
     let mut drawn = Vec::new();
     let now = Instant::now();
     for frame in 0..40 {
@@ -583,10 +609,11 @@ fn disabling_mid_join_keeps_far_terrain_out_of_the_old_radius() {
         }
         let mask = NearMask::around(centre, horizon, near_radius, drawn.iter().copied());
         tiles.set_view(TileView::around(centre, &mask, near_radius, horizon));
-        test_time::eventually("this frame's far tiles build", || {
+        let built = (0..100).any(|_| {
             tiles.update(&mut store, now);
             tiles.ready(ColumnPos::new(20, 0))
         });
+        assert!(built, "far tiles unbuilt at frame {frame}");
         for mesh in tiles.drawn() {
             for column in mesh.key.columns() {
                 if column.x * column.x + column.z * column.z <= full_detail * full_detail {

@@ -7,7 +7,7 @@ fn multi_page_session_reloads_restores_and_rejects_overflow_without_losing_base(
     let compiled = Arc::new(compiled);
     let ids = 1..3;
     let install = |compiled| {
-        super::super::resource_packs::session_runtime_assets(&base, Some(&ids), compiled)
+        client_packs::resource_packs::session_runtime_assets(&base, Some(&ids), compiled)
     };
     let first = install(Some(&compiled));
     assert!(!Arc::ptr_eq(&first, &base));

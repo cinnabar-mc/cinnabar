@@ -1,6 +1,6 @@
 //! Drives account, world and settings services from the menu.
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::*;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::{blob_cache::ClientBlobCacheOwner, network::NetworkHandle};
 use client_shell::ui_resources::UiRuntimeResource;
 use client_shell::{

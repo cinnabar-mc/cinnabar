@@ -20,6 +20,48 @@ fn cooperative_retirement_drops_allocations_without_worker_threads() {
     assert!(!run_one(&pool.shared, now, &mut scratch));
 }
 
+/// Far tiles wait on the summary lane, so near-terrain work always goes first.
+#[test]
+fn far_tiles_build_on_the_summary_lane() {
+    use far_terrain::{ColumnPos, ColumnSummary, FarTiles, NearMask, SummaryStore, TileView};
+    let pool = WorldPool {
+        shared: Arc::default(),
+        size: PoolSize {
+            foreground: 0,
+            background: 0,
+        },
+    };
+    let (queue, builds) = crossbeam_channel::unbounded();
+    let mut tiles = FarTiles::new(1, move |build| {
+        let _ = queue.send(build);
+    });
+    // Inside its tile, so no neighbour's build needs it.
+    let column = ColumnPos::new(6, 2);
+    let mut store = SummaryStore::new(usize::MAX);
+    store.admit(column, &ColumnSummary::default());
+    let mask = NearMask::around([0, 0], 12, 2, []);
+    tiles.set_view(TileView::around([0, 0], &mask, 2, 12));
+    let started = std::time::Instant::now();
+    let build = (0..1000)
+        .find_map(|_| {
+            tiles.update(&mut store, started);
+            builds.try_recv().ok()
+        })
+        .expect("the column's tile is dispatched");
+    super::super::far_summaries::spawn_tile_build(&pool, build);
+    {
+        let queues = pool.shared.lock();
+        assert_eq!(queues.summary.len(), 1);
+        assert!(queues.mesh.is_empty() && queues.decode.is_empty() && queues.light.is_empty());
+    }
+    tiles.update(&mut store, started);
+    assert!(!tiles.ready(column), "only the lane's worker builds it");
+    let mut scratch = WorkerScratch::default();
+    assert!(run_one(&pool.shared, Moment::default(), &mut scratch));
+    tiles.update(&mut store, started);
+    assert!(tiles.ready(column));
+}
+
 /// The world pool leaves the frame its headroom at every size, without dropping below the
 /// threads streaming needs to progress.
 #[test]

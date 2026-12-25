@@ -109,6 +109,7 @@ impl Category {
                 "assets",
                 "block_overlay",
                 "client_extensions",
+                "client_packs",
                 "mod_host",
                 "pack_runtime",
                 "resource_pack",
@@ -122,8 +123,6 @@ impl Category {
                 "cpal",
                 "symphonia",
                 "cinnabar::audio",
-                "cinnabar::named_audio",
-                "cinnabar::session_audio",
             ],
             Self::Input => &[
                 "semantic_input",

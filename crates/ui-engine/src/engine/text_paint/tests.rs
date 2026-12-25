@@ -1,5 +1,6 @@
 use super::*;
 
+mod edit_caret;
 mod glyph_overflow;
 mod label_faces;
 
@@ -121,6 +122,7 @@ fn native_face_normalizes_outline_line_height_across_rasters() {
                     scale: f64::from(factor),
                     line_padding: 0.0,
                     hide_hyphen: false,
+                    caret_line: false,
                 };
                 let measured = Measure {
                     layouts: &RefCell::new(&mut layouts),
@@ -213,6 +215,7 @@ fn named_labels_paint_all_lines_at_their_measured_height() {
                             scale: f64::from(factor),
                             line_padding: f64::from(padding),
                             hide_hyphen: false,
+                            caret_line: false,
                         },
                     );
                     let options = TextOptions {
@@ -238,7 +241,8 @@ fn named_labels_paint_all_lines_at_their_measured_height() {
                         "em {em}, DPI {dpi}, factor {factor}, padding {padding}"
                     );
                     assert!(!painted.ellipsized());
-                    assert_eq!(painted.size_64()[1] as f32 / 64.0, height);
+                    let device_height = painted.device_height().unwrap();
+                    assert_eq!(device_height / f64::from(metrics.gui_scale), measured[1]);
                     let shortened = layouts
                         .layout(painted_label_request(
                             metrics,

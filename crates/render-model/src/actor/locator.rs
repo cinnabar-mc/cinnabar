@@ -9,6 +9,25 @@ pub struct ActorEmitterTransform {
     pub basis: [[f32; 3]; 3],
 }
 
+impl ActorEmitterTransform {
+    /// Moves a transform sampled around a model's origin to where the model is drawn, at `origin`
+    /// before 32-bit rounding took `remainder` from it. Also returns what that rounding takes from
+    /// the moved position; a position that is not finite has no place.
+    #[must_use]
+    pub fn placed_at(mut self, origin: [f32; 3], remainder: [f32; 3]) -> Option<(Self, [f32; 3])> {
+        let exact: [f64; 3] = std::array::from_fn(|axis| {
+            f64::from(origin[axis]) + f64::from(remainder[axis]) + f64::from(self.position[axis])
+        });
+        self.position = exact.map(|value| value as f32);
+        let remainder =
+            std::array::from_fn(|axis| (exact[axis] - f64::from(self.position[axis])) as f32);
+        self.position
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some((self, remainder))
+    }
+}
+
 /// Samples a locator with the same point interpolation as the actor vertex path.
 /// The origin retains inherited scale; the optional scale policy normalizes only its axes.
 pub fn sampled_locator_transform(
@@ -157,5 +176,24 @@ mod tests {
                 .unwrap();
         assert_eq!(unscaled.position, sampled.position);
         assert!((Vec3::from_array(unscaled.basis[0]) - Vec3::Y).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_placed_transform_returns_what_rounding_took_from_its_position() {
+        let local = ActorEmitterTransform {
+            position: [0.3, 1.8, -0.2],
+            basis: [[0.8, 0.0, 0.6], [0.0, 1.0, 0.0], [-0.6, 0.0, 0.8]],
+        };
+        // 32-bit positions are 1/128 block apart here.
+        let (origin, taken) = ([100_000.0, 64.0, -100_000.0], [0.0031, 0.0, -0.0023]);
+        let (placed, remainder) = local.placed_at(origin, taken).unwrap();
+        assert_eq!(placed.basis, local.basis);
+        for axis in 0..3 {
+            let from_origin = f64::from(placed.position[axis]) - f64::from(origin[axis])
+                + f64::from(remainder[axis]);
+            let expected = f64::from(taken[axis]) + f64::from(local.position[axis]);
+            assert!((from_origin - expected).abs() < 1.0e-6, "{axis}");
+        }
+        assert_eq!(local.placed_at([f32::INFINITY; 3], taken), None);
     }
 }

@@ -100,7 +100,7 @@ mod tests {
         prelude::{App, Entity, IntoScheduleConfigs, ResMut, Update},
     };
     use launcher::menu::settings_options::{
-        KEY_BINDINGS, SettingsOptions, control_bindings::is_gamepad,
+        BindingId, KEY_BINDINGS, SettingsOptions, control_bindings::is_gamepad,
     };
     use semantic_input::{Action, InputContext};
 
@@ -511,6 +511,30 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// A double-click on the Menu Cancel row must not capture the button that clicks menus.
+    #[test]
+    fn menu_cancel_capture_refuses_the_left_button() {
+        let row = BindingId::MenuCancel.row(false).unwrap();
+        let mut app = label_input_app(true);
+        // The refused second capture keeps the first one's right button.
+        for button in [MouseButton::Right, MouseButton::Left] {
+            app.world_mut()
+                .resource_mut::<MenuRuntime>()
+                .activate_settings(launcher::menu::MenuAction::SettingsKey(row as u16));
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(button);
+            app.update();
+            let menu = app.world().resource::<MenuRuntime>();
+            assert_eq!(menu.preferences.settings.key_remap, None, "{button:?}");
+            assert_eq!(
+                menu.preferences.settings_options.key_control(row),
+                Some(PhysicalControl::MouseButton(2)),
+                "{button:?}"
+            );
+        }
     }
 
     #[test]

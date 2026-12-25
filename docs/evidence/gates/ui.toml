@@ -1,0 +1,809 @@
+# JSON-UI, HUD, chat, forms, menus and settings. Fields and rules: docs/roadmap.md.
+
+[[gate]]
+id = "P5.1-UI"
+phase = 5
+title = "Pack-driven UI"
+status = "open"
+built = "Compact font carriers and glyph residency."
+tests = "Font schema, bounded decode, frame residency, atlas churn and retained allocation; large-sheet UV, loop, reload and independent residency budgets for tiled UI images."
+witness = "Exact coverage/SDF GPU pixels and mixed-script offline frames."
+performance = "Font storage is bounded; development-profile first-menu startup is measured."
+open = ["broader and native Bedrock UI parity", "release hitch and hardware-tier qualification"]
+
+[[gate.area]]
+title = "Audio and presentation ownership"
+paths = ["crates/client-audio", "crates/client-presentation"]
+built = "Sound moved to `client-audio`; camera publication and actor presentation moved to `client-presentation`."
+tests = "App integration tests keep composed frame-order and camera-listener coverage."
+
+[[gate.area]]
+title = "Vanilla UI names"
+built = "`json_ui::vanilla` checks categorized names against the pinned UI vocabulary."
+open = ["remaining controller migrations and stale-name corrections", "live visual evidence"]
+
+[[gate.area]]
+title = "Cube thumbnails"
+built = "Cube inventory thumbnails and alpha-tested GUI meshes share canonical outward faces."
+tests = "Projected surface orientation, transparent front holes and retained alpha/depth/UV behavior."
+open = ["broader custom-model sidedness"]
+
+[[gate]]
+id = "P5.2-HUD"
+phase = 5
+title = "HUD"
+status = "open"
+paths = [
+    "crates/ui/src/hud.rs",
+    "crates/client-ui/src/ui_runtime/gameplay_hud.rs",
+    "crates/client-ui/src/ui_runtime/presentation/tests/hud_matrix_tests.rs",
+]
+built = "HUD state and publication."
+tests = "HUD matrix coverage; no full-gate run recorded."
+open = ["full acceptance"]
+
+[[gate.area]]
+title = "HUD editing"
+built = "The first-party mod owns personal HUD editing; the host keeps generic surfaces and the touch-controls editor backend."
+tests = "Offline touch editor placement, history and factory reflow."
+open = ["live HUD acceptance"]
+
+[[gate.area]]
+title = "Attack-category cooldown shading"
+tests = "Timer and hotbar publication: admission rollback, shared categories and expiry."
+witness = "A local spear jab reproduces the missing overlay against the official client."
+open = ["broader HUD parity"]
+
+[[gate]]
+id = "P5.3-CHAT"
+phase = 5
+title = "Chat"
+status = "open"
+built = "Chat completion and quoted player names. Plain chat offers `@here` and player-list names; command targets include `@n`."
+tests = "Mention filtering, name quoting, command permissions, insertion, Tab cycling, bounds and row text; compilation and execution await CI."
+open = [
+    "Education selectors, selector-expansion permission and cheat gating, and selector argument completion",
+    "live visual acceptance",
+]
+
+[[gate.area]]
+title = "Server-authored message content"
+built = "Content keeps its parser bindings and hover controls inside the client-owned chat placement."
+tests = "Retained captions, HUD collection rows, pointer entry/exit through pass-through panels, display scaling and zero-sized tooltip controls."
+open = ["native command-edit acceptance", "broader JSON-UI parity"]
+
+[[gate]]
+id = "P5.4-SCOREBOARD"
+phase = 5
+title = "Scoreboard"
+status = "open"
+paths = [
+    "crates/ui/src/scoreboard.rs",
+    "crates/client-ui/src/ui_runtime/scoreboard_adapter.rs",
+    "crates/client-ui/src/ui_runtime/presentation/forms/engine_tests/scoreboard_pack.rs",
+]
+built = "Scoreboard state and UI adaptation."
+tests = "Pack rendering coverage; no full-gate run recorded."
+open = ["full acceptance"]
+
+[[gate]]
+id = "P5.6-FORMS"
+phase = 5
+title = "Server forms"
+status = "open"
+paths = [
+    "crates/client-ui/src/ui_runtime/forms.rs",
+    "crates/client-ui/src/ui_runtime/presentation/forms.rs",
+    "crates/client-ui/src/ui_runtime/presentation/tests/forms_tests.rs",
+]
+built = "Server form admission and presentation."
+tests = "Form coverage; no full-gate run recorded."
+open = ["full acceptance"]
+
+[[gate]]
+id = "P5.8-SETTINGS"
+phase = 5
+title = "Settings"
+status = "open"
+paths = ["crates/launcher", "crates/launcher-host"]
+built = "Settings models, persistence and runtime adapters, with the Bedrock Skybox Vertical Offset Video option."
+tests = "Launcher: default-on, old saves, both saved values, subsystem projection and Video reset. Offline JSON-UI reaches and renders both toggle states."
+review = "Skybox option: https://github.com/cinnabar-mc/cinnabar/pull/632"
+witness = "Both offline Video control states inspected."
+open = [
+    "broader settings completion",
+    "full phase review",
+    "full settings and current-server acceptance",
+    "full settings performance witness",
+]
+
+[[gate.area]]
+title = "Minecraft import"
+built = "Consent, per-profile preview, option mapping, server merging, validated pack copying and a restore snapshot."
+open = [
+    "full option and control-layout coverage",
+    "live checks of every supported data location",
+    "Android scoped-storage import",
+]
+
+[[gate.area]]
+title = "Subscriptions and marketplace removal"
+built = "The Subscriptions tab and marketplace are removed; Realms, Dressing Room and server resource packs stay supported."
+tests = "Navigation and unused-packet regressions await CI."
+open = ["rendered-frame witness"]
+
+[[gate.area]]
+title = "Setup window ownership"
+paths = ["crates/first-run", "crates/launcher-host"]
+built = "`first-run` owns the standalone setup window."
+tests = "Preparation tests move with it; menu integration tests stay in `app`; account, process and persistence tests belong to `launcher-host`."
+
+[[gate.area]]
+title = "Local worlds"
+paths = ["docs/local-worlds.md"]
+built = "Creation and import use BDS only. Legacy Dragonfly saves are listed and editable but cannot open."
+open = ["Android export and conversion", "settings, offline-play and platform acceptance"]
+
+[[area]]
+title = "Mod permission cards"
+built = "Permission summaries, explicit requested-grant consent and a compact customization grid."
+open = ["owner visual approval", "native cross-platform acceptance"]
+
+[[area]]
+title = "Loom banner previews"
+built = "JSON-UI banner controls and Loom choices draw ordered pattern layers from active artwork."
+open = ["open gap ui-loom-previews"]
+
+# Pack-driven UI
+[[gap]]
+id = "ui-vanilla-names"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/json-ui/src/vanilla.rs"]
+summary = "Some controllers do not use categorised vanilla UI names yet, and stale names remain, without live visual evidence."
+closes_when = "Every name is checked against the vocabulary and captures pass."
+
+[[gap]]
+id = "ui-deferred-float-bindings"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/json-ui/src/bind"]
+summary = "Deferred bindings' float variables and the byte limit after substitution have no retail comparison."
+closes_when = "Both match."
+
+[[gap]]
+id = "ui-sliced-backgrounds"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["docs/reference/ui-sprite-seams.md"]
+summary = "Text and sliced backgrounds lack matched native frames."
+closes_when = "Frames match."
+
+[[gap]]
+id = "ui-glyph-sampling"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/render-model/src/font_atlas.rs", "crates/client-packs/src/glyph_sheets.rs"]
+summary = "Cells of an uneven glyph sheet shift by less than the leftover pixels, where vanilla draws exact sixteenths."
+closes_when = "Sampling matches a native frame."
+
+[[gap]]
+id = "ui-glyph-limits"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/presentation/session_glyphs.rs", "crates/client-packs/src/glyph_sheets.rs"]
+summary = "Glyphs past two 1024-square atlases or two 4096-square source pages, cells over 1022 pixels, fonts past 64 MiB and files past 16 MiB are left out."
+closes_when = "Valid fonts keep every glyph."
+
+[[gap]]
+id = "ui-glyph-preparation"
+kind = "unmeasured"
+gate = "P5.1-UI"
+paths = ["crates/client-packs/src/glyph_sheets.rs", "docs/evidence/hud-tip-text-pack.md"]
+summary = "Browser glyph packing is one uninterrupted step and the font merge stays on the main thread; join timing with real packs, phone and browser memory and retail loading completion are unmeasured."
+closes_when = "Captures show no hitch and each is recorded."
+
+[[gap]]
+id = "ui-closed-inventory-warmup"
+kind = "unmeasured"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/presentation/publish/inventory_cache.rs"]
+summary = "Closed-inventory preparation lacks browser support and hardware warm-up and first-open timing."
+closes_when = "First open stays in budget everywhere."
+
+[[gap]]
+id = "ui-ui-edge-cases"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/json-ui/src", "crates/ui-engine/src/textures.rs"]
+summary = "Multi-pack document stacks, $var in child control keys, extreme item, grid and slider step counts, resized flip-books and render-gated slow artwork have no retail comparison."
+closes_when = "Each matches retail."
+
+[[gap]]
+id = "ui-scroll-and-clip-events"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/json-ui/src/state.rs", "crates/client-ui/src/ui_runtime/forms/engine_scroll.rs"]
+summary = "Clip-state events are recorded but not dispatched, and touch scroll's velocity blend is inferred."
+closes_when = "Both match native."
+
+[[gap]]
+id = "ui-ui-frame-work"
+kind = "unmeasured"
+gate = "P5.1-UI"
+paths = ["docs/parity/menu-frame-cost.md", "crates/ui-engine/src/engine.rs"]
+summary = "Menus, mod-panel packet reactors and card grids and tiled images lack hardware frame acceptance, and large tiled collections lack full admission."
+closes_when = "Hardware captures pass."
+
+[[gap]]
+id = "ui-tab-navigation"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/oreui/src/play/tabs.rs"]
+summary = "Stopping at the first and last play tab is unverified, and the bumper hint always reads LB / RB."
+closes_when = "The rule matches and hints follow the controller."
+
+[[gap]]
+id = "ui-menu-cancel"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/launcher/src/menu/settings_options/bindings.rs"]
+summary = "Vanilla unassigns Menu Cancel duplicates on remap and reset; ours can share a control or refuse the reset. Its text-box handling and closing containers with a controller are unverified."
+closes_when = "Both match on a physical device."
+
+[[gap]]
+id = "ui-controller-cursor"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/controller_cursor.rs"]
+summary = "The container cursor lacks its sensitivity and hide options, LT and RT, on-screen text entry and mod overlays, and X and Y on empty background do nothing; dead zone, start, layering and split-by-hold are unverified."
+closes_when = "Each matches a physical controller."
+
+[[gap]]
+id = "ui-inventory-text-boxes"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/screen_state.rs", "app/src/ui_runtime/interaction.rs"]
+summary = "In a focused search or anvil name box, the vanilla pack maps Escape and Enter to leaving the box; ours close the screen and do nothing. Clicking out, with or without Shift, lacks a retail comparison."
+closes_when = "Both keys leave the box and the clicks match retail."
+
+[[gap]]
+id = "ui-controller-start"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-shell/src/menu/input.rs"]
+summary = "Physical Start acceptance and vanilla's handling of a rebound Start are unverified."
+closes_when = "Both pass."
+
+[[gap]]
+id = "ui-screen-input-routing"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/scene_stack.rs"]
+summary = "Launcher menus, mod panels, consent and modals keep their own input checks, modifier changes are not ordered per press, and where the reference client updates its stack within a frame is unverified."
+closes_when = "One owner routes every screen on each device."
+
+[[gap]]
+id = "ui-form-device-changes"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/forms/engine_input.rs"]
+summary = "Open forms resolve again when the device changes, where the reference seems to choose variables on load; $pocket_screen stays false, gamepad presses reach form buttons as keys and an idle gamepad can be reported."
+closes_when = "A retail comparison passes."
+
+[[gap]]
+id = "ui-text-limits"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/json-ui/src/label.rs", "crates/client-ui/src/ui_runtime/raw_text_resolution.rs"]
+summary = "The NPC text component limit, rawtext depth of 16, per-form expansion budget and label layout bounds are ours."
+closes_when = "Native limits are confirmed and extreme live forms render."
+
+[[gap]]
+id = "ui-large-server-images"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/presentation/dynamic_textures.rs"]
+summary = "Large server images share 36 slots, so later ones shrink or are not drawn, and sheets stay until the pack changes; phone and browser cost is unmeasured."
+closes_when = "Every image draws at vanilla's size."
+
+[[gap]]
+id = "ui-gui-grayscale-glint"
+kind = "provisional"
+gate = "P5.1-UI"
+paths = ["crates/render/src/ui.wgsl"]
+summary = "UI grayscale weights and glint scale and blend are provisional."
+closes_when = "A rendered comparison sets them."
+
+[[gap]]
+id = "ui-device-layouts"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/presentation/gui_scale_settings.rs"]
+summary = "Focus, safe areas, DPI and aspect behaviour lack keyboard, mouse, controller and touch acceptance."
+closes_when = "Each device passes with stable retained resources."
+
+[[gap]]
+id = "ui-custom-model-sidedness"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/presentation/gui_models/block_models.rs"]
+summary = "Cube thumbnails lack broader custom-model face sidedness."
+closes_when = "Custom models draw the right faces."
+
+[[gap]]
+id = "ui-loom-previews"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/presentation/item_gui.rs"]
+summary = "Loom banner previews lack matched native acceptance."
+closes_when = "A matched capture passes."
+
+[[gap]]
+id = "ui-enchanting-screen"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/ui-screens/src/container_data.rs"]
+summary = "The enchanting table's rune text stays empty because the font is not carried, and its book has no native comparison."
+closes_when = "Runes and book draw as native."
+
+[[gap]]
+id = "ui-loading-textures"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["docs/parity/loading-textures.md"]
+summary = "Loading-texture behaviour lacks matched retail captures."
+closes_when = "Captures match."
+
+[[gap]]
+id = "ui-text-formatting"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/ui/src/text.rs"]
+summary = "Bold weight, italic shear and obfuscated-text cadence have no native comparison."
+closes_when = "Matched frames confirm each."
+
+[[gap]]
+id = "ui-engine-metrics"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/json-ui/src/layout.rs", "crates/client-ui/src/ui_runtime/presentation/forms/preview_renderer.rs"]
+summary = "The virtual UI scale, slider travel and value text, Settings slider steps, durability and tooltip placement and preview size are unmeasured."
+closes_when = "Native measurements match."
+
+[[gap]]
+id = "ui-scroll-and-key-repeat"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["crates/ui-engine/src/scroll.rs", "crates/client-shell/src/menu/input.rs"]
+summary = "Wheel-notch scroll distance and held-key repeat timing have no native comparison."
+closes_when = "Both match retail."
+
+# HUD
+[[gap]]
+id = "ui-hud-acceptance"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/ui-screens/src/hud.rs", "crates/client-ui/src/ui_runtime/presentation/hud_layout.rs"]
+summary = "Titles, action bar, toasts and status HUD lack full lifecycle acceptance, including that UI-owned input never reaches movement."
+closes_when = "A live run passes each."
+
+[[gap]]
+id = "ui-popups"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/hud_adapter.rs"]
+summary = "Popups lack the ItemText element gate and native server backgrounds, and lifetime, selected-item precedence and simultaneous HUD frames are unmatched."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "ui-actionbar-timing"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/event_apply.rs"]
+summary = "Action-bar and tip binding state across a mid-session reload, controller timing and server HUDs have no retail comparison."
+closes_when = "A comparison passes."
+
+[[gap]]
+id = "ui-locator-bar"
+kind = "provisional"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/locator.rs"]
+summary = "Locator distance icons, legacy colours, XP, anvil and enchanting timing and projection are provisional; vanilla 26.30 neither filters waypoints by dimension, replaces one on a repeated add, nor draws player locations sent without a waypoint, and players leaving or changing dimension are uncompared."
+closes_when = "Native frames match."
+
+[[gap]]
+id = "ui-vignette"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/ui-screens/src/hud_renderers/vignette.rs"]
+summary = "The vignette reads sky light at the camera, where vanilla averages drawn chunks; its sleep value and its reach past display cutouts are uncompared."
+closes_when = "All three match retail."
+
+[[gap]]
+id = "ui-pack-crosshairs"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/hud.rs"]
+summary = "Pack cursors hide the crosshair only when text switches them and by size, where Bedrock draws every pack cursor; other sizes, positions and switches are uncompared."
+closes_when = "Every pack cursor matches retail."
+
+[[gap]]
+id = "ui-hud-pack-touches"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/ui-screens/src/hud/touch.rs", "app/src/ui_runtime/gameplay_touch.rs"]
+summary = "HUD buttons select a slot on press, a confirmed difference from Bedrock 26.30, which selects it on release; without retail comparison, they also pan the camera when dragged unless marked `prevent_touch_input`, start no pack animations and take no mouse presses."
+closes_when = "HUD buttons select on release, and touches and clicks on a pack's HUD match retail."
+
+[[gap]]
+id = "ui-toast-audio"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["docs/reference/toast-audio.md"]
+summary = "Toast audio timing and achievement notifications lack live acceptance."
+closes_when = "Both match retail."
+
+[[gap]]
+id = "ui-emoticons"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/assets/src/emoticons.rs"]
+summary = "Only 16 Xbox and 3 mouse emoticons exist, from community code points; other vanilla ones, a pack's font/emoticons.json, stick directions, light variants, touch icons and key names are missing."
+closes_when = "The game's own list resolves."
+
+[[gap]]
+id = "ui-smooth-font"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/ui-engine/src/text_metrics.rs", "docs/oreui.md"]
+summary = "Smooth labels lack live acceptance and a matched sizing capture."
+closes_when = "Both pass."
+
+[[gap]]
+id = "ui-label-wrapping"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/label.rs"]
+summary = "Wrapping, trailing newlines and the server-form heights they set have no retail comparison."
+closes_when = "Heights match."
+
+[[gap]]
+id = "ui-backup-faces"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/pack-compiler/font/src/font.rs"]
+summary = "Where a kept face lacks a character, native draws ? or a box and replaces controls; ours falls back. Spaces and line feeds in pack faces, blank cells and carets are unmatched."
+closes_when = "Native fallbacks match, beyond the accepted open font."
+
+[[gap]]
+id = "ui-paper-doll-atlas"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/gui_models/atlas.rs"]
+summary = "The GUI model atlas is not sized from its content, so overflow drops models, flames or armour art; other material modes and menu layers are unaccepted."
+closes_when = "No model drops within device limits."
+
+[[gap]]
+id = "ui-live-player-renderer"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/gui_models/live_player.rs"]
+summary = "The live player renderer replaces head orientation without re-evaluating the actor, so Molang sees the world's look; its second palette lacks hardware acceptance."
+closes_when = "Molang sees the screen's look."
+
+[[gap]]
+id = "ui-mob-effect-screen"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/ui-screens/src/mob_effect_screen.rs"]
+summary = "The effect screen lacks touch hit areas, toast precedence, its opening guard's player check, close hover, scrolling and device acceptance."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "ui-java-hud-calibration"
+kind = "provisional"
+gate = "P5.2-HUD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/hud_layout/pinned.rs"]
+summary = "Java HUD timings, such as effect blinking, heart jitter, hunger shake, selected-label and boss tint, are approximate."
+closes_when = "Lawful Java captures calibrate them."
+
+[[gap]]
+id = "ui-hud-editing"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/mod-ui/src/mod_hud_editor.rs"]
+summary = "HUD editing lacks live acceptance."
+closes_when = "A live edit passes."
+
+# Chat
+[[gap]]
+id = "ui-chat-completion"
+kind = "defect"
+gate = "P5.3-CHAT"
+paths = ["crates/client-ui/src/ui_runtime/chat_completion.rs"]
+summary = "Command completion lacks Education selectors, selector permissions and cheat gating, selector arguments and vanilla's ... row; the full-height grid rule is unidentified, so server-restyled screens list from the top."
+closes_when = "Each matches the current client."
+
+[[gap]]
+id = "ui-managed-chat"
+kind = "defect"
+gate = "P5.3-CHAT"
+paths = ["crates/protocol/src/ui/text.rs"]
+summary = "Managed Chat lacks signature checks, room visibility, matched filtering, outbound signing and dropping legacy text; the client still sends plain Text."
+closes_when = "A managed session matches retail."
+
+[[gap]]
+id = "ui-chat-scrolling"
+kind = "unverified"
+gate = "P5.3-CHAT"
+paths = ["crates/ui-screens/src/chat_screen.rs"]
+summary = "Open-chat scrolling has no version-matched acceptance."
+closes_when = "It matches retail."
+
+[[gap]]
+id = "ui-chat-live-acceptance"
+kind = "unverified"
+gate = "P5.3-CHAT"
+paths = ["crates/ui-screens/src/chat_screen.rs", "crates/ui-screens/src/chat_submission.rs"]
+summary = "History, editing, clipboard, prefixes, rate limits, session order, third-party send and receive, name clicks and server hover content lack live acceptance together."
+closes_when = "A live server passes each."
+
+# Scoreboard
+[[gap]]
+id = "ui-scoreboard-acceptance"
+kind = "unverified"
+gate = "P5.4-SCOREBOARD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/retained_hud.rs", "crates/ui/src/scoreboard.rs"]
+summary = "Objective, score and boss-bar lifecycles, order, display slots and stacking lack full acceptance; packs that reuse only row templates get Java rows, and pack-restyled sidebars have no retail comparison."
+closes_when = "Both match."
+
+[[gap]]
+id = "ui-scoreboard-hearts"
+kind = "provisional"
+gate = "P5.4-SCOREBOARD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/retained_hud.rs"]
+summary = "Health criteria draw one capped ten-heart row, a placeholder."
+closes_when = "Native hearts replace it."
+
+[[gap]]
+id = "ui-scoreboard-owner-names"
+kind = "defect"
+gate = "P5.4-SCOREBOARD"
+paths = ["crates/client-ui/src/ui_runtime/presentation/retained_hud.rs"]
+summary = "Unloaded and XUID-keyed owners show their raw number."
+closes_when = "Every owner resolves to a name."
+
+[[gap]]
+id = "ui-boss-bar-art"
+kind = "defect"
+gate = "P5.4-SCOREBOARD"
+paths = ["crates/ui-screens/src/hud_renderers.rs"]
+summary = "Boss-bar colours and notches are approximate."
+closes_when = "Bars match the accepted reference."
+
+# Forms and screens
+[[gap]]
+id = "ui-form-acceptance"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/forms.rs", "crates/client-ui/src/ui_runtime/presentation/forms.rs"]
+summary = "Form navigation, validation, cancellation, responses, structured text, custom controls and scaling lack matched native views, including extreme live forms."
+closes_when = "Matched views and responses pass."
+
+[[gap]]
+id = "ui-animated-layout"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/json-ui/src/anim", "crates/json-ui/src/layout.rs"]
+summary = "Anchored offsets, widget-owned controls and other screens animate only at paint; destroy_at_end leaves its space, sizes in %cm, %sm or keywords and complex dependencies are unverified, and no event, loop or HUD capture exists."
+closes_when = "Layout follows animation as retail."
+
+[[gap]]
+id = "ui-screen-transitions"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/scene_stack.rs", "crates/json-ui/src/anim/runtime/transition.rs"]
+summary = "Containers, signs and command blocks enter as their pack asks; other screens appear at once, none plays its exit, a window replaced within one frame does not enter again, and no retail capture is matched."
+closes_when = "Screens enter and leave as retail."
+
+[[gap]]
+id = "ui-form-frame-work"
+kind = "unmeasured"
+gate = "P5.6-FORMS"
+paths = ["crates/ui-engine/benches", "crates/client-ui/src/ui_runtime/presentation/forms.rs"]
+summary = "The grow and settled-scroll cases of server_form_edits have not run, animated HUD ticks have no benchmark, and fitting forms and containers lay out in full on each change."
+closes_when = "Each runs within budget."
+
+[[gap]]
+id = "ui-form-handoff"
+kind = "provisional"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/forms.rs"]
+summary = "Answered forms keep their surface for a provisional 250 ms."
+closes_when = "Native timing replaces it."
+
+[[gap]]
+id = "ui-form-locks"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/forms/values.rs"]
+summary = "Custom form locks lack device acceptance, and server settings open a separate form instead of the settings panel."
+closes_when = "Both match native."
+
+[[gap]]
+id = "ui-npc-dialogue"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/ui-screens/src/npc.rs"]
+summary = "NPC text is read once, dialogues for unknown and non-NPC actors open, player-type NPCs show no portrait, and larger lists and touch and console behaviour are incomplete."
+closes_when = "Each matches retail."
+
+[[gap]]
+id = "ui-npc-portrait"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/ui-screens/src/npc/portrait.rs", "crates/client-ui/src/ui_runtime/presentation/gui_models/npc_portrait.rs"]
+summary = "NPC dialogue portraits' placement, scale and pose have no retail comparison."
+closes_when = "Matched captures pass, with and without authored offsets."
+
+[[gap]]
+id = "ui-form-widgets"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/json-ui/src/widgets.rs"]
+summary = "Cyclers, page indicators and tooltip triggers have no retail capture, and a global-scope press reaches only cyclers."
+closes_when = "Each matches retail."
+
+[[gap]]
+id = "ui-command-block-editor"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/ui-screens/src/command_block_screen.rs", "crates/client-ui/src/ui_runtime/command_block.rs"]
+summary = "The command block editor lacks minecarts, autocomplete, the paste button, Ctrl+A, the profanity filter, the unicode input map, focus on maximise and the gamepad layout; its clipboard limit is unread."
+closes_when = "Each works as native."
+
+[[gap]]
+id = "ui-data-driven-ui"
+kind = "provisional"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/data_driven.rs", "crates/ui-screens/src/menu_screens.rs"]
+summary = "Data-driven stores guess variable names, index spelling, the stale counter and removal scope; geometry, Escape, message boxes, images, gamepad, touch, pack screens and reloads are incomplete."
+closes_when = "The 1.26.70 client confirms the store and each works."
+
+[[gap]]
+id = "ui-url-images"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/launcher-host/src/remote_images.rs"]
+summary = "URL images lack atlas residency, replacement invalidation and native admission and deadlines."
+closes_when = "Each matches retail."
+
+[[gap]]
+id = "ui-reopened-panels"
+kind = "unverified"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/containers.rs"]
+summary = "Reopened panels have no retail comparison, and first and repeated opens, drag splits and combined screens no hardware timing."
+closes_when = "Both pass."
+
+# Menus and settings
+[[gap]]
+id = "ui-settings-acceptance"
+kind = "defect"
+gate = "P5.8-SETTINGS"
+paths = ["crates/launcher/src/menu/settings_options/definitions.rs", "docs/evidence/desktop-video-settings.md"]
+summary = "Settings lack language-specific scale dialogs, safe zones, service-controlled spacing, touch and console behaviour, confirmed defaults and full acceptance of video, controls and persistence."
+closes_when = "Each option matches native."
+
+[[gap]]
+id = "ui-fullscreen-entry"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-shell/src/fullscreen.rs"]
+summary = "X11 reports a fullscreen request before the window manager applies it, so its confirmation is incomplete, and compositor failures lack acceptance."
+closes_when = "Both pass on native compositors."
+
+[[gap]]
+id = "ui-storage-names"
+kind = "defect"
+gate = "P5.8-SETTINGS"
+paths = ["crates/oreui/src/settings/resources.rs"]
+summary = "Localised pack names fall back to English, without live Windows and native storage acceptance."
+closes_when = "Names localise and acceptance passes."
+
+[[gap]]
+id = "ui-settings-live-input"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-shell/src/menu/input.rs"]
+summary = "Video tabs, search, favourites, resets, chat mentions and Storage lack live desktop input acceptance."
+closes_when = "Each passes."
+
+[[gap]]
+id = "ui-chat-settings"
+kind = "provisional"
+gate = "P5.8-SETTINGS"
+paths = ["crates/launcher/src/menu/settings_options/chat.rs"]
+summary = "Chat emote filtering and narration only store preferences, and font size and spacing use our ranges."
+closes_when = "Both work with native ranges."
+
+[[gap]]
+id = "ui-discord-settings"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["docs/discord.md", "crates/client-shell/src/discord_presence.rs"]
+summary = "Discord presence lacks live desktop acceptance and native settings parity."
+closes_when = "A live client passes."
+
+[[gap]]
+id = "ui-minecraft-import"
+kind = "defect"
+gate = "P5.8-SETTINGS"
+paths = ["crates/launcher/src/minecraft_import", "crates/launcher-host/src/minecraft_import"]
+summary = "Import lacks full option and layout coverage, live checks of each location and Android scoped storage."
+closes_when = "Each location imports every option."
+
+[[gap]]
+id = "ui-settings-performance"
+kind = "unmeasured"
+gate = "P5.8-SETTINGS"
+paths = ["docs/evidence/desktop-video-settings.md"]
+summary = "Settings have no full performance witness."
+closes_when = "A capture passes."
+
+[[gap]]
+id = "ui-menu-polish"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["crates/oreui/src", "docs/oreui.md"]
+summary = "Menus lack matched captures, controller glyphs, Touch and Party services, locale shaping, hidden-tab animation, long-text clipping, inbox rich messages and friends search."
+closes_when = "Each matches the chosen design or native reference."
+
+[[gap]]
+id = "ui-bed-and-death-screens"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["crates/oreui/src/bed_screen.rs", "crates/oreui/src/death.rs", "docs/oreui.md"]
+summary = "The bed screen's tint and colours, and the death screen's timing, camera, respawn transitions and hardcore variants, have no matched native captures."
+closes_when = "Captures match."
+
+[[gap]]
+id = "ui-profile-screen"
+kind = "defect"
+gate = "P5.8-SETTINGS"
+paths = ["crates/oreui/src/profile.rs", "docs/profile-parity.md"]
+summary = "Profile lacks full navigation, saved screenshots, privacy and offline states and achievement reward and progress data."
+closes_when = "Each state matches the documented target."
+
+[[gap]]
+id = "ui-panorama-motion"
+kind = "provisional"
+gate = "P5.8-SETTINGS"
+paths = ["crates/render-model/src/panorama.rs"]
+summary = "The menu panorama's field of view and turn are unmeasured."
+closes_when = "Native values replace them."
+
+[[gap]]
+id = "ui-text-entry"
+kind = "defect"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-shell/src/platform_text.rs"]
+summary = "Global people lookup, some gameplay text entry, Back during gameplay, IME composition and device Back lack support or acceptance."
+closes_when = "Each passes on devices."
+
+[[gap]]
+id = "ui-mod-permission-cards"
+kind = "unverified"
+gate = "P5.8-SETTINGS"
+paths = ["crates/oreui/src/settings/mods.rs"]
+summary = "Mod permission cards await owner visual approval and cross-platform acceptance."
+closes_when = "Both pass."
+
+[[gap]]
+id = "ui-menu-artwork-memory"
+kind = "unmeasured"
+gate = "P5.8-SETTINGS"
+paths = ["crates/client-ui/src/ui_runtime/presentation/menu_artwork.rs"]
+summary = "The four-atlas artwork budget is provisional, without route-cycle, decode latency or memory captures."
+closes_when = "Captures set the budget."

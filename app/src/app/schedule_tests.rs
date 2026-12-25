@@ -49,7 +49,6 @@ fn no_system_that_ends_a_session_writes_a_session_resource() {
         block_entities::BlockEntityRuntime, game_session::SessionWorld, particles::ParticleInbox,
     };
     use bevy::prelude::ResMut;
-    use client_audio::session_audio::SessionAudio;
     use client_presentation::{
         aim_assist::ServerAimAssist, camera::ServerCameraView,
         server_camera::ServerCameraInstructions,
@@ -72,7 +71,6 @@ fn no_system_that_ends_a_session_writes_a_session_resource() {
         world.component_id::<ServerAimAssist>(),
         world.component_id::<ServerCameraInstructions>(),
         world.component_id::<ServerCameraView>(),
-        world.component_id::<SessionAudio>(),
     ] {
         assert!(registered.contains(&id.expect("the frame installs it")));
     }
@@ -114,7 +112,7 @@ fn late_session_ends_add_no_sync_point() {
 #[test]
 fn network_config_call_sites_share_the_process_blob_cache() {
     let owner = ClientBlobCacheOwner::default();
-    let registry_base = crate::runtime::network::session_registries::tests::registry_base();
+    let registry_base = client_packs::test_support::registry_base();
     let first = NetworkConfig {
         registry_base: registry_base.clone(),
         session_generation: SessionGeneration::new(7),
@@ -189,7 +187,7 @@ fn production_update_schedule_initializes_without_dependency_cycles() {
 /// the set conditions on `RawInputReaders` and `IdleScreenReaders`, which skip their readers on
 /// frames without input or screen activity.
 const FRAME_DISPATCH_BUDGET: [(&str, usize, usize); 2] =
-    [("Update", 156, 11), ("PostUpdate", 1, 0)];
+    [("Update", 151, 11), ("PostUpdate", 1, 0)];
 
 #[test]
 fn client_frame_dispatch_stays_within_its_budget() {

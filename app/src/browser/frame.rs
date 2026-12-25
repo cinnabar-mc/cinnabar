@@ -20,7 +20,7 @@ pub(super) fn configure(app: &mut App) {
     crate::melee::server_swings::configure(app);
     app.init_resource::<CanvasCapture>();
     app.add_plugins((
-        client_runtime::ClientRuntimePlugin::<network::resource_packs::PackApplication>::default(),
+        client_runtime::ClientRuntimePlugin::<client_packs::resource_packs::PackApplication>::default(),
         client_presentation::ClientPresentationPlugin,
         client_interaction::ClientInteractionPlugin,
     ))
@@ -38,7 +38,7 @@ pub(super) fn configure(app: &mut App) {
     .add_systems(
         Startup,
         (
-            network::initialize_overlay_texture_limit,
+            client_packs::resource_packs::initialize_overlay_texture_limit,
             network::initialize_actor_geometry_budget,
         ),
     )
@@ -136,14 +136,5 @@ pub(super) fn configure(app: &mut App) {
         crate::ui_runtime::outbound::flush_chat_network
             .after(ClientFrameSet::UiAuthority)
             .before(ClientFrameSet::UiPreparation),
-    );
-    app.add_systems(
-        Update,
-        (
-            crate::session_audio::drain_sequenced_audio_into_session,
-            crate::named_audio::drain_live_named_audio,
-        )
-            .after(world::reconcile_world_stream_before_physics)
-            .after(world::publication::drive_world_stream),
     );
 }

@@ -3,6 +3,7 @@ use super::hand::hand_motion_matrix;
 use super::*;
 use crate::{
     actor_clock::{ActorFrameClock, publish_local_actor_visibility},
+    environment::visual_world_time,
     presentation::{actors::ActorRigPresentation, equipment::StagedSessionIcons},
 };
 use bevy::math::Mat4;
@@ -134,6 +135,7 @@ pub fn advance_actor_frame(
 ) {
     let ActorFramePublication {
         time,
+        world_clock,
         mut scene,
         mut state,
         presentation,
@@ -370,6 +372,12 @@ pub fn advance_actor_frame(
             .single()
             .ok()
             .map(|(transform, projection)| (watched.unwrap_or(*transform), projection));
+        stream.set_actor_world_time(
+            world_clock
+                .as_deref()
+                .filter(|clock| clock.server_time().is_some())
+                .map(|clock| visual_world_time(*clock, time.elapsed_secs_f64()).floor() as i64),
+        );
         if let Some((transform, _)) = sampled {
             stream.set_actor_camera_position(transform.translation.to_array());
         }

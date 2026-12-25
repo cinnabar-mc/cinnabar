@@ -1,12 +1,12 @@
 #[cfg(not(feature = "acceptance"))]
 use crate::acceptance::AcceptanceRun;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::{
     app::{App, AppExit, Update},
     prelude::{IntoScheduleConfigs, Quat, ResMut, Resource, Transform, Vec3},
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::menu::test_support as menu_fixture;
 use client_shell::ui_resources::UiRuntimeResource;
@@ -191,7 +191,7 @@ fn pause_disconnect_retires_pending_movement_before_network_send() {
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
@@ -201,7 +201,7 @@ fn pause_disconnect_retires_pending_movement_before_network_send() {
         .init_resource::<client_interaction::movement::LocalMovementEffectTimeline>()
         .insert_resource(movement)
         .insert_resource(physics)
-        .insert_resource(AcceptanceRun::new(None, None, false, false))
+        .insert_resource(AcceptanceRun::new(None, None, false))
         .insert_resource(SemanticInputSnapshot::default())
         .insert_resource(local_frame)
         .insert_resource(interaction)
@@ -286,7 +286,7 @@ fn terminal_queued_after_receive_wins_over_closed_physics_send_and_recovers_laun
         .insert_resource(DelayedTerminal(Some(terminal_sender)))
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
@@ -296,7 +296,7 @@ fn terminal_queued_after_receive_wins_over_closed_physics_send_and_recovers_laun
         .init_resource::<client_interaction::movement::LocalMovementEffectTimeline>()
         .insert_resource(movement)
         .insert_resource(LocalPhysicsController::default())
-        .insert_resource(AcceptanceRun::new(None, None, false, false))
+        .insert_resource(AcceptanceRun::new(None, None, false))
         .insert_resource(SemanticInputSnapshot::default())
         .insert_resource(local_frame)
         .insert_resource(InteractionOriginSnapshot::default())
@@ -371,7 +371,7 @@ fn drive_once(
         .insert_resource(network)
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,

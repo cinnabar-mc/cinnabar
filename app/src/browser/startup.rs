@@ -45,11 +45,11 @@ pub(super) fn install(
     output: client_audio::named_audio::AudioDevice,
 ) -> Result<(Host, HostCommands)> {
     let entities = Arc::new(startup.entities);
-    network::resource_packs::set_base_world_assets(Arc::clone(&startup.world));
+    client_packs::resource_packs::set_base_world_assets(Arc::clone(&startup.world));
     let artwork = crate::asset_bindings::actor_artwork(&startup.actors, &entities);
     let hand_geometry = render_model::ViewmodelGeometry::from_runtime(&entities, &artwork);
     let icons = Arc::new(startup.icons);
-    network::install_vanilla_item_assets(&entities, &icons);
+    client_packs::item_icons::install_vanilla_item_assets(&entities, &icons);
     let (equipment, artwork, geometries) =
         client_presentation::presentation::equipment::EquipmentRuntime::build(
             Arc::clone(&entities),
@@ -65,12 +65,15 @@ pub(super) fn install(
         ActorRenderScene::with_runtime_entity_assets_and_equipment(&entities, &geometries)
             .map_err(|error| anyhow::anyhow!("prepare actor geometry: {error:?}"))?;
     scene.configure_artwork(artwork.clone());
-    network::set_base_actor_artwork(artwork.clone(), Arc::clone(&entities));
+    client_packs::entity_texture_reload::set_base_actor_artwork(
+        artwork.clone(),
+        Arc::clone(&entities),
+    );
     let rig =
         client_presentation::actor_publication::HandRigBuilder::from_runtime_assets(&entities)?;
     let mut block_entities = crate::block_entities::block_entity_scene(None);
     block_entities.install_entity_assets(&entities);
-    network::block_entity_art::install_base(None, &block_entities);
+    client_packs::block_entity_art::install_base(None, &block_entities);
     let records = assets::read_registry_for_protocol(
         assets::pinned_block_registry_bytes(),
         assets::active_content_registry_protocol(),
@@ -80,11 +83,11 @@ pub(super) fn install(
         Some(font) => font,
         None => Arc::new(assets::carriers::startup::diagnostic_font_catalog()?),
     };
-    let mut ui = UiPresentationRuntime::with_hud_and_icons(
+    let mut ui = Box::new(UiPresentationRuntime::with_hud_and_icons(
         Arc::clone(&font),
         Arc::new(startup.hud),
         Arc::clone(&icons),
-    )?;
+    )?);
     let glint = startup.item_glint;
     let prepared =
         PreparedJsonUi::from_loaded(client_ui::ui_runtime::json_ui_assets::LoadedUiAssets {
@@ -107,15 +110,18 @@ pub(super) fn install(
     .map_err(anyhow::Error::msg)?;
     ui.set_equipment_catalog(None);
     ui.set_gui_models(&startup.world, &entities)?;
-    let catalog = network::PackUiCatalog(
+    let catalog = client_packs::resource_packs::ui_catalog::PackUiCatalog(
         ui.pack_catalog_base()
             .ok_or_else(|| anyhow::anyhow!("missing JSON-UI catalog"))?,
     );
     let skin =
         client_shell::player_skin::LocalPlayerSkin::generated_default(launcher::PRODUCT_NAME);
     let preparation = network::session::Preparation {
-        registry_base: network::session_registries::RegistryBase::new(&startup.world, &collisions)
-            .with_entity_assets(Some(Arc::clone(&entities))),
+        registry_base: client_packs::session_registries::RegistryBase::new(
+            &startup.world,
+            &collisions,
+        )
+        .with_entity_assets(Some(Arc::clone(&entities))),
         session_generation: simulation_clock::identity::SessionGeneration::new(1),
         actor_artwork: Some(artwork.clone()),
         ui_catalog: Some(Arc::clone(&catalog.0)),
@@ -130,7 +136,7 @@ pub(super) fn install(
     runtime.set_item_fuel_catalog(Arc::clone(&entities));
     runtime.set_food_catalog(None);
     runtime.set_lang_catalog(Arc::new(startup.language));
-    let network = NetworkHandle::<network::resource_packs::PackApplication>::disconnected();
+    let network = NetworkHandle::<client_packs::resource_packs::PackApplication>::disconnected();
     let movement = MovementTicker::with_epoch_publisher(network.physics_epoch_publisher());
     app.insert_resource(BrowserOptions::default())
         .insert_resource(catalog)
@@ -157,8 +163,6 @@ pub(super) fn install(
         .init_session_resource::<client_presentation::environment::EnvironmentContext>()
         .init_resource::<client_presentation::environment::EnvironmentProfileRoute>()
         .insert_resource(movement)
-        .init_resource::<client_audio::session_audio::SessionAudioCatalog>()
-        .insert_resource(client_audio::named_audio::NamedAudio::new(None))
         .insert_resource(client_audio::audio::AudioEngine::new(audio))
         .insert_non_send(output)
         .insert_resource(PhysicsAuthorityGate::ProductionEnabled)
@@ -170,7 +174,7 @@ pub(super) fn install(
         .insert_resource(equipment)
         .init_resource::<AtmosphereFrame>()
         .insert_resource(weather.clone())
-        .insert_resource(network::reload_environment::EnvironmentBase::new(
+        .insert_resource(client_packs::reload_environment::EnvironmentBase::new(
             atmosphere.clone(),
             None,
             weather,

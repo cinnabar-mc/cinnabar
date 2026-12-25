@@ -28,9 +28,9 @@
 //!
 //! # PBR atlases
 //! `normals` and `specular` share the colour layout and hold LabPBR 1.3 texels: neutral
-//! `(128, 128, 255, 255)` and `(0, 0, 0, 0)` without authored maps. Enhanced builds with
-//! authored maps resolve carrier slots and agreeing material/frame overrides. Conflicting
-//! overrides stay neutral because one atlas sprite serves every material sharing a layer.
+//! `(128, 128, 255, 255)` and `(0, 0, 0, 0)` without authored maps. Authored maps resolve
+//! carrier slots and agreeing material/frame overrides. Conflicting overrides stay neutral
+//! because one atlas sprite serves every material sharing a layer.
 
 mod animate;
 mod blend;
@@ -377,16 +377,13 @@ fn build_atlas(
             .max()
             .unwrap_or(1),
     };
-    #[cfg(feature = "enhanced")]
-    let authored = assets.enhanced().map(|enhanced| {
+    let authored = assets.enhanced().map(|maps| {
         plan::AuthoredPbr::new(
-            enhanced.normal_pages.each_ref(),
-            enhanced.mer_pages.each_ref(),
-            &enhanced.texture_refs,
+            maps.normal_pages.each_ref(),
+            maps.mer_pages.each_ref(),
+            &maps.texture_refs,
         )
     });
-    #[cfg(not(feature = "enhanced"))]
-    let authored = None;
     let inputs = AtlasInputs {
         pages: &pages,
         materials: runtime.materials(),

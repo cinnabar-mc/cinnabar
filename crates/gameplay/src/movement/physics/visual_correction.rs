@@ -1,4 +1,4 @@
-//! Tick-sampled correction offsets applied only to the presented player position.
+//! Tick-sampled correction offsets applied only to the presented player or vehicle position.
 
 use sim::Vec3;
 
@@ -7,7 +7,7 @@ const SPEED_SQUARED_FACTOR: f32 = 0.2;
 const MIN_DIRECTION_LENGTH: f32 = 0.0001;
 
 #[derive(Debug, Default, Clone, Copy)]
-pub(super) struct VisualCorrection {
+pub(in crate::movement) struct VisualCorrection {
     previous: Vec3,
     current: Vec3,
     direction: Vec3,
@@ -17,12 +17,12 @@ pub(super) struct VisualCorrection {
 
 impl VisualCorrection {
     /// Holds the completed correction offset while movement cannot advance.
-    pub(super) fn finish_interpolation(&mut self) {
+    pub(in crate::movement) fn finish_interpolation(&mut self) {
         self.previous = self.current;
     }
 
     /// Accumulates a bounded render offset without changing movement authority.
-    pub(super) fn correct(&mut self, current: Vec3, previous: Vec3, motion: Vec3) {
+    pub(in crate::movement) fn correct(&mut self, current: Vec3, previous: Vec3, motion: Vec3) {
         self.current = bounded(self.current + current);
         self.previous = bounded(self.previous + previous);
         let squared = self.current.length_squared() as f32;
@@ -41,7 +41,7 @@ impl VisualCorrection {
     }
 
     /// Advances offset decay once per successful simulation tick.
-    pub(super) fn tick(&mut self) {
+    pub(in crate::movement) fn tick(&mut self) {
         self.previous = self.current;
         let mut speed_squared = self.speed_squared;
         if self.current.y > 0.0 {
@@ -58,7 +58,7 @@ impl VisualCorrection {
     }
 
     /// Samples the retained correction at the same fraction as the player pose.
-    pub(super) fn offset(&self, alpha: f32) -> Vec3 {
+    pub(in crate::movement) fn offset(&self, alpha: f32) -> Vec3 {
         self.previous + (self.current - self.previous) * f64::from(alpha.clamp(0.0, 1.0))
     }
 }

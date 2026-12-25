@@ -2,7 +2,7 @@
 
 use json_ui::Draw;
 
-use super::engine_hud_tests::{engine_presentation, engine_presentation_with};
+use super::engine_hud_tests::engine_presentation;
 use super::*;
 use ui::LoadingStage;
 
@@ -193,52 +193,6 @@ fn dimension_loading_names_its_destination_without_the_join_animation() {
     }
 }
 
-/// Local-only: writes `loading_screen.png` when `CINNABAR_FORM_SNAPSHOT_DIR` is
-/// set, over `CINNABAR_FORM_PACK_DIR`'s server pack when that is set too.
-#[test]
-fn loading_screen_snapshot() {
-    let player_runtime = player_state::PlayerState::new(1);
-
-    let Some(mut presentation) =
-        engine_presentation_with(super::super::forms::pack_harness::font())
-    else {
-        eprintln!(
-            "skipping loading_screen_snapshot: fixture unavailable; requires installed local carriers (make assets) and CINNABAR_FORM_PACK_DIR"
-        );
-        return;
-    };
-    // Vanilla art the carrier lacks (the dirt backdrop, the title) reads from
-    // the local pack, as an install does.
-    if let Ok(layout) = launcher::install_layout::InstallLayout::discover() {
-        presentation.set_vanilla_texture_root(layout.vanilla_pack_dir());
-    }
-    if let Some(pack) = super::super::forms::pack_harness::env_pack() {
-        presentation.set_server_ui_pack(&pack);
-    }
-    presentation.set_loading_stage(Some(LoadingStage::BuildingTerrain));
-    let build = |presentation: &mut UiPresentationRuntime| {
-        presentation
-            .build(
-                &player_runtime,
-                &UiRuntime::new(1),
-                0,
-                [1280, 720],
-                DpiScale::new(1.0).unwrap(),
-            )
-            .unwrap()
-    };
-    // The first frame requests pack textures; later ones draw them as their decodes land.
-    build(&mut presentation);
-    presentation.finish_menu_artwork();
-    test_time::eventually("pack textures finish decoding", || {
-        build(&mut presentation);
-        let engine = presentation.engine.as_deref().unwrap();
-        !engine.image_work_in_flight() && !engine.texture_completions_waiting()
-    });
-    let input = build(&mut presentation);
-    super::super::forms::snapshot::write(&input, "loading_screen");
-}
-
 #[test]
 fn terrain_loading_uses_only_native_nodes() {
     let player_runtime = player_state::PlayerState::new(1);
@@ -261,40 +215,4 @@ fn terrain_loading_uses_only_native_nodes() {
         .unwrap();
     assert!(presentation.loading_draw_nodes().is_empty());
     assert!(painted_text(&presentation, "Building terrain"));
-}
-
-/// Local-only: `loading_screen_pack.png` under the pack `CINNABAR_FORM_PACK_DIR` names.
-#[test]
-fn loading_screen_pack_snapshot() {
-    let player_runtime = player_state::PlayerState::new(1);
-
-    let Some(pack) = super::super::forms::pack_harness::env_pack() else {
-        eprintln!(
-            "skipping loading_screen_pack_snapshot: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    let Some(mut presentation) =
-        engine_presentation_with(super::super::forms::pack_harness::font())
-    else {
-        eprintln!(
-            "skipping loading_screen_pack_snapshot: fixture unavailable; requires installed local carriers (make assets)"
-        );
-        return;
-    };
-    if let Ok(layout) = launcher::install_layout::InstallLayout::discover() {
-        presentation.set_vanilla_texture_root(layout.vanilla_pack_dir());
-    }
-    presentation.set_server_ui_pack(&pack);
-    presentation.set_loading_stage(Some(LoadingStage::BuildingTerrain));
-    let input = presentation
-        .build(
-            &player_runtime,
-            &UiRuntime::new(1),
-            0,
-            [1280, 720],
-            DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "loading_screen_pack");
 }

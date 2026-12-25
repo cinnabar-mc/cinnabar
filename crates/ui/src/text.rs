@@ -22,7 +22,7 @@ mod single_line;
 mod units;
 
 pub use colors::{ColorDescriptor, FORMATTING_COLORS};
-pub use coverage::face_draws_text;
+pub use coverage::{face_draws_text, has_visible_text};
 pub use palette::FormattingPalette;
 
 use layout::build_layout;
@@ -186,9 +186,13 @@ pub struct TextWrap {
     /// Scale of bitmap-unit bold and italic effects in 1/1024 units; zero uses glyph scale.
     /// Native faces can normalize their raster independently of these display effects.
     pub effect_scale_1024: u32,
-    /// Extra pitch between lines in output 1/64 pixels (not scaled again).
-    pub line_padding_64: i32,
+    /// Extra pitch between lines in 1/65536 output pixels (not scaled again), fine enough to
+    /// reach device units without a second rounding.
+    pub line_padding_65536: i32,
     pub chop: WordChop,
+    /// A label's last break starts the line an edit box's caret moves to, instead of only ending
+    /// the text.
+    pub caret_line: bool,
     /// Keeps a glyph wider than the line so the control can clip its ink.
     pub allow_visual_overflow: bool,
     /// Keeps the requested line boxes and baseline when glyph ink extends above or below them.
@@ -359,6 +363,17 @@ impl TextLayout {
 
     pub const fn size_64(&self) -> [u32; 2] {
         self.size_64
+    }
+
+    /// The stacked line boxes' height in device pixels, exact where [`Self::size_64`] rounds to
+    /// output pixels; `None` when the text has no device grid.
+    pub fn device_height(&self) -> Option<f64> {
+        let rows = self.line_rows;
+        let units::Units::Device { .. } = rows.units else {
+            return None;
+        };
+        let last_line_64 = (i64::from(self.line_count) - 1) * rows.pitch_64;
+        Some((last_line_64 + rows.height_64) as f64 / 64.0)
     }
 }
 

@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/binary"
 	"log/slog"
 	"net"
@@ -26,9 +27,17 @@ var joinPacketStages = map[uint32]string{
 	packet.IDStartGame:                  "upstream StartGame received",
 }
 
+// netherNetStages maps the messages go-nethernet logs while negotiating to the milestone each marks.
+var netherNetStages = map[string]string{
+	"end of candidate":                     "nethernet_gathering_done",
+	"starting ICE transport as controller": "nethernet_answer_accepted",
+	"starting DTLS transport":              "nethernet_ice_connected",
+	"starting SCTP transport":              "nethernet_dtls_connected",
+}
+
 // withJoinStages preserves packet observers and logs each login milestone once per dial attempt.
-func withJoinStages(dialer minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
-	dialer = withDiagnosticJoinStages(dialer, logger)
+func withJoinStages(ctx context.Context, dialer minecraft.Dialer, logger *slog.Logger) minecraft.Dialer {
+	dialer = withDiagnosticJoinStages(ctx, dialer, logger)
 	started, id := time.Now(), nextJoinID.Add(1)
 	var mu sync.Mutex
 	seen := make(map[string]bool)

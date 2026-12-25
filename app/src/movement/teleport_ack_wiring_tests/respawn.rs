@@ -1,6 +1,6 @@
-use crate::runtime::network::resource_packs::PackApplication;
 use crate::runtime::world::advance_dimension_transfer;
 use bevy::prelude::IntoScheduleConfigs;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use {super::*, gameplay::movement::flush_player_auth_inputs};
 

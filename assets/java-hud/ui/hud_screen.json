@@ -432,12 +432,15 @@
           "anims": [ "@hud.anim_chat_bg_wait" ],
           "controls": [
             {
+              // Labels paint 1 px below their top, so capitals keep 1 px above and below in the
+              // 9 px row. The spacing setting adds 0.001, which would round rows up into the next;
+              // expressions read 1.001 as 1, so it is taken off on its own.
               "chat_text@hud.chat_label": {
                 "anchor_from": "top_left",
                 "anchor_to": "top_left",
-                "offset": [ 4, -1 ],
+                "offset": [ 4, 0 ],
                 "size": [ "100% - 8px", "default" ],
-                "line_padding": "($chat_line_spacing - 1)"
+                "line_padding": "(($chat_line_spacing - 1) - .001)"
               }
             }
           ]

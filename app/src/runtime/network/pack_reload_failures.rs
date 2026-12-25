@@ -76,7 +76,7 @@ fn stale_session_worker_disconnect_does_not_fail_the_current_session() {
 
 #[test]
 fn environment_images_publish_only_for_the_accepted_revision_and_generation() {
-    use super::super::reload_environment::{EnvironmentBase, prepare_environment};
+    use client_packs::reload_environment::{EnvironmentBase, prepare_environment};
     let assets = Arc::new(assets::RuntimeAssets::diagnostic());
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(16, 16, image::Rgba([11, 22, 33, 255]))
@@ -98,6 +98,7 @@ fn environment_images_publish_only_for_the_accepted_revision_and_generation() {
         let environment = prepare_environment(
             &resource_pack::LayeredPackView::new(stack.clone()),
             &base,
+            None,
             true,
             false,
         );

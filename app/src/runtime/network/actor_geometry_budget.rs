@@ -33,9 +33,9 @@ pub(crate) fn initialize_actor_geometry_budget(world: &mut World) {
     let budget = ActorGeometryBudget {
         memory_tier: resource_pack::subpacks::device_memory_tier(
             world
-                .get_resource::<crate::host_memory::HostMemory>()
+                .get_resource::<client_packs::host_memory::HostMemory>()
                 .map_or_else(
-                    || crate::host_memory::HostMemory::default().0,
+                    || client_packs::host_memory::HostMemory::default().0,
                     |memory| memory.0,
                 ),
         ),

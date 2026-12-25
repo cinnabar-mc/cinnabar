@@ -8,7 +8,7 @@ use bevy::prelude::{App, Mut, Resource, Update};
 use bevy::time::Real;
 use bevy::{
     ecs::system::SystemParam,
-    prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, With},
+    prelude::{Local, Projection, Query, Res, ResMut, Time, Transform, Vec3, With},
 };
 use client_presentation::actor_publication::ActorFramePartialTick;
 use client_presentation::actor_publication::{ActorFrameInput, ActorWorld, LocalSwingFrame};
@@ -73,6 +73,7 @@ pub(crate) fn advance_actor_motion(
     mut world: ResMut<ClientWorld>,
     mut state: ResMut<client_presentation::actor_publication::ActorFrameState>,
     physics: Option<Res<LocalPhysicsController>>,
+    view: Option<ResMut<client_presentation::local_player::LocalViewPose>>,
     effects: Option<Res<client_interaction::movement::LocalMovementEffectTimeline>>,
     time: Res<Time<Real>>,
 ) {
@@ -81,8 +82,30 @@ pub(crate) fn advance_actor_motion(
         world.stream_mut(),
         time.delta().min(simulation_clock::MAX_FRAME_ELAPSED),
         effects.and_then(|effects| effects.simulation_step()),
-        physics.and_then(|physics| physics.predicted_vehicle_feed()),
+        physics
+            .as_deref()
+            .and_then(|physics| physics.predicted_vehicle_feed()),
     );
+    // The mount's motion for this frame is staged, so the rider moves onto it before the camera
+    // and picks resolve; its ticked seat would hold until the next tick and then step.
+    if let Some(mut view) = view {
+        let offset = streamed_ride_offset(&world, &state, physics.as_deref());
+        view.set_ride_offset(offset.unwrap_or(Vec3::ZERO));
+    }
+}
+
+/// How far this frame's streamed mount carries its rider off the ticked seat that physics
+/// keeps and sends. `None` off a mount, or on one the rider's own physics eases.
+fn streamed_ride_offset(
+    world: &ClientWorld,
+    state: &client_presentation::actor_publication::ActorFrameState,
+    physics: Option<&LocalPhysicsController>,
+) -> Option<Vec3> {
+    let physics = physics.filter(|physics| physics.mode() == sim::MovementMode::Riding)?;
+    let alpha = state.motion_step()?.partial_tick;
+    let seat = world.stream()?.authority().local_rider_render_seat(alpha)?;
+    let ticked = physics.render_feet_position()?;
+    Some(Vec3::from_array(seat.into_inner()) - Vec3::from_array(ticked))
 }
 
 /// Records the actor clock only after the corresponding live motion has completed.
@@ -90,7 +113,7 @@ pub(crate) fn complete_actor_motion_trace(
     world: Res<ClientWorld>,
     state: Res<client_presentation::actor_publication::ActorFrameState>,
     network: Option<
-        Res<client_runtime::network::NetworkHandle<super::resource_packs::PackApplication>>,
+        Res<client_runtime::network::NetworkHandle<client_packs::resource_packs::PackApplication>>,
     >,
 ) {
     if world.session.is_some()
@@ -146,6 +169,7 @@ fn local_swing_motion(
                 tick,
                 delta: sample.movement,
                 yaw: sample.yaw,
+                jumping: sample.jumping_state(),
                 progress: actor_animation::LocalSwingProgress {
                     frame_alpha,
                     ..progress
@@ -199,7 +223,7 @@ pub(crate) fn advance_actor_frame(
             menu.as_deref(),
             ui_presentation
                 .as_deref()
-                .map(|presentation| &presentation.0),
+                .map(|presentation| &*presentation.0),
         );
         #[cfg(target_arch = "wasm32")]
         let renders_game =
@@ -485,7 +509,7 @@ pub(crate) fn prepare_actor_render_frame(
                 ))
             })
         },
-        icons.as_deref().map(|icons| &icons.0),
+        icons.as_deref().map(|icons| &*icons.0),
         params,
     );
     bevy::log::trace!(

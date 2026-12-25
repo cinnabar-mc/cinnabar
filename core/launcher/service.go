@@ -24,6 +24,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/control"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/redact"
+	"github.com/hashimthearab/rust-mcbe/core/lanworlds"
 	"github.com/hashimthearab/rust-mcbe/core/proxy"
 	"github.com/hashimthearab/rust-mcbe/core/xboxpresence"
 	"github.com/sandertv/gophertunnel/minecraft/realms"
@@ -258,7 +259,7 @@ func (s *Service) Target(ctx context.Context, kind, value string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if kind != control.TargetRakNet {
+	if kind != control.TargetServer && kind != control.TargetLAN {
 		account, err := s.source()
 		if err != nil {
 			return "", err
@@ -276,7 +277,7 @@ func (s *Service) Target(ctx context.Context, kind, value string) (string, error
 func upstreamTarget(kind, value string) (string, error) {
 	value = strings.TrimSpace(value)
 	switch kind {
-	case control.TargetRakNet:
+	case control.TargetServer:
 		if proxy.IsNetherNetTarget(value) {
 			return value, nil
 		}
@@ -296,6 +297,11 @@ func upstreamTarget(kind, value string) (string, error) {
 			return "", control.ErrInvalidTarget
 		}
 		return bridgecontract.FriendTargetPrefix + value, nil
+	case control.TargetLAN:
+		if _, ok := lanworlds.ParseTarget(value); !ok {
+			return "", control.ErrInvalidTarget
+		}
+		return bridgecontract.LANTargetPrefix + value, nil
 	case control.TargetGathering:
 		id, err := uuid.Parse(value)
 		if err != nil || id == uuid.Nil {
@@ -322,27 +328,23 @@ func (s *Service) joinGathering(ctx context.Context, account *authcache.Account,
 	return target, nil
 }
 
-// gatheringTarget names the transport the assignment selects, as gophertunnel's
-// realms.Networks.Experience reads it and vanilla joins it: RakNet to host:port for DEFAULT,
-// NetherNet HTTP signaling probed at host:port, never RakNet, for NETHERNET, and JSON-RPC
-// signaling to the NetherNet ID for NETHERNET_JSONRPC.
+// gatheringTarget names the signaling the assignment selects, as gophertunnel's
+// realms.Networks.Experience reads it: HTTP signaling probed at host:port for NETHERNET, and JSON-RPC
+// signaling to the NetherNet ID for NETHERNET_JSONRPC. DEFAULT names a RakNet server and is refused.
 func gatheringTarget(address *gatherings.Address) (string, error) {
 	if address == nil {
 		return "", errors.New("launcher: gathering returned no address")
 	}
-	// hostPort prefixes the assignment's host:port, which DEFAULT and NETHERNET require.
-	hostPort := func(protocol realms.NetworkProtocol, prefix string) (string, error) {
+	switch protocol := realms.ParseNetworkProtocol(string(address.NetworkProtocol)); protocol {
+	case realms.NetworkProtocolDefault, "":
+		return "", errors.New("launcher: gathering assigned a RakNet server, which is no longer supported")
+	case realms.NetworkProtocolNetherNet:
 		host := strings.TrimSpace(address.IPv4Address)
 		if host == "" || address.Port == 0 {
 			return "", fmt.Errorf("launcher: %s assignment has no host or port", protocol)
 		}
-		return prefix + net.JoinHostPort(host, strconv.Itoa(int(address.Port))), nil
-	}
-	switch protocol := realms.ParseNetworkProtocol(string(address.NetworkProtocol)); protocol {
-	case realms.NetworkProtocolDefault, "":
-		return hostPort(realms.NetworkProtocolDefault, bridgecontract.RakNetTargetPrefix)
-	case realms.NetworkProtocolNetherNet:
-		return hostPort(protocol, bridgecontract.NetherNetTargetPrefix+bridgecontract.NetherNetSignalingHTTP+"/")
+		return bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/" +
+			net.JoinHostPort(host, strconv.Itoa(int(address.Port))), nil
 	case realms.NetworkProtocolNetherNetJSONRPC:
 		id := strings.TrimSpace(address.NetherNetID)
 		if id == "" {
@@ -406,6 +408,19 @@ func (s *Service) PublishSignedIn(ctx context.Context) {
 		return
 	}
 	s.cfg.Store.SetAuth(state)
+}
+
+// ReportRejectedSignIn waits until Microsoft rejects the account's saved sign-in and then reports
+// the failure, unless the player signed out. It returns when ctx or the account ends.
+func (s *Service) ReportRejectedSignIn(ctx context.Context) {
+	if s.cfg.Store == nil || s.cfg.Account == nil || !s.cfg.Account.WaitRejected(ctx) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.signedOut.Load() {
+		s.cfg.Store.SetAuth(control.AuthV1{State: control.AuthFailed, Reason: "Your Microsoft sign-in expired. Sign in again."})
+	}
 }
 
 // DeviceRequest is an authcache.Config.Request that publishes the device code to store and

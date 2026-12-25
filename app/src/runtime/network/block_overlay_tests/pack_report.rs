@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::super::local_pack::local_pack_view_at;
+use client_packs::local_pack::local_pack_view_at;
 use pack_compiler::block_geometry::parse_geometry_file;
 use pack_runtime::pack_textures::{decode_pack_texture, texture_key_paths};
 

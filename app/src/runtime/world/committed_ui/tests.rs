@@ -5,7 +5,6 @@ use super::*;
 use crate::acceptance::AcceptanceRun;
 use crate::app::authority::configure_client_authority_systems;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::{
@@ -17,6 +16,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, bind_session_generation};
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_runtime::network::NetworkHandle;
@@ -32,13 +32,9 @@ use render_scene::ChunkUploadBudget;
 use semantic_input::Action;
 use std::sync::Arc;
 use {
-    crate::{
-        runtime::movement_evidence::MovementEvidenceEmitter,
-        semantic_controls::{
-            PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
-        },
+    crate::semantic_controls::{
+        PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
     },
-    acceptance::model_witness::ModelWitnessFileSource,
     client_interaction::movement::{
         LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
         MovementTicker, PhysicsCollisionRegistries,
@@ -114,13 +110,12 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         .insert_resource(collisions)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(menu)
         .insert_resource(network)
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<MovementTicker>()
         .init_resource::<LocalPhysicsController>()
         .init_resource::<LocalMovementEffectTimeline>()
@@ -132,7 +127,6 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         .init_resource::<LocalViewPose>()
         .init_resource::<LocalPlayerFrameCarrier>()
         .init_resource::<InteractionOriginSnapshot>()
-        .init_resource::<MovementEvidenceEmitter>()
         .init_resource::<ServerCameraInstructions>()
         .init_resource::<crate::session::SessionController>()
         .init_resource::<ClientBlobCacheOwner>()
@@ -233,6 +227,44 @@ fn rapid_dimension_return_skips_old_form_but_preserves_new_form_and_non_form_ui(
     assert_eq!(runtime.server_forms().queued_busy_count(), 0);
     assert_eq!(runtime.hud().health(), ui::BoundedStat::new(17, 20));
     assert!(app.world().resource::<FatalError>().0.is_none());
+}
+
+/// A location from before a dimension change must not return with the dimension.
+#[test]
+fn rapid_dimension_return_drops_earlier_player_locations() {
+    let (mut app, _) = fixture_app();
+    let submit_location = |app: &mut App, sequence| {
+        app.world_mut()
+            .resource_mut::<ClientWorld>()
+            .stream_mut()
+            .unwrap()
+            .submit(
+                sequence,
+                WorldEvent::Ui(UiEvent::Locator(vec![protocol::LocatorEvent::Player {
+                    actor_unique_id: 7,
+                    position: Some([0.0, 70.0, 10.0]),
+                    dimension: 0,
+                }])),
+            )
+            .unwrap();
+    };
+    let shown = |app: &App| {
+        app.world()
+            .resource::<UiRuntimeResource>()
+            .locator_view(0, || Some(Default::default()))
+            .is_some()
+    };
+    submit_location(&mut app, 1);
+    app.update();
+    assert!(shown(&app));
+    submit_location(&mut app, 2);
+    submit_transition(&mut app, 3, 1);
+    submit_transition(&mut app, 4, 0);
+    app.update();
+    assert!(!shown(&app));
+    submit_location(&mut app, 5);
+    app.update();
+    assert!(shown(&app));
 }
 
 #[test]

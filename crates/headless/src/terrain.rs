@@ -6,6 +6,7 @@ use crate::{
     motion::Motion,
 };
 use anyhow::{Result, bail, ensure};
+use assets::NetworkIdMode;
 use client_session::{NetworkHandle, PacketSendError};
 use client_world::{WorldAuthority, sub_chunk_requests::SubChunkRequestPacker};
 use gameplay::movement::{
@@ -25,15 +26,30 @@ use protocol::{
 };
 use world::{BlockIds, ChunkKey, SubChunkKey};
 
-pub fn registries() -> Result<PhysicsCollisionRegistries> {
+/// Returns the block tables for `mode`, reusing `held` only when it has them. Otherwise its
+/// tables are freed before the new ones are built, so two modes are never in memory together.
+pub fn session_registries(
+    held: &mut Option<PhysicsCollisionRegistries>,
+    mode: NetworkIdMode,
+) -> Result<&mut PhysicsCollisionRegistries> {
+    let tables = match held.take().filter(|tables| tables.has_mode(mode)) {
+        Some(tables) => tables,
+        None => build_registries(mode)?,
+    };
+    Ok(held.insert(tables))
+}
+
+/// Builds one block ID mode's tables from the pinned registry.
+fn build_registries(mode: NetworkIdMode) -> Result<PhysicsCollisionRegistries> {
     let bytes = assets::pinned_block_registry_bytes();
     let version = assets::active_content_registry_protocol();
     let records = assets::read_registry_for_protocol(bytes, version)?;
-    Ok(PhysicsCollisionRegistries::from_assets(
+    Ok(PhysicsCollisionRegistries::from_assets_for_mode(
         bytes,
         &records,
         include_bytes!("../../assets/data/block-physics-v2259.bin"),
         version,
+        mode,
     )?)
 }
 
@@ -103,6 +119,7 @@ pub struct WorldStart<'a> {
     pub items: Items,
     pub item_registry: Option<protocol::ItemRegistryEvent>,
     pub overworld: DimensionRange,
+    pub base_game_version: protocol::BaseGameVersion,
     pub packs: usize,
     pub blocks: SessionBlockRegistration,
     pub custom_blocks: &'a protocol::CustomBlocks,
@@ -116,6 +133,7 @@ impl Terrain {
             mut items,
             item_registry,
             overworld,
+            base_game_version,
             packs,
             blocks,
             custom_blocks,
@@ -129,6 +147,7 @@ impl Terrain {
             None,
         );
         authority.set_start_game_overworld_range(overworld);
+        authority.set_base_game_version(base_game_version.version());
         authority.set_custom_block_ids(blocks.custom_ids.unwrap_or_default());
         authority.set_sequential_id_remap(blocks.remap);
         authority.set_custom_block_identities(custom_blocks);
@@ -661,9 +680,9 @@ impl Terrain {
         } else {
             self.motion.flush(
                 net,
-                &self.authority,
+                &mut self.authority,
                 &self.items.player,
-                &mut self.interactions.item_use,
+                &mut self.interactions,
             )?;
         }
         // Actor colliders follow the interpolated pose, one tick behind local movement.
@@ -696,9 +715,7 @@ impl Terrain {
             form_open: self.forms.is_open(),
             now: self.elapsed,
         };
-        if !frozen {
-            interactions.before_movement(&mut scene)?;
-        }
+        let use_waits = !frozen && interactions.before_movement(&mut scene)?;
         scene.motion.advance(
             &actions,
             &collision_world(scene.world, physics),
@@ -710,14 +727,13 @@ impl Terrain {
         if !frozen {
             interactions.attack(&mut scene)?;
         }
-        scene.motion.flush(
-            net,
-            scene.world,
-            &scene.items.player,
-            &mut interactions.item_use,
-        )?;
-        if !frozen {
+        scene
+            .motion
+            .flush(net, scene.world, &scene.items.player, interactions)?;
+        if use_waits {
             interactions.use_item(&mut scene);
+        }
+        if !frozen {
             interactions.finish(scene.motion);
         }
         scene

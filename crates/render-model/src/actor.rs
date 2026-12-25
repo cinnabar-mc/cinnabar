@@ -12,6 +12,7 @@ mod rig;
 pub use locator::{ActorEmitterTransform, sampled_bone_offset, sampled_locator_transform};
 mod poly_mesh;
 mod skin;
+mod skin_faces;
 pub mod skin_portrait;
 mod surface;
 mod texel_fit;
@@ -46,6 +47,7 @@ pub use skin::{
     STANDARD_SKIN_SIDE, actor_skin_side, default_actor_skin_rgba8, install_default_player_skin,
     normalize_actor_skin, player_skins_fit, prepare_actor_skin_cached,
 };
+pub use skin_faces::SkinFaces;
 pub use surface::ActorRigSurface;
 pub use texel_fit::{fit_rgba_within, fitted_channel, fitted_dimensions};
 pub use texture_mesh::{attachable_geometry, attachable_raster_frame};

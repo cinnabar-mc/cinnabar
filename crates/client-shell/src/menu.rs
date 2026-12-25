@@ -27,6 +27,7 @@ mod join_requests;
 mod realm_leave;
 mod realm_membership;
 pub use join_requests::open_join_requests_from_key;
+mod lan_worlds;
 pub mod launcher_account;
 mod launcher_core;
 mod minecraft_import;
@@ -69,7 +70,8 @@ pub use input::{HOTKEY_OPTIONS, drive_menu_input, drive_window_ime};
 use launcher::menu::view::{CatalogFile, MenuFeeds};
 
 use launcher::menu::view::{
-    JoinKind, LocalWorldCard, MenuFriendCard, MenuRealmCard, MenuServerCard, SavedServer,
+    JoinKind, LocalWorldCard, MenuFriendCard, MenuLanCard, MenuRealmCard, MenuServerCard,
+    SavedServer,
 };
 
 pub use account::SignInStatus;
@@ -123,8 +125,10 @@ struct MenuCatalog {
     servers: MenuList<SavedServer>,
     saves: ServerWriter,
     featured: MenuList<MenuServerCard>,
+    ping_targets: account_control::PingTargets,
     realms: MenuList<MenuRealmCard>,
     friends: MenuList<MenuFriendCard>,
+    lan_worlds: MenuList<MenuLanCard>,
     catalog_message: Option<String>,
     catalog_started: bool,
     catalog: launcher_host::catalog::Catalog,
@@ -456,7 +460,7 @@ impl MenuRuntime {
         if self.skin_editor_blocks(action) || self.presentation_blocks(action) {
             return;
         }
-        if self.external_action(action) {
+        if self.external_action(action) || self.lan_action(action) {
             return;
         }
         if self.account_change_pending()
@@ -467,7 +471,6 @@ impl MenuRuntime {
                     | MenuAction::PlayRealm(_)
                     | MenuAction::PlayFriend(_)
                     | MenuAction::PlayLocalWorld(_)
-                    | MenuAction::OpenLiveEvent
                     | MenuAction::LocalWorld(_)
             )
         {
@@ -554,11 +557,6 @@ impl MenuRuntime {
             MenuAction::SelectServerTab(tab) => {
                 self.nav.server_tab = tab;
                 self.nav.focused = 0;
-            }
-            MenuAction::RefreshCatalog => {
-                self.stop_catalog();
-                self.catalog.catalog_started = false;
-                self.catalog.catalog_message = None;
             }
             MenuAction::StartSignIn => self.start_sign_in(),
             MenuAction::OpenSignInLink => self.update_sign_in_browser(true),
@@ -658,6 +656,7 @@ impl MenuRuntime {
                 }
                 self.nav.dialog = None;
             }
+            MenuAction::PlayLan(_) => {} // `lan_action` joins it before this match.
             MenuAction::PlayFriend(index) => {
                 if let Some(friend) = self.catalog.friends.get(index) {
                     if friend.xuid.is_empty() {
@@ -699,12 +698,6 @@ impl MenuRuntime {
                 self.confirm_remove_shader_pack(index, revision)
             }
             MenuAction::SettingsShaders => self.activate_shaders_tab(),
-            MenuAction::ToggleRenderMode => {
-                if render_model::ENHANCED_RENDERING_ENABLED {
-                    self.renderer.render_mode = self.renderer.render_mode.toggled();
-                    self.renderer.render_mode_request = Some(self.renderer.render_mode);
-                }
-            }
             // The game menu opened from the death screen returns to it.
             MenuAction::PauseResume if self.death.death_shown => {
                 self.nav.navigation_focus = navigation::NavigationFocus::default();
@@ -777,8 +770,6 @@ impl MenuRuntime {
                         .apply_server_list(action);
             }
             MenuAction::SelectRealm(index) => self.catalog.feeds.selected_realm = Some(index),
-            MenuAction::ToggleReadMore(section) => self.catalog.feeds.toggle_read_more(section),
-            MenuAction::OpenLiveEvent => self.open_live_event(),
             MenuAction::GlobalResources(action) => {
                 self.content.global_resource_actions.push(action)
             }
@@ -821,18 +812,6 @@ impl MenuRuntime {
             MenuAction::Invite(action) => self.activate_invite(action),
             MenuAction::JoinRequest(accept) => self.answer_join_request(accept),
             MenuAction::ShaderOptions(action) => self.activate_shader_options(action),
-        }
-    }
-
-    /// Joins the live event's venue, or opens the Servers tab when it routes there.
-    fn open_live_event(&mut self) {
-        let Some(event) = self.catalog.feeds.home.live_event.clone() else {
-            return;
-        };
-        if event.route_to_servers || event.address.is_empty() {
-            self.enter(MenuScreen::Servers);
-        } else {
-            self.request_connect(event.address);
         }
     }
 

@@ -16,6 +16,21 @@ owner requires downloading all packs to join, and `:8338` labels the switch as
 requiring players to download optional resource packs. No source found here
 establishes that this setting removes nonconflicting global resources.
 
+Vanilla looks each offered UUID and version up among the packs it already holds and downloads only
+the missing ones; the archive size is not compared. An empty archive cached under an offer's
+identity still counts as held ([mcpelauncher-manifest #2190](https://github.com/minecraft-linux/mcpelauncher-manifest/issues/2190)).
+So an active global pack with an unencrypted server pack's UUID and version is read in that pack's
+place, at the server's position and with the server's subpack. Any other UUID or version stays below
+the server's packs. Differences from vanilla:
+
+- The core uses an installed copy as the server's, active or not, only when its size also matches the
+  offer (`core/packcache/installed.go`). Otherwise it uses the server's download.
+- An installed copy of any other size stands in only while it is active.
+- The server's copy still supplies the experience marker and entity property defaults.
+
+Unverified on the retail client: an edited imported copy on a server that requires its packs, and
+a plain copy of an encrypted pack, for which Cinnabar keeps the server's.
+
 The global page labels are “Global Resources” (`V:texts/en_US.lang:6428`), “My
 Packs”/“Activate” (`:8299`–`:8300`), and “Active”/“Deactivate” (`:8315`–`:8316`).
 Its descriptions explain priority instead of assigning invented categories.
@@ -47,13 +62,13 @@ pack's explicit UI descriptions establish the current user-visible stack order.
 
 | Subscriber | Existing path and behavior | Replacement dependencies |
 | --- | --- | --- |
-| Block atlas/materials/models | `crates/block-overlay/src/compiler.rs`; `resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
-| Item icons | `network/item_icons.rs::compile_session_icons` | Item texture catalog/raster, StartGame icon keys, custom block thumbnails; replace `UiRuntime` session icons and held-item snapshot |
-| Entity/attachable/animation/controllers | `network/entity_pack.rs`, `entity_pack/collect.rs` | Actor definitions, referenced textures/models/controllers/animations; vanilla reference sidecar only includes geometry/controllers/animations, not vanilla client entity declarations |
+| Block atlas/materials/models | `crates/block-overlay/src/compiler.rs`; `crates/client-packs/src/resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
+| Item icons | `crates/client-packs/src/item_icons.rs::compile_session_icons` | Item texture catalog/raster, StartGame icon keys, custom block thumbnails; replace `UiRuntime` session icons and held-item snapshot |
+| Entity/attachable/animation/controllers | `network/entity_pack.rs`, `entity_pack/collect.rs` | Actor definitions, referenced textures/models/controllers/animations; vanilla reference sidecar includes geometry/controllers/animations and every version of each vanilla client entity |
 | Entity renderer | `network/actor_publication.rs::configure_session_artwork` | Scene pack geometry plus pack textures; its original session-only refresh condition must also recognize live pack identity changes |
-| JSON-UI and textures | `resource_packs.rs::collect_server_ui`, `ui_runtime/presentation/forms.rs::observe_server_ui`, `forms/server_pack.rs`, `ui-engine/src/atlas.rs` | Merge layer definitions over original carrier; replace atlas and invalidate resolved screens when Arc changes |
+| JSON-UI and textures | `crates/client-packs/src/resource_packs/ui.rs::collect_server_ui`, `ui_runtime/presentation/forms.rs::observe_server_ui`, `forms/server_pack.rs`, `ui-engine/src/atlas.rs` | Merge layer definitions over original carrier; replace atlas and invalidate resolved screens when Arc changes |
 | Sounds | `audio/server.rs::ServerSoundPack::from_view`, generation mailbox, `audio/engine.rs::poll_server` | `sounds/sound_definitions.json`, `sounds.json`, audio bytes; publish new optional sound snapshot |
-| Glyph sheets | `network/glyph_sheets.rs` | `font/glyph_XX.png`, clear absent overrides to base; general font configuration/TTF replacement is not implemented by this existing reader |
+| Glyph sheets | `crates/client-packs/src/glyph_sheets.rs` | `font/glyph_XX.png`, clear absent overrides to base; general font configuration/TTF replacement is not implemented by this existing reader |
 | Language | `resource_packs.rs::merged_server_lang` | `texts/en_US.lang` plus startup-selected locale |
 | Particles | Startup particle carrier and `app/src/particles` | Initially no server-stack reader; requires an added compiler adapter and render atlas invalidation |
 | Biome colors/colormaps | Runtime world assets and stream biome tint resolution | Initially carrier-only; requires base-preserving biome overlay and tint revision refresh |
@@ -116,9 +131,7 @@ The host reads `MenuView.global_resources` (`Snapshot.available`, `active`,
 `MenuRuntime::activate(MenuAction::GlobalResources(Action::...))`. Actions include
 Import, Activate, Deactivate, MoveUp, MoveDown, Settings, Subpack, and Apply.
 Indexed commands carry the snapshot revision, so delayed clicks cannot operate
-on a different row. The complete binding module is
-`app/src/ui_runtime/presentation/forms/global_resources.rs`; the section host only
-calls `bind`, `overlay`, `action`, and `slider_actions` through its existing hooks.
+on a different row. `crates/oreui/src/settings/resources.rs` draws the section.
 
 The underlying `GlobalPackLibrary` exposes `available`, `active`, `import`,
 `activate`, `deactivate`, `move_pack`, `select_subpack`, `preview`, and
@@ -130,6 +143,4 @@ unacknowledged selection. This restriction is not asserted as vanilla parity.
 Vanilla declares dotted controller variables such as `$button.remove` and
 `$button.move_left` at `V:ui/settings_sections/general_section.json:1568` and
 `:1607`; their consumers include `V:ui/resource_packs_screen.json:181` and `:2272`.
-The JSON-UI variable lexer now recognizes the dot. Explicit collection defaults
-supply the empty lists' section visibility and counts without fabricating rows;
-the vanilla section and title controls bind these through their collections.
+The JSON-UI variable lexer now recognizes the dot.

@@ -1,0 +1,124 @@
+use super::mod_sprint_controls::Player;
+use super::*;
+use semantic_input::{
+    Action, DeviceFrame, SemanticInputRouter, TouchBounds, TouchControlRegion, TouchControlState,
+    touch,
+};
+
+const VIEWPORT: [f32; 2] = [1024.0, 512.0];
+/// The packet's left-positive main vector, limited to unit length, then the raw and analogue one,
+/// for a stick finger 60 degrees off forward. Walking stays below the sprint threshold.
+const WALKING: [[f32; 2]; 2] = [[-0.840_997_04, 0.541_039_7], [-0.880_638, 0.566_541_97]];
+const STEERED: [[f32; 2]; 2] = [[-0.656_344_95, 0.754_461], [-0.869_952_14, 1.0]];
+
+/// A phone player whose fingers pass through capture, shaping, routing and movement each frame.
+struct TouchPlayer {
+    player: Player,
+    fingers: TouchControlState,
+    router: SemanticInputRouter,
+    frames: u64,
+}
+
+impl TouchPlayer {
+    /// Holds the stick 108 pixels right and 63 up of its centre.
+    fn new() -> Self {
+        let mut fingers = TouchControlState::default();
+        let stick = TouchControlRegion {
+            hit_id: touch::JOYSTICK,
+            bounds: TouchBounds {
+                min: [0.125, 0.25],
+                max: [0.375, 0.75],
+            },
+            can_look: true,
+        };
+        assert!(fingers.begin(1, [0.25, 0.5], 1, Some(stick)));
+        assert!(fingers.move_to(1, [0.25 + 108.0 / VIEWPORT[0], 0.5 - 63.0 / VIEWPORT[1]], 1));
+        Self {
+            player: Player::new(),
+            fingers,
+            router: SemanticInputRouter::default(),
+            frames: 0,
+        }
+    }
+
+    fn press_sprint(&mut self) {
+        let button = TouchControlRegion {
+            hit_id: touch::SPRINT,
+            bounds: TouchBounds {
+                min: [0.75, 0.25],
+                max: [1.0, 0.75],
+            },
+            can_look: true,
+        };
+        assert!(self.fingers.begin(2, [0.8, 0.5], 1, Some(button)));
+    }
+
+    /// Runs one frame of one tick and returns its packet vectors, sprint-down flag and sprint.
+    fn step(&mut self, always_sprint: bool) -> ([[f32; 2]; 2], bool, bool) {
+        self.frames += 1;
+        let sprint_button = self.player.locals.sprint_button_down();
+        let mut touches = self.fingers.sample();
+        for contact in &mut touches {
+            contact.activity_sequence = self.frames;
+        }
+        let touches = touches
+            .into_iter()
+            .map(|contact| self.fingers.shape_stick(contact, VIEWPORT, sprint_button))
+            .collect();
+        self.router
+            .route(DeviceFrame {
+                touches,
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = self.router.finalize().unwrap();
+        let sprinting = self.player.step(super::super::PhysicsFrameInput {
+            movement: snapshot.movement,
+            raw_movement: snapshot.raw_movement,
+            analogue_movement: snapshot.analogue_movement,
+            movement_buttons: snapshot.movement_buttons,
+            input_mode: PlayerInputMode::Touch,
+            always_sprint,
+            ..super::speed_frame(snapshot.phases[Action::Sprint as usize])
+        });
+        let packet = &self
+            .player
+            .ticker
+            .queues
+            .outbox
+            .back()
+            .expect("the tick queued its input")
+            .snapshot;
+        assert_eq!(packet.raw_move_vector, packet.analogue_move_vector);
+        (
+            [packet.move_vector, packet.raw_move_vector],
+            packet.flags.bits() & PlayerInputFlags::SPRINT_DOWN.bits() != 0,
+            sprinting,
+        )
+    }
+}
+
+/// The sprint button turns a sideways drag into a sprint. The stick reads the button as the last
+/// tick left it, so its steering starts and ends one tick after the sprint-down flag.
+#[test]
+fn the_sprint_button_steers_the_stick_one_tick_after_it_changes() {
+    let mut phone = TouchPlayer::new();
+    assert_eq!(phone.step(false), (WALKING, false, false));
+    phone.press_sprint();
+    assert_eq!(phone.step(false), (WALKING, true, false));
+    for _ in 0..3 {
+        assert_eq!(phone.step(false), (STEERED, true, true));
+    }
+    phone.fingers.release(2);
+    assert_eq!(phone.step(false), (STEERED, false, false));
+    assert_eq!(phone.step(false), (WALKING, false, false));
+}
+
+/// Always Sprint asks for a sprint without steering, so the same drag keeps walking.
+#[test]
+fn always_sprint_never_steers_the_stick() {
+    let mut phone = TouchPlayer::new();
+    for _ in 0..3 {
+        assert_eq!(phone.step(true), (WALKING, true, false));
+    }
+}

@@ -13,10 +13,39 @@ use workspace_declarations::{READS, read_names, within};
 
 use crate::{
     ArchitectureError,
+    parallel::Parsed,
     paths::{cinnabar_list, crate_roots, owning_crate, relative_slash},
     policy::Policy,
     read,
 };
+
+/// The path literals of one source; none when it does not parse, which the module checks report.
+#[derive(Default)]
+pub(super) struct ReadScan {
+    paths: Literals,
+    joined: Vec<String>,
+}
+
+impl ReadScan {
+    pub(super) fn of(source: &Parsed, roots: &[(&str, &str)]) -> Self {
+        let (Ok(file), Some((crate_root, _))) = (source.file, owning_crate(roots, source.relative))
+        else {
+            return Self::default();
+        };
+        let mut paths = Literals::default();
+        paths.visit_file(file);
+        let mut joins = Joins {
+            crate_root,
+            bindings: BTreeMap::new(),
+            targets: Vec::new(),
+        };
+        joins.visit_file(file);
+        Self {
+            paths,
+            joined: joins.targets,
+        }
+    }
+}
 
 /// Requires `[package.metadata.cinnabar] reads` to list every repository path outside a crate
 /// that it reads, in another crate or in no crate, so CI selects the reader when it changes.
@@ -24,13 +53,14 @@ use crate::{
 /// A read is an `include_str!`/`include_bytes!` path, resolved from the source file, or a
 /// literal starting with `../` or `/../`, resolved from the crate root as
 /// `env!("CARGO_MANIFEST_DIR")` paths are. Paths in no crate count only if they exist. A bare
-/// repository-relative literal such as `"plan.md"` only keeps a declaration current: tests name
+/// repository-relative literal such as `"docs/roadmap.md"` only keeps a declaration current: tests name
 /// such paths as data. The architecture crate also reads the documents and tables configured
 /// by policy, even when no Rust literal names them.
-pub(super) fn check_reads(
+pub(super) fn check_reads<'a>(
     root: &Path,
     policy: &Policy,
     files: &[PathBuf],
+    scans: impl Iterator<Item = (&'a str, &'a ReadScan)>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), ArchitectureError> {
     let roots = crate_roots(policy);
@@ -43,26 +73,10 @@ pub(super) fn check_reads(
     }
     let mut required = BTreeMap::<&str, BTreeMap<String, String>>::new();
     let mut mentioned = BTreeMap::<&str, BTreeSet<String>>::new();
-    for path in files {
-        if path.extension().and_then(|value| value.to_str()) != Some("rs") {
-            continue;
-        }
-        let relative = relative_slash(root, path);
-        let Some((crate_root, name)) = owning_crate(&roots, &relative) else {
+    for (relative, scan) in scans {
+        let Some((crate_root, name)) = owning_crate(&roots, relative) else {
             continue;
         };
-        // Unparseable sources are reported by the module checks.
-        let Ok(file) = syn::parse_file(&read(path)?) else {
-            continue;
-        };
-        let mut scan = Literals::default();
-        scan.visit_file(&file);
-        let mut joins = Joins {
-            crate_root,
-            bindings: BTreeMap::new(),
-            targets: Vec::new(),
-        };
-        joins.visit_file(&file);
         let directory = relative
             .rsplit_once('/')
             .map_or("", |(directory, _)| directory);
@@ -72,25 +86,25 @@ pub(super) fn check_reads(
                 None => existing.contains(target),
             })
         };
-        for target in joins.targets {
-            if let Some(target) = foreign(Some(target)) {
+        for target in &scan.joined {
+            if let Some(target) = foreign(Some(target.clone())) {
                 required
                     .entry(name)
                     .or_default()
                     .entry(target)
-                    .or_insert_with(|| relative.clone());
+                    .or_insert_with(|| relative.to_owned());
             }
         }
-        for literal in &scan.included {
+        for literal in &scan.paths.included {
             if let Some(target) = foreign(resolve(directory, literal)) {
                 required
                     .entry(name)
                     .or_default()
                     .entry(target)
-                    .or_insert_with(|| relative.clone());
+                    .or_insert_with(|| relative.to_owned());
             }
         }
-        for literal in &scan.literals {
+        for literal in &scan.paths.literals {
             let relative_to_crate = literal
                 .strip_prefix('/')
                 .unwrap_or(literal)
@@ -107,7 +121,7 @@ pub(super) fn check_reads(
                         .entry(name)
                         .or_default()
                         .entry(target)
-                        .or_insert_with(|| relative.clone());
+                        .or_insert_with(|| relative.to_owned());
                 }
             } else if let Some(target) = foreign(resolve("", literal)) {
                 mentioned.entry(name).or_default().insert(target);
@@ -149,7 +163,6 @@ pub(super) fn check_reads(
                 .vocabularies
                 .iter()
                 .map(|source| &source.path)
-                .chain(&policy.identifier_literals.block_registries)
                 .map(|path| (path, "policy.identifier_literals"));
             let plan = policy
                 .completion_plan

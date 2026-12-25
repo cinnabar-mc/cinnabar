@@ -30,6 +30,7 @@ fn rider() -> LocalPlayerFeed {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         main_hand_metadata: 0,
         main_hand_slot: 0,

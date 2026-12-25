@@ -72,6 +72,8 @@ pub struct Adapter {
     pub driver: String,
     pub driver_info: String,
     pub software: bool,
+    /// Metal times each pass from vertex start to fragment end, so pass times overlap.
+    pub metal: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -121,7 +123,7 @@ pub struct Recent {
     pub gpu: Option<Percentiles>,
     /// Mean time per frame, slowest first.
     pub slowest_stages: Vec<(String, Duration)>,
-    /// The latest individually timed GPU passes, when any were measured.
+    /// The passes to list from the latest individually timed GPU frame, slowest first.
     pub gpu_passes: Vec<(String, Duration)>,
     pub ui_publications: UiPublicationCounts,
     pub slow_frames: u64,
@@ -271,8 +273,13 @@ impl PerformanceReport {
         self.settings.append(&mut lines);
         lines.push("".into());
         lines.push("[Last 60 seconds]".into());
+        let metal = self
+            .hardware
+            .chosen
+            .as_ref()
+            .is_some_and(|adapter| adapter.metal);
         match &self.recent {
-            Some(recent) => recent.append(&mut lines),
+            Some(recent) => recent.append(metal, &mut lines),
             None => lines.push("No focused frames measured yet".into()),
         }
         lines.push("".into());
@@ -465,7 +472,8 @@ impl Settings {
 }
 
 impl Recent {
-    fn append(&self, lines: &mut Vec<Line>) {
+    /// `metal` marks the GPU pass times as overlapping, so readers do not add them up.
+    fn append(&self, metal: bool, lines: &mut Vec<Line>) {
         lines.push(
             format!(
                 "FPS: {:.0} average | {:.0} 1% low | {:.0} s measured",
@@ -496,9 +504,14 @@ impl Recent {
                     .into(),
             );
         }
+        let gpu_passes = if metal {
+            "GPU passes (last timed frame, overlapping on Metal)"
+        } else {
+            "GPU passes (last timed frame)"
+        };
         for (heading, stages) in [
             ("Slowest stages (mean per frame)", &self.slowest_stages),
-            ("GPU passes (last timed frame)", &self.gpu_passes),
+            (gpu_passes, &self.gpu_passes),
         ] {
             lines.extend(stage_line(heading, stages));
         }
@@ -533,25 +546,37 @@ fn ui_publication_line(counts: &UiPublicationCounts) -> Option<Line> {
     if counts.frames() == 0 {
         return None;
     }
-    let mut causes: Vec<_> = UiRebuildCause::ALL
-        .into_iter()
-        .map(|cause| (cause.name(), counts.caused_by(cause)))
-        .filter(|(_, builds)| *builds > 0)
-        .collect();
-    causes.sort_by_key(|(_, builds)| std::cmp::Reverse(*builds));
+    let mut causes = rebuild_causes(counts, false);
     causes.truncate(TOP_REBUILD_CAUSES);
+    let animations = rebuild_causes(counts, true);
     let mut line = format!(
         "HUD publication: {} built / {} repeated / {} pose-only",
         counts.built, counts.repeated, counts.pose_only
     );
     if !causes.is_empty() {
-        let causes: Vec<_> = causes
-            .iter()
-            .map(|(name, builds)| format!("{name} {builds}"))
-            .collect();
-        line.push_str(&format!(" (top rebuild causes: {})", causes.join(", ")));
+        line.push_str(&format!(" (top rebuild causes: {}", causes.join(", ")));
+        if !animations.is_empty() {
+            line.push_str(&format!("; animation by: {}", animations.join(", ")));
+        }
+        line.push(')');
     }
     Some(line.into())
+}
+
+/// The causes of `counts`' builds with how many each had, most frequent first: the details of
+/// `animation` rebuilds, or every other cause.
+fn rebuild_causes(counts: &UiPublicationCounts, animation: bool) -> Vec<String> {
+    let mut causes: Vec<_> = UiRebuildCause::ALL
+        .into_iter()
+        .filter(|cause| cause.is_animation_detail() == animation)
+        .map(|cause| (cause.name(), counts.caused_by(cause)))
+        .filter(|(_, builds)| *builds > 0)
+        .collect();
+    causes.sort_by_key(|(_, builds)| std::cmp::Reverse(*builds));
+    causes
+        .into_iter()
+        .map(|(name, builds)| format!("{name} {builds}"))
+        .collect()
 }
 
 /// Lists named times after `heading`, or `None` when every one would print as zero.

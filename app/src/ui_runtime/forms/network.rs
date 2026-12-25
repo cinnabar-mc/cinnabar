@@ -1,6 +1,6 @@
 use super::{FormTransportError, flush_form_response};
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::{Res, ResMut};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_session::PacketSendError;
 use client_shell::ui_resources::UiRuntimeResource;

@@ -97,6 +97,20 @@ impl RuntimeStage {
         }
     }
 
+    /// Whether a stage times GPU passes, unlike whole frames, idle gaps and completion latency.
+    #[must_use]
+    pub const fn is_gpu_pass(self) -> bool {
+        matches!(self.lane(), FrameLane::Gpu) && !matches!(self.scope(), StageScope::LaneTotal)
+    }
+
+    /// Whether a stage is a part of the render schedule outside every named stage.
+    pub(crate) const fn is_render_section(self) -> bool {
+        matches!(
+            self,
+            Self::RenderSetup | Self::RenderPrepare | Self::RenderFinish
+        )
+    }
+
     /// Every stage's place, without a wildcard so a new stage must be classified to compile.
     const fn budget(self) -> (FrameLane, StageScope) {
         use FrameLane::{Diagnostic, FrameOverhead, Gpu, Main, Render};
@@ -123,7 +137,8 @@ impl RuntimeStage {
             | Self::UiPreparation
             | Self::Particles
             | Self::Audio
-            | Self::BlockEntities => (Main, NestedUnder(Self::MainUpdate)),
+            | Self::BlockEntities
+            | Self::FarTerrain => (Main, NestedUnder(Self::MainUpdate)),
             Self::UpdateInput
             | Self::UpdateGameplay
             | Self::UpdateWorld
@@ -152,6 +167,9 @@ impl RuntimeStage {
             Self::RenderFrame => (Render, LaneTotal),
             Self::RenderSubmission
             | Self::RenderTail
+            | Self::RenderSetup
+            | Self::RenderPrepare
+            | Self::RenderFinish
             | Self::GpuPreparation
             | Self::IndirectPreparation
             | Self::TransparentPreparation
@@ -260,6 +278,27 @@ pub(crate) const NAMED_IN_UPDATE: [bool; RuntimeStage::COUNT] = {
             RuntimeStage::ALL[index].scope(),
             StageScope::NestedUnder(RuntimeStage::MainUpdate)
         );
+        index += 1;
+    }
+    named
+};
+
+/// Stages whose time the render sections leave out: the lane's other parts, and the surface wait
+/// `RenderFrame` excludes. `RenderTail` runs outside every section.
+pub(crate) const NAMED_IN_RENDER: [bool; RuntimeStage::COUNT] = {
+    let mut named = [false; RuntimeStage::COUNT];
+    let mut index = 0;
+    while index < RuntimeStage::COUNT {
+        let stage = RuntimeStage::ALL[index];
+        named[index] = match stage {
+            RuntimeStage::SurfacePreparation => true,
+            RuntimeStage::RenderTail => false,
+            _ => {
+                matches!(stage.lane(), FrameLane::Render)
+                    && matches!(stage.scope(), StageScope::TopLevel)
+                    && !stage.is_render_section()
+            }
+        };
         index += 1;
     }
     named
@@ -426,6 +465,35 @@ mod tests {
             Some(Duration::from_millis(1))
         );
         assert_eq!(unattributed(FrameLane::Diagnostic), None);
+    }
+
+    /// Far terrain's CPU time is a named part of the update, apart from its GPU pass.
+    #[test]
+    fn far_terrain_is_attributed_within_the_main_update() {
+        let means = means(
+            &[
+                (RuntimeStage::MainFrame, 9),
+                (RuntimeStage::MainUpdate, 8),
+                (RuntimeStage::FarTerrain, 5),
+                (RuntimeStage::UpdateWorld, 3),
+                (RuntimeStage::GpuFarTerrain, 4),
+            ],
+            0,
+        );
+        assert!(NAMED_IN_UPDATE[RuntimeStage::FarTerrain as usize]);
+        assert!(RuntimeStage::FarTerrain.is_frame_work());
+        assert_eq!(
+            means
+                .rows(FrameLane::Main)
+                .iter()
+                .map(|row| (row.name, row.depth))
+                .collect::<Vec<_>>(),
+            [("main_update", 0), ("far_terrain", 1), ("update_world", 1)]
+        );
+        assert_eq!(
+            means.unattributed(FrameLane::Main),
+            Some(Duration::from_millis(1))
+        );
     }
 
     /// The tail runs after the render frame, so it must not use up the frame's unnamed time.

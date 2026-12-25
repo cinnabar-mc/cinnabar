@@ -1,9 +1,8 @@
-//! Container screens through the engine whenever the UI carrier loaded; without
-//! it, or after a failed render, the Java-styled screens draw. The personal inventory and workbench
-//! draw from the vanilla crafting screens in their classic survival layout; a
-//! storage window picks its screen from its container type. Slot data feeds the
-//! vanilla collections; item icons reach `inventory_item_renderer` through an
-//! index into this frame's icon table, and `#hover_text` feeds the tooltips.
+//! Container screens through the engine. The personal inventory and workbench draw from the
+//! vanilla crafting screens in their classic survival layout; a storage window picks its screen
+//! from its container type. Slot data feeds the vanilla collections; item icons reach
+//! `inventory_item_renderer` through an index into this frame's icon table, and `#hover_text`
+//! feeds the tooltips.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -15,7 +14,7 @@ use ui_engine::engine::layout_task::LayoutResources;
 use ui_engine::engine::{
     FormEngine, ScreenArt,
     item_renderer::ItemRenderer,
-    screen::{CustomRenderer, PaintFrame},
+    screen::{CustomRenderer, PaintError, PaintFrame},
 };
 use ui_engine::frame::EngineFrame;
 
@@ -33,10 +32,13 @@ mod cells;
 mod held_stack;
 #[cfg(test)]
 mod held_stack_tests;
+mod pack_fallback;
+#[cfg(test)]
+mod pack_fallback_tests;
 mod preparation;
 pub mod presses;
 mod storage_radio;
-use held_stack::held_stack;
+use held_stack::{controller_cursor, held_stack};
 
 /// Which screen the engine drew, for mapping its cells back to ledger targets.
 #[derive(Clone, Copy, Debug)]
@@ -152,6 +154,8 @@ pub struct ContainerScreen {
     preparation_revision: u64,
     /// A readiness update requires another texture request over the retained layout.
     refresh_artwork: bool,
+    /// Screens drawn from the base catalog because the installed pack's failed.
+    failed: pack_fallback::FailedScreens,
     /// Screens resolved from the catalog, for cache tests.
     resolves: usize,
     /// Immutable creative rows reused across hover and scroll frames.
@@ -160,6 +164,7 @@ pub struct ContainerScreen {
 }
 
 /// What one container paint reads beyond the client's authority.
+#[derive(Clone, Copy)]
 pub struct ContainerInput<'a> {
     pub layout: ScreenLayout,
     /// The window's title; a custom name shows as stated.
@@ -168,6 +173,8 @@ pub struct ContainerInput<'a> {
     pub previous: Option<&'a EngineFrame>,
     /// The pointer in GUI px.
     pub pointer: Option<[f32; 2]>,
+    /// Whether a controller moves the pointer, which the screen then draws itself.
+    pub controller: bool,
     /// The hovered item's full tooltip (name, enchantments, lore), which replaces its bound name.
     pub tooltip: Option<&'a str>,
     /// The scene's animation clocks.
@@ -177,23 +184,8 @@ pub struct ContainerInput<'a> {
 }
 
 impl ContainerScreen {
-    /// Draws the open inventory or container through `engine`; `None` leaves the screen to the
-    /// Java-styled path with nothing painted. `frame`'s renderers draw after the item renderer.
-    pub fn paint(
-        &mut self,
-        engine: &FormEngine,
-        source: &dyn ContainerSource,
-        items: &ContainerFrame<'_>,
-        input: ContainerInput<'_>,
-        frame: &mut PaintFrame<'_>,
-    ) -> Option<EngineFrame> {
-        if matches!(input.layout, ScreenLayout::Personal { .. }) {
-            let _ = self.collect_preparation(engine, true);
-        }
-        self.render(engine, source, items, input, frame, None)
-    }
-
-    /// Shares container data and layout preparation between prewarming and visible painting.
+    /// Shares container data and layout preparation between prewarming and visible painting. A
+    /// failed paint leaves `frame` as it was.
     fn render(
         &mut self,
         engine: &FormEngine,
@@ -202,12 +194,13 @@ impl ContainerScreen {
         input: ContainerInput<'_>,
         frame: &mut PaintFrame<'_>,
         prepare: Option<LayoutResources>,
-    ) -> Option<EngineFrame> {
+    ) -> Result<Option<EngineFrame>, PaintError> {
         let ContainerInput {
             layout,
             title,
             previous,
             pointer,
+            controller,
             tooltip,
             clocks,
             id_aux,
@@ -282,15 +275,16 @@ impl ContainerScreen {
         };
         if let Some(resources) = prepare {
             self.start_preparing(engine, context, data, view, frame, resources);
-            return None;
+            return Ok(None);
         }
-        let overlay = held_stack(
+        let mut overlay = held_stack(
             source.player().inventory.ledger().cursor_stack(),
             items.cursor_icon,
             items.cursor_durability,
             pointer,
             &mut icons,
         );
+        overlay.extend(pointer.filter(|_| controller).map(controller_cursor));
         // A selection in the search box, anvil name box or book field draws highlighted.
         let edit = screen
             .search_caret
@@ -319,7 +313,7 @@ impl ContainerScreen {
         } else {
             &mut self.cache
         };
-        let catalog = engine.catalog();
+        let catalog = self.failed.catalog(engine, reference);
         let resolved = |cache: &Option<ScreenCache>| {
             cache.as_ref().map(|cached| Arc::as_ptr(&cached.resolved))
         };
@@ -343,20 +337,13 @@ impl ContainerScreen {
         if resolved(cache) != before {
             self.resolves += 1;
         }
-        match drawn {
-            Ok(Some(drawn)) => {
-                if let Some(cached) = cache {
-                    cached.live = true;
-                }
-                Some(drawn)
-            }
-            // A screen the engine cannot draw hands containers back to the Java path.
-            Ok(None) | Err(_) => {
-                frame.nodes.truncate(rollback.0);
-                *frame.next = rollback.1;
-                None
-            }
+        if !matches!(drawn, Ok(Some(_))) {
+            frame.nodes.truncate(rollback.0);
+            *frame.next = rollback.1;
+        } else if let Some(cached) = cache {
+            cached.live = true;
         }
+        drawn
     }
 
     /// Layouts the retained container screens have run.

@@ -14,7 +14,6 @@ thread_local! {
 }
 
 mod frame;
-pub(crate) mod jobs;
 mod session;
 mod startup;
 pub use session::{Event, Host};
@@ -82,6 +81,7 @@ pub fn run(
         .add_plugins((
             render::DepthSmaaPlugin,
             render::motion_blur::CameraMotionBlurPlugin,
+            render::ExactCameraPositionPlugin,
             render::startup_presentation::StartupPresentationPlugin,
         ));
     frame::configure(&mut app);
@@ -117,7 +117,7 @@ impl Jobs {
             |jobs, _| jobs.ui.run_one(),
             |_, _| render::browser_jobs::run_one(),
             |_, _| client_runtime::browser_jobs::run_one(),
-            |_, _| jobs::run_one(),
+            |_, _| client_runtime::pack_jobs::run_one(),
         ];
         for _ in drivers {
             let driver = drivers[self.next];

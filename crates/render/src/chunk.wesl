@@ -1,16 +1,12 @@
 import render::chunk_records::{chunk_origins, animations, animation_frames, clock};
 
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, cube_texture_address, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_ao_shade, material_mask_varyings, material_mask_reference};
-@if(ENHANCED_SHADOW)
-import render::enhanced::caster::caster_clip;
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, cube_texture_address, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_vertex_shade, material_mask_varyings, material_mask_reference};
 import bevy_render::view::View;
-import render::biome_tint::{blended_biome_tint, blended_biome_tint_gamma, positional_uniform_tint_gamma, uniform_biome_tint_gamma};
+import render::biome_tint::{blended_biome_tint_gamma, positional_uniform_tint_gamma, uniform_biome_tint_gamma};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
-import render::lighting::{light_ao_factor, light_colour, lit_colour, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
+import render::lighting::{light_ao_factor, material_ambient_occlusion, material_face_shade, point_lit_terrain_light_colour, tint_to_gamma, tint_to_linear, terrain_light_levels};
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array, cutout_mix};
-@if(ENHANCED)
-import render::enhanced::view::{sky_illumination, material_class, shade_surface, waved_position};
 
 const TERRAIN_ALPHA_THRESHOLD: f32 = 0.5;
 
@@ -86,24 +82,11 @@ struct VertexOutput {
     @location(6) @interpolate(flat) next_texture: u32,
     @location(7) @interpolate(flat) frame_blend: f32,
     @location(8) world_position: vec3<f32>,
-    // Only Enhanced shading reads the baked lightmap colour; vanilla samples the
-    // native table from `native_light_levels` per fragment.
-    @if(ENHANCED)
-    @location(9) lighting: vec3<f32>,
-    @if(ENHANCED)
-    @location(10) sky_light: f32,
-    @if(ENHANCED)
-    @location(11) ambient_occlusion: f32,
-    @if(ENHANCED)
-    @location(12) @interpolate(flat) surface_class: u32,
-    @if(!ENHANCED)
+    // Fragments sample the native lightmap table from these levels.
     @location(10) native_light_levels: vec2<f32>,
-    @if(!ENHANCED)
     @location(11) native_ao_face: f32,
-    @if(!ENHANCED)
     @location(12) @interpolate(flat) uniform_tint_gamma: vec4<f32>,
     // Cinnabar masks: inverted glow and emissive references (zero names none) and strength bits.
-    @if(!ENHANCED)
     @location(13) @interpolate(flat) masks: vec3<u32>,
 }
 
@@ -372,7 +355,8 @@ fn cube_quad(instance_index: u32, metadata_index: u32) -> CubeQuad {
 
 /// Packed light sample of `corner`: block light in bits 0-3, sky light in bits 4-7, the
 /// ambient-occlusion level in bits 8-10 and the emitting-face flag in bit 11. Model samples
-/// may add a shade face in bits 12-14 (see `model_shade_normal`).
+/// may add a shade face in bits 12-14 (see `model_shade_normal`), and those of component blocks
+/// hold darkness in bits 8-15 instead (see `model_ambient_occlusion`).
 fn cube_light_sample(lighting_record_index: u32, corner: u32) -> u32 {
     let lighting_word = geometry_streams[lighting_record_index * 2u + corner / 2u];
     return select(lighting_word & 0xffffu, lighting_word >> 16u, (corner & 1u) != 0u);
@@ -434,9 +418,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     let animation_sample = select_animation_frames_gpu(material);
 
     var out: VertexOutput;
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, camera_offset);
-    @if(ENHANCED_SHADOW)
-    out.clip_position = caster_clip(world_position, cube.material_id, 1.0);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     let uv_flags = material_uv_flags(material.flags, cube.chunk_origin.xyz + vec3<i32>(local_origin));
     let corner_position = quad_position(face, local_position - local_origin);
     out.uv = greedy_uv(face, corner_position, width, height, uv_flags);
@@ -444,7 +426,6 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.quad_shape = pack_quad_shape(face, width, height, uv_flags);
     out.current_texture = animation_sample.current_texture;
     out.material_flags = material.flags;
-    @if(!ENHANCED)
     out.masks = material_mask_varyings(material);
     out.local_position = local_position;
     out.biome_record = u32(cube.chunk_origin.w);
@@ -452,26 +433,17 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     out.world_position = world_position;
     let ao = material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material.flags);
     let dimming = material_face_shade(face_normal(face), (light_sample & 2048u) != 0u, material.flags);
-    @if(ENHANCED)
-    out.lighting = light_colour(light_sample) * material_ao_shade(ao * dimming, material.ao_exponent);
-    @if(ENHANCED)
-    out.sky_light = sky_illumination(light_sample);
-    @if(ENHANCED)
-    out.ambient_occlusion = ao;
     // Native RenderChunk samples its gamma lightmap after applying vertex AO.
     // Retain separate level and AO interpolants: table lookup occurs in the
     // fragment stage, not before interpolating its nonlinear RGB output.
-    @if(!ENHANCED)
     out.native_light_levels = terrain_light_levels(light_sample);
-    @if(!ENHANCED)
-    out.native_ao_face = material_ao_shade(ao * dimming, material.ao_exponent);
-    @if(!ENHANCED)
+    out.native_ao_face = material_vertex_shade(ao, dimming, material.flags, material.ao_exponent);
     out.uniform_tint_gamma = vec4(0.0);
-    @if(!ENHANCED && !ENHANCED_SHADOW && !OPAQUE_OVERDRAW)
+    @if(!OPAQUE_OVERDRAW)
     out.uniform_tint_gamma = uniform_biome_tint_gamma(material.flags & 0x30u, material.flags, out.biome_record);
     // A one-block face owns a single block's blend, so evaluate it here once rather than per
     // fragment. Mixed records mesh tinted faces one block wide for exactly this.
-    @if(!ENHANCED && !ENHANCED_SHADOW && !OPAQUE_OVERDRAW)
+    @if(!OPAQUE_OVERDRAW)
     if (takes_one_block_blend(out.uniform_tint_gamma, material.flags, width, height)) {
         out.uniform_tint_gamma = vec4(one_block_tint_gamma(
             instance_index,
@@ -481,70 +453,21 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
             cube.chunk_origin.xyz,
         ), 1.0);
     }
-    @if(ENHANCED)
-    out.surface_class = material_class(cube.material_id);
-    @if(ENHANCED)
-    out.world_position = waved_position(world_position, out.surface_class, 1.0);
-    @if(ENHANCED)
-    out.clip_position = camera_offset_clip(
-        view.clip_from_world,
-        view.world_position,
-        camera_offset + (out.world_position - world_position),
-    );
     // Grow within the face plane, moving positions and UVs while retaining corner light samples.
     // World-axis motions project through the corresponding clip_from_world columns.
-    @if(!ENHANCED_SHADOW)
     let outward = sign(2.0 * corner_position - vec2(width, height));
-    @if(!ENHANCED_SHADOW)
     let normal_axis = face / 2u;
-    @if(!ENHANCED_SHADOW)
     let du = select(view.clip_from_world[0], view.clip_from_world[2], normal_axis == 0u) * outward.x;
-    @if(!ENHANCED_SHADOW)
     let dv = select(view.clip_from_world[1], view.clip_from_world[2], normal_axis == 1u) * outward.y;
-    @if(!ENHANCED_SHADOW)
     let steps = seal_steps(out.clip_position, du, dv, seal_pixels);
-    @if(!ENHANCED_SHADOW)
     out.clip_position += du * steps.x + dv * steps.y;
-    @if(!ENHANCED_SHADOW)
     let moved = outward * steps;
-    @if(!ENHANCED_SHADOW)
     let axes = quad_axes(face);
-    @if(!ENHANCED_SHADOW)
     let shift = axes[0] * moved.x + axes[1] * moved.y;
-    @if(!ENHANCED_SHADOW)
     out.uv = greedy_uv(face, corner_position + moved, width, height, uv_flags);
-    @if(!ENHANCED_SHADOW)
     out.local_position += shift;
-    @if(!ENHANCED_SHADOW)
     out.world_position += shift;
     return out;
-}
-
-fn apply_material_tint(
-    sampled: vec4<f32>,
-    material_flags: u32,
-    biome_record: u32,
-    local_position: vec3<f32>,
-    normal: vec3<f32>,
-    world_origin: vec3<f32>,
-) -> vec4<f32> {
-    let tint_kind = material_flags & 0x30u;
-    if (tint_kind != 0u) {
-        let tinted = sampled.rgb * blended_biome_tint(
-            tint_kind,
-            material_flags,
-            biome_record,
-            local_position - normal * 0.001,
-            world_origin,
-        ).rgb;
-        if (material_uses_overlay_mask(material_flags)) {
-            // Grass-side alpha is an overlay weight, not transparency. Its
-            // alpha-zero RGB contains the opaque dirt base.
-            return vec4(mix(sampled.rgb, tinted, sampled.a), 1.0);
-        }
-        return vec4(tinted, 1.0);
-    }
-    return vec4(sampled.rgb, 1.0);
 }
 
 fn sample_texture_ref(
@@ -555,54 +478,24 @@ fn sample_texture_ref(
 ) -> vec4<f32> {
     let page = texture_page(texture_ref);
     let layer = texture_layer(texture_ref);
-    @if(ENHANCED)
-    if (page == 0u) {
-        let address = cube_texture_address(block_textures_page_0, texture_ref, uv, uv_dx, uv_dy);
-        return textureSampleGrad(block_textures_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
-    }
-    @if(ENHANCED)
-    if (page == 1u) {
-        let address = cube_texture_address(block_textures_page_1, texture_ref, uv, uv_dx, uv_dy);
-        return textureSampleGrad(block_textures_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
-    }
-    @if(ENHANCED)
-    if (page == 2u) {
-        let address = cube_texture_address(block_textures_page_2, texture_ref, uv, uv_dx, uv_dy);
-        return textureSampleGrad(block_textures_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
-    }
-    @if(ENHANCED)
-    if (page == 3u) {
-        let address = cube_texture_address(block_textures_page_3, texture_ref, uv, uv_dx, uv_dy);
-        return textureSampleGrad(block_textures_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
-    }
-    @if(ENHANCED)
-    let address = cube_texture_address(block_textures_page_4, texture_ref, uv, uv_dx, uv_dy);
-    @if(ENHANCED)
-    return textureSampleGrad(block_textures_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
     // Mips and animation frames interpolate the original encoded texture bytes.
-    @if(!ENHANCED)
     if (page == 0u) {
         let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, uv_dx, uv_dy);
         return textureSampleGrad(native_leaf_textures_page_0, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    @if(!ENHANCED)
     if (page == 1u) {
         let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, uv_dx, uv_dy);
         return textureSampleGrad(native_leaf_textures_page_1, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    @if(!ENHANCED)
     if (page == 2u) {
         let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, uv_dx, uv_dy);
         return textureSampleGrad(native_leaf_textures_page_2, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    @if(!ENHANCED)
     if (page == 3u) {
         let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, uv_dx, uv_dy);
         return textureSampleGrad(native_leaf_textures_page_3, block_sampler, address.uv, layer, address.dx, address.dy);
     }
-    @if(!ENHANCED)
     let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, uv_dx, uv_dy);
-    @if(!ENHANCED)
     return textureSampleGrad(native_leaf_textures_page_4, block_sampler, address.uv, layer, address.dx, address.dy);
 }
 
@@ -613,7 +506,6 @@ fn sample_material_texture_ref(
     uv_dy: vec2<f32>,
     material_flags: u32,
 ) -> vec4<f32> {
-    @if(!ENHANCED)
     if (material_uses_native_leaf_colour(material_flags)) {
         let layer = texture_layer(texture_ref);
         let page = texture_page(texture_ref);
@@ -649,10 +541,6 @@ fn distance_fog_amount(world_position: vec3<f32>) -> f32 {
     );
 }
 
-fn apply_distance_fog(colour: vec3<f32>, world_position: vec3<f32>) -> vec3<f32> {
-    return mix(colour, atmosphere.fog_color_start.rgb, distance_fog_amount(world_position));
-}
-
 // Current atlas creation/upload uses RGBA8_UNORM,
 // and vanilla Metal swapchain uses BGRA8_UNORM.
 // Installed 1.26.51.01 RenderChunk Metal applies palette, AO and lightmap,
@@ -678,11 +566,7 @@ struct CubeMasks {
 }
 
 // Callers supply the UV derivatives from uniform control flow, as browsers require.
-@if(!ENHANCED)
-fn cube_masks(@if(!ENHANCED)
-in: VertexOutput, @if(!ENHANCED)
-uv_dx: vec2<f32>, @if(!ENHANCED)
-uv_dy: vec2<f32>) -> CubeMasks {
+fn cube_masks(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> CubeMasks {
     var masks = CubeMasks(vec3(0.0), 0.0);
     let strength = bitcast<f32>(in.masks.z);
     let uv = clamp(in.uv, vec2(0.0), quad_shape_uv_limit(in.quad_shape));
@@ -771,59 +655,28 @@ sampled: vec4<f32>, @if(ALPHA_TO_COVERAGE)
 flags: u32) -> CutoutSample {
     // World leaves use alpha as a cutoff, then cover every surviving sample.
     // Fractional mip alpha must not turn a dense canopy into partial MSAA coverage.
-    @if(!ENHANCED)
     if (material_uses_native_leaf_colour(flags)) {
         return CutoutSample(select(0.0, 1.0, sampled.a >= TERRAIN_ALPHA_THRESHOLD), sampled);
     }
     let layer = texture_layer(texture_ref);
     let page = texture_page(texture_ref);
-    @if(ENHANCED)
-    if (page == 0u) {
-        let address = cube_texture_address(block_textures_page_0, texture_ref, uv, dx, dy);
-        return cutout_alpha_array(block_textures_page_0, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    if (page == 1u) {
-        let address = cube_texture_address(block_textures_page_1, texture_ref, uv, dx, dy);
-        return cutout_alpha_array(block_textures_page_1, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    if (page == 2u) {
-        let address = cube_texture_address(block_textures_page_2, texture_ref, uv, dx, dy);
-        return cutout_alpha_array(block_textures_page_2, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    if (page == 3u) {
-        let address = cube_texture_address(block_textures_page_3, texture_ref, uv, dx, dy);
-        return cutout_alpha_array(block_textures_page_3, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
-    }
-    @if(ENHANCED)
-    let address = cube_texture_address(block_textures_page_4, texture_ref, uv, dx, dy);
-    @if(ENHANCED)
-    return cutout_alpha_array(block_textures_page_4, address.uv, layer, address.dx, address.dy, sampled, true, TERRAIN_ALPHA_THRESHOLD);
-    @if(!ENHANCED)
     if (page == 0u) {
         let address = cube_texture_address(native_leaf_textures_page_0, texture_ref, uv, dx, dy);
         return cutout_alpha_array(native_leaf_textures_page_0, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     if (page == 1u) {
         let address = cube_texture_address(native_leaf_textures_page_1, texture_ref, uv, dx, dy);
         return cutout_alpha_array(native_leaf_textures_page_1, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     if (page == 2u) {
         let address = cube_texture_address(native_leaf_textures_page_2, texture_ref, uv, dx, dy);
         return cutout_alpha_array(native_leaf_textures_page_2, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     if (page == 3u) {
         let address = cube_texture_address(native_leaf_textures_page_3, texture_ref, uv, dx, dy);
         return cutout_alpha_array(native_leaf_textures_page_3, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
     }
-    @if(!ENHANCED)
     let address = cube_texture_address(native_leaf_textures_page_4, texture_ref, uv, dx, dy);
-    @if(!ENHANCED)
     return cutout_alpha_array(native_leaf_textures_page_4, address.uv, layer, address.dx, address.dy, sampled, !material_uses_native_leaf_colour(flags), TERRAIN_ALPHA_THRESHOLD);
 }
 
@@ -855,9 +708,7 @@ fn sample_cube_texture(in: VertexOutput, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> 
 }
 
 // Mixed records mesh one-block faces the vertex blend owns, so fragments skip the lattice.
-@if(!ENHANCED)
-fn ordinary_cube_tint_gamma(@if(!ENHANCED)
-in: VertexOutput) -> vec3<f32> {
+fn ordinary_cube_tint_gamma(in: VertexOutput) -> vec3<f32> {
     if (in.uniform_tint_gamma.a != 0.0) { return in.uniform_tint_gamma.rgb; }
     var tint_gamma = vec3(1.0);
     let tint_kind = in.material_flags & 0x30u;
@@ -875,33 +726,8 @@ in: VertexOutput) -> vec3<f32> {
 
 // `uv_dx` and `uv_dy` come from the fragment entry, before any discard.
 fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec2<f32>) -> vec4<f32> {
-    @if(ENHANCED)
-    let colour = apply_material_tint(
-        sampled,
-        in.material_flags,
-        in.biome_record,
-        in.local_position,
-        quad_shape_normal(in.quad_shape),
-        round(in.world_position - in.local_position),
-    );
-    @if(ENHANCED)
-    let shaded = shade_surface(
-        colour.rgb,
-        quad_shape_normal(in.quad_shape),
-        in.world_position,
-        in.clip_position.xy,
-        in.lighting,
-        in.sky_light,
-        in.ambient_occlusion,
-        in.surface_class,
-    );
-    @if(ENHANCED)
-    return vec4(apply_distance_fog(shaded, in.world_position), colour.a);
-    @if(!ENHANCED)
     let tint_gamma = ordinary_cube_tint_gamma(in);
-    @if(!ENHANCED)
     let masks = cube_masks(in, uv_dx, uv_dy);
-    @if(!ENHANCED)
     let native_colour = native_masked_cube_colour(
         sampled,
         in.material_flags,
@@ -912,22 +738,5 @@ fn shade_cube(in: VertexOutput, sampled: vec4<f32>, uv_dx: vec2<f32>, uv_dy: vec
         distance_fog_amount(in.world_position),
         masks,
     );
-    @if(!ENHANCED)
     return native_colour;
-}
-
-// Alpha-tested terrain depth; opaque texels cast independently of baked light.
-@if(ENHANCED_SHADOW)
-@fragment
-fn fragment_shadow(@if(ENHANCED_SHADOW)
-in: VertexOutput, @if(ENHANCED_SHADOW)
-@builtin(front_facing) front: bool) {
-    let dx = dpdx(in.uv);
-    let dy = dpdy(in.uv);
-    if (!material_face_is_visible(in.material_flags, front)) { discard; }
-    var sampled = sample_material_texture_ref(in.current_texture, in.uv, dx, dy, in.material_flags);
-    if (in.frame_blend > 0.0) {
-        sampled = mix(sampled, sample_material_texture_ref(in.next_texture, in.uv, dx, dy, in.material_flags), in.frame_blend);
-    }
-    if ((in.material_flags & (1u << 8u)) != 0u && sampled.a < TERRAIN_ALPHA_THRESHOLD) { discard; }
 }

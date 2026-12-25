@@ -146,3 +146,43 @@ fn seated_players_keep_an_explicit_body_rotation_lock() {
         assert_eq!(store.get(1).unwrap().body_yaw, 30.0);
     }
 }
+
+/// A hurt remote player strides half again as hard in Bedrock modes; Java 1.7 limbs keep their own
+/// rule. Leaving the ground changes neither, since vanilla never learns of a remote held jump.
+#[test]
+fn remote_hurt_scales_only_the_bedrock_stride_and_airtime_scales_nothing() {
+    let walk = |hurt_time, on_ground| {
+        let mut actor = TestActor {
+            kind: ActorKind::Player {
+                uuid: [1; 16],
+                username: "Player".into(),
+            },
+            on_ground: Some(on_ground),
+            ..Default::default()
+        };
+        actor.status.hurt_time = hurt_time;
+        let mut actors = HashMap::from([(actor.runtime_id, actor)]);
+        let mut store = ActorAnimationStore::with_assets(
+            crate::test_support::counting_random_assets_for("minecraft:player"),
+        );
+        store.insert(1, 0, &actors[&1]);
+        for _ in 0..10 {
+            actors.get_mut(&1).unwrap().position[0] += 0.3;
+            store.advance_tick(&actors, None, None, true, true, |_| {
+                ActorTickContext::default()
+            });
+        }
+        let java = store.get(1).unwrap().java;
+        let motion = store.rigs.values().next().unwrap().motion;
+        (motion.speed, java.limb_swing, java.limb_amount)
+    };
+    let steady = walk(0, true);
+    assert!(steady.0 > 0.0);
+    assert_eq!(walk(0, false), steady);
+    let hurt = walk(5, true);
+    assert!(
+        (hurt.0 - 1.5 * steady.0).abs() < 1.0e-4,
+        "{hurt:?} vs {steady:?}"
+    );
+    assert_eq!((hurt.1, hurt.2), (steady.1, steady.2));
+}

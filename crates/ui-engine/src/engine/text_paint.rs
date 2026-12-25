@@ -256,12 +256,13 @@ impl<'a> LabelMetrics<'a> {
         request.wrap = TextWrap {
             effect_scale_1024: self.effect_scale_1024(),
             allow_vertical_overflow: true,
-            line_padding_64: (shape.line_padding * f64::from(px) * 64.0).round() as i32,
+            line_padding_65536: (shape.line_padding * f64::from(px) * 65_536.0).round() as i32,
             chop: if shape.hide_hyphen {
                 WordChop::Bare
             } else {
                 WordChop::Hyphen
             },
+            caret_line: shape.caret_line,
             ..request.wrap
         };
         request
@@ -304,9 +305,13 @@ impl<'a> LabelMetrics<'a> {
             scale: f64::from(self.authored_factor),
             line_padding: f64::from(options.line_padding),
             hide_hyphen: options.hide_hyphen,
+            caret_line: false,
         };
         let mut request = self.request(text, f64::from(dest[2] - dest[0]), shape, px);
-        let height_64 = ((dest[3] - dest[1]).max(0.0) * 64.0).round() as u32;
+        // Rounded up past the device scale's 1/65536 precision, so a label at its own measured
+        // height keeps every line.
+        let height = f64::from((dest[3] - dest[1]).max(0.0)) * (1.0 + 1.0 / 65_536.0);
+        let height_64 = (height * 64.0).ceil() as u32;
         request.wrap.max_lines = Some(request.max_lines_in_height(height_64).unwrap_or(1).max(1));
         request.wrap.align = match align {
             TextAlign::Left => TextLineAlign::Left,
@@ -356,7 +361,15 @@ impl Measure<'_, '_> {
         let metrics = label_metrics(self.metrics, self.font, font, shape.scale as f32);
         let request = metrics.request(text, width, shape, self.px);
         match self.layouts.borrow_mut().layout(request) {
-            Ok(layout) => layout.size_64().map(|size| f64::from(size) / 64.0 / px),
+            Ok(layout) => {
+                let [width, height] = layout.size_64().map(|size| f64::from(size) / 64.0 / px);
+                // Images round their size up to whole physical pixels, so a height even 1/64 px
+                // too tall would grow a label's background over the next control.
+                let exact = layout
+                    .device_height()
+                    .map(|height| height / f64::from(self.metrics.gui_scale));
+                [width, exact.unwrap_or(height)]
+            }
             Err(_) => [0.0, 0.0],
         }
     }
@@ -391,6 +404,7 @@ impl TextMeasure for Measure<'_, '_> {
                 scale: 1.0,
                 line_padding: 0.0,
                 hide_hyphen: false,
+                caret_line: false,
             },
         )
     }

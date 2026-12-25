@@ -66,25 +66,18 @@ pub fn import(
             engine_version: render_api::DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION.into(),
         }]
     };
-    let mut next = view.clone();
+    let mut library = Additions::new(view);
     let mut files = Vec::new();
-    let result = (|| {
+    let result: Result<DressingRoomView, String> = (|| {
+        let directory = layout.dressing_room_dir();
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         for input in entries {
             let PreparedSkin { png, mut entry } =
                 prepare_entry(input, |model| geometry_for_view(layout, view, model))?;
-            let digest = entry.path.strip_suffix(".png").unwrap().to_owned();
-            let id = entry.id.clone();
-            if let Some(index) = next.skins.iter().position(|entry| entry.id == id) {
-                next.selected = Some(index);
+            if !library.admit(&entry.id)? {
                 continue;
             }
-            if next.skins.iter().filter(|entry| entry.imported).count() >= MAX_IMPORTED_ITEMS {
-                return Err(format!(
-                    "The skin library already contains {MAX_IMPORTED_ITEMS} imported skins."
-                ));
-            }
-            fs::create_dir_all(layout.dressing_room_dir()).map_err(|error| error.to_string())?;
-            let path = layout.dressing_room_dir().join(format!("{digest}.png"));
+            let path = directory.join(&entry.path);
             write_new(&path, &png, &mut files)?;
             if entry.model == SkinModel::Custom {
                 let geometry = entry.skin.geometry.as_ref().unwrap();
@@ -94,22 +87,86 @@ pub fn import(
                     &mut files,
                 )?;
             }
-            let mut skins = next.skins.to_vec();
             entry.path = path.to_string_lossy().into_owned();
-            skins.push(entry);
-            next.selected = Some(skins.len() - 1);
-            next.skins = skins.into();
+            library.push(entry);
         }
-        save(layout, &next)
+        let next = library.finish(view);
+        save(layout, &next)?;
+        Ok(next)
     })();
-    if result.is_err() {
-        for path in files {
-            let _ = fs::remove_file(path);
+    match result {
+        Ok(next) => {
+            *view = next;
+            Ok(())
         }
-    } else {
-        *view = next;
+        Err(error) => {
+            for path in files {
+                let _ = fs::remove_file(path);
+            }
+            Err(error)
+        }
     }
-    result
+}
+
+/// A library being extended, which replaces the view only once the whole import succeeds.
+pub(super) struct Additions {
+    skins: Vec<DressingRoomSkin>,
+    selected: Option<usize>,
+    /// Imported skins the library held before this import.
+    held: usize,
+    imported: usize,
+}
+
+impl Additions {
+    /// Starts from the skins and selection of `view`.
+    pub(super) fn new(view: &DressingRoomView) -> Self {
+        let held = view.skins.iter().filter(|entry| entry.imported).count();
+        Self {
+            skins: view.skins.to_vec(),
+            selected: view.selected,
+            held,
+            imported: held,
+        }
+    }
+
+    /// Whether to add skin `id`: one already in the library is selected instead.
+    pub(super) fn admit(&mut self, id: &str) -> Result<bool, String> {
+        if let Some(index) = self.skins.iter().position(|entry| entry.id == id) {
+            self.selected = Some(index);
+            return Ok(false);
+        }
+        if self.imported < MAX_IMPORTED_SKINS {
+            return Ok(true);
+        }
+        Err(if self.held < MAX_IMPORTED_SKINS {
+            format!(
+                "Importing this pack would exceed the library's limit of {MAX_IMPORTED_SKINS} \
+                 imported skins. It already contains {}. Delete some skins first.",
+                self.held
+            )
+        } else {
+            format!(
+                "The skin library already contains {MAX_IMPORTED_SKINS} imported skins. \
+                 Delete some skins first."
+            )
+        })
+    }
+
+    /// Adds and selects a skin that [`Self::admit`] accepted.
+    pub(super) fn push(&mut self, entry: DressingRoomSkin) {
+        self.selected = Some(self.skins.len());
+        self.imported += 1;
+        self.skins.push(entry);
+    }
+
+    /// Returns `view` with the extended library and its new selection.
+    pub(super) fn finish(self, view: &DressingRoomView) -> DressingRoomView {
+        DressingRoomView {
+            skins: self.skins.into(),
+            selected: self.selected,
+            ..view.clone()
+        }
+    }
 }
 
 /// Tracks only newly created immutable files, so rollback cannot delete an older import.

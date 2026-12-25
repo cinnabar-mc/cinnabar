@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::{Components, descendant, text_of};
 use crate::input::HitRegion;
+use crate::label::LabelShape;
 use crate::layout::{LaidOut, TextMeasure};
 use crate::widgets::bound_bool;
 
@@ -14,6 +15,8 @@ pub const CARET_BLINK_SECONDS: f64 = 0.3;
 pub const CARET_GLYPH: char = '_';
 /// The bag property a text target reads for its caret blink.
 pub(crate) const CARET_PROPERTY: &str = "#text_edit_caret";
+/// The bag property set on an edit box and its text target while the box is selected.
+pub(crate) const SELECTED_PROPERTY: &str = "#text_edit_selected";
 
 /// `text_type`: the platform keyboard mode the box asks for; physical-keyboard
 /// characters are not filtered by it.
@@ -36,8 +39,8 @@ pub struct EditMeta {
     pub constrain_to_rect: bool,
     pub text_type: TextType,
     pub keyboard_buffer: Option<String>,
-    /// Key and `[w, h]` of the `text_control` label.
-    pub text_target: Option<(String, [f64; 2])>,
+    /// Key, `[w, h]` and glyph scale of the `text_control` label.
+    pub text_target: Option<(String, [f64; 2], f64)>,
     pub placeholder: Option<String>,
     pub can_be_deselected: bool,
     pub always_listening: bool,
@@ -71,7 +74,10 @@ impl EditMeta {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_owned(),
-            text_target: text_node.map(|n| (n.key.clone(), [n.rect.w, n.rect.h])),
+            text_target: text_node.map(|n| {
+                let scale = crate::label::font_scale(n.control);
+                (n.key.clone(), [n.rect.w, n.rect.h], scale)
+            }),
             placeholder: target("place_holder_control").map(|n| n.key.clone()),
             can_be_deselected: bound_bool(control, "#can_be_deselected")
                 .or_else(|| bound_bool(control, "can_be_deselected"))
@@ -85,7 +91,8 @@ impl EditMeta {
     }
 
     /// Whether `text` fits: no more characters than `max_length`, and with
-    /// `constrain_to_rect` no taller, wrapped, than the text target.
+    /// `constrain_to_rect` no taller, wrapped, than the text target. As in Bedrock, the target's
+    /// line padding does not count.
     pub fn fits(&self, text: &str, measure: Option<&dyn TextMeasure>) -> bool {
         if text.chars().count() as i64 > self.max_length {
             return false;
@@ -94,8 +101,14 @@ impl EditMeta {
             return true;
         }
         match (&self.text_target, measure) {
-            (Some((_, [width, height])), Some(measure)) => {
-                measure.wrapped(text, *width)[1] <= *height
+            (Some((_, [width, height], scale)), Some(measure)) => {
+                let shape = LabelShape {
+                    scale: *scale,
+                    line_padding: 0.0,
+                    hide_hyphen: false,
+                    caret_line: true,
+                };
+                measure.label(text, Some(*width), shape)[1] <= *height
             }
             (None, _) => false,
             (Some(_), None) => true,
@@ -192,10 +205,10 @@ pub(super) fn write_text(
     let Some(meta) = &region.widget.edit else {
         return;
     };
-    components.write(&region.key, "#text_edit_selected", Value::Bool(selected));
-    if let Some((target, _)) = &meta.text_target {
+    components.write(&region.key, SELECTED_PROPERTY, Value::Bool(selected));
+    if let Some((target, ..)) = &meta.text_target {
         components.write(target, "text", Value::String(text.to_owned()));
-        components.write(target, "#text_edit_selected", Value::Bool(selected));
+        components.write(target, SELECTED_PROPERTY, Value::Bool(selected));
         components.write(target, CARET_PROPERTY, Value::Bool(selected));
     }
     if let Some(placeholder) = &meta.placeholder {
@@ -284,7 +297,7 @@ mod tests {
     fn constrained_boxes_reject_overflowing_text() {
         let boxed = EditMeta {
             constrain_to_rect: true,
-            text_target: Some(("/t".into(), [30.0, 10.0])),
+            text_target: Some(("/t".into(), [30.0, 10.0], 1.0)),
             ..meta(100)
         };
         assert!(boxed.fits("abcde", Some(&Wide)));

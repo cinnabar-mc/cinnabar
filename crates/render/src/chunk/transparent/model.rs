@@ -241,7 +241,6 @@ impl Default for TransparentSortRuntime {
             manifest: None,
             ref_ceiling: MAX_TRANSPARENT_DRAW_REFS,
             last_ceiling_log: None,
-            direct_order_independent: false,
         }
     }
 }
@@ -365,18 +364,7 @@ pub(in crate::chunk) fn transparent_model_draw_candidate(
         total + Vec3::new(f32::from(x), f32::from(y), f32::from(z))
     }) / (4.0 * 256.0);
     if encoded_quad > meshing::surface::QUAD_INDEX_MASK {
-        let tile = (encoded_quad >> meshing::surface::TILE_SHIFT) & meshing::surface::TILE_MASK;
-        let border = (encoded_quad >> meshing::surface::BORDER_SHIFT) as f32 / 256.;
-        let edges = [0., border, 1. - border, 1.];
-        let u = (tile % 3) as usize;
-        let v = (tile / 3) as usize;
-        if u >= 3 || v >= 3 {
-            return None;
-        }
-        let mid = [
-            (edges[u] + edges[u + 1]) * 0.5,
-            (edges[v] + edges[v + 1]) * 0.5,
-        ];
+        let mid = draw_ref.surface_patch()?.centre();
         match quad.flags & assets::MODEL_QUAD_FLAG_FACE_MASK {
             1 | 2 => {
                 centroid.x = mid[0];
@@ -636,7 +624,7 @@ fn scan_visible_models(
 }
 
 /// Extracted cameras that have a visible-entity list to sort for.
-type SortViews<'w, 's> = Query<
+pub(super) type SortViews<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static ExtractedView),

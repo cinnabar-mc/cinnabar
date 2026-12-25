@@ -19,6 +19,8 @@ impl ActorStore {
         if !self.admit_local_vehicle_move(&movement) {
             return ActorApplyResult::Updated;
         }
+        // A held hook keeps its poses, so its line does not swing out to the server's position.
+        let snaps = movement.teleported && !self.holds_fishing_hook(movement.runtime_id);
         let Some(actor) = self.actors.get_mut(&movement.runtime_id) else {
             return ActorApplyResult::MissingActor;
         };
@@ -129,7 +131,7 @@ impl ActorStore {
                 received,
                 duration,
                 movement.interpolation.force_completion,
-                movement.teleported,
+                snaps,
             );
         }
         actor.movement_revision = sequence;
@@ -145,9 +147,6 @@ impl ActorStore {
         }
         if movement.teleported {
             self.animation.mark_reset(movement.runtime_id);
-            if let Some(lifetime) = self.lifetime(movement.runtime_id) {
-                self.actions.reset_on_teleport(lifetime);
-            }
         }
         ActorApplyResult::Updated
     }

@@ -4,13 +4,13 @@ use super::{
     AppWorldState, flush_sub_chunk_requests, local_retention, sub_chunk_request_center,
     synchronize_terrain_generation,
 };
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     log::info,
     prelude::{DetectChangesMut, Local, Res, ResMut, Time, Vec3},
     time::Virtual,
 };
 use chunk_pipeline::{WorldMeshChange, WorldStream};
+use client_packs::resource_packs::PackApplication;
 use client_presentation::local_player::LocalViewPose;
 use client_runtime::{
     ingress::OUTBOUND_SEND_BUDGET_PER_FRAME,
@@ -156,7 +156,6 @@ pub(crate) fn drive_world_stream(
         #[cfg(feature = "acceptance")]
         if let Some(latency) = acceptance.acknowledge_mutation(
             acknowledgement.key,
-            acknowledgement.token.generation,
             acknowledgement.token.dirty_since,
             acknowledgement.applied_at,
             mutation_cohort,
