@@ -320,8 +320,8 @@ impl ActorAnimationStore {
         let skeletons = state
             .skin_skeleton()
             .map_or(&[][..], |skin| &skin.prepared.layers);
-        let mut layers = Vec::with_capacity(state.skin_layers.len());
-        for (index, layer) in state.skin_layers.iter().enumerate() {
+        let mut layers = Vec::with_capacity(state.skin.layers.len());
+        for (index, layer) in state.skin.layers.iter().enumerate() {
             let skeleton = skeletons.iter().find(|skeleton| skeleton.poses(layer))?;
             let mut layer_targets = std::mem::take(&mut cache.targets);
             let written = targets(&skeleton.names, &skeleton.rest, &mut layer_targets);

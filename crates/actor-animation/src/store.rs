@@ -543,7 +543,7 @@ impl ActorAnimationStore {
             skin_mesh: state
                 .skin_skeleton()
                 .and_then(|skeleton| skeleton.prepared.mesh.as_ref()),
-            skin_layers: &state.skin_layers,
+            skin_layers: &state.skin.layers,
             hand: state.hand_phases(),
             main_hand_equipped: state.equipped_main.0.as_deref(),
             item_animation: state.hand_phases().map(ItemAnimationState::from),

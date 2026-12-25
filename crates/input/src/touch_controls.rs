@@ -5,6 +5,12 @@ use crate::{MAX_TOUCH_CONTACTS, TouchContact, touch};
 /// Normalized viewport distance an action-button finger must move before drag-to-look engages.
 pub const ACTION_BUTTON_DRAG_DEADZONE: f32 = 0.012;
 
+/// Physical pixels from the stick's centre within which a finger does not move the player.
+const STICK_DEAD_ZONE: f32 = 25.0;
+
+/// Share of each stick axis that follows the drag's direction instead of its distance.
+const STICK_BEND: f32 = 0.3;
+
 /// A control's activation rectangle in normalized viewport coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchBounds {
@@ -38,6 +44,41 @@ impl TouchBounds {
             delta = [delta[0] / magnitude, delta[1] / magnitude];
         }
         delta
+    }
+
+    /// The movement a stick finger at `position` asks for on a `viewport` of physical pixels,
+    /// positive X right and positive Y forward; it can exceed unit length. The sprint button
+    /// makes any forward or backward drag full, which keeps it within 45 degrees of straight.
+    fn stick_movement(
+        self,
+        position: [f32; 2],
+        viewport: [f32; 2],
+        sprint_button: bool,
+    ) -> [f32; 2] {
+        let length = |[x, y]: [f32; 2]| (x * x + y * y).sqrt();
+        let [right, down]: [f32; 2] = std::array::from_fn(|axis| {
+            (position[axis] - (self.min[axis] + self.max[axis]) * 0.5) * viewport[axis]
+        });
+        let offset = [right, -down];
+        let distance = length(offset);
+        if distance <= STICK_DEAD_ZONE {
+            return [0.0; 2];
+        }
+        let radius = (self.max[0] - self.min[0]) * 0.5 * viewport[0];
+        let travel = radius - STICK_DEAD_ZONE;
+        let mut tilt = offset.map(|axis| axis / distance);
+        if travel > 0.0 {
+            let past = distance.min(radius) - STICK_DEAD_ZONE;
+            tilt = tilt.map(|axis| axis * past / travel);
+        }
+        if sprint_button && tilt[1] != 0.0 {
+            tilt[1] = tilt[1].signum();
+        }
+        let magnitude = length(tilt);
+        tilt.map(|axis| {
+            let bend = axis / magnitude * STICK_BEND;
+            bend + (1.0 - bend.abs()) * axis
+        })
     }
 
     /// The D-pad cell under `position` as (column, row) from the top left, in thirds.
@@ -89,6 +130,8 @@ struct CapturedContact {
 #[derive(Clone, Debug, Default)]
 pub struct TouchControlState {
     contacts: Vec<CapturedContact>,
+    /// The stick last pressed, kept for its finger's final sample.
+    stick: Option<TouchBounds>,
 }
 
 impl TouchControlState {
@@ -135,7 +178,28 @@ impl TouchControlState {
         };
         contact.steer_dpad();
         self.contacts.push(contact);
+        if let Some(region) = region.filter(|region| region.hit_id == touch::JOYSTICK) {
+            self.stick = Some(region.bounds);
+        }
         region.is_some()
+    }
+
+    /// Replaces a stick sample's drawn deflection with the movement to route, on a `viewport`
+    /// of physical pixels. `sprint_button` is the state the last movement tick used.
+    #[must_use]
+    pub fn shape_stick(
+        &self,
+        sample: TouchContact,
+        viewport: [f32; 2],
+        sprint_button: bool,
+    ) -> TouchContact {
+        match self.stick {
+            Some(stick) if sample.hit_id == Some(touch::JOYSTICK) => TouchContact {
+                delta: stick.stick_movement(sample.position, viewport, sprint_button),
+                ..sample
+            },
+            _ => sample,
+        }
     }
 
     /// Moves a tracked finger, accumulating look motion; an invalid position releases it.

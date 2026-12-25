@@ -187,8 +187,7 @@ pub(super) fn resolve_binding(
             attack_time: 0.0,
             arm_height: 0.0,
         }; 2],
-        skin: None,
-        skin_layers: Vec::new(),
+        skin: Default::default(),
         variables,
         replay: None,
         complete_spear_variables: super::spear::needs_completion(

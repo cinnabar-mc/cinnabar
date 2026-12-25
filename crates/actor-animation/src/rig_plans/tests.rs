@@ -96,6 +96,7 @@ pub(crate) fn with_controller(mut compiled: CompiledEntityAssets) -> CompiledEnt
     compiled.controller_animations = vec![EntityControllerAnimation {
         target: EntityControllerAnimationTarget::Clip(0),
         weight: None,
+        alias: None,
     }]
     .into();
     compiled.rig_controllers = vec![EntityRigControllerBinding {

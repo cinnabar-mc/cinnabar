@@ -449,7 +449,7 @@ id = "actors-server-skins"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/client-world/src/actor_store/player_appearance.rs", "crates/client-world/src/actor_store/skin_update.rs", "crates/actor-animation/src/skin_preparation.rs"]
-summary = "Server-modified skins, including standard 64-pixel ones and those a server gives the local player, and received skin transparency lack in-game qualification."
+summary = "Server-modified skins, including standard 64-pixel ones and those a server gives the local player, received skin transparency and the animations skins replace lack in-game qualification."
 closes_when = "Matched in-game captures pass."
 
 [[gap]]
@@ -459,6 +459,22 @@ gate = "P4.3-RIGS"
 paths = ["crates/actor-animation/src/skin.rs", "crates/assets/src/skin_geometry.rs"]
 summary = "Persona skins, which draw the sender's assembled image instead of vanilla's own piece rebuild, animated faces and the fallback for an unloadable skin have no retail comparison."
 closes_when = "Each matches retail."
+
+[[gap]]
+id = "actors-skin-pack-animations"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/launcher/src/skin_import.rs"]
+summary = "Importing a skin pack refuses skins that declare `animations` and ignores the legacy model flags, such as `animationArmsOutFront`, that retail turns into them."
+closes_when = "Both import, and other players receive the animations."
+
+[[gap]]
+id = "actors-skin-patch-fields"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/skin/clips.rs", "crates/assets/src/skin_geometry.rs"]
+summary = "A skin's resource patch cannot replace animation controllers, hide armor, disable attachables or unlight the held item, and it cannot name an animation that only another entity plays."
+closes_when = "Each field acts as in retail and any pack animation resolves."
 
 [[gap]]
 id = "actors-controller-instances"
@@ -523,6 +539,14 @@ gate = "P4.3-RIGS"
 paths = ["crates/client-presentation/src/actor_publication/carried_blocks.rs"]
 summary = "Endermen's carried blocks and snow-golem pumpkins are unverified for the hurt overlay, invisible carriers, per-layer material and tint, and the pumpkin's part under other geometry."
 closes_when = "A retail capture settles each."
+
+[[gap]]
+id = "actors-falling-block-tint"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/dropped_items.rs"]
+summary = "Falling blocks tint grass, foliage and water with fixed colours that have no retail comparison."
+closes_when = "A retail capture of a falling grass block confirms or replaces them."
 
 [[gap]]
 id = "actors-minecart-blocks"
