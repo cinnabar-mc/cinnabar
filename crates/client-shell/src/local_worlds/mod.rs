@@ -96,9 +96,15 @@ impl LocalWorlds {
     /// Drops the worker and closes the open world, whose route left with the old core.
     pub fn detach(&mut self) {
         // Revoked first, so a request the worker already took cannot reopen the world.
-        if let Some(client) = self.client.take() {
+        if let Some(client) = &self.client {
             client.revoke();
         }
+        // A finished import or export keeps its answer. Any other is dropped, so a world that just
+        // opened is not joined after it closes below.
+        if self.menu.screen() == Screen::Importing || self.menu.exporting() {
+            self.pump();
+        }
+        self.client = None;
         self.end_transfer();
         if let Some(manager) = &self.manager {
             manager.close();

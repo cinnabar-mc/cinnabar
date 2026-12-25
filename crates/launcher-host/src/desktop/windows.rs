@@ -81,13 +81,12 @@ pub fn physical_memory() -> Option<u64> {
 }
 
 /// Shows the Save dialog; `Ok(None)` on cancel, `Err` with the dialog error code on failure.
-/// `filter` has the same double-NUL-terminated format as `pick_file`. The dialog adds `extension`
-/// to a name typed without one before it asks about replacing a file.
+/// `filter` has the same double-NUL-terminated format as `pick_file`. A name typed without an
+/// extension is returned without one.
 pub fn pick_save_file(
     title: &str,
     default_name: &str,
     filter: &str,
-    extension: &str,
 ) -> Result<Option<PathBuf>, u32> {
     let filter = super::windows_filter::encode(filter).map_err(|()| ERROR_INVALID_PARAMETER)?;
     let _apartment = ComApartment::enter();
@@ -96,7 +95,6 @@ pub fn pick_save_file(
     let def_units = wide(default_name);
     let copy_len = def_units.len().min(file.len() - 1);
     file[..copy_len].copy_from_slice(&def_units[..copy_len]);
-    let extension = wide(extension);
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         lpstrFilter: filter.as_ref().map_or(ptr::null(), |units| units.as_ptr()),
@@ -104,7 +102,8 @@ pub fn pick_save_file(
         lpstrFile: file.as_mut_ptr(),
         nMaxFile: file.len() as u32,
         lpstrTitle: title.as_ptr(),
-        lpstrDefExt: extension.as_ptr(),
+        // Only three characters of a default extension are appended, cutting `mcworld` short.
+        lpstrDefExt: ptr::null(),
         Flags: OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT,
         ..Default::default()
     };

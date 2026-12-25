@@ -441,7 +441,7 @@ fn import_files(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{thumbnail_tests::queued_worlds, *};
     use launcher::local_worlds::world::{Generator, NewWorld};
 
     /// A metadata write failure restores the saved selection without leaving world settings.
@@ -529,6 +529,89 @@ mod tests {
             )
         });
         assert_eq!(manager.status().state, bridge::WorldState::Idle);
+    }
+
+    /// An archive saved before a detach is reported as saved; an export it cuts off has failed.
+    #[test]
+    fn a_detach_fails_only_an_unfinished_export() {
+        use launcher::local_worlds::{
+            model::{Input, Screen},
+            world::World,
+        };
+        let dir = tempfile::tempdir().expect("worlds folder");
+        let manager =
+            launcher_host::local_worlds::open_store(dir.path().join("worlds")).expect("manager");
+        let world = manager
+            .create(&NewWorld {
+                name: "Home".into(),
+                ..NewWorld::default()
+            })
+            .expect("create");
+        let renamed = World {
+            name: "Renamed".into(),
+            ..world.clone()
+        };
+        let saved = dir.path().join("Home.mcworld");
+        for (name, answer, screen, exported) in [
+            (
+                "Home",
+                Event::Exported(Some(saved.clone())),
+                Screen::ExportSucceeded,
+                Some(saved),
+            ),
+            // Only the save ahead of the export finished.
+            ("Renamed", Event::Updated(renamed), Screen::Error, None),
+        ] {
+            let (mut worlds, _requests, replies) =
+                queued_worlds(manager.clone(), dir.path().join("no-core-here"));
+            worlds.menu.apply(Event::Listed(vec![world.clone()]));
+            worlds.menu.update(Input::BeginEdit(0));
+            worlds.menu.update(Input::SetEditName(name.to_owned()));
+            worlds.menu.update(Input::Export);
+            assert!(worlds.menu.exporting());
+            replies
+                .send(Reply {
+                    event: answer,
+                    thumbnails: Vec::new(),
+                })
+                .expect("queue the answer");
+            worlds.detach();
+            assert_eq!(worlds.menu.screen(), screen);
+            assert_eq!(worlds.menu.view().exported, exported);
+            assert!(!worlds.menu.busy() && !worlds.menu.exporting());
+        }
+    }
+
+    /// A world that finished opening just before a detach is closed by it, so it is not joined.
+    #[test]
+    fn a_detach_never_hands_off_the_world_it_closes() {
+        use launcher::local_worlds::{model::Input, world::WorldStatus};
+        let dir = tempfile::tempdir().expect("worlds folder");
+        let manager =
+            launcher_host::local_worlds::open_store(dir.path().join("worlds")).expect("manager");
+        let world = manager
+            .create(&NewWorld {
+                name: "Home".into(),
+                ..NewWorld::default()
+            })
+            .expect("create");
+        let (mut worlds, _requests, replies) =
+            queued_worlds(manager.clone(), dir.path().join("no-core-here"));
+        worlds.menu.apply(Event::Listed(vec![world.clone()]));
+        worlds.menu.update(Input::Play);
+        let event = Event::Status(WorldStatus {
+            state: bridge::WorldState::Running,
+            world_id: Some(world.id),
+            ..manager.status()
+        });
+        replies
+            .send(Reply {
+                event,
+                thumbnails: Vec::new(),
+            })
+            .expect("queue the answer");
+        worlds.detach();
+        assert_eq!(worlds.take_ready(), None);
     }
 
     /// A pending poll must not hold a later settings request until its timeout.

@@ -96,6 +96,8 @@ pub(super) fn export(
         .zip
         .finish()
         .map_err(|error| failed(format!("finish world export: {error}")))?;
+    // Synced before the last check, so a cancel during a slow sync still saves nothing.
+    partial.as_file().sync_all().map_err(unwritable)?;
     if cancelled() {
         return Err(WorldError::Cancelled);
     }

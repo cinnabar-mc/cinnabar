@@ -59,18 +59,14 @@ fn with_extension(filter: &Filter, path: PathBuf) -> Result<PathBuf, String> {
 fn save_dialog(filter: &Filter, default_name: &str) -> Result<Option<PathBuf>, String> {
     #[cfg(windows)]
     {
-        super::windows::pick_save_file(
-            filter.title,
-            default_name,
-            &windows_filter(filter),
-            filter.extensions[0],
+        super::windows::pick_save_file(filter.title, default_name, &windows_filter(filter)).map_err(
+            |code| {
+                format!(
+                    "File picker failed (error {code:#x}). {}",
+                    filter.unavailable_hint
+                )
+            },
         )
-        .map_err(|code| {
-            format!(
-                "File picker failed (error {code:#x}). {}",
-                filter.unavailable_hint
-            )
-        })
     }
     // The document picker only opens files.
     #[cfg(target_os = "android")]
@@ -231,10 +227,18 @@ fn output_paths(output: &[u8]) -> Vec<PathBuf> {
 }
 
 /// Reads a Save tool's one path. The tool adds only the final newline; any other is in the path.
+/// Unix keeps the path's exact bytes, which need not be UTF-8.
 #[cfg(any(not(any(windows, target_os = "android", target_os = "macos")), test))]
 fn output_path(output: &[u8]) -> Option<PathBuf> {
     let path = output.strip_suffix(b"\n").unwrap_or(output);
-    (!path.is_empty()).then(|| PathBuf::from(String::from_utf8_lossy(path).into_owned()))
+    if path.is_empty() {
+        return None;
+    }
+    #[cfg(unix)]
+    let path = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(path.to_vec());
+    #[cfg(not(unix))]
+    let path = String::from_utf8_lossy(path).into_owned();
+    Some(PathBuf::from(path))
 }
 
 /// Save dialog tools in fallback order.
@@ -436,6 +440,29 @@ mod tests {
         );
         assert_eq!(output_path(b"\n"), None);
         assert_eq!(output_path(b""), None);
+    }
+
+    /// Replacing a legacy-encoded byte would save to a path the user never chose.
+    #[cfg(unix)]
+    #[test]
+    fn a_save_tools_path_keeps_bytes_that_are_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let world = Filter {
+            extensions: &["mcworld"],
+            ..PACKS
+        };
+        let cases: [(&[u8], &[u8]); 2] = [
+            (
+                b"/exports/Caf\xe9/Home\xff.mcworld\n",
+                b"/exports/Caf\xe9/Home\xff.mcworld",
+            ),
+            (b"/exports/Caf\xe9/Home\n", b"/exports/Caf\xe9/Home.mcworld"),
+        ];
+        for (output, saved) in cases {
+            let path = with_extension(&world, output_path(output).unwrap()).unwrap();
+            assert_eq!(path.as_os_str().as_bytes(), saved);
+        }
     }
 
     /// A completed name was never confirmed in the dialog, so it must not replace a file.

@@ -110,9 +110,11 @@ the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest
 
 On desktop, Edit world saves a closed world to a `.mcworld` file. Unsaved edits are saved first. The
 archive takes its name, game mode, difficulty and options from the saved settings, and leaves the
-world's own files alone. A world that is open or saving is refused, and nothing opens or changes it
-until the export ends. The file is replaced whole or not at all; a file that cannot be read fails
-the export. Importing the result into retail Minecraft is unverified.
+world's own files alone. A `level.dat` larger than 1 MiB is copied unpatched, so it can hold older
+settings and only `levelname.txt` carries the current name. A world that is open or saving is
+refused, and nothing opens or changes it until the export ends. The file is replaced whole or not at
+all; a file that cannot be read fails the export. Importing the result into retail Minecraft is
+unverified.
 
 ## BDS acquisition
 
