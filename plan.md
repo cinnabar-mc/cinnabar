@@ -497,6 +497,11 @@ Crowds and mobs:
   performance qualification of body composition.
 - Open: matched snow-golem [arm geometry](docs/reference/snow-golem-rendering.md), turning, lighting
   and depth qualification, and ocelots' moving-state visuals (captures confirm the sitting pose).
+- Burning tint: the controller's fire colour or the default pulse, after damage and before the
+  overlay; never on thrown tridents, worn armor or held items. Incomplete: charged blazes, magma
+  cubes, shulker bullets and wither skulls follow the plain burning flag where native overrides it,
+  and the first-person arm stays untinted while burning. Open: matched retail captures. The tint
+  does not follow the combat animation setting.
 
 Equipment and attachables:
 

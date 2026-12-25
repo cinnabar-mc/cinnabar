@@ -68,6 +68,7 @@ impl ActorAnimationStore {
         };
         let Some(frame) = state.render_frame.as_ref().filter(|frame| {
             (partial_tick > 0.0
+                || (actor.shows_fire() && actor.shows_damage())
                 || state.samples_camera_poses
                 || state.samples_swing_poses
                 || frame.needs_swell_sampling(actor)
@@ -114,7 +115,7 @@ impl ActorAnimationStore {
         let local_walk = frame.samples_local_walk(state);
         let walk_changed = frame.needs_walk_sampling() || local_walk;
         let motion_changed = swell_changed || rotation_changed || walk_changed;
-        if !state.samples_render_frames && !swing_changed && !motion_changed {
+        if !state.samples_layers(actor) && !swing_changed && !motion_changed {
             return Some(completed());
         }
         let camera_inputs_changed = std::iter::once(&frame.motion)
