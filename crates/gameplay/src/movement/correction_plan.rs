@@ -128,6 +128,7 @@ impl MovementTicker {
                 PlayerInputFlags::MISSED_SWING,
                 PlayerInputFlags::START_USING_ITEM,
                 PlayerInputFlags::EMOTING,
+                PlayerInputFlags::SWAP_OFFHAND,
             ]
             .into_iter()
             .fold(*flags, |flags, bit| {
