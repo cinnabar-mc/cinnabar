@@ -106,6 +106,8 @@ impl SettingsOptions {
         });
         validated.server_list = saved.server_list;
         validated.set_touch_layout(saved.touch_layout);
+        saved.touch_profiles.validate();
+        validated.touch_profiles = saved.touch_profiles;
         if let Some(slots) = saved.emote_slots {
             validated.set_emote_slots(slots);
         }

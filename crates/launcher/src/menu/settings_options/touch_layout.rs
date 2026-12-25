@@ -1,6 +1,12 @@
 //! Saved touch-control placements: positions as fractions of available safe-screen travel, plus
 //! optional uniform size multipliers.
+mod code;
+mod profiles;
+
 use super::SettingsOptions;
+pub use code::{MAX_TOUCH_CODE_BYTES, TouchCodeError};
+pub(super) use profiles::TouchProfiles;
+pub use profiles::{TouchProfile, TouchSetup};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ui::mod_touch::TOUCH_CONTROL_SCALE;
@@ -171,6 +177,40 @@ impl SettingsOptions {
         self.touch_layout = layout;
     }
 }
+
+/// A read-only touch-layout preview shown in Settings.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TouchLayoutPreview {
+    Share,
+    Import(TouchSetup),
+}
+
+/// What a touch-layout control in Settings does when pressed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TouchLayoutAction {
+    Select(TouchProfile),
+    /// Swaps in the setup from before the last switch, saved edit or import.
+    Restore,
+    Share,
+    EnterCode,
+    Paste,
+    PreviewCode,
+    Copy,
+    Apply,
+    ClosePreview,
+}
+
+/// Transient state for the touch-layout controls in Settings.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct TouchLayoutView {
+    pub code: String,
+    pub error: Option<TouchCodeError>,
+    pub preview: Option<TouchLayoutPreview>,
+    /// Whether this host can copy and paste codes.
+    pub clipboard: bool,
+    pub copied: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,9 +9,12 @@ pub const MAX_BLOCK_BREAK_DISTANCE: f32 = 16.;
 mod terrain_limits;
 pub mod terrain_surface;
 pub use terrain_limits::{
-    MAX_TERRAIN_BOXES, MAX_TERRAIN_CELLS, MAX_TERRAIN_DISTANCE, MAX_TERRAIN_EXTENT,
-    MAX_TERRAIN_FRAME_CELLS, MAX_TERRAIN_METADATA_BYTES, MAX_TERRAIN_QUERIES,
-    MAX_TERRAIN_RESPONSE_BYTES,
+    MAX_BLOCK_IDENTIFIER_BYTES, MAX_FOUND_BLOCK_IDENTIFIERS, MAX_FOUND_BLOCKS,
+    MAX_TERRAIN_BLOCK_ENTITY_BYTES, MAX_TERRAIN_BOXES, MAX_TERRAIN_CELLS, MAX_TERRAIN_COLUMN_BYTES,
+    MAX_TERRAIN_COLUMN_EXTENT, MAX_TERRAIN_DISTANCE, MAX_TERRAIN_EXTENT, MAX_TERRAIN_FRAME_CELLS,
+    MAX_TERRAIN_FRAME_COLUMN_LISTS, MAX_TERRAIN_FRAME_COLUMNS, MAX_TERRAIN_METADATA_BYTES,
+    MAX_TERRAIN_QUERIES, MAX_TERRAIN_RESPONSE_BYTES, MAX_TERRAIN_RETAINED_COLUMN_BYTES,
+    MAX_TERRAIN_STATE_BYTES,
 };
 
 mod guest;
@@ -177,13 +180,6 @@ pub use render_limits::{
 
 /// Most full-block highlights one native render scene draws.
 pub const MAX_BLOCK_HIGHLIGHTS: usize = 1024;
-/// Most positions one `terrain.find-blocks` call returns, nearest first; it matches the
-/// highlight capacity so one search can fill a scene.
-pub const MAX_FOUND_BLOCKS: usize = MAX_BLOCK_HIGHLIGHTS;
-/// Most block identifiers one `terrain.find-blocks` search matches.
-pub const MAX_FOUND_BLOCK_IDENTIFIERS: usize = 8;
-/// Longest namespaced block identifier a block search accepts.
-pub const MAX_BLOCK_IDENTIFIER_BYTES: usize = 128;
 
 /// The `extension` world: HUD label, input, visual time, gameplay, panel, settings, events and
 /// render. The package also defines `player-mod`, whose types and links reach other packages.

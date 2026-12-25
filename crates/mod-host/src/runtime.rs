@@ -727,6 +727,13 @@ impl Instance {
         }
     }
 
+    /// The column subscriptions, for the client to refresh before this frame's callback.
+    pub(super) fn column_subscriptions(
+        &mut self,
+    ) -> &mut [(crate::ColumnRequest, crate::terrain_columns::ColumnSample)] {
+        &mut self.store.data_mut().terrain.columns.committed
+    }
+
     pub(super) fn terrain_subscriptions(&self) -> usize {
         self.store.data().terrain.subscriptions.len()
     }

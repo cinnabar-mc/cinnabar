@@ -11,7 +11,7 @@ Depending on the grants it holds, a mod can:
 - react to local input, reserve keys, and show touch buttons;
 - change local presentation: HUD labels and surfaces, nametag style, visibility rules and annotations, actor tints including the hurt flash, tooltip lines, clickable chat actions, visual time and weather;
 - move the camera, submit movement and item-use intents, and request granted commands;
-- draw in the world with bounded primitives, retained geometry and sandboxed post-process passes, and read nearby terrain;
+- draw in the world with bounded primitives, retained geometry and sandboxed post-process passes, and read loaded terrain;
 - store its own settings in a small companion file.
 
 Personal mods have no direct world-editing API. Server guests can change their server's world. Raw packet access needs its own `packets` grant, whether for a packet mod or for an ordinary mod that also handles packets. The rules are covered in [Packet mods](guides/packet-mods.md).

@@ -68,7 +68,7 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | World primitives and post passes | WIT `render`; [render example](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/render-sample) |
 | Retained world drawing | [drawing WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/deps/world-draw/drawing.wit); separate material/depth/post/through-wall grants |
 | Entity masks | [Mask reference](entity-masks.md) |
-| Nearby terrain | [Terrain reference](terrain.md) |
+| Loaded terrain, near the player or as whole columns at any distance | [Terrain reference](terrain.md) |
 | Block search and fullbright | `terrain.find-blocks` drawn with world drawing; `environment.set-fullbright` |
 | Attack/use filtering | Opt-in `filter-actions` export through `mod_api::filtered_player_mod`; `controls` |
 | Sound playback and filtering | `audio` grants [`gameplay.play-sound`](../reference/gameplay.md#play-sound) for nonempty names using only `[a-z0-9._-]` and [`handle-sound`](../guides/presentation.md#sounds) for cancellation |

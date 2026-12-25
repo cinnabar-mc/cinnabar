@@ -68,6 +68,20 @@ summary = "Insets from the hidden iOS UIWindow and menu rendering around Android
 closes_when = "Phone captures show inset controls and edge-to-edge backdrops at launch, after rotation and after iOS scene reconnection."
 
 [[gap]]
+id = "platform-touch-layout-sharing"
+kind = "unverified"
+paths = ["crates/client-shell/src/menu/touch_layout.rs", "crates/oreui/src/touch_layout_preview.rs", "packaging/android/CinnabarActivity.java"]
+summary = "Touch layout slots, typed share codes, sharing by screenshot, the Android clipboard and four simultaneous contacts are unverified on physical phones."
+closes_when = "A layout shared from one phone is previewed, applied and played with on an Android phone and an iPhone."
+
+[[gap]]
+id = "platform-touch-layout-preview"
+kind = "defect"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/touch_controls/preview.rs"]
+summary = "The import preview leaves out the hotbar and mod buttons, so it cannot warn when an imported control covers them."
+closes_when = "The preview checks imported controls against both."
+
+[[gap]]
 id = "platform-android-display"
 kind = "defect"
 paths = ["crates/client-shell/src/settings_runtime/device_render_distance.rs"]
