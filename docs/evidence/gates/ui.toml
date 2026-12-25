@@ -429,6 +429,14 @@ summary = "Pack cursors hide the crosshair only when text switches them and by s
 closes_when = "Every pack cursor matches retail."
 
 [[gap]]
+id = "ui-hud-pack-touches"
+kind = "unverified"
+gate = "P5.2-HUD"
+paths = ["crates/ui-screens/src/hud/touch.rs", "app/src/ui_runtime/gameplay_touch.rs"]
+summary = "HUD buttons select a slot on press and pan the camera when dragged, start no pack animations and take no mouse presses; none of these has a retail comparison."
+closes_when = "Touches and clicks on a pack's HUD match retail."
+
+[[gap]]
 id = "ui-toast-audio"
 kind = "unverified"
 gate = "P5.2-HUD"

@@ -87,6 +87,8 @@ pub struct InputComponent {
     pub always_handle_controller_direction: bool,
     pub hover_enabled: bool,
     pub consume_hover_events: bool,
+    /// A touch starting inside this control neither steers nor reaches the world behind the
+    /// screen; the control still takes it.
     pub prevent_touch_input: bool,
 }
 

@@ -20,10 +20,9 @@ fn touch(app: &mut App, window: Entity, phase: TouchPhase, position: Vec2) {
     app.update();
 }
 
-#[test]
-fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
+/// A gameplay app whose 1280x720 window, also returned, shows `presentation` under touch controls.
+fn touch_app(mut presentation: UiPresentationRuntime) -> (App, Entity) {
     let mut app = gameplay_app(false);
-    let mut presentation = client_ui::test_support::mini_hud_presentation();
     presentation.enable_touch_controls(true);
     presentation
         .build(
@@ -53,7 +52,62 @@ fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
         .resolution
         .set(1280., 720.);
     app.update();
+    (app, window)
+}
 
+/// A pack's HUD button selects its slot, and a finger that starts in an area the pack keeps off
+/// the world neither looks, attacks nor picks.
+#[test]
+fn pack_hud_buttons_select_slots_and_areas_stay_off_the_world() {
+    let mut presentation = client_ui::test_support::mini_engine_presentation();
+    presentation.set_server_ui_pack(&client_ui::ui_runtime::presentation::ServerUiPack {
+        ui_layers: vec![vec![
+            (
+                "ui/_ui_defs.json".into(),
+                br#"{"ui_defs":["ui/hud_screen.json"]}"#.to_vec(),
+            ),
+            (
+                "ui/hud_screen.json".into(),
+                br#"{"namespace":"hud","hud_screen":{"type":"screen","controls":[
+                    {"seven":{"type":"button","size":[20,20],"prevent_touch_input":true,
+                        "button_mappings":[{"from_button_id":"button.menu_select",
+                            "to_button_id":"button.slot_7","mapping_type":"pressed"}]}},
+                    {"area":{"type":"input_panel","size":[20,20],"prevent_touch_input":true,
+                        "anchor_from":"top_left","anchor_to":"top_left"}}
+                ]}}"#
+                    .to_vec(),
+            ),
+        ]],
+        ..Default::default()
+    });
+    let (mut app, window) = touch_app(presentation);
+    let button = Vec2::new(640., 360.);
+    touch(&mut app, window, TouchPhase::Started, button);
+    let pressed = |app: &App, action| {
+        app.world()
+            .resource::<SemanticInputSnapshot>()
+            .phase(action)
+            .pressed
+    };
+    assert!(pressed(&app, Action::Hotbar7));
+    touch(&mut app, window, TouchPhase::Ended, button);
+
+    for (phase, position) in [
+        (TouchPhase::Started, Vec2::new(5., 5.)),
+        (TouchPhase::Moved, Vec2::new(400., 300.)),
+        (TouchPhase::Ended, Vec2::new(400., 300.)),
+    ] {
+        touch(&mut app, window, phase, position);
+        let look = app.world().resource::<SemanticInputSnapshot>().look_delta();
+        assert_eq!(look, [0.; 2], "{phase:?}");
+        assert!(!pressed(&app, Action::Attack) && !pressed(&app, Action::Use));
+        assert_eq!(app.world().resource::<FreeformPickPoint>().0, None);
+    }
+}
+
+#[test]
+fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
+    let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
     let center = Vec2::new(640., 360.);
     let mut drag = |mining: bool| {
         app.world_mut().resource_mut::<MeleeTarget>().crosshair = Some(Crosshair::Block);

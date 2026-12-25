@@ -78,6 +78,9 @@ pub mod touch {
     /// The classic D-pad; the contact delta is the digital direction of the cell under the
     /// finger, positive Y forward.
     pub const DPAD: u16 = 41;
+    /// A HUD area whose pack keeps fingers from steering or reaching the world. Its finger never
+    /// enters the gameplay router's layout.
+    pub const HUD_AREA: u16 = 42;
     /// Mod-registered buttons, one per presented slot. They complete as taps in the app and
     /// never enter the gameplay router's layout.
     pub const MOD_BUTTONS: std::ops::Range<u16> = 64..80;
