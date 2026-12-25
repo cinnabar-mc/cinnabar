@@ -65,11 +65,7 @@ fn render(
         ..Default::default()
     });
     let sampler = gpu.device.create_sampler(&Default::default());
-    let frame = render_scene::AtmosphereFrame::default();
-    let atmosphere = gpu.buffer(
-        bytemuck::cast_slice(std::slice::from_ref(&frame)),
-        wgpu::BufferUsages::UNIFORM,
-    );
+    let atmosphere = gpu.atmosphere(render_scene::AtmosphereFrame::default());
     let table = render_model::LightmapInputs::default()
         .build()
         .map(|_| [1.0_f32; 4]);

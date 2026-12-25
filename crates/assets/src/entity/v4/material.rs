@@ -537,7 +537,7 @@ impl Default for EntityMaterialDefinition {
         Self {
             states: Box::new([]),
             defines: Box::new([]),
-            depth_func: EntityMaterialCompare::LessEqual,
+            depth_func: EntityMaterialCompare::Less,
             blend: [
                 EntityMaterialBlendFactor::SourceAlpha,
                 EntityMaterialBlendFactor::OneMinusSrcAlpha,
@@ -710,6 +710,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(untested.render_state().depth.compare, None);
+        assert_eq!(
+            EntityMaterialDefinition::default()
+                .render_state()
+                .depth
+                .compare,
+            Some(CompareFunction::Less)
+        );
         assert!(
             EntityMaterialDefinition::default()
                 .render_state()

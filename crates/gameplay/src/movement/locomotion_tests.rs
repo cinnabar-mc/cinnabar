@@ -265,7 +265,7 @@ fn flight_start_ascend_and_stop_edges_follow_the_simulated_mode() {
     assert_eq!(start.processed.mode, MovementMode::Flying);
     let start_flags = input_flags(&start, HeldInput::default());
     assert!(has(start_flags, PlayerInputFlags::START_FLYING));
-    assert!(has(start_flags, PlayerInputFlags::ASCEND));
+    assert!(has(start_flags, PlayerInputFlags::WANT_UP));
 
     let cruise = step(&mut physics, hold_jump, can_fly, &world);
     assert_eq!(cruise.processed.mode, MovementMode::Flying);
@@ -315,6 +315,8 @@ fn keyboard_vertical_intents_reach_server_flight_controls() {
         assert_eq!(server_vertical_controls, expected);
         assert_eq!(has(flags, PlayerInputFlags::WANT_UP), jumping);
         assert_eq!(has(flags, PlayerInputFlags::WANT_DOWN), sneaking);
+        assert!(!has(flags, PlayerInputFlags::ASCEND));
+        assert!(!has(flags, PlayerInputFlags::DESCEND));
         let released = step(
             &mut physics,
             MovementInput::default(),
@@ -326,6 +328,36 @@ fn keyboard_vertical_intents_reach_server_flight_controls() {
         );
         let released_flags = input_flags(&released, HeldInput::from(&sample));
         assert_eq!((released_flags.bits() >> 14) & 12, 0);
+    }
+}
+
+#[test]
+fn only_touch_flight_reports_its_descend_control() {
+    let world = VersionedFloor(1);
+    let can_fly = ModeIntent {
+        can_fly: true,
+        ..Default::default()
+    };
+    let mut physics = grounded_controller();
+    double_tap_jump(&mut physics, can_fly, &world);
+    let sneaking = MovementInput {
+        sneaking: true,
+        ..Default::default()
+    };
+    let mut sample = step(&mut physics, sneaking, can_fly, &world);
+    assert_eq!(sample.processed.mode, MovementMode::Flying);
+    sample.input.sneak_down = true;
+    for (input_mode, touch) in [
+        (protocol::PlayerInputMode::Mouse, false),
+        (protocol::PlayerInputMode::GamePad, false),
+        (protocol::PlayerInputMode::Touch, true),
+    ] {
+        sample.input_mode = input_mode;
+        let flags = input_flags(&sample, HeldInput::default());
+        assert_eq!(has(flags, PlayerInputFlags::DESCEND), touch);
+        assert_eq!(has(flags, PlayerInputFlags::SNEAK_DOWN), !touch);
+        assert!(has(flags, PlayerInputFlags::SNEAKING));
+        assert!(has(flags, PlayerInputFlags::WANT_DOWN));
     }
 }
 
@@ -653,6 +685,7 @@ fn mouse_boat_paddles_do_not_derive_from_forward_motion() {
             backward: vector[1] < 0.0,
             left: vector[0] < 0.0,
             right: vector[0] > 0.0,
+            ..Default::default()
         };
         let flags = input_flags(&sample, HeldInput::default());
         assert_eq!(

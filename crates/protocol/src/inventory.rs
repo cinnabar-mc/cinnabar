@@ -71,7 +71,7 @@ pub use address::{
     CONTAINER_NAME_INVENTORY, CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND,
     CONTAINER_NAME_VIRTUAL_CONTAINER, CanonicalCell, DYNAMIC_STORAGE_WINDOW_ID, OFFHAND_WINDOW_ID,
     PLAYER_INVENTORY_WINDOW_ID, UI_INVENTORY_WINDOW_ID, is_personal_ui_inventory,
-    personal_craft_content_indices, personal_craft_slot_index, project_container_cell,
+    personal_craft_slot_index, project_container_cell,
 };
 pub use client_packets::{
     BookEdit, MAX_BOOK_PAGE_BYTES, actor_pick_request_packet, block_pick_request_packet,
@@ -93,9 +93,6 @@ pub use windows::{
     ui_slot_for_name, ui_slot_request_container,
 };
 mod registry_snapshot;
-pub use recipes::{
-    IngredientObservation, MAX_RECIPE_OBSERVATIONS, RecipeObservation, RecipeObservations,
-};
 pub use registry_snapshot::{RecipeRegistryError, RecipeRegistrySnapshot};
 pub use request::{
     ARMOR_SLOTS, AutoCraftIngredient, CRAFTING_INPUT_SLOTS, CREATED_OUTPUT_SLOT, CraftResult,
@@ -475,6 +472,22 @@ impl VerifiedNetworkItemStack {
         inner.count -= 1;
         inner.stack_network_id = legacy_request_id;
         Self { inner }
+    }
+
+    /// One plain item of `network_id`, as a use that swaps the held item leaves it.
+    #[must_use]
+    pub fn single(network_id: i32, legacy_request_id: i32) -> Self {
+        let extra_data: Arc<[u8]> = Arc::from([0; recipes::EMPTY_ITEM_DATA_LEN]);
+        Self {
+            inner: NetworkItemStack {
+                network_id,
+                count: 1,
+                stack_network_id: legacy_request_id,
+                nbt_digest: retained_digest::retained_digest(&extra_data),
+                extra_data,
+                ..NetworkItemStack::empty()
+            },
+        }
     }
 
     /// The wire descriptor; the user-data buffer is copied through opaquely.

@@ -2,7 +2,7 @@
 
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
-use json_ui::{AsepriteFrame, parse_aseprite_frames};
+use json_ui::{AsepriteSheet, parse_aseprite_sheet};
 
 use {
     super::{MAX_EXTRA, VANILLA_IN_PACKAGE},
@@ -10,7 +10,7 @@ use {
     resource_pack::MAX_PACK_TEXTURE_BYTES,
 };
 
-pub(super) type Frames = Arc<[AsepriteFrame]>;
+pub(super) type Frames = Arc<AsepriteSheet>;
 
 #[derive(Default)]
 pub(super) struct FrameSidecars {
@@ -111,12 +111,12 @@ impl FrameSidecars {
 fn parse(bytes: &[u8]) -> Option<Frames> {
     (bytes.len() as u64 <= MAX_PACK_TEXTURE_BYTES).then_some(())?;
     let text = pack_json::normalize_jsonc(bytes)?;
-    let frames = parse_aseprite_frames(&serde_json::from_slice(&text).ok()?)?;
-    let total = frames.iter().try_fold(0_i64, |sum, frame| {
+    let sheet = parse_aseprite_sheet(&serde_json::from_slice(&text).ok()?)?;
+    let total = sheet.frames.iter().try_fold(0_i64, |sum, frame| {
         (frame.x >= 0 && frame.y >= 0 && frame.duration_ms > 0).then_some(())?;
         sum.checked_add(frame.duration_ms)
     })?;
-    (total > 0).then(|| frames.into())
+    (total > 0).then(|| Arc::new(sheet))
 }
 
 #[cfg(test)]
@@ -190,7 +190,7 @@ mod tests {
         frames.set_vanilla(Some(v1.clone()));
 
         let hit = frames.get("textures/ui/hotbar_0", false).unwrap();
-        assert_eq!(hit[0].x, 0);
+        assert_eq!(hit.frames[0].x, 0);
         assert!(frames.get("textures/ui/hotbar_0", false).is_some());
         assert_eq!(v1.reads.load(Ordering::Relaxed), 1);
 
@@ -202,7 +202,7 @@ mod tests {
 
         // Pack frames remain untouched and selectable when allow_pack becomes true.
         let pack_hit = frames.get("textures/ui/hotbar_0", true).unwrap();
-        assert_eq!(pack_hit[0].x, 12);
+        assert_eq!(pack_hit.frames[0].x, 12);
 
         // Changing vanilla source invalidates local cache.
         let v2 = Arc::new(CountingVanilla {

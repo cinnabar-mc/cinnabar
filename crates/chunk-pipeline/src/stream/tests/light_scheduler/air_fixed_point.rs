@@ -113,7 +113,7 @@ fn assert_full_solve(stream: &WorldStream, keys: &[SubChunkKey]) {
             "{key:?}"
         );
         assert_eq!(
-            stream.lighting.direct_sky[&key].mask.as_ref(),
+            stream.lighting.sections.sky(key).mask.as_ref(),
             &DirectSkyMask::from_output(&solved, key),
             "{key:?}"
         );
@@ -200,22 +200,25 @@ fn air_arrival_preserves_current_empty_target_values_and_provenance_identity() {
         }
         install_current_light(&mut stream, target, 0, 15, true);
         let light = Arc::clone(stream.lighting.store.light(target).unwrap());
-        let direct = Arc::clone(&stream.lighting.direct_sky[&target].mask);
-        let ownership = stream.lighting.ownership[&target];
+        let direct = Arc::clone(&stream.lighting.sections.sky(target).mask);
+        let ownership = stream.lighting.sections.ownership(target).unwrap();
         stream.record_known_air(source);
         stream.mark_light_changed_sources([source]);
         assert!(stream.light_is_current(target));
         assert!(!stream.lighting.jobs.pending.contains_key(&target));
         assert!(stream.lighting.jobs.pending.contains_key(&source));
         settle(&mut stream);
-        assert_eq!(stream.lighting.ownership[&target], ownership);
+        assert_eq!(
+            stream.lighting.sections.ownership(target).unwrap(),
+            ownership
+        );
         assert!(Arc::ptr_eq(
             &light,
             stream.lighting.store.light(target).unwrap()
         ));
         assert!(Arc::ptr_eq(
             &direct,
-            &stream.lighting.direct_sky[&target].mask
+            &stream.lighting.sections.sky(target).mask
         ));
         assert_full_solve(&stream, &[target, source]);
     }
@@ -262,7 +265,7 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
         install_current_light(&mut stream, target, 0, 15, true);
         match case {
             0 => {
-                stream.lighting.ownership.remove(&target);
+                stream.lighting.sections.take_ownership(target);
             }
             1 => {
                 stream.mark_light_dirty_exact(target).unwrap();
@@ -274,7 +277,11 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
                     target,
                     LightJobIdentity {
                         revision,
-                        block_generation: stream.lighting.block_generations[&target],
+                        block_generation: stream
+                            .lighting
+                            .sections
+                            .block_generation(target)
+                            .unwrap(),
                         previous_light_generation: Some(
                             stream.lighting.store.light(target).unwrap().generation(),
                         ),
@@ -286,13 +293,12 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
             3 => {
                 stream
                     .lighting
-                    .direct_sky
-                    .get_mut(&target)
-                    .unwrap()
+                    .sections
+                    .direct_sky_mut(target)
                     .light_revision += 1;
             }
             4 => {
-                stream.lighting.direct_sky.get_mut(&target).unwrap().mask =
+                stream.lighting.sections.direct_sky_mut(target).mask =
                     Arc::new(DirectSkyMask::Packed(Box::new([u64::MAX; 64])));
             }
             5 => {
@@ -319,9 +325,8 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
                 install_current_light(&mut stream, source, 0, 15, true);
                 stream
                     .lighting
-                    .direct_sky
-                    .get_mut(&source)
-                    .unwrap()
+                    .sections
+                    .direct_sky_mut(source)
                     .light_revision += 1;
             }
             9 => {
@@ -343,7 +348,11 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
                     source,
                     LightJobIdentity {
                         revision,
-                        block_generation: stream.lighting.block_generations[&source],
+                        block_generation: stream
+                            .lighting
+                            .sections
+                            .block_generation(source)
+                            .unwrap(),
                         previous_light_generation: Some(
                             stream.lighting.store.light(source).unwrap().generation(),
                         ),
@@ -369,7 +378,7 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
             }
             13 => {
                 install_current_light(&mut stream, source, 0, 15, true);
-                stream.lighting.direct_sky.get_mut(&source).unwrap().mask =
+                stream.lighting.sections.direct_sky_mut(source).mask =
                     Arc::new(DirectSkyMask::Packed(Box::new([u64::MAX; 64])));
             }
             14 => {}
@@ -408,9 +417,8 @@ fn air_fixed_point_rejects_noncurrent_nonuniform_and_retained_luminous_inputs() 
                 install_current_light(&mut stream, source, 0, 15, true);
                 stream
                     .lighting
-                    .ownership
-                    .get_mut(&source)
-                    .unwrap()
+                    .sections
+                    .ownership_mut(source)
                     .light_revision += 1;
             }
             _ => unreachable!(),
@@ -488,7 +496,12 @@ fn later_air_source_light_publication_still_requeues_preserved_target() {
         stream.mark_light_changed_sources(target_column.iter().copied());
         settle(&mut stream);
         let target = SubChunkKey::new(0, 0, 5, 0);
-        let target_revision = stream.lighting.ownership[&target].light_revision;
+        let target_revision = stream
+            .lighting
+            .sections
+            .ownership(target)
+            .unwrap()
+            .light_revision;
 
         let diagonal = column_keys(1, 1);
         let emitter = SubChunkKey::new(0, 1, 5, 1);
@@ -531,7 +544,12 @@ fn later_air_source_light_publication_still_requeues_preserved_target() {
         assert!(stream.light_is_current(target));
         assert!(!stream.lighting.jobs.pending.contains_key(&target));
         assert_eq!(
-            stream.lighting.ownership[&target].light_revision,
+            stream
+                .lighting
+                .sections
+                .ownership(target)
+                .unwrap()
+                .light_revision,
             target_revision
         );
         settle(&mut stream);
@@ -547,7 +565,12 @@ fn later_air_source_light_publication_still_requeues_preserved_target() {
             Some(13)
         );
         assert_ne!(
-            stream.lighting.ownership[&target].light_revision,
+            stream
+                .lighting
+                .sections
+                .ownership(target)
+                .unwrap()
+                .light_revision,
             target_revision
         );
     }

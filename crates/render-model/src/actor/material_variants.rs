@@ -4,6 +4,15 @@
 use super::frame::ActorMaterial;
 
 impl ActorMaterial {
+    /// Whether this is a solid material without an alpha test. An actor draws those before its
+    /// alpha-tested layers, whatever order its controllers list them in.
+    #[must_use]
+    pub fn draws_untested(self) -> bool {
+        self.kind == assets::EntityRenderMaterial::Default
+            && self.state.is_some_and(|state| !state.alpha_test)
+            && self.raster().blend.is_none()
+    }
+
     /// This material as a worn layer draws it under the 1.12 combat profile: the alpha-tested
     /// entity material with the unauthored raster, or the glint kind for enchanted items.
     #[must_use]

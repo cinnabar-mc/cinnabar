@@ -79,7 +79,7 @@ fn assert_release_after_snap(
         ticker.resolve_cancelled_physics_send(written.unwrap(), true);
     }
     captured.drain();
-    ticker.send_held_release(|_| Err(gameplay::BatchSendError::Full));
+    ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
     for _ in 0..predicted_ticks {
         let frame = physics.advance(
             simulation_clock::TICK_DURATION,

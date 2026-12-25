@@ -245,7 +245,6 @@ fn publication_keeps_complete_transparent_addresses_and_biome_identity() {
         Some(ResourceView {
             entity: view,
             transform: GlobalTransform::IDENTITY,
-            sort_order_independent: false,
         }),
     )
     .unwrap();
@@ -320,7 +319,6 @@ fn reload_seeds_the_live_sort_inputs() {
         Some(ResourceView {
             entity: view,
             transform: GlobalTransform::IDENTITY,
-            sort_order_independent: false,
         }),
     )
     .unwrap();
@@ -332,7 +330,6 @@ fn reload_seeds_the_live_sort_inputs() {
                 Arc::clone(&liquids.state.committed().unwrap().key().sorted_allocations);
             let manifest = liquids.resident_manifest(
                 world.resource::<ChunkGpuArena>(),
-                false,
                 tint,
                 [0; 3],
                 |_| panic!("the reload's sort inputs were rebuilt on the render thread"),
@@ -343,30 +340,23 @@ fn reload_seeds_the_live_sort_inputs() {
         });
 }
 
-/// A view that displaces water sorts flat water after a reload as it does live.
+/// Flat water blends the same in any order, so a reload leaves it out of the sort.
 #[test]
-fn reload_sorts_flat_water_for_views_that_displace_it() {
-    for displaced in [false, true] {
-        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let candidate = PreparedResourceGeometry::build(
-            &[water(ChunkBiomeTintIdentity::default())],
-            ChunkTextureAssets::default(),
-            RenderDevice::from(device),
-            RenderQueue::new(queue),
-            Some(ResourceView {
-                entity: Entity::PLACEHOLDER,
-                transform: GlobalTransform::IDENTITY,
-                sort_order_independent: displaced,
-            }),
-        )
-        .unwrap();
-        let liquids = &candidate.liquids;
-        assert_eq!(
-            liquids.state.committed().unwrap().refs().len(),
-            usize::from(displaced)
-        );
-        assert_eq!(liquids.direct_order_independent, !displaced);
-    }
+fn reload_leaves_flat_water_unsorted() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let candidate = PreparedResourceGeometry::build(
+        &[water(ChunkBiomeTintIdentity::default())],
+        ChunkTextureAssets::default(),
+        RenderDevice::from(device),
+        RenderQueue::new(queue),
+        Some(ResourceView {
+            entity: Entity::PLACEHOLDER,
+            transform: GlobalTransform::IDENTITY,
+        }),
+    )
+    .unwrap();
+    let committed = candidate.liquids.state.committed().unwrap();
+    assert!(committed.refs().is_empty());
 }
 
 #[test]
@@ -466,7 +456,6 @@ fn review_render_retained_liquid_snapshot_resolves_updated_active_generation() {
         Some(ResourceView {
             entity: Entity::PLACEHOLDER,
             transform: GlobalTransform::IDENTITY,
-            sort_order_independent: false,
         }),
     )
     .unwrap();
@@ -1095,6 +1084,7 @@ fn failed_background_upload_keeps_the_active_arena() {
         "packed chunk quads",
         "terrain identity vertex offsets",
         "packed chunk indirect commands",
+        "packed chunk indirect offsets",
         "terrain arena upload",
         "terrain resource sorts upload",
     ] {
@@ -1107,7 +1097,6 @@ fn failed_background_upload_keeps_the_active_arena() {
             Some(ResourceView {
                 entity: Entity::PLACEHOLDER,
                 transform: GlobalTransform::IDENTITY,
-                sort_order_independent: true,
             }),
         );
         assert!(

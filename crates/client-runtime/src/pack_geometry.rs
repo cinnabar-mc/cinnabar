@@ -173,7 +173,7 @@ mod tests {
 
     /// Commits the first biome definitions after recording a reload's earlier tint identity.
     fn changed_biomes() -> (chunk_pipeline::WorldStream, meshing::ChunkBiomeTintIdentity) {
-        use client_world::ingestion::{BiomeDefinitionEvent, BiomeDefinitionsEvent, WorldEvent};
+        use protocol::{BiomeDefinitionEvent, BiomeDefinitionsEvent, WorldEvent};
         let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,

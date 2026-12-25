@@ -63,7 +63,7 @@ fn initial_indirect_buffer(device: &RenderDevice) -> Option<Buffer> {
     )
 }
 
-/// Vertex slot `i` contains `(i, 0)` for CPU-planned draws; GPU culling supplies its own offsets.
+/// Vertex slot `i` contains `(i, 0)` for direct draws; indirect commands supply their own offsets.
 fn identity_vertex_offsets(origin_capacity: usize) -> Vec<u32> {
     let corners = crate::chunk::gpu_cull::model::OFFSET_CORNERS;
     (0..origin_capacity as u32 * corners)
@@ -159,7 +159,12 @@ impl ChunkGpuArena {
                 },
             )?,
             indirect_buffer: initial_indirect_buffer(render_device)?,
-            transparent_indirect_buffer: initial_indirect_buffer(render_device)?,
+            indirect_offset_buffer: crate::gpu_allocation::buffer(
+                render_device,
+                &super::arena::buffers::indirect_offset_buffer_descriptor(
+                    INITIAL_INDIRECT_CAPACITY,
+                ),
+            )?,
             transparent_ref_buffer: crate::gpu_allocation::checked(
                 render_device,
                 "initial terrain reference storage",

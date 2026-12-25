@@ -96,7 +96,7 @@ fn budget_does_not_bypass_block_mutation_fence() {
 fn light_ingress_commits_past_the_spent_poll_deadline() {
     let (mut stream, _) = stream_with_one_expected_sub_chunk();
     let deadline = Instant::now();
-    stream.poll_deadline = Some(deadline);
+    stream.budget.poll_deadline = Some(deadline);
     for sequence in 2..5 {
         stream
             .submit(
@@ -108,7 +108,7 @@ fn light_ingress_commits_past_the_spent_poll_deadline() {
             .unwrap();
     }
     assert_eq!(stream.take_committed_controls().len(), 3);
-    assert_eq!(stream.poll_deadline, Some(deadline));
+    assert_eq!(stream.budget.poll_deadline, Some(deadline));
     assert_eq!(stream.inventory_committed_through(), Some(4));
 }
 
@@ -126,18 +126,19 @@ fn expired_commit_slice_keeps_decode_workers_fed() {
             ids: stream.decode_ids(0),
         });
     }
-    stream.poll_deadline = Some(Instant::now());
+    stream.budget.poll_deadline = Some(Instant::now());
     stream.dispatch_decode_jobs();
-    assert_eq!(stream.in_flight_decode_jobs, 4);
-    assert!(stream.pending_decode.is_empty());
+    assert_eq!(stream.decode.in_flight_decode_jobs, 4);
+    assert!(stream.decode.pending_decode.is_empty());
     for _ in 0..4 {
         let completion = stream
+            .decode
             .decode_rx
             .recv_timeout(Duration::from_secs(2))
             .unwrap();
         stream.accept_decode_completion(completion);
     }
-    assert_eq!(stream.in_flight_decode_jobs, 0);
+    assert_eq!(stream.decode.in_flight_decode_jobs, 0);
 }
 
 /// The commit observer sees an event's sequence when it commits, not when it is admitted.

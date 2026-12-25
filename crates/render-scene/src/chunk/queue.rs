@@ -207,43 +207,6 @@ impl ChunkRenderQueue {
         .map_err(|(mesh, _)| mesh)
     }
 
-    pub fn try_update_tracked_with_biome(
-        &mut self,
-        key: SubChunkKey,
-        mesh: ChunkMesh,
-        biome: PackedBiomeRecord,
-        priority: ChunkUploadPriority,
-        token: ChunkUploadToken,
-    ) -> Result<(), (ChunkMesh, PackedBiomeRecord)> {
-        self.try_enqueue(
-            key,
-            mesh,
-            biome,
-            ChunkBiomeTintIdentity::default(),
-            priority,
-            Some(token),
-        )
-    }
-
-    pub fn try_update_tracked_with_biome_revision(
-        &mut self,
-        key: SubChunkKey,
-        mesh: ChunkMesh,
-        biome: PackedBiomeRecord,
-        tint_revision: u64,
-        priority: ChunkUploadPriority,
-        token: ChunkUploadToken,
-    ) -> Result<(), (ChunkMesh, PackedBiomeRecord)> {
-        self.try_update_tracked_with_biome_identity(
-            key,
-            mesh,
-            biome,
-            ChunkBiomeTintIdentity::new(0, tint_revision),
-            priority,
-            token,
-        )
-    }
-
     pub fn try_update_tracked_with_biome_identity(
         &mut self,
         key: SubChunkKey,
@@ -468,7 +431,6 @@ impl ChunkRenderQueue {
             cohort,
             source_cohort,
             target_columns: None,
-            target_keys: None,
             manifest: Arc::from(manifest),
             view_generation,
             render_ready_at,
@@ -508,46 +470,6 @@ impl ChunkRenderQueue {
             cohort,
             source_cohort,
             target_columns: Some(Arc::from(columns.into_iter().collect::<Vec<_>>())),
-            target_keys: None,
-            manifest: Arc::from(manifest),
-            view_generation,
-            render_ready_at,
-        })
-    }
-
-    /// Freezes only the requested target keys for model-witness evidence.
-    ///
-    /// Returns `None` for an empty request or when any requested key is outside
-    /// the active view cohort so callers cannot accidentally certify a stale or
-    /// unrelated view.
-    #[must_use]
-    pub fn freeze_target_expectation_for_keys(
-        &self,
-        cohort: RenderViewCohort,
-        source_cohort: Option<RenderViewCohort>,
-        keys: impl IntoIterator<Item = SubChunkKey>,
-        view_generation: u64,
-        render_ready_at: Instant,
-    ) -> Option<TargetRenderExpectation> {
-        let keys = keys.into_iter().collect::<BTreeSet<_>>();
-        if keys.is_empty() || keys.iter().any(|&key| !cohort.contains(key)) {
-            return None;
-        }
-        let manifest = keys
-            .iter()
-            .copied()
-            .filter_map(|key| {
-                self.render_manifest
-                    .get(&key)
-                    .copied()
-                    .map(|generation| (key, generation))
-            })
-            .collect::<Vec<_>>();
-        Some(TargetRenderExpectation {
-            cohort,
-            source_cohort,
-            target_columns: None,
-            target_keys: Some(Arc::from(keys.iter().copied().collect::<Vec<_>>())),
             manifest: Arc::from(manifest),
             view_generation,
             render_ready_at,

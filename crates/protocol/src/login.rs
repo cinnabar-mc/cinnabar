@@ -27,7 +27,6 @@ mod latency_probe;
 mod ordinary_ingress;
 mod outbound;
 mod pack_handoff;
-mod packet_trace;
 mod raw_equipment;
 pub(crate) mod session_join;
 mod startup;
@@ -50,10 +49,6 @@ pub use game_data::{GameData, StartupItems, StartupSettings};
 pub use latency_probe::network_stack_latency_reply;
 pub use outbound::PlayOutbound;
 pub use pack_handoff::{ResourcePackArchive, ResourcePackContentKey, ResourcePackHandoff};
-pub use packet_trace::PacketIdTraceSnapshot;
-use packet_trace::PacketIdTraceState;
-#[cfg(test)]
-use packet_trace::{MAX_PACKET_ID_TRACE_ENTRIES, PACKET_ID_TRACE_DURATION};
 
 /// Entry point for joining through the core.
 pub struct LoginSequence;
@@ -69,8 +64,7 @@ pub struct PlaySession<R = bridge::FramedReader> {
     unused_packets: u64,
     transfer_skips: u64,
     blob_cache: Option<BlobCacheResolver>,
-    blob_recovery: Option<blob_recovery::BlobRecovery>,
-    packet_id_trace: PacketIdTraceState,
+    blob_recovery: blob_recovery::BlobRecovery,
     pending_blob_cache_events: VecDeque<WorldEvent>,
     cache_status: cache_status::SharedCacheStatus,
     pending_blob_prefetch: Option<(Packet, usize)>,
@@ -140,8 +134,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
             unused_packets: 0,
             transfer_skips: 0,
             blob_cache: cache.map(BlobCacheResolver::new),
-            blob_recovery: None,
-            packet_id_trace: PacketIdTraceState::default(),
+            blob_recovery: Default::default(),
             pending_blob_cache_events: VecDeque::new(),
             cache_status: Default::default(),
             pending_blob_prefetch: None,
@@ -317,7 +310,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                     return Err(error.into());
                 }
             };
-            self.packet_id_trace.observe(raw.id);
             if unused_packets::is_unused(raw.id) {
                 self.discard_unused_packet(raw)?;
                 continue;
@@ -371,21 +363,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
         self.transport.send(&[packet]).await
     }
 
-    /// Starts a bounded, secret-safe packet-ID trace for native acceptance.
-    pub fn begin_packet_id_trace(&mut self) {
-        self.packet_id_trace.begin();
-    }
-
-    /// Cancels an armed trace when the triggering packet was not sent.
-    pub fn cancel_packet_id_trace(&mut self) {
-        self.packet_id_trace.cancel();
-    }
-
-    /// Drains packet IDs observed since the last drain without packet payloads.
-    pub fn drain_packet_id_trace(&mut self) -> Option<PacketIdTraceSnapshot> {
-        self.packet_id_trace.drain()
-    }
-
     /// Returns capture-only world/packet correspondence for the active transport.
     pub fn pick_trace(&self) -> Option<std::sync::Arc<crate::capture::PickTrace>> {
         self.transport.pick_trace()
@@ -434,7 +411,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
 
     /// Drops only session-scoped transactions; verified cache entries remain shared.
     pub fn reset_blob_cache_pending(&mut self) {
-        self.blob_recovery = None;
+        self.blob_recovery = Default::default();
         if let Some(resolver) = self.blob_cache.as_mut() {
             resolver.reset_pending();
         }
@@ -532,9 +509,9 @@ impl<R: bridge::FrameRead> PlaySession<R> {
 
             if self.pending_blob_prefetch.is_some() {
                 let status = self.cache_status.clone();
-                if blob_recovery::BlobRecovery::until(
-                    &mut self.blob_recovery,
-                    blob_prefetch::prefetch_while_reading(
+                if self
+                    .blob_recovery
+                    .until(blob_prefetch::prefetch_while_reading(
                         std::future::poll_fn(|cx| {
                             status.lock().expect("cache status lock").poll_capacity(cx)
                         }),
@@ -544,10 +521,9 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                                 cx,
                             )
                         },
-                    ),
-                )
-                .await
-                .is_none()
+                    ))
+                    .await
+                    .is_none()
                 {
                     continue;
                 }
@@ -560,8 +536,9 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                 .as_ref()
                 .expect("enabled cache")
                 .fast_transfer_reset_armed();
-            let Some(inbound) =
-                blob_recovery::BlobRecovery::until(&mut self.blob_recovery, async {
+            let Some(inbound) = self
+                .blob_recovery
+                .until(async {
                     if ordinary_blocked {
                         self.transport
                             .recv_blob_body(
@@ -601,7 +578,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                     .expect("enabled path owns a resolver")
                     .trace_origin(origin);
             }
-            self.packet_id_trace.observe(raw.id);
             if unused_packets::is_unused(raw.id) {
                 self.discard_unused_packet(raw)?;
                 continue;
@@ -645,7 +621,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                         .as_mut()
                         .expect("enabled path owns a resolver");
                     if resolver.reset_pending_for_fast_transfer_candidate()? {
-                        self.blob_recovery = None;
+                        self.blob_recovery = Default::default();
                         self.cache_status.lock().expect("cache status lock").reset();
                     }
                     self.pending_ordinary =
@@ -658,7 +634,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                         .expect("enabled path owns a resolver"),
                     &packet,
                 )? {
-                    self.blob_recovery = None;
+                    self.blob_recovery = Default::default();
                     self.cache_status.lock().expect("cache status lock").reset();
                 }
                 if let packets::Packet::ClientCacheMissResponse(response) = *packet.data {
@@ -916,8 +892,6 @@ mod generic_event_tests;
 mod motion_tests;
 #[cfg(all(test, unix))]
 mod packet_tap_ingress_tests;
-#[cfg(test)]
-mod packet_trace_tests;
 #[cfg(test)]
 mod raw_inventory_provenance_tests;
 #[cfg(test)]

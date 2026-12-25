@@ -792,7 +792,7 @@ mod review_tests {
 
     #[test]
     fn repeated_tinted_faces_share_one_material_tile() {
-        let side = assets::gui_item::MAX_GUI_TILE_SIDE;
+        let side = 128;
         let texture = assets::TextureArray {
             layers: 1,
             mips: vec![assets::TextureMip {

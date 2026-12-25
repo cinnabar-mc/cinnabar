@@ -164,6 +164,11 @@ impl DroppedItemBounds {
         Some(Self { min, max })
     }
 
+    /// Whether the box lies within `reach` units of the origin on every axis.
+    pub fn within(self, reach: f32) -> bool {
+        self.min.cmpge(Vec3::splat(-reach)).all() && self.max.cmple(Vec3::splat(reach)).all()
+    }
+
     /// Transforms the box by intervals, padding for rounding in the shader's affine dot products.
     pub fn transformed(self, rows: [[f32; 4]; 3]) -> Option<Self> {
         let magnitude = self.min.abs().max(self.max.abs()).extend(1.0);

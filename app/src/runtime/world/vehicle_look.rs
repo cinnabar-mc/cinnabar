@@ -8,7 +8,7 @@ use client_presentation::{
     local_player::LocalViewPose,
 };
 
-use super::ClientWorld;
+use session_world::ClientWorld;
 
 /// Carries the look heading with the vehicle's turn this frame and holds it within the
 /// seat's range. A boat the player steers turns at its predicted heading for this frame;
@@ -24,7 +24,7 @@ pub(crate) fn follow_vehicle_look(
     let alpha = actor_frame
         .motion_step()
         .map_or(partial_tick.0, |step| step.partial_tick);
-    let lock = client_world.stream.as_ref().and_then(|stream| {
+    let lock = client_world.stream().and_then(|stream| {
         let authority = stream.authority();
         let lock = authority.local_seat_view_lock(alpha)?;
         Some(predicted_heading(

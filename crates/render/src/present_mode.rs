@@ -260,7 +260,8 @@ impl Plugin for PresentModePolicyPlugin {
         render_app.insert_resource(self.policy.clone());
         crate::surface_lifecycle::install(render_app);
         crate::surface_capabilities::install(render_app);
-        frame_latency::install(render_app);
+        #[cfg(target_os = "windows")]
+        frame_latency::adaptive::install(render_app);
         #[cfg(target_os = "windows")]
         render_app.add_systems(
             Render,

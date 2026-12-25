@@ -9,12 +9,12 @@ use client_ui::ui_runtime::sign_editor::SignEdit;
 fn sign_over_inventory() -> (App, Entity) {
     let (mut app, window) = personal_app(2);
     let (network, packets) = client_runtime::network::NetworkHandle::<
-        crate::runtime::network::resource_packs::PackApplication,
+        client_packs::resource_packs::PackApplication,
     >::stub_capturing_packets();
     // Its packets are unread, and the capture stays alive so the sign's answer can be sent.
     Box::leak(Box::new(packets));
     app.insert_resource(network)
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .init_resource::<client_shell::ui_resources::FrameInputOwner>()
         .add_systems(
             Update,

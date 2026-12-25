@@ -24,3 +24,10 @@ with the standard player bone hierarchy. They swing on the client's input ticks:
 apart, then every other tick, repeating every 40 ticks. `/actorburst N strafe` sways them 1.5 blocks
 sideways while facing the player and swinging every other tick, as PvP spam-clicking does. Use them
 to capture remote attack animations.
+
+`/actorburst N ffa` spreads N sword players around you, strafing and swinging out of step, with a
+sidebar, an action bar and a kill feed that keep changing. The
+[FFA benchmark scene](../../docs/benchmarks.md#ffa-crowd-scene) uses it.
+
+Any burst accepts a trailing ` at X Y Z` feet position to use instead of yours, for example
+`/actorburst 48 ffa at -100 63 40`.

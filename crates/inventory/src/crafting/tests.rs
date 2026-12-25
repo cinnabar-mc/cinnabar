@@ -102,6 +102,82 @@ fn suffixed_recipe_tags_are_not_admitted() {
     assert_eq!(catalog.crafting_recipes().count(), 0);
 }
 
+/// A cell without an item is empty whatever count the server writes beside it.
+#[test]
+fn shaped_recipes_keep_empty_cells_that_carry_a_count() {
+    for count in [0, 1, 64] {
+        let mut input = recipe(3, 3, false, &[Some("minecraft:oak_planks"); 9]);
+        input.ingredients[4] = IngredientFixture {
+            count,
+            ..IngredientFixture::empty()
+        };
+        let catalog = catalog(vec![input]);
+        let mut grid = [item("minecraft:oak_planks"); 9];
+        assert_eq!(unique_id(match_crafting_grid(&catalog, 3, &grid)), None);
+        grid[4] = None;
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 3, &grid)),
+            Some(1),
+            "empty cell with count {count}"
+        );
+    }
+}
+
+/// An empty edge is part of the recipe's extent, so it limits where the recipe fits.
+#[test]
+fn shaped_recipes_keep_their_empty_edges() {
+    let oak = "minecraft:oak_planks";
+    let catalog = catalog(vec![recipe(2, 1, false, &[Some(oak), None])]);
+    for width in [2u8, 3] {
+        for cell in 0..usize::from(width * width) {
+            let mut grid = vec![None; usize::from(width * width)];
+            grid[cell] = item(oak);
+            let fits = cell % usize::from(width) < 2;
+            assert_eq!(
+                unique_id(match_crafting_grid(&catalog, width, &grid)),
+                fits.then_some(1),
+                "cell {cell} of a grid {width} wide"
+            );
+        }
+    }
+}
+
+/// A recipe's declared size decides whether it needs the table, even when its edge is empty.
+#[test]
+fn personal_grid_refuses_recipes_declared_larger_than_it() {
+    let oak = Some("minecraft:oak_planks");
+    let row = [oak, oak, None];
+    for (width, height, column) in [(3, 1, false), (1, 3, true)] {
+        let catalog = catalog(vec![recipe(width, height, false, &row)]);
+        let mut personal = [None; 4];
+        let mut table = [None; 9];
+        for cell in 0..2 {
+            personal[if column { cell * 2 } else { cell }] = item("minecraft:oak_planks");
+            table[if column { cell * 3 } else { cell }] = item("minecraft:oak_planks");
+        }
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 2, &personal)),
+            None,
+            "{width}x{height} in the personal grid"
+        );
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 3, &table)),
+            Some(1),
+            "{width}x{height} on the table"
+        );
+    }
+}
+
+/// Shapeless recipes have no cells to leave empty, so one stays unsupported.
+#[test]
+fn shapeless_recipes_with_an_empty_ingredient_are_not_admitted() {
+    for count in [0, 1] {
+        let mut input = recipe(0, 0, true, &[Some("minecraft:oak_planks"), None]);
+        input.ingredients[1].count = count;
+        assert_eq!(catalog(vec![input]).crafting_recipes().count(), 0);
+    }
+}
+
 /// Encode an ingredient through the same descriptor grammar used on the wire.
 fn named(name: Option<&str>) -> IngredientFixture {
     name.map_or_else(IngredientFixture::empty, |name| {

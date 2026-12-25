@@ -107,7 +107,7 @@ fn seeded_cache(blobs: &[Vec<u8>]) -> ClientBlobCache {
 }
 
 /// Every entry kind survives resolution with its position, height maps and body, whether the
-/// blobs were cached before the reply or arrived after it.
+/// blobs were cached before the reply or arrived after it. Each column resolves on its own.
 #[test]
 fn resolved_reply_keeps_every_entry_and_only_adds_its_blobs() {
     let blobs = column_blobs(1);
@@ -154,18 +154,28 @@ fn resolved_reply_keeps_every_entry_and_only_adds_its_blobs() {
         .expect("accept blobs");
 
     for mut resolver in [cached, fetched] {
-        let packet = pop_packet(&mut resolver, "resolved reply");
-        assert_eq!(*packet.data, packets::Packet::SubChunk(expected.clone()));
+        let (first, second) = expected
+            .sub_chunk_data
+            .split_at(usize::from(COLUMN_SECTIONS.unsigned_abs()));
+        for entries in [first, second] {
+            let packet = pop_packet(&mut resolver, "resolved column");
+            let column = SubChunk {
+                sub_chunk_data: entries.to_vec(),
+                ..expected.clone()
+            };
+            assert_eq!(*packet.data, packets::Packet::SubChunk(column));
+        }
         let stats = resolver.stats();
-        assert_eq!(stats.reconstructed_sub_chunks, 1);
+        assert_eq!(stats.reconstructed_sub_chunks, 2);
         assert_eq!(stats.cache_pinned_bytes, 0);
         assert_eq!(stats.pending_transactions, 0);
         assert!(resolver.pop_ready().is_none());
     }
 }
 
-/// A reply dropped after reconstruction because ready output is full still names each of its
-/// sections for recovery, releases its blobs, and resolves normally when it is sent again.
+/// A column dropped after reconstruction because ready output is full still names each of its
+/// sections for recovery, releases its blobs, and resolves normally when it is sent again. The
+/// reply's other column still fits and publishes.
 #[test]
 fn reply_over_the_ready_budget_recovers_exact_sections_and_can_be_retried() {
     let filler = vec![0x44; protocol::MAX_CLIENT_BLOB_READY_BYTES / 2 + 1];
@@ -181,38 +191,47 @@ fn reply_over_the_ready_budget_recovers_exact_sections_and_can_be_retried() {
         panic!("expected SubChunk")
     };
     let expected = expected_resolution(sent, std::slice::from_ref(&body));
+    let column = |index: usize| {
+        packets::Packet::SubChunk(SubChunk {
+            sub_chunk_data: vec![expected.sub_chunk_data[index].clone()],
+            ..expected.clone()
+        })
+    };
     let mut status = resolver
         .accept_cached_packet(reply.clone())
         .expect("a full ready budget is not fatal");
-    assert!(!status.accepted());
-    assert!(status.take_admission().is_none());
+    let admission = status.take_admission().expect("the fitting column");
+    assert_eq!(admission.positions.as_slice(), [[4, -3, 9]]);
     let stats = resolver.stats();
     assert_eq!(stats.cached_packet_ready_pressure, 1);
     assert_eq!(stats.abandoned_cached_transactions, 1);
     assert_eq!(stats.cache_pinned_bytes, 0);
-    for (x, z, y) in [(4, 9, -3), (7, 13, -1)] {
-        let recovery = resolver
-            .pop_ready()
-            .and_then(BlobCacheReady::into_world_event);
-        assert_eq!(
-            recovery,
-            Some(WorldEvent::ChunkResync(ChunkResyncEvent {
-                dimension: 0,
-                x,
-                z,
-                requested_sub_chunks: None,
-                requested_sub_chunk_ys: Some(vec![y]),
-            }))
-        );
-    }
+    let recovery = resolver
+        .pop_ready()
+        .and_then(BlobCacheReady::into_world_event);
+    assert_eq!(
+        recovery,
+        Some(WorldEvent::ChunkResync(ChunkResyncEvent {
+            dimension: 0,
+            x: 7,
+            z: 13,
+            requested_sub_chunks: None,
+            requested_sub_chunk_ys: Some(vec![-1]),
+        }))
+    );
     pop_packet(&mut resolver, "first output");
+    assert_eq!(*pop_packet(&mut resolver, "fitting column").data, column(0));
 
     let status = resolver
         .accept_cached_packet(reply)
         .expect("accept the retried reply");
     assert!(status.accepted());
-    let packet = pop_packet(&mut resolver, "retried reply");
-    assert_eq!(*packet.data, packets::Packet::SubChunk(expected));
+    for index in [0, 1] {
+        assert_eq!(
+            *pop_packet(&mut resolver, "retried column").data,
+            column(index)
+        );
+    }
     assert!(resolver.pop_ready().is_none());
 }
 

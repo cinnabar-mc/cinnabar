@@ -5,6 +5,8 @@ use assets::RuntimeEntityAssets;
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec3, Vec4};
 
+#[path = "frame/admission.rs"]
+mod admission;
 #[path = "frame/bone_arena.rs"]
 mod bone_arena;
 #[path = "frame/eligibility.rs"]
@@ -16,7 +18,7 @@ mod catalog;
 mod pack;
 use crate::{
     ActorRigGeometry, ActorRigGeometryError, ActorRigVertex, DIAGNOSTIC_RIG_ID, EntityRigId,
-    MAX_RENDER_BONES_PER_ACTOR, MAX_RENDERED_PLAYERS, RenderBoneTransform, diagnostic_geometry,
+    MAX_PLAYER_SKIN_SLOTS, MAX_RENDER_BONES_PER_ACTOR, RenderBoneTransform, diagnostic_geometry,
     equipment_rig_id, geometry_from_geometry_index, geometry_from_runtime_assets,
     is_pack_equipment_rig_id, is_pack_rig_id, layer_geometries,
 };
@@ -26,9 +28,12 @@ pub use catalog::{ActorRigVertexSegments, share_identical_vertices};
 use super::{ActorArtworkLocation, ActorArtworkPageId, ActorCullView};
 
 pub const ACTOR_BONE_MATRIX_BYTES: usize = 48;
-/// Body/equipment allowance, world flames and every animated skin layer per selected player.
-pub const MAX_ACTOR_RENDER_INSTANCES: usize =
-    MAX_RENDERED_PLAYERS * (5 + render_api::MAX_SKIN_ANIMATION_LAYERS);
+/// One fully dressed player: body, two held items, four armour pieces, a cape, flames, every
+/// animated skin layer and every cosmetic slot.
+const INSTANCES_PER_PLAYER: usize =
+    9 + render_api::MAX_SKIN_ANIMATION_LAYERS + cosmetics::SLOT_COUNT;
+/// Every distinct-skin player fully dressed; other actors share the same arena.
+pub const MAX_ACTOR_RENDER_INSTANCES: usize = MAX_PLAYER_SKIN_SLOTS * INSTANCES_PER_PLAYER;
 /// Shared previous/current pose storage, independent of one model's bone limit.
 pub const MAX_ACTOR_BONE_ARENA_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_ACTOR_POSE_BONES: usize = MAX_ACTOR_BONE_ARENA_BYTES / (2 * ACTOR_BONE_MATRIX_BYTES);
@@ -124,7 +129,7 @@ impl ActorRigSubmission {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActorMaterial {
     /// Alpha weights leather dye independently of the page's other materials. Authored
-    /// `USE_COLOR_MASK` states mask through their own state bit, outside legacy leather rules.
+    /// `USE_COLOR_MASK` states mask through their own state bit, outside worn leather rules.
     pub color_mask: bool,
     /// Animated glint factors. Item glint overlays preserve the base material's coverage.
     pub glint: super::ActorGlint,
@@ -334,14 +339,21 @@ pub struct ActorRigFrameBuilder {
     scratch: BuildScratch,
 }
 
+/// An actor layer: session, dimension, runtime id and layer.
+type LayerKey = (u64, i32, u64, u8);
+
 /// Buffers a build fills, kept so steady frames reuse their capacity.
 #[derive(Debug, Default)]
 struct BuildScratch {
     submissions: Vec<ActorRigSubmission>,
     /// Artwork location of each submission.
     locations: Vec<Option<ActorArtworkLocation>>,
+    /// Each submission's actor layer and index, copied out so sorting rarely reaches into it.
+    layer_keys: Vec<(LayerKey, u32)>,
     /// Submission indices in identity order, then without superseded identities.
     order: Vec<u32>,
+    /// Whether each submission in `order` is valid and in view.
+    drawable: Vec<bool>,
     draw_order: Vec<DrawKey>,
     /// Artwork location of each instance the last build drew.
     instance_locations: Vec<Option<ActorArtworkLocation>>,
@@ -352,10 +364,11 @@ struct BuildScratch {
     rasters: Vec<render_api::render_state::RenderState>,
 }
 
-/// Where one admitted submission draws: by layer, texture page and geometry, then in identity
-/// order (`rank`) among equals.
-#[derive(Clone, Copy, Debug)]
+/// Where one admitted submission draws: untested materials first, then by layer, texture page and
+/// geometry, then in identity order (`rank`) among equals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DrawKey {
+    after_untested: bool,
     layer: u8,
     page: ActorArtworkPageId,
     rig: EntityRigId,
@@ -556,7 +569,8 @@ impl ActorRigFrameBuilder {
         )
     }
 
-    /// Builds paged draws with carried artwork and multitexture locations.
+    /// Builds paged draws with carried artwork and multitexture locations. Actors must arrive in
+    /// draw priority order: past either arena's capacity the later ones are dropped whole.
     /// Calls page_of once per deduplicated submission and publishes per-instance locations.
     #[must_use]
     pub fn build_located(
@@ -587,43 +601,46 @@ impl ActorRigFrameBuilder {
         };
         self.matrices.begin_frame();
         let mut scratch = std::mem::take(&mut self.scratch);
-        // The newest identity of each actor layer wins; equal identities keep the first.
-        let key = |submission: &ActorRigSubmission| {
-            let identity = submission.input.identity;
-            (
-                identity.session_id,
-                identity.dimension,
-                identity.runtime_id,
-                identity.layer,
-            )
-        };
         let mut ordered = std::mem::take(&mut scratch.submissions);
         let mut locations = std::mem::take(&mut scratch.locations);
-        for (submission, location) in submissions {
+        let mut layer_keys = std::mem::take(&mut scratch.layer_keys);
+        layer_keys.clear();
+        for (index, (submission, location)) in submissions.into_iter().enumerate() {
+            let id = submission.input.identity;
+            let layer = (id.session_id, id.dimension, id.runtime_id, id.layer);
+            layer_keys.push((layer, index as u32));
             ordered.push(submission);
             locations.push(location);
         }
-        // Sorting indices with their position as the last tie-break gives exactly the order a
-        // stable sort of the submissions themselves would.
+        // The newest identity of each actor layer wins; equal identities keep the first. Position
+        // as the last tie-break gives exactly the order a stable sort of the submissions would.
+        let identity = |index: u32| ordered[index as usize].input.identity;
+        layer_keys.sort_unstable_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| identity(b.1).cmp(&identity(a.1)))
+                .then(a.1.cmp(&b.1))
+        });
+        layer_keys.dedup_by_key(|key| key.0);
         let mut order = std::mem::take(&mut scratch.order);
         order.clear();
-        order.extend(0..ordered.len() as u32);
-        order.sort_unstable_by(|&a, &b| {
-            let (left, right) = (&ordered[a as usize], &ordered[b as usize]);
-            key(left)
-                .cmp(&key(right))
-                .then(right.input.identity.cmp(&left.input.identity))
-                .then(a.cmp(&b))
-        });
-        order.dedup_by_key(|index| key(&ordered[*index as usize]));
+        order.extend(layer_keys.iter().map(|key| key.1));
+        let mut rejects = ActorRigRejects::default();
+        admission::admit_whole_actors(&mut order, &ordered, view, &mut rejects);
+        // Each survivor is validated and culled once, for staged admission and drawing alike.
+        let mut drawable = std::mem::take(&mut scratch.drawable);
+        drawable.clear();
+        drawable.extend(order.iter().map(|&index| {
+            let submission = &ordered[index as usize];
+            eligibility::validate_input(submission)
+                .map_err(|error| error.count(&mut rejects))
+                .is_ok_and(|()| actor_rig_submission_is_visible(submission, view))
+        }));
         self.admit_staged(
             order
                 .iter()
-                .map(|&index| &ordered[index as usize])
-                .filter(|submission| {
-                    eligibility::validate_input(submission).is_ok()
-                        && actor_rig_submission_is_visible(submission, view)
-                }),
+                .zip(&drawable)
+                .filter(|(_, drawable)| **drawable)
+                .map(|(&index, _)| &ordered[index as usize]),
             frame_generation,
         );
         let mut instances = std::mem::take(&mut scratch.instances);
@@ -638,38 +655,27 @@ impl ActorRigFrameBuilder {
         manifest.clear();
         rasters.clear();
         let mut maximum_vertex_count = 0;
-        let mut rejects = ActorRigRejects::default();
-
-        // Bodies first so equipment can never crowd a body out of the instance arena; layers in
-        // ascending order so a coplanar overlay draws after the layers beneath it.
+        // Layers in ascending order: of two coplanar ones, the depth test decides which stays.
         let mut draw_order = std::mem::take(&mut scratch.draw_order);
         draw_order.clear();
-        draw_order.extend(order.iter().enumerate().map(|(rank, &index)| {
-            let submission = &ordered[index as usize];
-            let identity = submission.input.identity;
-            DrawKey {
-                layer: identity.layer,
-                page: page_of(&identity, locations[index as usize]),
-                rig: submission.input.rig,
-                rank: rank as u32,
-                index,
-            }
-        }));
-        draw_order.sort_unstable_by_key(|draw| (draw.layer, draw.page, draw.rig, draw.rank));
+        draw_order.extend(order.iter().zip(&drawable).enumerate().filter_map(
+            |(rank, (&index, &drawable))| {
+                let submission = &ordered[index as usize];
+                let identity = submission.input.identity;
+                drawable.then_some(DrawKey {
+                    after_untested: !submission.material.draws_untested(),
+                    layer: identity.layer,
+                    page: page_of(&identity, locations[index as usize]),
+                    rig: submission.input.rig,
+                    rank: rank as u32,
+                    index,
+                })
+            },
+        ));
+        draw_order.sort_unstable();
         for draw in &draw_order {
             let submission = &ordered[draw.index as usize];
             let location = locations[draw.index as usize];
-            if let Err(error) = eligibility::validate_input(submission) {
-                error.count(&mut rejects);
-                continue;
-            }
-            if !actor_rig_submission_is_visible(submission, view) {
-                continue;
-            }
-            if instances.len() == MAX_ACTOR_RENDER_INSTANCES {
-                rejects.actor_capacity = rejects.actor_capacity.saturating_add(1);
-                continue;
-            }
             let previous = &submission.input.previous_bones;
             let current = &submission.input.current_bones;
             let (geometry_id, geometry) =
@@ -680,14 +686,6 @@ impl ActorRigFrameBuilder {
                         continue;
                     }
                 };
-            let Some(next_bone_count) = previous_bones.len().checked_add(previous.len()) else {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
-            };
-            if next_bone_count > MAX_ACTOR_POSE_BONES {
-                rejects.bone_capacity = rejects.bone_capacity.saturating_add(1);
-                continue;
-            }
             let previous_bone_base = previous_bones.len() as u32;
             let current_bone_base = current_bones.len() as u32;
             let previous_valid = self.matrices.append(
@@ -791,7 +789,7 @@ impl ActorRigFrameBuilder {
         }
         ordered.clear();
         locations.clear();
-
+        debug_assert!(instances.len() <= MAX_ACTOR_RENDER_INSTANCES);
         debug_assert!(
             previous_bones.len() * ACTOR_BONE_MATRIX_BYTES * 2 <= MAX_ACTOR_BONE_ARENA_BYTES
         );
@@ -811,7 +809,9 @@ impl ActorRigFrameBuilder {
         self.scratch = BuildScratch {
             submissions: ordered,
             locations,
+            layer_keys,
             order,
+            drawable,
             draw_order,
             instance_locations,
             instances,

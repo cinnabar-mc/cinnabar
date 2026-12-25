@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use json_ui::{Catalog, Context, DataSource, FormModel, ViewState};
 use serde_json::{Value, json};
-use ui::{DpiScale, IconRef, SafeArea, TextLayoutCache, UiNode, UiVisual};
+use ui::{DpiScale, SafeArea, TextLayoutCache, UiNode, UiVisual};
 
 use super::{
     FormEngine, ScreenArt,
@@ -16,8 +16,11 @@ use crate::{
     text_metrics::TextMetrics,
 };
 
+mod input_mode;
 mod pack_replacement;
 mod placement;
+mod reuse;
+mod static_scroll;
 
 struct Offline;
 impl RemoteSource for Offline {
@@ -48,6 +51,11 @@ fn catalog(root: Value, mut animations: Value) -> Catalog {
 
 /// Creates a real engine with synthetic catalog/font carriers and offline artwork.
 fn engine(catalog: Catalog) -> FormEngine {
+    engine_with(catalog, Arc::new(Offline))
+}
+
+/// [`engine`] downloading URL artwork through `remote`.
+fn engine_with(catalog: Catalog, remote: Arc<dyn RemoteSource>) -> FormEngine {
     static REGISTRY: OnceLock<ScreenRegistry> = OnceLock::new();
     let bytes = assets::encode_ui_catalog([1; 32], &[], &[], &[], &[]).unwrap();
     FormEngine::new(
@@ -55,7 +63,7 @@ fn engine(catalog: Catalog) -> FormEngine {
         catalog,
         0,
         REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop())),
-        Arc::new(Offline),
+        remote,
         ImageWork::inline(),
     )
 }
@@ -302,17 +310,12 @@ fn server_form_mixed_sprite_programs_wait_for_artwork() {
                 "{kind} must not advance before artwork is ready"
             );
         }
-        engine
-            .textures
-            .set_full_res(std::collections::HashMap::from([(
-                "textures/fixture_strip".into(),
-                IconRef {
-                    color_mask: None,
-                    page: 7,
-                    uv: [0, 0, 32, 8],
-                    glint: false,
-                },
-            )]));
+        let mut strip = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(32, 8, image::Rgba([255; 4]))
+            .write_to(&mut strip, image::ImageFormat::Png)
+            .unwrap();
+        let files = [("textures/fixture_strip.png".into(), strip.into_inner())];
+        engine.set_server_atlas(crate::atlas::ServerAtlas::new(&files, None, 1), 7);
         let (_, nodes) = paint(&mut engine, 3.0, |engine, frame| {
             engine.render(&model(), &ViewState::default(), frame)
         });
@@ -436,7 +439,7 @@ fn server_form_legacy_destruction_hides_children_without_restarting() {
         let (_, nodes) = paint(&mut engine, now, |engine, frame| {
             engine.render(&model(), &ViewState::default(), frame)
         });
-        assert_eq!(nodes.is_empty(), now >= 2.0);
+        assert_eq!(nodes.is_empty(), now >= 1.0);
     }
     assert_eq!(engine.animator().take_events().len(), 1);
 }
@@ -575,6 +578,110 @@ fn legacy_first_paint_wait_does_not_advance_without_metadata() {
     }
 }
 
+/// A download whose state the test sets.
+struct Download(std::sync::Mutex<RemoteImage>);
+impl RemoteSource for Download {
+    fn state(&self, _: &str) -> RemoteImage {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+// The control is laid out and painted while its artwork downloads, so only readiness holds it.
+#[test]
+fn render_wait_holds_until_the_download_settles() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(20, 10, image::Rgba([255; 4]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let ready = RemoteImage::Ready(bytes.into_inner().into());
+    for (settled, draws) in [(ready, true), (RemoteImage::Failed, false)] {
+        let download = Arc::new(Download(std::sync::Mutex::new(RemoteImage::Loading)));
+        let mut engine = engine_with(
+            catalog(
+                json!({"type":"panel","size":[200,100],"offset":"@fixture.still","controls":[
+                    {"art":{"type":"image","size":[20,10],
+                        "texture":"https://example.invalid/art.png","offset":"@fixture.move"}}
+                ]}),
+                json!({
+                    "still":{"anim_type":"offset","from":[0,0],"to":[0,0],"duration":1},
+                    "move":{"anim_type":"offset","from":[0,0],"to":[20,0],"duration":1,
+                        "wait_until_rendered_to_play":true,"end_event":"fixture.ready"}
+                }),
+            ),
+            download.clone(),
+        );
+        engine.set_server_atlas(crate::atlas::ServerAtlas::new(&[], None, 1), 7);
+        for (now, ended) in [(0.0, 0), (2.0, 0), (3.0, 0), (4.0, 1)] {
+            if now == 3.0 {
+                *download.0.lock().unwrap() = settled.clone();
+            }
+            let (_, nodes) = paint(&mut engine, now, |engine, frame| {
+                engine.render(&model(), &ViewState::default(), frame)
+            });
+            let painted = nodes.iter().any(|node| {
+                matches!(
+                    node.visual(),
+                    UiVisual::Sprite { .. } | UiVisual::StyledSprite { .. }
+                )
+            });
+            assert_eq!(painted, draws && now >= 3.0, "at {now}");
+            assert_eq!(engine.animator().take_events().len(), ended, "at {now}");
+        }
+    }
+}
+
+// A parent that emits no sprite must still load the image its visible child waits for.
+#[test]
+fn child_is_released_when_its_spriteless_parents_image_loads() {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(20, 10, image::Rgba([255; 4]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let ready = RemoteImage::Ready(bytes.into_inner().into());
+    // Culled outside the root's clip, then unresolved without the missing-texture image.
+    for (parent_x, debug_missing) in [(-40, true), (0, false)] {
+        let download = Arc::new(Download(std::sync::Mutex::new(RemoteImage::Loading)));
+        let mut engine = engine_with(
+            catalog(
+                json!({"type":"panel","size":[200,100],"clips_children":true,"controls":[
+                    {"art":{"type":"image","size":[20,10],"offset":[parent_x,0],
+                        "anchor_from":"top_left","anchor_to":"top_left",
+                        "texture":"https://example.invalid/art.png",
+                        "allow_debug_missing_texture":debug_missing,
+                        "alpha":"@fixture.fade","propagate_alpha":true,"controls":[
+                        {"fill":{"type":"image","size":[5,5],"offset":[-parent_x,0],
+                            "anchor_from":"top_left","anchor_to":"top_left","color":[1,0,0]}}
+                    ]}}
+                ]}),
+                json!({"fade":{"anim_type":"alpha","from":0,"to":1,"duration":1,
+                    "wait_until_rendered_to_play":true,"end_event":"fixture.ready"}}),
+            ),
+            download.clone(),
+        );
+        engine.set_server_atlas(crate::atlas::ServerAtlas::new(&[], None, 1), 7);
+        for (now, alpha, ended) in [
+            (0.0, None, 0),
+            (2.0, None, 0),
+            (3.0, None, 0),
+            (3.5, Some(128), 0),
+            (4.0, Some(255), 1),
+        ] {
+            if now == 3.0 {
+                *download.0.lock().unwrap() = ready.clone();
+            }
+            let (_, nodes) = paint(&mut engine, now, |engine, frame| {
+                engine.render(&model(), &ViewState::default(), frame)
+            });
+            let fill = nodes.iter().find_map(|node| match node.visual() {
+                UiVisual::Solid { color, .. } => Some(color[3]),
+                _ => None,
+            });
+            assert_eq!(fill, alpha, "parent at {parent_x}, {now}");
+            assert_eq!(engine.animator().take_events().len(), ended, "at {now}");
+        }
+    }
+}
+
 #[test]
 fn legacy_reset_wait_keeps_exact_from_with_exponential_easing() {
     let mut engine = engine(catalog(
@@ -615,14 +722,16 @@ fn legacy_reset_wait_keeps_exact_from_with_exponential_easing() {
 #[test]
 fn unsupported_moving_ancestor_keeps_child_transform_composition() {
     let catalog = catalog(
-        json!({"type":"panel","size":[100,50],"anims":["@fixture.grow","@fixture.fade"],
-        "anchor_from":"top_left","anchor_to":"top_left","controls":[
-            {"child":{"type":"panel","size":"@fixture.child","anchor_from":"top_left","anchor_to":"top_left","controls":[
-                {"fill":{"type":"image","size":[5,5],"color":[1,0,0],"anchor_from":"top_left","anchor_to":"top_left"}}
+        json!({"type":"slider","size":[100,50],"#slider_value":0.5,"slider_box_control":"box",
+        "offset":"@fixture.hold","anchor_from":"top_left","anchor_to":"top_left","controls":[
+            {"box":{"type":"panel","size":[20,10],"anims":["@fixture.grow"],"anchor_from":"top_left","anchor_to":"top_left","controls":[
+                {"child":{"type":"panel","size":"@fixture.child","anchor_from":"top_left","anchor_to":"top_left","controls":[
+                    {"fill":{"type":"image","size":[5,5],"color":[1,0,0],"anchor_from":"top_left","anchor_to":"top_left"}}
+                ]}}
             ]}}
         ]}),
-        json!({"grow":{"anim_type":"size","from":[100,50],"to":[200,100],"duration":1},
-            "fade":{"anim_type":"alpha","from":1,"to":1,"duration":1},
+        json!({"hold":{"anim_type":"offset","from":[0,0],"to":[0,0],"duration":1},
+            "grow":{"anim_type":"size","from":[20,10],"to":[40,20],"duration":1},
             "child":{"anim_type":"size","from":[10,10],"to":[20,20],"duration":1}}),
     );
     let mut form = engine(catalog.clone());

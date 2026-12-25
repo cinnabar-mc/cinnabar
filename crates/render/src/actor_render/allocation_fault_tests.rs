@@ -56,12 +56,7 @@ pub(crate) fn fixture() -> App {
             Render,
             prepare_view_uniforms.in_set(RenderSystems::PrepareResources),
         )
-        .add_systems(
-            Render,
-            execute_draws
-                .in_set(RenderSystems::Render)
-                .before(submit_actor_presented_frame),
-        );
+        .add_systems(Render, execute_draws.in_set(RenderSystems::Render));
     crate::lighting::init_inputs(render.world_mut());
     app.insert_resource(Assets::<Shader>::default());
     app.insert_sub_app(RenderApp, render);
@@ -164,7 +159,6 @@ fn execute_draws(world: &mut World) {
         .draw_variant(
             Msaa::Off,
             false,
-            false,
             assets::EntityRenderMaterial::Default as u32,
             assets::entity::material::UNAUTHORED_RENDER_STATE,
         )
@@ -254,27 +248,25 @@ fn execute_draws(world: &mut World) {
     });
     queue.submit(commands);
     let gpu = world.resource::<ActorGpu>();
-    let tracker = world.resource::<ActorDrawTracker>();
-    let recorded = tracker.recorded_spans();
+    let drawn = gpu.drawn_spans.lock().unwrap().clone();
     let spans = gpu
         .spans
         .iter()
         .copied()
-        .filter(|span| recorded.contains(span))
+        .filter(|span| drawn.contains(span))
         .collect::<Vec<_>>();
-    assert_eq!(spans.len(), recorded.len());
+    assert_eq!(
+        spans.len(),
+        drawn.len(),
+        "each prepared span draws at most once"
+    );
     assert_eq!(
         gpu.executed_instances
             .load(std::sync::atomic::Ordering::Relaxed),
         spans.iter().map(|span| span.count).sum::<u32>()
     );
-    if let Some(drawn) = tracker.take_drawn() {
-        assert!(drawn.is_exact());
-        assert_eq!(drawn.frame_generation, generation);
-        assert_eq!(drawn.manifest.as_ref(), gpu.main_manifest.as_ref());
-        assert_eq!(spans, gpu.spans);
-    } else {
-        assert!(spans.len() < gpu.spans.len() || spans.is_empty());
+    if !spans.is_empty() && spans == gpu.spans {
+        assert_eq!(gpu.frame_generation, generation);
     }
     world.resource_mut::<ExecutedSpans>().0 = spans;
 }
@@ -516,6 +508,84 @@ fn one_cold_artwork_page_retains_existing_page_bindings() {
     );
 }
 
+/// A new mesh rebinds only the buffers it replaced and leaves resident bones in place.
+#[test]
+fn appended_meshes_retain_page_bindings_and_bone_slots() {
+    let mut app = fixture();
+    let first = publication(1, &[20, 40], 1);
+    assert_eq!(draw_frame(&mut app, &first).len(), 2);
+    let bindings = |app: &App| {
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        let pages = [1, 2].map(|page| gpu.bind_groups(page).unwrap().1.id());
+        let player = gpu.bind_groups(0).unwrap().1.id();
+        (gpu.bind_group.as_ref().unwrap().id(), pages, player)
+    };
+    let (frame_group, pages, player) = bindings(&app);
+
+    // Only the second actor stays, so refilling the bone arena would move it to the front.
+    let mut next = first.clone();
+    next.rig.frame_generation = 2;
+    next.rig.geometry_revision = 2;
+    next.rig.instances = Arc::from([first.rig.instances[1]]);
+    let mut entry = first.rig.manifest[1].clone();
+    entry.instance_index = 0;
+    next.rig.manifest = Arc::from([entry]);
+    next.instance_pages = Arc::from([2]);
+    let mesh = |count| -> Arc<[render_model::ActorRigVertex]> {
+        vec![render_model::ActorRigVertex::default(); count].into()
+    };
+    next.rig.geometry_vertices = first.rig.geometry_vertices.with_segment(mesh(60));
+    next.rig.geometry_spans = vec![first.rig.geometry_spans[0]; 8].into();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    let (grown, grown_pages, grown_player) = bindings(&app);
+    assert_ne!(grown, frame_group, "replaced buffers must be rebound");
+    assert_eq!((grown_pages, grown_player), (pages, player));
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.manifest[0].current_bone_base, 1);
+
+    // Within the buffers' headroom an append rebinds nothing.
+    next.rig.frame_generation = 3;
+    next.rig.geometry_revision = 3;
+    next.rig.geometry_vertices = next.rig.geometry_vertices.with_segment(mesh(3));
+    next.rig.geometry_spans = vec![first.rig.geometry_spans[0]; 9].into();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    assert_eq!(bindings(&app), (grown, pages, player));
+}
+
+/// Repacking one artwork page rebinds that page alone and leaves resident bones in place.
+#[test]
+fn a_repacked_page_rebinds_only_itself_and_keeps_bone_slots() {
+    let mut app = fixture();
+    let first = publication(1, &[20, 40], 1);
+    assert_eq!(draw_frame(&mut app, &first).len(), 2);
+    let bindings = |app: &App| {
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        let [repacked, kept, player] = [1, 2, 0].map(|page| gpu.bind_groups(page).unwrap().1.id());
+        let frame = gpu.bind_group.as_ref().unwrap().id();
+        (repacked, (kept, player, frame))
+    };
+    let (old, retained) = bindings(&app);
+
+    // Only the second actor stays, so refilling the bone arena would move it to the front.
+    let mut next = first.clone();
+    next.rig.frame_generation = 2;
+    next.rig.instances = Arc::from([first.rig.instances[1]]);
+    let mut entry = first.rig.manifest[1].clone();
+    entry.instance_index = 0;
+    next.rig.manifest = Arc::from([entry]);
+    next.instance_pages = Arc::from([1]);
+    let artwork = Arc::make_mut(&mut next.artwork);
+    artwork.identity = [2; 32];
+    artwork.entity_identity = [2; 32];
+    Arc::make_mut(&mut artwork.pages)[0] = publication(2, &[90], 1).artwork.pages[0].clone();
+    assert_eq!(draw_frame(&mut app, &next).len(), 1);
+    let (new, kept) = bindings(&app);
+    assert_ne!(new, old, "the repacked page binds its new pixels");
+    assert_eq!(kept, retained);
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    assert_eq!(gpu.manifest[0].current_bone_base, 1);
+}
+
 #[test]
 fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
     for label in [
@@ -550,6 +620,7 @@ fn gpu_fault_matrix_buffers_skip_partial_publications_and_recover_draws() {
             next.rig.geometry_vertices = render_model::ActorRigVertexSegments::from_vertices(
                 vec![render_model::ActorRigVertex::default(); 64],
             );
+            next.rig.geometry_spans = vec![next.rig.geometry_spans[0]; 2].into();
             let (fault, calls) = fail_at(label, 1);
             assert!(draw_frame(&mut app, &next).is_empty(), "{label}");
             assert!(calls.borrow().iter().any(|owner| owner == label), "{label}");

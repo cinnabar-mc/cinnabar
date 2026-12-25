@@ -21,7 +21,7 @@ impl RelightFixture {
         for (key, section) in sections {
             if let Some(section) = section {
                 stream.authority.commit_sub_chunk(key, section).unwrap();
-                stream.resident.insert(key);
+                stream.residency.resident.insert(key);
             } else {
                 stream.record_known_air(key);
             }
@@ -52,7 +52,7 @@ impl RelightFixture {
             key,
             stream.authority.terrain().sub_chunk(key).as_deref(),
             &[edit],
-            stream.classifier.air_network_id(),
+            stream.mesh_inputs.classifier.air_network_id(),
         )
         .unwrap();
         assert!(stream.commit_block_mutations(vec![mutation]));

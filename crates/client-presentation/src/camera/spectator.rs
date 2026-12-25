@@ -34,7 +34,7 @@ pub fn spectated_player_pose(
     } else {
         partial_tick.clamp(0.0, 1.0)
     };
-    let feet = Vec3::from_array(actor.interpolated_position(alpha)?);
+    let feet = Vec3::from_array(actor.interpolated_position(alpha)?.into_inner());
     let yaw = lerp_degrees(actor.previous_pose.head_yaw, actor.head_yaw, alpha);
     let pitch = lerp_degrees(actor.previous_pose.pitch, actor.pitch, alpha);
     let translation =

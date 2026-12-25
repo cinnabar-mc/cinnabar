@@ -367,8 +367,9 @@ pub mod tests {
 
     /// Waits for the image fixture to finish its request.
     #[cfg(test)]
+    #[track_caller]
     fn settle(images: &RemoteImages, url: &str) -> RemoteState {
-        test_time::wait_until(Duration::from_secs(5), || {
+        test_time::eventually_within(Duration::from_secs(5), "the image request", || {
             images.state(url) != RemoteState::Loading
         });
         images.state(url)

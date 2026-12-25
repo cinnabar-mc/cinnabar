@@ -13,7 +13,7 @@ impl DebugContext<'_, '_> {
     ) {
         #[cfg(feature = "tracy")]
         let _zone = bevy::log::info_span!("ui.f3.world").entered();
-        let Some(stream) = self.client_world.stream.as_ref() else {
+        let Some(stream) = self.client_world.stream() else {
             lines.left.push("World: disconnected");
             if let Some(error) = &self.fatal_error.0 {
                 lines.left.push(format_args!("Session error: {error}"));
@@ -72,7 +72,7 @@ impl DebugContext<'_, '_> {
         ));
         lines.left.push(format_args!(
             "Errors: {} network / {} decode / {} normalized",
-            self.client_world.network_decode_errors,
+            self.client_world.connection.decode_errors,
             stats.decode_errors,
             stats.normalization_errors
         ));
@@ -188,7 +188,7 @@ impl DebugContext<'_, '_> {
                 line,
                 "UI: {} draws / {} vertices ({:.2} MiB GPU)",
                 ui.draw_calls,
-                ui.uploaded_vertices,
+                ui.drawn_vertices,
                 mib(ui.retained_gpu_bytes)
             )
             .unwrap();

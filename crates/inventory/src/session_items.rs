@@ -10,7 +10,10 @@ use assets::{
     },
 };
 use protocol::{ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// An exact item identity within one admitted registry snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,6 +25,7 @@ pub struct SessionItemFacts {
     first_id: i32,
     indices: Arc<[Option<u16>]>,
     records: Arc<[SessionItemRecord]>,
+    names: Arc<BTreeSet<Arc<str>>>,
     enchanted_book_id: Option<i32>,
 }
 
@@ -76,6 +80,13 @@ impl SessionItemFacts {
             first_id,
             indices: indices.into(),
             records: records.into(),
+            names: Arc::new(
+                event
+                    .entries
+                    .iter()
+                    .map(|entry| Arc::clone(&entry.identifier))
+                    .collect(),
+            ),
             enchanted_book_id,
         })
     }
@@ -94,6 +105,11 @@ impl SessionItemFacts {
             .map(|record| &record.fact)
             .unwrap_or_else(|| UNRESOLVED.get_or_init(ItemFact::default))
     }
+    /// Whether the session registers an item under this name.
+    pub fn contains(&self, identifier: &str) -> bool {
+        self.names.contains(identifier)
+    }
+
     /// Returns the identity shared by registry aliases of the same item name.
     pub fn kind(&self, network_id: i32) -> Option<SessionItemKind> {
         Some(self.record(network_id)?.kind)

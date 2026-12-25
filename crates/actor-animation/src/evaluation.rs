@@ -99,6 +99,11 @@ pub(super) struct VariableLayout {
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(super) struct PresentationReads {
     pub frame: bool,
+    /// The part of `frame` that advances even for an actor standing still.
+    pub time: bool,
+    /// The parts of `frame` that move only while the actor walks or turns.
+    pub walk: bool,
+    pub rotation: bool,
     pub camera: bool,
     pub swing: bool,
 }

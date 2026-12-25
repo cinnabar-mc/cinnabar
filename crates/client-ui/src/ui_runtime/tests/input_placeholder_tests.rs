@@ -125,10 +125,10 @@ fn control_emoticons_arrive_as_drawn_glyphs() {
     );
     let drawn: Vec<_> = runtime
         .session_glyphs()
-        .cells()
+        .glyphs()
         .iter()
-        .filter(|cell| cell.size != [0, 0])
-        .map(|cell| cell.codepoint)
+        .filter(|glyph| glyph.draw_size_64 != [0, 0])
+        .map(|glyph| glyph.metrics.codepoint)
         .collect();
     assert!(drawn.contains(&mouse) && drawn.contains(&a));
 }

@@ -511,6 +511,38 @@ fn row_uploads_preserve_existing_glyphs_when_a_taller_glyph_is_added() {
     }
 }
 
+/// Outline text has no partial frames: one the atlas cannot hold is refused before any upload.
+#[test]
+fn an_overfull_outline_frame_is_still_rejected() {
+    let mut input = input();
+    let template = input.vertices[0];
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for index in 0..10 {
+        let [x, y] = [index % 5 * 258 + 1, index / 5 * 258 + 1].map(|edge| edge as f32);
+        let base = vertices.len() as u32;
+        vertices.extend(
+            [[x, y], [x + 256., y], [x + 256., y + 256.], [x, y + 256.]]
+                .map(|uv| UiRenderVertex { uv, ..template }),
+        );
+        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    input.batches = [UiRenderBatch::new(
+        0,
+        UiScissor::new(0, 0, 256, 256),
+        0,
+        indices.len() as u32,
+        0,
+    )]
+    .into();
+    input.vertices = vertices.into();
+    input.indices = indices.into();
+    let mut fonts = FontAtlasFrame::default();
+    let refused = fonts.prepare(&input, |_, _, _, _| panic!("a refused frame uploaded"));
+    assert!(refused.is_err());
+    assert_eq!(fonts.dropped_glyphs(), 0);
+}
+
 /// Applies one coverage upload to a CPU image of the retained GPU atlas.
 fn copy_upload(target: &mut [u8], side: u32, origin: [u32; 2], size: [u32; 2], pixels: &[u8]) {
     for row in 0..size[1] {

@@ -178,6 +178,8 @@ pub(crate) struct PackGpu {
     /// `separateAo` and `oldLighting` from `shaders.properties`.
     pub separate_ao: bool,
     pub old_lighting: bool,
+    /// The pack asks for far terrain over its finished frame.
+    pub far_terrain: bool,
     /// Pack-wide placeholder bound for the atlas until Cinnabar's atlas is built.
     pub atlas_placeholder: usize,
     /// Pack-wide `lightmap` texture some geometry program samples; rewritten each frame the
@@ -618,6 +620,9 @@ fn build_translation(
                         }
                     }
                 }
+                let reads_draw_indices = stages.iter().any(|(stage, module)| {
+                    *stage == StageKind::Vertex && super::draw_pipelines::reads_draw_indices(module)
+                });
                 let vertex = modules
                     .into_iter()
                     .find(|(s, _)| *s == StageKind::Vertex)
@@ -636,6 +641,7 @@ fn build_translation(
                     program: programs.len(),
                     layout: pipeline_layout,
                     vertex,
+                    reads_draw_indices,
                     fragment,
                     emulation: program.geometry.as_ref().map(|contract| {
                         let stage = |kind| {
@@ -930,6 +936,7 @@ fn build_translation(
             actor_ids,
             separate_ao: flag("separateAo"),
             old_lighting: flag("oldLighting"),
+            far_terrain: translation.properties.far_terrain(),
             atlas_placeholder,
             lightmap,
             effects,

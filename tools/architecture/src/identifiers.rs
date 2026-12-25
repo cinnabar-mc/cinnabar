@@ -8,10 +8,13 @@ use syn::visit::Visit;
 
 use crate::{
     ArchitectureError,
-    paths::{in_tree, relative_slash},
+    parallel::Parsed,
+    paths::{in_tree, is_rust},
     policy::{IdentifierRules, Policy},
     read,
-    rust_scope::{inherited_test_files, is_rust_test, reachable_production_files},
+    rust_scope::{
+        inherited_test_files, is_rust_test, reachable_production_files, support_features,
+    },
 };
 
 mod scan;
@@ -21,6 +24,7 @@ mod targets;
 mod tests;
 
 use scan::RustScan;
+use targets::Targets;
 
 /// Pinned full identifiers, bare spellings, and affixes shared by distinct names.
 struct Vocabulary {
@@ -110,55 +114,86 @@ impl Vocabulary {
     }
 }
 
-/// Checks production literals against pinned vocabularies and per-file migration budgets.
-pub(super) fn check_identifiers(
-    root: &Path,
-    policy: &Policy,
-    files: &[PathBuf],
-    diagnostics: &mut Vec<String>,
-) -> Result<(), ArchitectureError> {
-    let rules = &policy.identifier_literals;
-    if rules.vocabularies.is_empty()
-        && rules.block_registries.is_empty()
-        && rules.owners.is_empty()
-        && rules.baselines.is_empty()
-        && policy.identifier_literal_exceptions.is_empty()
-    {
-        return Ok(());
-    }
-    let vocabulary = Vocabulary::load(root, rules, diagnostics)?;
-    let features = policy
-        .crate_rules
-        .iter()
-        .flat_map(|rule| rule.test_support_features.iter().cloned())
-        .collect();
-    let targets = targets::production_targets(root, policy, files, diagnostics)?;
-    let mut scans = BTreeMap::new();
-    for path in files {
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
-        if path.extension().is_none_or(|extension| extension != "rs")
-            && !targets.production.contains(&canonical)
-            && !targets.development.contains(&canonical)
+/// What every source is scanned against.
+pub(super) struct Identifiers {
+    vocabulary: Vocabulary,
+    features: BTreeSet<String>,
+    targets: Targets,
+}
+
+/// The identifier literals of one source, or why it does not parse.
+pub(super) struct IdentifierScan<'a>(Result<RustScan<'a>, String>);
+
+impl Identifiers {
+    /// Returns `None` when the policy configures no identifier rules.
+    pub(super) fn load(
+        root: &Path,
+        policy: &Policy,
+        files: &[PathBuf],
+        diagnostics: &mut Vec<String>,
+    ) -> Result<Option<Self>, ArchitectureError> {
+        let rules = &policy.identifier_literals;
+        if rules.vocabularies.is_empty()
+            && rules.block_registries.is_empty()
+            && rules.owners.is_empty()
+            && rules.baselines.is_empty()
+            && policy.identifier_literal_exceptions.is_empty()
         {
-            continue;
+            return Ok(None);
         }
-        let relative = relative_slash(root, path);
-        match syn::parse_file(&read(path)?) {
+        Ok(Some(Self {
+            vocabulary: Vocabulary::load(root, rules, diagnostics)?,
+            features: support_features(policy),
+            targets: targets::production_targets(root, policy, files, diagnostics)?,
+        }))
+    }
+
+    /// Whether `path` is Rust, which a Cargo target can be under any extension.
+    pub(super) fn covers(&self, path: &Path) -> bool {
+        is_rust(path) || self.is_target(&canonical(path))
+    }
+
+    fn is_target(&self, canonical: &Path) -> bool {
+        self.targets.production.contains(canonical) || self.targets.development.contains(canonical)
+    }
+
+    pub(super) fn scan(&self, source: &Parsed) -> IdentifierScan<'_> {
+        IdentifierScan(match source.file {
             Ok(file) => {
-                let mut scan = RustScan::new(
-                    path,
-                    targets.production.contains(&canonical)
-                        || targets.development.contains(&canonical),
-                    &features,
-                    &vocabulary,
-                );
-                scan.visit_file(&file);
-                scans.insert(canonical, (relative, scan));
+                let crate_root = self.is_target(&canonical(source.path));
+                let mut scan =
+                    RustScan::new(source.path, crate_root, &self.features, &self.vocabulary);
+                scan.visit_file(file);
+                Ok(scan)
             }
-            Err(error) => diagnostics.push(format!(
-                "{relative}:{}: cannot parse Rust for identifier_literals: {error}",
+            Err(error) => Err(format!(
+                "{}:{}: cannot parse Rust for identifier_literals: {error}",
+                source.relative,
                 error.span().start().line
             )),
+        })
+    }
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Checks production literals against pinned vocabularies and per-file migration budgets.
+pub(super) fn check_identifiers<'a>(
+    policy: &Policy,
+    Identifiers { targets, .. }: &Identifiers,
+    sources: impl Iterator<Item = (&'a PathBuf, String, IdentifierScan<'a>)>,
+    diagnostics: &mut Vec<String>,
+) {
+    let rules = &policy.identifier_literals;
+    let mut scans = BTreeMap::new();
+    for (path, relative, scan) in sources {
+        match scan.0 {
+            Ok(scan) => {
+                scans.insert(canonical(path), (relative, scan));
+            }
+            Err(error) => diagnostics.push(error),
         }
     }
     let test_files = inherited_test_files(scans.iter().map(|(path, (relative, scan))| {
@@ -175,7 +210,7 @@ pub(super) fn check_identifiers(
         scans
             .iter()
             .map(|(path, (_, scan))| (path, scan.file_test, scan.modules.as_slice())),
-        targets.production,
+        targets.production.iter().cloned(),
     );
     let mut used = vec![false; policy.identifier_literal_exceptions.len()];
     let mut exception_keys = BTreeSet::new();
@@ -249,7 +284,6 @@ pub(super) fn check_identifiers(
         }
     }
     check_budgets(rules, &counts, diagnostics);
-    Ok(())
 }
 
 /// Rejects duplicate budgets; falling counts remain valid and can reduce the policy budget.

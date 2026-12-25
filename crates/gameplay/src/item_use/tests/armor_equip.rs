@@ -190,3 +190,36 @@ fn an_unpredicted_armor_use_does_not_repeat_while_held() {
         "a held button must not repeat the server-side equip"
     );
 }
+
+/// Armor that also declares a throw still equips; a server repeat would swap the pieces back.
+#[test]
+fn throwable_armor_equips_once_per_press() {
+    let air_use = server_repeat::registered_air_use(
+        HELMET,
+        "fixture:throwable_helmet",
+        protocol::ItemComponents {
+            throwable: true,
+            wearable_declared: true,
+            wearable_slot: Some("slot.armor.head".into()),
+            ..Default::default()
+        },
+    );
+    let from = stack(3, HELMET, 1);
+    let worn = stack(2, HELMET, 1).item;
+    let mut runtime = ItemUseRuntime::default();
+    runtime.observe_press(true);
+    for tick in 100..=110 {
+        runtime.observe_armor_equip(Some(equip(3, 1, &from, worn.clone())), true);
+        let outcome = runtime.step(&UseFrame {
+            air_use,
+            ..item_frame(tick, true, from.clone(), "fixture:throwable_helmet")
+        });
+        let pressed = tick == 100;
+        assert_eq!(outcome.packets.len(), usize::from(pressed), "tick {tick}");
+        assert_eq!(
+            runtime.take_armor_change().is_some(),
+            pressed,
+            "tick {tick}"
+        );
+    }
+}

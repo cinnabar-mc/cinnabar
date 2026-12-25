@@ -24,6 +24,7 @@ pub fn loading_backdrop_texel(
     at: [u32; 2],
 ) -> [u8; 4] {
     let node = presentation
+        .publication
         .last_frame
         .as_ref()
         .unwrap()

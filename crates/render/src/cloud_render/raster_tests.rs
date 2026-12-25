@@ -88,7 +88,7 @@ fn retained_worker_windows_match_original_pixels_above_inside_and_below() {
         [0x41; 32],
     ));
     let view = spawn_view(&mut world, Vec3::ZERO);
-    let captures = env_compat::var_os("CINNABAR_CLOUD_CAPTURE_DIR").map(std::path::PathBuf::from);
+    let captures = std::env::var_os("CINNABAR_CLOUD_CAPTURE_DIR").map(std::path::PathBuf::from);
     for (label, y) in [
         ("below", CLOUD_UNDERSIDE_Y - 12.0),
         ("inside", (CLOUD_UNDERSIDE_Y + CLOUD_TOP_Y) * 0.5),

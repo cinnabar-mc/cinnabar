@@ -89,7 +89,8 @@ fn install(app: &mut App) {
     app.init_resource::<render_scene::BlockEntityFrameResource>()
         .init_resource::<render_scene::BlockSelectionFrameResource>()
         .init_resource::<render_scene::BlockEntitySceneResource>()
-        .init_resource::<render_scene::StaticItemPlacementsResource>();
+        .init_resource::<render_scene::StaticItemPlacementsResource>()
+        .init_resource::<render_scene::CulledItemPlacementsResource>();
     let Some(render_app) = app.get_sub_app(RenderApp) else {
         return;
     };

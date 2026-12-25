@@ -7,6 +7,7 @@ impl ActorStore {
         match kind {
             ActorKind::Player { .. } => EntityFacts::pinned().player(),
             ActorKind::Entity { identifier } => self
+                .facts
                 .custom_actor_facts
                 .get(identifier)
                 .copied()
@@ -18,12 +19,15 @@ impl ActorStore {
     pub(super) fn apply_entity_bases(&mut self, registry: &protocol::ActorIdentifierRegistry) {
         for entry in registry.entries.iter() {
             if EntityFacts::pinned().get(&entry.identifier).class_key != 0
-                || self.custom_actor_facts.contains_key(&entry.identifier)
+                || self
+                    .facts
+                    .custom_actor_facts
+                    .contains_key(&entry.identifier)
             {
                 continue;
             }
-            if self.custom_actor_facts.len() >= protocol::MAX_ACTOR_IDENTIFIERS {
-                self.actor_identifier_skips += 1;
+            if self.facts.custom_actor_facts.len() >= protocol::MAX_ACTOR_IDENTIFIERS {
+                self.skips.actor_identifier_skips += 1;
                 continue;
             }
             let base = if entry.base_identifier.is_empty() {
@@ -35,18 +39,20 @@ impl ActorStore {
             // A declared base does not verify a custom actor's interaction resolver.
             fact.actor_use_resolver = Default::default();
             if !entry.base_identifier.is_empty() && fact.class_key == 0 {
-                self.actor_identifier_skips += 1;
+                self.skips.actor_identifier_skips += 1;
             }
             if entry.base_identifier.is_empty() && fact.class_key == 0 {
                 fact.interactions = assets::interactions::EntityInteractionTraits::GENERIC_MOB;
             }
-            self.custom_actor_facts
+            self.facts
+                .custom_actor_facts
                 .insert(entry.identifier.clone(), fact);
         }
         for actor in self.actors.values_mut() {
             let fact = match &actor.kind {
                 ActorKind::Player { .. } => EntityFacts::pinned().player(),
                 ActorKind::Entity { identifier } => self
+                    .facts
                     .custom_actor_facts
                     .get(identifier)
                     .copied()
