@@ -136,7 +136,8 @@ jobs:
   # Starts beside Plan: waiting for it would queue for a second runner before any test can start.
   preflight:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Usually a few minutes; building both tools without a cache takes most of 15.
+    timeout-minutes: 30
     # Pull requests only; full runs ignore these and check the whole workspace.
     outputs:
       scope: ${{ steps.affected.outputs.scope }}
@@ -163,8 +164,11 @@ jobs:
       - name: Test the build scripts
         if: ${{ !cancelled() }}
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
+      # The test and lint jobs wait for this one, so it restores only its two tools.
       - name: Restore Rust build cache
         uses: ./.github/actions/build-cache
+        with:
+          lane: preflight-ci
       - name: Plan affected checks
         id: affected
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -663,6 +667,16 @@ jobs:
         uses: ./.github/actions/build-cache
         with:
           language: go
+      # The registry and Experience tests build and run these Rust programs.
+      - uses: dtolnay/rust-toolchain@1.99.0
+        if: runner.os == 'Linux'
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Restore Rust fixture cache
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/build-cache
+        with:
+          lane: go-fixtures-ci
       # Linux only: Windows checks out CRLF, which gofmt reports as unformatted.
       - name: Check Go formatting
         if: runner.os == 'Linux'

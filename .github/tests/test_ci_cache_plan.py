@@ -147,8 +147,10 @@ class WorkflowTests(unittest.TestCase):
 
     def setUp(self):
         text = (GITHUB / "workflows/ci-cache.yml").read_text()
-        self.steps = {match[1]: match[0] for match in
-                      re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)}
+        lanes = re.findall(r"^          - lane: (\S+)$", text, re.M)
+        self.steps = {match[1].replace("${{ matrix.lane }}", lane): match[0]
+                      for match in re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)
+                      for lane in lanes}
 
     def test_every_merge_refreshes_the_caches(self):
         """GitHub drops most scheduled runs, which left pull requests rebuilding the whole workspace."""

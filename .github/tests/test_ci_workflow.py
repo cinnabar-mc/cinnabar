@@ -1,5 +1,6 @@
 """Check that ci.yml's required `ci-ok` job waits for every gating job and that its guardrails run."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -73,6 +74,18 @@ class GuardrailTests(unittest.TestCase):
         [used], [warmed] = (re.findall(r"go install (\S+/staticcheck@\S+)", path.read_text())
                             for path in (WORKFLOW, CACHE_WORKFLOW))
         self.assertEqual(warmed, used)
+
+    def test_small_cache_lanes_are_saved_budgeted_and_awaited(self):
+        """A lane nobody saves leaves its job building cold; an unawaited one is never retried."""
+        used = {lane for name in ("preflight", "go") for lane in re.findall(r"^          lane: (\S+)$", jobs()[name], re.MULTILINE)}
+        saved = set(re.findall(r"^          - lane: (\S+)$", CACHE_WORKFLOW.read_text(), re.MULTILINE))
+        self.assertTrue(used)
+        self.assertEqual(saved, used)
+        budgets = json.loads((WORKFLOW.parents[1] / "actions/build-cache/budgets.json").read_text())["artifact"]
+        plan = (WORKFLOW.parents[1] / "scripts/ci_cache_plan.py").read_text()
+        for lane in used:
+            self.assertIn(f"build-v1-rust-Linux-X64-{lane}-", budgets)
+            self.assertIn(f'"Save {lane} build cache"', plan)
 
     def test_fixtures_are_required_only_where_they_are_built(self):
         """Requiring fixtures a job lacks would fail tests that should skip."""

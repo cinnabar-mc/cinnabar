@@ -152,6 +152,9 @@ save caches; PR and tag runs restore them. Go workflows use `stable`, with the
 resolved compiler version included in cache keys. Go uses the same restore/save
 ownership, without timestamp restoration.
 
+Preflight and the Go tests build a few Rust programs, so they restore the small `preflight-ci`
+and `go-fixtures-ci` lanes that `ci-cache.yml` saves, not the whole workspace's cache.
+
 CI buckets live in the shared GitHub cache, which evicts least recently used entries
 past 10 GB. Each bucket has a budget in `.github/actions/build-cache/budgets.json`,
 the budgets must fit the limit together, and a save deletes its bucket's old entry

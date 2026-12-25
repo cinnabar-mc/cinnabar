@@ -110,6 +110,58 @@ jobs:
           bucket: ${{ steps.go-cache.outputs.bucket }}
           paths: ${{ steps.go-cache.outputs.paths }}
 
+  # Small jobs restore only what they build, not the whole workspace's cache.
+  lanes:
+    permissions:
+      contents: read
+      actions: write
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    name: Warm Linux ${{ matrix.lane }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What ci.yml's preflight job runs.
+          - lane: preflight-ci
+            builds: |
+              -p devtool
+              -p architecture
+          # What ci.yml's Go tests run.
+          - lane: go-fixtures-ci
+            builds: |
+              -p asset-compiler --bin registryc
+              -p cinnabar-cxb
+              -p experience-runtime
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: ./.github/actions/build-cache
+        with:
+          lane: ${{ matrix.lane }}
+      # Built one at a time, as ci.yml does: together they would unify features differently.
+      - name: Build
+        env:
+          BUILDS: ${{ matrix.builds }}
+        run: |
+          while read -r -a selection; do
+            cargo build "${selection[@]}" --locked --message-format json-render-diagnostics
+          done <<< "${BUILDS%$'\n'}" >> "$RUNNER_TEMP/cargo-units.jsonl"
+      - name: Save ${{ matrix.lane }} build cache
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: ./.github/actions/build-cache
+        with:
+          phase: save
+          lane: ${{ matrix.lane }}
+          key: ${{ steps.rust-cache.outputs.key }}
+          bucket: ${{ steps.rust-cache.outputs.bucket }}
+          paths: ${{ steps.rust-cache.outputs.paths }}
+          cargo-messages: ${{ format('{0}/cargo-units.jsonl', runner.temp) }}
+
   linux:
     permissions:
       contents: read
