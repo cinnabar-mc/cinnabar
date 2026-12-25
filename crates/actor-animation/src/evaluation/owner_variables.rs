@@ -2,9 +2,11 @@
 use super::*;
 
 impl<'a> ActorAnimationVariables<'a> {
-    /// Changes the script component while retaining its actor clocks and query inputs.
+    /// Changes the script component while retaining its actor clocks and query inputs. The new
+    /// component keeps no tick start, so an authored spear pose stays at its tick.
     pub(crate) fn with_variables(mut self, variables: &'a MolangVariables) -> Self {
         self.variables = Some(variables);
+        self.tick_start = None;
         self
     }
 
@@ -49,6 +51,7 @@ impl<'a> ActorAnimationVariables<'a> {
             input: None,
             item_context: None,
             rig: None,
+            tick_start: None,
         }
     }
 
@@ -66,6 +69,7 @@ impl<'a> ActorAnimationVariables<'a> {
     ) -> Self {
         self.item_context = Some(&state.query_context);
         self.rig = layout.map(|layout| (layout, state));
+        self.tick_start = state.render_frame.as_ref().map(|frame| &frame.motion);
         self
     }
 
@@ -118,7 +122,7 @@ impl<'a> ActorAnimationVariables<'a> {
         if !context.main_hand_is_spear || !moving {
             return;
         }
-        let Some(variables) = self.replay_pre_animation(actor, &at_frame(), input) else {
+        let Some(variables) = self.replay_pre_animation(actor, at_frame(), input) else {
             return;
         };
         let sampled = self.with_variables(&variables);
@@ -131,19 +135,21 @@ impl<'a> ActorAnimationVariables<'a> {
         }
     }
 
-    /// A copy of the owner's variables after its pre-animation runs again with these inputs.
+    /// The owner's variables after its tick scripts run again with these inputs. They start where
+    /// the tick did, like the arm's frame, so a script that accumulates never counts it twice.
     fn replay_pre_animation(
         self,
         actor: &dyn AnimatedActor,
-        context: &ActorTickContext,
+        mut context: ActorTickContext,
         input: &ActorTickInput,
     ) -> Option<MolangVariables> {
         let (assets, (layout, state)) = (self.assets?, self.rig?);
-        let script = assets
-            .rig_bindings()
-            .get(state.rig_binding)?
-            .pre_animation?;
-        let mut variables = self.variables?.clone();
+        let rig = assets.rig_bindings().get(state.rig_binding)?;
+        let script = rig.pre_animation?;
+        let start = self.tick_start?;
+        let mut variables = start.variables.clone();
+        // A view refresh after the tick retains a context in which no time passed.
+        context.animation_elapsed_ticks = start.context.animation_elapsed_ticks;
         variables.set(layout.engine.attack_time, input.attack_time);
         let allowance = molang_tick_budget(assets, state.rig_binding);
         let mut world_left = allowance;
@@ -162,7 +168,7 @@ impl<'a> ActorAnimationVariables<'a> {
             program: None,
             actor,
             input,
-            context,
+            context: &context,
             anim_tick: self.anim_tick,
             anim_time: None,
             swell_amount: None,
@@ -176,6 +182,7 @@ impl<'a> ActorAnimationVariables<'a> {
             bone_names: state.posed_bone_names(),
             camera_read: None,
         };
+        tick::scale::evaluate_held_item(&evaluator, rig, &mut variables, &mut budget).ok()?;
         evaluator
             .run(script as usize, &mut variables, 0.0, &mut budget)
             .ok()?;

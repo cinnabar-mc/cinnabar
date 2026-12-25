@@ -536,8 +536,6 @@ Equipment and attachables:
   edges, single-texture masked material parity and independent server-pack sampler overrides.
 - Texture-only spears and tridents draw as native item sprites in both animation styles, unverified
   against native.
-- A held spear samples the pose its owner's script authors at each frame. That pose has no retail
-  side-by-side comparison.
 - Script-based helmet inference is provisional and recognizes specific head/hand branch names. Open:
   general slot inference and rendered qualification. Armor that names a slot other than the one it
   is placed in stays hidden, unverified against native.
