@@ -32,6 +32,58 @@ pub struct ActorRenderLayers<'a> {
     pub head_rotation: Option<HeadRotation>,
 }
 
+/// One actor's sample of a frame. Clones never copy poses, and a sample that only borrows its
+/// completed tick never allocates.
+#[derive(Clone)]
+pub struct SharedRenderLayers<'a>(SharedSample<'a>);
+
+#[derive(Clone)]
+enum SharedSample<'a> {
+    /// Borrows every slice.
+    Completed(ActorRenderLayers<'a>),
+    /// Owns slices sampled this frame.
+    Sampled(Arc<ActorRenderLayers<'a>>),
+}
+
+impl<'a> SharedRenderLayers<'a> {
+    /// The sample itself, copied only while another consumer still shares it.
+    pub(crate) fn unwrap_or_clone(self) -> ActorRenderLayers<'a> {
+        match self.0 {
+            SharedSample::Completed(layers) => layers,
+            SharedSample::Sampled(layers) => Arc::unwrap_or_clone(layers),
+        }
+    }
+}
+
+impl<'a> From<ActorRenderLayers<'a>> for SharedRenderLayers<'a> {
+    fn from(layers: ActorRenderLayers<'a>) -> Self {
+        let sampled =
+            matches!(layers.render, Cow::Owned(_)) || matches!(layers.skin, Cow::Owned(_));
+        Self(if sampled {
+            SharedSample::Sampled(Arc::new(layers))
+        } else {
+            SharedSample::Completed(layers)
+        })
+    }
+}
+
+impl<'a> std::ops::Deref for SharedRenderLayers<'a> {
+    type Target = ActorRenderLayers<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.0 {
+            SharedSample::Completed(layers) => layers,
+            SharedSample::Sampled(layers) => layers,
+        }
+    }
+}
+
+impl<'a> std::borrow::Borrow<ActorRenderLayers<'a>> for SharedRenderLayers<'a> {
+    fn borrow(&self) -> &ActorRenderLayers<'a> {
+        self
+    }
+}
+
 /// A bounded render-layer evaluation frame, borrowing tick-owned actor and rig state.
 pub struct ActorRenderFrame<'a> {
     store: &'a ActorAnimationStore,
@@ -41,7 +93,7 @@ pub struct ActorRenderFrame<'a> {
     alpha: f32,
     remaining_ops: usize,
     /// One sample per actor, shared by every consumer of the frame.
-    sampled_layers: HashMap<u64, Option<Arc<ActorRenderLayers<'a>>>>,
+    sampled_layers: HashMap<u64, Option<SharedRenderLayers<'a>>>,
     /// Absent when every actor samples exactly.
     pacing: Option<schedule::lod::Pacing>,
 }
@@ -154,7 +206,7 @@ impl<'a> ActorRenderFrame<'a> {
         )
     }
 
-    fn cached_layers(&mut self, runtime_id: u64) -> Option<&Arc<ActorRenderLayers<'a>>> {
+    fn cached_layers(&mut self, runtime_id: u64) -> Option<&SharedRenderLayers<'a>> {
         self.cached_layers_for(runtime_id, layers::Request::Layers)
     }
 
@@ -163,7 +215,7 @@ impl<'a> ActorRenderFrame<'a> {
         &mut self,
         runtime_id: u64,
         request: layers::Request,
-    ) -> Option<&Arc<ActorRenderLayers<'a>>> {
+    ) -> Option<&SharedRenderLayers<'a>> {
         let request = if self.sampled_layers.contains_key(&runtime_id) {
             request
         } else {
@@ -180,7 +232,7 @@ impl<'a> ActorRenderFrame<'a> {
                     &mut self.remaining_ops,
                     request,
                 )
-                .map(Arc::new)
+                .map(SharedRenderLayers::from)
             })
             .as_ref()
     }
@@ -192,7 +244,7 @@ impl<'a> ActorRenderFrame<'a> {
         sample_skin: bool,
     ) -> Option<ActorRenderLayers<'a>> {
         match self.sampled_layers.remove(&runtime_id) {
-            Some(sampled) => sampled.map(Arc::unwrap_or_clone),
+            Some(sampled) => sampled.map(SharedRenderLayers::unwrap_or_clone),
             None => self.store.render_layers(
                 self.actors.animated_actor(runtime_id)?,
                 self.alpha,
@@ -304,7 +356,7 @@ impl<'a> ActorRenderFrame<'a> {
 
     /// Samples the native body and its persona skeletons once under the same frame budget; every
     /// caller shares that sample.
-    pub fn layers_with_skin(&mut self, runtime_id: u64) -> Option<Arc<ActorRenderLayers<'a>>> {
+    pub fn layers_with_skin(&mut self, runtime_id: u64) -> Option<SharedRenderLayers<'a>> {
         self.cached_layers(runtime_id).cloned()
     }
 }
