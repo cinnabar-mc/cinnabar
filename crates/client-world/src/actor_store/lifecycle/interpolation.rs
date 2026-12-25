@@ -185,6 +185,7 @@ impl ActorStore {
                 self.step_motion();
                 self.show_local_vehicle_render();
                 self.seat_riders();
+                self.hold_caught_fishing_hooks();
             }
             if !prepare_frame {
                 self.advance_pickup_visuals();
