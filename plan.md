@@ -556,6 +556,9 @@ Equipment and attachables:
 
 - [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
   skeletal rendering and distinct tick/frame interpolation with native evidence.
+  - Incomplete: the 65,536-symbol bound on an entity catalog (`MAX_ENTITY_ASSET_SYMBOLS`) is
+    provisional and not checked against native behavior. A pack stack past it can lose its whole
+    entity catalog.
   - [Three animation tiers](crates/actor-animation/src/render_frame/schedule/lod.rs) sample distant
     and crowded actors less often. Fixed ticks still evaluate every animated rig, and the optional
     Java pose path is not paced. Open: full rig history and full rendered and hardware qualification
