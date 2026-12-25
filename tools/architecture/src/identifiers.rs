@@ -13,7 +13,7 @@ use crate::{
     policy::{IdentifierRules, Policy},
     read,
     rust_scope::{
-        inherited_test_files, is_rust_test, reachable_production_files, test_support_features,
+        inherited_test_files, is_rust_test, reachable_production_files, support_features,
     },
 };
 
@@ -143,7 +143,7 @@ impl Identifiers {
         }
         Ok(Some(Self {
             vocabulary: Vocabulary::load(root, rules, diagnostics)?,
-            features: test_support_features(policy),
+            features: support_features(policy),
             targets: targets::production_targets(root, policy, files, diagnostics)?,
         }))
     }

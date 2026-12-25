@@ -359,7 +359,7 @@ impl<'ast> Visit<'ast> for RustScan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{parallel::scan_sources, paths::is_rust, rust_scope::test_support_features};
+    use crate::{parallel::scan_sources, paths::is_rust, rust_scope::support_features};
 
     /// Runs the timing gate on a temporary repository with a clock-free fixture crate.
     fn diagnostics(sources: &[(&str, &str)]) -> Vec<String> {
@@ -378,7 +378,7 @@ mod tests {
         ).unwrap();
         let rust: Vec<_> = files.iter().filter(|path| is_rust(path)).collect();
         let scans = scan_sources(root.path(), &rust, |source| {
-            let scan = TimingScan::of(source, &test_support_features(&policy));
+            let scan = TimingScan::of(source, &support_features(&policy));
             (source.relative.to_owned(), scan)
         })
         .unwrap();

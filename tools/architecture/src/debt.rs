@@ -11,7 +11,7 @@ use crate::{
     parallel::Parsed,
     paths::{crate_roots, owning_crate},
     policy::Policy,
-    rust_scope::{inherited_test_files, test_support_features},
+    rust_scope::{inherited_test_files, support_features},
 };
 
 mod base;
@@ -121,7 +121,7 @@ fn declares_lifetimes(policy: &Policy, path: &str) -> bool {
 /// Scans every parseable file, reusing `known` scans of unchanged sources. Other checks report
 /// the files that do not parse.
 fn scan_tree(policy: &Policy, sources: &Sources, known: Option<(&Sources, &Scans)>) -> Scans {
-    let features = test_support_features(policy);
+    let features = support_features(policy);
     sources
         .iter()
         .filter_map(|(path, source)| {

@@ -32,7 +32,7 @@ use markers::check_markers;
 use parallel::scan_sources;
 use paths::{crate_roots, ignored_directory, is_rust, is_vendored, relative_slash};
 use policy::Policy;
-use rust_scope::test_support_features;
+use rust_scope::support_features;
 use sources::{check_artifacts, check_sources};
 use timing::{TimingScan, check_timing};
 
@@ -135,7 +135,7 @@ fn check_every_source(
     base: Option<&str>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), ArchitectureError> {
-    let features = test_support_features(policy);
+    let features = support_features(policy);
     let roots = crate_roots(policy);
     let identifiers = identifiers::Identifiers::load(root, policy, files, diagnostics)?;
     let sources: Vec<_> = files

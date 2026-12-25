@@ -20,7 +20,7 @@ pub(super) fn is_rust_test(relative: &str) -> bool {
 }
 
 /// Every feature a crate registers as compiling test support only.
-pub(super) fn test_support_features(policy: &Policy) -> BTreeSet<String> {
+pub(super) fn support_features(policy: &Policy) -> BTreeSet<String> {
     policy
         .crate_rules
         .iter()
