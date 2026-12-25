@@ -11,8 +11,8 @@ struct GeometrySpan {
 }
 
 // What every draw of one bound page shares. Player layers drawn with the first-person hand are
-// posed in the camera's space: `w` places them in the world and projects them with the hand's
-// field of view.
+// posed in the camera's space: `w` projects them from there with the hand's field of view and
+// places them in the world for lighting and fog only.
 struct ActorMaterialClass {
     x: u32,
     y: u32,
@@ -255,18 +255,20 @@ fn actor_vertex(
         instance_row(instance_base, 1u),
         instance_row(instance_base, 2u),
     );
-    var world = vec4(placed_point(placement, posed), 1.0);
+    let placed = vec4(placed_point(placement, posed), 1.0);
+    var world = placed;
     var world_normal = placed_normal(placement, bone_normal);
     if (material_class.w != 0u) {
         let world_from_hand = BoneMatrix(material_class.world_from_hand[0], material_class.world_from_hand[1], material_class.world_from_hand[2]);
-        world = vec4(placed_point(world_from_hand, world.xyz), 1.0);
+        world = vec4(placed_point(world_from_hand, placed.xyz), 1.0);
         world_normal = placed_normal(world_from_hand, world_normal);
     }
     @if(ACTOR_MASK)
     { world = vec4(world.xyz + mask_displacement.xyz, 1.0); }
     out.position = view.clip_from_world * world;
     if (material_class.w != 0u) {
-        out.position = vec4(out.position.xy * material_class.clip_scale.xy, out.position.zw);
+        // World coordinates far from spawn are too coarse to hold a hand's detail.
+        out.position = view.clip_from_view * placed * material_class.clip_scale;
     }
     @if(ACTOR_MOTION)
     {

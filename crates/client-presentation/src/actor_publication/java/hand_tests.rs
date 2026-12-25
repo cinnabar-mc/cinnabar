@@ -417,29 +417,48 @@ fn every_java_bow_pull_frame_publishes_one_textured_raster_without_an_arm() {
     }
 }
 
-/// Optionally exports the original bow fixture through the shared offline hand rasterizer.
-fn write_bow_frame(name: &str, source: &HandSource, meshes: &[render_model::ActorRigGeometry]) {
-    let Some(directory) = std::env::var_os("INSTA_OUTPUT_DIRECTORY") else {
-        return;
-    };
+/// Draws the bow through the shared offline hand rasterizer, exporting it when asked to.
+fn draw_bow_frame(
+    name: &str,
+    source: &HandSource,
+    meshes: &[render_model::ActorRigGeometry],
+    pages: &render_model::ActorArtworkPages,
+) {
     use crate::presentation::equipment::frame_raster::{
         HEIGHT, Image, Target, WIDTH, bone_mat, draw_mesh, rows_to_mat,
     };
-    let submissions = source.submissions();
-    let draw = submissions[1].as_ref().unwrap();
+    let layer_image = |pixels: &[u8], (width, height): (u16, u16), layer: u32| {
+        let (width, height) = (usize::from(width), usize::from(height));
+        let bytes = width * height * 4;
+        let start = layer as usize * bytes;
+        Image {
+            width,
+            height,
+            rgba8: pixels[start..start + bytes].to_vec(),
+        }
+    };
+    // A pack's bow samples its shared artwork page, the others the hand's own atlas.
+    let (draw, texture) = if let Some((item, atlas)) = &source.items[0] {
+        let [_, draw, _] = source.submissions();
+        let layer = item.presentation.location.layer();
+        let size = (atlas.width, atlas.height);
+        (
+            draw.unwrap(),
+            layer_image(&atlas.rgba8.joined(), size, layer),
+        )
+    } else {
+        let location = source.held_models[0].1;
+        let page = &pages.pages()[usize::from(location.page()) - 1];
+        (
+            source.main_model().unwrap(),
+            layer_image(&page.pixels(), page.dimensions(), location.layer()),
+        )
+    };
     let mesh = meshes
         .iter()
         .find(|mesh| mesh.id == draw.input.rig)
         .unwrap();
     assert!(mesh.bone_pivots.iter().all(|pivot| *pivot == [0.0; 3]));
-    let (item, atlas) = source.items[0].as_ref().unwrap();
-    let layer_bytes = usize::from(atlas.width) * usize::from(atlas.height) * 4;
-    let start = item.presentation.location.layer() as usize * layer_bytes;
-    let texture = Image {
-        width: usize::from(atlas.width),
-        height: usize::from(atlas.height),
-        rgba8: atlas.rgba8.joined()[start..start + layer_bytes].to_vec(),
-    };
     let mut target = Target {
         color: [25, 32, 44, 255].repeat(WIDTH * HEIGHT),
         depth: vec![f32::INFINITY; WIDTH * HEIGHT],
@@ -454,6 +473,9 @@ fn write_bow_frame(name: &str, source: &HandSource, meshes: &[render_model::Acto
         },
         &texture,
     );
+    let Some(directory) = std::env::var_os("INSTA_OUTPUT_DIRECTORY") else {
+        return;
+    };
     let directory = std::path::PathBuf::from(directory);
     std::fs::create_dir_all(&directory).unwrap();
     image::save_buffer(
@@ -470,12 +492,13 @@ fn write_bow_frame(name: &str, source: &HandSource, meshes: &[render_model::Acto
 fn java_bow_hand_follows_the_owner_admitted_definition() {
     for use_ticks in [19, 0, 2, 15] {
         for swing in [0.4, 0.0] {
-            let publish = |condition| {
+            let publish = |name, condition| {
                 let (mut equipment, pages) = equipment_fixture_with_bow_override(true, condition);
                 if condition.is_none() {
                     equipment.set_pack_layer(None);
                 }
-                source_with_equipment(
+                let artwork = pages.clone();
+                let (source, meshes) = source_with_equipment(
                     Some(BOW),
                     true,
                     use_ticks,
@@ -486,22 +509,15 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
                     }),
                     None,
                     (equipment, pages),
-                )
-            };
-            let (baseline, baseline_meshes) = publish(None);
-            let (rejected, rejected_meshes) =
-                publish(Some("q.owner_identifier != 'minecraft:player'"));
-            let (admitted, admitted_meshes) =
-                publish(Some("q.owner_identifier == 'minecraft:player'"));
-            if use_ticks == 19 && swing == 0.4 {
-                for (name, source, meshes) in [
-                    ("baseline", &baseline, &baseline_meshes),
-                    ("rejected", &rejected, &rejected_meshes),
-                    ("admitted", &admitted, &admitted_meshes),
-                ] {
-                    write_bow_frame(name, source, meshes);
+                );
+                if use_ticks == 19 && swing == 0.4 {
+                    draw_bow_frame(name, &source, &meshes, &artwork);
                 }
-            }
+                source
+            };
+            let baseline = publish("baseline", None);
+            let rejected = publish("rejected", Some("q.owner_identifier != 'minecraft:player'"));
+            let admitted = publish("admitted", Some("q.owner_identifier == 'minecraft:player'"));
             let (baseline_item, baseline_atlas) = baseline.items[0].as_ref().unwrap();
             let (rejected_item, rejected_atlas) = rejected.items[0].as_ref().unwrap();
             let [(_, admitted_location)] = admitted.held_models[..] else {

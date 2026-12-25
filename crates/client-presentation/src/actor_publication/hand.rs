@@ -19,6 +19,8 @@ mod maps;
 #[cfg(test)]
 mod maps_tests;
 mod models;
+#[cfg(test)]
+mod models_tests;
 pub(super) use models::take_held;
 mod native_pose;
 #[cfg(test)]
@@ -66,13 +68,17 @@ pub(super) fn camera_space_rows(matrix: Mat4) -> [[f32; 4]; 3] {
 }
 
 /// Resolves one hand's actual sheet, including shield cloth on either animation route. The atlas
-/// holds only the layer the item samples, which becomes its layer zero.
+/// holds only the layer the item samples, which becomes its layer zero. A pack model draws with
+/// the actor shader from its shared page instead, unless its sheet is composed here, on no page.
 pub(super) fn decorated_item_atlas(
     equipment: &mut EquipmentRuntime,
     item: &crate::presentation::equipment::WornItem,
     layer: &mut FirstPersonItem,
     artwork: &render_model::ActorArtworkPages,
 ) -> Option<HandItemAtlas> {
+    if !layer.pack_model {
+        layer.overlays.clear();
+    }
     let atlas = if let Some((raster, rig)) = equipment
         .trim_raster(
             item,
@@ -97,6 +103,7 @@ pub(super) fn decorated_item_atlas(
             )
         }) {
         layer.presentation.submission.input.rig = rig;
+        layer.pack_model = false;
         HandItemAtlas {
             width: raster.width,
             height: raster.height,
@@ -106,7 +113,6 @@ pub(super) fn decorated_item_atlas(
     } else {
         item_atlas(layer, artwork)?
     };
-    // A pack model draws with the actor shader, from its layer of the shared page.
     if !layer.pack_model {
         layer.presentation.location.layer = 0;
         layer.presentation.submission.texture_layer = 0;
@@ -260,6 +266,10 @@ pub(super) struct HandSource {
     pub(super) presentation: ActorRigPresentation,
     pub(super) visibility: actor_animation::RenderVisibility,
     pub(super) body: Option<ActorRigSubmission>,
+    /// The skin again for each further pack controller drawing it, such as one arm each.
+    pub(super) skins: Vec<ActorRigSubmission>,
+    /// Whether a pack leaves an empty hand no arm, which no fallback arm then replaces.
+    pub(super) hides_empty_hand: bool,
     pub(super) items: [Option<(FirstPersonItem, HandItemAtlas)>; 2],
     pub(super) maps: maps::MapLayers,
     /// Models and textures a pack's controllers draw on the player besides its skin.
@@ -280,6 +290,7 @@ impl HandSource {
         self.visibility = visibility;
         if visibility.hides_body() {
             self.body = None;
+            self.skins.clear();
             self.models.clear();
         }
         if visibility.hides_held_items() {
@@ -290,7 +301,7 @@ impl HandSource {
         }
     }
 
-    /// Includes each received map's paper with the current camera motion.
+    /// Includes each received map's paper with the current camera motion, and every skin layer.
     pub(super) fn all_submissions(&self) -> impl Iterator<Item = ActorRigSubmission> + '_ {
         self.maps
             .paper
@@ -302,11 +313,21 @@ impl HandSource {
                 paper
             })
             .chain(self.submissions().into_iter().flatten())
+            .chain(self.skins.iter().map(move |skin| ActorRigSubmission {
+                world_from_actor: self.rig_placement(),
+                texture_layer: 0,
+                ..skin.clone()
+            }))
+    }
+
+    /// Camera from the player's rig, for whatever follows its native pose.
+    fn rig_placement(&self) -> [[f32; 4]; 3] {
+        hand_camera_from_rig(self.presentation.authored_scale, self.motion)
     }
 
     /// Places the exact body/item submissions shared by validation and final construction.
     pub(super) fn submissions(&self) -> [Option<ActorRigSubmission>; 3] {
-        let placement = hand_camera_from_rig(self.presentation.authored_scale, self.motion);
+        let placement = self.rig_placement();
         let body = self.body.clone().map(|mut body| {
             body.world_from_actor = self
                 .body_camera
@@ -351,6 +372,7 @@ pub(super) fn is_ready(
     };
     HandRigScene::accepts_skin_and_fov(skin, fov)
         && (source.draws_models()
+            || source.hides_empty_hand
             || source.visibility.hides_body()
             || source.visibility.hides_held_items()
             || source
@@ -608,6 +630,8 @@ pub(super) fn vanilla_hand_source(
         visibility: Default::default(),
         presentation,
         body,
+        skins: Vec::new(),
+        hides_empty_hand: false,
         items,
         maps,
         models: Vec::new(),
@@ -720,6 +744,8 @@ pub(super) fn source(
     let unposed = java_mode || draws_in_camera_space(&rig, inputs.equipment_input, equipment);
     let visibility = cache.native_pose.visibility(&inputs, unposed)?;
     let pack = cache.native_pose.pack_layers(&inputs);
+    let empty_handed =
+        inputs.equipment_input.main.is_none() && inputs.equipment_input.off.is_none();
     let mut source =
         unmasked_source(inputs.clone(), java_mode, equipment, cache).or_else(|| {
             let empty = pack.is_some() || visibility.hides_body() || visibility.hides_held_items();
@@ -727,6 +753,8 @@ pub(super) fn source(
                 presentation: inputs.presentation,
                 visibility,
                 body: None,
+                skins: Vec::new(),
+                hides_empty_hand: false,
                 items: [None, None],
                 maps: Default::default(),
                 models: Vec::new(),
@@ -737,7 +765,7 @@ pub(super) fn source(
             })
         })?;
     if let Some(pack) = pack {
-        source.apply_pack(pack);
+        source.apply_pack(pack, empty_handed);
     }
     for (layer, _) in source.items.iter_mut().flatten() {
         let material = &mut layer.presentation.submission.material;

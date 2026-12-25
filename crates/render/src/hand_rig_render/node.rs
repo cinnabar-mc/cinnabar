@@ -32,11 +32,15 @@ pub(crate) fn hand_rig<const AFTER_PACK: bool>(
         return Ok(());
     }
     let (target, scene_target, msaa, pack_view, camera, offset) = query.into_inner();
-    let pack_hand = pack_view
+    // A pack never replaces a hand with model layers, whose depth test needs the native arm.
+    if pack_view
         && coverage.hand(view_entity)
         && world
             .get_resource::<render_scene::shaderpack::ShaderPackDrawnCategories>()
-            .is_some_and(|drawn| drawn.hand);
+            .is_some_and(|drawn| drawn.hand)
+    {
+        return Ok(());
+    }
     let Some(gpu) = world.get_resource::<HandRigGpu>() else {
         return Ok(());
     };
@@ -53,15 +57,14 @@ pub(crate) fn hand_rig<const AFTER_PACK: bool>(
         .get_resource::<HandLayers>()
         .filter(|layers| !layers.is_empty())
         .zip(camera.zip(offset));
-    let drawn = !pack_hand
-        && draw_rig(
-            world,
-            &mut context,
-            (gpu, depth),
-            (target, scene_target),
-            *msaa,
-            layers.is_some(),
-        );
+    let drawn = draw_rig(
+        world,
+        &mut context,
+        (gpu, depth),
+        (target, scene_target),
+        *msaa,
+        layers.is_some(),
+    );
     if let Some((layers, (camera, offset))) = layers {
         layers.draw(
             world,

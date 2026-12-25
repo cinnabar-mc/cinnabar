@@ -745,6 +745,8 @@ pub(super) fn hand_source(
         visibility: Default::default(),
         presentation: inputs.presentation,
         body,
+        skins: Vec::new(),
+        hides_empty_hand: false,
         items,
         maps: Default::default(),
         item_glint: inputs.artwork.item_glint.clone(),

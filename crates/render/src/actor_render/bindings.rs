@@ -17,6 +17,9 @@ pub(super) struct MaterialClass {
     clip_scale: [f32; 4],
 }
 
+/// Words of the actor shader's material class uniform, for fixtures that bind it.
+pub const ACTOR_MATERIAL_CLASS_WORDS: usize = size_of::<MaterialClass>() / size_of::<u32>();
+
 impl MaterialClass {
     pub(super) const NEUTRAL: Self = Self::page(false);
     pub(super) const MULTITEXTURE: Self = Self::page(true);
@@ -33,8 +36,8 @@ impl MaterialClass {
         }
     }
 
-    /// Places this page's draws from the hand's camera space into the world, scaling the
-    /// view's projection to the hand's field of view.
+    /// Draws this page from the hand's camera space, scaling the view's projection to the hand's
+    /// field of view. `world_from_hand` only lights and fogs it.
     pub(super) const fn in_hand(
         self,
         world_from_hand: [[f32; 4]; 3],

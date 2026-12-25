@@ -531,9 +531,15 @@ Equipment and attachables:
 - Render controllers, incomplete: when only non-body models pass, the player still draws its skin
   body, while native draws no default body; a player's body layer draws before controller models
   listed ahead of it, unlike native list order where a blended model overlaps the body; other
-  entities choose their primary rig controller at compilation; the UI paperdoll and first-person
-  hand draw only the body. How native substitutes a skin's model for controllers other than the body
-  is unverified, and version-matched in-game acceptance is missing.
+  entities choose their primary rig controller at compilation; the UI paperdoll draws only the
+  body. How native substitutes a skin's model for controllers other than the body is unverified, and
+  version-matched in-game acceptance is missing.
+- Pack models in first person, incomplete: a held model draws at most 16 render controllers per hand
+  (`HELD_OVERLAY_LAYERS`), further ones being logged and left out, and the native limit is
+  unverified. Arms, and the first layer of a shield with a banner, ignore their controller's
+  material and colour. The player's skin on a pack's own model is not drawn. Under a shader pack, a
+  hand with pack models draws natively, without the pack's hand programs. There is no retail
+  side-by-side comparison of these models, their controllers or a line cast from a pack's rod.
 
 - [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
   skeletal rendering and distinct tick/frame interpolation with native evidence.

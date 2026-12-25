@@ -44,7 +44,8 @@ const _: () = assert!(BODY_EQUIPMENT_LAYER > super::cape::ACTOR_LAYER_CAPE);
 const ELYTRA_GROUP_LAYERS: std::ops::Range<u8> =
     display::LAYER_BOOTS + 1..super::cape::ACTOR_LAYER_CAPE;
 
-/// What a held model's controllers after the first draw, by hand.
+/// Layers per hand for what a held model's controllers after the first draw. Provisional: the
+/// native limit is unknown, and controllers past this one are logged and left out.
 pub(crate) const HELD_OVERLAY_LAYERS: u8 = 15;
 const HELD_OVERLAY_BASE: u8 = render_model::hats::ACTOR_LAYER_HAT_END;
 /// Exclusive end of both hands' controller layers; an actor's own extra controllers start here.

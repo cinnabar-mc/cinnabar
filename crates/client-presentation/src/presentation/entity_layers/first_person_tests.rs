@@ -80,9 +80,8 @@ fn a_pack_gun_is_drawn_with_the_arms_its_controller_shows() {
         &mut LayerPoseCache::default(),
     )
     .unwrap();
-    let shown = |index: usize| {
-        drawn.body.as_ref().unwrap().input.current_bones[index].translation_scale[3] != 0.0
-    };
+    let shown =
+        |index: usize| drawn.skins[0].input.current_bones[index].translation_scale[3] != 0.0;
     assert_eq!([0, 1, 2, 3].map(shown), [false, false, false, true]);
     let [(gun, location)] = drawn.models.as_slice() else {
         panic!("one gun: {:?}", drawn.models);
@@ -104,10 +103,89 @@ fn a_pack_controller_decides_whether_an_arm_shows() {
     hidden.hidden_bones = (0..body.input.current_bones.len() as u32).collect();
     let cache = &mut LayerPoseCache::default();
     let drawn = first_person_layers(&body, &[hidden], &artwork, cache).unwrap();
-    assert!(drawn.body.is_none());
+    assert!(drawn.skins.is_empty());
     let gun = [layer(false, 23, Some(7))];
     let drawn = first_person_layers(&body, &gun, &artwork, cache).unwrap();
-    assert!(drawn.body.is_none());
+    assert!(drawn.skins.is_empty());
     assert_eq!(drawn.models.len(), 1);
     assert!(first_person_layers(&body, &[], &artwork, cache).is_none());
+}
+
+/// A controller drawing the player's skin with only `bone` showing.
+fn skin_showing(body: &ActorRigSubmission, bone: u32) -> RenderTextureLayer {
+    let mut skin = layer(true, 0, None);
+    skin.hidden_bones = (0..body.input.current_bones.len() as u32)
+        .filter(|&index| index != bone)
+        .collect();
+    skin
+}
+
+/// The bones a submission shows.
+fn shown(submission: &ActorRigSubmission) -> Vec<usize> {
+    let bones = submission.input.current_bones.iter().enumerate();
+    bones
+        .filter(|(_, bone)| bone.translation_scale[3] != 0.0)
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// A pack may give each arm a controller of its own; both draw, each with its own colour.
+#[test]
+fn every_controller_showing_the_skin_draws_it() {
+    let body = body();
+    let mut left = skin_showing(&body, 3);
+    left.color = [1.0, 0.0, 0.0, 1.0];
+    let drawn = first_person_layers(
+        &body,
+        &[skin_showing(&body, 2), left],
+        &artwork(),
+        &mut LayerPoseCache::default(),
+    )
+    .unwrap();
+    let [right, left] = drawn.skins.as_slice() else {
+        panic!("two arms: {:?}", drawn.skins);
+    };
+    assert_eq!([shown(right), shown(left)], [[2], [3]]);
+    assert_ne!(right.tint, left.tint);
+    assert_ne!(
+        right.input.identity.layer, left.input.identity.layer,
+        "layers sharing an identity would replace each other"
+    );
+    assert!(drawn.models.is_empty());
+}
+
+/// An arm posed for the camera keeps the bones some controller shows, and none when none does.
+#[test]
+fn a_camera_posed_arm_shows_only_what_the_controllers_show() {
+    let body = body();
+    let artwork = artwork();
+    let cache = &mut LayerPoseCache::default();
+    let mut arm = body.clone();
+    let others: Vec<_> = (0..body.input.current_bones.len() as u32)
+        .filter(|&bone| bone != 3)
+        .collect();
+    arm.input.current_bones = hide_bones(&arm.input.current_bones, &others);
+    arm.input.previous_bones = Arc::clone(&arm.input.current_bones);
+    let mut mask = |layers: &[RenderTextureLayer]| {
+        first_person_layers(&body, layers, &artwork, cache)
+            .unwrap()
+            .mask(arm.clone())
+    };
+    let both = [skin_showing(&body, 2), skin_showing(&body, 3)];
+    let kept = mask(&both).expect("the second controller shows the arm");
+    assert_eq!(kept, arm);
+    assert!(Arc::ptr_eq(
+        &kept.input.previous_bones,
+        &kept.input.current_bones
+    ));
+    assert!(mask(&both[..1]).is_none(), "only another bone shows");
+    assert!(
+        mask(&[layer(false, 23, Some(7))]).is_none(),
+        "only a gun shows"
+    );
+    assert_eq!(
+        mask(&[layer(true, 0, Some(7))]),
+        Some(arm.clone()),
+        "the skin on the pack's own model names other bones"
+    );
 }

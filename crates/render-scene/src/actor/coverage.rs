@@ -151,6 +151,14 @@ mod tests {
             assert_eq!(frame.rig.manifest[2].identity.runtime_id, hand);
             assert_eq!(frame.instance_pages[2], 0);
             assert_eq!(frame.rig.manifest[main as usize - 1].identity.runtime_id, 7);
+            let targets = crate::mod_scene::mask_targets(frame);
+            assert!(
+                targets
+                    .iter()
+                    .map(|(target, _)| target.runtime_id)
+                    .eq([7_u64, 8]),
+                "a mod is offered world actors only"
+            );
         }
     }
 }

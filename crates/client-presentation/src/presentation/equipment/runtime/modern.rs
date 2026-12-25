@@ -171,17 +171,11 @@ impl EquipmentRuntime {
         };
         let evaluated =
             runtime.evaluate(binding.attachable_identifier(), owner, owner_rig, input)?;
-        // The second texture of a controller belongs to its material: the enchantment, which
-        // the item's own glint draws. A dissolve's two passes draw once, as one plain model.
-        let mut dissolving = false;
-        let layers = evaluated
-            .render
-            .iter()
-            .filter(|layer| layer.texture_slot == 0)
-            .filter(|layer| {
-                !super::style::dissolves(layer.material)
-                    || !std::mem::replace(&mut dissolving, true)
-            });
+        let layers = super::style::held_draws(evaluated.render, evaluated.geometry);
+        let undrawn = layers
+            .clone()
+            .skip(1 + usize::from(HELD_OVERLAY_LAYERS))
+            .count();
         let held_scale = AttachableAnimationInput {
             held_item_scale: owner_rig.held_item_scale,
             ..input
@@ -267,18 +261,15 @@ impl EquipmentRuntime {
                     })
                 }),
         );
-        let mut drawn = draws.drain(..).enumerate().filter_map(|(index, draw)| {
-            self.held_layer_item(
-                body,
-                item,
-                source,
-                &assets,
-                &input,
-                java_hand,
-                held_scale,
-                index as u8,
-                draw,
-            )
+        self.note_undrawn_controllers(item, undrawn);
+        // The first controller with artwork takes the hand's own layer, which other passes find.
+        let mut index = 0;
+        let mut drawn = draws.drain(..).filter_map(|draw| {
+            let drawn = self.held_layer_item(
+                body, item, source, &assets, &input, java_hand, held_scale, index, draw,
+            )?;
+            index += 1;
+            Some(drawn)
         });
         let mut held = drawn.next();
         let overlays = drawn.map(|overlay| overlay.presentation).collect();
