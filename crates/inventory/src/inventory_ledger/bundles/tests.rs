@@ -7,7 +7,9 @@ use protocol::{
 };
 
 use super::*;
-use crate::inventory_ledger::{PERSONAL_INVENTORY_WINDOW_TYPE, PLAYER_INVENTORY_SLOT_COUNT};
+use crate::inventory_ledger::{
+    INVENTORY_REQUEST_TIMEOUT_MILLIS, PERSONAL_INVENTORY_WINDOW_TYPE, PLAYER_INVENTORY_SLOT_COUNT,
+};
 use crate::{InventoryIngressError, InventorySession};
 
 const BUNDLE: i32 = 6;
@@ -16,6 +18,12 @@ const DIRT: i32 = 7;
 const PEARL: i32 = 8;
 /// The slot [`open_bundle`] keeps bundle 7 in.
 const TARGET: InventoryTarget = InventoryTarget::Player(0);
+/// The cursor as a response names it.
+const CURSOR: ContainerIdentity = ContainerIdentity {
+    window_id: None,
+    slot_type: Some(protocol::CONTAINER_NAME_CURSOR),
+    dynamic_id: None,
+};
 
 /// Addresses a retained bundle without assigning a legacy window.
 fn dynamic(id: u32) -> ContainerIdentity {
@@ -100,6 +108,18 @@ fn holding(id: u32, slots: Vec<NetworkItemStack>) -> InventoryEvent {
     })
 }
 
+/// Restates the cursor.
+fn holding_cursor(stack: NetworkItemStack) -> InventoryEvent {
+    InventoryEvent::Slot(InventorySlotEvent {
+        identity: SlotIdentity {
+            container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
+            slot: 0,
+        },
+        stack,
+        storage_item: None,
+    })
+}
+
 /// Opens the player inventory on bundle 7 holding `contents`, with `held` on the cursor.
 fn open_bundle(contents: Vec<NetworkItemStack>, held: NetworkItemStack) -> PlayerInventoryLedger {
     let mut ledger = PlayerInventoryLedger::default();
@@ -122,14 +142,7 @@ fn open_bundle(contents: Vec<NetworkItemStack>, held: NetworkItemStack) -> Playe
         runtime_entity_id: -1,
     }));
     ledger.apply(&holding(7, contents));
-    ledger.apply(&InventoryEvent::Slot(InventorySlotEvent {
-        identity: SlotIdentity {
-            container: ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
-            slot: 0,
-        },
-        stack: held,
-        storage_item: None,
-    }));
+    ledger.apply(&holding_cursor(held));
     ledger
 }
 
@@ -389,6 +402,33 @@ fn nested_bundles_add_their_modifier_and_their_contents() {
     assert_eq!(looped.cursor_stack().unwrap().count, 4);
 }
 
+/// Counting a nested bundle as empty before its contents arrived overfilled the outer one.
+#[test]
+fn a_nested_bundle_with_unknown_contents_counts_as_full() {
+    let mut ledger = open_bundle(vec![bundle_item(91, 8)], stack(DIRT, 60, 1));
+    assert_eq!(
+        ledger.begin_bundle_insert(TARGET),
+        Err(InventoryGestureError::InvalidRequest)
+    );
+    assert!(ledger.queue.is_empty());
+    ledger.apply(&holding(8, Vec::new()));
+    assert!(ledger.begin_bundle_insert(TARGET).is_ok());
+}
+
+/// Treating unknown contents as empty aimed the insert at a slot that may be taken.
+#[test]
+fn insert_sends_nothing_to_a_bundle_with_unknown_contents() {
+    let mut empty = open_bundle(Vec::new(), stack(DIRT, 60, 4));
+    let mut unknown = empty.clone();
+    unknown.apply(&cleanup(&[dynamic(7)]));
+    assert_eq!(
+        unknown.begin_bundle_insert(TARGET),
+        Err(InventoryGestureError::InvalidRequest)
+    );
+    assert!(unknown.queue.is_empty());
+    assert!(empty.begin_bundle_insert(TARGET).is_ok());
+}
+
 /// Bundles split by earlier inserts are repaired, one request per move, before the insert.
 #[test]
 fn insert_first_merges_split_stacks_and_then_closes_gaps() {
@@ -438,11 +478,6 @@ fn insert_first_merges_split_stacks_and_then_closes_gaps() {
 /// A gesture made before the last is answered must not aim at slots that one already changed.
 #[test]
 fn gestures_build_on_unanswered_ones_and_settle_to_their_responses() {
-    let cursor_container = ContainerIdentity {
-        window_id: None,
-        slot_type: Some(protocol::CONTAINER_NAME_CURSOR),
-        dynamic_id: None,
-    };
     let mut ledger = open_bundle(
         vec![stack(PEARL, 82, 1), stack(DIRT, 81, 3)],
         NetworkItemStack::empty(),
@@ -464,20 +499,87 @@ fn gestures_build_on_unanswered_ones_and_settle_to_their_responses() {
     ledger.apply(&answer(
         extract,
         StackResponseStatus::Accepted,
-        &[(cursor_container, 0, 3, 81), (dynamic(7), 1, 0, 0)],
+        &[(CURSOR, 0, 3, 81), (dynamic(7), 1, 0, 0)],
     ));
     assert_eq!(ledger.bundles[&7], [stack(PEARL, 82, 1)]);
     assert_eq!(shown(&ledger), [(PEARL, 1), (DIRT, 3)]);
     ledger.apply(&answer(
         insert,
         StackResponseStatus::Accepted,
-        &[(cursor_container, 0, 0, 0), (dynamic(7), 1, 3, 84)],
+        &[(CURSOR, 0, 0, 0), (dynamic(7), 1, 3, 84)],
     ));
     assert_eq!(
         ledger.bundle_contents(7).unwrap(),
         [stack(PEARL, 82, 1), stack(DIRT, 84, 3)]
     );
     assert!(ledger.cursor_stack().is_none());
+}
+
+/// The later request's copy kept naming a slot it never changed by the settled request.
+#[test]
+fn a_settled_slot_is_renamed_in_later_unanswered_requests() {
+    let mut ledger = open_bundle(
+        vec![stack(PEARL, 82, 2), stack(DIRT, 81, 3)],
+        stack(PEARL, 60, 1),
+    );
+    let first = ledger.begin_bundle_insert(TARGET).unwrap();
+    let second = ledger.begin_bundle_extract(TARGET).unwrap();
+    assert!(ledger.mark_transport_enqueued(0));
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&answer(
+        first,
+        StackResponseStatus::Accepted,
+        &[
+            (CURSOR, 0, 0, 0),
+            (dynamic(7), 0, 3, 91),
+            (dynamic(7), 1, 3, 92),
+        ],
+    ));
+    assert_eq!(ledger.pending_request_id(), Some(second));
+    assert_eq!(ledger.bundle_contents(7).unwrap(), [stack(DIRT, 91, 3)]);
+
+    // The third bundle request needs an empty cursor.
+    ledger.begin_click(1).unwrap();
+    ledger.begin_bundle_extract(TARGET).unwrap();
+    let Some(StackRequestAction::Take { source, .. }) = ledger.newest_action() else {
+        panic!("a take from the bundle");
+    };
+    assert_eq!(source, dynamic_slot(7, 0, 91));
+}
+
+/// Retiring these on a cursor refresh dropped contents that no surface restates.
+#[test]
+fn a_surface_refresh_keeps_timed_out_bundle_changes() {
+    let mut ledger = open_bundle(
+        vec![stack(DIRT, 81, 5), stack(DIRT, 83, 6)],
+        stack(PEARL, 60, 2),
+    );
+    let insert = ledger.begin_bundle_insert(TARGET).unwrap();
+    let merge = insert + 2;
+    assert!(ledger.mark_transport_enqueued(0));
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.poll_timeout(INVENTORY_REQUEST_TIMEOUT_MILLIS);
+    assert!(ledger.queue.iter().all(|request| request.timed_out));
+
+    ledger.apply(&holding_cursor(NetworkItemStack::empty()));
+    assert!(!ledger.resync_required());
+    assert_eq!(shown(&ledger), [(DIRT, 11), (PEARL, 2)]);
+
+    ledger.apply(&answer(
+        merge,
+        StackResponseStatus::Accepted,
+        &[(dynamic(7), 0, 11, 91), (dynamic(7), 1, 0, 0)],
+    ));
+    ledger.apply(&answer(
+        insert,
+        StackResponseStatus::Accepted,
+        &[(CURSOR, 0, 0, 0), (dynamic(7), 1, 2, 92)],
+    ));
+    assert!(ledger.queue.is_empty());
+    assert_eq!(
+        ledger.bundle_contents(7).unwrap(),
+        [stack(DIRT, 91, 11), stack(PEARL, 92, 2)]
+    );
 }
 
 #[test]

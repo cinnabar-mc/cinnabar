@@ -172,6 +172,19 @@ impl PlayerInventoryLedger {
                 }
             };
             self.apply_bundle_slot(bundle.id, u16::from(correction.slot), &stack);
+            // Later requests that left this slot alone still name it by the settled request.
+            for later in self
+                .queue
+                .iter_mut()
+                .filter_map(|later| later.bundle.as_mut())
+            {
+                if later.id == bundle.id
+                    && let Some(copy) = later.contents.get_mut(usize::from(correction.slot))
+                    && copy.stack_network_id == request.request_id
+                {
+                    *copy = stack.clone();
+                }
+            }
         }
         true
     }
@@ -226,7 +239,8 @@ impl PlayerInventoryLedger {
             })
     }
 
-    /// The weight bundle `id` holds, including what its nested bundles hold.
+    /// The weight bundle `id` holds, including what its nested bundles hold. A nested bundle
+    /// whose contents are unknown counts as full.
     fn bundle_weight(&self, id: u32) -> u32 {
         let mut ids = vec![id];
         let mut next = 0;
@@ -237,12 +251,15 @@ impl PlayerInventoryLedger {
                 if stack.is_empty() {
                     continue;
                 }
-                let stack_weight = self
-                    .unit_weight(stack)
-                    .saturating_mul(u32::from(stack.count));
-                weight = weight.saturating_add(stack_weight);
+                let nested = item_bundle_id(&stack.extra_data);
+                let unit_weight = if nested.is_some_and(|id| self.bundle_slots(id).is_none()) {
+                    FULL_STACK_WEIGHT
+                } else {
+                    self.unit_weight(stack)
+                };
+                weight = weight.saturating_add(unit_weight.saturating_mul(u32::from(stack.count)));
                 // Each container counts once, so bundles naming each other cannot loop.
-                if let Some(nested) = item_bundle_id(&stack.extra_data)
+                if let Some(nested) = nested
                     && !ids.contains(&nested)
                 {
                     ids.push(nested);
@@ -332,7 +349,7 @@ impl PlayerInventoryLedger {
 
     /// Puts as much of the held stack into the bundle in `bundle` as its weight limit allows.
     /// The items join the first matching stack with room, which then moves to the end, or take
-    /// the first empty slot; the rest stay held.
+    /// the first empty slot; the rest stay held. A bundle whose contents are unknown takes nothing.
     pub fn begin_bundle_insert(
         &mut self,
         bundle: InventoryTarget,
@@ -340,6 +357,7 @@ impl PlayerInventoryLedger {
         let personal_generation = self.gesture_preflight(true)?;
         let id = self
             .bundle_id_at(bundle)
+            .filter(|id| self.bundle_slots(*id).is_some())
             .ok_or(InventoryGestureError::InvalidRequest)?;
         self.check_surfaces([Cell::Cursor, bundle.cell()])?;
         let held = self

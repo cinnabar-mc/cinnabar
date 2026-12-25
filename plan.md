@@ -787,8 +787,6 @@ Inventory sessions:
 - Stack merging, incomplete: vanilla keeps a few block items, such as slabs and leaves, apart by
   block data, while Cinnabar separates them only by metadata. Open: a version-matched retail packet
   comparison.
-- Bundles, incomplete: scrolling to pick an item, a storage item's allowed and banned lists, and
-  putting one bundle into another. Open: a version-matched retail packet comparison.
 - Creative group heads and tab order have no matched retail capture.
 
 Chat and HUD text:
