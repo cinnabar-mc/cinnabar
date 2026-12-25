@@ -714,3 +714,401 @@ fn two_ingredient_trades_accept_swapped_inputs() {
         assert_eq!(consumed, [(30, 1), (31, 2)], "modern: {modern}");
     }
 }
+
+/// A plain apple stack whose metadata tells the fixture's ingredients apart.
+fn apple(metadata: u32, count: u16, id: i32) -> NetworkItemStack {
+    NetworkItemStack {
+        network_id: 6,
+        metadata,
+        stack_network_id: id,
+        count,
+        ..NetworkItemStack::empty()
+    }
+}
+
+/// `stack` with the given item user data.
+fn with_extra(stack: NetworkItemStack, extra: impl Into<Arc<[u8]>>) -> NetworkItemStack {
+    let extra_data = extra.into();
+    NetworkItemStack {
+        nbt_digest: Sha256::digest(&extra_data).into(),
+        extra_data,
+        ..stack
+    }
+}
+
+/// `stack` renamed as an anvil would.
+fn named(stack: NetworkItemStack) -> NetworkItemStack {
+    let edit = protocol::ItemNbtEdit {
+        custom_name: Some(Some("Kept".into())),
+        ..Default::default()
+    };
+    with_extra(stack, protocol::edit_item_extra(&[0; 10], &edit).unwrap())
+}
+
+/// `stack` locked to its slot (1) or to the inventory (2).
+fn locked(stack: NetworkItemStack, mode: u8) -> NetworkItemStack {
+    let name = b"minecraft:item_lock";
+    let mut extra = vec![255, 255, 1, 10, 0, 0, 1];
+    extra.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    extra.extend_from_slice(name);
+    extra.extend_from_slice(&[mode, 0]);
+    extra.extend_from_slice(&[0; 8]);
+    assert_eq!(protocol::item_extra_lock(&extra), Some(mode));
+    with_extra(stack, extra)
+}
+
+/// A modern trader whose one offer wants `wanted` as `(metadata, count)`, with `held` in its
+/// inputs and `stacks` in the player's slots.
+fn stocked(
+    wanted: [Option<(u32, u16)>; 2],
+    held: [Option<NetworkItemStack>; 2],
+    stacks: &[(u8, NetworkItemStack)],
+) -> PlayerInventoryLedger {
+    let mut ledger = ledger(true);
+    let mut offer = ledger.trading().unwrap().offers[0].offer.clone();
+    let item = offer.output.clone();
+    offer.inputs = wanted.map(|input| {
+        input.map(|(metadata, count)| TradeItem {
+            metadata,
+            count,
+            ..item.clone()
+        })
+    });
+    ledger.apply(&InventoryEvent::Trade(TradeEvent {
+        container: ContainerIdentity::window(7),
+        actor_unique_id: 90,
+        title: Arc::from("Trader"),
+        modern: true,
+        tier: 0,
+        offers: Arc::from([offer]),
+    }));
+    let inputs = protocol::MODERN_TRADE_SLOTS
+        .into_iter()
+        .zip(held)
+        .map(|(slot, stack)| (protocol::UI_INVENTORY_WINDOW_ID, slot, stack));
+    let player = stacks.iter().map(|(slot, stack)| {
+        (
+            protocol::PLAYER_INVENTORY_WINDOW_ID,
+            *slot,
+            Some(stack.clone()),
+        )
+    });
+    for (window, slot, stack) in inputs.chain(player) {
+        ledger.apply(&InventoryEvent::Slot(protocol::InventorySlotEvent {
+            identity: SlotIdentity {
+                container: ContainerIdentity::window(window),
+                slot: u16::from(slot),
+            },
+            stack: stack.unwrap_or_else(NetworkItemStack::empty),
+            storage_item: None,
+        }));
+    }
+    ledger
+}
+
+/// A player cell as the trade screen's requests name it.
+fn player_slot(slot: u8, id: i32) -> protocol::StackRequestSlot {
+    protocol::StackRequestSlot {
+        container: StackRequestContainer::CombinedInventory,
+        slot: u16::from(slot),
+        stack_network_id: id,
+    }
+}
+
+/// One of the modern screen's two input cells.
+fn input_slot(index: usize, id: i32) -> protocol::StackRequestSlot {
+    let slot = protocol::MODERN_TRADE_SLOTS[index];
+    protocol::StackRequestSlot {
+        container: protocol::ui_slot_request_container(slot).unwrap(),
+        slot: u16::from(slot),
+        stack_network_id: id,
+    }
+}
+
+fn place(
+    amount: u8,
+    source: protocol::StackRequestSlot,
+    destination: protocol::StackRequestSlot,
+) -> StackRequestAction {
+    StackRequestAction::Place {
+        amount,
+        source,
+        destination,
+    }
+}
+
+/// Clicks the only offer, then returns the queued request ids and their single actions after
+/// checking that one packet carries them all.
+fn click_offer(ledger: &mut PlayerInventoryLedger) -> (Vec<i32>, Vec<StackRequestAction>) {
+    ledger.select_trade_row(0, 0).unwrap();
+    let requests: Vec<_> = ledger
+        .queue
+        .iter()
+        .map(|request| {
+            assert_eq!(request.actions.len(), 1, "one request per transfer");
+            (request.request_id, request.actions[0].clone())
+        })
+        .collect();
+    let batched = ledger
+        .pending_batch()
+        .unwrap()
+        .map_or(0, |(_, count)| count);
+    assert_eq!(batched, requests.len());
+    requests.into_iter().unzip()
+}
+
+fn input_counts(ledger: &PlayerInventoryLedger) -> [u16; 2] {
+    protocol::MODERN_TRADE_SLOTS.map(|slot| {
+        ledger
+            .view_stack(Cell::Craft(slot))
+            .map_or(0, |stack| stack.count)
+    })
+}
+
+#[test]
+fn clicking_a_trade_fills_its_inputs_with_whole_stacks_in_slot_order() {
+    let mut ledger = stocked(
+        [Some((0, 2)), Some((1, 1))],
+        [None, None],
+        &[
+            (0, apple(2, 9, 100)),
+            (1, apple(1, 3, 101)),
+            (10, apple(0, 40, 102)),
+            (20, apple(0, 30, 103)),
+            (30, apple(0, 5, 104)),
+        ],
+    );
+    let (ids, actions) = click_offer(&mut ledger);
+    assert_eq!(
+        actions,
+        [
+            place(3, player_slot(1, 101), input_slot(1, 0)),
+            place(40, player_slot(10, 102), input_slot(0, 0)),
+            place(24, player_slot(20, 103), input_slot(0, ids[1])),
+        ]
+    );
+    assert_eq!(input_counts(&ledger), [64, 3]);
+    assert_eq!(ledger.displayed_stack(0).unwrap().count, 9);
+    assert_eq!(ledger.displayed_stack(20).unwrap().count, 6);
+    assert_eq!(ledger.displayed_stack(30).unwrap().count, 5);
+    assert!(ledger.begin_trade().is_ok(), "the filled inputs pay");
+}
+
+#[test]
+fn a_trade_click_fills_even_when_the_player_cannot_afford_it() {
+    let mut ledger = stocked(
+        [Some((0, 10)), None],
+        [None, None],
+        &[(4, apple(0, 3, 100))],
+    );
+    let (_, actions) = click_offer(&mut ledger);
+    assert_eq!(actions, [place(3, player_slot(4, 100), input_slot(0, 0))]);
+    assert!(ledger.trade_output().is_none());
+}
+
+#[test]
+fn a_trade_click_accepts_any_metadata_for_a_wildcard_ingredient() {
+    let any = u32::from(protocol::RECIPE_ANY_AUX);
+    let mut ledger = stocked(
+        [Some((any, 2)), None],
+        [None, None],
+        &[(4, apple(3, 7, 100))],
+    );
+    let (_, actions) = click_offer(&mut ledger);
+    assert_eq!(actions, [place(7, player_slot(4, 100), input_slot(0, 0))]);
+}
+
+#[test]
+fn an_exhausted_trade_still_fills_its_inputs() {
+    let mut ledger = stocked([Some((0, 2)), None], [None, None], &[(4, apple(0, 7, 100))]);
+    let state = ledger.storage.as_mut().unwrap().trade.as_mut().unwrap();
+    let offer = &mut Arc::make_mut(&mut state.offers)[0].offer;
+    offer.uses = offer.max_uses;
+    click_offer(&mut ledger);
+    assert_eq!(input_counts(&ledger), [7, 0]);
+    assert!(ledger.begin_trade().is_err());
+}
+
+/// An input that already matches is returned too, so the refill starts from the whole stack.
+#[test]
+fn a_trade_click_returns_matching_inputs_before_filling() {
+    let mut ledger = stocked(
+        [Some((0, 2)), None],
+        [Some(apple(0, 5, 20)), None],
+        &[(4, apple(0, 7, 100))],
+    );
+    let (ids, actions) = click_offer(&mut ledger);
+    assert_eq!(
+        actions,
+        [
+            place(5, input_slot(0, 20), player_slot(4, 100)),
+            place(12, player_slot(4, ids[0]), input_slot(0, ids[0])),
+        ]
+    );
+    assert_eq!(input_counts(&ledger), [12, 0]);
+}
+
+/// Both inputs leave first, into partial stacks before empty cells.
+#[test]
+fn a_trade_click_returns_the_old_inputs_before_filling() {
+    let mut ledger = stocked(
+        [Some((1, 1)), None],
+        [Some(apple(0, 5, 20)), Some(apple(0, 62, 21))],
+        &[(3, apple(0, 60, 100)), (4, apple(1, 2, 101))],
+    );
+    let (ids, actions) = click_offer(&mut ledger);
+    assert_eq!(
+        actions,
+        [
+            place(4, input_slot(0, 20), player_slot(3, 100)),
+            place(1, input_slot(0, ids[0]), player_slot(0, 0)),
+            place(62, input_slot(1, 21), player_slot(0, ids[1])),
+            place(2, player_slot(4, 101), input_slot(0, ids[1])),
+        ]
+    );
+    assert_eq!(input_counts(&ledger), [2, 0]);
+    assert_eq!(ledger.displayed_stack(0).unwrap().count, 63);
+    assert_eq!(ledger.displayed_stack(3).unwrap().count, 64);
+}
+
+#[test]
+fn a_trade_click_drops_old_inputs_a_full_inventory_cannot_take() {
+    let full: Vec<_> = (0..protocol::PLAYER_INVENTORY_SLOTS)
+        .map(|slot| (slot, apple(2, 64, 100 + i32::from(slot))))
+        .collect();
+    let mut ledger = stocked([Some((1, 1)), None], [Some(apple(0, 5, 20)), None], &full);
+    let (_, actions) = click_offer(&mut ledger);
+    assert_eq!(
+        actions,
+        [StackRequestAction::Drop {
+            amount: 5,
+            source: input_slot(0, 20),
+            randomly: false,
+        }]
+    );
+    assert_eq!(input_counts(&ledger), [0, 0]);
+}
+
+/// A remainder the first input had no room for reaches the second only on the later pass.
+#[test]
+fn one_ingredient_wanted_twice_overflows_into_the_second_input() {
+    let mut ledger = stocked(
+        [Some((0, 2)), Some((0, 1))],
+        [None, None],
+        &[(0, apple(0, 40, 100)), (1, apple(0, 40, 101))],
+    );
+    let (ids, actions) = click_offer(&mut ledger);
+    assert_eq!(
+        actions,
+        [
+            place(40, player_slot(0, 100), input_slot(0, 0)),
+            place(24, player_slot(1, 101), input_slot(0, ids[0])),
+            place(16, player_slot(1, ids[1]), input_slot(1, 0)),
+        ]
+    );
+    assert_eq!(input_counts(&ledger), [64, 16]);
+}
+
+/// Renamed stacks are spent last, and cannot merge, so one swaps with an unfilled input.
+#[test]
+fn renamed_stacks_fill_only_after_plain_ones() {
+    let wanted = [Some((0, 2)), None];
+    let mut ledger = stocked(
+        wanted,
+        [None, None],
+        &[(0, named(apple(0, 10, 100))), (9, apple(0, 64, 101))],
+    );
+    let (_, actions) = click_offer(&mut ledger);
+    assert_eq!(actions, [place(64, player_slot(9, 101), input_slot(0, 0))]);
+
+    let mut ledger = stocked(wanted, [None, None], &[(0, named(apple(0, 10, 100)))]);
+    let (_, actions) = click_offer(&mut ledger);
+    assert_eq!(actions, [place(10, player_slot(0, 100), input_slot(0, 0))]);
+
+    let mut ledger = stocked(
+        wanted,
+        [None, None],
+        &[(0, named(apple(0, 10, 100))), (9, apple(0, 20, 101))],
+    );
+    let (ids, actions) = click_offer(&mut ledger);
+    assert_eq!(
+        actions,
+        [
+            place(20, player_slot(9, 101), input_slot(0, 0)),
+            StackRequestAction::Swap {
+                source: player_slot(0, 100),
+                destination: input_slot(0, ids[0]),
+            },
+        ]
+    );
+    assert_eq!(input_counts(&ledger), [10, 0]);
+    assert_eq!(ledger.displayed_stack(0).unwrap().count, 20);
+}
+
+#[test]
+fn locked_stacks_stay_while_later_ones_fill() {
+    for mode in [1, 2] {
+        let mut ledger = stocked(
+            [Some((0, 2)), None],
+            [None, None],
+            &[(0, locked(apple(0, 9, 100), mode)), (1, apple(0, 5, 101))],
+        );
+        let (_, actions) = click_offer(&mut ledger);
+        assert_eq!(actions, [place(5, player_slot(1, 101), input_slot(0, 0))]);
+        assert_eq!(ledger.displayed_stack(0).unwrap().count, 9);
+    }
+}
+
+/// An over-sized server stack must not queue a move or drop the encoder refuses.
+#[test]
+fn oversized_stacks_move_and_drop_in_encodable_amounts() {
+    let full: Vec<_> = (0..protocol::PLAYER_INVENTORY_SLOTS)
+        .map(|slot| (slot, apple(2, 64, 100 + i32::from(slot))))
+        .collect();
+    let mut ledger = stocked([Some((1, 1)), None], [Some(apple(0, 99, 20)), None], &full);
+    let (_, actions) = click_offer(&mut ledger);
+    let amounts: Vec<_> = actions
+        .iter()
+        .map(|action| match action {
+            StackRequestAction::Drop { amount, .. } => *amount,
+            other => panic!("expected a drop, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(amounts, [64, 35]);
+
+    let mut ledger = stocked(
+        [Some((0, 1)), None],
+        [None, None],
+        &[(0, apple(0, 99, 100))],
+    );
+    click_offer(&mut ledger);
+    assert_eq!(input_counts(&ledger), [64, 0]);
+    assert_eq!(ledger.displayed_stack(0).unwrap().count, 35);
+}
+
+#[test]
+fn trade_clicks_that_may_not_fill_move_nothing() {
+    // The classic screen pays by hand.
+    let mut classic = ledger(false);
+    classic.select_trade_row(0, 0).unwrap();
+    assert!(classic.pending_request_id().is_none());
+
+    let mut unknown = stocked(
+        [Some((0, 2)), None],
+        [Some(apple(1, 5, 20)), None],
+        &[(0, apple(0, 9, 100))],
+    );
+    unknown.known[7] = false;
+    assert_eq!(
+        unknown.select_trade_row(0, 0),
+        Err(InventoryGestureError::ResyncRequired)
+    );
+    assert!(unknown.pending_request_id().is_none());
+    assert_eq!(unknown.trading().unwrap().selected, Some(0));
+
+    let mut locked = stocked([Some((0, 2)), None], [None, None], &[(0, apple(0, 9, 100))]);
+    let state = locked.storage.as_mut().unwrap().trade.as_mut().unwrap();
+    Arc::make_mut(&mut state.offers)[0].offer.tier = 1;
+    assert!(locked.select_trade_row(0, 0).is_err());
+    assert!(locked.pending_request_id().is_none());
+}

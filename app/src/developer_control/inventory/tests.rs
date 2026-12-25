@@ -122,6 +122,25 @@ fn clicks_predict_through_the_player_click_path_without_waiting_for_the_server()
     );
 }
 
+/// A left click takes typing from the screen's text box, as a pointer press does; a right click
+/// leaves it.
+#[test]
+fn only_a_left_click_unfocuses_the_text_box() {
+    let (mut player, mut ui) = player_with_stone();
+    let presentation = drawn_inventory();
+    open_screen(&mut player, &mut ui, None).unwrap();
+    flush(&mut player, &mut ui);
+    ui.screen_state_mut().search_focused = true;
+    for (slot, button, focused) in [
+        (9, ClickButton::Right, true),
+        (10, ClickButton::Left, false),
+    ] {
+        let command = click(InventoryContainer::Inventory, slot, button);
+        click_cell(&mut player, &mut ui, Some(&presentation), command).unwrap();
+        assert_eq!(ui.screen_state().text_focused(), focused);
+    }
+}
+
 /// An open screen takes no click before its first draw, so it is not ready until then.
 #[test]
 fn an_open_inventory_is_ready_from_its_first_draw() {

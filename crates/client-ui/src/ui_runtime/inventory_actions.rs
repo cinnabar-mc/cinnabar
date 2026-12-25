@@ -323,9 +323,6 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
         hit: InventoryCellHit,
     ) -> Outcome {
-        if hit != InventoryCellHit::Widget(Widget::AnvilName) {
-            self.screen_state_mut().anvil_focused = false;
-        }
         match hit {
             InventoryCellHit::Widget(widget) => self.activate_widget(player_runtime, widget),
             InventoryCellHit::CreativeTab(tab) => self.select_inventory_tab(player_runtime, tab),
@@ -427,9 +424,10 @@ impl UiRuntime {
         };
         let ledger = player_runtime.inventory.ledger();
         if ledger.cursor_stack().is_none() && ledger.bundle_id_at(target).is_some() {
+            let cell = self.screen_state_mut().bundle_cell.take();
             return self
                 .inventory_ledger_mut(player_runtime)
-                .begin_bundle_extract(target);
+                .begin_bundle_extract(target, cell);
         }
         let ledger = player_runtime.inventory.ledger();
         let gesture = match (ledger.cursor_stack(), ledger.target_stack(target)) {
@@ -498,6 +496,34 @@ impl UiRuntime {
                 if at < book.pages.len() {
                     book.page = at;
                 }
+            }
+        }
+    }
+
+    /// Selects a stack in the hovered bundle: each event of the `wheel` steps by one, up to the
+    /// previous stack and down to the next. It does nothing while the cursor holds a stack.
+    pub fn scroll_bundle(
+        &mut self,
+        player_runtime: &player_state::PlayerState,
+        wheel: impl IntoIterator<Item = f32>,
+    ) {
+        let ledger = player_runtime.inventory.ledger();
+        let bundle = self
+            .screen_state()
+            .hover
+            .and_then(gesture_target)
+            .filter(|target| ledger.bundle_id_at(*target).is_some());
+        let cell = &mut self.screen_state_mut().bundle_cell;
+        let Some(bundle) = bundle else {
+            *cell = None;
+            return;
+        };
+        if ledger.cursor_stack().is_some() {
+            return;
+        }
+        for turn in wheel {
+            if turn.is_finite() && turn != 0.0 {
+                *cell = ledger.step_bundle_cell(bundle, *cell, turn < 0.0);
             }
         }
     }
@@ -693,11 +719,9 @@ impl UiRuntime {
         widget: Widget,
     ) -> Outcome {
         match widget {
-            Widget::TradeOffer { tier, row, .. } => {
-                self.inventory_ledger_mut(player_runtime)
-                    .select_trade_row(tier, row)?;
-                Ok(0)
-            }
+            Widget::TradeOffer { tier, row, .. } => self
+                .inventory_ledger_mut(player_runtime)
+                .select_trade_row(tier, row),
             Widget::TradeCycle { next } => {
                 self.inventory_ledger_mut(player_runtime)
                     .cycle_trade(next)?;

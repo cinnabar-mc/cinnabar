@@ -77,6 +77,7 @@ fn aliases(id: SettingId) -> &'static str {
         SettingId::MaxFramerate => "fps frame rate cap limit lag",
         SettingId::RenderDistance => "lag chunks view distance",
         SettingId::RenderResolution => "lag resolution scaling",
+        SettingId::Upscaling => "lag fps fsr1 sharpness bilinear resolution scaling",
         SettingId::DynamicResolution => "lag fps drs adaptive automatic resolution scaling",
         SettingId::EntityDistance => "lag mobs items",
         SettingId::FieldOfView => "fov zoom",

@@ -119,6 +119,7 @@ pub struct WorldStart<'a> {
     pub items: Items,
     pub item_registry: Option<protocol::ItemRegistryEvent>,
     pub overworld: DimensionRange,
+    pub base_game_version: protocol::BaseGameVersion,
     pub packs: usize,
     pub blocks: SessionBlockRegistration,
     pub custom_blocks: &'a protocol::CustomBlocks,
@@ -132,6 +133,7 @@ impl Terrain {
             mut items,
             item_registry,
             overworld,
+            base_game_version,
             packs,
             blocks,
             custom_blocks,
@@ -145,6 +147,7 @@ impl Terrain {
             None,
         );
         authority.set_start_game_overworld_range(overworld);
+        authority.set_base_game_version(base_game_version.version());
         authority.set_custom_block_ids(blocks.custom_ids.unwrap_or_default());
         authority.set_sequential_id_remap(blocks.remap);
         authority.set_custom_block_identities(custom_blocks);
@@ -677,9 +680,9 @@ impl Terrain {
         } else {
             self.motion.flush(
                 net,
-                &self.authority,
+                &mut self.authority,
                 &self.items.player,
-                &mut self.interactions.item_use,
+                &mut self.interactions,
             )?;
         }
         // Actor colliders follow the interpolated pose, one tick behind local movement.
@@ -712,9 +715,7 @@ impl Terrain {
             form_open: self.forms.is_open(),
             now: self.elapsed,
         };
-        if !frozen {
-            interactions.before_movement(&mut scene)?;
-        }
+        let use_waits = !frozen && interactions.before_movement(&mut scene)?;
         scene.motion.advance(
             &actions,
             &collision_world(scene.world, physics),
@@ -726,14 +727,13 @@ impl Terrain {
         if !frozen {
             interactions.attack(&mut scene)?;
         }
-        scene.motion.flush(
-            net,
-            scene.world,
-            &scene.items.player,
-            &mut interactions.item_use,
-        )?;
-        if !frozen {
+        scene
+            .motion
+            .flush(net, scene.world, &scene.items.player, interactions)?;
+        if use_waits {
             interactions.use_item(&mut scene);
+        }
+        if !frozen {
             interactions.finish(scene.motion);
         }
         scene

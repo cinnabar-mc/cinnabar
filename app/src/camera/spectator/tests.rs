@@ -523,3 +523,56 @@ fn actors_and_motion_blur_see_the_view_resolved_this_frame() {
         "a view that ended before it was shown moved no camera"
     );
 }
+
+/// Between two ticks the watched player's exact place lies between 32-bit positions, which far from
+/// the origin are too coarse for a smooth picture.
+#[test]
+fn a_player_far_from_the_origin_is_watched_from_their_exact_eye() {
+    let (mut world, camera, mut router) = fixture(Spectator);
+    spawn(&mut world, 7.5);
+    frame(&mut world, &mut router, true, false);
+    let walk = |world: &mut World, x: f32, teleported| {
+        commit(
+            world,
+            ActorEvent::Move(protocol::ActorMoveEvent {
+                dimension: 0,
+                runtime_id: TARGET,
+                position: [Some(x), None, None],
+                position_origin: protocol::ActorPositionOrigin::Feet,
+                pitch: None,
+                yaw: None,
+                head_yaw: None,
+                on_ground: Some(true),
+                teleported,
+                force_local_move: false,
+                player_mode: None,
+                source_tick: None,
+                interpolation: Default::default(),
+            }),
+        );
+        let mut client = world.resource_mut::<ClientWorld>();
+        client
+            .stream_mut()
+            .unwrap()
+            .advance_actor_interpolation_frame(1);
+    };
+    walk(&mut world, 150_000.5, true);
+    walk(&mut world, 150_000.8, false);
+    let mut largest: f64 = 0.0;
+    for step in 0..8_u8 {
+        let alpha = f32::from(step) / 8.0;
+        world.insert_resource(ActorFramePartialTick(alpha));
+        frame(&mut world, &mut router, false, false);
+        assert!(world.resource::<SpectatorCamera>().target.is_some());
+        let client = world.resource::<ClientWorld>();
+        let actor = client.stream().unwrap().authority().actor(TARGET);
+        let actor = actor.unwrap();
+        let [from, to] = [actor.previous_pose.position[0], actor.position[0]].map(f64::from);
+        let exact = from + (to - from) * f64::from(alpha);
+        let drawn = world.get::<Transform>(camera).unwrap().translation;
+        let remainder = world.get::<CameraPositionRemainder>(camera).unwrap();
+        assert!((remainder.exact(drawn).x - exact).abs() < 1.0e-6);
+        largest = largest.max((f64::from(drawn.x) - exact).abs());
+    }
+    assert!(largest > 0.003, "the transform alone is off by {largest}");
+}

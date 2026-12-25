@@ -122,21 +122,18 @@ fn capture_tooltip(
                     }),
             );
         }
-        if let Some(contents) = protocol::item_bundle_id(&stack.extra_data)
-            .and_then(|id| runtime.inventory_ledger(player_runtime).bundle_contents(id))
-        {
-            for held in contents.iter().filter(|held| !held.is_empty()).take(8) {
-                let item_name = items
-                    .identifier(held)
-                    .map_or_else(|| "?".to_owned(), |id| runtime.localized_item_name(&id));
-                window_text
-                    .tooltip
-                    .push(presentation::hud_layout::TooltipLine {
-                        text: format!("{}x {item_name}", held.count),
-                        color: [200, 200, 200, 255],
-                    });
-            }
-        }
+        window_text
+            .tooltip
+            .extend(presentation::inventory_tooltip::bundle_lines(
+                runtime.inventory_ledger(player_runtime),
+                &stack,
+                runtime.screen_state().bundle_cell,
+                |held| {
+                    items
+                        .identifier(held)
+                        .map_or_else(|| "?".to_owned(), |id| runtime.localized_item_name(&id))
+                },
+            ));
     }
 }
 
@@ -151,6 +148,42 @@ pub(super) fn retained_icons(presentation: &mut UiPresentationRuntime) -> Window
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ui_screens::container_actions::InventoryCellHit;
+
+    /// The list ran oldest first and cut off at eight, so a selection could be out of sight.
+    #[test]
+    fn a_bundle_lists_its_newest_stack_first_and_marks_the_selected_one() {
+        let mut player = player_state::PlayerState::new(1);
+        let mut runtime = crate::test_support::bundle_session(&mut player, &[1, 2, 3]);
+        runtime
+            .screen_state_mut()
+            .set_hover(Some(InventoryCellHit::Player(0)));
+        let view = crate::test_support::mini_engine_presentation();
+        let listed = |runtime: &UiRuntime| -> Vec<(String, bool)> {
+            let items = ItemResolver {
+                runtime,
+                presentation: &view,
+                authority: None,
+            };
+            let mut window_text = WindowText::default();
+            capture_tooltip(&player, &items, &mut window_text);
+            // The first line names the bundle.
+            window_text.tooltip[1..]
+                .iter()
+                .map(|line| (line.text.clone(), line.color == [85, 255, 85, 255]))
+                .collect()
+        };
+        let lines = |selected: Option<usize>| {
+            ["3x ?", "2x ?", "1x ?"]
+                .into_iter()
+                .enumerate()
+                .map(|(row, text)| (text.to_owned(), selected == Some(row)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&runtime), lines(None));
+        runtime.scroll_bundle(&player, [-1.0, -1.0]);
+        assert_eq!(listed(&runtime), lines(Some(1)));
+    }
 
     #[test]
     fn closed_inventory_capture_retains_prepared_book_artwork() {

@@ -88,6 +88,9 @@ pub(crate) fn drain_committed_ui_before_authority(
             .command_block_mut()
             .synchronize_epoch(dimension_epoch);
     }
+    if !ui_runtime.locator_epoch_synchronized(dimension_epoch) {
+        ui_runtime.synchronize_locator_epoch(dimension_epoch);
+    }
     let committed_ui = stream.take_committed_ui();
     let local_millis = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     if !committed_ui.is_empty() {

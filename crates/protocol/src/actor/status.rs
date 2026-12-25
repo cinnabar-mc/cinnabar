@@ -52,6 +52,8 @@ pub enum ActorStatusKind {
     FishHookBite,
     /// Event 14: a fish teases a fishing hook.
     FishHookTease,
+    /// Event 69: another dropped stack merged into this one. The low byte of `data` is the new count.
+    UpdateStackSize,
 }
 
 /// One actor status event, addressed by runtime id (the wire carries no dimension).
@@ -154,6 +156,7 @@ pub(crate) fn normalize_actor_event(packet: ActorEventPacket) -> Option<ActorEve
         ActorEventType::FishHookFishPos => ActorStatusKind::FishHookPosition,
         ActorEventType::FishHookHookTime => ActorStatusKind::FishHookBite,
         ActorEventType::FishHookTease => ActorStatusKind::FishHookTease,
+        ActorEventType::UpdateStackSize => ActorStatusKind::UpdateStackSize,
         _ => return None,
     };
     Some(ActorEvent::Status(ActorStatusEvent {
@@ -251,6 +254,23 @@ mod tests {
                 runtime_id: 9,
                 kind: ActorStatusKind::BabyAge,
                 data: 0,
+            }))
+        );
+    }
+
+    /// A merged dropped stack is announced only by event 69, so losing it freezes the drawn count.
+    #[test]
+    fn merged_stack_sizes_survive_the_wire() {
+        let mut packet = packet(ActorEventType::from(69));
+        packet.data = wire::ZigZag32(2);
+        let encoded = packet.encode_to_vec().unwrap();
+        let decoded = ActorEventPacket::decode_exact(&encoded).unwrap();
+        assert_eq!(
+            normalize_actor_event(decoded),
+            Some(ActorEvent::Status(ActorStatusEvent {
+                runtime_id: 9,
+                kind: ActorStatusKind::UpdateStackSize,
+                data: 2,
             }))
         );
     }

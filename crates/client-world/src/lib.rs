@@ -24,29 +24,28 @@ pub use actor_store::{
     ActorFluidProbe, ActorHitBoxes, ActorPickup, ActorPose, ActorPresentationRevision,
     ActorShadowCaster, ActorSnapshot, ActorStatus, ActorStatusNotice, BlockEntityCandidate,
     BlockEntityKind, BlockEntityView, CrystalBeamView, DEATH_DURATION_TICKS, DEFAULT_PLAYER_HEALTH,
-    DimensionWrite, DragonDeathView, DroppedItemView, ExplicitDimensions, FIRE_FADE_TICKS,
-    FishingHookPose, HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse,
-    LocalPlayerFeed, LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES,
-    MAX_STATUS_NOTICES, MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS,
-    PlayerProfile, PoseYOrigin, PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RopeKind, RopeView,
+    DimensionWrite, DragonDeathView, DroppedItemView, ExplicitDimensions, FishingHookPose,
+    HURT_DURATION_TICKS, HURT_OVERLAY_ALPHA, LightningBoltView, LocalItemUse, LocalPlayerFeed,
+    LocalSlotIds, LocalVehicleFeed, LoyaltyRopeView, MAX_DROPPED_ITEM_COPIES, MAX_STATUS_NOTICES,
+    MIN_COLLISION_DIMENSION, MovementFlagUpdate, PICKUP_DURATION_TICKS, PlayerProfile, PoseYOrigin,
+    PropertyDefault, ROCKET_LAUNCH_EVENT, RideSeat, RopeKind, RopeView,
     SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock, VehicleRevision, dropped_item_copy_count,
     seat_world_offset, tnt_presentation,
 };
-pub use actor_store::{HandStack, UseEquipment, equipment_enchantments};
 pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
-    ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, EffectiveItemUse,
-    EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES, MAX_ITEM_REGISTRY_RECORDS,
-    MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown, UseCooldownCategory,
-    resolve_item_durability, resolve_item_use,
+    ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, ConsumeStep,
+    EffectiveItemUse, EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES,
+    MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown,
+    UseCooldownCategory, resolve_item_durability, resolve_item_use,
 };
 pub use server_position::{ResolvedServerPosition, SAFE_SERVER_HEIGHT};
 pub use timing::{Observed, Presented};
 
 mod authority;
 pub use authority::{
-    ActorCombatEvidence, ActorCombatKind, ActorLife, BiomeCommitReport, BlockPaletteIdentity,
-    MAX_ACTOR_LIVES, PreparedBlockIdentities,
+    ActorCombatEvidence, ActorCombatKind, ActorLife, ActorUseDecision, ActorUseOutcome,
+    BiomeCommitReport, BlockPaletteIdentity, MAX_ACTOR_LIVES, PreparedBlockIdentities,
 };
 pub use authority::{
     BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,

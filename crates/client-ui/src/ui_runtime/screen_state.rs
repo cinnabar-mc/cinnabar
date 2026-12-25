@@ -28,6 +28,10 @@ pub struct ScreenState {
     /// A primary press on the container's close control, awaiting its release.
     pub container_close_armed: bool,
     pub hover: Option<InventoryCellHit>,
+    /// The tooltip cell the wheel selected in the hovered bundle.
+    pub bundle_cell: Option<usize>,
+    /// Points at the screen in the mouse's place while a controller drives it.
+    pub controller: super::controller_cursor::ControllerCursor,
     /// Chosen beacon effects; `0` means none.
     pub beacon: (i32, i32),
     /// First visible row of the creative grid.
@@ -70,7 +74,7 @@ pub struct ScreenState {
     field_editor: FieldEditor,
     /// Explicit activation of an inventory editor, including retaps after keyboard dismissal.
     keyboard_activation: u64,
-    /// A tap outside hides the keyboard while this editor retains hardware focus.
+    /// The editor whose software keyboard the player closed.
     dismissed_field: Option<FieldKind>,
     /// The press whose keyboard change waits for its release.
     held_press: Option<HeldPress>,
@@ -128,6 +132,8 @@ struct HeldPress {
     dragged: bool,
     /// The editor focused when it started.
     focused: Option<FieldKind>,
+    /// Whether a tap takes that editor's focus on its release.
+    unfocuses: bool,
 }
 
 impl ScreenState {
@@ -142,6 +148,8 @@ impl ScreenState {
             self.window = generation;
             self.reset_field_keyboard();
             self.pointer.reset();
+            self.bundle_cell = None;
+            self.controller.enter_window();
             self.container_close_armed = false;
             self.beacon = (0, 0);
             self.search_focused = false;
@@ -162,6 +170,32 @@ impl ScreenState {
             self.storage_radios.clear();
             self.creative_expanded.clear();
         }
+    }
+
+    /// Moves the pointer to `hit`. Leaving a bundle forgets the item selected in it.
+    pub fn set_hover(&mut self, hit: Option<InventoryCellHit>) {
+        if self.hover != hit {
+            self.hover = hit;
+            self.bundle_cell = None;
+        }
+    }
+
+    /// Whether a press began something that lasts until its release: a drag, an armed close
+    /// button or a text field tap. The first half of a double-click is not one.
+    pub fn holds_gesture(&self) -> bool {
+        self.pointer.is_dragging()
+            || self.container_scroll_drag.is_some()
+            || self.container_close_armed
+            || self.text_field_held()
+    }
+
+    /// Ends every gesture in flight without acting on it, for when the device behind it loses
+    /// the screen or its button.
+    pub fn end_gestures(&mut self) {
+        self.pointer.reset();
+        self.container_scroll_drag = None;
+        self.container_close_armed = false;
+        self.cancel_text_field_press();
     }
 
     /// Installs a preference snapshot with every inventory list at its first page.
@@ -198,9 +232,22 @@ impl ScreenState {
         self.focused_field_kind().is_some()
     }
 
-    /// Starts a press at window-logical `at`, on or outside an editor. The keyboard keeps its state until the release,
-    /// so the screen cannot move under a drag.
+    /// Takes the keyboard from the search or anvil name box, keeping its text. An editable book
+    /// always holds it.
+    pub fn unfocus_text_field(&mut self) {
+        self.search_focused = false;
+        self.anvil_focused = false;
+    }
+
+    /// Starts a press at window-logical `at`, on or outside an editor. The keyboard keeps its
+    /// state until the release, so the screen cannot move under a drag.
     pub fn press_text_field(&mut self, on_field: bool, at: [f32; 2]) {
+        self.start_press(on_field, at, launcher::TOUCH_PRIMARY);
+    }
+
+    /// As in vanilla, a mouse press outside an editor unfocuses it at once and still acts on what
+    /// it landed on, while a touch unfocuses it on release.
+    fn start_press(&mut self, on_field: bool, at: [f32; 2], touch: bool) {
         self.held_press = None;
         self.held_press = Some(HeldPress {
             keyboard: self.keyboard_activation(),
@@ -208,7 +255,11 @@ impl ScreenState {
             start: at,
             dragged: false,
             focused: self.focused_field_kind(),
+            unfocuses: touch && !on_field,
         });
+        if !on_field && !touch {
+            self.unfocus_text_field();
+        }
     }
 
     /// Follows the held press to window-logical `at`.
@@ -221,7 +272,6 @@ impl ScreenState {
 
     /// Completes the press, with `on_field` whether it lifted on an editor: a tap on an editor
     /// requests the software keyboard, one outside dismisses it, and a drag does neither.
-    /// Hardware focus is separate.
     pub fn release_text_field(&mut self, on_field: bool) {
         let Some(press) = self
             .held_press
@@ -234,28 +284,22 @@ impl ScreenState {
             self.keyboard_activation = self.keyboard_activation.wrapping_add(1);
             self.dismissed_field = None;
         } else {
+            // An editor the press itself focused, as a furnace's Search tab does, stays focused.
+            if press.unfocuses && press.focused == self.focused_field_kind() {
+                self.unfocus_text_field();
+            }
             self.dismissed_field = press.focused;
         }
     }
 
     /// Drops a press that was no tap. An editor it focused leaves a closed keyboard closed.
     pub fn cancel_text_field_press(&mut self) {
-        self.cancel_press(launcher::TOUCH_PRIMARY);
-    }
-
-    /// With a software keyboard, an anvil name the press unfocused also takes its focus back, so
-    /// dragging items leaves the keyboard open.
-    fn cancel_press(&mut self, software_keyboard: bool) {
-        let Some(press) = self.held_press.take() else {
-            return;
-        };
-        if press.keyboard.is_none() {
-            self.dismissed_field = self.focused_field_kind();
-        } else if software_keyboard
-            && press.focused == Some(FieldKind::AnvilName)
-            && !self.text_focused()
+        if self
+            .held_press
+            .take()
+            .is_some_and(|press| press.keyboard.is_none())
         {
-            self.anvil_focused = true;
+            self.dismissed_field = self.focused_field_kind();
         }
     }
 
@@ -319,6 +363,39 @@ mod tests {
 
     use super::field_editor::{MAX_ANVIL_NAME_CHARS, MAX_SEARCH_CHARS};
     use super::*;
+
+    #[test]
+    fn ending_gestures_drops_every_kind_of_held_press() {
+        use crate::ui_runtime::inventory_drag::PointerFrame;
+
+        let presses: [fn(&mut ScreenState); 4] = [
+            |state| {
+                state.pointer.step(PointerFrame {
+                    primary_pressed: true,
+                    primary_released: false,
+                    secondary_pressed: false,
+                    secondary_released: false,
+                    shift: false,
+                    quick_move: false,
+                    holding: true,
+                    hit: Some(InventoryCellHit::Player(0)),
+                    hit_stack: None,
+                    now_millis: 0,
+                });
+            },
+            |state| state.container_scroll_drag = Some(("list".into(), 0.0)),
+            |state| state.container_close_armed = true,
+            |state| state.press_text_field(true, [0.0; 2]),
+        ];
+        for press in presses {
+            let mut state = ScreenState::default();
+            assert!(!state.holds_gesture());
+            press(&mut state);
+            assert!(state.holds_gesture());
+            state.end_gestures();
+            assert!(!state.holds_gesture());
+        }
+    }
 
     // Local toggles show until the block entity has had a second to echo them.
     #[test]
@@ -452,8 +529,6 @@ mod tests {
         let open = state.keyboard_activation();
         assert!(open.is_some());
         state.press_text_field(false, [0.0; 2]);
-        // Clicking a slot also takes the anvil name's focus.
-        state.anvil_focused = false;
         assert_eq!(state.keyboard_activation(), open);
         state.release_text_field(false);
         assert_eq!(state.keyboard_activation(), None);
@@ -468,17 +543,42 @@ mod tests {
         );
     }
 
+    /// A mouse press outside a text box unfocuses it whatever follows; a touch does so only as a
+    /// tap, so dragging items leaves the software keyboard open.
     #[test]
-    fn a_cancelled_press_refocuses_the_anvil_name_only_for_a_software_keyboard() {
-        for software_keyboard in [false, true] {
+    fn pressing_outside_a_text_box_unfocuses_it_and_keeps_its_text() {
+        for (anvil, touch) in [(false, false), (false, true), (true, false), (true, true)] {
             let mut state = ScreenState {
-                anvil_focused: true,
+                search_focused: !anvil,
+                anvil_focused: anvil,
                 ..ScreenState::default()
             };
-            state.press_text_field(false, [0.0; 2]);
-            state.anvil_focused = false;
-            state.cancel_press(software_keyboard);
-            assert_eq!(state.keyboard_activation().is_some(), software_keyboard);
+            state.type_text("iron");
+            state.start_press(false, [0.0; 2], touch);
+            assert_eq!(state.text_focused(), touch);
+            state.cancel_text_field_press();
+            assert_eq!(state.text_focused(), touch);
+            assert_eq!(state.keyboard_activation().is_some(), touch);
+
+            state.start_press(false, [0.0; 2], touch);
+            state.release_text_field(false);
+            assert!(!state.text_focused());
+            assert_eq!(state.keyboard_activation(), None);
+            assert_eq!(state.search, if anvil { "" } else { "iron" });
+            assert_eq!(state.anvil_name, if anvil { "iron" } else { "" });
+        }
+    }
+
+    // A furnace's Search tab lies outside the search box but focuses it.
+    #[test]
+    fn a_press_outside_keeps_the_focus_it_gives() {
+        for touch in [false, true] {
+            let mut state = ScreenState::default();
+            state.start_press(false, [0.0; 2], touch);
+            state.search_focused = true;
+            state.release_text_field(false);
+            assert!(state.text_focused());
+            assert!(state.keyboard_activation().is_some());
         }
     }
 
@@ -489,18 +589,20 @@ mod tests {
             ..ScreenState::default()
         };
         let open = state.keyboard_activation();
-        state.press_text_field(false, [0.0; 2]);
+        assert!(open.is_some());
+        state.start_press(false, [0.0; 2], true);
         // Returning to the start does not turn a drag back into a tap.
         state.move_text_field_press([0.0, ui::TOUCH_DRAG_DISTANCE + 1.0]);
         state.move_text_field_press([0.0; 2]);
         state.release_text_field(false);
         assert_eq!(state.keyboard_activation(), open);
-        state.press_text_field(false, [0.0; 2]);
+        state.start_press(false, [0.0; 2], true);
         state.cancel_text_field_press();
         assert_eq!(state.keyboard_activation(), open);
-        state.press_text_field(false, [0.0; 2]);
+        state.start_press(false, [0.0; 2], true);
         state.release_text_field(false);
-        state.press_text_field(true, [0.0; 2]);
+        state.start_press(true, [0.0; 2], true);
+        state.search_focused = true;
         state.cancel_text_field_press();
         assert_eq!(state.keyboard_activation(), None);
     }
@@ -519,7 +621,7 @@ mod tests {
         state.release_text_field(true);
         let open = state.keyboard_activation();
         assert!(open.is_some());
-        state.press_text_field(false, [0.0; 2]);
+        state.start_press(false, [0.0; 2], true);
         state.release_text_field(true);
         assert_eq!(state.keyboard_activation(), open);
     }

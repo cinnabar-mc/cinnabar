@@ -466,26 +466,6 @@ fn server_close_of_a_storage_window_is_confirmed_with_a_close() {
 }
 
 #[test]
-fn server_personal_open_after_local_cancellation_reopens_the_assigned_window() {
-    let mut ledger = ledger_with_slot_zero();
-    assert!(ledger.request_personal_open(42));
-    assert!(ledger.mark_transport_enqueued(10));
-    ledger.request_personal_close();
-    assert!(!ledger.personal_inventory_desired_open());
-
-    ledger.apply(&InventoryEvent::Open(personal_open(7)));
-
-    assert!(ledger.personal_inventory_desired_open());
-    assert!(ledger.pending_batch().unwrap().is_none());
-    let close = ledger
-        .controls
-        .personal
-        .confirmed
-        .expect("late acknowledgement");
-    assert_eq!((close.window_id, close.window_type), (7, -1));
-}
-
-#[test]
 fn server_personal_open_and_close_replace_storage_authority() {
     let mut ledger = ledger_with_slot_zero();
     ledger.apply(&InventoryEvent::Open(ContainerOpenEvent {

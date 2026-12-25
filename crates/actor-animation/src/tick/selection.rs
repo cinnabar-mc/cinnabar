@@ -4,6 +4,8 @@ use super::*;
 pub(crate) struct Input<'a> {
     pub clocks: &'a super::super::clock::ClipClocks,
     pub geometry: usize,
+    /// The worn skin's clips, which replace the player animations it names.
+    pub skin: &'a skin::SkinClips,
     pub blink: Option<usize>,
     pub journal: &'a mut super::controller::ControllerJournal,
     pub replay: bool,
@@ -57,6 +59,7 @@ fn select_with(
     let Input {
         clocks: clip_clocks,
         geometry: geometry_binding,
+        skin,
         blink: blink_controller,
         journal,
         replay,
@@ -98,26 +101,25 @@ fn select_with(
             next_clip += 1;
             let weight = blend_weight(evaluator, variables, binding.weight, 1.0, budget)?;
             if weight != 0.0 {
-                weighted_clips.push(WeightedClip {
-                    clip: binding.clip as usize,
-                    weight,
-                    started_tick: 0,
-                    clock: super::super::clock::Basis::Direct,
-                    time: 0.0,
-                    blend: None,
-                });
+                let clip = skin.clip(Some(binding.name)).unwrap_or(binding.clip);
+                weighted_clips.push(direct_clip(clip, weight));
             }
         } else {
             let reference = next_controller;
             let binding = &bound[next_controller];
             next_controller += 1;
             let weight = blend_weight(evaluator, variables, binding.weight, 1.0, budget)?;
-            if weight != 0.0 {
+            if let Some(clip) = skin.clip(Some(binding.name)) {
+                if weight != 0.0 {
+                    weighted_clips.push(direct_clip(clip, weight));
+                }
+            } else if weight != 0.0 {
                 let mut walk = ControllerWalk {
                     evaluator,
                     variables,
                     controllers: &mut controllers,
                     clip_clocks,
+                    skin,
                     clips: &mut weighted_clips,
                     budget,
                     journal,
@@ -142,6 +144,7 @@ fn select_with(
             variables,
             controllers: &mut controllers,
             clip_clocks,
+            skin,
             clips: &mut weighted_clips,
             budget,
             journal,
@@ -153,4 +156,17 @@ fn select_with(
         .evaluate(controller, 1.0, 0)?;
     }
     Ok(weighted_clips)
+}
+
+/// A clip the `animate` list plays itself, outside any controller state.
+fn direct_clip(clip: u32, weight: f32) -> WeightedClip {
+    WeightedClip {
+        clip: clip as usize,
+        weight,
+        started_tick: 0,
+        clock: super::super::clock::Basis::Direct,
+        time: 0.0,
+        loop_ends: 0.0,
+        blend: None,
+    }
 }

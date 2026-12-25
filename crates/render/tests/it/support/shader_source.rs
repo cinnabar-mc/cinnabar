@@ -191,6 +191,29 @@ pub fn composed_prepared_with(
     source
 }
 
+/// Composes the fragment of wholly opaque skin faces with the actor module it imports.
+pub fn actor_solid() -> String {
+    let prepared = |source: &str| {
+        material_shader::source(source)
+            .replace(
+                "ACTOR_GPU_INSTANCE_WORDS",
+                &format!("{}u", render_model::ACTOR_GPU_INSTANCE_WORDS),
+            )
+            .replace(
+                "ACTOR_RIG_VERTEX_WORDS",
+                &format!("{}u", render_model::ACTOR_RIG_VERTEX_WORDS),
+            )
+    };
+    composed_prepared_with(
+        &prepared(include_str!("../../../src/actor_solid.wesl")),
+        &["ALPHA_TO_COVERAGE"],
+        vec![(
+            "render::actor",
+            prepared(include_str!("../../../src/actor.wesl")),
+        )],
+    )
+}
+
 /// Resolves imports while preserving the already prepared root module verbatim.
 fn compile_prepared(source: &str, definitions: &[&str], prune: bool) -> String {
     compile_prepared_with(source, definitions, prune, Vec::new())

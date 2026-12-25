@@ -1,11 +1,49 @@
 //! Samples semantic hotbar selection before transport admission.
+use std::time::Duration;
+
 use bevy::{
-    input::mouse::AccumulatedMouseScroll,
-    prelude::{Res, ResMut},
+    input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
+    prelude::{Local, Res, ResMut},
+    time::{Real, Time},
 };
-use client_state::{PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
+use client_state::{PlayerRuntime, RuntimeSettings, ScreenFocus, SemanticInputSnapshot};
 use protocol::HOTBAR_SLOT_COUNT;
 use semantic_input::{Action, HOTBAR_DIGIT_ACTIONS};
+
+/// Bedrock's shortest gap between steps from a precise device such as a trackpad, which reports
+/// one gesture as many small deltas.
+pub const PRECISE_WHEEL_INTERVAL: Duration = Duration::from_millis(60);
+
+/// Turns wheel motion into hotbar steps. As in Bedrock, any motion is one step whatever its size,
+/// and only precise motion waits between steps. Callers apply at most one step per frame.
+#[derive(Debug, Default)]
+pub struct WheelSteps {
+    last_precise: Option<Duration>, // Last precise motion that stepped.
+}
+
+impl WheelSteps {
+    /// Returns the selection action for one wheel motion at `now`, where positive `delta_y` turns
+    /// the wheel away from the player.
+    pub fn step(&mut self, delta_y: f32, unit: MouseScrollUnit, now: Duration) -> Option<Action> {
+        if !delta_y.is_finite() || delta_y == 0.0 {
+            return None;
+        }
+        if unit == MouseScrollUnit::Pixel {
+            if self
+                .last_precise
+                .is_some_and(|last| now.saturating_sub(last) < PRECISE_WHEEL_INTERVAL)
+            {
+                return None;
+            }
+            self.last_precise = Some(now);
+        }
+        Some(if delta_y < 0.0 {
+            Action::HotbarNext
+        } else {
+            Action::HotbarPrevious
+        })
+    }
+}
 
 /// Resolves one selection action using the same slot identities as semantic hotbar input.
 pub fn slot_for_action(action: Action, current: u8) -> Option<u8> {
@@ -25,6 +63,9 @@ pub fn queue_hotbar_selection(
     input: Res<SemanticInputSnapshot>,
     scroll: Res<AccumulatedMouseScroll>,
     focus: Res<ScreenFocus>,
+    settings: Res<RuntimeSettings>,
+    time: Res<Time<Real>>,
+    mut wheel: Local<WheelSteps>,
 ) {
     if input
         .snapshot()
@@ -49,13 +90,17 @@ pub fn queue_hotbar_selection(
     if input.phase(Action::HotbarPrevious).pressed {
         cycle += cycle_delta(Action::HotbarPrevious).expect("cycle action");
     }
-    if !focus.absorbs_input {
-        // One slot per frame: scrolling up selects the previous slot.
-        if scroll.delta.y > 0.0 {
-            cycle -= 1;
-        } else if scroll.delta.y < 0.0 {
-            cycle += 1;
-        }
+    let wheel_enabled = settings
+        .user_settings_update()
+        .1
+        .gameplay
+        .mouse_wheel_hotbar_scrolling;
+    // The accumulated scroll already merges a frame's motion into one step.
+    if let Some(step) = wheel.step(scroll.delta.y, scroll.unit, time.elapsed())
+        && wheel_enabled
+        && !focus.absorbs_input
+    {
+        cycle += cycle_delta(step).expect("cycle action");
     }
 
     if requested.is_none() && cycle != 0 {
@@ -84,5 +129,168 @@ fn cycle_delta(action: Action) -> Option<i32> {
         Action::HotbarNext => Some(1),
         Action::HotbarPrevious => Some(-1),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::prelude::{App, Update, Vec2};
+    use semantic_input::{
+        ActionPhase, ActionSnapshot, InputMode,
+        finalized::FinalizedInput,
+        identity::{InputAuthorityGeneration, InputSequence},
+    };
+
+    /// Runs one unordered frame from slot 0 and returns the selected slot.
+    fn selected_slot(
+        delta_y: f32,
+        wheel_enabled: bool,
+        absorbs_input: bool,
+        input: SemanticInputSnapshot,
+    ) -> Option<u8> {
+        let mut player = PlayerRuntime(player_state::PlayerState::new(1));
+        player.inventory.set_local_selected_slot(0);
+        let mut user_settings = ui::UserSettings::default();
+        user_settings.gameplay.mouse_wheel_hotbar_scrolling = wheel_enabled;
+        let mut settings = RuntimeSettings::default();
+        settings.replace_user_settings(user_settings);
+        let mut app = App::new();
+        app.insert_resource(player)
+            .insert_resource(input)
+            .insert_resource(settings)
+            .insert_resource(ScreenFocus {
+                absorbs_input,
+                ..Default::default()
+            })
+            .insert_resource(AccumulatedMouseScroll {
+                delta: Vec2::new(0.0, delta_y),
+                ..Default::default()
+            })
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, queue_hotbar_selection);
+        app.update();
+        app.world()
+            .resource::<PlayerRuntime>()
+            .selected_hotbar_slot()
+    }
+
+    /// A finalized unordered frame with one pressed action.
+    fn pressing(action: Action) -> SemanticInputSnapshot {
+        let mut phases = [ActionPhase::default(); Action::COUNT];
+        phases[action as usize].pressed = true;
+        SemanticInputSnapshot(FinalizedInput::from_finalized(ActionSnapshot {
+            ordered: None,
+            admitted_desktop: Vec::new(),
+            frame_sequence: InputSequence::new(1),
+            authority_generation: InputAuthorityGeneration::INITIAL,
+            movement: [0.0; 2],
+            raw_movement: [0.0; 2],
+            analogue_movement: [0.0; 2],
+            movement_buttons: Default::default(),
+            touch_steering: false,
+            look_delta: [0.0; 2],
+            input_mode: InputMode::GamePad,
+            phases,
+            release_reasons: [None; Action::COUNT],
+            authority_released: false,
+        }))
+    }
+
+    /// Notches wait for no cooldown, and their size does not matter.
+    #[test]
+    fn every_notch_is_one_step() {
+        let mut wheel = WheelSteps::default();
+        for (delta_y, expected) in [
+            (-1.0, Action::HotbarNext),
+            (-1.0, Action::HotbarNext),
+            (-3.0, Action::HotbarNext),
+            (-0.25, Action::HotbarNext),
+            (1.0, Action::HotbarPrevious),
+        ] {
+            assert_eq!(
+                wheel.step(delta_y, MouseScrollUnit::Line, Duration::ZERO),
+                Some(expected),
+                "{delta_y}"
+            );
+        }
+    }
+
+    /// Dropped trackpad deltas neither accumulate nor extend the wait.
+    #[test]
+    fn precise_motion_steps_once_per_interval() {
+        let mut wheel = WheelSteps::default();
+        let mut steps_at = Vec::new();
+        for millis in 0..=130 {
+            if wheel
+                .step(-0.5, MouseScrollUnit::Pixel, Duration::from_millis(millis))
+                .is_some()
+            {
+                steps_at.push(Duration::from_millis(millis));
+            }
+        }
+        assert_eq!(
+            steps_at,
+            [0, 1, 2].map(|step| PRECISE_WHEEL_INTERVAL * step)
+        );
+    }
+
+    #[test]
+    fn notches_ignore_the_precise_interval() {
+        let mut wheel = WheelSteps::default();
+        for unit in [
+            MouseScrollUnit::Pixel,
+            MouseScrollUnit::Line,
+            MouseScrollUnit::Line,
+        ] {
+            assert_eq!(
+                wheel.step(1.0, unit, Duration::ZERO),
+                Some(Action::HotbarPrevious)
+            );
+        }
+        assert_eq!(
+            wheel.step(1.0, MouseScrollUnit::Pixel, Duration::ZERO),
+            None
+        );
+    }
+
+    #[test]
+    fn motionless_and_malformed_deltas_do_not_start_the_interval() {
+        let mut wheel = WheelSteps::default();
+        for delta_y in [0.0, -0.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                wheel.step(delta_y, MouseScrollUnit::Pixel, Duration::ZERO),
+                None
+            );
+        }
+        assert_eq!(
+            wheel.step(-1.0, MouseScrollUnit::Pixel, Duration::ZERO),
+            Some(Action::HotbarNext)
+        );
+    }
+
+    #[test]
+    fn steps_wrap_at_both_ends_of_the_hotbar() {
+        let last = HOTBAR_SLOT_COUNT - 1;
+        assert_eq!(slot_for_action(Action::HotbarNext, last), Some(0));
+        assert_eq!(slot_for_action(Action::HotbarPrevious, 0), Some(last));
+    }
+
+    #[test]
+    fn unordered_wheel_needs_the_setting_and_gameplay_focus() {
+        let idle = SemanticInputSnapshot::default;
+        let last = HOTBAR_SLOT_COUNT - 1;
+        assert_eq!(selected_slot(-1.0, true, false, idle()), Some(1));
+        assert_eq!(selected_slot(1.0, true, false, idle()), Some(last));
+        assert_eq!(selected_slot(-1.0, true, true, idle()), Some(0));
+        assert_eq!(selected_slot(-1.0, false, false, idle()), Some(0));
+    }
+
+    /// The opt-out covers the wheel only, not controller buttons.
+    #[test]
+    fn opting_out_keeps_unordered_hotbar_buttons() {
+        let next = || pressing(Action::HotbarNext);
+        assert_eq!(selected_slot(-1.0, false, false, next()), Some(1));
+        assert_eq!(selected_slot(-1.0, true, false, next()), Some(2));
     }
 }

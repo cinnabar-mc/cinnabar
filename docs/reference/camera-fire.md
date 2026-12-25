@@ -29,6 +29,5 @@ FOV/aspect ratio. The crosshair, hotbar and paper doll render afterward.
 ## Acceptance limits
 
 Focused regressions cover binding selection, cross-page art, frame storage,
-timing, interpolation, metadata gating and post-hand composition. Accepted live
-frames are recorded in `plan.md`. The installed Vanilla app is 1.26.51.01;
+timing, interpolation, metadata gating and post-hand composition. The installed Vanilla app is 1.26.51.01;
 that comparison does not close the target-version rendering parity gate.

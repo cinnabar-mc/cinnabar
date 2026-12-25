@@ -12,10 +12,11 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"github.com/sandertv/gophertunnel/minecraft/service"
 	"golang.org/x/oauth2"
 )
 
-// localBDSLoginError identifies a failure at a server on this device, before any transfer.
+// localBDSLoginError identifies a failure at a server on this device or a LAN host, before any transfer.
 type localBDSLoginError struct {
 	err             error
 	beforeTransport bool
@@ -49,15 +50,15 @@ func (n *localBDSAuthNetwork) DialContextIdentityProvider(ctx context.Context, a
 	return n.localNetherNetNetwork.DialContextIdentityProvider(ctx, address, token, key, provider)
 }
 
-// loopbackAccountWait bounds account authentication for a same-device server, which can admit a
-// local identity when account services hang instead of failing.
+// loopbackAccountWait bounds account authentication for a same-device server or LAN host, which can
+// admit a local identity when account services hang instead of failing.
 const loopbackAccountWait = 10 * time.Second
 
-// errAccountWait ends a same-device login whose account authentication took too long.
-var errAccountWait = errors.New("proxy: account authentication timed out for a server on this device")
+// errAccountWait ends a same-device or LAN login whose account authentication took too long.
+var errAccountWait = errors.New("proxy: account authentication timed out for a server on this device or network")
 
-// accountLogin is one account login to a same-device server. Its state settles once: either the
-// login reaches the server or the wait for its authentication is abandoned.
+// accountLogin is one account login to a same-device server or LAN host. Its state settles once:
+// either the login reaches the server or the wait for its authentication is abandoned.
 type accountLogin struct {
 	minecraft.Network
 	state atomic.Uint32
@@ -71,12 +72,9 @@ const (
 
 // Select claims the login for the server, unless it was abandoned. The Dialer calls it once, when
 // authentication is done.
-func (l *accountLogin) Select(ctx context.Context, address string) (minecraft.Network, error) {
+func (l *accountLogin) Select(context.Context, string) (minecraft.Network, error) {
 	if !l.state.CompareAndSwap(accountAuthenticating, accountReachedServer) {
 		return nil, context.Canceled
-	}
-	if server, ok := l.Network.(addressedServerNetwork); ok { // a redial has no prepared transport
-		return server.Select(ctx, address)
 	}
 	return l.Network, nil
 }
@@ -86,8 +84,8 @@ func (l *accountLogin) abandon() bool {
 	return l.state.CompareAndSwap(accountAuthenticating, accountAbandoned)
 }
 
-// dialLoopbackAccount dials an addressed same-device server with the account. Its error records
-// whether authentication failed, or outlasted wait, before the last login reached the server.
+// dialLoopbackAccount dials an added same-device server or a LAN host with the account. Its error records
+// whether authentication failed, or outlasted wait, before the login reached the server.
 func dialLoopbackAccount(
 	ctx context.Context,
 	network minecraft.Network,
@@ -97,7 +95,6 @@ func dialLoopbackAccount(
 ) (upstreamSession, error) {
 	beforeTransport := false
 	upstream, err := dialMinecraftUpstream(ctx, network, address, func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-		// A redial on a fresh transport authenticates again, so every dial is its own login.
 		return dialWithPreparedTransport(ctx, network, address, func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
 			attempt := &accountLogin{Network: network}
 			ctx, cancel := context.WithCancelCause(ctx)
@@ -123,11 +120,12 @@ func dialLoopbackAccount(
 	return upstream, err
 }
 
-// localHopDialer confines a local retry's offline identity to its original address.
+// localHopDialer confines a local retry's or a LAN host's offline identity to its original address.
 func localHopDialer(target *resolvedUpstreamTarget, address string, dialer minecraft.Dialer, account oauth2.TokenSource) minecraft.Dialer {
-	if target.keylessFallback && !strings.EqualFold(address, target.address) && dialer.TokenSource == nil && account != nil {
+	if (target.keylessFallback || target.hostOffline || target.lanFallback) && !strings.EqualFold(address, target.address) && dialer.TokenSource == nil && account != nil {
 		dialer.TokenSource = account
 		dialer.IdentityData = login.IdentityData{}
 	}
+	target.loginTokens, _ = dialer.TokenSource.(service.TokenSource)
 	return dialer
 }

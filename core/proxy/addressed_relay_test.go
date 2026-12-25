@@ -653,6 +653,38 @@ func TestServeWarmsRelayForSignedInAccount(t *testing.T) {
 	}
 }
 
+// A new sign-in's joins gather with a relay of their own, since the replaced account's ended with it.
+func TestJoinsOfANewSignInGatherWithItsOwnRelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		signIn := func() *authcache.Account {
+			return authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
+		}
+		first, second := signIn(), signIn()
+		defer second.Close()
+		signaling := newTestRelay(func(context.Context) (*nethernet.Credentials, error) { return relayConfig(), nil })
+		current := first
+		relays := &accountRelays{
+			lifetime: t.Context(), account: func() *authcache.Account { return current },
+			dial: signaling.dial, logger: slog.New(slog.DiscardHandler),
+		}
+		defer relays.Close()
+		_, relay := relays.current()
+		wantSTUN(t, relay.join())
+		if err := first.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, relay = relays.current()
+		wantLocal(t, relay.join())
+		current = second
+		account, relay := relays.current()
+		if account != second {
+			t.Fatal("the join signs in with another account than the current one")
+		}
+		wantSTUN(t, relay.join())
+		signaling.want(t, 2)
+	})
+}
+
 // A Serve that cannot listen takes its running relay request down with it, though the account and
 // the caller's context live on.
 func TestServeStartFailureStopsRelayRequest(t *testing.T) {

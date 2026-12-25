@@ -34,6 +34,7 @@ pub(super) struct RendererMenu {
     pub(super) shader_pack_remove_request: Option<String>,
     pub(super) shader_pack_import: PackImport,
     pub(super) shader_options: super::shader_options::ShaderOptions,
+    pub(super) shader_catalog: super::shader_catalog::State,
 }
 
 impl MenuRuntime {
@@ -102,6 +103,7 @@ impl MenuRuntime {
     pub fn sync_shader_packs(&mut self, mut names: Vec<String>) {
         names.truncate(usize::from(u16::MAX));
         if self.renderer.shader_packs[..] != names[..] {
+            self.forget_shader_library();
             self.renderer.shader_packs = names.into();
             self.renderer.shader_packs_revision += 1;
             if matches!(

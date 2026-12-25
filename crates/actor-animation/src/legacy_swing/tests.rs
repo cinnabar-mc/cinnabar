@@ -16,6 +16,23 @@ fn player() -> TestActor {
     }
 }
 
+/// The same player with one actor flag set.
+fn flagged(flag: ActorFlag) -> TestActor {
+    let mut actor = player();
+    let flag = flag.wire_value();
+    if flag < u64::BITS {
+        actor
+            .metadata
+            .insert(0, ActorMetadataValue::Flags(1 << flag));
+    } else {
+        actor.metadata.insert(
+            ActorDataKey::FlagsTwo.wire_value(),
+            ActorMetadataValue::FlagsExtended(1 << (flag - u64::BITS)),
+        );
+    }
+    actor
+}
+
 /// A body-parented skeleton with an arm child and an item child.
 fn skeleton() -> (Vec<RuntimeBone>, Vec<Box<str>>) {
     let names = [
@@ -87,6 +104,7 @@ fn sample(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &bones,
         bone_names: &names,
         camera_read: None,
@@ -97,6 +115,7 @@ fn sample(
         started_tick: 0,
         clock: crate::clock::Basis::Lifetime,
         time: 0.0,
+        loop_ends: 0.0,
         blend: None,
     };
     let clips = blend.map_or_else(
@@ -221,29 +240,60 @@ fn modern_and_special_postures_keep_the_authored_attack() {
         assert_eq!(sample(context, &actor, 0.5, None)[2].rotation, expected);
     }
     for flag in [
-        ActorFlag::Swimming.wire_value(),
-        ActorFlag::Blocking.wire_value(),
-        ActorFlag::UsingItem.wire_value(),
-        ActorFlag::Gliding.wire_value(),
-        ActorFlag::Crawling.wire_value(),
-        ActorFlag::Emoting.wire_value(),
+        ActorFlag::Swimming,
+        ActorFlag::UsingItem,
+        ActorFlag::Gliding,
+        ActorFlag::Crawling,
+        ActorFlag::Emoting,
     ] {
-        let mut actor = player();
-        if flag < 64 {
-            actor
-                .metadata
-                .insert(0, ActorMetadataValue::Flags(1u64 << flag));
-        } else {
-            actor.metadata.insert(
-                ActorDataKey::FlagsTwo.wire_value(),
-                ActorMetadataValue::FlagsExtended(1u64 << (flag - 64)),
-            );
-        }
         assert_eq!(
-            sample(ActorTickContext::default(), &actor, 0.5, None)[2].rotation,
+            sample(ActorTickContext::default(), &flagged(flag), 0.5, None)[2].rotation,
             expected
         );
     }
+}
+
+/// Regression: vanilla servers flag sneaking and riding players as blocking without a shield.
+#[test]
+fn blocking_flag_keeps_the_legacy_swing_with_and_without_a_shield() {
+    let shield = || Some(assets::gui_item::SHIELD_IDENTIFIER.into());
+    for (main_hand, off_hand) in [(None, None), (shield(), None), (None, shield())] {
+        let context = ActorTickContext {
+            combat_visuals: CombatVisuals::Legacy112,
+            main_hand,
+            off_hand,
+            ..Default::default()
+        };
+        assert_eq!(
+            sample(context.clone(), &flagged(ActorFlag::Blocking), 0.5, None),
+            sample(context, &player(), 0.5, None)
+        );
+    }
+}
+
+#[test]
+fn item_use_but_no_posture_moves_the_first_person_hand() {
+    let context = ActorTickContext {
+        combat_visuals: CombatVisuals::Legacy112,
+        ..Default::default()
+    };
+    for flag in [
+        ActorFlag::Sneaking,
+        ActorFlag::Riding,
+        ActorFlag::Blocking,
+        ActorFlag::Swimming,
+        ActorFlag::Gliding,
+        ActorFlag::Crawling,
+        ActorFlag::Emoting,
+    ] {
+        assert!(first_person(&flagged(flag), &context), "{flag:?}");
+    }
+    assert!(!first_person(&flagged(ActorFlag::UsingItem), &context));
+    let modern = ActorTickContext {
+        combat_visuals: CombatVisuals::Modern,
+        ..Default::default()
+    };
+    assert!(!first_person(&player(), &modern));
 }
 
 #[test]

@@ -6,7 +6,8 @@ use std::{
 };
 
 use super::{
-    CompiledEntityAssets, EntityControllerAnimationTarget, EntityRenderLayer,
+    CompiledEntityAssets, EntityAnimationClip, EntityAnimationLoop,
+    EntityControllerAnimationTarget, EntityRenderLayer, MAX_CLIP_RESTARTS_PER_TICK,
     MAX_CONTROLLER_TRANSITIONS_PER_TICK, MAX_ENTITY_CONTROLLER_NESTING, MolangOp, MolangSymbolKind,
 };
 
@@ -205,11 +206,38 @@ impl<'a> Costs<'a> {
                 .map(|channel| costs.channel(channel.first_keyframe, channel.keyframe_count))
                 .sum(),
                 posed_work: 1 + u64::from(clip.channel_count),
-            };
+            }
+            .plus(costs.schedule(clip));
             let costliest = costs.clips.entry(clip.symbol).or_default();
             *costliest = costliest.max(cost);
         }
         costs
+    }
+
+    /// A clip's start delay, and its timeline scripts in every pass one evaluation plays out.
+    fn schedule(&self, clip: &EntityAnimationClip) -> Cost {
+        let schedules = &self.compiled.clip_schedules;
+        let Ok(index) = schedules.binary_search_by_key(&clip.symbol, |schedule| schedule.animation)
+        else {
+            return Cost::default();
+        };
+        let schedule = &schedules[index];
+        let passes = match clip.loop_mode {
+            EntityAnimationLoop::Loop => 1 + MAX_CLIP_RESTARTS_PER_TICK as u64,
+            EntityAnimationLoop::Once | EntityAnimationLoop::HoldOnLastFrame => 1,
+        };
+        let scripts = schedule
+            .events
+            .iter()
+            .map(|event| self.expression(event.script))
+            .sum::<u64>();
+        Cost {
+            ops: self
+                .expression(schedule.start_delay)
+                .saturating_add(scripts.saturating_mul(passes)),
+            work: u64::from(!schedule.events.is_empty()),
+            ..Cost::default()
+        }
     }
 
     fn expression(&self, index: Option<u32>) -> u64 {

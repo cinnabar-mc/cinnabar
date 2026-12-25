@@ -682,9 +682,11 @@ impl From<protocol::Cause> for ChangeCause {
 
 mod containers;
 mod craft;
+mod damage;
 mod entities;
 mod invoke;
 mod items;
+mod motion;
 mod overlays;
 mod prepare;
 mod redstone;

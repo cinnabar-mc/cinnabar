@@ -129,6 +129,55 @@ fn memoized_baseline_gates_match_fresh_evaluation_and_never_cache_swing_reads() 
     }
 }
 
+/// Only the tick runs a scheduled script, after its bones, so every frame sampler must apply the
+/// script's writes, and over whatever a resampled bone writes to the same variable.
+#[test]
+fn frames_draw_the_writes_of_a_scheduled_script_over_those_of_the_bones() {
+    use MolangOp::*;
+    let scalar = crate::test_support::scalar;
+    for bone_writes in [false, true] {
+        let mut compiled = engine_gate_fixture(false);
+        let script = expression(
+            &mut compiled,
+            vec![Push(scalar(1.0)), StoreVariable(9), Push(scalar(0.0))],
+        );
+        compiled.clip_schedules = Box::new([assets::EntityClipSchedule {
+            animation: compiled.animation_clips[0].symbol,
+            start_delay: None,
+            events: Box::new([assets::EntityClipEvent {
+                time_seconds: scalar(0.0),
+                script: Some(script),
+            }]),
+        }]);
+        if bone_writes {
+            let bone = expression(
+                &mut compiled,
+                vec![Push(scalar(0.0)), StoreVariable(9), LoadVariable(5)],
+            );
+            compiled.animation_keyframes[0].expressions[1] = Some(bone);
+        }
+        let (mut store, mut actor) = store(compiled);
+        store.sync_local_swing(
+            actor.runtime_id,
+            LocalSwingProgress {
+                bedrock: [0.1, 0.9],
+                java: [0.1, 0.9],
+                frame_alpha: None,
+            },
+        );
+        mark(&mut actor, 41);
+        advance(&mut store, &actor, true);
+        let tick = store.get(actor.runtime_id).unwrap().visibility;
+        assert_eq!(tick.hide_held_items, Some(false));
+        let (cached, fresh, full) = samples(&store, &actor, 0.25);
+        assert_eq!(
+            [cached, fresh, full],
+            [tick; 3],
+            "bone writes {bone_writes}"
+        );
+    }
+}
+
 /// Samples one actor's visibility, through the visibility reader or the full layer sampler.
 fn visibility(
     store: &ActorAnimationStore,

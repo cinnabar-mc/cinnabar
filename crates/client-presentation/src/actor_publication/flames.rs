@@ -201,6 +201,7 @@ impl WorldActorFlames {
                     [0.0, vertical, 0.0, y],
                     [-sin * horizontal, 0.0, cos * horizontal, z + cos * depth],
                 ],
+                position_remainder: body.position_remainder,
                 material: ActorMaterial {
                     state: Some(assets::EntityRenderMaterialState {
                         alpha_test: true,

@@ -253,6 +253,7 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
         controller_animations: vec![EntityControllerAnimation {
             target: assets::EntityControllerAnimationTarget::Clip(0),
             weight: None,
+            alias: None,
         }]
         .into_boxed_slice(),
         controller_transitions: vec![EntityControllerTransition {
@@ -274,6 +275,7 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
             scale_expressions: None,
             held_item_scale: None,
             hide_held_items: None,
+            offscreen: Default::default(),
         }]
         .into_boxed_slice(),
         rig_geometries: vec![EntityRigGeometryBinding {
@@ -286,6 +288,7 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
         }]
         .into_boxed_slice(),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: vec![EntityRigControllerBinding {
             name: 0,
             controller: 0,

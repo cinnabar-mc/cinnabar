@@ -2,7 +2,9 @@ The window fixture runs the production immersive-mode policy in an Android activ
 without downloading game assets or changing the installed client. It verifies initial
 navigation hiding, keyboard visibility, keyboard dismissal and focus recovery after a dialog.
 It also checks cutout insets on either landscape edge, keyboard overlap and cutout removal
-using synthetic window insets through the production geometry helper.
+using synthetic window insets through the production geometry helper. On Android 12 and
+newer it checks rounded corners, including a resize where the window dimensions lag behind
+the new insets.
 It needs Android 11 or newer and a configured onscreen keyboard. Enable the virtual keyboard
 when testing an emulator that also has a hardware keyboard.
 

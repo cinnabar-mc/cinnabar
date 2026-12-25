@@ -233,6 +233,7 @@ var v2259Twins = map[string]v2259Twin{
 	"minecraft:green_wool_slab":                    {twin: "minecraft:smooth_stone_slab", item: "minecraft:green_wool_slab"},
 	"minecraft:green_wool_stairs":                  {twin: "minecraft:stone_stairs", item: "minecraft:green_wool_stairs"},
 	"minecraft:ice_crystal":                        {twin: "minecraft:amethyst_cluster", item: "minecraft:ice_crystal"},
+	"minecraft:icicle":                             {twin: "minecraft:pointed_dripstone", item: "minecraft:icicle"},
 	"minecraft:light_blue_concrete_double_slab":    {twin: "minecraft:smooth_stone_double_slab", item: "minecraft:light_blue_concrete_slab"},
 	"minecraft:light_blue_concrete_slab":           {twin: "minecraft:smooth_stone_slab", item: "minecraft:light_blue_concrete_slab"},
 	"minecraft:light_blue_concrete_stairs":         {twin: "minecraft:stone_stairs", item: "minecraft:light_blue_concrete_stairs"},
@@ -342,7 +343,7 @@ var v2259Twins = map[string]v2259Twin{
 
 // v2259UnresolvedRetail are retail 1.26.70 blocks with no schema-identical
 // twin; they stay reserved until a reviewed fact source exists.
-var v2259UnresolvedRetail = []string{"minecraft:disc_press", "minecraft:icicle"}
+var v2259UnresolvedRetail = []string{"minecraft:disc_press"}
 
 func v2259TwinFor(name string) (v2259Twin, bool) {
 	twin, ok := v2259Twins[name]
