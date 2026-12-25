@@ -163,7 +163,6 @@ pub(super) fn check_reads<'a>(
                 .vocabularies
                 .iter()
                 .map(|source| &source.path)
-                .chain(&policy.identifier_literals.block_registries)
                 .map(|path| (path, "policy.identifier_literals"));
             let plan = policy
                 .completion_plan

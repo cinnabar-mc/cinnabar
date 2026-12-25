@@ -318,9 +318,9 @@ fn components(source: &[BlockFact]) -> Result<&'static BTreeMap<String, BlockTra
     Ok(components)
 }
 
-/// Combines all pinned name domains into one sorted vocabulary for compiler guards.
-pub(super) fn vocabulary(root: &std::path::Path, blocks: &[BlockFact]) -> Result<Vec<u8>> {
-    let mut names: BTreeSet<_> = blocks.iter().map(|b| b.name.clone()).collect();
+/// Combines the projected block names and all pinned name domains into one sorted vocabulary.
+pub(super) fn vocabulary(root: &std::path::Path, records: &[RegistryRecord]) -> Result<Vec<u8>> {
+    let mut names: BTreeSet<_> = records.iter().map(|r| r.name.to_string()).collect();
     for row in include_str!("../../../assets/data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
         let (domain, name) = row.split_once('\t').ok_or("invalid pack vocabulary row")?;
         if matches!(domain, "block" | "item" | "actor" | "property") {

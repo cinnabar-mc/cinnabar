@@ -619,6 +619,24 @@ fn pack_vocabulary_has_the_pinned_projection_fingerprint() {
     );
 }
 
+/// The architecture gate reads this text for block names, so a missing one goes unchecked there.
+#[test]
+fn generated_vocabulary_names_every_registry_block() {
+    let names: BTreeSet<_> = include_str!("../../data/vocabulary-v2259.txt")
+        .lines()
+        .collect();
+    let records = registry(&root().join("crates/assets/data/block-registry-v2259.bin"));
+    let missing: BTreeSet<_> = records
+        .iter()
+        .map(|record| record.name.as_ref())
+        .filter(|name| !names.contains(name))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "vocabulary-v2259.txt lacks registry blocks: {missing:?}"
+    );
+}
+
 #[test]
 fn wrong_domains_and_stale_exceptions_are_rejected() {
     let vocabulary = Vocabulary::load(&root());
