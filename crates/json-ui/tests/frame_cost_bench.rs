@@ -150,9 +150,8 @@ fn run_hud_bench(name: &str, server_pack: Option<PathBuf>) {
             rows: (0..15)
                 .map(|index| (format!("Player {index}"), index.to_string()))
                 .collect(),
-            background_opacity: 0.3,
-            title_background_opacity: 0.4,
         }),
+        text_background_alpha: 0.5,
         boss_bars: (0..8)
             .map(|index| BossBar {
                 name: format!("Boss {index}"),

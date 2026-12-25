@@ -27,7 +27,7 @@ impl EquipmentRuntime {
                 || (arms.left && (is("leftArm") || is("leftSleeve")))
         };
         let poses = [&body.input.previous_bones, &body.input.current_bones];
-        let sampled = self.poses.sample_pair(
+        let sampled = self.poses.memo.sample_pair(
             body,
             FIRST_PERSON_MASK_LAYER,
             pose_len,
@@ -42,6 +42,17 @@ impl EquipmentRuntime {
         let mut masked = body.clone();
         [masked.input.previous_bones, masked.input.current_bones] = sampled;
         Some(masked)
+    }
+
+    /// Whether first person places `item` from the camera alone: only an authored definition rides
+    /// the owner's bones, and an item drawing its native mesh uses none.
+    pub(crate) fn draws_in_camera_space(&self, item: &WornItem) -> bool {
+        let defined = |catalog: Option<&Arc<RuntimeEquipmentCatalog>>| {
+            catalog.is_some_and(|catalog| !catalog.bindings_for(&item.identifier).is_empty())
+        };
+        self.uses_native_item_mesh(&item.identifier, false)
+            || !(defined(self.pack.as_ref().and_then(|pack| pack.catalog.as_ref()))
+                || defined(self.catalog.as_ref()))
     }
 
     /// The main-hand item as a first-person layer, when it is drawable. An attachable rides the
@@ -175,6 +186,7 @@ impl EquipmentRuntime {
         };
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_ITEM_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(
@@ -185,6 +197,8 @@ impl EquipmentRuntime {
             camera_space: true,
             alpha_mode: self.first_person_alpha_mode(item, block),
             emitted_light: self.first_person_emitted_light(item, block),
+            overlays: Vec::new(),
+            pack_model: false,
             java_camera: None,
             java_normal_axis: bevy::math::Vec3::Z,
         })
@@ -210,6 +224,7 @@ impl EquipmentRuntime {
         }?;
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(
@@ -220,6 +235,8 @@ impl EquipmentRuntime {
             camera_space: true,
             alpha_mode: self.first_person_alpha_mode(item, block),
             emitted_light: self.first_person_emitted_light(item, block),
+            overlays: Vec::new(),
+            pack_model: false,
             java_camera: None,
             java_normal_axis: bevy::math::Vec3::Z,
         })
@@ -237,6 +254,7 @@ impl EquipmentRuntime {
         let bone = offhand_sprite_bone(item, equipped, dimensions)?;
         let poses = self
             .poses
+            .memo
             .share(body, FIRST_PERSON_OFFHAND_LAYER, [&[bone], &[bone]]);
         Some(FirstPersonItem {
             presentation: push::held_glint(
@@ -247,6 +265,8 @@ impl EquipmentRuntime {
             camera_space: true,
             alpha_mode: self.first_person_alpha_mode(item, false),
             emitted_light: 0,
+            overlays: Vec::new(),
+            pack_model: false,
             java_camera: None,
             java_normal_axis: bevy::math::Vec3::Z,
         })

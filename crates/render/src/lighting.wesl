@@ -284,8 +284,15 @@ fn material_ambient_occlusion(ao: f32, flags: u32) -> f32 {
     return select(ao, 1.0, (flags & MATERIAL_DISABLE_AO_FLAG) != 0u);
 }
 
+// Vanilla coefficient of a component block's face, whose normal may leave the block axes.
+fn normal_shade(normal: vec3<f32>) -> f32 {
+    return length(normal * vec3(0.6, select(0.5, 1.0, normal.y > 0.0), 0.8));
+}
+
 fn material_face_shade(normal: vec3<f32>, emitting: bool, flags: u32) -> f32 {
-    return select(face_shade(normal, emitting), 1.0, (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u);
+    if (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u { return 1.0; }
+    if (flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u { return normal_shade(normal); }
+    return face_shade(normal, emitting);
 }
 
 struct WorldAtmosphere {
@@ -293,6 +300,7 @@ struct WorldAtmosphere {
     sky_zenith_rain: vec4<f32>, sky_horizon_thunder: vec4<f32>,
     fog_color_start: vec4<f32>, fog_end_time: vec4<f32>,
     sunrise_band: vec4<f32>, sky_extra: vec4<f32>,
+    liquid_distance: vec4<f32>, fog_gamma: vec4<f32>,
 }
 @group(1) @binding(1) var<uniform> world_atmosphere: WorldAtmosphere;
 
@@ -307,7 +315,7 @@ fn world_distance_fog(colour: vec3<f32>, position: vec3<f32>, camera: vec3<f32>)
     return mix(colour, world_atmosphere.fog_color_start.rgb, world_fog_amount(position, camera));
 }
 
+// Fogs gamma RGB with the colour encoded once per atmosphere upload.
 fn actor_distance_fog(colour_gamma: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {
-    let fog_gamma = tint_to_gamma(vec4(world_atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    return mix(colour_gamma, fog_gamma, world_fog_amount(position, camera));
+    return mix(colour_gamma, world_atmosphere.fog_gamma.rgb, world_fog_amount(position, camera));
 }

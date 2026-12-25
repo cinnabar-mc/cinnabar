@@ -433,7 +433,7 @@ mod tests {
             let running = scope.spawn(|| compiler.run(&args, |_| {}));
             let path = dir.path().join("descendant");
             let mut descendant = None;
-            test_time::wait_until(Duration::from_secs(5), || {
+            let descendant = test_time::wait_until(Duration::from_secs(5), || {
                 descendant = fs::read_to_string(&path)
                     .ok()
                     .and_then(|contents| {
@@ -444,19 +444,20 @@ mod tests {
                     })
                     .and_then(rustix::process::Pid::from_raw);
                 descendant.is_some()
-            });
+            })
+            .then_some(descendant)
+            .flatten();
             cancel.store(true, Ordering::Relaxed);
             assert!(running.join().unwrap().unwrap_err().is::<Cancelled>());
             descendant.expect("the compiler must publish a complete descendant PID")
         });
-        test_time::wait_until(Duration::from_secs(1), || {
+        let stopped = test_time::wait_until(Duration::from_secs(1), || {
             rustix::process::test_kill_process(pid).is_err()
         });
-        let alive = rustix::process::test_kill_process(pid).is_ok();
-        if alive {
+        if !stopped {
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
         }
-        assert!(!alive, "setup left its descendant running");
+        assert!(stopped, "setup left its descendant running");
     }
 
     #[cfg(unix)]

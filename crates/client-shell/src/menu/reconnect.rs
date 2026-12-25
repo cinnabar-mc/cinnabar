@@ -15,14 +15,16 @@ pub(super) struct RetryTarget {
 impl MenuRuntime {
     /// Returns the selected destination retained across the current join.
     pub(super) fn presence_address(&self) -> Option<&str> {
-        self.retry_target
+        self.play
+            .retry_target
             .as_ref()
             .map(|target| target.address.as_str())
     }
 
     /// Retains the selected card's featured status without mapping server identities.
     pub(super) fn presence_is_featured(&self) -> bool {
-        self.retry_target
+        self.play
+            .retry_target
             .as_ref()
             .is_some_and(|target| target.featured)
     }
@@ -31,11 +33,12 @@ impl MenuRuntime {
     pub(super) fn request_featured_connect(&mut self, address: String) {
         self.request_connect(address.clone());
         if self
+            .play
             .intents
             .join
             .as_ref()
             .is_some_and(|intent| intent.address == address)
-            && let Some(target) = self.retry_target.as_mut()
+            && let Some(target) = self.play.retry_target.as_mut()
         {
             target.featured = true;
         }
@@ -43,7 +46,7 @@ impl MenuRuntime {
 
     /// Prevents retrying the old server when a transfer cannot be followed safely.
     pub fn clear_retry_target(&mut self) {
-        self.retry_target = None;
+        self.play.retry_target = None;
     }
 
     /// Remembers the actual selected destination, including automatic transfer replacements.
@@ -54,13 +57,14 @@ impl MenuRuntime {
         local_world: bool,
     ) {
         let featured = self
+            .play
             .retry_target
             .as_ref()
             .is_some_and(|target| target.address == address && target.featured);
-        self.retry_target = (!local_world).then(|| RetryTarget {
+        self.play.retry_target = (!local_world).then(|| RetryTarget {
             address: address.to_owned(),
             auth_cache: auth_cache.map(Path::to_path_buf),
-            account_id: self.feeds.account_active_id.clone(),
+            account_id: self.catalog.feeds.account_active_id.clone(),
             featured,
         });
     }
@@ -68,12 +72,12 @@ impl MenuRuntime {
     /// Retry is available only for a failed remote session under the same account.
     pub(super) fn can_reconnect(&self) -> bool {
         self.launcher
-            && self.disconnect_message.is_some()
+            && self.play.disconnect_message.is_some()
             && !self.is_connecting()
-            && !self.local_world_joined
+            && !self.play.local_world_joined
             && !self.account_change_pending()
-            && self.retry_target.as_ref().is_some_and(|target| {
-                target.account_id == self.feeds.account_active_id
+            && self.play.retry_target.as_ref().is_some_and(|target| {
+                target.account_id == self.catalog.feeds.account_active_id
                     && target.auth_cache == self.launcher_auth_cache()
             })
     }
@@ -87,16 +91,16 @@ impl MenuRuntime {
         {
             return;
         }
-        let address = self.retry_target.as_ref().unwrap().address.clone();
+        let address = self.play.retry_target.as_ref().unwrap().address.clone();
         self.request_connect(address);
-        self.focused = 0;
-        self.hovered = None;
+        self.nav.focused = 0;
+        self.nav.hovered = None;
     }
 
     /// Acknowledges the failure and returns to its origin without retaining a retry action.
     pub(super) fn dismiss_disconnect(&mut self) {
-        self.disconnect_message = None;
-        self.retry_target = None;
-        self.show_session_origin(self.screen);
+        self.play.disconnect_message = None;
+        self.play.retry_target = None;
+        self.show_session_origin(self.nav.screen);
     }
 }

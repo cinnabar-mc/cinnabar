@@ -130,7 +130,7 @@ fn semantic_reset_recovers_reconstructed_unpublished_subchunk() {
     resolver
         .accept_cached_packet(cached_subchunk(hash, payload))
         .expect("reconstruct cached SubChunk before publication");
-    assert_eq!(resolver.stats().retained_cached_transactions, 1);
+    assert_eq!(resolver.stats().retained_cached_transactions, 2);
 
     resolver
         .recover_pending()

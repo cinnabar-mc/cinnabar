@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use bedrock_protocol_1_26_60::{packets::ClientCacheBlobStatus, wire};
+use bedrock_protocol_1_26_70::{packets::ClientCacheBlobStatus, wire};
 use futures::task::AtomicWaker;
 use simulation_clock::Moment;
 
@@ -15,17 +15,55 @@ const STATUS_EXCLUSION: Duration = Duration::from_millis(5);
 /// Session-owned classifications shared with the detached writer, without sharing the resolver.
 pub(super) type SharedCacheStatus = Arc<Mutex<CacheStatusOutbox>>;
 
+#[derive(Default)]
+enum StartupCache {
+    #[default]
+    Idle,
+    Requested(Moment),
+    Progressed,
+    Done,
+}
+
 /// Sealed values in class order; one admitted candidate may cross the intake byte budget.
 #[derive(Default)]
 pub(super) struct CacheStatusOutbox {
     missing: VecDeque<u64>,
     have: VecDeque<u64>,
     deadline: Option<Moment>,
+    startup: StartupCache,
     pub(super) epoch: u64,
     progress: AtomicWaker,
 }
 
 impl CacheStatusOutbox {
+    /// A completed column restarts the wait at the next opportunity; one that leaves nothing
+    /// pending ends it.
+    pub(super) fn record_startup_answer(&mut self, settled: bool) {
+        if !matches!(self.startup, StartupCache::Done) {
+            self.startup = if settled {
+                StartupCache::Done
+            } else {
+                StartupCache::Progressed
+            };
+        }
+    }
+
+    /// Some servers withhold the first requested bodies until the client reports initialization.
+    pub(super) fn take_startup_stall(&mut self, now: Moment) -> bool {
+        match self.startup {
+            StartupCache::Progressed => self.startup = StartupCache::Requested(now),
+            StartupCache::Requested(sent)
+                if now.saturating_duration_since(sent)
+                    >= super::blob_recovery::BLOB_RECOVERY_INTERVAL =>
+            {
+                self.startup = StartupCache::Done;
+                return true;
+            }
+            _ => {}
+        }
+        false
+    }
+
     /// Moves a classification exactly once, preserving repeats across classifications.
     pub(super) fn push(&mut self, status: BlobCacheStatus) {
         let (missing, have) = status.into_hashes();
@@ -64,12 +102,16 @@ impl CacheStatusOutbox {
                 break;
             }
         }
+        if !packet.missing_ids.is_empty() && matches!(self.startup, StartupCache::Idle) {
+            self.startup = StartupCache::Requested(now);
+        }
         self.release_empty_storage();
         self.progress.wake();
         (!packet.missing_ids.is_empty() || !packet.found_ids.is_empty()).then_some(packet)
     }
 
-    /// Retires pre-admission statuses and the deadline when the actual session epoch changes.
+    /// Retires pre-admission statuses, the deadline and any startup wait when the actual session
+    /// epoch changes.
     pub(super) fn reset(&mut self) {
         self.epoch = self
             .epoch
@@ -78,6 +120,7 @@ impl CacheStatusOutbox {
         self.missing = VecDeque::new();
         self.have = VecDeque::new();
         self.deadline = None;
+        self.startup = StartupCache::Idle;
         self.progress.wake();
     }
 

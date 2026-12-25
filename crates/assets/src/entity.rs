@@ -56,9 +56,10 @@ pub use v4::{
     EntityAnimationKeyframe, EntityAnimationLoop, EntityAnimationProperty, EntityAssetSummary,
     EntityControllerAnimation, EntityControllerAnimationTarget, EntityControllerState,
     EntityControllerTransition, EntityMaterialMasks, EntityRenderCandidate, EntityRenderData,
-    EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
-    EntityRenderMaterialState, EntityRenderSlot, EntityRenderVisibility, EntityRigAnimationBinding,
-    EntityRigBinding, EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
+    EntityRenderExpressions, EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial,
+    EntityRenderMaterialSelection, EntityRenderMaterialState, EntityRenderSlot,
+    EntityRenderVisibility, EntityRigAnimationBinding, EntityRigBinding,
+    EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
     MAX_ENTITY_ANIMATION_ENTRIES, MAX_ENTITY_CONTROLLER_ANIMATIONS, MAX_ENTITY_CONTROLLER_NESTING,
     MAX_ENTITY_CONTROLLER_STATES, MAX_ENTITY_CONTROLLER_TRANSITIONS, MAX_ENTITY_CONTROLLERS,
     MAX_ENTITY_RENDER_CANDIDATES, MAX_ENTITY_RENDER_LAYERS, MAX_ENTITY_RENDER_PATTERN_BYTES,
@@ -91,8 +92,11 @@ pub const PACK_RIG_ID_BASE: u32 = 0x4000_0000;
 /// First equipment geometry index that names a server-pack catalog geometry.
 pub const PACK_EQUIPMENT_INDEX_BASE: u32 = 0x1000_0000;
 pub const MAX_ENTITY_ASSET_SOURCES: usize = 8_192;
-pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 16_384;
-pub const MAX_ENTITY_DEPENDENCIES: usize = 512;
+pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 65_536;
+/// Add-ons that draw every weapon from the player name more than a thousand clips and textures.
+pub const MAX_ENTITY_DEPENDENCIES: usize = 8_192;
+/// Most transitions one controller follows in a tick.
+pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize = 8;
 pub const MAX_ENTITY_ASSET_PATH_BYTES: usize = 512;
 pub const MAX_ENTITY_IDENTIFIER_BYTES: usize = 512;
 pub const MAX_ENTITY_SOURCE_BYTES: usize = 8 * 1024 * 1024;
@@ -178,7 +182,12 @@ impl EntityGeometryScalar {
 
     #[must_use]
     pub fn new(value: f32) -> Option<Self> {
-        if !value.is_finite() || value.abs() > MAX_ENTITY_GEOMETRY_SCALAR {
+        Self::bounded(value, MAX_ENTITY_GEOMETRY_SCALAR)
+    }
+
+    /// Stores finite scalars in the caller's domain with a single representation for zero.
+    fn bounded(value: f32, limit: f32) -> Option<Self> {
+        if !value.is_finite() || value.abs() > limit {
             return None;
         }
         Some(Self(if value == 0.0 { 0 } else { value.to_bits() }))
@@ -362,6 +371,7 @@ impl CompiledEntityAssets {
 
 mod attachable;
 mod runtime;
+mod script_ops;
 pub use runtime::RuntimeEntityAssets;
 
 pub fn encode_entity_blob(compiled: &CompiledEntityAssets) -> Result<Box<[u8]>, AssetError> {

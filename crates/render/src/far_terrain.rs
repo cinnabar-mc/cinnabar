@@ -1,5 +1,5 @@
 //! Draws far-terrain tiles beyond near terrain, after opaque terrain so it only fills what
-//! near terrain left uncovered.
+//! near terrain left uncovered. Its water, ice and glass blend over that in a second pass.
 
 use bevy::{
     asset::{load_internal_asset, uuid_handle},
@@ -12,8 +12,8 @@ use bevy::{
 };
 use render_scene::FarTerrainScene;
 
-mod gpu;
-mod node;
+pub(crate) mod gpu;
+pub(crate) mod node;
 mod ranges;
 
 pub(crate) use gpu::FarTerrainGpu;
@@ -58,22 +58,20 @@ impl Plugin for FarTerrainRenderPlugin {
     }
 }
 
-/// Orders far terrain after opaque terrain and its late cull, before the enhanced-rendering
-/// scene snapshot that reflections sample and before translucent geometry.
+/// Orders far terrain after opaque terrain and its late cull and before translucent geometry.
 fn install_graph(world: &mut World) {
     if world.contains_resource::<FarTerrainPassInstalled>() {
         return;
     }
     let installed = world
         .try_schedule_scope(Core3d, |_, schedule| {
-            let pass = crate::gpu_timing::profiled(node::far_terrain, None, "FarTerrainLabel")
-                .in_set(FarTerrainLabel)
-                .after(crate::scene_target::ScenePass::Opaque)
-                .after(crate::chunk::GpuCullLateLabel)
-                .before(crate::scene_target::ScenePass::Transparent)
-                .in_set(Core3dSystems::MainPass);
-            #[cfg(feature = "enhanced")]
-            let pass = pass.before(crate::enhanced::snapshot::EnhancedSnapshotLabel);
+            let pass =
+                crate::gpu_timing::profiled(node::far_terrain::<false>, None, "FarTerrainLabel")
+                    .in_set(FarTerrainLabel)
+                    .after(crate::scene_target::ScenePass::Opaque)
+                    .after(crate::chunk::GpuCullLateLabel)
+                    .before(crate::scene_target::ScenePass::Transparent)
+                    .in_set(Core3dSystems::MainPass);
             schedule.add_systems(pass);
         })
         .is_ok();

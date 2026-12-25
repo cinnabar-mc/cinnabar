@@ -20,7 +20,7 @@ fn starved_publication_tokens_still_dispatch_when_nothing_is_in_flight() {
             protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         )
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_light_changed_sources([key]);
     light_scheduler::settle_light(&mut stream, [0.0; 3]);
     stream.mark_dirty_exact(key, Instant::now());
@@ -67,15 +67,15 @@ fn starved_mesh_dispatch_floor_admits_exactly_the_floor_through_poll() {
                 protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             )
             .unwrap();
-        stream.resident.insert(*key);
+        stream.residency.resident.insert(*key);
     }
     stream.mark_light_changed_sources(keys.iter().copied());
     light_scheduler::settle_light(&mut stream, [0.0; 3]);
     for key in &keys {
         stream.mark_dirty_exact(*key, Instant::now());
     }
-    assert_eq!(stream.mesh_jobs.pending.len(), 6);
-    assert!(stream.mesh_jobs.in_flight.is_empty());
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 6);
+    assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
 
     // Exhaust the frame publication window exactly like the single-job
     // witness above: the starved floor is the only remaining admission
@@ -94,7 +94,7 @@ fn starved_mesh_dispatch_floor_admits_exactly_the_floor_through_poll() {
     let report = stream.poll([0.0; 3], 32);
     assert_eq!(report.mesh_jobs_dispatched, 4);
     assert_eq!(
-        stream.mesh_jobs.in_flight.len(),
+        stream.mesh.mesh_jobs.in_flight.len(),
         4,
         "exactly the floored budget must enter the worker window"
     );
@@ -123,7 +123,7 @@ fn starved_mesh_dispatch_floor_never_exceeds_the_callers_budget() {
                 protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
             )
             .unwrap();
-        stream.resident.insert(*key);
+        stream.residency.resident.insert(*key);
     }
     stream.mark_light_changed_sources(keys.iter().copied());
     light_scheduler::settle_light(&mut stream, [0.0; 3]);
@@ -170,7 +170,7 @@ fn starved_mesh_dispatch_floor_never_invents_work_with_an_empty_pending_queue() 
 
     let report = stream.poll([0.0; 3], 32);
     assert_eq!(report.mesh_jobs_dispatched, 0);
-    assert!(stream.mesh_jobs.in_flight.is_empty());
+    assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
     assert!(stream.take_mesh_changes().is_empty());
 }
 
@@ -200,10 +200,14 @@ fn stale_mesh_completion_cannot_replace_current_revision() {
         .commit_level_chunk(ChunkKey::new(0, 0, 0), decoded)
         .unwrap();
     let source = stream.authority.terrain().sub_chunk(key).unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     let old_revision = stream.mark_dirty_exact(key, Instant::now());
     let current_revision = stream.mark_dirty_exact(key, Instant::now());
-    stream.mesh_jobs.in_flight.insert(key, old_revision);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(old_revision, false));
     let classifier = BlockClassifier::new(protocol_ids::SEQUENTIAL_AIR_NETWORK_ID);
     let mesh = mesh_sub_chunk(
         &classifier,
@@ -232,11 +236,14 @@ fn stale_mesh_completion_cannot_replace_current_revision() {
         urgent: false,
     });
 
-    assert!(stream.revisions.is_current(key, current_revision));
+    assert!(stream.mesh.revisions.is_current(key, current_revision));
     assert_eq!(stream.stats().stale_mesh_jobs, 1);
     assert!(stream.take_mesh_changes().is_empty());
     assert_eq!(stream.mesh_dependency_mask(key), None);
-    assert_eq!(stream.mesh_jobs.pending[&key].revision, current_revision);
+    assert_eq!(
+        stream.mesh.mesh_jobs.pending[&key].revision,
+        current_revision
+    );
 }
 
 #[test]
@@ -264,18 +271,18 @@ fn mesh_dispatch_never_exceeds_the_bounded_worker_window() {
         .authority
         .commit_level_chunk(key.chunk(), decoded)
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
     for index in 0..super::WORK_RESULT_CAPACITY {
-        stream
-            .mesh_jobs
-            .in_flight
-            .insert(SubChunkKey::new(7, index as i32, 0, 0), index as u64 + 1);
+        stream.mesh.mesh_jobs.in_flight.insert(
+            SubChunkKey::new(7, index as i32, 0, 0),
+            MeshJob::new(index as u64 + 1, false),
+        );
     }
 
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 0);
     assert_eq!(
-        stream.mesh_jobs.in_flight.len(),
+        stream.mesh.mesh_jobs.in_flight.len(),
         super::WORK_RESULT_CAPACITY
     );
 }

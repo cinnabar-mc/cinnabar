@@ -7,8 +7,8 @@ publish = false
 
 [package.metadata.cinnabar]
 reads = [
-    "assets/block-projection-v2225.json",
-    "crates/assets/data/block-physics-v2225.bin",
+    "assets/block-projection-v2259.json",
+    "crates/assets/data/block-physics-v2259.bin",
     "tools/bedsimtrace-controls/*",
     "tools/bedsimtrace-v0.1.4/*",
     "tools/bedsimtrace-v0.1.5/*",

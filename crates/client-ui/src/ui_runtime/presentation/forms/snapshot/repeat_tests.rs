@@ -65,6 +65,7 @@ fn repeated_snapshot_regions_preserve_clipping_phase_and_atlas_relocation() {
         .map(|&source| render_model::FontAtlasVertex {
             source,
             atlas_offset: [1., 0.],
+            texture_layer: 0,
         })
         .collect();
     let image = rasterize_resident(&input, &resident);

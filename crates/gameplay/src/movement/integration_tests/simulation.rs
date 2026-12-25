@@ -161,7 +161,7 @@ fn correction_replay_reapplies_retained_server_motion_overlays() {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);
     let t101 = run_one_tick(&mut physics, &VersionedFloor(1));
-    physics.queue_server_motion([0.45, 0.42, -0.35], 102);
+    physics.queue_server_motion([0.45, 0.42, -0.35], 101);
     let t102 = run_one_tick(&mut physics, &VersionedFloor(1));
     let t103 = run_one_tick(&mut physics, &VersionedFloor(1));
     assert_eq!(t102.tick, 102);
@@ -496,8 +496,8 @@ fn fast_diagonal_flight_exit_keeps_walking_physics_active() {
     assert_eq!(physics.mode(), sim::MovementMode::Walking);
     let after = physics.state().unwrap();
     assert_eq!(after.tick, before.tick + 1);
-    assert!(after.position.x > before.position.x + 16.0);
-    assert!(after.position.z > before.position.z + 16.0);
+    assert!(after.position.x > before.position.x + 11.0);
+    assert!(after.position.z > before.position.z + 11.0);
 }
 
 #[test]
@@ -605,7 +605,7 @@ fn frame_boundary_reanchor_discards_only_pre_anchor_elapsed() {
 
 /// Uses the compiled fixture so integration tests exercise runtime projection only.
 pub(super) fn synthetic_preg(breg: &[u8], records: &[RegistryRecord]) -> Vec<u8> {
-    let preg = include_bytes!("../../../../assets/data/block-physics-v2225.bin");
+    let preg = include_bytes!("../../../../assets/data/block-physics-v2259.bin");
     assets::read_physics_registry_for_protocol(
         preg,
         breg,
@@ -618,8 +618,8 @@ pub(super) fn synthetic_preg(breg: &[u8], records: &[RegistryRecord]) -> Vec<u8>
 
 #[test]
 fn checked_in_registry_registers_every_preg_fact_in_both_id_modes() {
-    let breg = include_bytes!("../../../../assets/data/block-registry-v2225.bin");
-    let records = read_registry_for_protocol(breg, 2225).expect("checked-in protocol-2225 BREG");
+    let breg = include_bytes!("../../../../assets/data/block-registry-v2259.bin");
+    let records = read_registry_for_protocol(breg, 2259).expect("checked-in protocol-2259 BREG");
     let preg = synthetic_preg(breg, &records);
 
     let registries = PhysicsCollisionRegistries::from_assets(

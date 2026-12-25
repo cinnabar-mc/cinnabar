@@ -1,20 +1,25 @@
 use actor_animation::ActorLifetimeId;
-use bevy::prelude::Quat;
+use bevy::{
+    platform::{collections::HashMap, hash::RandomState},
+    prelude::Quat,
+};
 use client_presentation::{
     aim_assist::{AimAssistTarget, TargetKind},
     local_player::InteractionOriginSnapshot,
 };
-use gameplay::melee::{ActorHit, Crosshair, classify, pick_actor_by, pick_distance};
+use client_world::Observed;
+use gameplay::melee::{ActorHit, Crosshair, TargetRange, classify, pick_actor_by, pick_distance};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 use super::MeleeContext;
-use crate::{
-    interaction_authority::{BlockRayUnavailable, observe_nearest_block_ray, ray_is_current},
-    interaction_override::{block_pick_reach, effective_reach},
+use crate::interaction_override::{block_pick_reach, effective_reach};
+use gameplay::mining::{
+    creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
 };
-use client_interaction::mining::hand_interaction_selection;
-use gameplay::mining::{creative_reach, protocol_input_mode, survival_reach};
+use session_world::interaction_authority::{
+    BlockRayUnavailable, observe_nearest_block_ray, ray_is_current,
+};
 
 /// Attaches a frozen pick only to actor attacks built from that pick.
 pub(crate) fn capture_packets(
@@ -57,8 +62,8 @@ struct Frame {
     action_rotation: Option<Quat>,
     position_authority: PositionAuthorityGeneration,
     actors: Vec<FrameActor>,
-    index: HashMap<u64, usize>,
-    boxes: Vec<([f32; 3], [f32; 3])>,
+    index: HashMap<u64, usize, RandomState>,
+    boxes: Vec<Observed<([f32; 3], [f32; 3])>>,
     assisted: Option<AimAssistTarget>,
     capture: Option<protocol::capture::PickState>,
 }
@@ -80,7 +85,7 @@ impl Frame {
             pick_frame: capture_identity(context),
             ..Default::default()
         });
-        if let Some(stream) = context.client_world.stream.as_ref() {
+        if let Some(stream) = context.client_world.stream() {
             self.publish_actors(stream, trace);
         } else {
             self.actors.clear();
@@ -136,7 +141,7 @@ impl Frame {
     }
 
     /// Borrows the actor's ordered published boxes through the index derived from this frame.
-    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = ([f32; 3], [f32; 3])> {
+    fn hit_boxes(&self, runtime_id: u64) -> impl Iterator<Item = Observed<([f32; 3], [f32; 3])>> {
         let actor = &self.actors[self.index[&runtime_id]];
         self.boxes[actor.boxes.clone()].iter().copied()
     }
@@ -323,7 +328,7 @@ fn resolve_frame(
     ),
 ) -> Option<(ResolvedTarget, Option<sim::WorldCollisionIdentity>)> {
     let ray = frame.origin.outbound_ray()?;
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     if !ray_is_current(ray, SessionGeneration::new(context.ui.session_id()), stream) {
         return None;
     }
@@ -334,14 +339,12 @@ fn resolve_frame(
     let actor_reach = reach.actor;
     let attack_reach = reach.attack;
     let origin = ray.origin().to_array();
-    let mount = world.local_mount_unique_id();
     let eligible = |identity: ActorLifetimeId| {
         world.actor(identity.runtime_id).filter(|actor| {
             world.actor_lifetime(identity.runtime_id) == Some(identity)
                 && !actor.status.dead
                 && identity.runtime_id != stream.local_player_runtime_id()
-                && Some(actor.unique_id) != mount
-                && !world.rides_local_player(actor.unique_id)
+                && world.ride_allows_pick(actor)
                 && gameplay::melee::actor_is_pickable(actor)
         })
     };
@@ -352,7 +355,6 @@ fn resolve_frame(
                 .iter()
                 .filter_map(|actor| eligible(actor.identity)),
             |actor| frame.hit_boxes(actor.runtime_id),
-            mount,
             origin,
             ray.direction().to_array(),
             actor_reach,
@@ -367,13 +369,17 @@ fn resolve_frame(
                     world.camera_aim_assist_eligible(actor) == Some(true)
                         && frame.actors.iter().any(|actor| actor.identity == identity)
                         && target.within_pick_range(ray.origin(), actor_reach as f32)
-                        && frame.hit_boxes(actor.runtime_id).any(|(minimum, maximum)| {
-                            (0..3).all(|axis| {
-                                target.point[axis] >= minimum[axis] - actor.entity_fact.pick_radius
-                                    && target.point[axis]
-                                        <= maximum[axis] + actor.entity_fact.pick_radius
+                        && frame
+                            .hit_boxes(actor.runtime_id)
+                            .map(Observed::into_inner)
+                            .any(|(minimum, maximum)| {
+                                (0..3).all(|axis| {
+                                    target.point[axis]
+                                        >= minimum[axis] - actor.entity_fact.pick_radius
+                                        && target.point[axis]
+                                            <= maximum[axis] + actor.entity_fact.pick_radius
+                                })
                             })
-                        })
                 })
                 .map(|_| {
                     assisted_actor = true;
@@ -413,9 +419,19 @@ fn resolve_frame(
         .as_ref()
         .and_then(|observed| observed.value.as_ref())
         .map(|block| block.hit_distance());
-    // Hover, attack and interaction share one target: the pick ray finds actors along the
-    // whole pick range, but only a hit within the effective attack range becomes the target.
-    let mut crosshair = classify(actor, block_distance, attack_reach);
+    // Hover, attack and interaction share one target.
+    let creative = player
+        .facts
+        .game_mode_capabilities()
+        .is_some_and(|caps| caps.creative_reach);
+    // An assisted actor was admitted by its box, so its selected point may lie past the pick range.
+    let pick = if assisted_actor {
+        attack_reach
+    } else {
+        actor_reach
+    };
+    let range = TargetRange::new(pick, attack_reach, creative);
+    let mut crosshair = classify(actor, block_distance, range);
     // The longer ray checks actor obstructions without extending block targeting.
     if actor_reach > reach.block
         && crosshair == Crosshair::Block
@@ -431,11 +447,7 @@ fn resolve_frame(
             .as_ref()
             .and_then(|observed| observed.value.as_ref())
             .is_some_and(|block| {
-                !gameplay::interaction_authority::block_pick_in_range(
-                    block.target.position,
-                    frame.pick_position.unwrap_or(origin),
-                    reach.block,
-                )
+                !block.in_pick_range(frame.pick_position.unwrap_or(origin), reach.block)
             })
     {
         crosshair = Crosshair::Miss;
@@ -445,7 +457,7 @@ fn resolve_frame(
             let actor = world.actor(hit.runtime_id)?;
             Some(gameplay::entity_hover::HoveredActor {
                 unique_id: actor.unique_id,
-                runtime_id: hit.runtime_id,
+                identity: frame.actors[frame.index[&hit.runtime_id]].identity,
                 point: hit.point,
                 metadata_revision: actor.metadata_revision,
             })
@@ -496,6 +508,9 @@ fn resolve_frame(
     Some((value, observed.map(|observed| observed.identity)))
 }
 
+#[cfg(test)]
+#[path = "crosshair/index_tests.rs"]
+mod index_tests;
 #[cfg(test)]
 #[path = "crosshair/interaction_traits_tests.rs"]
 mod interaction_traits_tests;

@@ -7,8 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::edit::{CharOutcome, type_text};
-use super::{ButtonEvent, Components, ScreenEvent, slider, toggle};
+use super::edit::{CARET_PROPERTY, CharOutcome, type_text, write_text};
+use super::{ButtonEvent, Components, ScreenEvent, cycler, slider, toggle, tooltip};
 use crate::input::{HitKind, HitRegion, InputMode, Mapping, MappingScope, MappingType};
 use crate::layout::TextMeasure;
 use crate::state::ViewState;
@@ -41,6 +41,9 @@ pub struct PointerInput {
 pub struct Dispatch {
     pub events: Vec<ScreenEvent>,
     pub consumed: bool,
+    /// Whether [`Dispatcher::pointer`] changed a control's hover, press or bag. Other inputs
+    /// leave it unset.
+    pub pointer_changed: bool,
 }
 
 /// The per-screen input state vanilla keeps on its input components.
@@ -143,11 +146,16 @@ impl Dispatcher {
                 &mut out,
             );
             out.events.push(ScreenEvent::Button(fired));
-            if accepts && mapping.consume_event && region.widget.consume {
+            if accepts
+                && mapping.consume_event
+                && region.widget.consume
+                && !cycler::passes_input(region)
+            {
                 out.consumed = true;
                 break;
             }
         }
+        cycler::hear_global(reachable(regions), &out.events, &mut view.components);
         if !input.down {
             self.finish_touch(input.id);
             if self.track_button.as_deref() == Some(input.id) {
@@ -173,6 +181,7 @@ impl Dispatcher {
     ) -> Dispatch {
         let mut out = Dispatch::default();
         let mut hovered = Vec::new();
+        let mut top = None;
         if let Some(point) = input.point.filter(|_| input.mode != InputMode::Gamepad) {
             for region in reachable(regions).rev() {
                 if !region.contains(point) || !region.input.hover_enabled {
@@ -182,6 +191,10 @@ impl Dispatcher {
                     continue;
                 }
                 hovered.push(region.key.clone());
+                if cycler::passes_input(region) {
+                    continue;
+                }
+                top.get_or_insert_with(|| region.key.clone());
                 if region.input.consume_hover_events {
                     out.consumed = true;
                     break;
@@ -192,10 +205,17 @@ impl Dispatcher {
             let was = self.hovered.contains(&region.key);
             let is = hovered.contains(&region.key);
             if was != is {
+                out.pointer_changed = true;
                 self.hover_changed(regions, region, is, &mut view.components, &input, &mut out);
             }
         }
-        view.hovered = hovered.first().cloned();
+        // Focus hovers a trigger when no pointer does, as a controller or the keyboard moves it.
+        let focus_hovers = input.mode == InputMode::Gamepad
+            || (input.point.is_none() && input.mode != InputMode::Touch);
+        let focused = view.focused.as_deref().filter(|_| focus_hovers);
+        out.pointer_changed |=
+            tooltip::follow_hover(regions, &hovered, focused, &mut view.components);
+        view.hovered = top;
         // A button losing its hover lets go of its press.
         if input.mode != InputMode::Gamepad
             && view
@@ -204,6 +224,7 @@ impl Dispatcher {
                 .is_some_and(|key| !hovered.contains(key))
         {
             view.pressed = None;
+            out.pointer_changed = true;
         }
         self.hovered = hovered;
         if let (Some((key, last)), Some(point)) = (self.gesture.as_mut(), input.point) {
@@ -211,6 +232,7 @@ impl Dispatcher {
             *last = Some(point);
             let key = key.clone();
             write_gesture(&key, delta, &mut view.components);
+            out.pointer_changed = true;
         }
         if let (Some(key), Some(point), true) = (self.track.clone(), input.point, input.held)
             && let Some(region) = regions.iter().find(|region| region.key == key)
@@ -503,6 +525,7 @@ impl Dispatcher {
         }
         if fired.interacted {
             self.play_sounds(region, &fired.id, input.now, out);
+            cycler::turn(region, &fired.id, components);
         }
         if let Some(meta) = &region.widget.toggle
             && let Some((state, by_click)) = toggle::on_button(
@@ -558,6 +581,11 @@ impl Dispatcher {
                 deselect(region, components, out);
             } else if !selected && mapping.handle_select {
                 select(regions, region, components, out);
+            } else if selected
+                && mapping.handle_select
+                && input.point.is_some_and(|point| region.contains(point))
+            {
+                components.edit_activation = components.edit_activation.wrapping_add(1);
             }
         }
     }
@@ -699,9 +727,6 @@ fn write_gesture(key: &str, delta: [f64; 2], components: &mut Components) {
     components.write(key, "#gesture_mouse_delta_x", Value::from(delta[0]));
     components.write(key, "#gesture_mouse_delta_y", Value::from(delta[1]));
 }
-
-/// The bag property a text target reads for its caret blink.
-pub(crate) const CARET_PROPERTY: &str = "#text_edit_caret";
 
 /// Regions that take input: those inside the topmost modal panel, plus any
 /// that always listen.
@@ -906,6 +931,7 @@ fn select(
     };
     deselect_previous(regions, components, out);
     components.set_selected(Some(region.key.clone()));
+    components.edit_activation = components.edit_activation.wrapping_add(1);
     let text = components.edit_mut(&region.key, &meta.text).text.clone();
     write_text(region, &text, true, components);
     out.events.push(ScreenEvent::TextEditSelected {
@@ -928,26 +954,6 @@ fn deselect(region: &HitRegion, components: &mut Components, out: &mut Dispatch)
         selected: false,
     });
     out.events.push(text_event(region, &text, true));
-}
-
-/// The text target's text and selection, and the placeholder's visibility.
-fn write_text(region: &HitRegion, text: &str, selected: bool, components: &mut Components) {
-    let Some(meta) = &region.widget.edit else {
-        return;
-    };
-    components.write(&region.key, "#text_edit_selected", Value::Bool(selected));
-    if let Some((target, _)) = &meta.text_target {
-        components.write(target, "text", Value::String(text.to_owned()));
-        components.write(target, "#text_edit_selected", Value::Bool(selected));
-        components.write(target, CARET_PROPERTY, Value::Bool(selected));
-    }
-    if let Some(placeholder) = &meta.placeholder {
-        components.write(
-            placeholder,
-            "visible",
-            Value::Bool(text.is_empty() && !selected),
-        );
-    }
 }
 
 /// The control's index in its named collection:

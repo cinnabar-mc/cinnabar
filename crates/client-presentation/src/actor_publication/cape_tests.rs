@@ -205,10 +205,12 @@ fn check_visibility(controlled: bool) {
                 },
                 layers::LayerCaches {
                     equipment: None,
+                    remote_equipment: &mut Default::default(),
                     layer_poses: &mut state.layer_poses,
                     cape_state: &mut state.cape_state,
                     skin_layers: &mut state.skin_layers,
                     skin_rigs: &mut state.skin_rigs,
+                    profiler: None,
                 },
                 &Default::default(),
                 Some(&entities),

@@ -43,10 +43,10 @@ mod liquid_probe_tests;
 #[cfg(test)]
 mod pick_origin_tests;
 
+pub use eye::player_pose_eye_drop;
 pub use motion_ticks::PhysicsMotionSample;
 pub use timeline::ServerControlFlags;
 
-use super::anchor_probe::AnchorProbeState;
 use super::locomotion::{ModeIntent, ModeObservation, ModeTracker};
 use super::state::{ProcessedMovementState, ReplayJumpArcFold};
 
@@ -151,8 +151,6 @@ pub struct PhysicsSampleContext {
     pub analogue_move_vector: [f32; 2],
     pub mode_intent: ModeIntent,
     pub input: super::TickInput,
-    /// Current permissions gate new input; committed controls revoke retained requests.
-    pub input_locks: protocol::ClientInputLocks,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -187,6 +185,14 @@ pub struct PhysicsMovementSample {
     /// `PlayerAuthInput` processed flag families derive from this snapshot.
     pub processed: ProcessedMovementState,
     pub world_identity: WorldCollisionIdentity,
+}
+
+impl PhysicsMovementSample {
+    /// Vanilla's jumping state: jump is held, whether or not grounded, and flight does not own it.
+    #[must_use]
+    pub fn jumping_state(&self) -> bool {
+        self.jumping && self.processed.mode != sim::MovementMode::Flying
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -253,56 +259,53 @@ pub(in crate::movement) struct RiptideRequest {
     pub(in crate::movement) after_tick: u64,
 }
 
-/// Locally predicted fixed-tick player state and render interpolation.
-///
-/// This resource never owns a network sender or changes [`super::MovementTicker`]
-/// authority. It is therefore impossible for a local/free-camera prediction to
-/// become a `PlayerAuthInput` merely by advancing this controller.
+/// Completed ticks a correction can rewind to and replay.
 #[derive(Debug, Clone)]
-pub struct LocalPhysicsController {
-    simulator: Simulator,
+struct RetainedTicks {
     history: PredictionHistory,
-    state: Option<PlayerState>,
+    last_world_identity: Option<WorldCollisionIdentity>,
+    sample_history: VecDeque<PhysicsMovementSample>,
+    controller_history: VecDeque<ControllerFrame>,
+    /// Earliest timeline edit not yet incorporated by a successful replay.
+    rewind_pending: Option<u64>,
+    history_capacity: usize,
+}
+
+/// Render interpolation from the previous completed tick.
+#[derive(Debug, Clone)]
+struct ViewOffsets {
     previous_position: Vec3,
     eye_offset: eye::LocalEyeOffset,
     visual_correction: visual_correction::VisualCorrection,
+}
+
+/// Frame time carried between fixed ticks.
+#[derive(Debug, Clone)]
+struct FrameClock {
     accumulated_seconds: f64,
     discard_next_elapsed: bool,
-    /// A snapped server teleport suppresses travel on the next completed tick.
-    skip_travel_pending: bool,
+    dropped_tick_count: u64,
+}
+
+/// Jump edges, synthetic pulses and the open jump arc.
+#[derive(Debug, Clone)]
+struct JumpState {
     previous_jump_held: bool,
     jump_edge_pending: bool,
-    input_edges: super::input_state::PendingInputEdges,
     jump_pulse_pending: bool,
     /// Synthetic jump state from the previous completed tick.
     jump_pulse_held: bool,
     jump_pulse_scope: Option<(u64, i32)>,
-    knockback_sequence: u64,
     /// Open processed-jump-arc fold state carried across ticks. Reset with the
     /// rest of prediction state; rebuilt across correction replays.
     processed_jump_arc_active: bool,
-    dropped_tick_count: u64,
-    last_world_identity: Option<WorldCollisionIdentity>,
-    sample_history: VecDeque<PhysicsMovementSample>,
-    controller_history: VecDeque<ControllerFrame>,
-    replayed_speed: Option<super::speed_authority::EffectiveMovementSpeed>,
-    /// Earliest timeline edit not yet incorporated by a successful replay.
-    rewind_pending: Option<u64>,
+}
+
+/// Accepted server posture, climbing and flag writes with the sync state they produce.
+#[derive(Debug, Clone)]
+struct PostureState {
     live_climber: Option<ClimberFlags>,
     pending_climber: climber_authority::PendingClimberWrites,
-    motion_ticks: VecDeque<motion_ticks::CompletedMotionTick>,
-    motion_anchor: Option<motion_ticks::CompletedMotionTick>,
-    /// Server velocity replacements, retained while a replay can still reach them.
-    server_motions: VecDeque<sim::MotionOverlay>,
-    actor_position_pending: Option<actor_move::ActorPositionUpdate>,
-    /// A Normal-mode `MovePlayer` ease the next completed tick steps.
-    movement_lerp: Option<movement_lerp::MovementLerp>,
-    /// Exact eased height retained while collision feet stay at that height.
-    network_height: Option<movement_lerp::NetworkHeight>,
-    /// Completed interpolation aim awaiting publication to the view.
-    eased_rotation: Option<[f32; 2]>,
-    deferred_corrections: prediction_corrections::DeferredPredictionCorrections,
-    history_capacity: usize,
     /// Server sprint/sneak states awaiting adoption by the control latches.
     server_control_flags: Option<ServerControlFlags>,
     /// Accepted server posture newer than the latest completed sample.
@@ -312,13 +315,65 @@ pub struct LocalPhysicsController {
     sync_state: posture::SyncState,
     /// Ordered writes belong to the timeline and survive actor-state replacement.
     sync_pending: Vec<posture::ServerWrite>,
+}
+
+/// Completed motion awaiting publication and the state it starts from.
+#[derive(Debug, Clone)]
+struct MotionLog {
+    motion_ticks: VecDeque<motion_ticks::CompletedMotionTick>,
+    motion_anchor: Option<motion_ticks::CompletedMotionTick>,
+}
+
+/// Server placements waiting for the next completed tick.
+#[derive(Debug, Clone)]
+struct PendingCorrections {
+    actor_position_pending: Option<actor_move::ActorPositionUpdate>,
+    /// A correction of the current tick, waiting for the next one to complete.
+    current_correction: Option<super::PhysicsAnchor>,
+    /// A server ground flag the next completed tick starts with, adopted after any pending
+    /// actor position.
+    server_ground_pending: Option<bool>,
+    deferred_corrections: prediction_corrections::DeferredPredictionCorrections,
+}
+
+/// A server move being eased and the height and aim it leaves.
+#[derive(Debug, Clone)]
+struct MoveEasing {
+    /// A Normal-mode `MovePlayer` ease the next completed tick steps.
+    movement_lerp: Option<movement_lerp::MovementLerp>,
+    /// Exact eased height retained while collision feet stay at that height.
+    network_height: Option<movement_lerp::NetworkHeight>,
+    /// Completed interpolation aim awaiting publication to the view.
+    eased_rotation: Option<[f32; 2]>,
+}
+
+/// Locally predicted fixed-tick player state and render interpolation.
+///
+/// This resource never owns a network sender or changes [`super::MovementTicker`]
+/// authority. It is therefore impossible for a local/free-camera prediction to
+/// become a `PlayerAuthInput` merely by advancing this controller.
+#[derive(Debug, Clone)]
+pub struct LocalPhysicsController {
+    simulator: Simulator,
+    retained: RetainedTicks,
+    state: Option<PlayerState>,
+    view: ViewOffsets,
+    clock: FrameClock,
+    /// A snapped server teleport suppresses travel on the next completed tick.
+    skip_travel_pending: bool,
+    jump: JumpState,
+    input_edges: super::input_state::PendingInputEdges,
+    knockback_sequence: u64,
+    replayed_speed: Option<super::speed_authority::EffectiveMovementSpeed>,
+    posture: PostureState,
+    motion: MotionLog,
+    /// Server velocity replacements, retained while a replay can still reach them.
+    server_motions: VecDeque<sim::MotionOverlay>,
+    corrections: PendingCorrections,
+    easing: MoveEasing,
     /// One admitted release waiting for a successful movement tick.
     riptide_pending: Option<RiptideRequest>,
     boosts: super::boosts::BoostTimeline,
-    /// Bounded spawn-anchor depenetration state (provisional recovery
-    /// policy): the pending probe, per-epoch failure budget, and any frozen
-    /// embedded-anchor hold.
-    anchor_state: super::anchor_probe::AnchorProbeState,
     /// Locomotion mode selector and the previous tick's sampled environment it reads.
     modes: ModeTracker,
     last_environment: sim::MovementEnvironment,
@@ -332,48 +387,65 @@ impl Default for LocalPhysicsController {
     fn default() -> Self {
         Self {
             simulator: Simulator::default(),
-            history: PredictionHistory::new(LOCAL_PHYSICS_HISTORY_CAPACITY)
-                .expect("local physics history capacity is non-zero"),
+            retained: RetainedTicks {
+                history: PredictionHistory::new(LOCAL_PHYSICS_HISTORY_CAPACITY)
+                    .expect("local physics history capacity is non-zero"),
+                last_world_identity: None,
+                sample_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
+                controller_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
+                rewind_pending: None,
+                history_capacity: LOCAL_PHYSICS_HISTORY_CAPACITY,
+            },
             state: None,
-            previous_position: Vec3::ZERO,
-            eye_offset: eye::LocalEyeOffset::default(),
-            visual_correction: visual_correction::VisualCorrection::default(),
-            accumulated_seconds: 0.0,
-            discard_next_elapsed: false,
+            view: ViewOffsets {
+                previous_position: Vec3::ZERO,
+                eye_offset: eye::LocalEyeOffset::default(),
+                visual_correction: visual_correction::VisualCorrection::default(),
+            },
+            clock: FrameClock {
+                accumulated_seconds: 0.0,
+                discard_next_elapsed: false,
+                dropped_tick_count: 0,
+            },
             skip_travel_pending: false,
-            previous_jump_held: false,
-            jump_edge_pending: false,
+            jump: JumpState {
+                previous_jump_held: false,
+                jump_edge_pending: false,
+                jump_pulse_pending: false,
+                jump_pulse_held: false,
+                jump_pulse_scope: None,
+                processed_jump_arc_active: false,
+            },
             input_edges: Default::default(),
-            jump_pulse_pending: false,
-            jump_pulse_held: false,
-            jump_pulse_scope: None,
             knockback_sequence: 0,
-            processed_jump_arc_active: false,
-            dropped_tick_count: 0,
-            last_world_identity: None,
-            sample_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
-            controller_history: VecDeque::with_capacity(LOCAL_PHYSICS_HISTORY_CAPACITY),
             replayed_speed: None,
-            rewind_pending: None,
-            live_climber: None,
-            pending_climber: Default::default(),
-            motion_ticks: VecDeque::with_capacity(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME),
-            motion_anchor: None,
+            posture: PostureState {
+                live_climber: None,
+                pending_climber: Default::default(),
+                server_control_flags: None,
+                live_posture: Default::default(),
+                server_flags: Default::default(),
+                sync_state: Default::default(),
+                sync_pending: Vec::new(),
+            },
+            motion: MotionLog {
+                motion_ticks: VecDeque::with_capacity(MAX_LOCAL_PHYSICS_TICKS_PER_FRAME),
+                motion_anchor: None,
+            },
             server_motions: VecDeque::new(),
-            actor_position_pending: None,
-            movement_lerp: None,
-            network_height: None,
-            eased_rotation: None,
-            deferred_corrections: Default::default(),
-            history_capacity: LOCAL_PHYSICS_HISTORY_CAPACITY,
-            server_control_flags: None,
-            live_posture: Default::default(),
-            server_flags: Default::default(),
-            sync_state: Default::default(),
-            sync_pending: Vec::new(),
+            corrections: PendingCorrections {
+                current_correction: None,
+                actor_position_pending: None,
+                server_ground_pending: None,
+                deferred_corrections: Default::default(),
+            },
+            easing: MoveEasing {
+                movement_lerp: None,
+                network_height: None,
+                eased_rotation: None,
+            },
             riptide_pending: None,
             boosts: Default::default(),
-            anchor_state: super::anchor_probe::AnchorProbeState::new(),
             modes: ModeTracker::default(),
             last_environment: sim::MovementEnvironment::default(),
             dimension_waiting: false,
@@ -386,7 +458,7 @@ impl Default for LocalPhysicsController {
 impl LocalPhysicsController {
     /// Returns the prediction state retained for one authoritative tick.
     pub(super) fn retained_state(&self, tick: u64) -> Option<&PlayerState> {
-        self.history.state_at(tick)
+        self.retained.history.state_at(tick)
     }
 
     #[must_use]
@@ -398,12 +470,13 @@ impl LocalPhysicsController {
     /// entity initializer does: its low 16 bits, zero as one, capped at 1000.
     /// Takes effect at the next reanchor.
     pub fn set_rewind_history_size(&mut self, size: i32) {
-        self.history_capacity = usize::from((size as u16).clamp(1, MAX_REWIND_HISTORY_SIZE));
+        self.retained.history_capacity =
+            usize::from((size as u16).clamp(1, MAX_REWIND_HISTORY_SIZE));
     }
 
     #[must_use]
     pub const fn history_capacity(&self) -> usize {
-        self.history_capacity
+        self.retained.history_capacity
     }
 
     /// Reanchors prediction while discarding the render-frame delta that
@@ -421,10 +494,10 @@ impl LocalPhysicsController {
         on_ground: bool,
     ) {
         self.reanchor_network_position(network_position, tick, on_ground);
-        self.discard_next_elapsed = self.is_active();
+        self.clock.discard_next_elapsed = self.is_active();
     }
 
-    /// Advances only when a finite, simulable server motion enters live prediction.
+    /// Advances only when a finite server motion enters live prediction.
     pub const fn knockback_sequence(&self) -> u64 {
         self.knockback_sequence
     }
@@ -457,24 +530,29 @@ impl LocalPhysicsController {
     #[must_use]
     pub fn render_eye_position(&self) -> Option<[f32; 3]> {
         let mut feet = self.render_feet_position()?;
-        feet[1] += self.eye_offset.height(self.tick_alpha());
+        feet[1] += self.view.eye_offset.height(self.tick_alpha());
         Some(feet)
+    }
+
+    /// Preserves the clock phase when other actors continue during a local pause.
+    pub(super) fn tick_remainder(&self) -> Duration {
+        Duration::from_secs_f64(self.clock.accumulated_seconds)
     }
 
     /// How far the frame sits between the last two completed ticks, `0..=1`.
     #[must_use]
     pub fn tick_alpha(&self) -> f32 {
-        (self.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0) as f32
+        (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0) as f32
     }
 
     /// The interpolated actor origin, independent of the camera's stance offset.
     #[must_use]
     pub fn render_feet_position(&self) -> Option<[f32; 3]> {
         let state = self.state.as_ref()?;
-        let alpha = (self.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
-        let feet = self.previous_position
-            + (state.position - self.previous_position) * alpha
-            + self.visual_correction.offset(alpha as f32);
+        let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
+        let feet = self.view.previous_position
+            + (state.position - self.view.previous_position) * alpha
+            + self.view.visual_correction.offset(alpha as f32);
         Some([feet.x as f32, feet.y as f32, feet.z as f32])
     }
 
@@ -507,7 +585,7 @@ impl LocalPhysicsController {
     /// Processed `(sneaking, sprinting)` of the latest completed tick.
     #[must_use]
     pub fn latest_sneak_sprint(&self) -> Option<(bool, bool)> {
-        let sample = self.sample_history.back()?;
+        let sample = self.retained.sample_history.back()?;
         Some((sample.processed.sneaking, sample.processed.sprinting))
     }
 
@@ -528,32 +606,33 @@ impl LocalPhysicsController {
 
     /// The retained completed-tick sample for `tick`, for diagnostics.
     pub fn sample_at(&self, tick: u64) -> Option<&PhysicsMovementSample> {
-        self.sample_history
+        self.retained
+            .sample_history
             .iter()
             .find(|sample| sample.tick == tick)
     }
 
     #[must_use]
     pub fn history_len(&self) -> usize {
-        self.history.len()
+        self.retained.history.len()
     }
 
     #[must_use]
     pub const fn dropped_tick_count(&self) -> u64 {
-        self.dropped_tick_count
+        self.clock.dropped_tick_count
     }
 
     #[must_use]
     pub fn network_position(&self) -> Option<[f32; 3]> {
         let state = self.state.as_ref()?;
         Some(movement_lerp::NetworkHeight::position(
-            self.network_height,
+            self.easing.network_height,
             state.position,
         ))
     }
 
     #[must_use]
     pub const fn last_world_identity(&self) -> Option<&WorldCollisionIdentity> {
-        self.last_world_identity.as_ref()
+        self.retained.last_world_identity.as_ref()
     }
 }

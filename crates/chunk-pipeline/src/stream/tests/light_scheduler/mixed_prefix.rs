@@ -33,7 +33,7 @@ fn batch_jobs(
                 key,
                 identity: LightJobIdentity {
                     revision: pending.revision,
-                    block_generation: stream.lighting.block_generations[&key],
+                    block_generation: stream.lighting.sections.block_generation(key).unwrap(),
                     previous_light_generation: stream
                         .lighting
                         .store
@@ -193,7 +193,7 @@ fn mixed_prefix_preserves_packed_and_stale_sky_provenance() {
             let mut words = Box::new([u64::MAX; 64]);
             let index = light_local_index(0, 8, 8);
             words[index / 64] &= !(1 << (index % 64));
-            let direct = stream.lighting.direct_sky.get_mut(&side).unwrap();
+            let direct = stream.lighting.sections.direct_sky_mut(side);
             direct.mask = Arc::new(DirectSkyMask::Packed(words));
             direct.light_revision += u64::from(stale);
         });

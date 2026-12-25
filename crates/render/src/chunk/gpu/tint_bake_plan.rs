@@ -169,7 +169,7 @@ pub(crate) fn dispatch(pass: &mut wgpu::ComputePass<'_>, jobs: &[Job], limit: u3
     }
 }
 
-/// Zeroes the entries of `jobs`, so the vertex stage computes their tints until they bake.
+/// Clears deferred slots so they cannot retain a prior allocation's tint.
 pub(crate) fn clear(encoder: &mut wgpu::CommandEncoder, cache: &wgpu::Buffer, jobs: &[Job]) {
     let entries = cache.size() / ENTRY_BYTES;
     for &[start, count, ..] in jobs {

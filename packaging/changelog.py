@@ -2,8 +2,7 @@
 """Changelog categories for pull requests, and the Discord release post built from them.
 
 Usage:
-  changelog.py label <pr-number>  Adds the category label to a PR that has none.
-  changelog.py discord <tag>      Posts the release's published changelog to DISCORD_CHANGELOG_WEBHOOK (skips when unset).
+  changelog.py discord <tag>  Posts the release's published changelog to DISCORD_CHANGELOG_WEBHOOK (skips when unset).
 """
 
 import json
@@ -52,15 +51,6 @@ def classify(title: str) -> str:
 
 def gh(*args: str) -> str:
     return subprocess.check_output(["gh", *args], text=True)
-
-
-def label_pr(number: str) -> None:
-    pr = json.loads(gh("pr", "view", number, "--json", "title,labels"))
-    if any(label["name"] in LABELS for label in pr["labels"]):
-        return
-    label = classify(pr["title"])
-    gh("pr", "edit", number, "--add-label", label)
-    print(f"Labelled #{number} {label}")
 
 
 def release_entries(body: str) -> list[dict]:
@@ -137,10 +127,10 @@ def post_discord(tag: str) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) != 3 or sys.argv[1] not in ("label", "discord"):
+    if len(sys.argv) != 3 or sys.argv[1] != "discord":
         print(__doc__, file=sys.stderr)
         return 2
-    (label_pr if sys.argv[1] == "label" else post_discord)(sys.argv[2])
+    post_discord(sys.argv[2])
     return 0
 
 

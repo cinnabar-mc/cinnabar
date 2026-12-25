@@ -40,7 +40,8 @@ pub enum HitKind {
     ScrollTrack,
     /// A `modal` input panel: swallows the pointer for everything beneath it.
     Modal,
-    /// Any other input panel; only one mapping `button.menu_select` takes the pointer.
+    /// Any other input panel, a cycler or a tooltip trigger; only one mapping
+    /// `button.menu_select` takes the pointer.
     Panel,
     /// A `custom` renderer cell (e.g. a container item) the caller interprets.
     Custom,
@@ -212,6 +213,7 @@ pub fn hit_regions(root: &LaidOut) -> Vec<HitRegion> {
     let mut order = 0usize;
     collect(root, &HitScope::default(), &mut out, &mut order);
     out.sort_by_key(|region| (region.layer, region.order));
+    crate::component::place_popups(root, &mut out);
     out
 }
 
@@ -429,7 +431,7 @@ fn kind_of(node: &LaidOut, modal: bool) -> Option<HitKind> {
         "scrollbar_box" => HitKind::ScrollBox,
         "scroll_track" => HitKind::ScrollTrack,
         "input_panel" if modal => HitKind::Modal,
-        "input_panel" => HitKind::Panel,
+        "input_panel" | "image_cycler" | "label_cycler" | "tooltip_trigger" => HitKind::Panel,
         "custom" if control.properties.contains_key("collection_index") => HitKind::Custom,
         _ => return None,
     })

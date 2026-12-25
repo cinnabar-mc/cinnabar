@@ -116,18 +116,29 @@ impl Eq for SubChunk {}
 impl SubChunk {
     /// Creates one block layer in x,z,y order for callers that own resolved runtime IDs.
     pub fn from_runtime_ids(values: &[u32; crate::SUB_CHUNK_SIDE.pow(3)]) -> Self {
-        let mut storage = PalettedStorage::uniform(values[0]);
-        let updates: Vec<_> = values
+        Self::from_runtime_layers(std::slice::from_ref(values))
+    }
+
+    /// Packs resolved x,z,y arrays in storage order, from the base block upward.
+    pub fn from_runtime_layers(layers: &[[u32; BLOCKS_PER_SUB_CHUNK]]) -> Self {
+        let storages = layers
             .iter()
-            .enumerate()
-            .filter(|(_, value)| **value != values[0])
-            .map(|(index, value)| (index, *value))
+            .map(|values| {
+                let mut storage = PalettedStorage::uniform(values[0]);
+                let updates: Vec<_> = values
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, value)| **value != values[0])
+                    .map(|(index, value)| (index, *value))
+                    .collect();
+                storage.apply_runtime_updates(&updates);
+                storage
+            })
             .collect();
-        storage.apply_runtime_updates(&updates);
         Self {
             version: 8,
             y_index: None,
-            storages: vec![storage].into_boxed_slice(),
+            storages,
             inline_payload: payload::InlinePayloadCache::default(),
         }
     }

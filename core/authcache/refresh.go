@@ -155,18 +155,40 @@ func (s *Account) installServiceRefresh(
 	return token.Remaining(), nil
 }
 
-// serviceDeviceIDLocked returns the account's stable hyphenated UUID device ID derived from its XUID,
-// matching Mojang service TokenConfig.Device.ID formatting; "" before any token carries the XUID.
-func (s *Account) serviceDeviceIDLocked() string {
+// XUID returns the account's Xbox user ID from cached XSTS tokens, or "" before one is present
+// or if the account has been closed.
+func (s *Account) XUID(ctx context.Context) string {
+	if s == nil {
+		return ""
+	}
+	if err := s.lock(ctx); err != nil {
+		return ""
+	}
+	xuid := s.xuidLocked()
+	s.unlock()
+	return xuid
+}
+
+// xuidLocked returns the first non-empty XUID in the cached XSTS tokens while s.lock is held.
+func (s *Account) xuidLocked() string {
 	for _, token := range s.xstsTokens {
 		if token == nil {
 			continue
 		}
 		for _, info := range token.DisplayClaims.UserInfo {
 			if info.XUID != "" {
-				return uuid.NewSHA1(serviceDeviceNamespace, []byte(info.XUID)).String()
+				return info.XUID
 			}
 		}
+	}
+	return ""
+}
+
+// serviceDeviceIDLocked returns the account's stable hyphenated UUID device ID derived from its XUID,
+// matching Mojang service TokenConfig.Device.ID formatting; "" before any token carries the XUID.
+func (s *Account) serviceDeviceIDLocked() string {
+	if xuid := s.xuidLocked(); xuid != "" {
+		return uuid.NewSHA1(serviceDeviceNamespace, []byte(xuid)).String()
 	}
 	return ""
 }

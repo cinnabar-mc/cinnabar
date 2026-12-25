@@ -1,6 +1,6 @@
 //! Item icon texture keys named by StartGame item components.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::nbt_tree::Nbt;
 
@@ -10,17 +10,26 @@ const MAX_ICON_KEY_BYTES: usize = 256;
 /// components name, else the identifier's short name, which vanilla item
 /// textures are keyed by for most items (a pack only overrides when it defines
 /// that key). Malformed or oversized components fall back to the short name.
+/// An identifier registered under several network IDs gets no short name once
+/// any of its entries names an icon.
 #[must_use]
 pub(crate) fn item_icon_keys(registry: &super::ItemRegistryEvent) -> Box<[(Arc<str>, Arc<str>)]> {
+    let named = |item: &super::ItemRegistryEntry| item.components.as_ref()?.icon.clone();
+    let declared = registry
+        .entries
+        .iter()
+        .filter(|item| named(item).is_some())
+        .map(|item| &item.identifier)
+        .collect::<HashSet<_>>();
     registry
         .entries
         .iter()
         .filter_map(|item| {
-            let named = item
-                .components
-                .as_ref()
-                .and_then(|facts| facts.icon.clone());
-            let key = named.or_else(|| short_name_key(&item.identifier))?;
+            let key = match named(item) {
+                Some(key) => key,
+                None if declared.contains(&item.identifier) => return None,
+                None => short_name_key(&item.identifier)?,
+            };
             Some((Arc::clone(&item.identifier), key))
         })
         .collect()

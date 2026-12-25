@@ -47,21 +47,29 @@ pub(super) fn check_contracts(
     Ok(())
 }
 
-/// Allows data declarations and module wiring, including nested modules.
+/// Allows data declarations, their process lifetime and module wiring, including nested modules.
 fn check_items(items: &[Item], path: &str, diagnostics: &mut Vec<String>) {
     for item in items {
         match item {
             Item::Struct(_) | Item::Enum(_) | Item::Use(_) => {}
+            Item::Impl(item) if states_process_lifetime(item) => {}
             Item::Mod(module) => {
                 if let Some((_, items)) = &module.content {
                     check_items(items, path, diagnostics);
                 }
             }
             _ => diagnostics.push(format!(
-                "{path}: contract-only crates may contain only structs, enums, imports and modules"
+                "{path}: contract-only crates may contain only structs, enums, imports, modules and empty `ProcessScoped` impls"
             )),
         }
     }
+}
+
+/// Whether an `impl` only marks its type `ProcessScoped`, which adds no behavior.
+fn states_process_lifetime(item: &syn::ItemImpl) -> bool {
+    item.items.is_empty()
+        && matches!(&item.trait_, Some((None, path, _))
+            if path.segments.last().is_some_and(|name| name.ident == "ProcessScoped"))
 }
 
 #[cfg(test)]
@@ -89,6 +97,26 @@ mod tests {
             )
             .is_empty()
         );
+    }
+
+    /// A session lifetime needs a method, so session data cannot live in a contract crate.
+    #[test]
+    fn contracts_allow_only_an_empty_process_lifetime() {
+        for source in [
+            "struct State; impl ProcessScoped for State {}",
+            "struct State; impl session_scope::ProcessScoped for State {}",
+        ] {
+            assert_eq!(failures(source), [""; 0], "{source}");
+        }
+        for source in [
+            "struct State; impl ProcessScoped for State { fn advance(&mut self) {} }",
+            "struct State; impl SessionScoped for State {}",
+            "struct State; impl SessionScoped for State { fn next_session(&mut self) -> Self { Self } }",
+            "struct State; impl State {}",
+            "struct State; impl Default for State {}",
+        ] {
+            assert_eq!(failures(source).len(), 1, "{source}");
+        }
     }
 
     #[test]

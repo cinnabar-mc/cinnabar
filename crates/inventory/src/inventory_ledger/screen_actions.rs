@@ -9,7 +9,7 @@ use protocol::{CraftResult, RecipeOutput, StackRequestAction, WindowKind};
 use sha2::{Digest, Sha256};
 
 use super::cells::{Cell, Held};
-use super::crafting::{CraftSink, OutputPlanner};
+use super::crafting::{CraftSink, OutputPlanner, created_stack};
 use super::gesture::Submission;
 use super::helpers::request_slot;
 use super::overlay::DeltaGroup;
@@ -431,16 +431,7 @@ impl PlayerInventoryLedger {
                 if self.negotiated_item_entry(output.network_id).is_none() {
                     return Err(InventoryGestureError::InvalidRequest);
                 }
-                let user_data: Arc<[u8]> = output.user_data.bytes();
-                let stack = protocol::NetworkItemStack {
-                    network_id: output.network_id,
-                    metadata: u32::from(output.aux),
-                    stack_network_id: request_id,
-                    count: u16::from(output.count),
-                    nbt_digest: Sha256::digest(&user_data).into(),
-                    block_runtime_id: i32::from_ne_bytes(output.block_runtime_id.to_ne_bytes()),
-                    extra_data: user_data,
-                };
+                let stack = created_stack(output, u16::from(output.count), request_id);
                 let held = Held {
                     source_stack_id: Some(stack.stack_network_id),
                     source_origin: None,

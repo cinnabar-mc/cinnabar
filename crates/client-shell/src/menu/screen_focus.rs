@@ -22,7 +22,7 @@ pub fn publish_screen_focus(
             &player,
             ui.as_deref().map(|ui| &ui.0),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref().map(|presentation| &*presentation.0),
         ),
         steals_mouse: ui.as_deref().map(|ui| {
             ui.steals_mouse(
@@ -48,6 +48,9 @@ pub fn publish_gameplay_screen_controls(
     if let (Some(menu), Some(presentation)) = (menu.as_deref(), presentation.as_mut()) {
         sync_touch_controls(menu, effective_mode.map(|mode| mode.0), presentation);
     }
+    let pick_block_with_data = keys
+        .as_ref()
+        .is_some_and(|keys| keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]));
     *controls = GameplayScreenControls {
         pick_block_pressed: menu.is_some()
             && (control_bindings::binding_gamepad(menu.as_deref(), BindingId::PickItem, &pads)
@@ -59,6 +62,7 @@ pub fn publish_gameplay_screen_controls(
                         &mouse,
                     )
                 })),
+        pick_block_with_data,
         spyglass_mouse_damping: menu
             .as_deref()
             .map_or(0.0, |menu| menu.spyglass_damping(InputMode::KeyboardMouse)),
@@ -81,7 +85,7 @@ pub fn sync_touch_controls(
     mode: Option<InputMode>,
     presentation: &mut ResMut<UiPresentationResource>,
 ) {
-    let enabled = if !menu.touch_available {
+    let enabled = if !menu.nav.touch_available {
         Some(false)
     } else {
         mode.map(|mode| mode == InputMode::Touch)
@@ -97,7 +101,7 @@ impl MenuRuntime {
     /// Overrides touch availability for tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_touch_available(&mut self, available: bool) {
-        self.touch_available = available;
+        self.nav.touch_available = available;
     }
 }
 

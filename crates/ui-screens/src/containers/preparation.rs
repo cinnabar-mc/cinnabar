@@ -70,6 +70,12 @@ fn same_creative(
 }
 
 impl ContainerScreen {
+    /// The catalog the personal inventory prepares and draws from.
+    fn inventory_catalog<'e>(&self, engine: &'e FormEngine) -> &'e Arc<json_ui::Catalog> {
+        let (reference, _) = super::ScreenLayout::Personal { book: false }.screen();
+        self.failed.catalog(engine, reference)
+    }
+
     /// Requests later artwork without discarding the closed inventory's measurements.
     pub fn refresh_artwork(&mut self) {
         self.refresh_artwork = true;
@@ -137,7 +143,7 @@ impl ContainerScreen {
         let Some(mut pending) = self.preparing.take() else {
             return std::task::Poll::Ready(None);
         };
-        if !Arc::ptr_eq(&pending.catalog, engine.catalog()) {
+        if !Arc::ptr_eq(&pending.catalog, self.inventory_catalog(engine)) {
             return std::task::Poll::Ready(None);
         }
         let result = if wait {
@@ -190,14 +196,12 @@ impl ContainerScreen {
         source: &dyn ContainerSource,
         artwork: u64,
     ) -> bool {
-        !self
-            .inventory
+        !self.inventory.as_ref().is_some_and(|cached| {
+            cached.live && Arc::ptr_eq(&cached.catalog, self.inventory_catalog(engine))
+        }) && !self
+            .prewarmed
             .as_ref()
-            .is_some_and(|cached| cached.live && Arc::ptr_eq(&cached.catalog, engine.catalog()))
-            && !self
-                .prewarmed
-                .as_ref()
-                .is_some_and(|prewarmed| prewarmed.matches(engine, source, artwork))
+            .is_some_and(|prewarmed| prewarmed.matches(engine, source, artwork))
     }
 
     /// Moves the retained tree to one worker; closed-screen frames never bind or place controls.
@@ -212,7 +216,7 @@ impl ContainerScreen {
     ) {
         let mut cache = self.inventory.take();
         let (catalog, baseline) = (
-            Arc::clone(engine.catalog()),
+            Arc::clone(self.inventory_catalog(engine)),
             Arc::clone(engine.base_catalog()),
         );
         let text = (frame.metrics.scale.get(), frame.language);

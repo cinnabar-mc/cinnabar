@@ -19,11 +19,11 @@ mod edit_selection;
 mod form_overlap;
 #[cfg(feature = "test-support")]
 mod menu_keyboard;
+#[cfg(feature = "test-support")]
+mod npc_dialogue;
 mod panorama;
-mod saturation_overlap;
 #[cfg(feature = "test-support")]
 mod settings_draft;
-mod sprite_outline;
 mod tiled_image;
 #[cfg(feature = "test-support")]
 mod touch_editor;
@@ -141,15 +141,6 @@ fn png_fixture(
     if let Fixture::CrosshairCoverage { fixed } = &fixture {
         return crosshair_coverage::png(state.size, *fixed, resource_pack);
     }
-    if let Fixture::MaskRegression = &fixture {
-        return saturation_overlap::regression_png(state.size);
-    }
-    if let Fixture::SpriteOutline { outline } = &fixture {
-        return sprite_outline::png(state.size, *outline);
-    }
-    if let Fixture::SaturationOverlap { crop, source_alpha } = &fixture {
-        return saturation_overlap::png(state.size, *crop, *source_alpha);
-    }
     if let Fixture::TiledImage { scale } = &fixture {
         return tiled_image::png(state.size, *scale);
     }
@@ -168,6 +159,10 @@ fn png_fixture(
     #[cfg(feature = "test-support")]
     if matches!(&fixture, Fixture::FormOverlap) {
         return form_overlap::png(state, dir);
+    }
+    #[cfg(feature = "test-support")]
+    if matches!(&fixture, Fixture::NpcDialogue) {
+        return npc_dialogue::png(state, dir);
     }
     #[cfg(feature = "test-support")]
     if let Fixture::DataDriven(screen) = &fixture {
@@ -195,7 +190,10 @@ fn png_fixture(
     }
     let menu = matches!(
         &fixture,
-        Fixture::Menu(_) | Fixture::Loading(_) | Fixture::ResourcePackLoading
+        Fixture::Menu(_)
+            | Fixture::Loading(_)
+            | Fixture::ResourcePackLoading
+            | Fixture::ReplayEditor(_)
     );
     let show_panorama = match &fixture {
         Fixture::Menu(view) => view.out_of_game(),
@@ -204,10 +202,8 @@ fn png_fixture(
         Fixture::Chat { .. }
         | Fixture::TabList(..)
         | Fixture::EditSelection
+        | Fixture::ReplayEditor(_)
         | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::SpriteOutline { .. }
         | Fixture::Toast { .. }
         | Fixture::BackupFont
         | Fixture::CreativeCatalogDelete
@@ -222,6 +218,7 @@ fn png_fixture(
         | Fixture::CursorDurability
         | Fixture::FormOverlap
         | Fixture::FormHandoff { .. }
+        | Fixture::NpcDialogue
         | Fixture::DataDriven(_)
         | Fixture::SettingsDraft
         | Fixture::MenuKeyboard
@@ -271,11 +268,7 @@ fn png_fixture(
             let engine = json_engine(&carriers)?;
             backup_font::paint(&engine, &mut frame)?;
         }
-        Fixture::SpriteOutline { .. }
-        | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::TiledImage { .. } => {
+        Fixture::CrosshairCoverage { .. } | Fixture::TiledImage { .. } => {
             unreachable!("asset-free capture returned above")
         }
         #[cfg(feature = "test-support")]
@@ -283,6 +276,7 @@ fn png_fixture(
         | Fixture::ArmorTrims { .. }
         | Fixture::FormOverlap
         | Fixture::FormHandoff { .. }
+        | Fixture::NpcDialogue
         | Fixture::DataDriven(_)
         | Fixture::SettingsDraft
         | Fixture::MenuKeyboard
@@ -537,6 +531,23 @@ fn png_fixture(
                     .map_err(|error| error.to_string())?;
             }
             add_server_pages(&mut engine, &mut carriers.pages);
+        }
+        Fixture::ReplayEditor(editor) => {
+            carriers::validate_oreui(dir)?;
+            let images = oreui::images::load_optional_oreui_images(dir)
+                .ok_or_else(|| Error::Invalid("OreUI artwork is unusable; make assets".into()))?;
+            let first = carriers.pages.len() as u16;
+            carriers.pages.extend(images.pages.iter().map(|page| Page {
+                repeat_content: None,
+                width: page.dimensions[0],
+                height: page.dimensions[1],
+                rgba: Arc::clone(&page.pixels),
+            }));
+            let view = launcher::menu::MenuView::new(true, String::new());
+            frame.now = seconds;
+            oreui_screen(first, images)
+                .paint_replay_editor(&view, &editor, size, &mut frame)
+                .map_err(|error| error.to_string())?;
         }
         Fixture::Loading(stage) => {
             carriers::validate_oreui(dir)?;
@@ -819,37 +830,34 @@ fn collect_textures(value: &serde_json::Value, paths: &mut std::collections::BTr
 
 /// Appends the server atlas pages after painting; page order comes from the atlas.
 fn add_server_pages(engine: &mut FormEngine, pages: &mut Vec<Page>) {
+    if engine.take_server_pages().is_none() {
+        return;
+    }
     let first = pages.len();
-    if let Some(server) = engine.take_server_pages() {
-        let server = server
-            .iter()
-            .map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            })
-            .collect::<Vec<_>>();
-        pages.resize_with(first + ui_engine::pages::SERVER_UI_PAGE, Page::white);
-        pages.extend(server);
-        if !engine.server_sheet_pages.is_empty() {
-            pages.resize_with(
-                first + render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
-                Page::white,
-            );
-            pages.extend(engine.server_sheet_pages.iter().map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            }));
+    for (offset, server) in [
+        (ui_engine::pages::SERVER_UI_PAGE, &engine.server_pages),
+        (
+            render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
+            &engine.server_sheet_pages,
+        ),
+        (
+            render_model::UI_SERVER_IMAGE_PAGE_OFFSET,
+            &engine.server_slot_pages,
+        ),
+    ] {
+        if server.is_empty() {
+            continue;
         }
+        pages.resize_with(first + offset, Page::white);
+        pages.extend(server.iter().map(|page| {
+            let [width, height] = page.dimensions();
+            Page {
+                repeat_content: page.repeat_content(),
+                width,
+                height,
+                rgba: page.pixels().into(),
+            }
+        }));
     }
 }
 

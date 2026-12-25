@@ -1057,25 +1057,41 @@ fn bevy_adapter_consumes_menu_actions_and_publishes_the_service_selection() {
         app.update();
         app.world()
             .resource::<MenuRuntime>()
+            .content
             .mods
             .library
             .installed
             .len()
             == 1
     });
-    let id = app.world().resource::<MenuRuntime>().mods.library.installed[0].id;
+    let id = app
+        .world()
+        .resource::<MenuRuntime>()
+        .content
+        .mods
+        .library
+        .installed[0]
+        .id;
     app.world_mut()
         .resource_mut::<MenuRuntime>()
+        .content
         .mod_actions
         .push(Action::Enable(id));
     app.update();
-    assert!(app.world().resource::<MenuRuntime>().mod_actions.is_empty());
+    assert!(
+        app.world()
+            .resource::<MenuRuntime>()
+            .content
+            .mod_actions
+            .is_empty()
+    );
     test_time::eventually(
         "the adapter publishes the service's persisted selection",
         || {
             app.update();
             app.world()
                 .resource::<MenuRuntime>()
+                .content
                 .mods
                 .library
                 .active

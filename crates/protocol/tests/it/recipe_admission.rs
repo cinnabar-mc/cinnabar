@@ -1,11 +1,11 @@
 use ::protocol::{RecipeCatalog, decode_recipe_update};
-use bedrock_protocol_1_26_60::enums::RecipeUnlockingRequirementUnlockingContext;
-use bedrock_protocol_1_26_60::packets::CraftingData;
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::enums::RecipeUnlockingRequirementUnlockingContext;
+use bedrock_protocol_1_26_70::packets::CraftingData;
+use bedrock_protocol_1_26_70::types::{
     MultiRecipe, NetworkItemInstanceDescriptorSerializedData, RecipeIngredientSerializedData,
     RecipeNetID, RecipeUnlockRequirementSerializedData, ShapedRecipe, ShapelessRecipe,
 };
-use bedrock_protocol_1_26_60::wire::{self, Encode};
+use bedrock_protocol_1_26_70::wire::{self, Encode};
 
 /// A placeholder result aux the encoder accepts, as its varint.
 const RESULT_AUX_PLACEHOLDER: (u32, &[u8]) = (12_345, &[0xb9, 0x60]);
@@ -141,7 +141,7 @@ fn refusal_is_atomic_and_truncation_or_trailing_wire_is_not_semantic() {
     catalog.begin_session(1);
     catalog.apply(1, 1, &update(vec![recipe(1)], true));
     // No traversal/allocation of this declared vector occurs.
-    let refused = decode_recipe_update(&[0x81, 0x40]).unwrap();
+    let refused = decode_recipe_update(&[0x81, 0x80, 0x04]).unwrap();
     assert!(refused.is_unavailable());
     catalog.apply(1, 2, &refused);
     assert!(!catalog.is_available());
@@ -191,9 +191,49 @@ fn descriptors_dimensions_and_complex_outputs_are_unavailable_not_fatal() {
 fn every_top_level_family_is_bounded_before_its_declared_entries() {
     for family in 0..11 {
         let mut body = vec![0; family];
-        body.extend_from_slice(&[0x81, 0x40]); // 8193 entries, no materialization.
+        body.extend_from_slice(&[0x81, 0x80, 0x04]); // 65537 entries, no materialization.
         assert!(decode_recipe_update(&body).unwrap().is_unavailable());
     }
+}
+
+/// A world whose addons push one CraftingData past the old 8,192-record
+/// total across its shaped and shapeless vectors must still admit its
+/// catalog; refusing the whole update left manual crafting with no recipes.
+#[test]
+fn catalog_exceeding_the_old_total_across_families_is_admitted() {
+    let shaped: Vec<_> = (1..=4100).map(recipe).collect();
+    let shapeless: Vec<_> = (4101..=8200)
+        .map(|id| ShapelessRecipe {
+            recipe_id: "test:one".into(),
+            ingredients: vec![recipe(1).ingredients[0].clone()],
+            results: vec![NetworkItemInstanceDescriptorSerializedData {
+                id: wire::ZigZag32(7),
+                stack_size: wire::U16LE(4),
+                aux_value: wire::VarUInt(0),
+                block_runtime_id: wire::ZigZag32(0),
+                user_data_buffer: vec![0; 10].into(),
+            }],
+            tag: "crafting_table".into(),
+            net_id: RecipeNetID(id),
+            ..Default::default()
+        })
+        .collect();
+    let body = CraftingData {
+        shaped_recipes: shaped,
+        shapeless_recipes: shapeless,
+        clear_recipes: true,
+        ..Default::default()
+    }
+    .encode_to_vec()
+    .unwrap();
+    let update = decode_recipe_update(&body).unwrap();
+    assert!(!update.is_unavailable());
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    assert!(catalog.apply(1, 1, &update));
+    assert!(catalog.is_available());
+    assert!(catalog.recipe(1).is_some());
+    assert!(catalog.recipe(8200).is_some());
 }
 
 #[test]
@@ -280,7 +320,7 @@ fn shield_blocking_timestamp_does_not_remove_its_crafting_recipe() {
 }
 
 #[test]
-fn shield_recipe_data_requires_complete_unrestricted_plain_envelopes() {
+fn shield_recipe_data_requires_complete_envelopes() {
     for len in (1..=25).filter(|len| !matches!(len, 10 | 18)) {
         let mut result = recipe(1);
         result.results[0].user_data_buffer = vec![0; len].into();
@@ -299,4 +339,83 @@ fn shield_recipe_data_requires_complete_unrestricted_plain_envelopes() {
         assert!(catalog.apply(1, 1, &update(vec![result], true)));
         assert!(catalog.recipe(1).is_none(), "nonempty header byte {index}");
     }
+}
+
+/// Servers declare custom results with a display name and lore; vanilla keeps every
+/// result's item data, so such a recipe stays craftable with that data.
+#[test]
+fn named_result_data_keeps_its_crafting_recipe() {
+    let edit = ::protocol::ItemNbtEdit {
+        custom_name: Some(Some("Block of Sapphire".into())),
+        ..Default::default()
+    };
+    let data = ::protocol::edit_item_extra(&[], &edit).expect("named item data");
+    let mut named = recipe(1);
+    named.results[0].user_data_buffer = data.to_vec().into();
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    assert!(catalog.apply(1, 1, &update(vec![named], true)));
+    let output = catalog.recipe(1).expect("named recipe").output();
+    assert_eq!(output.user_data.bytes(), data);
+    assert_eq!(
+        ::protocol::item_custom_name(&output.user_data.bytes()).as_deref(),
+        Some("Block of Sapphire")
+    );
+    let stack = output.stack();
+    assert_eq!(stack.extra_data, data);
+    assert_eq!(
+        stack.nbt_digest,
+        <[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest(&data))
+    );
+}
+
+/// Two results whose item data holds the same tags in another order are one entry to a recipe
+/// book, while each keeps its own bytes and digest; a changed value or restriction is another.
+#[test]
+fn result_tag_order_does_not_change_its_book_key() {
+    let tagged = |fields: [[u8; 5]; 2], restrictions: &[u8]| {
+        [
+            &[255, 255, 1, 10, 0, 0][..],
+            &fields.concat(),
+            &[0],
+            restrictions,
+        ]
+        .concat()
+    };
+    let (a, b, changed) = ([1, 1, 0, b'a', 1], [1, 1, 0, b'b', 2], [1, 1, 0, b'b', 3]);
+    let place_on_x = [1, 0, 0, 0, 1, 0, b'x', 0, 0, 0, 0];
+    let destroy_x = [0, 0, 0, 0, 1, 0, 0, 0, 1, 0, b'x'];
+    let envelopes = [
+        tagged([a, b], &[0; 8]),
+        tagged([b, a], &[0; 8]),
+        tagged([a, changed], &[0; 8]),
+        tagged([a, b], &place_on_x),
+        tagged([a, b], &destroy_x),
+    ];
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    let recipes = (1..)
+        .zip(&envelopes)
+        .map(|(id, data)| {
+            let mut recipe = recipe(id);
+            recipe.results[0].user_data_buffer = data.clone().into();
+            recipe
+        })
+        .collect();
+    assert!(catalog.apply(1, 1, &update(recipes, true)));
+    let outputs = (1..)
+        .zip(&envelopes)
+        .map(|(id, data)| {
+            let output = catalog.recipe(id).expect("tagged recipe").output();
+            assert_eq!(output.user_data.bytes().as_ref(), data.as_slice());
+            output
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(outputs[0].book_key(), outputs[1].book_key());
+    assert_ne!(outputs[0].stack().nbt_digest, outputs[1].stack().nbt_digest);
+    let keys = outputs
+        .iter()
+        .map(::protocol::RecipeOutput::book_key)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(keys.len(), 4);
 }

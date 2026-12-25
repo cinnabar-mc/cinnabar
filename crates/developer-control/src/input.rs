@@ -171,7 +171,7 @@ impl InputPlan {
 
 /// Shortest signed turn from `from` to `to`, in degrees.
 pub fn yaw_difference(from: f32, to: f32) -> f32 {
-    (to - from + 180.0).rem_euclid(360.0) - 180.0
+    (to % 360.0 - from % 360.0 + 180.0).rem_euclid(360.0) - 180.0
 }
 
 #[cfg(test)]

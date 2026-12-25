@@ -1,13 +1,14 @@
 # Personal client mods
 
 Personal mods run under the user's grants in local and remote worlds. Server
-consent does not control these grants. For server-delivered client parts, use
-[paired mods](paired-mods.md). Personal mods use [`mod-api`](https://github.com/cinnabar-mc/cinnabar/tree/dev/crates/mod-api),
+consent does not control these grants, though a server can stop a mod by ID on its
+own connection; see [Server policy](../guides/how-mods-run.md#server-policy). For
+server-delivered client parts, use [paired mods](paired-mods.md). Personal mods use [`mod-api`](https://github.com/cinnabar-mc/cinnabar/tree/main/crates/mod-api),
 not the Experience SDK's client world.
 
 ## Build and load
 
-The [hello example](https://github.com/cinnabar-mc/cinnabar/tree/dev/examples/mods/hello) uses the `extension` world:
+The [hello example](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/hello) uses the `extension` world:
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -30,14 +31,14 @@ The client still needs its normal runtime carriers.
 
 ## API and grants
 
-[`extension.wit`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/wit/extension.wit) defines the low-level
+[`extension.wit`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/extension.wit) defines the low-level
 world. The `player-mod` world supports package screens and session catalogs;
-implement [`PlayerMod`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/guest.rs) and call
+implement [`PlayerMod`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/guest.rs) and call
 `export_player_mod!`. Init and frame are required; event callbacks default to no-ops.
 Input edges expire, while latest layout/session changes wait for a callback lane.
 Frame, event and load work have separate budgets.
 
-Optional grants default off in [`ModGrants`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-host/src/grants.rs).
+Optional grants default off in [`ModGrants`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-host/src/grants.rs).
 A component may request them in top-level `cinnabar:grants` JSON; requests grant
 nothing by themselves. Commands authorize only the requested names. Settings can
 revoke individual grants or all grants; permission changes reload that mod.
@@ -50,7 +51,7 @@ and rebound to the destination; mods must rebuild their world drawing. Replaceme
 reuse an in-memory compiled component only for identical mod bytes and engine policy.
 Changed bytes invalidate that entry, and unloading the mod releases it.
 Explicit environment-selected components get the environment grant and opt into
-other grants with the [development switches](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/client-extensions/src/modding/grants.rs).
+other grants with the [development switches](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/client-extensions/src/modding/grants.rs).
 
 | Capability group | Contract source |
 | --- | --- |
@@ -64,20 +65,21 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | Nametag style and visibility, actor annotations and tints, tooltip lines, chat actions | WIT `presentation`; `hud`, plus `players`/`entities` for per-actor rows; merged across mods in load order |
 | Item, food, potion and effect facts, and every installed food | WIT `facts`; `player-state`, with its own per-callback read budget |
 | Time/weather and local menu branding | WIT `environment`; changes presentation, not server state |
-| World primitives and post passes | WIT `render`; [render example](https://github.com/cinnabar-mc/cinnabar/tree/dev/examples/mods/render-sample) |
-| Retained world drawing | [drawing WIT](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/wit/deps/world-draw/drawing.wit); separate material/depth/post/through-wall grants |
+| World primitives and post passes | WIT `render`; [render example](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/render-sample) |
+| Retained world drawing | [drawing WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/deps/world-draw/drawing.wit); separate material/depth/post/through-wall grants |
 | Entity masks | [Mask reference](entity-masks.md) |
 | Nearby terrain | [Terrain reference](terrain.md) |
 | Block search and fullbright | `terrain.find-blocks` drawn with world drawing; `environment.set-fullbright` |
 | Attack/use filtering | Opt-in `filter-actions` export through `mod_api::filtered_player_mod`; `controls` |
 | Remaining callback fuel | WIT `budget`; no grant: it reads only the running callback's own allowance |
+| Modules and features the server turns off | WIT `server-policy`; no grant: it reads only this mod's entries and the shared feature IDs |
 
 Callbacks publish only after success. Session changes, reload, revocation and traps
 invalidate scoped handles and outputs. Check typed errors rather than silently
 assuming an import succeeded. Shared values and ceilings live in
-[`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/lib.rs),
-[drawing limits](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/drawing.rs) and
-[host limits](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-host/src/lib.rs).
+[`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/lib.rs),
+[drawing limits](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/drawing.rs) and
+[host limits](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-host/src/lib.rs).
 
 `gameplay.set-attack-reach` requires `interaction`; a non-`none` request also
 requires a current gameplay frame. It sets the local actor pick and attack distance
@@ -120,7 +122,7 @@ properties, a rejected patch, and documents with collections, a root base or an 
 inside a string value are validated whole. Only the controls whose resolution reads
 a replaced definition, embedded ones included, are laid out again; everything else
 keeps its cache. Values, documents and limits live in
-[`surface`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/ui/src/mod_panel/surface.rs): 512 bindings, 192 KiB of
+[`surface`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/ui/src/mod_panel/surface.rs): 512 bindings, 192 KiB of
 document and 64 KiB per update. Only the `screen` root draws on gameplay; other
 named controls in the document stay embeddable. The layer hides with the gameplay
 HUD, under F1, screens and panels that hide it; it stays under a panel that sets
@@ -188,7 +190,7 @@ times its HUD size, 5 by default, so a short caption fills its preview as a card
 does. `scale` and `max_scale` accept 0.25 to 5. Each property reads its binding
 override first, `#scale`, `#fit` or `#max_scale`; the surface rejects literals out
 of bounds, and a bound value out of bounds draws nothing. The bounds live in
-[`hud_control`](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/ui/src/mod_panel/surface/hud_control.rs). A mod keeps
+[`hud_control`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/ui/src/mod_panel/surface/hud_control.rs). A mod keeps
 up to 128 named controls built for embedding; the least recently drawn makes way
 for another.
 
@@ -257,7 +259,7 @@ its panel with `panel.open()` or take any other action it is granted.
 ## Packages and screens
 
 A package directory contains `mod.toml`, `mod.wasm`, `ui/` templates and `textures/`.
-Use [`screen-probe`](https://github.com/cinnabar-mc/cinnabar/tree/dev/examples/mods/screen-probe) as the complete example.
+Use [`screen-probe`](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/screen-probe) as the complete example.
 The manifest indexes declared files with SHA-256 and names permissions, templates,
 actions and keys. IDs and templates must belong to its namespace. The build script
 uses `experience_sdk::declarations::generate_mod`, then the guest includes generated
@@ -274,7 +276,7 @@ server container. Escape returns to the container; closing the container closes
 both. `screen_changed` reports layout in GUI units, and `view_closed` reports a
 host-closed view. Declared actions, keys, text, wheel events and data revisions
 arrive through `PlayerMod` callbacks. UI values and collections use the same
-[tagged bindings](https://github.com/cinnabar-mc/cinnabar/blob/dev/docs/server-experiences.md#modal-screens) as client parts.
+[tagged bindings](https://github.com/cinnabar-mc/cinnabar/blob/main/docs/server-experiences.md#modal-screens) as client parts.
 
 ## Single-file resources
 
@@ -291,8 +293,9 @@ from executable bytes; directory packages retain their own lifecycle.
 | `cinnabar:extension/menu-title@1` | Single-line UTF-8 heading; `environment` |
 | `cinnabar:extension/notices@1` | UTF-8 copyright/license text |
 | `cinnabar:extension/icon@1` | PNG Mods-tab icon |
+| `cinnabar:extension/mod-id@1` | Stable mod ID, such as `example.zoom`: 1 to `MAX_MOD_ID_BYTES` ASCII letters, digits and `_.:-` |
 
-[SDK constants](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/src/lib.rs) define byte/image limits.
+[SDK constants](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/lib.rs) define byte/image limits.
 A component carries at most one panel bundle version. Version 2 holds the same JSON
 compressed with Brotli; its decompressed JSON has the same byte limit as version 1.
 Earlier clients reject version 2 as an unsupported asset version.
@@ -355,7 +358,7 @@ session packets and pack insertion through the private core relay. A packet mod
 cannot share a registration with gameplay/package mod authority. Grant changes
 revoke current authority; reload selects the next session's source. Optional
 `CINNABAR_PACKET_MOD_WASI=1` adds clocks, randomness and captured output, never
-files or network. See [packet WIT](https://github.com/cinnabar-mc/cinnabar/blob/dev/crates/mod-api/wit/extension.wit) for callbacks.
+files or network. See [packet WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/extension.wit) for callbacks.
 
 Native-frame guests must be rebuilt with the current SDK, including guests using
 only the legacy `frame` callback. The version-one JSON payload now includes look,
@@ -364,17 +367,22 @@ even though the version number is unchanged.
 
 ### Movement input
 
-With the `movement` grant, `read_movement_input` returns admitted walking axes and
-jump, sneak and sprint holds before mod output is applied. `set_movement_input`
-accepts a complete replacement walking vector for input remapping and assisted
-controls. Its buttons hold their controls as if bound, so the player's toggle
-sprint, toggle sneak and always-sprint modes still apply. Both axes must be finite and within -1..1.
-The earliest active mod supplying a vector owns it for that frame.
+With the `movement` grant, `set_movement_input` replaces the walking axes a mod
+supplies, for input remapping and assisted controls. An axis left as `None` keeps
+the player's own input. Its buttons hold their controls as if bound, so the
+player's toggle sprint, toggle sneak and always-sprint modes still apply. Supplied
+axes must be finite and within -1..1. The earliest active mod supplying an override
+owns all of it for that frame, including the axes it leaves to the player.
 
-The host preserves camera direction and applies sprint to the supplied movement
-direction. Hunger, item-use, collision, input locks and server authority remain
-in force. The override only operates while focused gameplay owns walking input;
-passing `None`, omitting renewal or unloading restores ordinary controls. Older
+`read_movement_input` returns admitted walking axes and jump, sneak and sprint holds
+before mod output is applied. It is deprecated: leave an axis as `None` instead of
+reading it to supply it again. Components built when both axes were required still
+load. Rebuilding one needs `MovementOverride` with each axis wrapped in `Some`.
+
+The host preserves camera direction. Supplying the forward axis lets sprint apply in
+any direction; otherwise sprint needs ordinary forward input. Hunger, item-use,
+collision, input locks and server authority remain in force. The override only
+operates while focused gameplay owns walking input; passing `None`, omitting renewal or unloading restores ordinary controls. Older
 hosts cannot load components importing these operations.
 
 ## Explicit panel ownership

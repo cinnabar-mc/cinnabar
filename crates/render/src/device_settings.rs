@@ -95,8 +95,8 @@ fn dxc_library() -> String {
         .to_owned()
 }
 
-/// DXC compiles shaders much faster than FXC, and DX12 compiles every pipeline afresh at each
-/// launch. Only the bundled copy is used: wgpu's and Bevy's defaults load whichever
+/// DXC compiles shaders missing from the on-disk cache much faster than FXC.
+/// Only the bundled copy is used: wgpu's and Bevy's defaults load whichever
 /// `dxcompiler.dll` the launch directory or DLL search path holds, and an older copy cannot sign
 /// DXIL. Without the bundled copy, or with `WGPU_DX12_COMPILER=fxc`, DX12 keeps FXC.
 /// [`adapter_requiring_fxc`] overrides this once the adapters are known.

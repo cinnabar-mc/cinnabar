@@ -2,7 +2,8 @@
 //! pack stack shadows the vanilla carrier's of the same path, and its `*.json`
 //! sidecar shadows the carrier's independently. Each image is read, decoded and
 //! shelf-packs into the reserved 256x256 dynamic pages only when a rendered
-//! screen draws it; one larger than a page packs downscaled. A frame decodes
+//! screen draws it; one larger than a page, or left without room, draws from a slot
+//! of its own. An image drawn this frame is never evicted. A frame decodes
 //! inline only within a small budget on the host's clock and hands the rest to
 //! workers, or to a later frame when the host has none; decoded pixels are kept
 //! (bounded) so an evicted texture repacks without decoding again. Undecodable
@@ -22,17 +23,18 @@ use render_model::UiTexturePage;
 
 use crate::revision::{AtlasRevision, Revision};
 use crate::sources::{ImageWork, LocalPack, RemoteSource, is_remote};
+use residency::{Page, Residency};
 
+mod client_rasters;
 mod fallbacks;
 pub(crate) mod fitted;
 mod frame_sidecars;
+pub(crate) mod gui_sheet;
+mod image_slots;
 pub mod jobs;
 mod local_sources;
-mod outlines;
-mod oversized;
 mod pending_work;
-pub use oversized::{OversizedFrame, OversizedTextures};
-mod client_rasters;
+mod residency;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
 pub mod native_sheets;
 pub mod preread;
@@ -72,14 +74,14 @@ impl PackTextures {
         let paths = view.list("");
         for &path in &paths {
             if let Some(stem) = path.strip_suffix(".json") {
-                sidecars.insert(stem.to_owned(), path.to_owned());
+                sidecars.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
             }
         }
         // `.png` wins over `.tga` and `.jpg`, so it inserts last.
         for extension in IMAGE_EXTENSIONS.iter().rev() {
             for &path in &paths {
                 if let Some(stem) = path.strip_suffix(extension) {
-                    images.insert(stem.to_owned(), path.to_owned());
+                    images.insert(gui_sheet::canonical_key(stem).to_owned(), path.to_owned());
                 }
             }
         }
@@ -223,7 +225,7 @@ fn read_source(
 }
 
 /// Where a resident server texture sits: its page (relative to the first
-/// server page) and pixel rect.
+/// server page, past the shared ones for a slot) and pixel rect.
 #[derive(Clone, Copy, Debug)]
 pub struct ServerTexture {
     pub page: u16,
@@ -231,7 +233,7 @@ pub struct ServerTexture {
 }
 
 /// A pack texture known by its header, decoded only when a screen draws it.
-/// One larger than a page packs downscaled to fit; UVs stay normalized.
+/// One larger than a page packs onto it downscaled to fit; UVs stay normalized.
 #[derive(Clone)]
 struct Source {
     bytes: std::sync::Arc<[u8]>,
@@ -239,40 +241,11 @@ struct Source {
     packed: [u32; 2],
 }
 
-/// One reserved page: its pixels, shelf cursor, residents, and last use.
-struct Page {
-    pixels: Vec<u8>,
-    cursor: [u32; 3],
-    keys: Vec<String>,
-    used: u64,
-    image: UiTexturePage,
-}
-
-impl Page {
-    fn blank() -> Option<Self> {
-        let pixels = vec![0; (PAGE_SIDE * PAGE_SIDE * 4) as usize];
-        let image = UiTexturePage::owned([PAGE_SIDE; 2], pixels.clone().into()).ok()?;
-        Some(Self {
-            pixels,
-            cursor: [0; 3],
-            keys: Vec::new(),
-            used: 0,
-            image,
-        })
-    }
-
-    /// A shelf slot for `size`, advancing the cursor, or `None` when full.
-    fn allocate(&mut self, size: [u32; 2]) -> Option<[u32; 2]> {
-        let [mut x, mut y, mut shelf] = self.cursor;
-        if x + size[0] > PAGE_SIDE {
-            (x, y, shelf) = (0, y + shelf + GUTTER, 0);
-        }
-        if y + size[1] > PAGE_SIDE {
-            return None;
-        }
-        self.cursor = [x + size[0] + GUTTER, y, shelf.max(size[1])];
-        Some([x, y])
-    }
+/// Changes to image dimensions and readiness that painted geometry depends on.
+#[derive(Default)]
+struct Metadata {
+    revision: u64,
+    dirty: bool,
 }
 
 /// The server pack's UI textures, packed on demand into a fixed number of
@@ -288,39 +261,22 @@ pub struct ServerAtlas {
     sidecars: BTreeMap<String, TextureMeta>,
     frames: frame_sidecars::FrameSidecars,
     pack: Option<PackTextures>,
-    /// Vanilla images and downloaded URLs, found on first use; `None` when absent.
-    extra: RefCell<BTreeMap<String, Option<Source>>>,
-    local_reads: source_reads::SourceReads,
-    /// Local vanilla sidecars inherit independently from the texture image.
-    extra_sidecars: RefCell<BTreeMap<String, Option<TextureMeta>>>,
-    /// The local vanilla resource pack vanilla image paths read from.
-    vanilla: Option<Arc<dyn LocalPack>>,
-    /// Referenced encoded images retained beside the carrier's UI JSON.
-    carrier: Option<Arc<assets::RuntimeUiAssets>>,
-    builtin: BuiltinImages,
-    remote: Option<Arc<dyn RemoteSource>>,
-    /// Downloaded URLs a paint asked for while they were still loading.
-    loading_remote: RefCell<std::collections::BTreeSet<String>>,
-    /// Whether a paint this frame asked for a loading URL [`Self::loading_remote`] had no room
-    /// to track, so its completion cannot be noticed.
-    untracked_remote: std::cell::Cell<bool>,
-    resident: BTreeMap<String, ServerTexture>,
-    pages: Vec<Page>,
-    images: Vec<UiTexturePage>,
-    max_pages: usize,
-    clock: u64,
+    fallbacks: fallbacks::FallbackCaches,
+    installed: fallbacks::InstalledSources,
+    downloads: fallbacks::Downloads,
+    residency: Residency,
     dirty: bool,
-    metadata_revision: u64,
-    metadata_dirty: bool,
-    /// Drawn textures too big for a page, for the full-resolution art pages.
-    oversized: oversized::Registry,
+    metadata: Metadata,
+    /// Images too big for a page or left without room there.
+    slots: image_slots::ImageSlots,
     decodes: Decodes,
     native_enabled: bool,
     native: native_sheets::NativeSheets,
-    outlines: outlines::Outlines,
     work: ImageWork,
     /// Changes whenever what a sprite lookup or residency check reads changes.
     revision: Revision,
+    /// When set, pack images and sidecars for vanilla hotbar sprites are ignored.
+    skip_hotbar_pack_overrides: bool,
 }
 
 /// Decode time a frame spends inline before spilling misses to workers or a later frame.
@@ -366,14 +322,9 @@ impl DecodeOn {
 }
 
 impl Decodes {
-    /// Files finished worker decodes; whether any finished.
-    fn collect(&mut self) -> bool {
-        let mut collected = false;
-        while let Some((key, pixels)) = self.jobs.collect() {
-            self.store(key, pixels);
-            collected = true;
-        }
-        collected
+    /// Whether `key` is remembered as undecodable.
+    fn failed(&self, key: &str) -> bool {
+        self.failed.iter().any(|failed| failed == key)
     }
 
     fn store(&mut self, key: String, pixels: Option<Vec<u8>>) {
@@ -402,7 +353,7 @@ impl Decodes {
         if let Some(pixels) = self.pixels.get(key) {
             return Some(Arc::clone(pixels));
         }
-        if self.failed.iter().any(|failed| failed == key) || self.jobs.pending() == Some(key) {
+        if self.failed(key) || self.jobs.pending() == Some(key) {
             return None;
         }
         match decode_on {
@@ -432,7 +383,7 @@ impl ServerAtlas {
         let sidecars = files
             .iter()
             .filter_map(|(path, bytes)| {
-                let stem = path.strip_suffix(".json")?;
+                let stem = gui_sheet::canonical_key(path.strip_suffix(".json")?);
                 let value = pack_json::parse_jsonc(bytes).ok()?;
                 Some((stem.to_owned(), parse_texture_meta(&value)?))
             })
@@ -445,7 +396,10 @@ impl ServerAtlas {
                 .filter_map(move |(path, bytes)| Some((path.strip_suffix(extension)?, bytes)))
         });
         let sources = ranked
-            .filter_map(|(stem, bytes)| Some((stem.to_owned(), source(bytes.as_slice().into())?)))
+            .filter_map(|(stem, bytes)| {
+                let key = gui_sheet::canonical_key(stem).to_owned();
+                Some((key, source(bytes.as_slice().into())?))
+            })
             .collect::<BTreeMap<_, _>>();
         let frames = frame_sidecars::FrameSidecars::new(files, view.clone());
         let pack = view.map(PackTextures::index);
@@ -454,7 +408,10 @@ impl ServerAtlas {
             sidecars,
             frames,
             pack,
-            max_pages,
+            residency: Residency {
+                max_pages,
+                ..Residency::default()
+            },
             dirty: true,
             ..Self::default()
         }
@@ -466,31 +423,31 @@ impl ServerAtlas {
         vanilla: Option<Arc<dyn LocalPack>>,
         remote: Option<Arc<dyn RemoteSource>>,
     ) -> Self {
-        if !source_reset::same_owner(&self.vanilla, &vanilla)
-            || !source_reset::same_owner(&self.remote, &remote)
+        if !source_reset::same_owner(&self.installed.vanilla, &vanilla)
+            || !source_reset::same_owner(&self.downloads.remote, &remote)
         {
             self.reset_fallback_artwork();
         }
         self.frames.set_vanilla(vanilla.clone());
-        self.vanilla = vanilla;
-        self.remote = remote;
+        self.installed.vanilla = vanilla;
+        self.downloads.remote = remote;
         self
     }
 
     pub fn with_carrier(mut self, carrier: Option<Arc<assets::RuntimeUiAssets>>) -> Self {
-        if !source_reset::same_owner(&self.carrier, &carrier) {
+        if !source_reset::same_owner(&self.installed.carrier, &carrier) {
             self.reset_fallback_artwork();
         }
-        self.carrier = carrier;
+        self.installed.carrier = carrier;
         self
     }
 
     /// Serves `images` below the server pack and above the carrier and local pack.
     pub fn with_builtin_images(mut self, images: BuiltinImages) -> Self {
-        if !std::ptr::eq(self.builtin, images) {
+        if !std::ptr::eq(self.installed.builtin, images) {
             self.reset_fallback_artwork();
         }
-        self.builtin = images;
+        self.installed.builtin = images;
         self
     }
 
@@ -515,43 +472,12 @@ impl ServerAtlas {
                 Some(source) => source
                     .size
                     .into_iter()
-                    .any(|side| side > crate::pages::WHOLE_ART_PAGE),
+                    .any(|side| side > render_model::UI_SERVER_IMAGE_SIDE),
                 None => self
                     .pack
                     .as_ref()
                     .is_some_and(|pack| pack.read_pending(key)),
             }
-    }
-
-    /// Requests draw-sized source coverage independently of GPU sheets, outside painting.
-    pub(crate) fn prepare_outline(&mut self, key: &str, size: [u32; 2]) {
-        if !self.outlines.needs(key, size) {
-            return;
-        }
-        let carrier = (!self.has_image(key))
-            .then(|| {
-                let carrier = self.carrier.as_ref()?;
-                let slot = carrier.texture(key)?;
-                Some(outlines::Input::Carrier {
-                    page: carrier.atlas_pages().get(usize::from(slot.page))?.clone(),
-                    bounds: [slot.x, slot.y, slot.width, slot.height].map(u32::from),
-                })
-            })
-            .flatten();
-        if let Some(input) =
-            carrier.or_else(|| self.native_source(key).map(outlines::Input::Encoded))
-        {
-            self.outlines.request(key, size, input, self.work.workers);
-        }
-    }
-
-    /// Reads a ready draw-sized mask without doing source work during paint.
-    pub(crate) fn original_outline(
-        &self,
-        key: &str,
-        size: [u32; 2],
-    ) -> Option<Arc<render_api::sprite_mask::SpriteMask>> {
-        self.outlines.get(key, size)
     }
 
     /// Whether an original virtual image has finished its one-time decode.
@@ -581,18 +507,19 @@ impl ServerAtlas {
             .pack
             .as_ref()
             .is_some_and(|pack| pack.collect_capped(|| self.source_read_limit()))
-            | self.collect_local_source();
+            | self.collect_local_source()
+            | self.collect_gui_sheet_slices();
         if ready {
-            self.metadata_revision = self.metadata_revision.wrapping_add(1);
-            self.metadata_dirty = true;
+            self.metadata.revision = self.metadata.revision.wrapping_add(1);
+            self.metadata.dirty = true;
             self.revision.bump();
         }
-        ready | self.native.collect() | self.outlines.collect()
+        ready | self.native.collect() | self.collect_decodes()
     }
 
     /// Changes to image dimensions must rebuild normalized UVs, aspect ratios and slice geometry.
     pub fn metadata_revision(&self) -> u64 {
-        self.metadata_revision
+        self.metadata.revision
     }
 
     /// The current residency, readiness and source state that painted sprites resolve against.
@@ -600,13 +527,12 @@ impl ServerAtlas {
         AtlasRevision {
             atlas: self.revision,
             native: self.native.revision(),
-            outlines: self.outlines.revision(),
         }
     }
 
     /// Keeps readiness observed during painting visible to the next retained-frame poll.
     pub fn take_metadata_changed(&mut self) -> bool {
-        std::mem::take(&mut self.metadata_dirty)
+        std::mem::take(&mut self.metadata.dirty)
     }
 
     /// Original virtual-image pages, separate from the ordinary small atlas.
@@ -614,24 +540,26 @@ impl ServerAtlas {
         self.native.pages()
     }
 
+    /// Whether pack overrides on `key` are disabled by the custom pack hotbar setting.
+    fn hotbar_pack_blocked(&self, key: &str) -> bool {
+        self.skip_hotbar_pack_overrides && assets::HudTextureRole::is_hotbar_texture_key(key)
+    }
+
     /// Whether the pack has an image at `key`, without reading it.
     pub fn has_image(&self, key: &str) -> bool {
-        self.sources.contains_key(key)
-            || self
-                .pack
-                .as_ref()
-                .is_some_and(|pack| pack.images.contains_key(key))
+        !self.hotbar_pack_blocked(key)
+            && (self.has_direct_image(key) || self.has_gui_hotbar_fallback(key))
     }
 
     /// The pack's image at `key`, read on first use.
     fn image(&self, key: &str) -> Option<Source> {
-        match self.sources.get(key) {
-            Some(source) => Some(source.clone()),
-            None => self
-                .pack
-                .as_ref()?
-                .image_capped(key, self.work.workers, || self.source_read_limit()),
+        if self.hotbar_pack_blocked(key) {
+            return None;
         }
+        if self.has_direct_image(key) {
+            return self.direct_image(key);
+        }
+        self.gui_hotbar_image(key)
     }
 
     /// A declared server source waits for its read instead of caching a lower layer under its key.
@@ -651,14 +579,17 @@ impl ServerAtlas {
     /// The pack's sidecar for `key`, which overrides a lower layer's whether or
     /// not the pack also replaces the image, as in vanilla.
     pub fn sidecar(&self, key: &str) -> Option<TextureMeta> {
+        if self.hotbar_pack_blocked(key) {
+            return None;
+        }
         self.sidecars
             .get(key)
             .copied()
             .or_else(|| self.pack.as_ref()?.sidecar(key))
     }
 
-    pub fn aseprite_frames(&self, key: &str) -> Option<Arc<[json_ui::AsepriteFrame]>> {
-        self.frames.get(key)
+    pub fn aseprite_sheet(&self, key: &str) -> Option<Arc<json_ui::AsepriteSheet>> {
+        self.frames.get(key, !self.hotbar_pack_blocked(key))
     }
 
     /// Pixel size of a vanilla image or a downloaded URL, reading or requesting
@@ -675,13 +606,13 @@ impl ServerAtlas {
     /// A local vanilla sidecar when neither the server pack nor carrier has it.
     /// Cache misses as well as hits, matching the bounded image fallback cache.
     pub fn fallback_sidecar(&self, key: &str) -> Option<TextureMeta> {
-        if let Some(found) = self.extra_sidecars.borrow().get(key) {
+        if let Some(found) = self.fallbacks.extra_sidecars.borrow().get(key) {
             return *found;
         }
         if is_remote(key) {
             return None;
         }
-        let root = self.vanilla.as_ref()?;
+        let root = self.installed.vanilla.as_ref()?;
         let relative = key.strip_prefix(VANILLA_IN_PACKAGE).unwrap_or(key);
         let found = (key.starts_with("textures/") || relative != key)
             .then(|| {
@@ -693,7 +624,7 @@ impl ServerAtlas {
                 parse_texture_meta(&value)
             })
             .flatten();
-        let mut extra = self.extra_sidecars.borrow_mut();
+        let mut extra = self.fallbacks.extra_sidecars.borrow_mut();
         if extra.len() >= MAX_EXTRA {
             extra.pop_first();
         }
@@ -702,12 +633,12 @@ impl ServerAtlas {
     }
 
     pub fn placement(&self, key: &str) -> Option<ServerTexture> {
-        self.resident.get(key).copied()
+        self.residency.resident.get(key).copied()
     }
 
     /// Page images in order, for the reserved dynamic pages.
     pub fn images(&self) -> &[UiTexturePage] {
-        &self.images
+        &self.residency.images
     }
 
     /// `true` once since the page images last changed.
@@ -716,25 +647,22 @@ impl ServerAtlas {
     }
 
     /// Make every texture in `keys` resident for this frame: pack textures, then
-    /// vanilla images and downloaded URLs. A texture
-    /// that fits nowhere without evicting one drawn this frame is left out.
+    /// vanilla images and downloaded URLs. A texture that fits nowhere without evicting one
+    /// drawn this frame is counted and left undrawn.
     pub fn require<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
-        self.clock += 1;
+        self.residency.clock += 1;
         self.require_current(keys);
     }
 
-    /// Adds prepared artwork without making earlier draws in this paint eligible for eviction.
+    /// [`Self::require`] without starting a request, so draws since the last one stay protected.
     pub(crate) fn require_current<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
-        // A finished decode changes what a paint resolves, even before its texture is placed.
-        if self.decodes.collect() {
-            self.revision.bump();
-        }
         self.poll_native_images();
         // Mark what is already resident first, so a miss never evicts a page
         // this frame still draws.
-        let mut missing = Vec::new();
+        let (mut missing, mut shrunk) = (Vec::new(), Vec::new());
         for key in keys {
-            if self.is_native_sheet(key) {
+            let native = self.is_native_sheet(key);
+            if native {
                 let Some(source) = self.native_source(key) else {
                     continue;
                 };
@@ -745,10 +673,11 @@ impl ServerAtlas {
                     continue;
                 }
             }
-            match self.resident.get(key) {
-                Some(texture) => {
-                    self.pages[usize::from(texture.page)].used = self.clock;
-                    self.oversized.draw_resident(key);
+            match self.residency.resident.get(key) {
+                Some(&texture) => {
+                    if self.draw_resident(key, texture) && !native {
+                        shrunk.push(key);
+                    }
                 }
                 None => missing.push(key),
             }
@@ -769,58 +698,87 @@ impl ServerAtlas {
         });
         let deadline = self.work.deadline(INLINE_DECODE_BUDGET);
         let mut changed = Vec::new();
+        let mut overflow = Vec::new();
         for key in missing {
-            if !self.resident.contains_key(key)
-                && let Some(page) = self.place(key, self.work.before(deadline))
+            if !self.residency.resident.contains_key(key)
+                && let Some(page) = self.place(key, self.work.before(deadline), &mut overflow)
             {
                 changed.push(page);
             }
         }
+        // Large images claimed their slots above, so smaller overflow only takes what is left.
+        for (key, source) in overflow {
+            let slotted = self.native_enabled
+                && !source.is_fitted()
+                && self.place_in_slot(key, &source, self.work.before(deadline));
+            if !slotted {
+                self.count_unplaced(key);
+            }
+        }
+        for key in shrunk {
+            self.promote(key, self.work.before(deadline));
+        }
         changed.sort_unstable();
         changed.dedup();
         for page in changed {
-            let page = &mut self.pages[page];
+            let page = &mut self.residency.pages[page];
             if let Ok(image) = UiTexturePage::owned([PAGE_SIDE; 2], page.pixels.clone().into()) {
                 page.image = image;
             }
         }
-        if self.images.len() != self.pages.len()
+        if self.residency.images.len() != self.residency.pages.len()
             || self
+                .residency
                 .images
                 .iter()
-                .zip(&self.pages)
+                .zip(&self.residency.pages)
                 .any(|(image, page)| image.identity() != page.image.identity())
         {
-            self.images = self.pages.iter().map(|page| page.image.clone()).collect();
+            self.residency.images = self
+                .residency
+                .pages
+                .iter()
+                .map(|page| page.image.clone())
+                .collect();
             self.dirty = true;
             self.revision.bump();
         }
     }
 
-    /// Pack `key`'s decoded pixels, returning the page it landed on; `None`
-    /// while its decode is still on a worker or waits for a later frame.
-    fn place(&mut self, key: &str, within_budget: bool) -> Option<usize> {
-        let (size, rgba, fitted) = if let Some(image) = self.client_rasters.get(key) {
+    /// Pack `key`'s decoded pixels, returning the shared page it landed on; `None` when it has a
+    /// slot instead, while its decode is pending, or when no page has room, which adds it to
+    /// `overflow`.
+    fn place<'a>(
+        &mut self,
+        key: &'a str,
+        within_budget: bool,
+        overflow: &mut Vec<(&'a str, Source)>,
+    ) -> Option<usize> {
+        let (size, rgba, source) = if let Some(image) = self.client_rasters.get(key) {
             (image.dimensions(), Arc::new(image.pixels().to_vec()), None)
         } else {
             let source = match self.image(key) {
                 Some(source) => source,
+                None if self.gui_sheet_read_pending(key) => return None,
                 None => self.fallback(key)?,
             };
-            let fitted = (source.packed != source.size).then(|| Arc::clone(&source.bytes));
-            if let Some(bytes) = &fitted {
-                self.oversized.draw(key, bytes);
+            if self.decodes.failed(key)
+                || self.native_enabled
+                    && (source.is_fitted() || self.slots.claimed(key))
+                    && !self.is_native_sheet(key)
+                    && self.place_in_slot(key, &source, within_budget)
+            {
+                return None;
             }
-            let size = source.packed;
             let decode_on = DecodeOn::choose(self.work.workers, within_budget, source.bytes.len());
             let rgba = self.decodes.get(key, &source, decode_on)?;
-            (size, rgba, fitted)
+            (source.packed, rgba, Some(source))
         };
-        let (index, origin) = self.slot(size)?;
-        if let Some(bytes) = fitted {
-            self.oversized.fitted(key, &bytes);
-        }
-        let page = &mut self.pages[index];
+        let Some((index, origin)) = self.slot(size) else {
+            overflow.extend(source.map(|source| (key, source)));
+            return None;
+        };
+        let page = &mut self.residency.pages[index];
         let row_bytes = PAGE_SIDE as usize * 4;
         let width = size[0] as usize * 4;
         for row in 0..size[1] as usize {
@@ -829,10 +787,10 @@ impl ServerAtlas {
                 .copy_from_slice(&rgba[row * width..(row + 1) * width]);
         }
         page.keys.push(key.to_owned());
-        page.used = self.clock;
+        page.used = self.residency.clock;
         let rect = [origin[0], origin[1], size[0], size[1]].map(|value| value as u16);
         self.revision.bump();
-        self.resident.insert(
+        self.residency.resident.insert(
             key.to_owned(),
             ServerTexture {
                 page: index as u16,
@@ -845,32 +803,33 @@ impl ServerAtlas {
     /// Room for `size`: an existing page, a new page, or the least recently
     /// drawn page not drawn this frame, cleared.
     fn slot(&mut self, size: [u32; 2]) -> Option<(usize, [u32; 2])> {
-        for (index, page) in self.pages.iter_mut().enumerate() {
+        for (index, page) in self.residency.pages.iter_mut().enumerate() {
             if let Some(origin) = page.allocate(size) {
                 return Some((index, origin));
             }
         }
-        if self.pages.len() < self.max_pages {
-            self.pages.push(Page::blank()?);
-            let index = self.pages.len() - 1;
-            return Some((index, self.pages[index].allocate(size)?));
+        if self.residency.pages.len() < self.residency.max_pages {
+            self.residency.pages.push(Page::blank()?);
+            let index = self.residency.pages.len() - 1;
+            return Some((index, self.residency.pages[index].allocate(size)?));
         }
-        let clock = self.clock;
+        let protected = self.protected();
         let (index, _) = self
+            .residency
             .pages
             .iter()
             .enumerate()
-            .filter(|(_, page)| page.used < clock)
+            .filter(|(_, page)| page.used < protected)
             .min_by_key(|(_, page)| page.used)?;
-        let page = &mut self.pages[index];
+        let page = &mut self.residency.pages[index];
         for key in page.keys.drain(..) {
             if self
+                .residency
                 .resident
                 .get(&key)
                 .is_some_and(|slot| usize::from(slot.page) == index)
             {
-                self.resident.remove(&key);
-                self.oversized.evicted(&key);
+                self.residency.resident.remove(&key);
             }
         }
         self.revision.bump();
@@ -887,7 +846,7 @@ fn source(bytes: std::sync::Arc<[u8]>) -> Option<Source> {
     Some(Source {
         bytes,
         size,
-        packed: fitted(size),
+        packed: fitted::fitted(size, PAGE_SIDE),
     })
 }
 
@@ -917,15 +876,6 @@ fn reader(bytes: &[u8]) -> Option<ImageReader<Cursor<&[u8]>>> {
         reader.set_format(image::ImageFormat::Tga);
     }
     Some(reader)
-}
-
-/// `size` scaled down, keeping its aspect, to fit one page.
-fn fitted(size: [u32; 2]) -> [u32; 2] {
-    let largest = size[0].max(size[1]);
-    if largest <= PAGE_SIDE {
-        return size;
-    }
-    size.map(|side| (u64::from(side) * u64::from(PAGE_SIDE) / u64::from(largest)).max(1) as u32)
 }
 
 /// Keeps fitted compatibility images within their existing decoded-area envelope.

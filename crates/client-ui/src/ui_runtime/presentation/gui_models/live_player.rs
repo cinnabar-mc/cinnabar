@@ -192,12 +192,12 @@ impl UiPresentationRuntime {
     /// Counts changes to the player model's dressing and live pose, which a frame reads only
     /// when it draws the model.
     pub fn player_model_revision(&self) -> u64 {
-        self.player_model_revision
+        self.preview.player_model_revision
     }
 
     /// Records that the player model's dressing or pose may have changed.
     pub(in crate::ui_runtime::presentation) fn note_player_model_change(&mut self) {
-        self.player_model_revision = self.player_model_revision.wrapping_add(1);
+        self.preview.player_model_revision = self.preview.player_model_revision.wrapping_add(1);
     }
 
     /// Whether the last build drew the player model in any preview, so a later frame reads
@@ -294,12 +294,12 @@ impl UiPresentationRuntime {
             && swimming == key.swimming
             && emote == key.emote
             && self.gui_models.live_player.glide == key.glide
-            && self.menu_preview_model.cosmetics == key.cosmetics
+            && self.preview.menu_preview_model.cosmetics == key.cosmetics
             && self.gui_models.live_player.hat_motion == key.hat_motion
-            && self.menu_preview_model.cape_key == key.cape_key
+            && self.preview.menu_preview_model.cape_key == key.cape_key
             && self.gui_models.wearing_elytra == key.wearing_elytra
             && self.cape_binding() == key.cape_binding
-            && std::sync::Arc::ptr_eq(&self.textures, &key.textures)
+            && std::sync::Arc::ptr_eq(&self.images.textures, &key.textures)
             && same(self.gui_models.player_layers.source(), key.layers.as_ref())
     }
 
@@ -316,7 +316,7 @@ impl UiPresentationRuntime {
         };
         let local = local.expect("a revision has a local actor");
         let cape_binding = self.cape_binding();
-        let textures = std::sync::Arc::clone(&self.textures);
+        let textures = std::sync::Arc::clone(&self.images.textures);
         let layers = self.gui_models.player_layers.source().cloned();
         let live = &mut self.gui_models.live_player;
         let key = live.captured.get_or_insert_with(|| CaptureKey {
@@ -340,9 +340,11 @@ impl UiPresentationRuntime {
         key.swimming = swimming;
         key.emote = emote;
         key.glide = live.glide;
-        key.cosmetics.clone_from(&self.menu_preview_model.cosmetics);
+        key.cosmetics
+            .clone_from(&self.preview.menu_preview_model.cosmetics);
         key.hat_motion.clone_from(&live.hat_motion);
-        key.cape_key.clone_from(&self.menu_preview_model.cape_key);
+        key.cape_key
+            .clone_from(&self.preview.menu_preview_model.cape_key);
         key.wearing_elytra = self.gui_models.wearing_elytra;
         key.cape_binding = cape_binding;
         key.textures = textures;
@@ -445,7 +447,7 @@ impl UiPresentationRuntime {
         emote: Option<(cosmetics::emotes::Item, f64)>,
     ) {
         let draw_cape =
-            self.menu_preview_model.cape_key.is_some() && !self.gui_models.wearing_elytra;
+            self.preview.menu_preview_model.cape_key.is_some() && !self.gui_models.wearing_elytra;
         let live = &mut self.gui_models.live_player;
         #[cfg(test)]
         {
@@ -453,7 +455,7 @@ impl UiPresentationRuntime {
             live.cape_vertices.clear();
             live.hat_vertices.retain(|item, vertices| {
                 vertices.clear();
-                self.menu_preview_model.cosmetics.contains(item)
+                self.preview.menu_preview_model.cosmetics.contains(item)
             });
         }
         live.emitters.clear();
@@ -467,7 +469,7 @@ impl UiPresentationRuntime {
         live.cape.geometry = None;
         live.hats.retain(|item, model| {
             model.geometry = None;
-            self.menu_preview_model.cosmetics.contains(item)
+            self.preview.menu_preview_model.cosmetics.contains(item)
         });
         live.outer_y = if swimming {
             super::super::player_preview::HUD_SWIM_OFFSET
@@ -584,8 +586,8 @@ impl UiPresentationRuntime {
                 .extend((0..live.bones.len()).map(|bone| local.bone_descends_from(bone, head)));
         }
         live.hat_pose
-            .retain(|item, _| self.menu_preview_model.cosmetics.contains(item));
-        for &hat in &self.menu_preview_model.cosmetics {
+            .retain(|item, _| self.preview.menu_preview_model.cosmetics.contains(item));
+        for &hat in &self.preview.menu_preview_model.cosmetics {
             if render_model::hats::rig(hat).is_ground_effect() {
                 continue;
             }

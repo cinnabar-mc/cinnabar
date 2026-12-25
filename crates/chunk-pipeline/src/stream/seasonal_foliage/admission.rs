@@ -44,7 +44,8 @@ impl WorldStream {
                 temperature: row.temperature,
                 downfall: row.downfall,
                 snow_foliage: if retaining_rows {
-                    self.seasonal_foliage
+                    self.mesh_inputs
+                        .seasonal_foliage
                         .snow
                         .get(index)
                         .copied()
@@ -81,7 +82,7 @@ impl WorldStream {
         }
         if result.changed {
             if !retaining_rows {
-                self.seasonal_foliage.reset(&next_definitions);
+                self.mesh_inputs.seasonal_foliage.reset(&next_definitions);
             }
             self.invalidate_meshes(Instant::now());
         }

@@ -39,12 +39,10 @@ pub(super) fn edit_field_key(
                 state.selected_text().map(str::to_owned)
             };
             if let Some(text) = text {
-                match clipboard {
+                let _ = match clipboard {
                     Some(clipboard) => clipboard.write_text(text),
-                    None => {
-                        let _ = PlatformClipboard.write_text(text);
-                    }
-                }
+                    None => PlatformClipboard.write_text(text).is_ok(),
+                };
             }
         }
         KeyCode::KeyV => {

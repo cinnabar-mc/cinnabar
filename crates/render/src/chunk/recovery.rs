@@ -229,6 +229,34 @@ impl ChunkGpuArena {
     }
 }
 
+/// Whether render preparation published every terrain upload for the current frame, including
+/// the transparent face order for the view's current position.
+pub fn terrain_uploads_complete(world: &World) -> bool {
+    if let Some(runtime) = world.get_resource::<TransparentSortRuntime>()
+        && let Some(view) = runtime.view_entity
+        && !(world
+            .get::<ExtractedView>(view)
+            .is_some_and(|view| runtime.order_is_current(view.world_from_view.translation()))
+            && world
+                .get_resource::<TransparentModelSortRuntime>()
+                .is_none_or(TransparentModelSortRuntime::is_settled))
+    {
+        return false;
+    }
+    world
+        .get_resource::<ChunkGpuUploadStats>()
+        .is_some_and(|stats| stats.publication_complete)
+        && world
+            .get_resource::<TerrainGpuRecovery>()
+            .is_none_or(|state| !state.waiting() && !state.recovering)
+        && (!world
+            .get_resource::<crate::ShaderpackGeometrySettings>()
+            .is_some_and(|settings| settings.enabled)
+            || world
+                .get_resource::<crate::ShaderpackGeometry>()
+                .is_some_and(crate::ShaderpackGeometry::terrain_ready))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

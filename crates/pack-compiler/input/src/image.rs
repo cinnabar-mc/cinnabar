@@ -8,6 +8,8 @@ use ::image::{ImageFormat, ImageReader, Limits};
 
 use assets::{AssetError, TILE_SIZE, TextureMip, downsample_linear_premultiplied};
 
+use crate::texture_path::detect_image_format;
+
 const MAX_TEXTURE_BYTES: usize = 1024 * 1024;
 const MAX_DECODE_ALLOC: u64 = 256 * 1024;
 const MAX_TEXTURE_DIMENSION: u32 = 4_096;
@@ -137,6 +139,26 @@ fn decode_texture_file(path: &Path, key: &str) -> Result<DecodedTexture, AssetEr
     decode_texture_bytes(path, key, &bytes)
 }
 
+/// Reads the header with the same format detection as the pixel decoder.
+pub fn texture_dimensions(path: &Path) -> ::image::ImageResult<(u32, u32)> {
+    let mut input = BufReader::new(File::open(path)?);
+    let format = detect_image_format(input.fill_buf()?);
+    // The JPEG decoder buffers the entire input, even for a dimension probe.
+    if format == ImageFormat::Jpeg {
+        let mut bytes = Vec::new();
+        input
+            .take(MAX_TEXTURE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_TEXTURE_BYTES {
+            return Err(
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "oversized JPEG").into(),
+            );
+        }
+        return ImageReader::with_format(Cursor::new(bytes), format).into_dimensions();
+    }
+    ImageReader::with_format(input, format).into_dimensions()
+}
+
 /// Decodes an already verified texture source within the image decoder's bounds.
 pub fn decode_texture_bytes(
     path: &Path,
@@ -162,7 +184,8 @@ fn decode_texture_reader<R: BufRead + Seek>(
     mut input: R,
     model_budget: bool,
 ) -> Result<DecodedTexture, AssetError> {
-    let format = static_texture_format(path, key)?;
+    let named = static_texture_format(path, key)?;
+    let format = input.fill_buf().map_or(named, detect_image_format);
     let dimensions = ImageReader::with_format(&mut input, format)
         .into_dimensions()
         .map_err(|source| AssetError::TextureDecode {
@@ -255,7 +278,11 @@ fn static_texture_format(path: &Path, key: &str) -> Result<ImageFormat, AssetErr
     match path.extension().and_then(|extension| extension.to_str()) {
         Some(extension) if extension.eq_ignore_ascii_case("png") => Ok(ImageFormat::Png),
         Some(extension) if extension.eq_ignore_ascii_case("tga") => Ok(ImageFormat::Tga),
-        _ => Err(AssetError::UnsupportedTextureFormat {
+        // No extension: the bytes decide, as everywhere else. The reader
+        // overrides this TGA fallback with content detection when it can
+        // peek, exactly like `detect_image_format` itself.
+        None => Ok(ImageFormat::Tga),
+        Some(_) => Err(AssetError::UnsupportedTextureFormat {
             key: key.into(),
             path: path.to_path_buf(),
         }),
@@ -291,7 +318,54 @@ pub fn replicated_tile(frame: Vec<u8>, size: u32, replicate: u32) -> (Box<[u8]>,
 mod tests {
     use sha2::{Digest, Sha256};
 
-    use super::{build_texture_mip_chain, normalize_texture_tile};
+    use super::{build_texture_mip_chain, decode_texture_bytes, normalize_texture_tile};
+
+    #[test]
+    fn extensionless_jpeg_probe_obeys_the_source_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("icon");
+        ::image::RgbImage::new(16, 16)
+            .save_with_format(&path, ::image::ImageFormat::Jpeg)
+            .unwrap();
+        assert_eq!(super::texture_dimensions(&path).unwrap(), (16, 16));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(super::MAX_TEXTURE_BYTES as u64 + 1)
+            .unwrap();
+        assert!(super::texture_dimensions(&path).is_err());
+    }
+
+    #[test]
+    fn png_pixels_in_a_tga_path_decode_by_content() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        ::image::RgbaImage::from_pixel(16, 16, ::image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut png, ::image::ImageFormat::Png)
+            .unwrap();
+        let decoded = decode_texture_bytes(
+            std::path::Path::new("textures/blocks/tread_plate.tga"),
+            "tread_plate",
+            png.get_ref(),
+        )
+        .unwrap();
+        assert_eq!((decoded.width, decoded.height), (16, 16));
+    }
+
+    #[test]
+    fn png_pixels_in_an_extensionless_path_decode_by_content() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        ::image::RgbaImage::from_pixel(16, 16, ::image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut png, ::image::ImageFormat::Png)
+            .unwrap();
+        let decoded = decode_texture_bytes(
+            std::path::Path::new("textures/simply/bag/items/guide_book"),
+            "guide_book",
+            png.get_ref(),
+        )
+        .unwrap();
+        assert_eq!((decoded.width, decoded.height), (16, 16));
+    }
 
     fn pattern(size: u32, seed: u32) -> Box<[u8]> {
         (0..size * size)

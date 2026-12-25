@@ -1,0 +1,168 @@
+use sim::{
+    Aabb, BlockPhysicsFlags, CollisionRegistry, CollisionWorld, FlowBlockFacts, PaletteWorld,
+    SurfaceResponse, Vec3,
+};
+use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
+
+const AIR: u32 = 0;
+const STONE: u32 = 1;
+const PLANT: u32 = 2;
+const POWDER_SNOW: u32 = 3;
+const BUBBLES: u32 = 4;
+/// Stairs whose backs face east, west, south and north.
+const STAIRS: u32 = 5;
+/// Water of depth `n` is `WATER + n`.
+const WATER: u32 = 10;
+
+const OPEN: FlowBlockFacts = FlowBlockFacts {
+    blocks_motion: false,
+    is_solid: false,
+    blocked_faces: 0,
+    allowed_faces: 0x3f,
+    stairs: false,
+    liquid_depth: None,
+};
+const SOLID: FlowBlockFacts = FlowBlockFacts {
+    blocks_motion: true,
+    is_solid: true,
+    ..OPEN
+};
+
+fn registry() -> CollisionRegistry {
+    let mut registry = CollisionRegistry::new();
+    let mut add = |id, flags, flow| {
+        let wet = flags == BlockPhysicsFlags::WATER;
+        let height = if wet { 1.0 } else { 0.0 };
+        let response = if id == BUBBLES {
+            SurfaceResponse::BubbleUp
+        } else {
+            SurfaceResponse::None
+        };
+        registry
+            .register_physics(id, [], 0.6, 1.0, 1.0, height, flags, response)
+            .unwrap();
+        assert!(registry.set_flow_facts(id, flow));
+    };
+    let dry = BlockPhysicsFlags::PASSABLE;
+    let wet = BlockPhysicsFlags::WATER;
+    add(AIR, dry, OPEN);
+    add(STONE, dry, SOLID);
+    add(PLANT, dry, OPEN);
+    add(
+        POWDER_SNOW,
+        dry,
+        FlowBlockFacts {
+            is_solid: false,
+            ..SOLID
+        },
+    );
+    add(BUBBLES, wet, OPEN);
+    for (id, back) in (STAIRS..).zip([5, 4, 3, 2]) {
+        add(
+            id,
+            dry,
+            FlowBlockFacts {
+                allowed_faces: 0x3f & !(1 << back),
+                stairs: true,
+                ..SOLID
+            },
+        );
+    }
+    for depth in 0..8 {
+        add(
+            WATER + depth,
+            wet,
+            FlowBlockFacts {
+                liquid_depth: Some(depth as u8),
+                ..OPEN
+            },
+        );
+    }
+    registry
+}
+
+/// Samples the horizontal current at `[8, 1, 8]`, which holds water of depth 1 walled in by
+/// stone apart from `blocks`, given as offset, primary block and extra layer.
+fn current(blocks: &[([i32; 3], u32, u32)]) -> Option<(f64, f64)> {
+    let registry = registry();
+    let mut store = ChunkStore::new();
+    store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+    let mut set = |[x, y, z]: [i32; 3], layer, id| {
+        store
+            .update_block(
+                SubChunkKey::new(0, 0, 0, 0),
+                BlockUpdate::new((8 + x) as u8, (1 + y) as u8, (8 + z) as u8, layer, id),
+                0,
+            )
+            .unwrap();
+    };
+    for wall in [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]] {
+        set(wall, 0, STONE);
+    }
+    set([0, 0, 0], 0, WATER + 1);
+    for &(offset, primary, extra) in blocks {
+        set(offset, 0, primary);
+        set(offset, 1, extra);
+    }
+    let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+    let body = Aabb::new(Vec3::new(8.2, 1.1, 8.2), Vec3::new(8.8, 1.9, 8.8));
+    world
+        .liquid_current(body)
+        .unwrap()
+        .map(|query| (query.value.x, query.value.z))
+}
+
+const EAST: [i32; 3] = [1, 0, 0];
+const BELOW_EAST: [i32; 3] = [1, -1, 0];
+const PUSH: f64 = 0.014_f32 as f64;
+
+#[test]
+fn water_falls_past_open_blocks_but_not_past_ones_that_block_motion() {
+    let ledge = |block| current(&[(EAST, block, AIR), (BELOW_EAST, WATER, AIR)]);
+    assert_eq!(ledge(AIR), Some((PUSH, 0.0)));
+    assert_eq!(ledge(PLANT), Some((PUSH, 0.0)));
+    assert_eq!(ledge(STONE), Some((0.0, 0.0)));
+    assert_eq!(ledge(POWDER_SNOW), Some((0.0, 0.0)));
+}
+
+#[test]
+fn a_bubble_column_flows_only_with_the_water_in_its_extra_layer() {
+    assert_eq!(
+        current(&[(EAST, BUBBLES, WATER + 2)]),
+        Some((PUSH, 0.0)),
+        "waterlogged column"
+    );
+    assert_eq!(
+        current(&[(EAST, BUBBLES, AIR), (BELOW_EAST, WATER, AIR)]),
+        Some((PUSH, 0.0)),
+        "bare column over water"
+    );
+}
+
+#[test]
+fn waterlogged_stairs_close_their_back() {
+    let [back_east, back_west, back_south, back_north] = [0, 1, 2, 3].map(|n| STAIRS + n);
+    for (stairs, expected) in [
+        (back_east, PUSH),
+        (back_west, 0.0),
+        (back_south, PUSH),
+        (back_north, PUSH),
+    ] {
+        assert_eq!(
+            current(&[(EAST, stairs, WATER + 2)]),
+            Some((expected, 0.0)),
+            "stairs {stairs}"
+        );
+    }
+}
+
+#[test]
+fn an_inner_corner_closes_the_side_its_front_neighbor_backs_onto() {
+    let back_west = STAIRS + 1;
+    let back_south = STAIRS + 2;
+    let back_east = STAIRS;
+    let corner = |front| current(&[(EAST, back_south, WATER + 2), ([1, 0, -1], front, AIR)]);
+    assert_eq!(corner(back_west), Some((0.0, 0.0)));
+    assert_eq!(corner(back_east), Some((PUSH, 0.0)));
+    assert_eq!(corner(STONE), Some((PUSH, 0.0)));
+}

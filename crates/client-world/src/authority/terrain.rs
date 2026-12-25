@@ -117,7 +117,7 @@ impl WorldAuthority {
         BlockEntityFacts::pinned()
             .for_registry(
                 runtime_id,
-                self.network_id_mode,
+                self.blocks.network_id_mode,
                 self.runtime_assets.provenance().block_registry_sha256,
             )
             .filter(|backing| !backing.entity.idless)

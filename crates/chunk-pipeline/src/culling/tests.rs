@@ -319,6 +319,35 @@ fn dense_traversal_matches_the_oracle_on_fixture_worlds() {
     }
 }
 
+/// A view wider than the cell budget stays exact while columns leave, return and are replaced.
+#[test]
+fn dense_traversal_matches_the_oracle_past_the_cell_budget() {
+    let camera = SubChunkKey::new(0, 0, 10, 0);
+    let mut map = fixture_world(76, 0x5eed);
+    let mut grid = grid(map.iter().map(|(key, value)| (*key, *value)));
+    assert_eq!(grid.dims(), (7, 5));
+    let mut scratch = CaveVisibilityScratch::default();
+    let mut visible = CaveVisibleSet::default();
+    assert_matches_oracle(camera, &map, &grid, &mut scratch, &mut visible);
+
+    let retired: Vec<_> = map.keys().copied().filter(|key| key.x < -60).collect();
+    for key in &retired {
+        assert_eq!(grid.remove(key), map.remove(key));
+    }
+    assert_matches_oracle(camera, &map, &grid, &mut scratch, &mut visible);
+
+    let mut rng = Rng(0xfeed);
+    for key in retired {
+        let key = SubChunkKey::new(0, key.x + 137, key.y, key.z);
+        let value = rng.connectivity();
+        assert_eq!(grid.insert(key, value), map.insert(key, value));
+    }
+    grid.retain(|key| key.z > -70);
+    map.retain(|key, _| key.z > -70);
+    assert_eq!(grid.len(), map.len());
+    assert_matches_oracle(camera, &map, &grid, &mut scratch, &mut visible);
+}
+
 /// Random graphs, including toroidal collisions, other dimensions and edits between calls.
 #[test]
 fn dense_traversal_matches_the_oracle_on_random_worlds() {

@@ -167,6 +167,239 @@ fn an_ended_finger_frees_its_id_for_a_new_contact_in_the_same_frame() {
     assert_eq!(state.end(8), None);
 }
 
+#[test]
+fn action_button_drag_past_deadzone_keeps_button_held_and_emits_look_deltas() {
+    use crate::{Action, DeviceFrame, SemanticInputRouter};
+
+    for hit_id in [touch::ATTACK, touch::USE, touch::JUMP, touch::SNEAK] {
+        let mut state = TouchControlState::default();
+        assert!(state.begin(1, [0.2, 0.8], 1, Some(region(hit_id))));
+
+        // Drag well past the deadzone (and beyond the button bounds).
+        let first_drag = 0.05;
+        assert!(state.move_to(1, [0.2 + first_drag, 0.8], 2));
+        let samples = state.sample();
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].hit_id, Some(hit_id));
+        approximately(
+            samples[0].delta,
+            [first_drag - ACTION_BUTTON_DRAG_DEADZONE, 0.0],
+        );
+
+        // Subsequent drag once deadzone is broken emits full movement deltas.
+        assert!(state.move_to(1, [0.2 + first_drag + 0.02, 0.77], 3));
+        let next = state.sample();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].hit_id, Some(hit_id));
+        approximately(next[0].delta, [0.02, -0.03]);
+
+        // Stationary hold emits zero delta on subsequent sample while keeping button held.
+        let idle = state.sample();
+        assert_eq!(idle[0].hit_id, Some(hit_id));
+        assert_eq!(idle[0].delta, [0.0; 2]);
+    }
+
+    // Verify end-to-end routing keeps Action::Attack held AND emits camera look_delta.
+    let mut state = TouchControlState::default();
+    let mut router = SemanticInputRouter::default();
+    state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
+    state.move_to(1, [0.26, 0.76], 2);
+    router
+        .route(DeviceFrame {
+            touches: state.sample(),
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    let snapshot = router.finalize().unwrap();
+    assert!(snapshot.phases[Action::Attack as usize].held);
+    assert!(snapshot.look_delta[0] > 0.0 && snapshot.look_delta[1] < 0.0);
+}
+
+#[test]
+fn action_button_micro_movement_within_deadzone_emits_no_look_delta() {
+    let mut state = TouchControlState::default();
+    state.begin(1, [0.2, 0.8], 1, Some(region(touch::ATTACK)));
+    state.move_to(1, [0.2 + ACTION_BUTTON_DRAG_DEADZONE * 0.5, 0.8], 2);
+    state.move_to(1, [0.2, 0.8 + ACTION_BUTTON_DRAG_DEADZONE * 0.9], 3);
+    let samples = state.sample();
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].hit_id, Some(touch::ATTACK));
+    assert_eq!(samples[0].delta, [0.0; 2]);
+}
+
+#[test]
+fn joystick_drag_moves_player_without_emitting_look_deltas() {
+    use crate::{DeviceFrame, SemanticInputRouter};
+
+    let mut state = TouchControlState::default();
+    let mut router = SemanticInputRouter::default();
+    state.begin(1, [0.2, 0.8], 1, Some(region(touch::JOYSTICK)));
+    state.move_to(1, [0.28, 0.65], 2);
+    let samples = state.sample();
+    assert_eq!(samples[0].hit_id, Some(touch::JOYSTICK));
+    router
+        .route(DeviceFrame {
+            touches: samples,
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    let snapshot = router.finalize().unwrap();
+    assert!(snapshot.movement[0] > 0.0 && snapshot.movement[1] > 0.0);
+    assert_eq!(snapshot.look_delta, [0.0; 2]);
+}
+
+#[test]
+fn ending_or_canceling_action_button_releases_button_and_look_stream() {
+    use crate::{Action, DeviceFrame, SemanticInputRouter};
+
+    for cancel in [false, true] {
+        let mut state = TouchControlState::default();
+        let mut router = SemanticInputRouter::default();
+        state.begin(1, [0.2, 0.8], 1, Some(region(touch::USE)));
+        state.move_to(1, [0.28, 0.8], 2);
+        router
+            .route(DeviceFrame {
+                touches: state.sample(),
+                ..DeviceFrame::default()
+            })
+            .unwrap();
+        let held = router.finalize().unwrap();
+        assert!(held.phases[Action::Use as usize].held);
+        assert!(held.look_delta[0] > 0.0);
+
+        state.move_to(1, [0.29, 0.75], 3);
+        let lifted = if cancel {
+            state.release(1);
+            None
+        } else {
+            state.end(1)
+        };
+        let mut touches = state.sample();
+        assert!(touches.is_empty());
+        touches.extend(lifted);
+        router
+            .route(DeviceFrame {
+                touches,
+                ..DeviceFrame::default()
+            })
+            .unwrap();
+        let released = router.finalize().unwrap();
+        assert!(released.phases[Action::Use as usize].released);
+        assert!(!released.phases[Action::Use as usize].held);
+        assert_eq!(released.look_delta, [0.0; 2]);
+    }
+}
+
+#[test]
+fn only_a_short_tap_routes_a_lifted_action_button() {
+    let mut state = TouchControlState::default();
+    let attack = Some(region(touch::ATTACK));
+    assert!(state.begin(1, [0.2, 0.8], 1, attack));
+    state.move_to(1, [0.2 + ACTION_BUTTON_DRAG_DEADZONE * 0.5, 0.8], 2);
+    let tap = state.end(1).unwrap();
+    assert_eq!(tap.hit_id, Some(touch::ATTACK));
+    assert_eq!(tap.delta, [0.0; 2]);
+
+    assert!(state.begin(1, [0.2, 0.8], 3, attack));
+    assert_eq!(state.sample()[0].hit_id, Some(touch::ATTACK));
+    assert_eq!(state.end(1), None);
+}
+
+#[test]
+fn a_suppressed_button_drag_still_ends_without_a_tap() {
+    let mut state = TouchControlState::default();
+    assert!(state.begin(1, [0.6, 0.4], 1, Some(look())));
+    assert!(state.begin(2, [0.2, 0.8], 2, Some(region(touch::ATTACK))));
+    state.move_to(2, [0.26, 0.8], 3);
+    assert_eq!(state.end(2), None);
+    assert_eq!(state.sample()[0].hit_id, Some(touch::LOOK_SURFACE));
+}
+
+#[test]
+fn releasing_a_surface_restarts_button_look_from_the_current_position() {
+    let mut state = TouchControlState::default();
+    assert!(state.begin(1, [0.2, 0.8], 1, Some(region(touch::JUMP))));
+    state.move_to(1, [0.26, 0.8], 2);
+    assert!(state.begin(2, [0.6, 0.4], 3, Some(look())));
+    state.move_to(1, [0.36, 0.8], 4);
+    state.release(2);
+    state.move_to(1, [0.36 + ACTION_BUTTON_DRAG_DEADZONE * 0.5, 0.8], 5);
+    assert_eq!(state.sample()[0].delta, [0.0; 2]);
+    state.move_to(1, [0.42, 0.8], 6);
+    approximately(
+        state.sample()[0].delta,
+        [0.06 - ACTION_BUTTON_DRAG_DEADZONE, 0.0],
+    );
+}
+
+#[test]
+fn a_lifted_drag_does_not_turn_alongside_a_new_look_finger() {
+    let mut state = TouchControlState::default();
+    assert!(state.begin(1, [0.2, 0.8], 4, Some(region(touch::ATTACK))));
+    state.move_to(1, [0.26, 0.8], 5);
+    let lifted = state.end(1);
+    assert!(state.begin(2, [0.6, 0.4], 6, Some(look())));
+    state.move_to(2, [0.6, 0.45], 7);
+    let mut touches = state.sample();
+    touches.extend(lifted);
+    let mut router = crate::SemanticInputRouter::default();
+    router
+        .route(crate::DeviceFrame {
+            touches,
+            ..Default::default()
+        })
+        .unwrap();
+    let frame = router.finalize().unwrap();
+    assert_eq!(frame.look_delta[0], 0.0);
+    assert!(frame.look_delta[1] > 0.0);
+    assert!(!frame.phases[crate::Action::Attack as usize].held);
+}
+
+#[test]
+fn multitouch_button_plus_look_surface_does_not_double_count() {
+    use crate::{Action, DeviceFrame, SemanticInputRouter};
+
+    let mut state = TouchControlState::default();
+    let mut router = SemanticInputRouter::default();
+    state.begin(1, [0.2, 0.8], 1, Some(region(touch::JUMP)));
+    state.begin(2, [0.6, 0.4], 2, Some(look()));
+    // Move both fingers; LOOK_SURFACE owns camera look exclusively.
+    state.move_to(1, [0.3, 0.8], 3);
+    state.move_to(2, [0.65, 0.4], 4);
+    let samples = state.sample();
+    assert_eq!(samples.len(), 2);
+    assert_eq!(samples[0].hit_id, Some(touch::JUMP));
+    assert_eq!(samples[0].delta, [0.0; 2]);
+    assert_eq!(samples[1].hit_id, Some(touch::LOOK_SURFACE));
+    approximately(samples[1].delta, [0.05, 0.0]);
+
+    router
+        .route(DeviceFrame {
+            touches: samples,
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    let snapshot = router.finalize().unwrap();
+    assert!(snapshot.phases[Action::Jump as usize].held);
+    assert!(snapshot.look_delta[0] > 0.0);
+
+    // Compare against LOOK_SURFACE alone with the same delta.
+    let mut look_only = SemanticInputRouter::default();
+    let mut look_state = TouchControlState::default();
+    look_state.begin(2, [0.6, 0.4], 1, Some(look()));
+    look_state.move_to(2, [0.65, 0.4], 2);
+    look_only
+        .route(DeviceFrame {
+            touches: look_state.sample(),
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    assert_eq!(
+        snapshot.look_delta,
+        look_only.finalize().unwrap().look_delta
+    );
+}
+
 /// D-pad cells steer digitally; a top corner steers diagonally only for a finger already moving
 /// forward, and a second finger cannot take the pad.
 #[test]

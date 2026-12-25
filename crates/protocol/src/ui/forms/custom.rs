@@ -10,8 +10,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::{
-    FormButtonImage, FormText, MAX_CUSTOM_FORM_ITEMS, ServerFormModel, UnsupportedForm,
-    button_image, literal_value, optional_text, text_value,
+    CustomFormValue, FormButtonImage, FormText, MAX_CUSTOM_FORM_ITEMS, ServerFormModel,
+    UnsupportedForm, button_image, literal_value, optional_text, text_value,
 };
 
 /// A finite form number compared by bit pattern so the model stays `Eq`.
@@ -111,6 +111,32 @@ pub enum CustomFormElement {
         default: Arc<str>,
         tooltip: Option<FormText>,
     },
+}
+
+impl CustomFormElement {
+    /// What the element submits while the player leaves it alone.
+    pub fn initial_value(&self) -> CustomFormValue {
+        match self {
+            Self::Label { .. } | Self::Header { .. } | Self::Divider => CustomFormValue::Null,
+            Self::Toggle { default, .. } => CustomFormValue::Toggle(*default),
+            Self::Slider { default, .. } => CustomFormValue::Slider(default.get()),
+            Self::StepSlider { default, .. } => CustomFormValue::Step(*default),
+            Self::Dropdown { default, .. } => CustomFormValue::Dropdown(*default),
+            Self::MultiSelect { default, .. } => CustomFormValue::MultiSelect(Arc::clone(default)),
+            Self::Input { default, .. } => CustomFormValue::Input(default.to_string()),
+        }
+    }
+}
+
+/// The value a slider submits at `fraction` of its track, moved `nudge` steps along its grid.
+/// Native sliders work in single precision.
+pub fn slider_grid_value(min: f32, max: f32, step: f32, fraction: f32, nudge: f32) -> f32 {
+    let span = (max - min).max(0.0);
+    let fraction = fraction.clamp(0.0, 1.0);
+    if step <= 0.0 || span == 0.0 {
+        return (min + span * fraction).clamp(min, max);
+    }
+    (step * ((span * fraction / step).round() + nudge) + min).clamp(min, max)
 }
 
 pub(super) fn custom_model(object: &Map<String, Value>) -> ServerFormModel {

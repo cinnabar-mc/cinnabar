@@ -211,3 +211,67 @@ fn touch_movement_normalization_keeps_float_product_rounding() {
     assert_eq!(input.raw_movement.map(f32::to_bits), expected);
     assert_eq!(input.analogue_movement.map(f32::to_bits), expected);
 }
+
+#[test]
+fn dpad_directions_are_digital_buttons() {
+    let button = semantic_input::MovementButtons::default;
+    for (delta, expected) in [
+        (
+            [0.0, 1.0],
+            semantic_input::MovementButtons {
+                forward: true,
+                ..button()
+            },
+        ),
+        (
+            [-1.0, 1.0],
+            semantic_input::MovementButtons {
+                forward_left: true,
+                ..button()
+            },
+        ),
+        (
+            [1.0, 1.0],
+            semantic_input::MovementButtons {
+                forward_right: true,
+                ..button()
+            },
+        ),
+        (
+            [-1.0, 0.0],
+            semantic_input::MovementButtons {
+                left: true,
+                ..button()
+            },
+        ),
+        (
+            [0.0, -1.0],
+            semantic_input::MovementButtons {
+                backward: true,
+                ..button()
+            },
+        ),
+        ([0.0, 0.0], button()),
+    ] {
+        let mut router = semantic_input::SemanticInputRouter::default();
+        router
+            .route(semantic_input::DeviceFrame {
+                touches: vec![semantic_input::TouchContact {
+                    contact_id: 1,
+                    activity_sequence: 1,
+                    position: [0.2, 0.8],
+                    delta,
+                    hit_id: Some(semantic_input::touch::DPAD),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert_eq!(snapshot.movement_buttons, expected, "{delta:?}");
+        assert_eq!(snapshot.analogue_movement, [0.0; 2]);
+        assert_eq!(
+            snapshot.movement,
+            semantic_input::clamp_movement_vector(delta)
+        );
+    }
+}

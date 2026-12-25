@@ -9,7 +9,7 @@ use wasmtime::Trap;
 use wasmtime::component::{Component, Linker};
 
 use super::{axes, block_type, engine, validate_blocks, validate_registration, wit};
-use crate::host::{Api, HostState};
+use crate::host::{self, HostState};
 use crate::limits::{
     MAX_BLOCK_NAME_BYTES, MAX_BLOCKS, MAX_BONES, MAX_CONDITION_TESTS, MAX_DISPLAY_NAME_BYTES,
     MAX_ITEMS, MAX_PERMUTATIONS, MAX_STATE_VALUES,
@@ -117,7 +117,7 @@ fn block(name: &str) -> wit::BlockDef {
     }
 }
 
-/// A cube block type of `def`, as every world before 0.5 declares its blocks.
+/// A stateless cube block type of `def`.
 fn cube(def: wit::BlockDef) -> wit::BlockType {
     wit::BlockType {
         def,
@@ -223,7 +223,7 @@ fn rule_assets(dir: &Path) -> Manifest {
     Manifest {
         id: "probe".to_owned(),
         version: "0.1.0".to_owned(),
-        api: Api::V0_2.api().to_owned(),
+        api: host::api().to_owned(),
         data_schema: DATA_SCHEMA,
         files: index
             .into_iter()
