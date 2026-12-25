@@ -440,11 +440,28 @@ fn model_quad_normal(quad: ModelQuad) -> vec3<f32> {
     return rotate_model_turn(model_face_normal(quad.quad_flags) + vec3(0.5), quad.rotation) - vec3(0.5);
 }
 
+/// The quad's normal from its own corners, turned with the model; up for a collapsed quad.
+fn model_corner_normal(quad: ModelQuad) -> vec3<f32> {
+    let origin = raw_model_position(quad, 0u);
+    let face = cross(raw_model_position(quad, 1u) - origin, raw_model_position(quad, 3u) - origin);
+    if (dot(face, face) < 1.0e-10) {
+        return vec3(0.0, 1.0, 0.0);
+    }
+    return rotate_model_turn(normalize(face) + vec3(0.5), quad.rotation) - vec3(0.5);
+}
+
 /// Normal whose face coefficient shades the quad: the shade face `light_sample` carries for a
-/// detail quad that keeps the colour of the cuboid face drawn before it, else `normal`.
-fn model_shade_normal(normal: vec3<f32>, light_sample: u32) -> vec3<f32> {
+/// detail quad that keeps the colour of the cuboid face drawn before it, the corners' normal
+/// for a material that dims by it, else the authored one.
+fn model_shade_normal(quad: ModelQuad, light_sample: u32, material_flags: u32) -> vec3<f32> {
     let face = (light_sample >> MODEL_SHADE_FACE_SHIFT) & 7u;
-    return select(normal, model_face_normal(face), face != 0u);
+    if (face != 0u) {
+        return model_face_normal(face);
+    }
+    if ((material_flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u) {
+        return model_corner_normal(quad);
+    }
+    return model_quad_normal(quad);
 }
 
 fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
@@ -486,7 +503,7 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
     // plane. Apply it after sampling, without another 8-bit atlas quantization.
     let pad_shade = select(1.0, 15.0 / 255.0, out.normal.y < 0.0);
     let ao = material_ambient_occlusion(light_ao_factor((light_sample >> 8u) & 7u), material.flags);
-    let dimming = material_face_shade(model_shade_normal(out.normal, light_sample), (light_sample & 2048u) != 0u, material.flags);
+    let dimming = material_face_shade(model_shade_normal(quad, light_sample, material.flags), (light_sample & 2048u) != 0u, material.flags);
     let terrain_shade = select(material_ao_shade(ao * dimming, material.ao_exponent), pad_shade, is_lily_pad);
     out.lighting = light_colour(light_sample) * terrain_shade;
     out.native_light_levels = terrain_light_levels(light_sample);
@@ -502,7 +519,7 @@ fn model_vertex(vertex_index: u32, instance_index: u32) -> VertexOutput {
             let weight = patch_weight(quad, source, point);
             let sample = model_light_sample(quad, source);
             let source_ao = material_ambient_occlusion(light_ao_factor((sample >> 8u) & 7u), material.flags);
-            let source_dimming = material_face_shade(model_shade_normal(out.normal, sample), (sample & 2048u) != 0u, material.flags);
+            let source_dimming = material_face_shade(model_shade_normal(quad, sample, material.flags), (sample & 2048u) != 0u, material.flags);
             let source_shade = material_ao_shade(source_ao * source_dimming, material.ao_exponent);
             out.lighting += weight * light_colour(sample) * source_shade;
             out.native_light_levels += weight * terrain_light_levels(sample);

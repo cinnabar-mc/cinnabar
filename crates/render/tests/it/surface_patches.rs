@@ -135,8 +135,8 @@ fn model_light_sample(quad: ModelQuad, corner: u32) -> u32 {
 fn light_ao_factor(value: u32) -> f32 { return array(0.2, 0.4, 0.6, 0.9)[value]; }
 /// Leaves sample occlusion enabled for the exponent witness.
 fn material_ambient_occlusion(ao: f32, flags: u32) -> f32 { return ao; }
-/// Retains the supplied normal for this axis-aligned face.
-fn model_shade_normal(normal: vec3<f32>, sample: u32) -> vec3<f32> { return normal; }
+/// Supplies the outward normal of this axis-aligned face.
+fn model_shade_normal(quad: ModelQuad, sample: u32, flags: u32) -> vec3<f32> { return vec3(0.0, 0.0, -1.0); }
 /// Supplies a non-unit face coefficient so it must be exponentiated too.
 fn material_face_shade(normal: vec3<f32>, flat: bool, flags: u32) -> f32 { return 0.8; }
 /// Keeps RGB lighting neutral while the production code shades it.
