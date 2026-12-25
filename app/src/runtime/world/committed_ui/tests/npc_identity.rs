@@ -4,8 +4,7 @@ use super::*;
 fn submit_npc_actor(app: &mut App, sequence: u64, runtime_id: u64) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -39,14 +38,13 @@ fn submit_npc_dialogue(app: &mut App, actor_present: bool) {
     } else {
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .commit(1)
             .unwrap();
     }
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
-    let stream = world.stream.as_mut().unwrap();
+    let stream = world.stream_mut().unwrap();
     stream
         .submit(
             2,
@@ -78,8 +76,7 @@ fn committed_npc_dialogue_binds_its_original_live_actor_for_replies() {
     let lifetime = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_lifetime(99)
@@ -143,8 +140,7 @@ fn committed_npc_dialogue_cannot_bind_an_actor_spawned_after_its_sequence() {
         if actor_present {
             app.world_mut()
                 .resource_mut::<ClientWorld>()
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .submit(
                     3,
@@ -157,8 +153,7 @@ fn committed_npc_dialogue_cannot_bind_an_actor_spawned_after_its_sequence() {
         } else {
             app.world_mut()
                 .resource_mut::<ClientWorld>()
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .commit(3)
                 .unwrap();
@@ -170,8 +165,7 @@ fn committed_npc_dialogue_cannot_bind_an_actor_spawned_after_its_sequence() {
         let current = app
             .world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor_lifetime(runtime_id)

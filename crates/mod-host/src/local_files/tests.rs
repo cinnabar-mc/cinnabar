@@ -71,6 +71,84 @@ fn linked_files_and_package_parents_are_refused() {
     assert!(Directory::open(&root.path().join("parent")).is_err());
 }
 
+/// Leaves a directory searchable but unreadable until dropped, so cleanup still succeeds.
+#[cfg(unix)]
+struct SearchOnly<'a>(&'a Path);
+
+#[cfg(unix)]
+impl<'a> SearchOnly<'a> {
+    /// Removes read and write access while keeping entries reachable by name.
+    fn new(path: &'a Path) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o111)).unwrap();
+        Self(path)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SearchOnly<'_> {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+/// A file picker grants the chosen file without granting its folder.
+#[test]
+#[cfg(unix)]
+fn selected_files_open_inside_an_unreadable_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("folder");
+    let file = folder.join("source");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&file, b"abcd").unwrap();
+    let _access = SearchOnly::new(&folder);
+    match Directory::open(&folder) {
+        Ok(_) => {
+            eprintln!("Missing fixture: this user can read directories without permission");
+            return;
+        }
+        Err(error) => assert_eq!(error.kind(), io::ErrorKind::PermissionDenied),
+    }
+    assert_eq!(read(&file, 4).unwrap(), b"abcd");
+}
+
+/// Only directory aliases resolve; the leaf must itself name a regular file.
+#[test]
+#[cfg(unix)]
+fn selected_files_resolve_linked_parents_and_refuse_other_leaves() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("folder");
+    let file = folder.join("source");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(&file, b"abcd").unwrap();
+    assert!(link(&folder, &root.path().join("parent"), true));
+    assert!(link(&file, &root.path().join("leaf"), false));
+    assert_eq!(
+        read(&root.path().join("parent/source"), 4).unwrap(),
+        b"abcd"
+    );
+    for name in [
+        "leaf",
+        "leaf/",
+        "leaf/.",
+        "folder",
+        "folder/",
+        "folder/..",
+        "parent",
+        "parent/",
+        "folder/source/",
+        "folder/source/.",
+        "parent/source/",
+        "missing",
+    ] {
+        assert!(open(&root.path().join(name)).is_err(), "{name}");
+    }
+    for path in ["", ".", "..", "/", "/dev/null"] {
+        assert!(open(Path::new(path)).is_err(), "{path:?}");
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn directory_snapshot_survives_a_path_replacement() {

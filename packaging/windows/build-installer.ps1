@@ -31,7 +31,7 @@ foreach ($name in $runtimeNames) { Copy-Item (Join-Path $release $name) $payload
 # DX12 compiles shaders with this DXC beside the client; without it the client falls back to FXC.
 & (Join-Path $PSScriptRoot "fetch-dxc.ps1") -Root $root -Out $payload
 & (Join-Path $PSScriptRoot "stage-prep-kit.ps1") -Root $root -Kit $kit -Assetc (Join-Path $release "assetc.exe")
-Copy-Item (Join-Path $root "crates/assets/data/block-physics-v2225.bin") (Join-Path $resources "assets")
+Copy-Item (Join-Path $root "crates/assets/data/block-physics-v2259.bin") (Join-Path $resources "assets")
 Copy-Item (Join-Path $root "THIRD_PARTY_NOTICES.md") (Join-Path $resources "assets")
 Copy-Item (Join-Path $root "LICENSE") (Join-Path $resources "licenses/Cinnabar-LICENSE.md")
 Copy-Item (Join-Path $root "assets/licenses/*") (Join-Path $resources "licenses")
@@ -62,10 +62,7 @@ $bundleCode = if ($perUser) { $install.bundle_upgrade_code } else { $install.mac
 $msi = Join-Path $outPath "Cinnabar-$version-x64.msi"
 $machineMsi = Join-Path $outPath "Cinnabar-$version-x64-machine.msi"
 foreach ($package in @(@{ Scope = $scope; Out = $msi }, @{ Scope = "perMachine"; Out = $machineMsi })) {
-    # ICE38, ICE64 and ICE91 require HKCU key paths and RemoveFile rows so profile installs survive
-    # roaming. %LOCALAPPDATA% never roams, and the <Files> harvest keys each component by its file.
-    $profileIces = if ($package.Scope -eq "perUser") { @("-sice", "ICE38", "-sice", "ICE64", "-sice", "ICE91") } else { @() }
-    wix build -arch x64 @profileIces -d Version=$version -d Payload=$payload -d Icon=$icon -d "Scope=$($package.Scope)" `
+    wix build -arch x64 -d Version=$version -d Payload=$payload -d Icon=$icon -d "Scope=$($package.Scope)" `
         -d "InstallParent=$($install.parent)" -d "InstallFolder=$($install.folder)" `
         -d "UserKey=$($install.user_key)" -d "UserFolderValue=$($install.user_folder_value)" `
         -d "UserUpgradeCode=$($install.upgrade_code)" -d "MachineUpgradeCode=$($install.machine_upgrade_code)" `

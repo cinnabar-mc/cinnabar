@@ -12,32 +12,38 @@ use {
     ui::IconRef,
 };
 
-pub(super) fn observe_session(runtime: &mut UiPresentationRuntime, session: u64) {
+/// Resets session-owned art when the session changes; whether anything changed.
+pub(super) fn observe_session(runtime: &mut UiPresentationRuntime, session: u64) -> bool {
+    let first = runtime.images.texture_session.is_none();
     let changed = runtime
+        .images
         .texture_session
         .is_some_and(|previous| previous != session);
-    runtime.texture_session = Some(session);
+    runtime.images.texture_session = Some(session);
     if !changed {
-        return;
+        return first;
     }
     runtime.reset_container_screens();
+    runtime.reset_hud_bindings();
     runtime.clear_player_list();
-    runtime.player_preview_source_hash = None;
-    runtime.player_preview_pose = None;
-    runtime.player_preview_raster_pose = None;
-    runtime.player_preview_pixels = None;
-    runtime.player_preview_drawn = None;
+    runtime.preview.player_preview_source_hash = None;
+    runtime.preview.player_preview_pose = None;
+    runtime.preview.player_preview_raster_pose = None;
+    runtime.preview.player_preview_pixels = None;
+    runtime.preview.player_preview_drawn = None;
     runtime.gui_models.skin = None;
     runtime.gui_models.particles.reset();
     runtime.gui_models.shield_icons.clear();
     runtime.gui_models.trim_icons.clear();
-    runtime.held_viewmodel_source = None;
-    runtime.offhand_viewmodel_source = None;
-    runtime.menu_artwork_set = Default::default();
-    runtime.menu_artwork_loader.invalidate_gallery();
-    runtime.menu_artwork_dirty = true;
-    runtime.preview_dirty = true;
+    runtime.release_server_ui_slots();
+    runtime.hands.held_viewmodel_source = None;
+    runtime.hands.offhand_viewmodel_source = None;
+    runtime.menu.menu_artwork_set = Default::default();
+    runtime.menu.menu_artwork_loader.invalidate_gallery();
+    runtime.menu.menu_artwork_dirty = true;
+    runtime.preview.preview_dirty = true;
     rebuild(runtime);
+    true
 }
 
 /// Rebuilds dynamic pages from immutable base assets so refreshed launcher
@@ -46,20 +52,20 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
     let width = render_model::UI_DYNAMIC_PAGE_SIDE;
     let height = render_model::UI_DYNAMIC_PAGE_SIDE;
     let layer_bytes = (width * height * 4) as usize;
-    let mut rgba8 = if runtime.preview_dirty {
+    let mut rgba8 = if runtime.preview.preview_dirty {
         vec![0; layer_bytes]
     } else {
         Vec::new()
     };
-    let first_dynamic = runtime.textures.dynamic_start();
-    let mut player_preview_page = runtime.player_preview_page;
-    let mut player_preview_icon = runtime.player_preview_icon;
-    let mut left_hand_icon = runtime.left_hand_icon;
-    let mut right_hand_icon = runtime.right_hand_icon;
-    let mut held_viewmodel_icon = runtime.held_viewmodel_icon;
-    let mut offhand_viewmodel_icon = runtime.offhand_viewmodel_icon;
+    let first_dynamic = runtime.images.textures.dynamic_start();
+    let mut player_preview_page = runtime.preview.player_preview_page;
+    let mut player_preview_icon = runtime.preview.player_preview_icon;
+    let mut left_hand_icon = runtime.hands.left_hand_icon;
+    let mut right_hand_icon = runtime.hands.right_hand_icon;
+    let mut held_viewmodel_icon = runtime.hands.held_viewmodel_icon;
+    let mut offhand_viewmodel_icon = runtime.hands.offhand_viewmodel_icon;
 
-    if runtime.preview_dirty {
+    if runtime.preview.preview_dirty {
         player_preview_page = None;
         player_preview_icon = None;
         left_hand_icon = None;
@@ -68,8 +74,8 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
         offhand_viewmodel_icon = None;
     }
 
-    let preview_fits = runtime.preview_dirty
-        && runtime.player_preview_pixels.is_some()
+    let preview_fits = runtime.preview.preview_dirty
+        && runtime.preview.player_preview_pixels.is_some()
         && width >= player_preview::PREVIEW_WIDTH
         && height >= player_preview::PREVIEW_HEIGHT
         && width >= player_preview::HAND_WIDTH.saturating_mul(2)
@@ -95,7 +101,7 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
                     .copy_from_slice(&raster[source_start..source_start + raster_width * 4]);
             }
         };
-        if let Some(rasters) = runtime.player_preview_pixels.as_ref() {
+        if let Some(rasters) = runtime.preview.player_preview_pixels.as_ref() {
             for row in 0..player_preview::PREVIEW_HEIGHT as usize {
                 let source_start = row * player_preview::PREVIEW_WIDTH as usize * 4;
                 let target_start = layer_start + row * texture_width * 4;
@@ -122,8 +128,9 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
         }
         if viewmodel_fits {
             if let Some(main) = runtime
+                .hands
                 .held_viewmodel_source
-                .and_then(|icon| item_viewmodel::render(&runtime.textures, icon, false))
+                .and_then(|icon| item_viewmodel::render(&runtime.images.textures, icon, false))
             {
                 copy_raster(
                     &mut rgba8,
@@ -136,8 +143,9 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
                     Some(item_viewmodel::icon_at(page, item_viewmodel::MAIN_ORIGIN));
             }
             if let Some(offhand) = runtime
+                .hands
                 .offhand_viewmodel_source
-                .and_then(|icon| item_viewmodel::render(&runtime.textures, icon, true))
+                .and_then(|icon| item_viewmodel::render(&runtime.images.textures, icon, true))
             {
                 copy_raster(
                     &mut rgba8,
@@ -188,23 +196,25 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
         });
     }
 
-    let preview = if runtime.preview_dirty {
+    let preview = if runtime.preview.preview_dirty {
         let Ok(page) = UiTexturePage::owned([width, height], rgba8.into()) else {
             return;
         };
         page
     } else {
-        runtime.textures.pages()[first_dynamic].clone()
+        runtime.images.textures.pages()[first_dynamic].clone()
     };
     let mut dynamic = vec![preview];
     let art_start = first_dynamic + render_model::MAX_UI_DYNAMIC_PAGES;
-    let fresh = runtime.menu_artwork_loader.pending();
+    let fresh = runtime.menu.menu_artwork_loader.pending();
     let menu_changed = fresh.is_some();
-    let menu_refs = (menu_changed || runtime.menu_artwork_dirty).then(|| {
-        let relative = fresh.map_or(&runtime.menu_artwork_loader.relative, |packed| &packed.refs);
+    let menu_refs = (menu_changed || runtime.menu.menu_artwork_dirty).then(|| {
+        let relative = fresh.map_or(&runtime.menu.menu_artwork_loader.relative, |packed| {
+            &packed.refs
+        });
         menu_artwork::rebase(relative, art_start as u16)
     });
-    let previous = runtime.textures.pages();
+    let previous = runtime.images.textures.pages();
     // Original skin and model source texels use their own dimensions. Neither page contains an
     // already-projected miniature: geometry is rasterized at the destination's physical size.
     for offset in 1..SESSION_ICON_PAGE {
@@ -221,46 +231,48 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
         };
         dynamic.push(
             page.cloned()
-                .unwrap_or_else(|| runtime.blank_dynamic_page.clone()),
+                .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone()),
         );
     }
     dynamic.push(
         runtime
+            .images
             .session_icons
             .page
             .clone()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone()),
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone()),
     );
-    let glyph_pages = &runtime.session_glyphs.pages;
+    let glyph_pages = &runtime.images.session_glyphs.pages;
     dynamic.extend((0..GLYPH_PAGES).map(|offset| {
         glyph_pages
             .get(offset)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
     let server_pages = runtime.server_ui_pages();
     dynamic.extend((0..SERVER_UI_PAGES).map(|offset| {
         server_pages
             .get(offset)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
     let modal_pages = runtime.screens.mod_ui.experience_modal_pages();
     dynamic.extend((0..MODAL_UI_PAGES).map(|offset| {
         modal_pages
             .get(offset)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
     let mod_pages = runtime.screens.mod_ui.mod_screen_pages();
     dynamic.extend((0..MOD_UI_PAGES).map(|offset| {
         mod_pages
             .get(offset)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
     dynamic.push(
         runtime
+            .text
             .mod_panel_font
             .as_ref()
             .map_or_else(super::mod_panel_font::blank_page, |font| font.page.clone()),
@@ -271,28 +283,28 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
             .particles
             .page
             .clone()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone()),
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone()),
     );
     let shield_pages = runtime.gui_models.shield_icons.pages();
     dynamic.extend((0..render_model::MAX_UI_SHIELD_PAGES).map(|index| {
         shield_pages
             .get(index)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
     let trim_pages = runtime.gui_models.trim_icons.pages();
     dynamic.extend((0..render_model::MAX_UI_TRIM_PAGES).map(|index| {
         trim_pages
             .get(index)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
     let pack_pages = &runtime.gui_models.pack_equipment.pages;
     dynamic.extend((0..render_model::MAX_UI_PACK_EQUIPMENT_PAGES).map(|index| {
         pack_pages
             .get(index)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
     }));
     // Unused art pages keep their old pixels; nothing references them.
     let art_pages = previous
@@ -311,7 +323,14 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
         sheets
             .get(offset)
             .cloned()
-            .unwrap_or_else(|| runtime.blank_dynamic_page.clone())
+            .unwrap_or_else(|| runtime.images.blank_dynamic_page.clone())
+    }));
+    let slots = runtime.server_ui_slot_pages();
+    dynamic.extend((0..render_model::UI_SERVER_IMAGE_PAGES).map(|offset| {
+        slots
+            .get(offset)
+            .cloned()
+            .unwrap_or_else(UiTexturePage::empty_server_image)
     }));
     dynamic.extend(runtime.gui_models.player_layers.pages.iter().cloned());
     dynamic.extend(runtime.gui_models.live_equipment.pages.iter().cloned());
@@ -323,23 +342,22 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
             *page = old.clone();
         }
     }
-    match runtime.textures.replace_dynamic(dynamic) {
+    match runtime.images.textures.replace_dynamic(dynamic) {
         Ok(textures) => {
-            runtime.textures = Arc::new(textures);
-            runtime.player_preview_page = player_preview_page;
-            runtime.player_preview_icon = player_preview_icon;
-            runtime.left_hand_icon = left_hand_icon;
-            runtime.right_hand_icon = right_hand_icon;
-            runtime.held_viewmodel_icon = held_viewmodel_icon;
-            runtime.offhand_viewmodel_icon = offhand_viewmodel_icon;
-            runtime.preview_dirty = false;
+            runtime.images.textures = Arc::new(textures);
+            runtime.preview.player_preview_page = player_preview_page;
+            runtime.preview.player_preview_icon = player_preview_icon;
+            runtime.hands.left_hand_icon = left_hand_icon;
+            runtime.hands.right_hand_icon = right_hand_icon;
+            runtime.hands.held_viewmodel_icon = held_viewmodel_icon;
+            runtime.hands.offhand_viewmodel_icon = offhand_viewmodel_icon;
+            runtime.preview.preview_dirty = false;
             if let Some(refs) = menu_refs {
-                runtime.menu_artwork.refs = refs;
-                runtime.menu_artwork_dirty = false;
-                runtime.refresh_full_res_art();
+                runtime.menu.menu_artwork.refs = refs;
+                runtime.menu.menu_artwork_dirty = false;
             }
             if menu_changed {
-                runtime.menu_artwork_loader.take();
+                runtime.menu.menu_artwork_loader.take();
             }
         }
         Err(reason) => warn_rebuild_failed(&reason),
@@ -365,7 +383,7 @@ mod tests {
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
         let side = render_model::UI_ART_PAGE_SIDE;
         let pixels = vec![91; (side * side * 4) as usize];
-        runtime.menu_artwork_loader.set_pending_fixture(
+        runtime.menu.menu_artwork_loader.set_pending_fixture(
             vec![UiTexturePage::owned([side; 2], pixels.into()).unwrap()],
             std::collections::HashMap::from([(
                 ui_engine::textures::TITLE_KEY.to_owned(),
@@ -377,31 +395,34 @@ mod tests {
                 },
             )]),
         );
-        let previous = runtime.textures.clone();
-        let old_refs = runtime.menu_artwork.refs.clone();
-        runtime.preview_dirty = true;
-        runtime.menu_artwork_dirty = true;
+        let previous = runtime.images.textures.clone();
+        let old_refs = runtime.menu.menu_artwork.refs.clone();
+        runtime.preview.preview_dirty = true;
+        runtime.menu.menu_artwork_dirty = true;
         runtime.gui_models.sources.pages =
             vec![UiTexturePage::owned([1, 1], vec![0; 4].into()).unwrap()];
         rebuild(&mut runtime);
-        assert!(Arc::ptr_eq(&runtime.textures, &previous));
-        assert!(runtime.preview_dirty, "rejected pixels must be retried");
-        assert!(runtime.menu_artwork_dirty);
-        assert_eq!(runtime.menu_artwork.refs, old_refs);
+        assert!(Arc::ptr_eq(&runtime.images.textures, &previous));
         assert!(
-            runtime.menu_artwork_loader.poll(),
+            runtime.preview.preview_dirty,
+            "rejected pixels must be retried"
+        );
+        assert!(runtime.menu.menu_artwork_dirty);
+        assert_eq!(runtime.menu.menu_artwork.refs, old_refs);
+        assert!(
+            runtime.menu.menu_artwork_loader.poll(),
             "rejected artwork stays pending"
         );
         runtime.gui_models.sources.pages.clear();
         rebuild(&mut runtime);
-        assert!(!runtime.preview_dirty);
-        assert!(!runtime.menu_artwork_dirty);
-        assert!(!runtime.menu_artwork_loader.poll());
+        assert!(!runtime.preview.preview_dirty);
+        assert!(!runtime.menu.menu_artwork_dirty);
+        assert!(!runtime.menu.menu_artwork_loader.poll());
         let icon = runtime
             .menu_artwork_icon(ui_engine::textures::TITLE_KEY)
             .unwrap();
         assert_eq!(
-            runtime.textures.pages()[usize::from(icon.page)].pixels()[0],
+            runtime.images.textures.pages()[usize::from(icon.page)].pixels()[0],
             91
         );
     }

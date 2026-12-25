@@ -254,12 +254,9 @@ fn switching_sessions_retires_script_stores_and_keeps_screen_accounting() {
                 3,
                 UiEvent::DataDrivenUi(DataDrivenUiEvent::Store(vec![DataStoreChange::Update(
                     DataStoreUpdate {
-                        store: SCRIPT_STORE.into(),
-                        property: "missing".into(),
-                        path: "value".into(),
+                        variable_name: "minecraft.missing.value".into(),
                         value: DataPrimitive::Bool(true),
-                        property_update_count: 1,
-                        path_update_count: 1,
+                        update_count: 2,
                     },
                 )])),
             ),

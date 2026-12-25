@@ -55,6 +55,11 @@ fn draw_sections(
     if !snapshot.message.is_empty() {
         note(content, &snapshot.message, theme::NEUTRAL80.fill)?;
     }
+    for option in launcher::menu::settings_options::layout::SettingPanel::GlobalResources.options()
+    {
+        content.option(option.id)?;
+    }
+    content.y += content.canvas.r(1.2);
     accordion(
         content,
         &format!("Active packs ({})", snapshot.active.len() + 1),

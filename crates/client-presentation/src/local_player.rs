@@ -9,6 +9,7 @@ use bevy::prelude::{
 use semantic_input::PerspectiveMode;
 use sim::WorldCollisionIdentity;
 
+mod riding;
 mod sleeping;
 
 use crate::camera::{
@@ -39,6 +40,17 @@ pub enum LocalPlayerFrameError {
     NonFiniteFeet,
     InvalidRotation,
     PoseGenerationExhausted,
+}
+
+/// The ray picks follow: the look vector of the angles the client reports, not the exact
+/// camera orientation.
+fn aim_direction(rotation: Quat) -> Vec3 {
+    let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+    let direction = sim::view_direction(
+        -pitch.to_degrees(),
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
+    );
+    Vec3::new(direction.x as f32, direction.y as f32, direction.z as f32)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,7 +210,7 @@ impl LocalPlayerFrameCarrier {
             interaction_eye,
             feet: sample.feet,
             rotation,
-            direction: (rotation * Vec3::NEG_Z).normalize_or_zero(),
+            direction: aim_direction(rotation),
         };
         self.pose_generation = pose_generation;
         self.snapshot = Some(snapshot);
@@ -231,6 +243,9 @@ pub struct LocalViewPose {
     sleeping_camera: bool,
     sleeping_changed: bool,
 }
+
+/// It outlives a session to seed the next one, and each frame replaces its ride offset.
+impl session_scope::ProcessScoped for LocalViewPose {}
 
 /// Keeps complete yaw turns that a quaternion alone cannot represent.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -308,36 +323,6 @@ impl LocalViewPose {
             Some(pose) => pose.feet,
             None => self.feet_translation,
         }
-    }
-
-    /// The eye the camera is drawn from: [`Self::eye_translation`], moved to where a streamed
-    /// mount's frame draws its rider. Never an origin for picks or interactions.
-    #[must_use]
-    pub fn render_eye_translation(self) -> Vec3 {
-        match self.sleeping {
-            Some(pose) => pose.eye,
-            None => self.eye_translation + self.ride_render_offset,
-        }
-    }
-
-    /// The feet the body is drawn at, by the same rule as [`Self::render_eye_translation`].
-    #[must_use]
-    pub fn render_feet_translation(self) -> Vec3 {
-        match self.sleeping {
-            Some(pose) => pose.feet,
-            None => self.feet_translation + self.ride_render_offset,
-        }
-    }
-
-    /// Draws the rider `offset` away from the ticked pose, as streamed mount motion eases it
-    /// between ticks. Presentation only: gameplay reads keep the ticked eye and feet. A
-    /// non-finite offset clears it.
-    pub fn set_ride_render_offset(&mut self, offset: Vec3) {
-        self.ride_render_offset = if offset.is_finite() {
-            offset
-        } else {
-            Vec3::ZERO
-        };
     }
 
     #[must_use]
@@ -492,6 +477,7 @@ pub struct FrozenInteractionOrigin {
     world_collision_identity: WorldCollisionIdentity,
     origin: Vec3,
     direction: Vec3,
+    freeform: bool,
 }
 
 impl FrozenInteractionOrigin {
@@ -539,6 +525,12 @@ impl FrozenInteractionOrigin {
     pub const fn direction(&self) -> Vec3 {
         self.direction
     }
+
+    /// Whether a finger aims this ray instead of the crosshair.
+    #[must_use]
+    pub const fn freeform(&self) -> bool {
+        self.freeform
+    }
 }
 
 /// Frame-frozen interaction/outbound ray. Absence is authoritative after a
@@ -558,6 +550,14 @@ impl InteractionOriginSnapshot {
         }
     }
 
+    /// Aims the frozen interaction along a finger instead of the crosshair.
+    pub fn aim_freeform(&mut self, direction: Vec3) {
+        self.assist_direction(direction);
+        if let Some(ray) = self.0.as_mut() {
+            ray.freeform = true;
+        }
+    }
+
     pub fn publish_from_local_player_frame(&mut self, carrier: &LocalPlayerFrameCarrier) {
         self.0 = carrier.snapshot().map(|frame| FrozenInteractionOrigin {
             session_generation: frame.session_generation(),
@@ -569,6 +569,7 @@ impl InteractionOriginSnapshot {
             world_collision_identity: frame.world_collision_identity().clone(),
             origin: frame.interaction_eye(),
             direction: frame.direction(),
+            freeform: false,
         });
     }
 
@@ -976,3 +977,6 @@ mod sleeping_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod aim_tests;

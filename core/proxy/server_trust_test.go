@@ -2,6 +2,9 @@ package proxy
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"errors"
 	"log/slog"
 	"net/http/httptest"
@@ -36,6 +39,32 @@ func TestServerTrustFileRoundTripsKeys(t *testing.T) {
 	data, _ := os.ReadFile(string(path))
 	if string(data) != `{"keys":["a","b"]}` {
 		t.Fatalf("file = %s, want vanilla's {\"keys\":[...]} shape", data)
+	}
+}
+
+// A trust file that cannot be decoded asks on every join and keeps its contents.
+func TestUndecodableServerTrustFileAsksAndIsKept(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "trusted_server_public_keys.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	trust := &minecraft.FirstUseTrust{
+		Store:   ServerTrustFile(path),
+		Confirm: func(context.Context, string) (bool, error) { asked++; return true, nil },
+		Log:     slog.New(slog.DiscardHandler),
+	}
+	for range 2 {
+		if trusted, err := trust.TrustServer(t.Context(), "http://127.0.0.1:19132", &key.PublicKey); err != nil || !trusted {
+			t.Fatalf("trust = %v, %v; want the confirmed server", trusted, err)
+		}
+	}
+	if data, _ := os.ReadFile(path); asked != 2 || string(data) != "{" {
+		t.Fatalf("asked %d times, file = %q; want 2 and the original contents", asked, data)
 	}
 }
 
@@ -141,7 +170,7 @@ func TestAddressedHTTPServerTrustPromptsOnceAndPersists(t *testing.T) {
 	prompts := NewServerTrustPrompts(log.publish)
 	trust := &minecraft.FirstUseTrust{Store: file, Confirm: prompts.Confirm, Log: slog.New(slog.DiscardHandler)}
 	join := func() error {
-		target, err := resolveUpstreamTarget(t.Context(), address, nil, slog.New(slog.DiscardHandler), trust)
+		target, err := resolveUpstreamTarget(t.Context(), address, nil, slog.New(slog.DiscardHandler), trust, nil)
 		if err != nil {
 			return err
 		}

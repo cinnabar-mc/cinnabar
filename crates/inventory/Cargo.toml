@@ -16,8 +16,6 @@ protocol-ids = { path = "../protocol-ids" }
 simulation-clock = { path = "../simulation-clock" }
 assets = { path = "../assets" }
 protocol = { path = "../protocol" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -26,6 +24,8 @@ tracing.workspace = true
 bytes.workspace = true
 protocol = { path = "../protocol", features = ["test-support"] }
 render-api = { path = "../render-api" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 test-alloc = { path = "../test-alloc" }
 
 [lints]

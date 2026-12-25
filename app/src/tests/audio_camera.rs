@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use {
     crate::{
         local_player::{publish_local_player_frame, resolve_camera_pose},
-        runtime::world::ClientWorld,
+        runtime::telemetry::{local_subject_column, update_visibility_diagnostics},
     },
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::environment::WorldClock,
@@ -18,6 +18,8 @@ use {
             publish_interaction_origin,
         },
     },
+    render_scene::VisibilityDiagnosticsInput,
+    session_world::{ClientWorld, visibility::CaveVisibilityCache},
 };
 
 struct EmptyWorld;
@@ -31,7 +33,7 @@ impl sim::CollisionWorld for EmptyWorld {
 }
 fn camera_app() -> App {
     let mut world = ClientWorld::new(Arc::new(assets::RuntimeAssets::diagnostic()));
-    world.stream = Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+    world.set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
         dimension: 0,
         local_player_runtime_id: 1,
         local_player_unique_id: 1,
@@ -42,7 +44,7 @@ fn camera_app() -> App {
     }));
     let collisions = PhysicsCollisionRegistries::bind_coherent_assets(
         assets::pinned_block_registry_bytes(),
-        include_bytes!("../../../crates/assets/data/block-physics-v2225.bin"),
+        include_bytes!("../../../crates/assets/data/block-physics-v2259.bin"),
         Path::new("fixture.preg"),
         Path::new("fixture.mcbea"),
         assets::active_content_registry_protocol(),
@@ -191,7 +193,7 @@ fn session_removal_and_real_physics_reset_withhold_receipt_until_valid_observati
             .published()
             .is_some()
     );
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     assert!(
         app.world()
@@ -205,7 +207,7 @@ fn session_removal_and_real_physics_reset_withhold_receipt_until_valid_observati
 struct ReplaceAfterWriter(bool);
 fn replace_after_writer(mut flag: ResMut<ReplaceAfterWriter>, mut world: ResMut<ClientWorld>) {
     if std::mem::take(&mut flag.0) {
-        world.stream = Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        world.set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
             local_player_unique_id: 1,
@@ -335,7 +337,7 @@ fn sub_chunk_origin_uses_published_third_person_camera_without_a_new_physics_tic
         (position.z.floor() as i32).div_euclid(16),
     ];
     let owner = app.world().resource::<ClientWorld>();
-    let stream = owner.stream.as_ref().unwrap();
+    let stream = owner.stream().unwrap();
     let publication = app.world().resource::<CameraPublicationAttempt>();
     let session = app.world().resource::<WorldClock>().session_generation();
     assert_eq!(
@@ -351,11 +353,7 @@ fn sub_chunk_origin_uses_published_third_person_camera_without_a_new_physics_tic
     assert_eq!(publication.published().unwrap().tick, tick);
     assert_eq!(
         sub_chunk_request_center(
-            app.world()
-                .resource::<ClientWorld>()
-                .stream
-                .as_ref()
-                .unwrap(),
+            app.world().resource::<ClientWorld>().stream().unwrap(),
             Some(publication),
             session,
             [3_000.0; 3]
@@ -374,8 +372,7 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
     let session = app.world().resource::<WorldClock>().session_generation();
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             1,
@@ -387,7 +384,7 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
         )
         .unwrap();
     let world = app.world().resource::<ClientWorld>();
-    let stream = world.stream.as_ref().unwrap();
+    let stream = world.stream().unwrap();
     let publication = app.world().resource::<CameraPublicationAttempt>();
     let actor = [-0.1, f32::NAN, -16.1];
     assert_eq!(
@@ -408,8 +405,7 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
             replacement
                 .world()
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .unwrap(),
             Some(publication),
             session,
@@ -432,34 +428,37 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
     );
 }
 
-/// Publication stays on the completed subject frame even when the camera is moved later.
-#[cfg(feature = "acceptance")]
+/// The witness column stays on the completed subject frame even when the camera is moved later.
 #[test]
-fn publication_column_reads_the_frozen_subject_instead_of_the_mutable_camera() {
+fn visibility_witness_column_reads_the_frozen_subject_instead_of_the_mutable_camera() {
     let mut app = camera_app();
+    app.init_resource::<CaveVisibilityCache>()
+        .insert_resource(VisibilityDiagnosticsInput::new(true));
     let camera = app
         .world_mut()
         .spawn((FlyCamera::default(), Transform::default()))
         .id();
     app.update();
     let carrier = app.world().resource::<LocalPlayerFrameCarrier>();
-    let eye = carrier.snapshot().unwrap().eye();
-    let expected = crate::runtime::telemetry::local_subject_column(0, eye);
+    let subject = local_subject_column(0, carrier.snapshot().unwrap().eye());
+    assert!(subject.is_some());
+    let moved = Vec3::splat(2000.0);
+    assert_ne!(subject, local_subject_column(0, moved));
     app.world_mut()
         .entity_mut(camera)
         .get_mut::<Transform>()
         .unwrap()
-        .translation = Vec3::splat(2000.0);
+        .translation = moved;
+    app.world_mut()
+        .run_system_cached(update_visibility_diagnostics)
+        .unwrap();
+
+    let mut expected = VisibilityDiagnosticsInput::new(true);
+    expected.set_witness_column(subject);
+    expected.advance([], []);
     assert_eq!(
-        crate::runtime::telemetry::publication_subject_column(
-            0,
-            app.world().resource::<LocalPlayerFrameCarrier>()
-        ),
+        *app.world().resource::<VisibilityDiagnosticsInput>(),
         expected
-    );
-    assert_ne!(
-        expected,
-        crate::runtime::telemetry::local_subject_column(0, Vec3::splat(2000.0))
     );
 }
 

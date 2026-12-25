@@ -11,6 +11,15 @@ use ui::{
 use super::UiRuntime;
 
 impl UiRuntime {
+    /// Discards suggestions and usage for a draft that was submitted or dismissed.
+    pub(super) fn clear_chat_completion(&mut self) {
+        self.session.chat_autocomplete.clear();
+        self.session.pending_chat_autocomplete_request = None;
+        self.session.chat_usage_hint = None;
+        self.session.chat_tab_cycling = false;
+        self.session.chat_tab_start = None;
+    }
+
     /// Completes `request` against the catalog snapshot; false when it was stale or invalid.
     pub fn complete_chat_autocomplete(
         &mut self,

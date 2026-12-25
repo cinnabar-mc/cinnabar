@@ -63,6 +63,14 @@ impl ResolvedPaletteEntry {
         self.flags.contains(BlockFlags::CUBE_GEOMETRY)
             || matches!(self.kind, VisualKind::Diagnostic)
     }
+
+    /// Whether a voxel holding only this entry fully occludes its faces, as its
+    /// [`ResolvedContributors::geometry_entry`] would answer.
+    const fn occludes_alone(&self) -> bool {
+        matches!(self.contributor_role, ContributorRole::Primary)
+            && self.flags.contains(BlockFlags::OCCLUDES_FULL_FACE)
+            && !self.flags.contains(BlockFlags::AIR)
+    }
 }
 
 /// Palette-native contributors resolved for one sub-chunk coordinate.
@@ -234,6 +242,8 @@ struct DecodedVoxels {
     shelters: Vec<bool>,
     /// Whether [`PaletteFacts::model_entries_at`] holds a model-template contributor.
     model_candidates: Vec<bool>,
+    /// Cached [`PaletteFacts::model_entries_at`] answers per distinct voxel state.
+    model_entries: Vec<[Option<ResolvedPaletteEntry>; 2]>,
 }
 
 /// Largest table of layer-index combinations a section decodes into; larger palettes keep the
@@ -259,6 +269,7 @@ impl PaletteScratch {
             + self.decoded.entries.capacity() * size_of::<ResolvedPaletteEntry>()
             + self.decoded.shelters.capacity() * size_of::<bool>()
             + self.decoded.model_candidates.capacity() * size_of::<bool>()
+            + self.decoded.model_entries.capacity() * size_of::<[Option<ResolvedPaletteEntry>; 2]>()
             + self.indices.capacity() * size_of::<u16>()
             + self.answer_of.capacity() * size_of::<u16>()
     }
@@ -273,6 +284,7 @@ impl PaletteScratch {
         reset_buffer(&mut self.decoded.entries, palette);
         reset_buffer(&mut self.decoded.shelters, palette);
         reset_buffer(&mut self.decoded.model_candidates, palette);
+        reset_buffer(&mut self.decoded.model_entries, palette);
         reset_buffer(&mut self.indices, SIDE * SIDE * SIDE);
         reset_buffer(&mut self.answer_of, MAX_DECODED_COMBINATIONS);
     }
@@ -394,6 +406,7 @@ impl<'a> PaletteFacts<'a> {
         decoded.entries.clear();
         decoded.shelters.clear();
         decoded.model_candidates.clear();
+        decoded.model_entries.clear();
         let mut radix = 1_u16;
         for storage in storages.iter() {
             if !unpack_indices(storage, &mut self.scratch.indices) {
@@ -414,12 +427,11 @@ impl<'a> PaletteFacts<'a> {
                 self.scratch.answer_of[key] = decoded.entries.len() as u16;
                 decoded.entries.push(self.at(x, y, z));
                 decoded.shelters.push(self.seasonal_shelters_at(x, y, z));
-                decoded.model_candidates.push(
-                    self.model_entries_at(x, y, z)
-                        .into_iter()
-                        .flatten()
-                        .any(is_model_entry),
-                );
+                let model_entries = self.model_entries_at(x, y, z);
+                decoded
+                    .model_candidates
+                    .push(model_entries.into_iter().flatten().any(is_model_entry));
+                decoded.model_entries.push(model_entries);
             }
             *voxel = self.scratch.answer_of[key];
         }
@@ -509,7 +521,16 @@ impl<'a> PaletteFacts<'a> {
         }
     }
 
-    fn contributors_at(&self, x: usize, y: usize, z: usize) -> ResolvedContributors {
+    /// Whether any resolved palette entry satisfies `pred`.
+    pub(crate) fn has_liquid_entry(&self, pred: impl FnMut(ResolvedPaletteEntry) -> bool) -> bool {
+        match &self.source {
+            PaletteSource::Air => false,
+            PaletteSource::Uniform(contributors) => contributors.liquid_entry().is_some_and(pred),
+            PaletteSource::Mixed(_) => self.scratch.entries.iter().copied().any(pred),
+        }
+    }
+
+    pub(crate) fn contributors_at(&self, x: usize, y: usize, z: usize) -> ResolvedContributors {
         match &self.source {
             PaletteSource::Air => ResolvedContributors::default(),
             PaletteSource::Uniform(contributors) => *contributors,
@@ -540,6 +561,9 @@ impl<'a> PaletteFacts<'a> {
         y: usize,
         z: usize,
     ) -> [Option<ResolvedPaletteEntry>; 2] {
+        if let Some((decoded, slot)) = self.decoded_slot(x, y, z) {
+            return decoded.model_entries[slot];
+        }
         let contributors = self.contributors_at(x, y, z);
         [contributors.primary, contributors.extra_model]
     }
@@ -573,6 +597,94 @@ impl<'a> PaletteFacts<'a> {
         }
     }
 
+    /// The class every voxel's [`Self::at`] answer shares, when a decoded section has just one.
+    pub(crate) fn shared_class<T: PartialEq>(
+        &self,
+        classify: impl Fn(&ResolvedPaletteEntry) -> T,
+    ) -> Option<T> {
+        if !self.decoded {
+            return None;
+        }
+        let (first, rest) = self.scratch.decoded.entries.split_first()?;
+        let class = classify(first);
+        rest.iter()
+            .all(|entry| classify(entry) == class)
+            .then_some(class)
+    }
+
+    /// Packs both classes of every voxel's [`Self::at`] answer into Y columns, indexed `[x][z]`
+    /// with bit `y` for height `y`.
+    pub(crate) fn y_columns(
+        &self,
+        classify: impl Fn(&ResolvedPaletteEntry) -> [bool; 2],
+    ) -> [[[u64; SIDE]; SIDE]; 2] {
+        let mut columns = [[[0; SIDE]; SIDE]; 2];
+        if !self.decoded {
+            self.for_each_voxel_class(classify, |x, y, z, [low, high]| {
+                if low {
+                    columns[0][x][z] |= 1 << y;
+                }
+                if high {
+                    columns[1][x][z] |= 1 << y;
+                }
+            });
+            return columns;
+        }
+        let decoded = &self.scratch.decoded;
+        let classes = decoded
+            .entries
+            .iter()
+            .map(|entry| {
+                let [low, high] = classify(entry);
+                u64::from(low) | u64::from(high) << 32
+            })
+            .collect::<Vec<_>>();
+        for (column, voxels) in decoded.voxels.as_chunks::<SIDE>().0.iter().enumerate() {
+            let packed = voxels.iter().enumerate().fold(0, |packed, (y, &slot)| {
+                packed | classes[usize::from(slot)] << y
+            });
+            let (x, z) = (column / SIDE, column % SIDE);
+            columns[0][x][z] = packed & u64::from(u32::MAX);
+            columns[1][x][z] = packed >> 32;
+        }
+        columns
+    }
+
+    /// Keeps bit `u` of row `v` of `wanted` where the voxel at `coordinate(u, v)` fully occludes
+    /// its faces, as [`Self::at`] answers it. Only wanted voxels are resolved, and a section of
+    /// one layer reads only its packed indices.
+    pub(crate) fn occluding_rows(
+        &self,
+        wanted: [u16; SIDE],
+        coordinate: impl Fn(usize, usize) -> [usize; 3],
+    ) -> [u16; SIDE] {
+        let occludes =
+            |entry: ResolvedPaletteEntry| entry.flags.contains(BlockFlags::OCCLUDES_FULL_FACE);
+        match &self.source {
+            PaletteSource::Air => [0; SIDE],
+            PaletteSource::Uniform(contributors) => {
+                if occludes(contributors.geometry_entry()) {
+                    wanted
+                } else {
+                    [0; SIDE]
+                }
+            }
+            PaletteSource::Mixed(_) if !self.scratch.entries.iter().copied().any(occludes) => {
+                [0; SIDE]
+            }
+            PaletteSource::Mixed([storage]) => filter_rows(wanted, |u, v| {
+                let [x, y, z] = coordinate(u, v);
+                packed_palette_index(storage, x, y, z)
+                    .and_then(|index| self.scratch.entries.get(index))
+                    .is_some_and(ResolvedPaletteEntry::occludes_alone)
+            }),
+            PaletteSource::Mixed(_) => filter_rows(wanted, |u, v| {
+                let [x, y, z] = coordinate(u, v);
+                occludes(self.at(x, y, z))
+            }),
+        }
+    }
+
     /// Resolves the surface used by cube visibility and neighbour occlusion.
     pub(crate) fn at(&self, x: usize, y: usize, z: usize) -> ResolvedPaletteEntry {
         if let Some((decoded, slot)) = self.decoded_slot(x, y, z) {
@@ -592,6 +704,21 @@ impl<'a> PaletteFacts<'a> {
         }
         contributors.geometry_entry()
     }
+}
+
+/// Keeps bit `u` of row `v` where `keep(u, v)`, asking only about set bits.
+fn filter_rows(mut rows: [u16; SIDE], keep: impl Fn(usize, usize) -> bool) -> [u16; SIDE] {
+    for (v, row) in rows.iter_mut().enumerate() {
+        let mut unread = *row;
+        while unread != 0 {
+            let u = unread.trailing_zeros() as usize;
+            unread &= unread - 1;
+            if !keep(u, v) {
+                *row &= !(1 << u);
+            }
+        }
+    }
+    rows
 }
 
 /// A contributor the model pass tessellates: a crossed or model visual with a template.

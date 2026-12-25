@@ -1,12 +1,58 @@
-//! Bounded comparison of retained item user data.
+//! Admission and bounded comparison of item user data.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use bedrock_protocol_1_26_60::wire::MAX_NBT_DEPTH;
+use bedrock_protocol_1_26_70::wire::{self, MAX_NBT_DEPTH};
 use sha2::{Digest, Sha256};
 
+use super::nbt_edit::EMPTY_USER_DATA;
 use super::{read_i32_le, read_u8, read_u16_le, skip_le_payload, skip_le_string};
+
+/// Received items whose user data was replaced since the client started.
+static UNREADABLE_USER_DATA: AtomicU64 = AtomicU64::new(0);
+
+/// The user data an item received from the server keeps. A length prefix frames the data, so
+/// unreadable contents leave the rest of the packet intact: they are counted, logged at each
+/// doubling of the count, and replaced with an empty buffer. Every item may carry that one, while
+/// an envelope needs a blocking tick for shields, which cannot be told apart here.
+pub(crate) fn readable_user_data(extra: &[u8]) -> &[u8] {
+    let Err(reason) = check_user_data(extra) else {
+        return extra;
+    };
+    let total = UNREADABLE_USER_DATA.fetch_add(1, Ordering::Relaxed) + 1;
+    if total.is_power_of_two() {
+        tracing::warn!(
+            reason,
+            bytes = extra.len(),
+            total,
+            "dropping unreadable item user data"
+        );
+    }
+    &[]
+}
+
+/// Checks the marker and the compound it may introduce. The block lists and shield tick that
+/// follow stay unchecked.
+fn check_user_data(extra: &[u8]) -> Result<(), &'static str> {
+    if extra.is_empty() {
+        return Ok(());
+    }
+    let marker = extra.first_chunk().ok_or("truncated marker")?;
+    match i16::from_le_bytes(*marker) {
+        0 => Ok(()),
+        -1 => match extra.get(2) {
+            None => Err("missing version"),
+            Some(1) => wire::Reader::new(&extra[3..])
+                .read_nbt(wire::NbtVariant::Persistent)
+                .map(|_| ())
+                .map_err(|_| "malformed compound"),
+            Some(_) => Err("unsupported version"),
+        },
+        _ => Err("unknown marker"),
+    }
+}
 
 /// Compares typed NBT independently of compound order and restriction-list order.
 /// Restriction names are compared directly; resolving block-name aliases needs a block registry.
@@ -15,6 +61,31 @@ use super::{read_i32_le, read_u8, read_u16_le, skip_le_payload, skip_le_string};
 pub fn item_user_data_equal(left: &[u8], right: &[u8]) -> Option<bool> {
     let (left, right) = (read_extra(left)?, read_extra(right)?);
     Some(left.0.reflexive && right.0.reflexive && left == right)
+}
+
+/// Whether `extra` is one complete item user-data envelope: an optional compound, both
+/// restriction lists and at most a shield's blocking tick, with nothing left over.
+#[must_use]
+pub(crate) fn item_user_data_complete(extra: &[u8]) -> bool {
+    read_extra(extra).is_some()
+}
+
+/// Digests one complete envelope so that data [`item_user_data_equal`] calls equal shares a
+/// digest. Unlike that comparison, data holding a NaN matches itself.
+#[must_use]
+pub(crate) fn item_user_data_identity(extra: &[u8]) -> Option<[u8; 32]> {
+    let (value, place, destroy, blocking) = read_extra(extra)?;
+    let mut hash = Sha256::new();
+    hash.update(value.digest);
+    for names in [place, destroy] {
+        hash.update((names.len() as u32).to_le_bytes());
+        for name in names {
+            hash.update((name.len() as u32).to_le_bytes());
+            hash.update(name);
+        }
+    }
+    hash.update(blocking.to_le_bytes());
+    Some(hash.finalize().into())
 }
 
 /// One of the two block-restriction lists that trail an item's user-data compound.
@@ -37,7 +108,7 @@ pub fn item_block_list(extra: &[u8], list: ItemBlockList) -> Option<Vec<Cow<'_, 
         return None;
     }
     let extra: &[u8] = if extra.is_empty() {
-        &super::nbt_edit::EMPTY_USER_DATA
+        &EMPTY_USER_DATA
     } else {
         extra
     };
@@ -88,7 +159,7 @@ fn read_extra(extra: &[u8]) -> Option<Extra<'_>> {
         return None;
     }
     let extra: &[u8] = if extra.is_empty() {
-        &super::nbt_edit::EMPTY_USER_DATA
+        &EMPTY_USER_DATA
     } else {
         extra
     };

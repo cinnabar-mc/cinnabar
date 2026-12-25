@@ -12,7 +12,8 @@
 
 use std::collections::VecDeque;
 
-use super::ActorStore;
+use super::{ActorStore, HashMap};
+use crate::Presented;
 
 /// Server ticks the drawn cart trails the phase-locked arrival of a position; it covers the
 /// frames a packet can arrive late and matches the lag of the three-tick easing it replaces.
@@ -103,45 +104,84 @@ impl MountPlayback {
     }
 }
 
+/// Every cart's recent positions, the clock they are stamped on and the cart drawn from them.
+#[derive(Debug, Default)]
+pub(super) struct MountPlaybacks {
+    carts: HashMap<u64, MountPlayback>,
+    /// Actor ticks staged so far.
+    motion_ticks: u64,
+    /// The point of the current frame between ticks.
+    motion_partial: f64,
+    /// The cart whose drawn position the playback currently sets.
+    drawn: Option<u64>,
+}
+
+impl MountPlaybacks {
+    /// Advances the clock by the actor ticks a frame stages.
+    pub(super) fn advance(&mut self, ticks: u32) {
+        self.motion_ticks += u64::from(ticks);
+    }
+
+    fn now(&self) -> f64 {
+        self.motion_ticks as f64 + self.motion_partial
+    }
+
+    /// Records a position the cart `runtime_id` streamed; a teleport starts its playback over.
+    pub(super) fn record(&mut self, runtime_id: u64, teleported: bool, position: [f32; 3]) {
+        let now = self.now();
+        let playback = self.carts.entry(runtime_id).or_default();
+        if teleported {
+            playback.clear();
+        }
+        playback.record(now, position);
+    }
+}
+
 impl ActorStore {
     /// Draws the cart `rider_unique_id` rides from its playback at `partial_tick` of the way
     /// through the actor clock's tick, and every other cart from its eased ticks. Call it once
     /// per frame after staging the frame's motion; the rider's seat and the cart then draw from
     /// the same position.
     pub(crate) fn play_back_mounts(&mut self, partial_tick: f32, rider_unique_id: i64) {
-        self.motion_partial = f64::from(partial_tick.clamp(0.0, 1.0));
-        if let Some(runtime_id) = self.played_back_mount.take()
-            && let Some(actor) = self.actors.get_mut(&runtime_id)
-        {
-            actor.status.render_position = None;
-        }
+        self.mount_playback.motion_partial = f64::from(partial_tick.clamp(0.0, 1.0));
         let actors = &self.actors;
         self.mount_playback
+            .carts
             .retain(|runtime_id, _| actors.contains_key(runtime_id));
-        let Some(ridden) = self.ridden_unique_id(rider_unique_id) else {
-            return;
-        };
-        // A cart that is itself seated follows its own mount.
-        if self.rider_to_ridden.contains_key(&ridden) {
-            return;
+        let ridden = self.ridden_cart_playback(rider_unique_id);
+        let drawn = ridden.map(|(runtime_id, _)| runtime_id);
+        let previous = std::mem::replace(&mut self.mount_playback.drawn, drawn);
+        if let Some(released) = previous.filter(|_| previous != drawn) {
+            self.draw_cart_at(released, None);
         }
-        let Some(&runtime_id) = self.unique_to_runtime.get(&ridden) else {
-            return;
-        };
-        let now = self.motion_ticks as f64 + self.motion_partial;
-        let Some(position) = self
-            .mount_playback
-            .get(&runtime_id)
-            .and_then(|playback| playback.position_at(now))
-        else {
-            return;
-        };
-        if let Some(actor) = self.actors.get_mut(&runtime_id)
-            && actor.is_minecart()
-        {
-            actor.status.render_position = Some(position);
-            self.played_back_mount = Some(runtime_id);
+        if let Some((runtime_id, position)) = ridden {
+            self.draw_cart_at(runtime_id, Some(Presented::new(position)));
         }
+    }
+
+    /// The cart `rider_unique_id` rides and where its playback draws it now. A cart that is
+    /// itself seated follows its own mount instead.
+    fn ridden_cart_playback(&self, rider_unique_id: i64) -> Option<(u64, [f32; 3])> {
+        let ridden = self.ridden_unique_id(rider_unique_id)?;
+        if self.riding.rider_to_ridden.contains_key(&ridden) {
+            return None;
+        }
+        let runtime_id = *self.unique_to_runtime.get(&ridden)?;
+        if !self.actors.get(&runtime_id)?.is_minecart() {
+            return None;
+        }
+        let playback = self.mount_playback.carts.get(&runtime_id)?;
+        let position = playback.position_at(self.mount_playback.now())?;
+        Some((runtime_id, position))
+    }
+
+    /// Sets where a cart draws, keeping its presentation revision while that is unchanged.
+    fn draw_cart_at(&mut self, runtime_id: u64, position: Option<Presented<[f32; 3]>>) {
+        self.actors.update(runtime_id, |actor| {
+            let changed = actor.status.render_position != position;
+            actor.status.render_position = position;
+            (changed, ())
+        });
     }
 }
 

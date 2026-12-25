@@ -1,8 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
-use hashbrown::HashMap;
-
-use super::{ChunkStore, Revised};
+use super::{ChunkStore, ColumnMap, Revised};
 use crate::{
     BlockUpdate, ChunkCollisionRevision, ChunkKey, CollisionRevisionError, DecodeError,
     DecodedLevelChunk, MutationError, RawBlockIds, SubChunkKey,
@@ -75,9 +73,9 @@ fn parallel_stores_share_unique_process_identity_space() {
 fn exhausted_loaded_store(key: ChunkKey) -> ChunkStore {
     ChunkStore {
         chunks: Revised::default(),
-        loaded_chunks: Revised(BTreeSet::from([key])),
+        loaded_chunks: Revised(ColumnMap::from([(key, ())])),
         authoritative_sub_chunks: Revised::default(),
-        collision_revisions: Revised(HashMap::from([(
+        collision_revisions: Revised(ColumnMap::from([(
             key,
             ChunkCollisionRevision {
                 chunk: key,
@@ -147,9 +145,9 @@ fn batch_reservation_is_atomic_and_assigns_sorted_columns() {
     let allocator = Arc::new(CollisionRevisionAllocator::with_next(u64::MAX));
     let mut store = ChunkStore {
         chunks: Revised::default(),
-        loaded_chunks: Revised(BTreeSet::from([first_chunk, second_chunk])),
+        loaded_chunks: Revised(ColumnMap::from([(first_chunk, ()), (second_chunk, ())])),
         authoritative_sub_chunks: Revised::default(),
-        collision_revisions: Revised(HashMap::from([
+        collision_revisions: Revised(ColumnMap::from([
             (
                 first_chunk,
                 ChunkCollisionRevision {
@@ -202,7 +200,7 @@ fn successful_batch_assigns_revisions_in_sorted_column_order() {
     let second = SubChunkKey::from_chunk(second_chunk, 0);
     let mut store = ChunkStore {
         chunks: Revised::default(),
-        loaded_chunks: Revised(BTreeSet::from([first_chunk, second_chunk])),
+        loaded_chunks: Revised(ColumnMap::from([(first_chunk, ()), (second_chunk, ())])),
         authoritative_sub_chunks: Revised::default(),
         collision_revisions: Revised::default(),
         collision_generation: 0,

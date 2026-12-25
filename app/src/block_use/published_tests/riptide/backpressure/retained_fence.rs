@@ -17,12 +17,11 @@ fn hide_selection(world: &mut World) {
     let ui = world.resource::<UiRuntimeResource>();
     assert!(client_interaction::block_use::verified_use_selection(player, ui).is_none());
     let stream = world
-        .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .resource::<session_world::ClientWorld>()
+        .stream()
         .unwrap();
     assert!(
-        client_interaction::item_use::selection::selected_riptide_use(player, stream, true)
+        gameplay::item_use::selection::selected_riptide_use(player, stream.authority(), true)
             .is_none()
     );
 }

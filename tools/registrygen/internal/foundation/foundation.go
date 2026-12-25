@@ -135,7 +135,7 @@ func validateFoundationFields(foundation registryFoundation) error {
 		Biome: fmt.Sprintf("crates/assets/data/biome-registry-v%d.bin", shared.ProtocolVersion),
 	}
 	if foundation.Outputs != wantOutputs {
-		return errors.New("registry foundation outputs must use the exact v2225 filenames")
+		return errors.New("registry foundation outputs must use the exact v2259 filenames")
 	}
 	if err := validateFoundationSources(foundation.Sources); err != nil {
 		return err

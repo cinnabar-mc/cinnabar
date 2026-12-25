@@ -290,6 +290,24 @@ fn scalar_components_payload_is_not_admitted_as_empty_facts() {
     assert!(parse_components(&root).is_none());
 }
 
+#[test]
+fn a_repairable_component_is_reported_as_declared() {
+    let facts = |components: &[Vec<u8>]| {
+        parse_components(&compound("", &[compound("components", components)])).unwrap()
+    };
+    assert!(!facts(&[]).repairable_declared);
+    assert!(facts(&[compound("minecraft:repairable", &[])]).repairable_declared);
+}
+
+#[test]
+fn a_throwable_component_is_reported_as_declared() {
+    let facts = |components: &[Vec<u8>]| {
+        parse_components(&compound("", &[compound("components", components)])).unwrap()
+    };
+    assert!(!facts(&[]).throwable);
+    assert!(facts(&[compound("minecraft:throwable", &[])]).throwable);
+}
+
 // Dragonfly's custom-item layout: properties nested under item_properties.
 #[test]
 fn fuel_duration_distinguishes_zero_missing_and_malformed_data() {
@@ -352,6 +370,35 @@ fn wearable_protection_retains_zero_and_rejects_invalid_or_missing_values() {
     }
     let absent = compound("", &[compound("components", &[])]);
     assert!(!parse_components(&absent).unwrap().wearable_declared);
+}
+
+#[test]
+fn damage_component_keeps_only_whole_nonnegative_values() {
+    let damage = |entry: Vec<u8>| {
+        let payload = compound("", &[compound("components", &[entry])]);
+        parse_components(&payload).unwrap().damage
+    };
+    let value = |field: Vec<u8>| compound("minecraft:damage", &[field]);
+    assert_eq!(damage(value(int("value", 4))), Some(4));
+    assert_eq!(damage(int("minecraft:damage", 0)), Some(0));
+    assert_eq!(damage(value(float("value", 3.0))), Some(3));
+    assert_eq!(damage(value(float("value", 2.5))), None);
+    assert_eq!(damage(value(int("value", -1))), None);
+    assert_eq!(damage(value(string("value", "4"))), None);
+    assert_eq!(damage(compound("minecraft:damage", &[])), None);
+    assert_eq!(damage(int("unrelated", 4)), None);
+}
+
+#[test]
+fn damage_falls_back_to_item_properties_below_the_component() {
+    let damage = |entries: &[Vec<u8>]| {
+        let payload = compound("", &[compound("components", entries)]);
+        parse_components(&payload).unwrap().damage
+    };
+    let properties = compound("item_properties", &[int("damage", 6)]);
+    let component = compound("minecraft:damage", &[int("value", 4)]);
+    assert_eq!(damage(std::slice::from_ref(&properties)), Some(6));
+    assert_eq!(damage(&[properties, component]), Some(4));
 }
 
 #[test]
@@ -516,6 +563,27 @@ fn custom_content_stack_component_retains_its_own_value_with_property_precedence
     assert_eq!(components.max_stack_size, Some(64));
     assert_eq!(components.max_stack_size_component, Some(1));
     assert!(!components.stack_capacity_ambiguous);
+}
+
+#[test]
+fn plain_item_stack_component_reads_only_the_low_byte_of_a_direct_int() {
+    let parse = |entry: Vec<u8>| {
+        parse_components(&compound("", &[compound("components", &[entry])]))
+            .unwrap()
+            .max_stack_size_component
+    };
+    assert_eq!(parse(int("minecraft:max_stack_size", 1)), Some(1));
+    assert_eq!(parse(int("minecraft:max_stack_size", 257)), Some(1));
+    assert_eq!(parse(int("minecraft:max_stack_size", 256)), None);
+    assert_eq!(parse(byte("minecraft:max_stack_size", 16)), None);
+    assert_eq!(
+        parse(compound("minecraft:max_stack_size", &[byte("value", 16)])),
+        None
+    );
+    assert_eq!(
+        parse(compound("minecraft:max_stack_size", &[int("value", 16)])),
+        None
+    );
 }
 
 #[test]

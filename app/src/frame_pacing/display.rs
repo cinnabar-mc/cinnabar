@@ -12,6 +12,7 @@ pub(super) fn window_display_timing(window: &winit::window::Window) -> DisplayTi
         refresh: window
             .current_monitor()
             .and_then(|monitor| monitor.refresh_rate_millihertz())
+            .or_else(client_shell::platform_text::display_refresh_millihertz)
             .and_then(FrameRate::from_millihertz),
         vrr: VrrStatus::Unknown,
     }

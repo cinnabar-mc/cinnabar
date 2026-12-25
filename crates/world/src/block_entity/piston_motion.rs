@@ -43,6 +43,16 @@ impl PistonStep {
     pub fn moved(self) -> bool {
         self.progress != self.last_progress
     }
+
+    /// The step a piston shows while it moves the actors in its way: native holds it at the
+    /// progress before the update.
+    #[must_use]
+    pub fn settled(self) -> Self {
+        Self {
+            last_progress: self.progress,
+            ..self
+        }
+    }
 }
 
 impl PistonMotion {
@@ -58,6 +68,11 @@ impl PistonMotion {
     /// The state the server last reported.
     pub(crate) const fn state(&self) -> u8 {
         self.state
+    }
+
+    /// Whether the reported state is an end of the motion rather than a motion toward one.
+    pub(crate) const fn reports_rest(&self) -> bool {
+        matches!(self.state, RETRACTED | EXPANDED)
     }
 
     /// The motion after `state` arrives once the client has simulated `tick`.

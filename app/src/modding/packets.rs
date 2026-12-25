@@ -1,11 +1,14 @@
 //! Prepared packet mods belong to new network sessions, never the frame callback host.
 
 use super::registration::{Entry, RegisteredHost, Retired, Watcher};
+use crate::runtime::network::session::packet_capture_choice;
 use bevy::prelude::*;
 use client_extensions::modding::packet_relay::{PacketModLoader, PacketModSelection};
+use launcher::menu::settings_options::{SETTINGS_FILE, SettingsOptions};
 use mod_host::packet_mod::CompiledPacketMod;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -29,6 +32,11 @@ pub(crate) struct PacketMods {
     environment_selected: bool,
     retired: Vec<Arc<CompiledPacketMod>>,
     pub(super) panel: super::packet_panel::State,
+    /// Advances whenever what [`Self::authorize`] reads or decides changes: the programs, their
+    /// authorization, the selection or the developer fallback. Writers compare first.
+    revision: u64,
+    /// The entry list and revision of the last [`Self::authorize_shared`] that ran.
+    authorized_for: Option<(Arc<[Entry]>, u64)>,
 }
 
 /// Starts compilation for an explicitly selected developer packet mod before the first join.
@@ -43,6 +51,33 @@ pub(crate) fn from_environment() -> PacketMods {
         mods.select_environment(selection);
     }
     mods
+}
+
+/// Withholds the blob cache from sessions that record their packets or run with
+/// [`client_session::markers::DISABLE_CHUNK_CACHE`], so servers send complete chunks.
+pub(crate) fn complete_chunk_cache(
+    cache: &client_runtime::blob_cache::ClientBlobCacheOwner,
+    record_setting: bool,
+) -> client_runtime::blob_cache::ClientBlobCacheOwner {
+    complete_chunk_cache_for(
+        cache,
+        std::env::var_os(client_session::markers::PACKET_CAPTURE).as_deref(),
+        std::env::var_os(client_session::markers::DISABLE_CHUNK_CACHE).as_deref(),
+        record_setting,
+    )
+}
+
+/// [`complete_chunk_cache`] for given variable values.
+pub(crate) fn complete_chunk_cache_for(
+    cache: &client_runtime::blob_cache::ClientBlobCacheOwner,
+    capture: Option<&OsStr>,
+    disable: Option<&OsStr>,
+    record_setting: bool,
+) -> client_runtime::blob_cache::ClientBlobCacheOwner {
+    let capturing = packet_capture_choice(capture, record_setting).on;
+    cache.for_session(client_session::connection::allows_chunk_cache(
+        disable, capturing,
+    ))
 }
 
 impl PacketMods {
@@ -65,14 +100,16 @@ impl PacketMods {
         cache: &client_runtime::blob_cache::ClientBlobCacheOwner,
         config: &Path,
     ) -> client_runtime::blob_cache::ClientBlobCacheOwner {
-        Self::connection_cache(
+        let cache = Self::connection_cache(
             cache,
             Some(self),
             super::registration::selection::registered(config)
                 .into_iter()
                 .filter(|registered| registered.entry.enabled)
                 .map(|registered| registered.entry.grants),
-        )
+        );
+        let settings = SettingsOptions::load(&config.join(SETTINGS_FILE));
+        complete_chunk_cache(&cache, settings.record_network_session())
     }
 
     /// Whether snapshot construction is needed for this live packet session.
@@ -101,6 +138,7 @@ impl PacketMods {
 
     /// Records a developer-selected source as the fallback when Settings selects no packet mod.
     pub(super) fn select_environment(&mut self, selection: PacketModSelection) {
+        self.revision += 1;
         self.environment = Some(selection.clone());
         if self.selected.is_none() {
             if let Some(old) = self.loader.select(Some(selection)) {
@@ -123,6 +161,14 @@ impl PacketMods {
         self.loader.session_relay()
     }
 
+    /// Ends the selected mod's live session when the server disabled it, including calls already
+    /// running. It runs again from the next join; a mod cannot resume inside a started session.
+    pub(crate) fn stop_disabled(&self, disabled: &BTreeSet<String>) {
+        if self.loader.revoke_sessions(|id| disabled.contains(id)) {
+            info!("server policy stopped the packet mod");
+        }
+    }
+
     /// Whether this component remains admitted under its current grants.
     pub(super) fn admitted(&self, path: &Path) -> bool {
         self.programs
@@ -137,6 +183,7 @@ impl PacketMods {
         identity: [u8; 32],
         program: Arc<CompiledPacketMod>,
     ) -> Option<Arc<CompiledPacketMod>> {
+        self.revision += 1;
         self.programs
             .insert(
                 entry.component.clone(),
@@ -152,14 +199,40 @@ impl PacketMods {
     /// Revokes removed grants immediately, independently of compilation and reload progress.
     pub(super) fn authorize(&mut self, entries: &[Entry]) -> Vec<Arc<CompiledPacketMod>> {
         for program in self.programs.values_mut() {
-            program.authorized = entries.iter().any(|entry| {
+            let authorized = entries.iter().any(|entry| {
                 entry.enabled
                     && entry.component == program.registration.entry.component
                     && entry.grants == program.registration.entry.grants
             });
+            if program.authorized != authorized {
+                program.authorized = authorized;
+                self.revision += 1;
+            }
         }
         self.select(entries);
         std::mem::take(&mut self.retired)
+    }
+
+    /// [`Self::authorize`] for the frame's shared entry list. Authorizing is idempotent, so when
+    /// the list (the same allocation) and everything it is checked against are unchanged since the
+    /// last run, and nothing waits for retirement, this returns nothing without running it again.
+    pub(super) fn authorize_shared(
+        &mut self,
+        entries: &Arc<[Entry]>,
+    ) -> Vec<Arc<CompiledPacketMod>> {
+        if self.retired.is_empty()
+            && self
+                .authorized_for
+                .as_ref()
+                .is_some_and(|(last, revision)| {
+                    Arc::ptr_eq(last, entries) && *revision == self.revision
+                })
+        {
+            return Vec::new();
+        }
+        let retired = self.authorize(entries);
+        self.authorized_for = Some((Arc::clone(entries), self.revision));
+        retired
     }
 
     /// Reorders accepted sources without starting or compiling a guest on the frame thread.
@@ -178,6 +251,7 @@ impl PacketMods {
         {
             return;
         }
+        self.revision += 1;
         self.selected = identity;
         let retired = if let Some(program) = selected {
             self.environment_selected = false;
@@ -209,6 +283,9 @@ impl PacketMods {
             })
             .cloned()
             .collect();
+        if !removed.is_empty() {
+            self.revision += 1;
+        }
         removed
             .into_iter()
             .filter_map(|path| self.programs.remove(&path).map(|program| program.program))
@@ -217,7 +294,11 @@ impl PacketMods {
 
     /// Removes a packet program when its registration changes to a frame component.
     pub(super) fn remove(&mut self, path: &Path) -> Option<Arc<CompiledPacketMod>> {
-        self.programs.remove(path).map(|program| program.program)
+        let removed = self.programs.remove(path).map(|program| program.program);
+        if removed.is_some() {
+            self.revision += 1;
+        }
+        removed
     }
 
     /// Source identities join the watcher's existing acknowledgment protocol.

@@ -64,7 +64,7 @@ fn run_client() -> Result<()> {
     std::env::set_current_dir(runtime_root)
         .with_context(|| format!("enter {}", runtime_root.display()))?;
     configure_ios(layout)?;
-    if cinnabar::lifecycle::before_run(false)? {
+    if cinnabar::lifecycle::before_run(false, false)? {
         cinnabar::run(cinnabar::args::ClientArgs {
             force_vsync: true,
             ..Default::default()

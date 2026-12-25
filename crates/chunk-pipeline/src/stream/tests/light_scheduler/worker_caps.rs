@@ -134,7 +134,7 @@ fn urgent_light_takes_the_reserve_behind_ordinary_transfer_work() {
     stream.lighting.jobs.scan.clear();
     let view = SchedulerView {
         position: [8.0; 3],
-        forward: stream.view_forward,
+        forward: stream.priority.view_forward,
         startup_center: None,
     };
     let mut ranked = PendingSchedulerCandidate::new(transfer, transfer_revision, view, false);
@@ -213,7 +213,7 @@ fn delayed_refresh_preserves_same_revision_urgency_for_light_reserve() {
         .lighting
         .running_jobs
         .store(effective_light_job_cap(), Ordering::Release);
-    stream.poll_deadline = Some(Instant::now());
+    stream.budget.poll_deadline = Some(Instant::now());
 
     assert_eq!(
         stream.dispatch_light_jobs_reserving(moved.position, 4, 1),

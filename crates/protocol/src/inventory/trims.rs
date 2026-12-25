@@ -27,7 +27,7 @@ impl TrimRegistry {
 }
 
 /// Retains the version-matched wire registry without imposing a separate entry limit.
-pub(crate) fn normalize(packet: bedrock_protocol_1_26_60::packets::TrimData) -> TrimRegistry {
+pub(crate) fn normalize(packet: bedrock_protocol_1_26_70::packets::TrimData) -> TrimRegistry {
     TrimRegistry {
         patterns: packet
             .trim_pattern_list
@@ -55,7 +55,7 @@ pub(crate) fn normalize(packet: bedrock_protocol_1_26_60::packets::TrimData) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bedrock_protocol_1_26_60::{
+    use bedrock_protocol_1_26_70::{
         packets::TrimData,
         types::{TrimMaterial, TrimPattern},
     };

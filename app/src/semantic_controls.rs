@@ -14,7 +14,8 @@ pub(crate) use physical::{
 };
 
 use client_shell::ui_resources::UiRuntimeResource;
-use {crate::runtime::world::ClientWorld, client_state::RuntimeSettings};
+use client_state::RuntimeSettings;
+use session_world::ClientWorld;
 
 /// Physical controls already consumed before gameplay reads this frame's ordered events.
 #[derive(Resource, Default)]
@@ -273,25 +274,40 @@ enum SemanticTouchTarget {
     Control(u16, Option<[f32; 2]>),
 }
 
+/// Identity of a selected food the player can currently eat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TouchFood {
+    pub(crate) slot: u8,
+    pub(crate) item: i32,
+}
+
 /// This frame's touch control per held contact, contacts that lifted this frame, and the
 /// controls a finger newly pressed this frame.
 #[derive(Resource, Debug, Default)]
-pub struct SemanticTouchTargets(
-    HashMap<u64, SemanticTouchTarget>,
-    Vec<TouchContact>,
-    Vec<u16>,
-);
+pub struct SemanticTouchTargets {
+    held: HashMap<u64, SemanticTouchTarget>,
+    pulses: Vec<TouchContact>,
+    presses: Vec<u16>,
+    pub(crate) food_hold: Option<TouchFood>,
+}
+
+/// The reserved food is one session's item; the next frame samples held fingers again.
+impl session_scope::SessionScoped for SemanticTouchTargets {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
 
 impl SemanticTouchTargets {
     pub fn set(&mut self, contact_id: u64, hit_id: u16) {
-        self.0
+        self.held
             .insert(contact_id, SemanticTouchTarget::Control(hit_id, None));
     }
 
     /// Targets a held contact with its sampled control and delta.
     pub(crate) fn set_sample(&mut self, sample: &TouchContact) {
         if let Some(hit_id) = sample.hit_id {
-            self.0.insert(
+            self.held.insert(
                 sample.contact_id,
                 SemanticTouchTarget::Control(hit_id, Some(sample.delta)),
             );
@@ -299,59 +315,62 @@ impl SemanticTouchTargets {
     }
 
     pub(crate) fn delta(&self, contact_id: u64) -> Option<[f32; 2]> {
-        self.0
+        self.held
             .get(&contact_id)
             .and_then(|SemanticTouchTarget::Control(_, delta)| *delta)
     }
 
     /// Routes a contact that lifted this frame once, so a tap shorter than a frame still lands.
     pub(crate) fn pulse(&mut self, sample: TouchContact) {
-        self.1.push(sample);
+        if sample.hit_id != Some(semantic_input::touch::LOOK_SURFACE) || sample.delta != [0.0; 2] {
+            self.pulses.push(sample);
+        }
     }
 
     pub(crate) fn take_pulses(&mut self) -> Vec<TouchContact> {
-        std::mem::take(&mut self.1)
+        std::mem::take(&mut self.pulses)
     }
 
     /// Records a control a finger pressed this frame, for UI handlers keyed on press edges.
     pub(crate) fn press(&mut self, hit_id: u16) {
-        self.2.push(hit_id);
+        self.presses.push(hit_id);
     }
 
     /// Whether a finger pressed this control this frame, including a tap that already lifted.
     pub(crate) fn pressed(&self, hit_id: u16) -> bool {
-        self.2.contains(&hit_id)
+        self.presses.contains(&hit_id)
     }
 
     /// Every control a finger pressed this frame, in press order; a control pressed twice
     /// appears twice.
     pub(crate) fn pressed_controls(&self) -> &[u16] {
-        &self.2
+        &self.presses
     }
 
     pub fn clear(&mut self, contact_id: u64) {
-        self.0.remove(&contact_id);
+        self.held.remove(&contact_id);
     }
 
     pub fn retain_active_contacts(&mut self, contacts: impl IntoIterator<Item = u64>) {
         let mut contacts = contacts.into_iter().collect::<Vec<_>>();
         contacts.sort_unstable();
         contacts.dedup();
-        self.0
+        self.held
             .retain(|contact_id, _| contacts.binary_search(contact_id).is_ok());
     }
 
     #[must_use]
     pub fn target(&self, contact_id: u64) -> Option<u16> {
-        self.0
+        self.held
             .get(&contact_id)
             .map(|SemanticTouchTarget::Control(hit_id, _)| *hit_id)
     }
 
     pub fn release_all(&mut self) {
-        self.0.clear();
-        self.1.clear();
-        self.2.clear();
+        self.held.clear();
+        self.pulses.clear();
+        self.presses.clear();
+        self.food_hold = None;
     }
 }
 
@@ -373,7 +392,7 @@ pub(crate) fn synchronize_semantic_input_authority(
     let (controls_generation, controls) = settings.controls_update();
     let dimension = client_world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map_or(0, chunk_pipeline::WorldStream::current_dimension);
     let context = if focus.absorbs_input {
         InputContext::UiFocused

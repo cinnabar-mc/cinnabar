@@ -1,11 +1,12 @@
 //! Stable GPU endpoint ranges; CPU frame publications keep their dense layout.
 
+use bevy::platform::collections::HashMap;
 use render_model::actor::{ACTOR_BONE_MATRIX_BYTES, MAX_ACTOR_POSE_BONES};
 use render_model::{
     ActorDrawManifestEntry, ActorGpuInstance, ActorRigRenderFrame, ActorRigRoute, EntityRigId,
     MAX_ACTOR_RENDER_INSTANCES, MAX_RENDER_BONES_PER_ACTOR,
 };
-use std::{collections::BTreeMap, ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 type Matrix = [[f32; 4]; 3];
 /// Shares the endpoint allocation on devices that can bind only four actor storage buffers.
@@ -87,6 +88,7 @@ impl Scratch {
 
 /// One actor layer's allocation, independent of ingress, frame and draw order.
 struct Slot {
+    key: Key,
     range: Range<usize>,
     reset: u64,
     route: ActorRigRoute,
@@ -95,10 +97,12 @@ struct Slot {
 /// A single bounded mirror of the two GPU endpoint buffers, with no frame history.
 #[derive(Default)]
 pub(super) struct BoneResidency {
-    slots: BTreeMap<Key, Slot>,
+    /// Resident allocations in the last publication's draw order.
+    slots: Vec<Slot>,
+    /// Each slot's position, rebuilt only when membership or order changes.
+    positions: HashMap<Key, u32>,
     previous: Box<[Matrix]>,
     current: Box<[Matrix]>,
-    geometry: Option<u64>,
     scratch: Scratch,
     prepared: bool,
 }
@@ -136,7 +140,7 @@ impl BoneResidency {
     /// Forgets all uploaded ownership while keeping only bounded allocation capacity.
     pub fn clear(&mut self) {
         self.slots.clear();
-        self.geometry = None;
+        self.positions.clear();
     }
 
     /// Validates and prepares one complete publication; skipped frames need no delta replay.
@@ -152,16 +156,24 @@ impl BoneResidency {
             self.scratch.discard_frame();
             return None;
         }
-        if self.geometry != Some(frame.geometry_revision) {
-            self.clear();
-        }
-        self.geometry = Some(frame.geometry_revision);
-        self.slots
-            .retain(|key, _| self.scratch.keys.binary_search(key).is_ok());
+        let keys = &self.scratch.keys;
+        // Most publications keep the previous draw order, which needs no lookups at all.
+        let same_order = self.slots.len() == keys.len()
+            && self
+                .slots
+                .iter()
+                .zip(keys.iter())
+                .all(|(slot, key)| slot.key == *key);
         let assignments = &mut self.scratch.assignments;
         assignments.clear();
-        for entry in frame.manifest.iter() {
-            let old = self.slots.get(&key(entry));
+        for (index, (entry, key)) in frame.manifest.iter().zip(keys.iter()).enumerate() {
+            let old = if same_order {
+                self.slots.get(index)
+            } else {
+                self.positions
+                    .get(key)
+                    .map(|&position| &self.slots[position as usize])
+            };
             let count = entry.bone_count as usize;
             let range = old
                 .filter(|slot| slot.range.len() == count)
@@ -173,12 +185,20 @@ impl BoneResidency {
             });
             assignments.push((range, dirty));
         }
+        if !same_order && !index_positions(&mut self.positions, keys) {
+            self.clear();
+            self.scratch.discard_frame();
+            return None;
+        }
         // Only this frame's survivors reserve space. Departed actors cannot cause admission loss.
         let occupied = &mut self.scratch.occupied;
         occupied.clear();
-        occupied.extend(assignments.iter().filter_map(|(range, _)| range.clone()));
         let holes = &mut self.scratch.holes;
-        free_ranges(occupied, MAX_ACTOR_POSE_BONES, holes);
+        holes.clear();
+        if assignments.iter().any(|(range, _)| range.is_none()) {
+            occupied.extend(assignments.iter().filter_map(|(range, _)| range.clone()));
+            free_ranges(occupied, MAX_ACTOR_POSE_BONES, holes);
+        }
         let mut compact = false;
         for (entry, (range, dirty)) in frame.manifest.iter().zip(assignments.iter_mut()) {
             if range.is_some() {
@@ -203,6 +223,22 @@ impl BoneResidency {
                 next = end;
             }
         }
+        self.slots.clear();
+        self.slots.extend(
+            frame
+                .manifest
+                .iter()
+                .zip(keys.iter())
+                .zip(assignments.iter())
+                .map(|((entry, key), (range, _))| Slot {
+                    key: *key,
+                    range: range
+                        .clone()
+                        .expect("validated live set fits after compaction"),
+                    reset: entry.reset_generation,
+                    route: entry.route,
+                }),
+        );
         let high = assignments
             .iter()
             .filter_map(|(range, _)| range.as_ref().map(|r| r.end))
@@ -237,7 +273,7 @@ impl BoneResidency {
                         .clone()
                         .expect("validated live set fits after compaction");
                     let entry = &mut manifest[index];
-                    let count = entry.bone_count as usize;
+                    debug_assert_eq!(range.len(), entry.bone_count as usize);
                     update(
                         &mut self.previous,
                         &frame.previous_bones,
@@ -254,18 +290,9 @@ impl BoneResidency {
                         *force,
                         &mut current,
                     );
-                    self.slots.insert(
-                        key(entry),
-                        Slot {
-                            range: range.clone(),
-                            reset: entry.reset_generation,
-                            route: entry.route,
-                        },
-                    );
                     let base = range.start as u32;
                     entry.previous_bone_base = base;
                     entry.current_bone_base = base;
-                    debug_assert_eq!(range.len(), count);
                 }
             });
         previous.finish_frame();
@@ -339,7 +366,7 @@ fn key(entry: &ActorDrawManifestEntry) -> Key {
     )
 }
 
-/// Rejects malformed ranges and duplicate owners before mutating the upload mirror.
+/// Rejects malformed ranges and lists each entry's owner in draw order.
 fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScratch<Key>) -> bool {
     keys.clear();
     if frame.instances.is_empty()
@@ -386,8 +413,15 @@ fn validated_keys(frame: &ActorRigRenderFrame, keys: &mut render_model::FrameScr
         }
         keys.push(key(entry));
     }
-    keys.sort_unstable();
-    !keys.windows(2).any(|pair| pair[0] == pair[1])
+    true
+}
+
+/// Records each owner's place in the draw order; false when two entries share one owner.
+fn index_positions(positions: &mut HashMap<Key, u32>, keys: &[Key]) -> bool {
+    positions.clear();
+    keys.iter()
+        .zip(0..)
+        .all(|(key, position)| positions.insert(*key, position).is_none())
 }
 
 /// Returns ordered holes between disjoint retained ranges and the fixed arena end.

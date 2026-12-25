@@ -13,7 +13,7 @@ pub(in crate::chunk) struct GpuCullQueue<'w, 's> {
     direct_support: Option<Res<'w, DirectOcclusionSupport>>,
     direct: Option<ResMut<'w, DirectOcclusionFrame>>,
     direct_state: Option<Res<'w, DirectOcclusion>>,
-    adapter: Option<Res<'w, RenderAdapter>>,
+    adapter: Option<Res<'w, RenderAdapterInfo>>,
     views: Query<'w, 's, SelectionViewComponents>,
 }
 
@@ -90,7 +90,7 @@ impl GpuCullQueue<'_, '_> {
         &mut self,
         draw_mode: ChunkDrawMode,
         probing: bool,
-        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView, bool)>,
+        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView)>,
     ) -> Option<Entity> {
         if let Some(frame) = self.frame.as_deref_mut() {
             frame.view = None;
@@ -109,7 +109,7 @@ impl GpuCullQueue<'_, '_> {
                 .get(entity)
                 .is_ok_and(|(frustum, layers, ..)| gpu_cull_view_eligible(frustum, layers))
         });
-        // Calibrations price the Hi-Z cull; raster decisions keep the count policy.
+        // Calibrations price the Hi-Z cull; raster decisions keep the hidden-share policy.
         let measurable = !self.raster_enabled();
         let Some(feedback) = self.feedback.as_deref_mut() else {
             return view;
@@ -119,7 +119,7 @@ impl GpuCullQueue<'_, '_> {
             .and_then(|entity| {
                 let (_, _, extracted, msaa) = self.views.get(entity).ok()?;
                 Some(work_admission::WorkContext::of(
-                    &self.adapter.as_deref()?.get_info(),
+                    self.adapter.as_deref()?,
                     extracted?,
                     *msaa?,
                 ))
@@ -139,7 +139,7 @@ impl GpuCullQueue<'_, '_> {
         &mut self,
         draw_mode: ChunkDrawMode,
         probing: bool,
-        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView, bool)>,
+        candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView)>,
     ) -> Option<Entity> {
         self.direct.as_deref_mut()?.clear();
         let supported = self

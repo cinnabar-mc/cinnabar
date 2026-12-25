@@ -54,7 +54,6 @@ pub(super) fn resolve_binding(
         actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
         world_left: &mut world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: OperandStack::lease(),
         static_draw: None,
@@ -94,6 +93,7 @@ pub(super) fn resolve_binding(
         state_time: 0.0,
         bones: &[],
         bone_names: &[],
+        camera_read: None,
     };
     let random_seed = actor.runtime_id() ^ actor.spawn_revision().rotate_left(32);
     let mut variables = layout.fresh(random_seed);
@@ -174,6 +174,7 @@ pub(super) fn resolve_binding(
         fallback: rig.fallback,
         history: VecDeque::with_capacity(MAX_ACTOR_ACTION_HISTORY),
         presentation_seeded: false,
+        presentation_revision: Default::default(),
         query_context: ActorTickContext::default(),
         equipped_main: Default::default(),
         equipped_off: Default::default(),
@@ -197,7 +198,7 @@ pub(super) fn resolve_binding(
         samples_swing_poses,
         motion_sampling,
         render_frame: None,
-        clip_clocks: BTreeMap::new(),
+        clips: Default::default(),
         initialized: false,
         culled: false,
         java: super::java::JavaMotionState::spawn(actor.body_yaw()),
@@ -269,6 +270,14 @@ pub(super) fn resolve_bones(
     assets: &RuntimeEntityAssets,
     geometry_index: usize,
 ) -> Option<(Vec<RuntimeBone>, Vec<Box<str>>)> {
+    skeleton(&merged_bones(assets, geometry_index)?)
+}
+
+/// Bone defaults of a geometry and its ancestors, in skeleton order.
+pub(super) fn merged_bones(
+    assets: &RuntimeEntityAssets,
+    geometry_index: usize,
+) -> Option<Vec<EntityGeometryBone>> {
     let parents = assets.geometry_parents();
     let mut chain = Vec::new();
     let mut current = geometry_index;
@@ -305,7 +314,7 @@ pub(super) fn resolve_bones(
             }
         }
     }
-    skeleton(&merged)
+    Some(merged)
 }
 
 /// Position of bone `name` in the skeleton [`resolve_bones`] builds for `geometry`: ancestors'
@@ -554,6 +563,7 @@ fn reselect_geometry_with_checkpoint(
         state_time: 0.0,
         bones: &state.bones,
         bone_names: &state.bone_names,
+        camera_read: None,
     };
     let replay = match mode {
         GeometrySelectionMode::Replay(tick) => state.replay_at(tick),

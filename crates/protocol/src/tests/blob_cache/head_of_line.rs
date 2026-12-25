@@ -796,10 +796,9 @@ fn ordinary_lane_reports_its_independent_hard_boundary_without_dropping_retained
     assert_eq!(resolver.stats().ordinary_ready_events, 0);
 }
 
-/// The 3-link chain behind the terrain-load stall: a pending column (7, 13) holds back a
-/// reconstructed SubChunk naming (4, 9) and (7, 13), which holds back a block update on (4, 9).
-/// No pending transaction names the update's own column, so only the transitive owner unblocks it.
-fn transitively_blocked_update() -> BlobCacheResolver {
+/// A column (7, 13) waiting for its body, a resident reply naming (4, 9) and (7, 13), and a block
+/// update on (4, 9).
+fn update_beside_a_waiting_column() -> BlobCacheResolver {
     let payload = b"resident sub-chunk";
     let cache = ClientBlobCache::with_limits(limits(1_024));
     let resident = cache.insert(payload).expect("seed the resident sub-chunk");
@@ -830,35 +829,33 @@ fn transitively_blocked_update() -> BlobCacheResolver {
     resolver
 }
 
+/// One column's missing body must not hold another column named by the same reply.
 #[test]
-fn ordinary_work_blocked_through_a_multi_column_ready_packet_abandons_its_pending_owner() {
-    let mut resolver = transitively_blocked_update();
-    assert!(
-        resolver.pop_ready().is_none(),
-        "the update and the reconstructed SubChunk both wait for column (7, 13)"
-    );
-    assert!(resolver.ordinary_lane_needs_drain());
-    assert!(
-        resolver
-            .unblock_ordinary_lane()
-            .expect("abandonment remains non-fatal"),
-        "the pending owner blocking the update through another column must be abandoned"
-    );
-    assert!(matches!(
-        resolver.pop_ready(),
-        Some(BlobCacheReady::WorldEvent(WorldEvent::ChunkResync(
-            ChunkResyncEvent { x: 7, z: 13, .. }
-        )))
-    ));
-    let sub_chunk = pop_packet(&mut resolver, "the reconstructed SubChunk keeps its order");
-    assert!(matches!(&*sub_chunk.data, packets::Packet::SubChunk(_)));
+fn multi_column_reply_does_not_tie_ordinary_work_to_another_columns_missing_body() {
+    let mut resolver = update_beside_a_waiting_column();
+    assert_eq!(pop_sub_chunk_column(&mut resolver), (4, 9));
     assert!(matches!(
         resolver.pop_ready(),
         Some(BlobCacheReady::WorldEvent(WorldEvent::BlockUpdates(updates)))
             if updates[0].network_id == 123
     ));
     assert!(!resolver.ordinary_lane_needs_drain());
-    assert_eq!(resolver.stats().ordinary_lane_stalls, 0);
+    assert!(
+        resolver.pop_ready().is_none(),
+        "column (7, 13) keeps its own reply behind its missing body"
+    );
+    resolver
+        .accept_miss_response(miss_response(vec![(
+            client_blob_hash(b"missing column"),
+            b"missing column".to_vec(),
+        )]))
+        .unwrap();
+    assert!(matches!(
+        &*pop_packet(&mut resolver, "the full column").data,
+        packets::Packet::LevelChunk(_)
+    ));
+    assert_eq!(pop_sub_chunk_column(&mut resolver), (7, 13));
+    assert_eq!(resolver.stats().abandoned_cached_transactions, 0);
 }
 
 #[test]

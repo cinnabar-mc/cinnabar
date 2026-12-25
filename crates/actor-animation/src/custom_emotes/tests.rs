@@ -80,6 +80,7 @@ impl Fixture {
             java: Default::default(),
             main_hand_equipped: None,
             java_equipped: None,
+            presentation_revision: Default::default(),
         }
     }
 
@@ -131,13 +132,18 @@ fn owned_custom_emote_flat_biped_matches_native_hierarchy_and_clothing() {
 #[test]
 fn owned_custom_emote_loops_and_retains_exact_rig_ownership() {
     let f = Fixture::new();
-    let rig = f.rig();
+    let mut rig = f.rig();
+    rig.presentation_revision = PresentationRevision::new(rig.actor, 1, 1);
     let emote = catalog_emote();
     let pose = sample_custom_emote(&rig, emote, 0.0, emote.duration_seconds()).unwrap();
     assert_eq!(pose.previous, pose.current);
     assert_ne!(pose.current.as_ref(), f.rest.as_slice());
     let sampled = pose.snapshot(rig);
     assert_eq!(sampled.actor, rig.actor);
+    assert!(
+        sampled.presentation_revision == PresentationRevision::default(),
+        "an emote's bones never pass for the stored rig's"
+    );
     assert_eq!(sampled.completed_tick, rig.completed_tick);
     assert_eq!(sampled.reset_generation, rig.reset_generation);
     assert_eq!(sampled.rest, rig.rest);

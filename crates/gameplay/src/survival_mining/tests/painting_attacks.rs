@@ -21,12 +21,14 @@ fn attack_painting(ticker: &MovementTicker, support: &DestroyTarget) -> MeleeRun
             local_runtime_id: 8,
             selection: Some(support.selection.clone()),
             swing_duration: 6,
+            creative: false,
             item_attack: None,
+            attack_cooldown: None,
             now_millis: 0,
         },
         &mut SwingTracker::default(),
     );
-    assert_eq!(outcome.packets.len(), 2, "the actor attack was emitted");
+    assert_eq!(outcome.packets.len(), 3, "the actor attack was emitted");
     assert!(melee.actor_in_front());
     melee
 }
@@ -101,6 +103,17 @@ fn a_held_attack_can_mine_after_the_actor_moves_away() {
         harness.predictions.is_empty(),
         "held mining waits for its next tick"
     );
+    let next = harness.ticker.completed_tick() + 1;
+    harness
+        .ticker
+        .enqueue_completed_physics(completed(next))
+        .unwrap();
+    harness.frame(DestroyInput::Held(Some(&support)), Server);
+    assert!(
+        harness.predictions.is_empty(),
+        "the attack delays the destroy"
+    );
+    harness.now_millis = 201;
     let next = harness.ticker.completed_tick() + 1;
     harness
         .ticker

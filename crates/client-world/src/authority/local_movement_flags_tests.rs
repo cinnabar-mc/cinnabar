@@ -329,7 +329,10 @@ fn local_air_drag_modifier_commits_finite_values_with_their_tick() {
             .any(|control| matches!(
                 control,
                 CommittedControlEvent::LocalMovementSpeed {
-                    air_drag_modifier: Some(_),
+                    modifiers: crate::MovementModifiers {
+                        air_drag: Some(_),
+                        ..
+                    },
                     ..
                 }
             ))
@@ -342,14 +345,17 @@ fn local_air_drag_modifier_commits_finite_values_with_their_tick() {
             .take_committed_controls()
             .iter()
             .any(|control| matches!(
-                    control,
-                    CommittedControlEvent::LocalMovementSpeed {
-                sequence: 2,
-                air_drag_modifier: Some(current),
-                tick: 8,
-                ..
-            } if *current == 2.5
-                ))
+                               control,
+                               CommittedControlEvent::LocalMovementSpeed {
+                           sequence: 2,
+                           modifiers: crate::MovementModifiers {
+            air_drag: Some(current),
+            ..
+            },
+                           tick: 8,
+                           ..
+                       } if *current == 2.5
+                           ))
     );
 }
 
@@ -501,7 +507,10 @@ fn local_attribute_controls_follow_partial_admission() {
         authority.take_committed_controls().as_slice(),
         [CommittedControlEvent::LocalMovementSpeed {
             movement_received: false,
-            air_drag_modifier: Some(2.0),
+            modifiers: crate::MovementModifiers {
+                air_drag: Some(2.0),
+                ..
+            },
             ..
         }]
     ));

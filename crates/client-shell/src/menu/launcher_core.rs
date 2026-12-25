@@ -16,6 +16,14 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
+/// How often a running core is asked whether it exited: the shared service cadence. Each check
+/// is a `wait4` syscall, so it is not made every frame. An exit is noticed within this interval,
+/// which nothing needs sooner: restarts wait at least the backoff's 500 ms base delay, the
+/// backoff measures a run up to the last check that found the core running, so a late check
+/// never lengthens a run, and a join routed in between checks the core itself (see
+/// [`LauncherCoreSlot::begin_join`]). A newly spawned core is checked on the next drive.
+const EXIT_POLL_INTERVAL: Duration = super::services::SERVICE_POLL_INTERVAL;
+
 /// Allows auth updates beside a separate direct game core, but protects games this core owns.
 pub(super) fn account_core_idle(
     launcher: bool,
@@ -52,8 +60,12 @@ pub struct LauncherCoreSlot {
     backoff: RestartBackoff,
     /// When the current core was spawned, by the `now` that spawned it.
     started: Option<Instant>,
+    /// The `now` of the last exit check that found the current core running.
+    seen_running: Option<Instant>,
     /// The earliest restart after such an exit.
     restart_at: Option<Instant>,
+    /// When the current core may next be checked for an exit; `None` checks at once.
+    next_exit_poll: Option<Instant>,
 }
 
 impl LauncherCoreSlot {
@@ -79,14 +91,27 @@ impl LauncherCoreSlot {
             }
             self.retiring = None;
         }
-        if let Some((status, authenticated)) = self
-            .core
-            .as_mut()
-            .and_then(|core| Some((core._guard.exit_status()?, core.authenticated)))
-        {
-            let ran_for = self.started.map_or(Duration::ZERO, |started| {
-                now.saturating_duration_since(started)
-            });
+        let exit_poll_due = self.next_exit_poll.is_none_or(|at| now >= at);
+        if exit_poll_due && self.core.is_some() {
+            self.next_exit_poll = Some(now + EXIT_POLL_INTERVAL);
+        }
+        let exited = match self.core.as_mut().filter(|_| exit_poll_due) {
+            Some(core) => match core._guard.exit_status() {
+                Some(status) => Some((status, core.authenticated)),
+                None => {
+                    self.seen_running = Some(now);
+                    None
+                }
+            },
+            None => None,
+        };
+        if let Some((status, authenticated)) = exited {
+            // Only a run seen alive for the whole stable interval counts as stable; the exit
+            // itself may have come at any point since that check.
+            let ran_for = match (self.started, self.seen_running) {
+                (Some(started), Some(running)) => running.saturating_duration_since(started),
+                _ => Duration::ZERO,
+            };
             match self.backoff.next_delay(ran_for) {
                 Some(delay) => {
                     bevy::log::warn!(
@@ -105,14 +130,16 @@ impl LauncherCoreSlot {
             }
             self.retire(commands, menu, worlds.as_deref_mut());
         }
-        if self.core.is_none() && std::mem::take(&mut menu.feeds.profile_refresh_requested) {
+        if self.core.is_none() && std::mem::take(&mut menu.catalog.feeds.profile_refresh_requested)
+        {
             self.failed = None;
             self.restart_at = None;
         }
         if idle
-            && menu.accounts.operation.is_some()
-            && menu.accounts.remember.is_none()
+            && menu.account.accounts.operation.is_some()
+            && menu.account.accounts.remember.is_none()
             && menu
+                .account
                 .auth_process
                 .as_ref()
                 .is_none_or(|p| p.cleanup_complete())
@@ -124,8 +151,8 @@ impl LauncherCoreSlot {
                 if let Some(worlds) = worlds.as_deref_mut() {
                     worlds.detach();
                 }
-                menu.control_auth = None;
-                menu.accounts.skip_control = true;
+                menu.account.control_auth = None;
+                menu.account.accounts.skip_control = true;
                 let mut guard = std::mem::take(&mut old._guard);
                 guard.stop_detached(move || {
                     drop(old);
@@ -139,7 +166,7 @@ impl LauncherCoreSlot {
             self.failed = None;
             return;
         }
-        if menu.accounts.work.is_some() {
+        if menu.account.accounts.work.is_some() {
             return;
         }
         if idle && !menu.sign_in_in_flight() {
@@ -150,16 +177,16 @@ impl LauncherCoreSlot {
                 .core
                 .as_ref()
                 .is_some_and(|core| core.auth_cache != auth_cache);
-            if path_changed && self.core.is_some() && menu.accounts.pending_ready {
+            if path_changed && self.core.is_some() && menu.account.accounts.pending_ready {
                 let mut old = self.core.take().expect("account core");
                 commands.remove_resource::<LauncherAccount>();
                 menu.close_realm_membership();
                 if let Some(worlds) = worlds.as_deref_mut() {
                     worlds.detach();
                 }
-                menu.control_auth = None;
-                menu.accounts.skip_control = true;
-                menu.feeds.profile = Default::default();
+                menu.account.control_auth = None;
+                menu.account.accounts.skip_control = true;
+                menu.catalog.feeds.profile = Default::default();
                 let (done, retired) = crossbeam_channel::bounded(1);
                 self.retiring = Some(retired);
                 let mut guard = std::mem::take(&mut old._guard);
@@ -184,7 +211,9 @@ impl LauncherCoreSlot {
                 ) {
                     Ok(core) => {
                         self.core = Some(core);
+                        self.next_exit_poll = None;
                         self.started = Some(now);
+                        self.seen_running = Some(now);
                         self.restart_at = None;
                         self.failed = None;
                     }
@@ -227,10 +256,16 @@ impl LauncherCoreSlot {
             if let Some(worlds) = worlds {
                 worlds.detach();
             }
-            menu.control_auth = None;
-            menu.accounts.skip_control = true;
-            menu.feeds.profile = Default::default();
+            menu.account.control_auth = None;
+            menu.account.accounts.skip_control = true;
+            menu.catalog.feeds.profile = Default::default();
         }
+    }
+
+    /// Makes the next [`Self::drive`] check the core for an exit, whatever the pacing, so a
+    /// decision taken on the core this frame sees an exit at once.
+    pub(super) fn check_exit_now(&mut self) {
+        self.next_exit_poll = None;
     }
 
     /// The account core as this frame left it.
@@ -262,30 +297,56 @@ impl LauncherCoreSlot {
         if !local_world && core.authenticated != authenticated {
             return None;
         }
+        // The per-frame exit check is paced, so a join checks the core itself: one that exited
+        // since the last check is not routed to, exactly as if that check had found it.
+        if core._guard.exit_status().is_some() {
+            return None;
+        }
         core.begin_join(address, local_world)
     }
 }
 
 impl MenuRuntime {
+    /// Whether a decision this frame depends on the account core's state: a join held for its
+    /// sign-in and core, a requested profile refresh, or a Realm membership reply that would
+    /// advance the dialog.
+    pub(super) fn core_decision_pending(&self) -> bool {
+        use launcher::menu::realm_membership::Stage;
+        self.play.intents.join_sign_in_deadline.is_some()
+            || self.catalog.feeds.profile_refresh_requested
+            || self
+                .catalog
+                .realm_membership
+                .state
+                .as_ref()
+                .is_some_and(|state| matches!(state.stage, Stage::Verifying | Stage::Joining))
+    }
+
     /// The validated sign-in's auth cache, for the launcher core and joins.
     pub fn launcher_auth_cache(&self) -> Option<PathBuf> {
         if self.external.is_some() {
             return None;
         }
-        if self.feeds.account_adding && self.accounts.pending_ready {
+        if self.catalog.feeds.account_adding && self.account.accounts.pending_ready {
             return Some(
                 launcher::accounts::AccountStore::new(self.layout.auth_cache()).pending_cache(),
             );
         }
         account::validated_auth_cache(
             &self.layout,
-            self.auth_process.as_ref().map(AuthSupervisor::state),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
         )
     }
 
     pub(super) fn sign_in_in_flight(&self) -> bool {
         matches!(
-            self.auth_process.as_ref().map(AuthSupervisor::state),
+            self.account
+                .auth_process
+                .as_ref()
+                .map(AuthSupervisor::state),
             Some(
                 AuthState::Checking
                     | AuthState::AwaitingCode { .. }
@@ -307,8 +368,6 @@ mod tests {
         let layout = launcher::test_support::scratch("direct-local-world-routing");
         let socket_dir = layout.account_socket_dir(std::process::id(), 0);
         let directory = SessionDirectoryGuard::bind(socket_dir.clone()).unwrap();
-        // Readiness only: no game connection or server process is needed to select the route.
-        std::fs::write(bridge::session_endpoint_path(&socket_dir), []).unwrap();
         let slot = LauncherCoreSlot {
             core: Some(LauncherCore {
                 _guard: CoreProcessGuard::default(),
@@ -321,6 +380,14 @@ mod tests {
             failed: None,
             ..Default::default()
         };
+        // Readiness only: no game connection or server process is needed to select the route.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _endpoint = runtime
+            .block_on(bridge::SessionListener::bind(&socket_dir))
+            .unwrap();
         let mut menu = MenuRuntime::new_with_layout(
             false,
             Some(2),

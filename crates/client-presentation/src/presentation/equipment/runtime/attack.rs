@@ -1,7 +1,5 @@
 //! Normalizes compiled behavior facts at the presentation boundary.
 
-use std::sync::Arc;
-
 /// Uses the simulation's shared tick rate rather than restating it in the carrier compiler.
 pub(super) fn timing(entry: &assets::CompiledItemAttackTiming) -> protocol::ItemAttackTiming {
     let ticks = |seconds: assets::ItemDisplayScalar| {
@@ -13,7 +11,7 @@ pub(super) fn timing(entry: &assets::CompiledItemAttackTiming) -> protocol::Item
         swing_duration_ticks: entry.swing_duration_seconds.and_then(ticks),
         attack_cooldown: entry.attack_cooldown.as_ref().and_then(|cooldown| {
             Some(protocol::ItemAttackCooldown {
-                category: Arc::from(cooldown.category.as_ref()),
+                category: protocol::cooldown_category(&cooldown.category),
                 ticks: ticks(cooldown.duration_seconds)?,
             })
         }),

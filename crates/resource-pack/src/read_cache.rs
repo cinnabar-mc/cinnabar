@@ -16,6 +16,10 @@ use crate::{AdmissionError, fingerprint::hash_bytes};
 /// returned file copies own their bytes separately from this retained-storage budget.
 pub(crate) const MAX_CACHED_READ_BYTES: usize = 64 * 1024 * 1024;
 
+/// Inflated `__brarchive` container blocks retained for member reads. Kept separate from the
+/// file budget so caching a member cannot evict the block it was copied from.
+pub(crate) const MAX_CACHED_CONTAINER_BYTES: usize = 16 * 1024 * 1024;
+
 type Bytes = Arc<Box<[u8]>>;
 type Fingerprint = Result<[u8; 32], AdmissionError>;
 
@@ -29,6 +33,7 @@ pub(crate) struct Retained {
 #[derive(Debug)]
 pub(crate) struct ReadCache {
     budget: usize,
+    fingerprints: bool,
     next_id: AtomicUsize,
     retained: Mutex<Retained>,
 }
@@ -61,14 +66,35 @@ impl ReadCache {
     pub(crate) fn new(budget: usize) -> Self {
         Self {
             budget,
+            fingerprints: true,
             next_id: AtomicUsize::new(0),
             retained: Mutex::default(),
         }
     }
 
+    /// Skips hashing payloads whose fingerprints are never requested.
+    pub(crate) fn without_fingerprints(mut self) -> Self {
+        self.fingerprints = false;
+        self
+    }
+
     /// Detaches every retained payload without freeing it; later reads inflate again.
     pub(crate) fn take_retained(&self) -> Retained {
         std::mem::take(&mut *self.retained.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Drops the retained payloads of entries that will never be read.
+    pub(crate) fn discard(&self, entries: &[Arc<CachedEntry>]) {
+        let mut retained = self.retained.lock().unwrap_or_else(|e| e.into_inner());
+        let Retained {
+            files,
+            order,
+            bytes,
+        } = &mut *retained;
+        for entry in entries {
+            *bytes -= files.remove(&entry.id).map_or(0, |payload| payload.len());
+        }
+        order.retain(|id| files.contains_key(id));
     }
 
     /// Assigns a distinct entry identity shared by logical aliases and cloned packs.
@@ -134,7 +160,9 @@ impl ReadCache {
                 return Err(error);
             }
         };
-        fingerprint.get_or_insert_with(|| Ok(hash_bytes(bytes.as_ref())));
+        if self.fingerprints {
+            fingerprint.get_or_insert_with(|| Ok(hash_bytes(bytes.as_ref())));
+        }
         if bytes.len() <= self.budget && self.budget != 0 {
             let mut retained = self.retained.lock().unwrap_or_else(|e| e.into_inner());
             while retained.bytes + bytes.len() > self.budget {

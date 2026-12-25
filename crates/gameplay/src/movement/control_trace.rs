@@ -74,7 +74,7 @@ pub fn trace_server_control(
     }
     let mut record = match control {
         CommittedControlEvent::PlayerMovementCorrection { correction, .. } => {
-            let sent = ticker.sent_history.iter().find(|sent| {
+            let sent = ticker.queues.sent_history.iter().find(|sent| {
                 sent.session_generation == ticker.session_generation && sent.tick == correction.tick
             });
             let retained = physics.sample_at(correction.tick);

@@ -35,15 +35,15 @@ impl UiPresentationRuntime {
             .data_driven
             .set_open_dropdown(focus.open_dropdown);
         let mut frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics: self.screens.oreui.accessibility_metrics(metrics),
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: size,
             translate: &|_| None,
             language: [0; 3],
-            now: self.menu_seconds,
+            now: self.time.clock.seconds(),
             nodes,
             next,
             renderers: &mut [],

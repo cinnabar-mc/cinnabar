@@ -126,7 +126,12 @@ fn streamed_player_seats_use_native_origins_without_rescaling() {
 fn streamed_player_seat_updates_and_dismount_release_placement() {
     let mut store = player_on_boat(None, true);
     let origin = store.get(20).unwrap().native_position();
-    assert!(store.rider_seat_pose(10).is_none());
+    // Until the server streams a seat offset, the rider sits at the mount's origin.
+    let (feet, _) = store.rider_seat_pose(10).unwrap();
+    assert_eq!(
+        store.get(10).unwrap().native_position_at(feet),
+        Some(origin)
+    );
     for (sequence, offset) in [(4, [0.5, 2.0, 1.0]), (5, [-0.5, -1.0, -1.0])] {
         store.apply(
             1,
@@ -862,9 +867,14 @@ fn a_streamed_rider_draws_on_the_mount_s_eased_pose() {
     for (ticks, alpha) in [(1, 0.5), (0, 0.25), (2, 0.75), (0, 0.5)] {
         store.predict_remote_motion(ticks);
         let before = store.rider_seat_pose(10).unwrap().0;
-        let staged = store.rider_render_seat(10, alpha).unwrap();
+        let staged = store.rider_render_seat(10, alpha).unwrap().into_inner();
         store.advance_interpolation_frame(ticks);
-        let drawn = store.get(10).unwrap().interpolated_position(alpha).unwrap();
+        let drawn = store
+            .get(10)
+            .unwrap()
+            .interpolated_position(alpha)
+            .unwrap()
+            .into_inner();
         for axis in 0..3 {
             assert!(
                 (staged[axis] - drawn[axis]).abs() < 0.00001,
@@ -944,15 +954,21 @@ fn ride_cart(play_back: bool) -> CartRide {
         if play_back {
             store.play_back_mounts(alpha, 10);
         }
-        let seat = store.rider_render_seat(10, alpha).unwrap();
+        let seat = store.rider_render_seat(10, alpha).unwrap().into_inner();
         ride.ticked.push((
             store.rider_seat_pose(10).unwrap().0,
             store.pick_pose(20).map(|pose| pose.position),
         ));
         store.advance_interpolation_frame(ticks);
         ride.seat.push(seat[0]);
-        ride.drawn
-            .push(store.get(20).unwrap().interpolated_position(alpha).unwrap()[0]);
+        ride.drawn.push(
+            store
+                .get(20)
+                .unwrap()
+                .interpolated_position(alpha)
+                .unwrap()
+                .into_inner()[0],
+        );
     }
     ride
 }

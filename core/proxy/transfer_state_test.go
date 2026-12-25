@@ -216,7 +216,7 @@ func TestTransferTargetDialsWhileOldUpstreamCloseBlocks(t *testing.T) {
 
 	connections := newPreparedConnections("zeqa.net:19132", nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	connections.resolveTarget = withPendingTransfer(transfers, func(_ context.Context, address string) (*resolvedUpstreamTarget, error) {
-		return &resolvedUpstreamTarget{address: address, network: remoteRakNet()}, nil
+		return &resolvedUpstreamTarget{address: address, network: minecraft.NetherNetHTTP{}}, nil
 	}, func(context.Context) (*resolvedUpstreamTarget, error) {
 		return nil, errors.New("pending transfer was not dialed")
 	})

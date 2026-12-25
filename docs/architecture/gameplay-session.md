@@ -61,6 +61,29 @@ then builds item components and actor artwork before publishing StartGame. A
 failed core retains its directory guard until the app has stopped the process.
 A retired generation cannot poll or start a replacement transport.
 
+The desktop host holds one session at a time in `SessionSlot`: idle, joining or live. Every end,
+on both hosts, names an `EndCause` and runs the teardown in `app/src/game_session.rs`. An end the
+network reports quiesces the player first and keeps the world until the host releases it later in
+the frame.
+
+`ClientWorld::end_session` drops the `ConnectionFacts` and hands back the `WorldSession`, which owns
+every value derived from one server world, for release off the frame. It destructures `ClientWorld`
+exhaustively, so a new field does not compile until its lifetime is chosen.
+
+A resource outside `ClientWorld` that holds one session's data implements `SessionScoped` from
+`crates/session-scope`, which says what the next session starts with. The end queues one command that
+restarts every such resource and frees the old values with the world in one off-frame batch. The
+restart is deferred, so a system that ends a session may not write one of these resources, and it must
+run before the next session's first ingress: the browser host puts a sync point between the two, and
+the desktop host reads a new network only on a later frame.
+
+The architecture gate checks this in `app`, `session-world` and the `client-*` crates. A resource
+that is new or gains a direct field since the merge base must implement `SessionScoped` or `ProcessScoped`, unless
+`SessionWorld`, or a parameter holding it, borrows it with `ResMut` and so clears it at once. The
+gate also rejects plain installs of session resources, ones never installed for restart, ending
+systems that write them and resources declared inside macros. It cannot tell whether a marker is
+true, or see `Local`s, fields of nested types and inserted variables, so review still judges those.
+
 ## Enforcement
 
 The architecture policy rejects direct, aliased, target-specific and transitive

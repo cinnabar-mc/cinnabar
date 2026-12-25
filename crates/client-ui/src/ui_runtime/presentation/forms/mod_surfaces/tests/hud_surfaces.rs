@@ -131,7 +131,7 @@ fn crosshair_bounds_follow_the_safe_hud_root_even_when_hidden() {
     .unwrap();
     p.enable_json_ui(crate::test_support::mini_carrier())
         .unwrap();
-    p.hud_frame.first_person = true;
+    p.hud.hud_frame.first_person = true;
     let (namespace, name) = json_ui::vanilla::Reference::HudCrosshairHudCrosshairScreen
         .as_str()
         .split_once('.')
@@ -186,7 +186,6 @@ fn crosshair_bounds_follow_the_safe_hud_root_even_when_hidden() {
                     &mut 0,
                     metrics,
                     physical.map(|axis| axis as f32 / dpi),
-                    0,
                     true,
                 )
                 .unwrap();
@@ -220,7 +219,7 @@ fn skipped_crosshair_scene_clears_visibility_and_recovers_after_panel_close() {
     .unwrap();
     p.enable_json_ui_inline(crate::test_support::mini_carrier())
         .unwrap();
-    p.hud_frame.first_person = true;
+    p.hud.hud_frame.first_person = true;
     let references = [
         json_ui::vanilla::Reference::HudHudScreen,
         json_ui::vanilla::Reference::HudCrosshairHudCrosshairScreen,

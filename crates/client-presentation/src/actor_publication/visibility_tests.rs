@@ -107,3 +107,76 @@ fn assert_body_visibility(render_when_invisible: bool) {
         );
     }
 }
+
+/// Flames run only for a burning actor and carried blocks only for one that is not a player.
+#[test]
+fn effect_passes_are_requested_only_by_actors_that_need_them() {
+    let player = || protocol::ActorKind::Player {
+        uuid: [2; 16],
+        username: "fixture".into(),
+    };
+    let mob = || protocol::ActorKind::Entity {
+        identifier: "minecraft:enderman".into(),
+    };
+    for (kind, burning, carried_blocks) in [
+        (player(), false, false),
+        (player(), true, false),
+        (mob(), false, true),
+        (mob(), true, true),
+    ] {
+        let mut stream = chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            dimension: 0,
+            local_player_runtime_id: 1,
+            local_player_unique_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        let flags = u64::from(burning) << ActorFlag::OnFire.wire_value();
+        let spawn = protocol::ActorSpawnEvent {
+            dimension: 0,
+            unique_id: 2,
+            runtime_id: 2,
+            kind,
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            held_item: Default::default(),
+            metadata: [protocol::ActorMetadata {
+                key: ActorDataKey::Flags.wire_value(),
+                value: protocol::ActorMetadataValue::Flags(flags),
+            }]
+            .into(),
+            attributes: [].into(),
+            properties: [].into(),
+            links: [].into(),
+        };
+        stream
+            .submit(
+                1,
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
+            )
+            .unwrap();
+        let body = local_diagnostic_presentation(
+            1,
+            0,
+            2,
+            render_api::PoseGeneration::new(1),
+            [0.0; 3],
+            0.0,
+            0.0,
+        )
+        .unwrap();
+        let mut batch = select_actor_presentations(1, false, None, [body]);
+        let needs =
+            super::super::layers::apply_style_and_visibility(&mut batch, Some(&stream), None);
+        assert_eq!(
+            (needs.burning, needs.carried_blocks),
+            (burning, carried_blocks)
+        );
+    }
+}

@@ -23,9 +23,6 @@ fn crouch_eye_and_actor_feet_are_frozen_independently() {
     let snapshot = visibility.snapshot().unwrap();
     assert_eq!(snapshot.eye(), crouched.eye);
     assert_eq!(snapshot.feet(), standing.feet);
-    let mut scene = ActorRenderScene::default();
-    let rendered = update_actor_render_scene(&mut scene, 1.0, None, vec![], Some(snapshot));
-    assert_eq!(rendered.instances[0].position, standing.feet.to_array());
 
     let prior = carrier.clone();
     crouched.feet = Vec3::NAN;

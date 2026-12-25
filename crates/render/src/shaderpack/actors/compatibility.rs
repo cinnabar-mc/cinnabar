@@ -22,13 +22,16 @@ pub(crate) fn instance_supported(instance: &ActorGpuInstance) -> bool {
 }
 
 /// Pack actor draws reproduce back-face or no culling, opaque, alpha or one-one additive
-/// blending, and the default depth test with depth and every channel written. Other authored
-/// raster states stay on the native path.
+/// blending, and the depth tests that drop or keep an equal depth, with depth and every channel
+/// written. Other authored raster states stay on the native path.
 pub(crate) fn raster_supported(raster: &render_api::render_state::RenderState) -> bool {
     use render_api::render_state::{BlendFactor, BlendState, CompareFunction, CullMode};
     let raster = crate::actor::material::lowered(*raster);
     raster.cull != CullMode::Front
-        && raster.depth.compare == Some(CompareFunction::LessEqual)
+        && matches!(
+            raster.depth.compare,
+            Some(CompareFunction::Less | CompareFunction::LessEqual)
+        )
         && raster.depth.write
         && [
             None,
@@ -65,7 +68,7 @@ pub(crate) fn frame_supported(
             })
     });
     let hand_ok = hand
-        .and_then(|scene| scene.frame.as_ref())
+        .and_then(|scene| scene.frame())
         .is_none_or(|frame| frame.rig.instances.iter().all(instance_supported));
     let blocks_ok = blocks.is_none_or(|frame| {
         frame.additive.is_empty()
@@ -128,6 +131,43 @@ mod tests {
             }
             assert!(!frame_supported(None, None, Some(&frame)));
         }
+    }
+
+    #[test]
+    fn actor_lit_containers_stay_on_the_pack_path() {
+        let width = render_model::MIN_DYNAMIC_ATLAS_WIDTH;
+        let bytes = assets::encode_block_entity_catalog(
+            b"{}",
+            width,
+            64,
+            &vec![255; width as usize * 64 * 4],
+            &[assets::BlockEntityPlacement {
+                name: "textures/entity/chest/normal".into(),
+                x: 0,
+                y: 0,
+                width: 64,
+                height: 64,
+            }],
+        )
+        .unwrap();
+        let mut scene = render_model::BlockEntityScene::default();
+        scene.install_assets(&assets::RuntimeBlockEntityAssets::decode(&bytes).unwrap());
+        let frame = scene.update(
+            render_model::SceneClock::default(),
+            &[],
+            &[render_model::BlockEntitySubmission {
+                block: [0; 3],
+                light: render_model::BlockEntityLight::Actor { block: 4, sky: 11 },
+                kind: render_model::BlockEntityKind::Chest(render_model::ChestModel {
+                    variant: render_model::ChestVariant::Normal,
+                    facing: render_model::Facing::South,
+                    pair: render_model::ChestPair::Single,
+                    lid: 0.0,
+                }),
+            }],
+        );
+        assert!(!frame.solid.is_empty());
+        assert!(frame_supported(None, None, Some(frame)));
     }
 
     #[test]

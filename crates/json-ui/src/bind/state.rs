@@ -54,7 +54,7 @@ impl Hasher for Prehashed {
 pub(crate) type KeyMap<V> = HashMap<u64, V, BuildHasherDefault<Prehashed>>;
 
 /// A screen's live binding state, kept by the caller across binds of the same
-/// screen and dropped when the screen changes.
+/// screen and dropped when the screen changes. [`Self::reload`] keeps it across its packs.
 #[derive(Clone, Debug, Default)]
 pub struct BindState {
     /// A smaller caller budget; absent keeps the shared resolved-tree maximum.
@@ -135,6 +135,8 @@ pub(super) struct Retained {
     pub(super) once: BTreeSet<usize>,
     /// Visibility each `visibility_changed` binding last applied at.
     pub(super) seen: BTreeMap<usize, bool>,
+    /// Whether the control or an ancestor was hidden when the last refresh ended.
+    pub(super) hidden: bool,
     /// Last source value each registered view observed.
     pub(super) views: BTreeMap<usize, Option<Scalar>>,
     /// The source control each view last ran against, by key; `None` when it did not resolve.
@@ -145,6 +147,10 @@ pub(super) struct Retained {
     pub(super) generation: u64,
     /// Whether its subtree waited hidden then.
     pub(super) deferred: bool,
+    /// What the control was declared as, recorded when it is dropped or its packs reload.
+    pub(super) declared: Option<Box<super::reload::Declared>>,
+    /// Packs reloaded since, so only an unchanged declaration may resume this memory.
+    pub(super) reloaded: bool,
 }
 
 impl Retained {
@@ -226,13 +232,7 @@ impl BindState {
     /// Starts fresh lifetimes for changed preparation inputs, keeping unaffected controls,
     /// grid windows and measurements for the first visible bind.
     pub fn restart(&mut self, data: &super::DataSource) {
-        if self
-            .data
-            .as_deref()
-            .is_some_and(|previous| previous != data)
-        {
-            self.clear_grid_cell_cache();
-        }
+        self.expire_grid_cells(data);
         let changes = self
             .data
             .as_deref()
@@ -327,12 +327,8 @@ impl BindState {
         self.set_grid_policy(collection, initial, false, None);
     }
 
-    /// Opts in cells whose descendants paint at most `margin_cells` cell extents past their rect.
-    pub fn virtualize_grid_with_margin(&mut self, collection: &str, margin_cells: usize) {
-        self.virtualize_grid_with_window_and_margin(collection, INITIAL_GRID_WINDOW, margin_cells);
-    }
-
-    /// Selects a warmup window for cells with a bounded paint overflow.
+    /// Selects a warmup window for cells whose descendants paint at most `margin_cells` cell
+    /// extents past their rect.
     pub fn virtualize_grid_with_window_and_margin(
         &mut self,
         collection: &str,
@@ -356,7 +352,7 @@ impl BindState {
         margin_cells: Option<usize>,
     ) {
         let policy = GridPolicy {
-            initial: initial.clamp(1, super::feed::MAX_FACTORY_ITEMS),
+            initial: initial.max(1),
             clipped,
             margin_cells,
         };
@@ -367,6 +363,18 @@ impl BindState {
         self.grid_windows.clear();
         self.placeholders.clear();
         self.clear_grid_cell_cache();
+    }
+
+    /// Drops the cached grid cells when `data` differs from what they were built against.
+    pub(super) fn expire_grid_cells(&mut self, data: &super::DataSource) {
+        if !self.grid_cell_cache.is_empty()
+            && self
+                .data
+                .as_deref()
+                .is_some_and(|previous| previous != data)
+        {
+            self.clear_grid_cell_cache();
+        }
     }
 
     pub(super) fn clear_grid_cell_cache(&mut self) {

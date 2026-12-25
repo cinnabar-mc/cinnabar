@@ -453,11 +453,11 @@ fn furnace_ghosts_are_artwork_only_and_expire_with_the_storage_generation() {
     let recipe = protocol::ScreenRecipe {
         id: 1,
         kind: protocol::ScreenRecipeKind::Furnace,
-        ingredients: vec![protocol::ScreenIngredient {
+        ingredients: std::sync::Arc::from([protocol::ScreenIngredient {
             name: "test:missing".into(),
             tag: false,
             aux: 0,
-        }],
+        }]),
         output: Some(protocol::RecipeOutput {
             network_id: 4,
             aux: 0,

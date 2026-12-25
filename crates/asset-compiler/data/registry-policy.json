@@ -48,6 +48,10 @@
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:blue_wool_stairs"
     },
+    "minecraft:brittle_ice": {
+      "twin": "minecraft:frosted_ice",
+      "item": "minecraft:brittle_ice"
+    },
     "minecraft:brown_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
       "item": "minecraft:brown_concrete_slab"
@@ -71,6 +75,34 @@
     "minecraft:brown_wool_stairs": {
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:brown_wool_stairs"
+    },
+    "minecraft:calcite_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:calcite_slab"
+    },
+    "minecraft:calcite_pillar": {
+      "twin": "minecraft:quartz_pillar",
+      "item": "minecraft:calcite_pillar"
+    },
+    "minecraft:calcite_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:calcite_slab"
+    },
+    "minecraft:calcite_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:calcite_stairs"
+    },
+    "minecraft:calcite_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:calcite_wall"
+    },
+    "minecraft:chiseled_packed_ice": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:chiseled_packed_ice"
+    },
+    "minecraft:chiseled_soulshale": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:chiseled_soulshale"
     },
     "minecraft:cyan_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
@@ -143,6 +175,10 @@
     "minecraft:green_wool_stairs": {
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:green_wool_stairs"
+    },
+    "minecraft:ice_crystal": {
+      "twin": "minecraft:amethyst_cluster",
+      "item": "minecraft:ice_crystal"
     },
     "minecraft:light_blue_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
@@ -268,6 +304,34 @@
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:orange_wool_stairs"
     },
+    "minecraft:packed_ice_brick_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:packed_ice_brick_slab"
+    },
+    "minecraft:packed_ice_brick_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:packed_ice_brick_slab"
+    },
+    "minecraft:packed_ice_brick_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:packed_ice_brick_stairs"
+    },
+    "minecraft:packed_ice_brick_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:packed_ice_brick_wall"
+    },
+    "minecraft:packed_ice_bricks": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:packed_ice_bricks"
+    },
+    "minecraft:petrified_oak_double_slab": {
+      "twin": "minecraft:oak_double_slab",
+      "item": "minecraft:petrified_oak_slab"
+    },
+    "minecraft:petrified_oak_slab": {
+      "twin": "minecraft:oak_slab",
+      "item": "minecraft:petrified_oak_slab"
+    },
     "minecraft:pink_concrete_double_slab": {
       "twin": "minecraft:smooth_stone_double_slab",
       "item": "minecraft:pink_concrete_slab"
@@ -291,6 +355,46 @@
     "minecraft:pink_wool_stairs": {
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:pink_wool_stairs"
+    },
+    "minecraft:polished_calcite": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:polished_calcite"
+    },
+    "minecraft:polished_calcite_brick_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:polished_calcite_brick_slab"
+    },
+    "minecraft:polished_calcite_brick_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:polished_calcite_brick_slab"
+    },
+    "minecraft:polished_calcite_brick_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:polished_calcite_brick_stairs"
+    },
+    "minecraft:polished_calcite_brick_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:polished_calcite_brick_wall"
+    },
+    "minecraft:polished_calcite_bricks": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:polished_calcite_bricks"
+    },
+    "minecraft:polished_calcite_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:polished_calcite_slab"
+    },
+    "minecraft:polished_calcite_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:polished_calcite_slab"
+    },
+    "minecraft:polished_calcite_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:polished_calcite_stairs"
+    },
+    "minecraft:polished_calcite_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:polished_calcite_wall"
     },
     "minecraft:poplar_button": {
       "twin": "minecraft:wooden_button",
@@ -416,6 +520,26 @@
       "twin": "minecraft:stone_stairs",
       "item": "minecraft:red_wool_stairs"
     },
+    "minecraft:snow_brick_double_slab": {
+      "twin": "minecraft:smooth_stone_double_slab",
+      "item": "minecraft:snow_brick_slab"
+    },
+    "minecraft:snow_brick_slab": {
+      "twin": "minecraft:smooth_stone_slab",
+      "item": "minecraft:snow_brick_slab"
+    },
+    "minecraft:snow_brick_stairs": {
+      "twin": "minecraft:stone_stairs",
+      "item": "minecraft:snow_brick_stairs"
+    },
+    "minecraft:snow_brick_wall": {
+      "twin": "minecraft:cobblestone_wall",
+      "item": "minecraft:snow_brick_wall"
+    },
+    "minecraft:snow_bricks": {
+      "twin": "minecraft:stone",
+      "item": "minecraft:snow_bricks"
+    },
     "minecraft:stripped_poplar_log": {
       "twin": "minecraft:stripped_oak_log",
       "item": "minecraft:stripped_poplar_log"
@@ -479,7 +603,6 @@
   },
   "unresolved_retail": [
     "minecraft:disc_press",
-    "minecraft:ice_crystal",
     "minecraft:icicle"
   ],
   "movement": [
@@ -487,6 +610,21 @@
       "name": "minecraft:bed",
       "behavior": "Bed",
       "states": 16
+    },
+    {
+      "name": "minecraft:black_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:blue_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:brown_carpet",
+      "behavior": "Carpet",
+      "states": 1
     },
     {
       "name": "minecraft:bubble_column",
@@ -509,6 +647,11 @@
       "states": 26
     },
     {
+      "name": "minecraft:cyan_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
       "name": "minecraft:flowing_lava",
       "behavior": "Lava",
       "states": 16
@@ -517,6 +660,16 @@
       "name": "minecraft:flowing_water",
       "behavior": "Water",
       "states": 16
+    },
+    {
+      "name": "minecraft:gray_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:green_carpet",
+      "behavior": "Carpet",
+      "states": 1
     },
     {
       "name": "minecraft:honey_block",
@@ -534,14 +687,69 @@
       "states": 16
     },
     {
+      "name": "minecraft:light_blue_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:light_gray_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:lime_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:magenta_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:moss_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:orange_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:pale_moss_carpet",
+      "behavior": "Carpet",
+      "states": 162
+    },
+    {
+      "name": "minecraft:pink_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:potent_sulfur",
+      "behavior": "Geyser",
+      "states": 5
+    },
+    {
       "name": "minecraft:powder_snow",
       "behavior": "PowderSnow",
       "states": 1
     },
     {
+      "name": "minecraft:purple_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:red_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
       "name": "minecraft:scaffolding",
       "behavior": "Scaffolding",
-      "states": 16
+      "states": 32
     },
     {
       "name": "minecraft:slime",
@@ -582,10 +790,20 @@
       "name": "minecraft:weeping_vines",
       "behavior": "Climbable",
       "states": 26
+    },
+    {
+      "name": "minecraft:white_carpet",
+      "behavior": "Carpet",
+      "states": 1
+    },
+    {
+      "name": "minecraft:yellow_carpet",
+      "behavior": "Carpet",
+      "states": 1
     }
   ],
   "movement_census": {
-    "identifiers_sha256": "bb2494c4bb0fe40dc1e95ded7afddf5450dfafd10c2ad83ed4530ac6ab5c1308",
+    "identifiers_sha256": "4d8810ba206fc64dc6fc9da74c7e6abac2c4898db79fe488d728b43f4ad5e604",
     "unmodeled": [
       "minecraft:acacia_door",
       "minecraft:acacia_fence_gate",
@@ -665,6 +883,7 @@
       "minecraft:yellow_shulker_box"
     ],
     "unresolved": [
+      "minecraft:brittle_ice",
       "minecraft:chalkboard",
       "minecraft:soul_soil",
       "minecraft:straw_bed"
@@ -2586,17 +2805,207 @@
       ]
     },
     {
-      "id": "shape-solid-flow",
-      "fact": "shape:SOLID_FLOW",
+      "id": "shape-flow-open",
+      "fact": "shape:FLOW_OPEN",
       "status": "provisional",
       "members": [
-        "minecraft:dirt",
-        "minecraft:grass_block",
-        "minecraft:ice",
-        "minecraft:packed_ice",
-        "minecraft:stone",
-        "minecraft:sand",
-        "minecraft:gravel"
+        "minecraft:acacia_sapling",
+        "minecraft:activator_rail",
+        "minecraft:allium",
+        "minecraft:azure_bluet",
+        "minecraft:bamboo_sapling",
+        "minecraft:beetroot",
+        "minecraft:big_dripleaf",
+        "minecraft:birch_sapling",
+        "minecraft:black_candle",
+        "minecraft:black_carpet",
+        "minecraft:blue_candle",
+        "minecraft:blue_carpet",
+        "minecraft:blue_orchid",
+        "minecraft:brown_candle",
+        "minecraft:brown_carpet",
+        "minecraft:brown_mushroom",
+        "minecraft:bush",
+        "minecraft:cactus_flower",
+        "minecraft:candle",
+        "minecraft:carrots",
+        "minecraft:cave_vines",
+        "minecraft:cave_vines_body_with_berries",
+        "minecraft:cave_vines_head_with_berries",
+        "minecraft:cherry_sapling",
+        "minecraft:closed_eyeblossom",
+        "minecraft:cocoa",
+        "minecraft:colored_torch_blue",
+        "minecraft:colored_torch_green",
+        "minecraft:colored_torch_purple",
+        "minecraft:colored_torch_red",
+        "minecraft:copper_torch",
+        "minecraft:cornflower",
+        "minecraft:creeper_head",
+        "minecraft:crimson_fungus",
+        "minecraft:crimson_roots",
+        "minecraft:cyan_candle",
+        "minecraft:cyan_carpet",
+        "minecraft:dandelion",
+        "minecraft:dark_oak_sapling",
+        "minecraft:deadbush",
+        "minecraft:detector_rail",
+        "minecraft:dragon_head",
+        "minecraft:end_gateway",
+        "minecraft:end_portal",
+        "minecraft:end_rod",
+        "minecraft:fern",
+        "minecraft:fire",
+        "minecraft:firefly_bush",
+        "minecraft:flower_pot",
+        "minecraft:frame",
+        "minecraft:frog_spawn",
+        "minecraft:glow_frame",
+        "minecraft:glow_lichen",
+        "minecraft:golden_dandelion",
+        "minecraft:golden_rail",
+        "minecraft:gray_candle",
+        "minecraft:gray_carpet",
+        "minecraft:green_candle",
+        "minecraft:green_carpet",
+        "minecraft:hanging_roots",
+        "minecraft:jungle_sapling",
+        "minecraft:kelp",
+        "minecraft:ladder",
+        "minecraft:large_fern",
+        "minecraft:leaf_litter",
+        "minecraft:lever",
+        "minecraft:light_block_0",
+        "minecraft:light_block_1",
+        "minecraft:light_block_10",
+        "minecraft:light_block_11",
+        "minecraft:light_block_12",
+        "minecraft:light_block_13",
+        "minecraft:light_block_14",
+        "minecraft:light_block_15",
+        "minecraft:light_block_2",
+        "minecraft:light_block_3",
+        "minecraft:light_block_4",
+        "minecraft:light_block_5",
+        "minecraft:light_block_6",
+        "minecraft:light_block_7",
+        "minecraft:light_block_8",
+        "minecraft:light_block_9",
+        "minecraft:light_blue_candle",
+        "minecraft:light_blue_carpet",
+        "minecraft:light_gray_candle",
+        "minecraft:light_gray_carpet",
+        "minecraft:lilac",
+        "minecraft:lily_of_the_valley",
+        "minecraft:lime_candle",
+        "minecraft:lime_carpet",
+        "minecraft:magenta_candle",
+        "minecraft:magenta_carpet",
+        "minecraft:mangrove_propagule",
+        "minecraft:melon_stem",
+        "minecraft:moss_carpet",
+        "minecraft:nether_sprouts",
+        "minecraft:nether_wart",
+        "minecraft:oak_sapling",
+        "minecraft:open_eyeblossom",
+        "minecraft:orange_candle",
+        "minecraft:orange_carpet",
+        "minecraft:orange_tulip",
+        "minecraft:oxeye_daisy",
+        "minecraft:pale_hanging_moss",
+        "minecraft:pale_moss_carpet",
+        "minecraft:pale_oak_sapling",
+        "minecraft:peony",
+        "minecraft:piglin_head",
+        "minecraft:pink_candle",
+        "minecraft:pink_carpet",
+        "minecraft:pink_petals",
+        "minecraft:pink_tulip",
+        "minecraft:pitcher_crop",
+        "minecraft:pitcher_plant",
+        "minecraft:player_head",
+        "minecraft:poplar_sapling",
+        "minecraft:poppy",
+        "minecraft:portal",
+        "minecraft:potatoes",
+        "minecraft:powered_comparator",
+        "minecraft:powered_repeater",
+        "minecraft:pumpkin_stem",
+        "minecraft:purple_candle",
+        "minecraft:purple_carpet",
+        "minecraft:rail",
+        "minecraft:red_candle",
+        "minecraft:red_carpet",
+        "minecraft:red_mushroom",
+        "minecraft:red_shrub",
+        "minecraft:red_tulip",
+        "minecraft:redstone_torch",
+        "minecraft:redstone_wire",
+        "minecraft:reeds",
+        "minecraft:resin_clump",
+        "minecraft:rose_bush",
+        "minecraft:scaffolding",
+        "minecraft:sculk_vein",
+        "minecraft:sea_pickle",
+        "minecraft:seagrass",
+        "minecraft:short_dry_grass",
+        "minecraft:short_grass",
+        "minecraft:skeleton_skull",
+        "minecraft:small_dripleaf_block",
+        "minecraft:snow_layer",
+        "minecraft:soul_fire",
+        "minecraft:soul_torch",
+        "minecraft:spore_blossom",
+        "minecraft:spruce_sapling",
+        "minecraft:sunflower",
+        "minecraft:sweet_berry_bush",
+        "minecraft:tall_dry_grass",
+        "minecraft:tall_grass",
+        "minecraft:torch",
+        "minecraft:torchflower",
+        "minecraft:torchflower_crop",
+        "minecraft:trip_wire",
+        "minecraft:tripwire_hook",
+        "minecraft:twisting_vines",
+        "minecraft:underwater_torch",
+        "minecraft:unlit_redstone_torch",
+        "minecraft:unpowered_comparator",
+        "minecraft:unpowered_repeater",
+        "minecraft:vine",
+        "minecraft:warped_fungus",
+        "minecraft:warped_roots",
+        "minecraft:web",
+        "minecraft:weeping_vines",
+        "minecraft:wheat",
+        "minecraft:white_candle",
+        "minecraft:white_carpet",
+        "minecraft:white_tulip",
+        "minecraft:wildflowers",
+        "minecraft:wither_rose",
+        "minecraft:wither_skeleton_skull",
+        "minecraft:yellow_candle",
+        "minecraft:yellow_carpet",
+        "minecraft:zombie_head"
+      ]
+    },
+    {
+      "id": "shape-flow-solid-only",
+      "fact": "shape:FLOW_SOLID_ONLY",
+      "status": "verified",
+      "members": [
+        "minecraft:campfire",
+        "minecraft:conduit",
+        "minecraft:decorated_pot",
+        "minecraft:soul_campfire",
+        "minecraft:structure_void"
+      ]
+    },
+    {
+      "id": "shape-flow-motion-only",
+      "fact": "shape:FLOW_MOTION_ONLY",
+      "status": "verified",
+      "members": [
+        "minecraft:powder_snow"
       ]
     },
     {
@@ -3256,6 +3665,7 @@
       "status": "provisional",
       "members": [
         "minecraft:amethyst_cluster",
+        "minecraft:ice_crystal",
         "minecraft:small_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:large_amethyst_bud"
@@ -3862,6 +4272,7 @@
       "fact": "render:FrostedIce",
       "status": "provisional",
       "members": [
+        "minecraft:brittle_ice",
         "minecraft:frosted_ice"
       ]
     },
@@ -4112,6 +4523,7 @@
       "status": "verified",
       "members": [
         "minecraft:amethyst_cluster",
+        "minecraft:ice_crystal",
         "minecraft:large_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:small_amethyst_bud",
@@ -4158,10 +4570,7 @@
         "minecraft:spore_blossom",
         "minecraft:bamboo",
         "minecraft:bell",
-        "minecraft:tripwire_hook",
-        "minecraft:open_eyeblossom",
-        "minecraft:closed_eyeblossom",
-        "minecraft:pitcher_plant"
+        "minecraft:tripwire_hook"
       ]
     },
     {
@@ -5052,6 +5461,7 @@
           "minecraft:arrow",
           "minecraft:firework_rocket",
           "minecraft:empty_map",
+          "minecraft:filled_map",
           "minecraft:nautilus_shell"
         ]
       },
@@ -5327,11 +5737,36 @@
   ],
   "placement_rules": [
     {
-      "id": "placement-frog-spawn",
-      "fact": "placement:FrogSpawn",
+      "id": "placement-water-surface",
+      "fact": "placement:WaterSurface",
       "status": "verified",
       "members": [
-        "minecraft:frog_spawn"
+        "minecraft:frog_spawn",
+        "minecraft:waterlily"
+      ]
+    },
+    {
+      "id": "placement-weeping-vines",
+      "fact": "placement:WeepingVines",
+      "status": "provisional",
+      "members": [
+        "minecraft:weeping_vines"
+      ]
+    },
+    {
+      "id": "placement-twisting-vines",
+      "fact": "placement:TwistingVines",
+      "status": "provisional",
+      "members": [
+        "minecraft:twisting_vines"
+      ]
+    },
+    {
+      "id": "placement-ladder",
+      "fact": "placement:Ladder",
+      "status": "provisional",
+      "members": [
+        "minecraft:ladder"
       ]
     },
     {
@@ -5363,7 +5798,19 @@
     "minecraft:shield"
   ],
   "entity_rules": [
-    {"id": "unresolved-1-26-60-actors", "status": "provisional", "members": ["minecraft:frostbite", "minecraft:ice_ball"], "facts": {"native_class": "Unresolved", "interactions": "Unresolved", "actor_use_resolver": "Unresolved"}},
+    {
+      "id": "unresolved-1-26-60-actors",
+      "status": "provisional",
+      "members": [
+        "minecraft:frostbite",
+        "minecraft:ice_ball"
+      ],
+      "facts": {
+        "native_class": "Unresolved",
+        "interactions": "Unresolved",
+        "actor_use_resolver": "Unresolved"
+      }
+    },
     {
       "id": "pick-radius-shulker",
       "status": "verified",
@@ -5924,6 +6371,16 @@
       ],
       "facts": {
         "native_class": "Shulker"
+      }
+    },
+    {
+      "id": "class-HappyGhast",
+      "status": "provisional",
+      "members": [
+        "minecraft:happy_ghast"
+      ],
+      "facts": {
+        "native_class": "HappyGhast"
       }
     },
     {
@@ -7388,6 +7845,7 @@
       "sapling": "Sapling",
       "repeater_up": "Powered",
       "comparator_up": "Powered",
+      "brittle_ice": "FrostedIce",
       "frosted_ice": "FrostedIce",
       "wheat": "Wheat",
       "melon_stem": "Stem",
@@ -7436,6 +7894,7 @@
     },
     "powered_prefix": "powered",
     "materials": {
+      "cat": "ColorMask",
       "elytra": "UnmaskedArmor",
       "ender_dragon": "Dragon",
       "entity_dissolve_layer0": "DissolveDepth",
@@ -7480,6 +7939,7 @@
     "item_visuals": {
       "minecraft:banner": "BlockModel",
       "minecraft:bed": "Sprite",
+      "minecraft:ice_crystal": "Sprite",
       "minecraft:nether_wart": "Sprite",
       "minecraft:straw_bed": "Sprite"
     },

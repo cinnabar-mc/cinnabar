@@ -86,11 +86,6 @@ fn registered(family: &str) -> bool {
 /// Whether this Windows carries the markers AtlasOS's playbook writes.
 #[cfg(windows)]
 fn atlas_os() -> bool {
-    use windows_sys::Win32::{
-        Foundation::ERROR_SUCCESS,
-        System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
-    };
-    let wide = |text: &str| text.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
     [
         (
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\OEMInformation",
@@ -102,29 +97,8 @@ fn atlas_os() -> bool {
         ),
     ]
     .into_iter()
-    .any(|(key, name)| {
-        let (key, name) = (wide(key), wide(name));
-        let mut value = [0u16; 128];
-        let mut bytes = std::mem::size_of_val(&value) as u32;
-        // SAFETY: key and name are NUL-terminated, and `bytes` is `value`'s size in bytes.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_REG_SZ,
-                std::ptr::null_mut(),
-                value.as_mut_ptr().cast(),
-                &mut bytes,
-            )
-        };
-        let len = value
-            .iter()
-            .position(|&unit| unit == 0)
-            .unwrap_or(value.len());
-        status == ERROR_SUCCESS
-            && policy::is_atlas_os_marker(&String::from_utf16_lossy(&value[..len]))
-    })
+    .filter_map(|(key, name)| crate::hardware::registry_text(key, name))
+    .any(|value| policy::is_atlas_os_marker(&value))
 }
 
 /// One look at this device's Google Play and, where Play keeps the source, its Minecraft install.

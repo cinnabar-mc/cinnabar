@@ -10,9 +10,6 @@ pub struct Bedrock112Rules {
     pub walk_gain: f32,
     pub bob_cap: f32,
     pub bob_follow: f32,
-    pub fall_follow: f32,
-    pub fall_velocity_gain: f32,
-    pub fall_degrees_gain: f32,
     pub horizontal_gain: f32,
     pub roll_radians: f32,
     pub pitch_radians: f32,
@@ -57,9 +54,6 @@ pub const BEDROCK_112: Bedrock112Rules = Bedrock112Rules {
     walk_gain: 0.6,
     bob_cap: 0.1,
     bob_follow: 0.4,
-    fall_follow: 0.8,
-    fall_velocity_gain: -0.2,
-    fall_degrees_gain: 15.0,
     horizontal_gain: 0.65,
     roll_radians: 0.052_359_88,
     pitch_radians: 0.087_266_46,
@@ -106,11 +100,11 @@ pub enum CombatVisuals {
     Legacy112,
 }
 
-/// One code-level choice for all consumers; Java poses and items take precedence.
+/// The profile used until the player's Animations setting selects another.
 pub const DEFAULT_COMBAT_VISUALS: CombatVisuals = CombatVisuals::Legacy112;
 
 impl Default for CombatVisuals {
-    /// Follows the shared code-level profile without a saved user preference.
+    /// The profile of a new install.
     fn default() -> Self {
         DEFAULT_COMBAT_VISUALS
     }

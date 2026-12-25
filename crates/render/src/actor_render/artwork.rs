@@ -121,6 +121,8 @@ pub(super) struct GpuArtwork {
     pub glint: GpuGlint,
     /// The held-item glint, sampled when an instance selects the item raster.
     pub item_glint: GpuGlint,
+    /// The player-skin counterpart of a page's bindings, which share both glints.
+    pub player_bind_group: Option<BindGroup>,
     source_hasher: RandomState,
     /// Device limits reject the publication until its identity changes.
     rejected: bool,
@@ -408,8 +410,9 @@ impl GpuArtwork {
             .is_some_and(|page| page.bind_group.is_some() && page.source.shares_pixels_with(source))
     }
 
-    /// Buffer and glint replacements invalidate bindings without discarding page textures.
+    /// Glint replacements invalidate bindings without discarding page textures.
     pub fn invalidate_bindings(&mut self) {
+        self.player_bind_group = None;
         for page in self.pages.iter_mut().flatten() {
             page.bind_group = None;
         }

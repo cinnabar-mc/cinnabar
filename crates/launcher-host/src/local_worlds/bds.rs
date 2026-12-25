@@ -38,7 +38,7 @@ pub(crate) const PROPERTIES_FILE: &str = "server.properties";
 /// The install folder holding the link to the open world.
 pub(crate) const WORLDS_DIR: &str = "worlds";
 /// BDS raises a smaller `view-distance` to this; it has no upper bound.
-const MIN_BDS_VIEW: u32 = 5;
+pub(super) const MIN_BDS_VIEW: u32 = 5;
 /// BDS's `transport` setting for its NetherNet HTTP listener.
 pub(crate) const BDS_TRANSPORT: &str = "nethernet";
 /// Players Sleeping Percentage above 100, where no number of sleepers skips the night.
@@ -124,6 +124,9 @@ impl Runner for BdsRunner {
                 }
                 None => (Command::new(binary.as_os_str()), None),
             };
+            let stop_budget = code_cache
+                .as_ref()
+                .map_or(super::process::SAVE_BUDGET, |used| used.stop_budget());
             command
                 .current_dir(install)
                 .env("LD_LIBRARY_PATH", ".")
@@ -132,6 +135,7 @@ impl Runner for BdsRunner {
                 command,
                 Launch {
                     address: loopback(port),
+                    save_budget: stop_budget,
                     timeout: self.start_timeout.unwrap_or(BDS_START_TIMEOUT),
                     ready: |line| line.contains(BDS_READY_MARKER),
                     label: format!("{label} {}", spec.world.id),
