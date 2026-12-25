@@ -311,6 +311,19 @@ impl MotionState {
         self.lift_onto_surface();
     }
 
+    /// Holds the actor at `feet`, turned to `pitch` and `yaw`, for this tick only. Its own
+    /// movement target stays, so it moves on from here once nothing holds it.
+    pub(super) fn hold(&mut self, feet: [f32; 3], pitch: f32, yaw: f32) {
+        // An idle actor that never received a move would otherwise return to its spawn pose.
+        self.interpolation
+            .last_received
+            .get_or_insert(self.received);
+        self.pose.position = feet;
+        self.pose.y_origin = PoseYOrigin::default();
+        self.pose.pitch = pitch;
+        self.pose.yaw = yaw;
+    }
+
     /// While any counter runs, a grounded native origin within 0.01 below a block surface
     /// rises onto it.
     fn lift_onto_surface(&mut self) {
