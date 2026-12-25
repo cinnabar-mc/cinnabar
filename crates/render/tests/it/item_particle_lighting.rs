@@ -299,11 +299,8 @@ const PARTICLE_VERTEX: &str = r#"
 }
 "#;
 
-#[test]
-fn particle_uvs_clamp_inside_their_texture_without_sampling_adjacent_atlas_sprites() {
-    let Some(gpu) = Gpu::for_fixture("particle_uvs_clamp_inside_their_texture") else {
-        return;
-    };
+/// Draws `record` from a 4x4 atlas of `texels` and returns the target's centre pixel.
+fn particle_pixel(gpu: &Gpu, texels: &[u8], record: ParticleInstance) -> [u8; 4] {
     let source = shader_source::standalone(include_str!("../../src/particles.wesl"), &[])
         .replace("@group(1) @binding(0)", "@group(0) @binding(20)");
     let view = gpu.buffer(
@@ -312,7 +309,7 @@ fn particle_uvs_clamp_inside_their_texture_without_sampling_adjacent_atlas_sprit
     );
     let lightmap = gpu.lightmap(bytemuck::cast_slice(&LightmapInputs::default().build()));
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("red/green leaf texture next to blue atlas sprites"),
+        label: Some("particle atlas"),
         size: wgpu::Extent3d {
             width: 4,
             height: 4,
@@ -325,18 +322,9 @@ fn particle_uvs_clamp_inside_their_texture_without_sampling_adjacent_atlas_sprit
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let mut texels = [0, 0, 255, 255].repeat(16);
-    for (index, color) in [
-        (5, [255, 0, 0, 255]),
-        (6, [255, 0, 0, 255]),
-        (9, [0, 255, 0, 255]),
-        (10, [0, 255, 0, 255]),
-    ] {
-        texels[index * 4..index * 4 + 4].copy_from_slice(&color);
-    }
     gpu.queue.write_texture(
         texture.as_image_copy(),
-        &texels,
+        texels,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(16),
@@ -346,6 +334,59 @@ fn particle_uvs_clamp_inside_their_texture_without_sampling_adjacent_atlas_sprit
     );
     let atlas = texture.create_view(&Default::default());
     let sampler = gpu.device.create_sampler(&Default::default());
+    let records = gpu.buffer(bytemuck::cast_slice(&[record]), wgpu::BufferUsages::STORAGE);
+    let bindings = [
+        wgpu::BindGroupEntry {
+            binding: 0,
+            resource: view.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 1,
+            resource: records.as_entire_binding(),
+        },
+        wgpu::BindGroupEntry {
+            binding: 2,
+            resource: wgpu::BindingResource::TextureView(&atlas),
+        },
+        wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::Sampler(&sampler),
+        },
+        wgpu::BindGroupEntry {
+            binding: 20,
+            resource: lightmap.as_entire_binding(),
+        },
+    ];
+    let pixels = gpu.render_srgb(
+        &source,
+        "particle_vertex",
+        &[Draw {
+            fragment: "particle_fragment",
+            vertices: 0..6,
+            bindings: &bindings,
+            blend: None,
+            write_depth: true,
+        }],
+    );
+    let offset = (128 * 256 + 128) * 4;
+    std::array::from_fn(|channel| pixels[offset + channel])
+}
+
+#[test]
+fn particle_uvs_clamp_inside_their_texture_without_sampling_adjacent_atlas_sprites() {
+    let Some(gpu) = Gpu::for_fixture("particle_uvs_clamp_inside_their_texture") else {
+        return;
+    };
+    // A red/green leaf texture next to blue atlas sprites.
+    let mut texels = [0, 0, 255, 255].repeat(16);
+    for (index, color) in [
+        (5, [255, 0, 0, 255]),
+        (6, [255, 0, 0, 255]),
+        (9, [0, 255, 0, 255]),
+        (10, [0, 255, 0, 255]),
+    ] {
+        texels[index * 4..index * 4 + 4].copy_from_slice(&color);
+    }
     for (u, v, clamped, expected) in [
         (0.375, 0.375, true, [255, 0, 0, 255]),
         (0.375, 0.625, true, [0, 255, 0, 255]),
@@ -372,45 +413,40 @@ fn particle_uvs_clamp_inside_their_texture_without_sampling_adjacent_atlas_sprit
                 [0.0; 4]
             },
         };
-        let records = gpu.buffer(bytemuck::cast_slice(&[record]), wgpu::BufferUsages::STORAGE);
-        let bindings = [
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: view.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: records.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(&atlas),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::Sampler(&sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 20,
-                resource: lightmap.as_entire_binding(),
-            },
-        ];
-        let pixels = gpu.render_srgb(
-            &source,
-            "particle_vertex",
-            &[Draw {
-                fragment: "particle_fragment",
-                vertices: 0..6,
-                bindings: &bindings,
-                blend: None,
-                write_depth: true,
-            }],
-        );
-        let offset = (128 * 256 + 128) * 4;
         assert_eq!(
-            &pixels[offset..offset + 4],
-            &expected,
+            particle_pixel(&gpu, &texels, record),
+            expected,
             "uv={u},{v}, clamped={clamped}"
         );
+    }
+}
+
+/// A pack's blend factors can show a pixel's colour whatever its alpha.
+#[test]
+fn only_cutout_particles_discard_transparent_pixels() {
+    let Some(gpu) = Gpu::for_fixture("only_cutout_particles_discard_transparent_pixels") else {
+        return;
+    };
+    for (cutout, alpha, drawn) in [
+        (false, 0, true),
+        (false, 1, true),
+        (true, 127, false),
+        (true, 128, true),
+    ] {
+        let record = ParticleInstance {
+            center_light: [
+                0.0,
+                0.0,
+                0.5,
+                ParticleInstance::packed_light(0, false, cutout),
+            ],
+            axis_x: [1.0, 0.0, 0.0, 0.0],
+            axis_y: [0.0, 1.0, 0.0, 0.0],
+            uv: [0.375, 0.375, 0.0, 0.0],
+            color: [1.0; 4],
+            texture_bounds: [0.0; 4],
+        };
+        let [red, ..] = particle_pixel(&gpu, &[255, 0, 0, alpha].repeat(16), record);
+        assert_eq!(red == 255, drawn, "cutout={cutout}, alpha={alpha}");
     }
 }

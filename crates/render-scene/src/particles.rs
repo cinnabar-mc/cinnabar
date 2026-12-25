@@ -3,7 +3,8 @@ use bevy::{
     render::extract_resource::ExtractResource,
 };
 use particles::{
-    AtlasPatch, DrawLists, ParticleInstance, ParticleSystem, ParticleView, ParticleWorld,
+    AtlasPatch, DrawLists, ParticleBlend, ParticleInstance, ParticleSystem, ParticleView,
+    ParticleWorld,
 };
 use std::sync::Arc;
 
@@ -24,7 +25,10 @@ pub struct ParticleGpuFrame {
     pub patches: Arc<[AtlasPatch]>,
     pub opaque: Arc<[ParticleInstance]>,
     pub blend: Arc<[ParticleInstance]>,
+    /// Additive instances, then those of each `custom_blends` run.
     pub add: Arc<[ParticleInstance]>,
+    /// Pack-chosen blend modes and how many instances at the end of `add` each one draws.
+    pub custom_blends: Arc<[(ParticleBlend, u32)]>,
     /// Drawable particles hidden by the current cave graph this frame.
     pub cave_hidden: usize,
     /// Producer-owned publication storage; extracted clones start with empty caches.
@@ -37,11 +41,22 @@ impl ParticleGpuFrame {
         self.opaque.len() + self.blend.len() + self.add.len()
     }
 
+    /// How many leading instances of `add` blend additively.
+    #[must_use]
+    pub fn additive_count(&self) -> usize {
+        let custom: usize = self.custom_blends.iter().map(|run| run.1 as usize).sum();
+        self.add.len().saturating_sub(custom)
+    }
+
     /// Publishes the current camera-sorted instance lists for extraction, keeping each
     /// published list whose bytes are unchanged; returns whether anything changed.
     fn set_lists(&mut self, lists: &DrawLists) -> bool {
         let mut changed = self.cave_hidden != lists.cave_hidden;
         self.cave_hidden = lists.cave_hidden;
+        if *self.custom_blends != *lists.custom_blends {
+            self.custom_blends = lists.custom_blends.as_slice().into();
+            changed = true;
+        }
         changed |= republish(&mut self.blend, &lists.blend, &mut self.output_buffers[1]);
         changed |= republish(&mut self.add, &lists.add, &mut self.output_buffers[2]);
         changed |= republish(&mut self.opaque, &lists.opaque, &mut self.output_buffers[0]);

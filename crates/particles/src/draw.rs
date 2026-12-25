@@ -3,8 +3,9 @@
 mod instance;
 
 use super::{
-    def::{Billboard, DirectionMode, EffectDef, Facing, Material, TextureSource, Tint},
+    def::{Billboard, DirectionMode, EffectDef, Facing, TextureSource, Tint},
     emitter::{Emitter, transform},
+    material::{Material, ParticleBlend},
     molang::{Program, Queries, Rng},
     particle::{cell, exact, offset_exact},
     system::ParticleSystem,
@@ -39,11 +40,14 @@ impl ParticleView {
 
 #[derive(Clone, Debug, Default)]
 pub struct DrawLists {
-    /// Cutout and opaque materials that write depth, sorted far to near.
+    /// Cutout materials, which write depth, sorted far to near.
     pub opaque: Vec<ParticleInstance>,
     /// Blended materials, sorted far to near.
     pub blend: Vec<ParticleInstance>,
+    /// Additive materials, sorted far to near, then the instances of each `custom_blends` run.
     pub add: Vec<ParticleInstance>,
+    /// Pack-chosen blend modes and how many instances at the end of `add` each one draws.
+    pub custom_blends: Vec<(ParticleBlend, u32)>,
     /// Drawable particles omitted because the caller proved their whole quad hidden.
     pub cave_hidden: usize,
     /// World light queries for distinct visible, lit cells this frame.
@@ -362,7 +366,8 @@ fn emit_emitter(
         } else {
             color[3].clamp(0.0, 1.0)
         };
-        if color[3] <= 0.0 {
+        // The stock blends scale colour by alpha; pack-chosen factors show it at zero alpha.
+        if color[3] <= 0.0 && !matches!(def.material, Material::Custom(_)) {
             continue;
         }
         // Each effect draws independent quads, including beam and trail pieces. The sum
@@ -483,11 +488,19 @@ impl ParticleSystem {
             sample_particle_light(world, collected, &mut scratch.cells);
         collected.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         let (mut opaque, mut add) = (0, 0);
+        lists.custom_blends.clear();
         for (_, _, material) in collected.iter() {
-            match material {
-                Material::Alpha | Material::Opaque => opaque += 1,
+            match *material {
+                Material::Alpha => opaque += 1,
                 Material::Blend => {}
                 Material::Add => add += 1,
+                Material::Custom(blend) => {
+                    add += 1;
+                    match lists.custom_blends.iter_mut().find(|run| run.0 == blend) {
+                        Some((_, count)) => *count += 1,
+                        None => lists.custom_blends.push((blend, 1)),
+                    }
+                }
             }
         }
         for (list, count) in [
@@ -503,10 +516,19 @@ impl ParticleSystem {
         lists.light_cache_hits = light_cache_hits;
         for &(_, instance, material) in collected.iter() {
             match material {
-                Material::Alpha | Material::Opaque => lists.opaque.push(instance),
+                Material::Alpha => lists.opaque.push(instance),
                 Material::Blend => lists.blend.push(instance),
                 Material::Add => lists.add.push(instance),
+                Material::Custom(_) => {}
             }
+        }
+        for &(blend, _) in &lists.custom_blends {
+            lists.add.extend(
+                collected
+                    .iter()
+                    .filter(|(_, _, material)| *material == Material::Custom(blend))
+                    .map(|&(_, instance, _)| instance),
+            );
         }
         trim(collected, &mut scratch.retention[0]);
         trim(&mut scratch.cells, &mut scratch.retention[1]);
@@ -528,6 +550,8 @@ fn trim<T>(values: &mut Vec<T>, retention: &mut render_model::CapacityRetention)
     }
 }
 
+#[cfg(test)]
+mod blend_tests;
 #[cfg(test)]
 #[path = "draw/depth_tests.rs"]
 mod depth_tests;
@@ -696,7 +720,7 @@ mod tests {
     fn material_selects_depth_writing_and_translucent_draws() {
         for (material, depth_writing, additive, alpha_test) in [
             ("particles_alpha", true, false, true),
-            ("particles_opaque", true, false, false),
+            ("particles_opaque", true, false, true),
             ("particles_blend", false, false, false),
             ("particles_add", false, true, false),
         ] {

@@ -133,7 +133,8 @@ T0 landed (attachable bindings, `.mcbeeqp` carrier). Uncompiled/unmeasured lane 
   custom render offsets and native sine-table rounding are missing; the hand-equipped item
   list mirrors vanilla by identifier, the block
   mesh origin is assumed centred, and the narrow-aspect first-person offset is not applied.
-  `query.get_default_bone_pivot` now reads the rig's rest pivots.
+  `query.get_default_bone_pivot` reads the rest pivots of the last model the rig's render
+  controllers name; its order and missing-bone rules are provisional (`plan.md`).
 - **Block items:** plain opaque cubes in hand (third and first person) and on the head
   (carved pumpkin); non-cube blocks and mob/player heads are not drawn.
 - **Elytra:** wings posed from the carrier's literal `default`/`sneaking`/`sleeping` clips;

@@ -293,6 +293,8 @@ Render Resolution and `HardwareTier`-sized Video presets, incomplete:
   acceptance.
 - Skipping terrain sections wholly past opaque fog, pending: matched live captures and frame-time
   measurements.
+- Far from spawn the world draws relative to the exact camera. Open: steered boats, server-driven
+  mounts, camera/entity mod anchors, entity shadows, shader packs and a live retail comparison.
 - Open: matched-scene encoding-time and target-GPU qualification of coalesced sorted water draws.
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud acceptance,
   together with the remaining terrain publication and remesh qualification.
@@ -457,6 +459,9 @@ Vehicles:
   paddling input flags from the keyboard, and how it handles server motion of a predicted boat, are
   unverified. Open: horse prediction and boat-to-boat collision.
 - Vehicle corrections ease the drawn boat, mounted eye and picks, not the heading. Unverified on the retail client.
+- Riding a mount the server moves: the drawn rider, camera and pick origin follow the mount's eased
+  seat, while sent positions stay on the ticked seat. No live comparison with the retail client yet;
+  a mount that is itself riding another still steps its rider once per tick.
 - Boat hulls' depth-only water box, incomplete: vanilla drops it while the block above the boat is
   liquid. A shader pack that draws water still shows it in the hull. Authored hulls get no box,
   unverified against vanilla. Depth-tested mod highlights leave out the parts of the hull and riders
@@ -556,6 +561,9 @@ Equipment and attachables:
   controller at compilation; the UI paperdoll draws only the body. How native substitutes a skin's
   model for controllers other than the body is unverified, and version-matched in-game acceptance is
   missing.
+- Rest pivots read by `query.get_default_bone_pivot`, incomplete: the last distinct model an entity's
+  render controllers name answers. The order within one controller isn't predictable, so authored
+  order stands in, and a bone that model lacks comes from an earlier one where native reads 0.
 - Pack models in first person, incomplete: a held model draws at most 16 render controllers per hand
   (`HELD_OVERLAY_LAYERS`), further ones being logged and left out, and the native limit is
   unverified. Arms, and the first layer of a shield with a banner, ignore their controller's
@@ -714,6 +722,10 @@ Particles and actor events:
 - Open: matched redstone-ring/trail and white-cloud [particle
   material](docs/reference/particle-materials.md) frames, and matched native captures of animal-feed
   crumbs and remote drinking.
+- Pack-declared particle materials draw with their own blend factors, inherited and merged across
+  packs. Unverified: no retail side-by-side comparison. Open: `DisableCulling`, `+name`
+  declarations, and all blended particles, stock or custom, blending in the linear view instead of
+  Bedrock's gamma-encoded one, which darkens or brightens them.
 - Actor event 60 after a baby is fed draws the crop-growth effect. This is provisional and
   incomplete: the native effect, origin, count and any repetition need a version-matched vanilla
   capture. BDS sends no event 76 when a fed or event-driven baby grows up, so that event draws

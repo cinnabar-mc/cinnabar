@@ -54,7 +54,8 @@ pub(super) fn out_of_view(
     // passes the frustum test, but the player distance limit still applies.
     if player {
         for &geometry in state
-            .layer_skeletons
+            .layer_models
+            .skeletons
             .keys()
             .filter(|&&geometry| base.is_none_or(|base| base.geometry != geometry))
         {
