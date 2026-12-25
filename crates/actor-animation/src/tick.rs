@@ -396,6 +396,12 @@ impl ActorRigState {
         let pair = self.hand_phases().map(|phase| phase.attack_time);
         (self.local_swing.is_none() && pair != [0.0; 2]).then_some(pair)
     }
+
+    /// Whether layers are sampled between ticks. A burning actor's are, so a hit replaces its
+    /// fire tint at once.
+    pub(super) fn samples_layers(&self, actor: &dyn AnimatedActor) -> bool {
+        self.samples_render_frames || actor.shows_fire()
+    }
 }
 
 pub(super) struct EvaluationInheritance<'a> {

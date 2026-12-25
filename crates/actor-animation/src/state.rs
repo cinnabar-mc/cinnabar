@@ -127,14 +127,6 @@ pub(super) struct ActorRigState {
     pub(super) java: java::JavaMotionState,
 }
 
-impl ActorRigState {
-    /// Whether layers are sampled between ticks. A burning actor's are, so a hit replaces its
-    /// fire tint at once.
-    pub(super) fn samples_layers(&self, actor: &dyn AnimatedActor) -> bool {
-        self.samples_render_frames || actor.shows_fire()
-    }
-}
-
 #[derive(Clone, Debug, Default)]
 pub(super) struct RuntimeBone {
     pub(super) parent: Option<usize>,
