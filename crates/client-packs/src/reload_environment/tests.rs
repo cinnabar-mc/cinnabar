@@ -102,9 +102,10 @@ fn colormap_apply_and_removal_restore_base_payload() {
 #[test]
 fn particle_definitions_reload_and_removal_revert_to_base() {
     let effect = br#"{"particle_effect":{"description":{"identifier":"test:effect","basic_render_parameters":{"material":"particles_alpha","texture":"textures/particle/test"}},"components":{"minecraft:emitter_lifetime_once":{"active_time":1},"minecraft:emitter_rate_instant":{"num_particles":1},"minecraft:particle_lifetime_expression":{"max_lifetime":1},"minecraft:particle_appearance_billboard":{"size":[1,1]}}}}"#;
-    let changed = particles::prepare_particles(&view(&[("particles/test.json", effect)]), None);
+    let changed =
+        particles::prepare_particles(&view(&[("particles/test.json", effect)]), None, None);
     assert!(changed.has_effect("test:effect"));
-    let removed = particles::prepare_particles(&view(&[]), None);
+    let removed = particles::prepare_particles(&view(&[]), None, None);
     assert!(!removed.has_effect("test:effect"));
 }
 

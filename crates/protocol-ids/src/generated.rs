@@ -475,6 +475,7 @@ wire_ids!(Effect, i32, {
     Darkness => 30,
     FatalPoison => 25,
     FireResistance => 12,
+    Freezing => 38,
     Haste => 3,
     HealthBoost => 21,
     Hunger => 17,

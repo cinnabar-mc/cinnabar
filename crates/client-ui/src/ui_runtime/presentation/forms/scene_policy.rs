@@ -24,6 +24,10 @@ pub trait MenuScene {
     fn over_world(&self) -> bool;
     /// Whether that launcher screen draws the title panorama.
     fn uses_panorama(&self) -> bool;
+    /// Whether the built-in shader comparison owns the Settings surface.
+    fn shader_comparison_open(&self) -> bool {
+        false
+    }
 }
 
 impl UiPresentationRuntime {
@@ -101,6 +105,10 @@ impl UiPresentationRuntime {
             return ScreenSettings::default();
         };
         let mut policy = engine.scene_settings(reference, &context);
+        if view.shader_catalog.preview.is_some() {
+            policy =
+                crate::ui_runtime::scene_stack::construction::shader_comparison_settings(policy);
+        }
         if view.popup_open() {
             let popup = engine.scene_settings("popup_dialog.modal_dialog_popup", &context);
             policy.absorbs_input |= popup.absorbs_input;

@@ -143,6 +143,11 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    /// Whether no blocks, biomes or block entities are stored.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.sub_chunks.is_empty() && self.biomes.is_none() && self.block_entities.is_empty()
+    }
+
     #[must_use]
     pub fn sub_chunk(&self, y: i32) -> Option<Arc<SubChunk>> {
         self.sub_chunks.get(&y).cloned()

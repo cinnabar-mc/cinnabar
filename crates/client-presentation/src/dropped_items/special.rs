@@ -54,3 +54,23 @@ pub(super) fn carried_block_model(
         )
     })
 }
+
+/// Places `model` in its holder: a shield takes its display adjustment, and blocks take the
+/// holder's block pose where it has one.
+pub(super) fn held_rows(
+    model: &DroppedItemModel,
+    placement: &render_model::StaticItemPlacement,
+) -> [[f32; 4]; 3] {
+    let rows = placement.world_from_item;
+    match model {
+        DroppedItemModel::Block(_)
+            if placement.identifier.as_ref() == assets::gui_item::SHIELD_IDENTIFIER =>
+        {
+            render_model::equipment::shield::framed_transform(rows)
+        }
+        DroppedItemModel::Block(_) | DroppedItemModel::Cube(_) => {
+            placement.world_from_block.unwrap_or(rows)
+        }
+        _ => rows,
+    }
+}

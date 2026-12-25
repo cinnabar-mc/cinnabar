@@ -67,13 +67,29 @@ impl UiPresentationRuntime {
         physical_size: [u32; 2],
         dpi_scale: f32,
     ) -> Option<[f32; 2]> {
-        let geometry = HudGeometry::new(
-            physical_size,
-            dpi_scale,
-            self.safe_area,
-            self.gui_scale_preference,
-        )?;
+        let geometry = self.inventory_geometry(physical_size, dpi_scale)?;
         Some(gui_point(point, geometry, self.safe_area))
+    }
+
+    /// Where a GUI point lies in window-logical px: the inverse of [`Self::inventory_gui_point`].
+    pub fn inventory_window_point(
+        &self,
+        gui: [f32; 2],
+        physical_size: [u32; 2],
+        dpi_scale: f32,
+    ) -> Option<UiPoint> {
+        let geometry = self.inventory_geometry(physical_size, dpi_scale)?;
+        UiPoint::new(
+            gui[0] * geometry.scale + self.safe_area.left(),
+            gui[1] * geometry.scale + self.safe_area.top(),
+        )
+        .ok()
+    }
+
+    /// The size in GUI px of the area container screens fill.
+    pub fn inventory_gui_size(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<[f32; 2]> {
+        self.inventory_geometry(physical_size, dpi_scale)
+            .map(|geometry| [geometry.gui_width, geometry.gui_height])
     }
 
     /// The cells the open screen lets a pointer press, each with a GUI point that presses it,
@@ -126,6 +142,15 @@ impl UiPresentationRuntime {
         self.engine_container_frame().is_some_and(|frame| {
             ui_screens::containers::presses::engine_auto_place_destroys(frame, gui)
         })
+    }
+
+    fn inventory_geometry(&self, physical_size: [u32; 2], dpi_scale: f32) -> Option<HudGeometry> {
+        HudGeometry::new(
+            physical_size,
+            dpi_scale,
+            self.safe_area,
+            self.gui_scale_preference,
+        )
     }
 }
 

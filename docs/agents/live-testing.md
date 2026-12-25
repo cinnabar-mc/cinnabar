@@ -203,10 +203,12 @@ were built, repeated or repeated with only the paper doll's pose moved, with the
 rebuild causes; a build counts under every input that had changed. After hard hitches the report
 also splits their mean time between the main update and the rest of the frame, gives the render
 thread's `surface wait` for a drawable, which overlaps both, and names the slowest stages timed
-before the main update ended. Its
-critical-path frame map names the lane that sets the pace, splits main updates by whether they ran a
-simulation tick, and breaks down each lane by stage; `unattributed` is time no top-level stage
-covers. Ask players for it when they report low or uneven frame rates.
+before the main update ended. `GPU passes` lists the last timed frame's three slowest passes, plus
+`gpu_opaque` whenever it was timed. On Metal that line says `overlapping`: each pass is timed from
+vertex start to fragment end, so never add the times up. The critical-path frame map names the lane
+that sets the pace, splits main updates by whether they ran a simulation tick, and breaks down each
+lane by stage; `unattributed` is time no top-level stage covers. Ask players for the report when
+they describe low or uneven frame rates.
 
 Every client also starts a `--crash-monitor` process that exits with it and logs to
 `logs/crash-monitor.log`. A crash, abort or kill opens the crash window once the client is gone;
@@ -441,7 +443,7 @@ each write `<role>-<pid>.trace` there. Both stamp events with Unix nanoseconds r
 startup plus monotonic time since, so the files join on one clock. Inbound, they follow each
 packet from the core's decoded relay batch through the bridge frame, world ingress sequencing, the
 app's drain and commit, to the frame handoff and the presented frame; outbound, from the frame's
-time sample through the PlayerAuthInput send, frame flush and bridge write to the core's RakNet
+time sample through the PlayerAuthInput send, frame flush and bridge write to the core's transport
 hand-off. The connection ID the core sends in its handoff, with bridge frame numbers and slots,
 links the two files. Event kinds and fields are listed in `crates/bridge/src/latency_trace.rs`
 and `core/internal/latencytrace`. Traces hold packet IDs, these identifiers and timings only, no

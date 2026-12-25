@@ -6,7 +6,7 @@
 
 Explicit local gameplay capabilities; no raw packet access.
 
-**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `packet_delay`; see each function.
+**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `audio`; see each function.
 
 ## Types
 
@@ -442,32 +442,6 @@ The cells change only when the server updates them; a rejected cell simply stays
 
 Types: [`block-position`](gameplay.md#type-block-position).
 
-<a id="set-packet-delay"></a>
-
-### `set-packet-delay`
-
-```wit
-set-packet-delay: func(delay-ms: u32) -> result<_, string>;
-```
-
-Requires packet-delay authority; 0 drains the queue, maximum 1000 milliseconds.
-Delays post-login application packets in both directions, without raw packet access.
-Retained only after a successful callback; no current gameplay frame required.
-
-<a id="read-relayed-position"></a>
-
-### `read-relayed-position`
-
-```wit
-read-relayed-position: func() -> result<option<vector3>, string>;
-```
-
-Requires packet-delay authority: the local feet position last relayed to the server, which
-trails the presented position while packets are delayed. None outside gameplay or while no
-delay is active.
-
-Types: [`vector3`](gameplay.md#type-vector3).
-
 <a id="read-camera"></a>
 
 ### `read-camera`
@@ -501,3 +475,19 @@ request-command: func(command: string) -> result<_, string>;
 ```
 
 Sent as a player command request after frame returns; the command must be granted by name.
+
+<a id="play-sound"></a>
+
+### `play-sound`
+
+```wit
+play-sound: func(name: string, volume: f32, pitch: f32) -> result<_, string>;
+```
+
+Requires `audio`. Requests a non-positional sound once when this frame commits.
+The name must be nonempty, contain only `[a-z0-9._-]` and fit in `MAX_SOUND_NAME_BYTES`.
+Unknown definitions play nothing. Volume ranges from 0 to `MAX_PLAYED_SOUND_VOLUME`
+and pitch from `MIN_PLAYED_SOUND_PITCH` to `MAX_PLAYED_SOUND_PITCH`.
+Every call counts toward `MAX_SOUNDS_PER_FRAME`, including rejected calls. Exceeding
+the limit traps. Mods share `TOTAL_SOUNDS_PER_FRAME` playback slots in round-robin
+order. Excess requests and requests from uncommitted frames are discarded.

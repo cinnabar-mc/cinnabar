@@ -288,6 +288,28 @@ fn snap_at_rest(
     Ok(outcome)
 }
 
+/// Corrects the steered boat and seats its rider on the result, or returns `None` for a
+/// correction the boat ignores.
+///
+/// The boat replays its inputs since the corrected tick. The rider snaps to the seat at the
+/// local tick, discarding stale inputs as a teleport does, and keeps its tick clock. Returns
+/// the outcome and the rider's new network position.
+pub fn reconcile_vehicle_correction(
+    ticker: &mut MovementTicker,
+    physics: &mut LocalPhysicsController,
+    correction: &super::vehicle::VehicleCorrection,
+    world: &impl CollisionWorld,
+) -> Option<Result<(PhysicsCorrectionOutcome, [f32; 3]), PhysicsAuthorityFault>> {
+    let corrected = physics.correct_vehicle(correction, world)?;
+    let [x, y, z] = corrected.seat;
+    let position = [x, y + PLAYER_NETWORK_OFFSET, z];
+    let snapped = snap_at_rest(ticker, physics, position, correction.tick, false, world);
+    Some(snapped.map(|outcome| {
+        physics.ease_from_seat(corrected.previous);
+        (outcome, position)
+    }))
+}
+
 /// Enters one reset-mode `MovePlayer`: motion is cleared at the target and, for a stamp
 /// inside history, every retained frame is dropped. Travel resumes on the next tick.
 pub fn reconcile_move_player_reset(

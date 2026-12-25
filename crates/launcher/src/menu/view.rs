@@ -107,6 +107,9 @@ pub const EXPERIENCE_ADDRESS_PREFIX: &str = bridge::contract::GATHERING_TARGET_P
 /// Marks an address as the friend world hosted by this XUID.
 pub const FRIEND_ADDRESS_PREFIX: &str = bridge::contract::FRIEND_TARGET_PREFIX;
 
+/// Marks an address as the LAN world with this NetherNet network ID.
+pub const LAN_ADDRESS_PREFIX: &str = bridge::contract::LAN_TARGET_PREFIX;
+
 /// Marks a Realm's join target, followed by its service id.
 pub const REALM_ADDRESS_PREFIX: &str = bridge::contract::REALM_TARGET_PREFIX;
 
@@ -227,7 +230,7 @@ pub struct MenuFeeds {
     pub selected_saved: Option<usize>,
     /// The Realm the Realms tab's details show.
     pub selected_realm: Option<usize>,
-    /// RakNet pongs keyed by the address the row joins.
+    /// Server statuses keyed by the address the row joins.
     pub pings: HashMap<String, PingInfo>,
     pub home: MenuHome,
     /// The join the progress screen reports while connecting.
@@ -424,6 +427,21 @@ pub struct MenuFriendCard {
     pub max_members: u32,
 }
 
+/// One world found on the local network.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MenuLanCard {
+    pub level_name: String,
+    /// The host's name, usually its player name.
+    pub server_name: String,
+    /// The advertised game mode, such as Survival.
+    pub game_mode: String,
+    pub hardcore: bool,
+    /// The player count line, such as `1/8 players`.
+    pub players: String,
+    /// What joins it: `LAN_ADDRESS_PREFIX` and its network ID.
+    pub address: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuView {
     /// Verified update notice and the available release-channel choices.
@@ -442,8 +460,9 @@ pub struct MenuView {
     pub touch_input: bool,
     /// Touch hardware remains available when a mouse or controller becomes active.
     pub touch_available: bool,
-    /// The touch-control draft owns this settings surface.
+    /// The touch-control draft is open, though a popup may cover it.
     pub touch_editor_open: bool,
+    pub touch_layout: super::settings_options::touch_layout::TouchLayoutView,
     pub server_tab: MenuServerTab,
     pub profile_tab: super::ProfileTab,
     pub dialog: Option<MenuDialog>,
@@ -483,6 +502,7 @@ pub struct MenuView {
     pub shader_pack_removing: Option<std::sync::Arc<str>>,
     /// A picked shader-pack import is open or copying; another waits until it finishes.
     pub shader_pack_importing: bool,
+    pub shader_catalog: super::shader_catalog::View,
     /// The requested pack while shader-pack mode is active, even if discovery no longer lists it.
     pub shader_pack: Option<String>,
     /// The highlighted renderer or shader-pack choice; `None` while the selected shader pack is missing.
@@ -499,6 +519,8 @@ pub struct MenuView {
     pub featured: MenuList<MenuServerCard>,
     pub realms: MenuList<MenuRealmCard>,
     pub friends: MenuList<MenuFriendCard>,
+    /// Worlds on the local network, listed after friends' worlds.
+    pub lan_worlds: MenuList<MenuLanCard>,
     pub featured_icon: Option<IconRef>,
     pub realm_icon: Option<IconRef>,
     pub friend_icon: Option<IconRef>,
@@ -533,6 +555,7 @@ pub struct MenuView {
     pub settings: SettingsInteraction,
     pub settings_options: std::sync::Arc<super::settings_options::SettingsOptions>,
     pub storage: std::sync::Arc<super::settings_storage::StorageView>,
+    pub settings_transfer: super::settings_transfer::SettingsTransferView,
     pub language_choices: std::sync::Arc<[(String, String)]>,
     pub feeds: MenuFeeds,
     /// The open local world is hosted for Xbox friends, so the pause screen offers invites.
@@ -705,6 +728,22 @@ impl MenuView {
         self.input_owner().is_popup() || self.dressing_room.editor.is_some()
     }
 
+    /// Whether the touch-control draft paints; a popup hides it until answered.
+    pub fn touch_editor_uncovered(&self) -> bool {
+        self.touch_editor_open && !self.popup_open()
+    }
+
+    /// The layout preview to draw in place of Settings, unless another layer covers that screen.
+    pub fn touch_layout_preview(
+        &self,
+    ) -> Option<&super::settings_options::touch_layout::TouchLayoutPreview> {
+        self.touch_layout.preview.as_ref().filter(|_| {
+            self.screen == MenuScreen::Settings
+                && self.flow() == super::flow::MenuFlow::Screen
+                && !self.popup_open()
+        })
+    }
+
     /// The standalone sign-in prompt replaces the route until it finishes or is cancelled.
     pub fn sign_in_prompt_open(&self) -> bool {
         self.input_owner() == MenuInputOwner::SignIn
@@ -725,6 +764,7 @@ impl MenuView {
             touch_input: false,
             touch_available: crate::TOUCH_PRIMARY,
             touch_editor_open: false,
+            touch_layout: Default::default(),
             server_tab: MenuServerTab::Featured,
             profile_tab: super::ProfileTab::default(),
             dialog: None,
@@ -754,6 +794,7 @@ impl MenuView {
             shader_packs_revision: 0,
             shader_pack_removing: None,
             shader_pack_importing: false,
+            shader_catalog: Default::default(),
             shader_pack: None,
             renderer: Some(super::RendererChoice::Vanilla),
             shader_options_available: false,
@@ -765,6 +806,7 @@ impl MenuView {
             featured: MenuList::default(),
             realms: MenuList::default(),
             friends: MenuList::default(),
+            lan_worlds: MenuList::default(),
             featured_icon: None,
             realm_icon: None,
             friend_icon: None,
@@ -793,6 +835,7 @@ impl MenuView {
             settings: SettingsInteraction::default(),
             settings_options: Default::default(),
             storage: Default::default(),
+            settings_transfer: Default::default(),
             language_choices: Default::default(),
             feeds: Default::default(),
             hosting: false,

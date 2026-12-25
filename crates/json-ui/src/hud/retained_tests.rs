@@ -98,6 +98,7 @@ fn independent_updates_match_fresh_bindings_and_remove_retired_inputs() {
                 model.days_played = Some("Days".into());
                 model.text_background_alpha = 0.5;
                 HudChanges {
+                    text: true,
                     world_text: true,
                     ..Default::default()
                 }

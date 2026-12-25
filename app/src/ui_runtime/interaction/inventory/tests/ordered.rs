@@ -4,8 +4,30 @@ use bevy::input::mouse::MouseButtonInput;
 
 /// Runs the inventory adapters with an admitted inventory and a known stone stack.
 pub(super) fn personal_app(count: u16) -> (App, Entity) {
-    use super::super::super::{drive_chat_keyboard_input, drive_inventory_ui_actions};
-    use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
+    let (mut player, mut runtime) = stone_session(count);
+    runtime.toggle_inventory(&mut player, None);
+    admit_personal(&mut player, &mut runtime);
+    let presentation = client_ui::test_support::drawn_container(None, SIZE);
+    let at = player_slot_point(&presentation, 0);
+    inventory_app(player, runtime, presentation, at)
+}
+
+/// Has the server answer the personal inventory the player opened.
+pub(super) fn admit_personal(player: &mut client_state::PlayerRuntime, runtime: &mut UiRuntime) {
+    let ledger = runtime.inventory_ledger_mut(player);
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&protocol::InventoryEvent::Open(
+        protocol::ContainerOpenEvent {
+            container: protocol::ContainerIdentity::window(2),
+            window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
+            position: [0, 0, 0],
+            runtime_entity_id: -1,
+        },
+    ));
+}
+
+/// A session whose first hotbar slot holds `count` stone, with no screen open.
+pub(super) fn stone_session(count: u16) -> (client_state::PlayerRuntime, UiRuntime) {
     use inventory::inventory_ledger::PLAYER_INVENTORY_SLOT_COUNT;
     use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent, NetworkItemStack};
 
@@ -31,17 +53,19 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
         slots: slots.into(),
         storage_item: NetworkItemStack::empty(),
     }));
-    runtime.toggle_inventory(&mut player, None);
-    let ledger = runtime.inventory_ledger_mut(&mut player);
-    assert!(ledger.mark_transport_enqueued(0));
-    ledger.apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
-        container: ContainerIdentity::window(2),
-        window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
-        position: [0, 0, 0],
-        runtime_entity_id: -1,
-    }));
-    let presentation = client_ui::test_support::drawn_container(None, SIZE);
-    let at = player_slot_point(&presentation, 0);
+    (player, runtime)
+}
+
+/// Runs the inventory adapters over the container `presentation` drew, with the mouse at `at`.
+pub(super) fn inventory_app(
+    player: client_state::PlayerRuntime,
+    runtime: UiRuntime,
+    presentation: UiPresentationRuntime,
+    at: Vec2,
+) -> (App, Entity) {
+    use super::super::super::{drive_chat_keyboard_input, drive_inventory_ui_actions};
+    use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
+
     let mut app = App::new();
     app.add_message::<KeyboardInput>()
         .add_message::<WindowEvent>()
@@ -65,13 +89,13 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
 }
 
 /// Finds where a press reaches a player slot in window coordinates.
-fn player_slot_point(presentation: &UiPresentationRuntime, index: u8) -> Vec2 {
+pub(super) fn player_slot_point(presentation: &UiPresentationRuntime, index: u8) -> Vec2 {
     client_ui::test_support::container_cell_point(presentation, InventoryCellHit::Player(index))
         .into()
 }
 
 /// Publishes a physical edge to the ordered window stream and inventory release reader.
-fn edge(app: &mut App, window: Entity, state: ButtonState) {
+pub(super) fn edge(app: &mut App, window: Entity, state: ButtonState) {
     let event = MouseButtonInput {
         button: MouseButton::Right,
         state,
@@ -88,7 +112,7 @@ fn edge(app: &mut App, window: Entity, state: ButtonState) {
 }
 
 /// Moves the inventory pointer to another player cell without pressing a button.
-fn point_at(app: &mut App, window: Entity, slot: u8) {
+pub(super) fn point_at(app: &mut App, window: Entity, slot: u8) {
     let at = player_slot_point(&app.world().resource::<UiPresentationResource>().0, slot);
     app.world_mut()
         .get_mut::<Window>(window)

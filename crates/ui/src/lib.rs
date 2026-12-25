@@ -53,14 +53,14 @@ pub use scoreboard::{
 };
 pub use settings::{
     ANTI_ALIASING_SAMPLE_COUNTS, AntiAliasingSupport, CURRENT_SETTINGS_SCHEMA,
-    DEFAULT_ANTI_ALIASING_SAMPLES, DEFAULT_FOV_DEGREES, DEFAULT_OUTLINE_SELECTION,
-    DEFAULT_RENDER_SCALE_PERCENT, DEFAULT_RENDER_SCALE_SHARPEN, DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
+    DEFAULT_ANTI_ALIASING_SAMPLES, DEFAULT_FOV_DEGREES, DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING,
+    DEFAULT_OUTLINE_SELECTION, DEFAULT_RENDER_SCALE_PERCENT, DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
     DEFAULT_SHOW_OTHER_PLAYER_COSMETICS, DEFAULT_SMAA_MODE, DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT,
-    FSR_SHARPNESS_STOPS, GameplaySettings, MAX_FOV_DEGREES, MAX_RENDER_SCALE_PERCENT,
+    GameplaySettings, MAX_FOV_DEGREES, MAX_RENDER_SCALE_PERCENT,
     MAX_TOUCH_CONTROLS_OPACITY_PERCENT, MIN_FOV_DEGREES, MIN_RECOMMENDED_RENDER_SCALE_PERCENT,
     MIN_RENDER_DISTANCE_CHUNKS, MIN_RENDER_SCALE_PERCENT, MIN_TOUCH_CONTROLS_OPACITY_PERCENT,
     MOTION_BLUR_REFERENCE_FPS, MotionBlurQuality, RenderDistanceDefaults, RenderDistanceDevice,
-    RenderMode, SmaaMode, UserSettings, VideoSettings, ViewBobbing,
+    RenderMode, SmaaMode, UserSettings, VideoSettings, ViewBobbing, device_view_distance_chunks,
     recommended_render_scale_percent,
 };
 pub use text::{
@@ -69,7 +69,8 @@ pub use text::{
     TEXT_BASELINE_64, TEXT_BOLD_OFFSET_64, TEXT_ITALIC_SHEAR_PX, TEXT_LINE_HEIGHT_64,
     TEXT_SHADOW_OFFSET_64, TextError, TextLayout, TextLayoutCache, TextLayoutKey,
     TextLayoutRequest, TextLineAlign, TextSpan, TextSpans, TextStyle, TextWrap, WordChop,
-    active_formatting_codes, face_draws_text, formatting_code_boundary, parse_bedrock_text,
+    active_formatting_codes, face_draws_text, formatting_code_boundary, has_visible_text,
+    parse_bedrock_text,
 };
 
 // Ties the action limits to the model types they size; tests include `action.rs` without the model.

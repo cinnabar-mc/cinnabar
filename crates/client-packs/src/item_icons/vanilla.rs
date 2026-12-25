@@ -33,6 +33,7 @@ pub fn install_vanilla_item_assets(
     entities: &RuntimeEntityAssets,
     icons: &assets::RuntimeIconCatalog,
 ) {
+    super::vanilla_blocks::install(entities, icons);
     set_vanilla_item_paths(entities);
     set_vanilla_item_sprites(entities, icons);
     let _ = CACHE_IDENTITY.set(
@@ -44,7 +45,6 @@ pub fn install_vanilla_item_assets(
 
 /// Retains source routes once, so menus can apply packs before any item registry arrives.
 fn set_vanilla_item_paths(entities: &RuntimeEntityAssets) {
-    super::vanilla_blocks::install(entities);
     let _ = PATHS.set(routes(entities));
 }
 

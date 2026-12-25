@@ -41,6 +41,7 @@ pub fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPack>> {
             render_model::UiTexturePage::owned([image.width, image.height], image.rgba8.into()).ok()
         })
         .map(Arc::new),
+        blank_effect_icons: blank_effect_icons(view),
         ..Default::default()
     };
     for layer in view.layers() {
@@ -86,4 +87,18 @@ pub fn collect_server_ui(view: &LayeredPackView) -> Option<Arc<ServerUiPack>> {
     }
     pack.view = Some(view.clone());
     Some(Arc::new(pack))
+}
+
+/// The effects whose HUD icon the pack stack replaces with a fully transparent image, by ID.
+fn blank_effect_icons(view: &LayeredPackView) -> BTreeSet<i32> {
+    assets::EFFECT_DESCRIPTORS
+        .iter()
+        .filter(|effect| {
+            effect.icon_path.is_some_and(|path| {
+                let key = path.strip_suffix(".png").unwrap_or(path);
+                ServerUiPack::image_draws_nothing(view, key)
+            })
+        })
+        .map(|effect| effect.id)
+        .collect()
 }

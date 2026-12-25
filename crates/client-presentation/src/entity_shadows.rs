@@ -100,22 +100,7 @@ fn volume_may_be_visible(shadow: &EntityShadow, player: bool, view: ActorCullVie
         return false;
     }
     let (low, high) = shadow.bounds();
-    let corners: [bevy::math::Vec4; 8] = std::array::from_fn(|index| {
-        let pick = |axis: usize| {
-            if index >> axis & 1 == 0 {
-                low[axis]
-            } else {
-                high[axis]
-            }
-        };
-        view.clip_from_world * bevy::math::Vec4::new(pick(0), pick(1), pick(2), 1.0)
-    });
-    let outside = |test: fn(&bevy::math::Vec4) -> bool| corners.iter().all(test);
-    !(outside(|clip| clip.x < -clip.w)
-        || outside(|clip| clip.x > clip.w)
-        || outside(|clip| clip.y < -clip.w)
-        || outside(|clip| clip.y > clip.w)
-        || outside(|clip| clip.w <= 0.0))
+    view.may_see_box(low.into(), high.into())
 }
 
 /// Samples the local visibility carrier and publishes shadows from the drawn actor frame.

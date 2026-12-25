@@ -12,6 +12,7 @@ pub(crate) struct GeometryCheckpoint {
     names: Vec<Box<str>>,
     channels: Arc<pose::ChannelBindings>,
     attachments: Arc<render_model::ActorAttachmentBindings>,
+    rest_pivots: Arc<rest_pivots::RestPivots>,
     controllers: Vec<ControllerState>,
     ui_pose: Option<Vec<BoneTransform>>,
     ui_animation: Option<hud::UiAnimationState>,
@@ -40,6 +41,7 @@ impl GeometryCheckpoint {
             names: std::mem::take(&mut state.bone_names),
             channels: Arc::clone(&state.channel_bindings),
             attachments: Arc::clone(&state.attachment_bindings),
+            rest_pivots: Arc::clone(&state.layer_models.rest_pivots),
             controllers: std::mem::take(&mut state.controllers),
             ui_pose: state.ui_pose.take(),
             ui_animation: state.ui_animation.take(),
@@ -67,6 +69,7 @@ impl GeometryCheckpoint {
         state.bone_names = self.names;
         state.channel_bindings = self.channels;
         state.attachment_bindings = self.attachments;
+        state.layer_models.rest_pivots = self.rest_pivots;
         state.controllers = self.controllers;
         state.ui_pose = self.ui_pose;
         state.ui_animation = self.ui_animation;

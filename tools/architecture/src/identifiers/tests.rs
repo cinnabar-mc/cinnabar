@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 use crate::policy::{IdentifierException, LineBaseline};
 
@@ -67,7 +69,6 @@ fn gate(sources: &[(&str, &str)], configure: impl FnOnce(&mut Policy)) -> Vec<St
         .vocabularies
         .iter()
         .map(|source| &source.path)
-        .chain(&policy.identifier_literals.block_registries)
     {
         let target = temp.path().join(path);
         fs::create_dir_all(target.parent().unwrap()).unwrap();

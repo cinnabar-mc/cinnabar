@@ -30,8 +30,8 @@ pub(super) struct PendingRequest {
     pub(super) state: InventoryPendingState,
     pub(super) transport_deadline_millis: Option<u64>,
     pub(super) deadline_millis: Option<u64>,
-    /// No response arrived in time: the prediction stays until a response or a
-    /// complete refresh of every surface it touched settles it.
+    /// No response arrived in time: the prediction stays until a response or, unless it
+    /// changes a bundle, a complete refresh of every surface it touched settles it.
     pub(super) timed_out: bool,
     /// Surfaces a timed-out request still needs a complete refresh of.
     pub(super) awaiting_refresh: Vec<CellSurface>,
@@ -41,6 +41,8 @@ pub(super) struct PendingRequest {
     pub(super) storage_generation: Option<u64>,
     pub(super) personal_generation: Option<u64>,
     pub(super) storage_identity: Option<ContainerIdentity>,
+    /// The bundle this request changes, as it leaves it.
+    pub(super) bundle: Option<super::bundles::BundlePrediction>,
     /// The offer whose remaining use this purchase reserves until settlement.
     pub(super) trade_purchase: Option<u32>,
     /// A split must end with distinct settled stack ids on surviving halves.
@@ -463,6 +465,9 @@ impl PlayerInventoryLedger {
             return;
         }
         for container in containers.iter() {
+            if self.settle_bundle(request, container) {
+                continue;
+            }
             if matches!(
                 project_container_cell(&container.container, 0),
                 Some(CanonicalCell::GenericStorage { .. })
@@ -802,8 +807,8 @@ impl PlayerInventoryLedger {
         }
     }
 
-    /// Records a complete refresh of `surface`, retiring timed-out requests
-    /// once every surface they touched has been refreshed.
+    /// Records a complete refresh of `surface`, retiring timed-out requests once every surface
+    /// they touched is refreshed. Bundle changes wait for their response: no surface restates them.
     pub(super) fn surface_refreshed(&mut self, surface: CellSurface) {
         self.release_surface_gates(surface);
         for request in &mut self.queue {
@@ -811,8 +816,9 @@ impl PlayerInventoryLedger {
                 .awaiting_refresh
                 .retain(|pending| *pending != surface);
         }
-        let retired = self
-            .discard_requests(|request| request.timed_out && request.awaiting_refresh.is_empty());
+        let retired = self.discard_requests(|request| {
+            request.timed_out && request.awaiting_refresh.is_empty() && request.bundle.is_none()
+        });
         if retired {
             self.refold();
         }

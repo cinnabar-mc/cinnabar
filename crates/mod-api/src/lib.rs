@@ -9,9 +9,12 @@ pub const MAX_BLOCK_BREAK_DISTANCE: f32 = 16.;
 mod terrain_limits;
 pub mod terrain_surface;
 pub use terrain_limits::{
-    MAX_TERRAIN_BOXES, MAX_TERRAIN_CELLS, MAX_TERRAIN_DISTANCE, MAX_TERRAIN_EXTENT,
-    MAX_TERRAIN_FRAME_CELLS, MAX_TERRAIN_METADATA_BYTES, MAX_TERRAIN_QUERIES,
-    MAX_TERRAIN_RESPONSE_BYTES,
+    MAX_BLOCK_IDENTIFIER_BYTES, MAX_FOUND_BLOCK_IDENTIFIERS, MAX_FOUND_BLOCKS,
+    MAX_TERRAIN_BLOCK_ENTITY_BYTES, MAX_TERRAIN_BOXES, MAX_TERRAIN_CELLS, MAX_TERRAIN_COLUMN_BYTES,
+    MAX_TERRAIN_COLUMN_EXTENT, MAX_TERRAIN_DISTANCE, MAX_TERRAIN_EXTENT, MAX_TERRAIN_FRAME_CELLS,
+    MAX_TERRAIN_FRAME_COLUMN_LISTS, MAX_TERRAIN_FRAME_COLUMNS, MAX_TERRAIN_METADATA_BYTES,
+    MAX_TERRAIN_QUERIES, MAX_TERRAIN_RESPONSE_BYTES, MAX_TERRAIN_RETAINED_COLUMN_BYTES,
+    MAX_TERRAIN_STATE_BYTES,
 };
 
 mod guest;
@@ -32,19 +35,20 @@ pub fn bedrock_view_angles(yaw: f32, pitch: f32) -> [f32; 2] {
 
 pub use guest::PlayerMod;
 
-/// Maximum new sound requests offered to sound handlers in one audio frame.
-pub const MAX_HANDLED_SOUNDS: usize = 256;
-/// Guest fuel shared by all sound handlers in one audio frame.
-pub const TOTAL_SOUND_HANDLER_FUEL: u64 = 400_000;
-/// Maximum bytes in one handled sound definition name.
-pub const MAX_SOUND_NAME_BYTES: usize = 128;
-/// Guest fuel shared by all teleport handlers in one frame.
-pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
+mod audio_limits;
+pub use audio_limits::{
+    MAX_HANDLED_SOUNDS, MAX_PLAYED_SOUND_PITCH, MAX_PLAYED_SOUND_VOLUME, MAX_SOUND_NAME_BYTES,
+    MAX_SOUNDS_PER_FRAME, MIN_PLAYED_SOUND_PITCH, TOTAL_SOUND_HANDLER_FUEL, TOTAL_SOUNDS_PER_FRAME,
+};
+
+mod handler_limits;
+pub use handler_limits::{
+    HANDLER_CALL_FUEL, MAX_HANDLER_RESULT_BYTES, TOTAL_CHAT_SEND_HANDLER_FUEL,
+    TOTAL_TELEPORT_HANDLER_FUEL,
+};
+
 /// Guest fuel for one synchronous action-filter call, independent of frame callbacks.
 pub const ACTION_FILTER_FUEL: u64 = 200_000;
-/// Guest fuel for one event-handler call; a handler is skipped when its event family's
-/// remaining shared allowance is smaller.
-pub const HANDLER_CALL_FUEL: u64 = 50_000;
 /// Selected-slot reads one callback may make, apart from the player-state read allowance.
 pub const MAX_SELECTED_SLOT_READS: u32 = 8;
 
@@ -65,10 +69,10 @@ pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_CAMERA_DELTA_RADIANS: f32 = 0.25;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
-/// Maximum opt-in delay of post-login application packets in either direction.
-pub const MAX_PACKET_DELAY_MS: u32 = 1_000;
 /// Bounded serialized personal settings.
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
+/// State one publication through `packet-link` may carry.
+pub const MAX_PACKET_LINK_BYTES: usize = 64 * 1024;
 /// Inventory requests one player-mod callback may make.
 pub const MAX_INVENTORY_REQUESTS: usize = 4;
 /// Optional top-level component data containing one existing personal panel bundle.
@@ -176,13 +180,6 @@ pub use render_limits::{
 
 /// Most full-block highlights one native render scene draws.
 pub const MAX_BLOCK_HIGHLIGHTS: usize = 1024;
-/// Most positions one `terrain.find-blocks` call returns, nearest first; it matches the
-/// highlight capacity so one search can fill a scene.
-pub const MAX_FOUND_BLOCKS: usize = MAX_BLOCK_HIGHLIGHTS;
-/// Most block identifiers one `terrain.find-blocks` search matches.
-pub const MAX_FOUND_BLOCK_IDENTIFIERS: usize = 8;
-/// Longest namespaced block identifier a block search accepts.
-pub const MAX_BLOCK_IDENTIFIER_BYTES: usize = 128;
 
 /// The `extension` world: HUD label, input, visual time, gameplay, panel, settings, events and
 /// render. The package also defines `player-mod`, whose types and links reach other packages.
@@ -213,23 +210,22 @@ pub mod filtered_player_mod;
 )]
 pub mod handled_player_mod;
 
+pub mod chat_send_handler;
+
 /// The `packet-mod` world: a trusted mod that relays every session packet.
 #[allow(
     clippy::too_many_arguments,
     reason = "wit-bindgen flattens the start identity into canonical ABI parameters"
 )]
-pub mod packet_mod {
-    wit_bindgen::generate!({
-        path: [
-            "../experience-sdk/wit/client/deps/server-experience",
-            "../experience-sdk/wit/session",
-            "wit",
-        ],
-        world: "cinnabar:extension/packet-mod@0.1.0",
-        pub_export_macro: true,
-        export_macro_name: "export_packet_mod",
-    });
-}
+pub mod packet_mod;
+
+/// The `packet-handler` world: the packet callbacks of a component that also exports an ordinary
+/// world. Export both from one guest.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "wit-bindgen flattens the start identity into canonical ABI parameters"
+)]
+pub mod packet_handler;
 
 mod observations;
 pub use observations::{

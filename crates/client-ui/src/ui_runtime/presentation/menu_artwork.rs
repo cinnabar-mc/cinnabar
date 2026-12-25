@@ -732,7 +732,10 @@ fn view_images(
     if !matches!(view.screen, MenuScreen::Play | MenuScreen::Settings) {
         return Vec::new();
     }
-    if matches!(view.local.screen, Screen::Edit | Screen::ConfirmDelete) {
+    if matches!(
+        view.local.screen,
+        Screen::Edit | Screen::ConfirmDelete | Screen::ExportSucceeded
+    ) {
         let edited = view
             .local
             .edited

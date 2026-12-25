@@ -198,7 +198,7 @@ fn refresh_swing(actors: &HashMap<u64, TestActor>, store: &mut ActorAnimationSto
 fn local_swing_refresh_preserves_authored_clip_clocks() {
     let (actors, mut store) = local_fixture(true);
     let state = store.rigs.values().next().unwrap();
-    let clock = state.clip_clocks.values().next().unwrap().time;
+    let clock = state.clips.clocks.values().next().unwrap().time;
     assert!(
         (clock - 0.15).abs() < 1e-6,
         "one authored increment per completed evaluation"
@@ -208,7 +208,7 @@ fn local_swing_refresh_preserves_authored_clip_clocks() {
     let ui_x = state.ui_pose.as_ref().unwrap()[0].translation_scale[0];
     refresh_swing(&actors, &mut store);
     let state = store.rigs.values().next().unwrap();
-    assert_eq!(state.clip_clocks.values().next().unwrap().time, clock);
+    assert_eq!(state.clips.clocks.values().next().unwrap().time, clock);
     assert_eq!(state.completed_tick, tick);
     assert_eq!(state.current[0].translation_scale[0], current[0]);
     assert_ne!(
@@ -230,7 +230,8 @@ fn local_swing_refresh_preserves_authored_clip_clocks() {
             .values()
             .next()
             .unwrap()
-            .clip_clocks
+            .clips
+            .clocks
             .values()
             .next()
             .unwrap()

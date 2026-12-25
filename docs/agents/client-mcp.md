@@ -1,12 +1,20 @@
 # Driving and recording the client (cinnabar-mcp)
 
+## Angle conventions (read before aiming)
+
+- `state.rotation`, `input.look` and `camera_path` use Bedrock view degrees: yaw 0 faces +Z (south), +90 faces -X (west); pitch is **positive looking down**. The client clamps the pitch of `input.look` and `look_at`, never of `camera_path`.
+- `state.view_tilt.pitch_degrees` is an **additive picture tilt**, **positive up**. It never reaches packets; never use it as aim.
+- Prefer `look_at` with an actor `unique_id` or a world `position`; it resolves the sign for you. The [renderer-free client](../../crates/headless/README.md) rejects it as unsupported, so send `input.look` there.
+- `state.aim_forward` is the exact forward vector of `state.rotation`, not the quantized ray picks follow. See the [full reference](../reference/angle-conventions.md).
+
 `tools/cinnabar-mcp` is a stdio MCP server that launches a client built with
 `cargo build -p cinnabar --features developer-control` and drives
 it over a loopback, token-authenticated endpoint written under `.local/developer-control/`. The tool
 schemas document every argument. Agents drive the client only through this endpoint, headless
 (`headless: true`); never with OS-level input or window automation.
 
-- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. Remote
+- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. The client
+  trusts servers on this machine without asking. Remote
   joins need `allow_remote`, since they sign in with the configured account; ask the owner first.
   The local server accepts `/give <item> [count] [data]`, `/fly`, `/speed`, `/tp`, `/weather` and
   `/time set <ticks|noon|midnight|…>` (frozen until `/time cycle`) for captures.

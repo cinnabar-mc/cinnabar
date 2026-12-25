@@ -3,6 +3,7 @@ pub mod actor;
 pub mod aim_assist;
 pub mod atmosphere;
 pub mod block_entity;
+pub mod camera_remainder;
 pub mod chunk;
 pub mod cloud_config;
 pub mod cloud_visibility;
@@ -50,15 +51,16 @@ pub use actor::{ActorRenderFrame, ActorRenderScene};
 pub use aim_assist::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};
 pub use atmosphere::{
     AtmosphereFrame, AtmosphereTextureAssets, CLOUD_ALPHA, CLOUD_SCROLL_BLOCKS_PER_TICK,
-    CLOUD_TEXTURE_WORLD_PERIOD, MoonPhaseTile, PROVISIONAL_BOSS_DARKEN_SKY_STRENGTH,
-    PROVISIONAL_BOSS_WORLD_FOG_END_BLOCKS, PROVISIONAL_BOSS_WORLD_FOG_START_BLOCKS, SkyKind,
-    cloud_colour, cloud_distance_fade, cloud_face_shade, cloud_texture_offset,
-    cloud_weather_colour, moon_phase_tile,
+    CLOUD_TEXTURE_WORLD_PERIOD, MoonPhaseTile, POWDER_SNOW_FOG,
+    PROVISIONAL_BOSS_DARKEN_SKY_STRENGTH, PROVISIONAL_BOSS_WORLD_FOG_END_BLOCKS,
+    PROVISIONAL_BOSS_WORLD_FOG_START_BLOCKS, SkyKind, cloud_colour, cloud_distance_fade,
+    cloud_face_shade, cloud_texture_offset, cloud_weather_colour, moon_phase_tile,
 };
 pub use block_entity::{
     BlockEntityFrameResource, BlockEntitySceneResource, BlockSelectionFrameResource,
     CulledItemPlacementsResource, StaticItemPlacementsResource,
 };
+pub use camera_remainder::CameraPositionRemainder;
 pub use chunk::api::{
     ChunkUploadAcknowledgement, ChunkUploadAcknowledgements, ChunkUploadBudget,
     ChunkUploadPriority, ChunkUploadToken, PresentedFrameAck, PresentedFrameGate, RenderViewCohort,

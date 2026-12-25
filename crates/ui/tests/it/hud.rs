@@ -145,6 +145,30 @@ fn titles_and_subtitles_between_two_ticks_settle_together() {
     assert_eq!(hud.subtitle().unwrap().text.as_ref(), "shown");
 }
 
+// Vanilla creates nothing for an empty message, so one never cuts the shown message short.
+#[test]
+fn empty_titles_and_action_bars_change_nothing() {
+    let mut hud = HudStore::default();
+    hud.set_title(Arc::from(""), 1, 0);
+    hud.set_subtitle(Arc::from("waiting"), 2, 0);
+    hud.set_actionbar(Arc::from(""), 3, 0);
+    hud.expire(50);
+    assert!(hud.view_nodes(50).is_empty());
+
+    hud.set_title(Arc::from("title"), 4, 100);
+    hud.set_actionbar(Arc::from("bar"), 5, 100);
+    hud.expire(150);
+    hud.set_title(Arc::from(""), 6, 200);
+    hud.set_actionbar(Arc::from(""), 7, 200);
+    hud.expire(250);
+
+    let title = hud.title().unwrap();
+    assert_eq!((&*title.text, title.started_millis), ("title", 100));
+    assert_eq!(hud.subtitle().unwrap().text.as_ref(), "waiting");
+    let bar = hud.actionbar_request().unwrap();
+    assert_eq!((&*bar.text, bar.started_millis), ("bar", 100));
+}
+
 // The tip text has its own slot: it does not overwrite the action bar.
 #[test]
 fn a_tip_text_does_not_replace_the_action_bar() {

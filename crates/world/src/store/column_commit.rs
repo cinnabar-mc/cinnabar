@@ -115,22 +115,16 @@ impl ChunkStore {
                     .sum(),
                 block_entities: Arc::new(block_entities),
             });
-        let chunks = self.chunks.edit(&mut self.content_revision);
         match column {
-            Some(column) => {
-                chunks.insert(key, column);
-            }
+            Some(column) => self.chunks.insert_column(&mut self.content, key, column),
             None => {
-                chunks.remove(&key);
+                self.chunks.remove_column(&mut self.content, key);
             }
         }
         if newly_loaded {
-            self.loaded_chunks
-                .edit(&mut self.content_revision)
-                .insert(key, ());
+            self.loaded_chunks.insert_column(&mut self.content, key, ());
             self.authoritative_sub_chunks
-                .edit(&mut self.content_revision)
-                .remove(&key);
+                .remove_column(&mut self.content, key);
         }
         self.apply_reserved_revision(key, revision);
         self.moving_pistons.extend(moving);

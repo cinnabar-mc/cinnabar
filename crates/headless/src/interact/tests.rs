@@ -11,15 +11,16 @@ use protocol::{
     ActorEvent, ActorKind, ActorSpawnEvent, ActorUseAction, BlockUpdateEvent, Packet,
     PhysicsSendIdentity, PlayerGameMode, WorldEvent,
     test_support::{
-        packets::{predicted_block_breaks, swing},
-        transactions::{ItemUseAction, observe_transaction},
+        packets::{entity_hover, predicted_block_breaks, swing},
+        transactions::{ItemUseAction, TransactionBody, observe_transaction},
     },
 };
 use simulation_clock::PhysicsTick;
 
 mod uses;
 
-const COW: u64 = 7;
+/// The actor [`Rig::spawn`] adds.
+const TARGET: u64 = 7;
 const LOCAL_PLAYER: u64 = 1;
 
 /// A player standing on stone in otherwise empty terrain, over a network the test reads.
@@ -75,6 +76,29 @@ impl Rig {
             network_id: block.ok_or_else(|| anyhow::anyhow!("no {name} in the registry"))?,
         };
         self.receive(WorldEvent::BlockUpdates(vec![update]))
+    }
+
+    /// Adds a still `identifier` two blocks south of the player.
+    fn spawn(&mut self, identifier: &str) -> Result<()> {
+        self.receive(WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
+            dimension: 0,
+            unique_id: TARGET as i64,
+            runtime_id: TARGET,
+            kind: ActorKind::Entity {
+                identifier: identifier.into(),
+            },
+            position: [0.5, 0., 2.5],
+            velocity: [0.; 3],
+            pitch: 0.,
+            yaw: 0.,
+            head_yaw: 0.,
+            body_yaw: 0.,
+            held_item: Default::default(),
+            metadata: [].into(),
+            attributes: [].into(),
+            properties: [].into(),
+            links: [].into(),
+        })))
     }
 
     fn receive(&mut self, event: WorldEvent) -> Result<()> {
@@ -144,37 +168,32 @@ fn holding(count: u16) -> Items {
     crate::items::tests::holding(count)
 }
 
+/// Names every packet of a step in send order.
+fn order(sent: &[Packet]) -> Vec<String> {
+    let name = |packet: &Packet| match observe_transaction(packet).map(|sent| sent.body) {
+        Some(TransactionBody::ItemUseOnActor(_)) => "interact".to_owned(),
+        Some(TransactionBody::ItemUse(_)) => "use".to_owned(),
+        _ if swing(packet).is_some() => "swing".to_owned(),
+        _ if entity_hover(packet).is_some() => "hover".to_owned(),
+        _ if is_input(packet) => "input".to_owned(),
+        _ => format!("{:?}", packet.kind()),
+    };
+    sent.iter().map(name).collect()
+}
+
 /// An actor press swings and attacks once, ahead of the tick's input; a held button does not.
 #[test]
 fn an_attack_press_hits_the_actor_in_view_once() -> Result<()> {
     let mut rig = Rig::new(holding(1))?;
-    rig.receive(WorldEvent::Actor(ActorEvent::Spawn(ActorSpawnEvent {
-        dimension: 0,
-        unique_id: COW as i64,
-        runtime_id: COW,
-        kind: ActorKind::Entity {
-            identifier: "minecraft:cow".into(),
-        },
-        position: [0.5, 0., 2.5],
-        velocity: [0.; 3],
-        pitch: 0.,
-        yaw: 0.,
-        head_yaw: 0.,
-        body_yaw: 0.,
-        held_item: Default::default(),
-        metadata: [].into(),
-        attributes: [].into(),
-        properties: [].into(),
-        links: [].into(),
-    })))?;
+    rig.spawn("minecraft:cow")?;
     rig.face(20., 0.)?;
-    assert_eq!(rig.target().unwrap()["runtime_id"], COW);
+    assert_eq!(rig.target().unwrap()["runtime_id"], TARGET);
     rig.press("key.attack")?;
     let packets = rig.step(1)?;
     let attack = packets.iter().position(|packet| {
         observe_transaction(packet).is_some_and(|transaction| {
             transaction.actor_use().is_some_and(|used| {
-                used.runtime_id == COW && used.action == Some(ActorUseAction::Attack)
+                used.runtime_id == TARGET && used.action == Some(ActorUseAction::Attack)
             })
         })
     });

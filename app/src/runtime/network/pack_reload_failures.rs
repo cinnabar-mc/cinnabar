@@ -98,6 +98,7 @@ fn environment_images_publish_only_for_the_accepted_revision_and_generation() {
         let environment = prepare_environment(
             &resource_pack::LayeredPackView::new(stack.clone()),
             &base,
+            None,
             true,
             false,
         );

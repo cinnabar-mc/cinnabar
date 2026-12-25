@@ -70,6 +70,15 @@ impl<'a> BlockLayers<'a> {
         }
     }
 
+    /// The runtime id vanilla's liquid lookup reads: the second layer unless it is air, then
+    /// the primary.
+    pub(super) fn liquid(self) -> u32 {
+        self.get(1)
+            .filter(|id| *id != self.air)
+            .or_else(|| self.get(0))
+            .expect("validated palette storage resolves every local coordinate")
+    }
+
     /// Runtime ids from the primary layer upward.
     pub(super) fn iter(self) -> impl Iterator<Item = u32> {
         (0..self.len()).map(move |layer| {

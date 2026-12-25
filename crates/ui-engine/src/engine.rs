@@ -484,13 +484,20 @@ pub struct ScreenArt<'a> {
 impl ScreenArt<'_> {
     /// Whether the caller replaced this drawn control or an ancestor with native artwork.
     fn omits(&self, node: &DrawNode) -> bool {
-        self.omit_controls.iter().any(|name| {
-            node.key
-                .split('/')
-                .any(|part| part.split(['[', '~']).next() == Some(*name))
-        })
+        self.omit_controls
+            .iter()
+            .any(|name| under_control(&node.key, name))
     }
 }
+
+/// Whether the layout `key` names `control` or something inside it.
+fn under_control(key: &str, control: &str) -> bool {
+    key.split('/')
+        .any(|part| part.split(['[', '~']).next() == Some(control))
+}
+
+/// Logical px a rect rounded through GUI px may miss the content edge by.
+const EDGE_ROUNDING: f32 = 0.01;
 
 /// Turns draw nodes into retained UI nodes, opening a clip group per clip change to keep
 /// order; custom renderers draw through it.
@@ -502,6 +509,8 @@ pub struct Canvas<'a> {
     now: f64,
     /// The whole content area, the clip for unclipped tooltips.
     screen: [f32; 4],
+    /// The whole window in content coordinates: `screen` grown by the safe-area insets.
+    window: [f32; 4],
     layouts: &'a mut TextLayoutCache,
     font: &'a RuntimeFontCatalog,
     metrics: TextMetrics,
@@ -717,6 +726,44 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    /// Push `visual` over the whole window, past the safe area its screen lays out in. A clipping
+    /// ancestor still cuts it, except along the content area's own edges.
+    pub fn push_over_window(&mut self, visual: UiVisual) -> Result<(), PaintError> {
+        let Some((clip, _)) = self.clip else {
+            return Ok(());
+        };
+        let (screen, window) = (self.screen, self.window);
+        // A viewport clip is absolute, so it counts from the window's corner.
+        let [left, top, right, bottom]: [f32; 4] = std::array::from_fn(|edge| {
+            let unclipped = (clip[edge] - screen[edge]).abs() < EDGE_ROUNDING;
+            let bound = if unclipped { window[edge] } else { clip[edge] };
+            bound - window[edge % 2]
+        });
+        let clip = rect(left, top, right, bottom)?;
+        self.push(visual, window)?;
+        if let Some(node) = self.nodes.pop() {
+            self.nodes.push(node.with_viewport_clip(clip));
+        }
+        Ok(())
+    }
+
+    /// Whether `node` is an image filling the content area as its screen's backdrop, which vanilla
+    /// lays out beside the safe zone, not inside it. Stretching a tiled one would resize its tiles.
+    fn is_window_backdrop(&self, node: &DrawNode, drawn: &json_ui::Animated) -> bool {
+        self.window != self.screen
+            && drawn.repeat.is_none()
+            && drawn.transform.is_none()
+            && self
+                .logical(&drawn.dest)
+                .iter()
+                .zip(self.screen)
+                .all(|(edge, screen)| (edge - screen).abs() < EDGE_ROUNDING)
+            && under_control(
+                &node.key,
+                json_ui::vanilla::Control::BgNoSafezoneScreenPanel.as_str(),
+            )
+    }
+
     /// A solid rect in the current clip group.
     pub fn solid(&mut self, bounds: [f32; 4], color: [u8; 4]) -> Result<(), PaintError> {
         let visual = UiVisual::Solid {
@@ -923,6 +970,9 @@ impl Canvas<'_> {
                 return self.custom(&custom, renderers);
             }
         };
+        if self.is_window_backdrop(node, &drawn) {
+            return self.push_over_window(visual);
+        }
         self.push(visual, bounds)
     }
 }

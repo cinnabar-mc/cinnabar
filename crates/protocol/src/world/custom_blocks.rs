@@ -293,6 +293,14 @@ pub enum CustomStateValue {
     Bool(bool),
 }
 
+impl CustomStateValue {
+    /// The 32-bit NBT int a block state stores for an integer of any declared width.
+    #[must_use]
+    pub const fn stored_int(value: i64) -> i32 {
+        value as i32
+    }
+}
+
 /// One block state a hashed-id session can send: its network hash and its value
 /// on each of the block's `state_axes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -461,7 +469,7 @@ pub fn block_state_network_hash<'a>(
             CustomStateValue::Int(number) => {
                 data.push(3);
                 push_string(&mut data, key);
-                data.extend_from_slice(&(*number as i32).to_le_bytes());
+                data.extend_from_slice(&CustomStateValue::stored_int(*number).to_le_bytes());
             }
         }
     }

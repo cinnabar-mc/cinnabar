@@ -13,7 +13,10 @@ use {
     client_presentation::environment::WorldClock,
     client_presentation::{
         camera::{CameraSettingsAuthority, FlyCamera},
-        local_player::{CameraPose, LocalPlayerFrameCarrier, LocalViewPose},
+        local_player::{
+            CameraPose, InteractionOriginSnapshot, LocalPlayerFrameCarrier, LocalViewPose,
+            publish_interaction_origin,
+        },
     },
     render_scene::VisibilityDiagnosticsInput,
     session_world::{ClientWorld, visibility::CaveVisibilityCache},
@@ -457,4 +460,157 @@ fn visibility_witness_column_reads_the_frozen_subject_instead_of_the_mutable_cam
         *app.world().resource::<VisibilityDiagnosticsInput>(),
         expected
     );
+}
+
+/// The local player riding a cart that has just streamed a move 1.2 blocks along x, which its
+/// easing covers in three ticks.
+fn ride_moving_cart(world: &mut ClientWorld) {
+    const CART: u64 = 50;
+    let stream = world.stream_mut().unwrap();
+    stream.sync_local_player_pose(&super::player_animation::local_feed(None));
+    let events = [
+        protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(protocol::ActorSpawnEvent {
+            dimension: 0,
+            unique_id: CART as i64,
+            runtime_id: CART,
+            kind: protocol::ActorKind::Entity {
+                identifier: "minecraft:minecart".into(),
+            },
+            position: [3.0, 64.0, -2.0],
+            velocity: [0.0; 3],
+            pitch: 0.0,
+            yaw: 0.0,
+            head_yaw: 0.0,
+            body_yaw: 0.0,
+            held_item: Default::default(),
+            metadata: Arc::from([]),
+            attributes: Arc::from([]),
+            properties: Arc::from([]),
+            links: Arc::from([]),
+        })),
+        ride_link(CART, protocol::ActorLinkType::Rider),
+        protocol::WorldEvent::Actor(protocol::ActorEvent::Move(protocol::ActorMoveEvent {
+            dimension: 0,
+            runtime_id: CART,
+            position: [Some(4.2), None, None],
+            position_origin: protocol::ActorPositionOrigin::Feet,
+            pitch: None,
+            yaw: None,
+            head_yaw: None,
+            on_ground: Some(true),
+            teleported: false,
+            force_local_move: false,
+            player_mode: None,
+            source_tick: None,
+            interpolation: Default::default(),
+        })),
+    ];
+    for (sequence, event) in (1..).zip(events) {
+        stream.submit(sequence, event).unwrap();
+    }
+}
+
+/// Links or unlinks the local player and the mount with id `mount`.
+fn ride_link(mount: u64, link_type: protocol::ActorLinkType) -> protocol::WorldEvent {
+    protocol::WorldEvent::ActorLink(protocol::ActorLinkEvent {
+        dimension: 0,
+        ridden_unique_id: mount as i64,
+        rider_unique_id: 1,
+        link_type,
+        immediate: false,
+        rider_initiated: false,
+    })
+}
+
+/// A rider aims from the eye it sees through: at every point of a tick the camera, the body and
+/// the pick origin sit on the mount's eased seat, while the position physics sends stays on the
+/// ticked one. Off the mount, the view returns to the ticked pose.
+#[test]
+fn a_rider_picks_from_the_eased_seat_its_camera_shows_and_sends_the_ticked_one() {
+    let mut app = camera_app();
+    app.init_resource::<client_presentation::actor_publication::ActorFrameState>()
+        .init_resource::<Time<bevy::time::Real>>()
+        .init_resource::<InteractionOriginSnapshot>()
+        .add_systems(
+            Update,
+            (
+                crate::runtime::network::advance_actor_motion.before(resolve_camera_pose),
+                publish_interaction_origin.after(publish_local_player_frame),
+            ),
+        );
+    let world = app.world_mut();
+    world.spawn((FlyCamera::default(), Transform::default()));
+    ride_moving_cart(&mut world.resource_mut::<ClientWorld>());
+    let (seat, _) = world
+        .resource::<ClientWorld>()
+        .stream()
+        .unwrap()
+        .authority()
+        .local_rider_seat_pose()
+        .expect("a seated rider");
+    let mut physics = world.resource_mut::<LocalPhysicsController>();
+    physics.advance_with_context(
+        Duration::from_millis(50),
+        sim::MovementInput::default(),
+        gameplay::movement::PhysicsSampleContext {
+            mode_intent: gameplay::movement::ModeIntent {
+                ride: Some(gameplay::movement::RideKind::Other),
+                ride_seat: Some(seat),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        &EmptyWorld,
+    );
+    assert_eq!(physics.render_feet_position(), Some(seat));
+    let sent = physics.network_position().unwrap();
+    let ticked_eye = Vec3::from_array(physics.render_eye_position().unwrap());
+    let ticked_feet = Vec3::from_array(seat);
+    // One frame `alpha` of a tick past the mount's next tick, after physics published its pose.
+    // No system completes that tick here, so every frame eases through the same one.
+    let run_frame = |app: &mut App, alpha: f32| {
+        let world = app.world_mut();
+        world
+            .resource_mut::<Time<bevy::time::Real>>()
+            .advance_by(Duration::from_millis(50).mul_f32(1.0 + alpha));
+        world
+            .resource_mut::<LocalViewPose>()
+            .set_subject_position(ticked_eye, ticked_feet);
+        app.update();
+        let world = app.world();
+        let frame = world.resource::<LocalPlayerFrameCarrier>().snapshot();
+        let ray = world.resource::<InteractionOriginSnapshot>().outbound_ray();
+        (
+            frame.expect("a published frame").clone(),
+            ray.expect("a pick origin").origin(),
+        )
+    };
+    for alpha in [0.25, 0.5, 0.75] {
+        let (frame, origin) = run_frame(&mut app, alpha);
+        let eased = Vec3::X * 0.4 * alpha;
+        assert_eq!(origin, frame.eye(), "alpha {alpha}");
+        assert_eq!(frame.pose().translation, frame.eye(), "alpha {alpha}");
+        assert!(
+            frame.eye().abs_diff_eq(ticked_eye + eased, 1.0e-4),
+            "alpha {alpha}: {} against {ticked_eye} + {eased}",
+            frame.eye()
+        );
+        assert!(
+            frame.feet().abs_diff_eq(ticked_feet + eased, 1.0e-4),
+            "alpha {alpha}: {} against {ticked_feet} + {eased}",
+            frame.feet()
+        );
+        let physics = app.world().resource::<LocalPhysicsController>();
+        assert_eq!(physics.network_position(), Some(sent), "alpha {alpha}");
+        assert_eq!(physics.render_feet_position(), Some(seat), "alpha {alpha}");
+    }
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .stream_mut()
+        .unwrap()
+        .submit(4, ride_link(50, protocol::ActorLinkType::Remove))
+        .unwrap();
+    let (frame, origin) = run_frame(&mut app, 0.5);
+    assert_eq!((frame.eye(), frame.feet()), (ticked_eye, ticked_feet));
+    assert_eq!(origin, ticked_eye);
 }

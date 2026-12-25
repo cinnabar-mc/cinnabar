@@ -4,6 +4,11 @@ use assets::CompiledMolangExpression;
 
 /// Repeats frame-alpha assignments and poses the final value, optionally initializing too.
 fn script_assets(assignments: usize, initialize: bool) -> Arc<RuntimeEntityAssets> {
+    let compiled = script_compiled(assignments, initialize);
+    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+}
+
+fn script_compiled(assignments: usize, initialize: bool) -> assets::CompiledEntityAssets {
     let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
     let mut ops = Vec::new();
     for _ in 0..assignments {
@@ -31,7 +36,39 @@ fn script_assets(assignments: usize, initialize: bool) -> Arc<RuntimeEntityAsset
     compiled.molang_ops = ops.into();
     compiled.molang_expressions = expressions.into();
     compiled.rig_bindings[0].initialize = initialize.then_some(0);
-    Arc::new(RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap())
+    compiled
+}
+
+/// A loop shorter than a tick runs its timeline script several times on one allowance.
+#[test]
+fn a_short_loop_with_a_large_timeline_script_poses_every_tick() {
+    let mut compiled = script_compiled(900, false);
+    compiled.rig_bindings[0].pre_animation = None;
+    compiled.animation_clips[0].length_seconds = crate::test_support::scalar(0.0125);
+    compiled.clip_schedules = Box::new([assets::EntityClipSchedule {
+        animation: compiled.animation_clips[0].symbol,
+        start_delay: None,
+        events: Box::new([assets::EntityClipEvent {
+            time_seconds: crate::test_support::scalar(0.0),
+            script: Some(0),
+        }]),
+    }]);
+    let assets = Arc::new(
+        RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+    );
+    let mut store = ActorAnimationStore::with_assets(assets);
+    let actor = TestActor::default();
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(actor.runtime_id, actor)]);
+    for tick in 1..=3 {
+        store.advance_tick(&actors, None, None, true, false, |_| {
+            ActorTickContext::default()
+        });
+        assert_eq!(store.get(1).unwrap().completed_tick, tick);
+    }
+    let stats = store.stats();
+    assert_eq!(stats.actor_budget_exhaustions, 0);
+    assert!(stats.evaluated_molang_ops > 3 * MAX_MOLANG_OPS_PER_ACTOR_TICK as u64);
 }
 
 #[test]

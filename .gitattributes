@@ -54,6 +54,4 @@ crates/assets/data/java-mapping-*.bin binary
 assets/geyser-mappings-source.json text eol=lf
 assets/licenses/GeyserMC-mappings-MIT.txt text eol=lf
 assets/licenses/GeyserMC-Geyser-MIT.txt text eol=lf
-# Agents append independent entries; keep both sides instead of conflicting.
-plan.md merge=union
 crates/render-model/src/hats/**/*.json text eol=lf

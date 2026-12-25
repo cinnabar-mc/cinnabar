@@ -137,6 +137,7 @@ impl ActorStore {
             actions_this_tick: 0,
             remote_state_excluded_runtime_id: None,
             local_unique_id: None,
+            local_uuid: None,
             vitals: LocalVitals {
                 pending_local_health: None,
                 pending_local_damage: None,
@@ -167,6 +168,8 @@ impl ActorStore {
             hands: LocalHands {
                 local_hands: [None, None],
                 local_equipment_count: 0,
+                local_slot_ids: Default::default(),
+                local_slot_items: Default::default(),
                 local_held_network_ids: [0; 2],
                 local_main_metadata: 0,
                 local_held_variants: Default::default(),
@@ -180,6 +183,7 @@ impl ActorStore {
                 view_revision: tracked_actors::ViewStamp(tracked_actors::next_revision()),
                 camera_rotation: [0.0; 2],
                 camera_position: [0.0; 3],
+                world_time: None,
                 animation_view: None,
                 combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             },
@@ -233,6 +237,11 @@ impl ActorStore {
     /// already present, as vanilla's local player always is.
     pub(crate) fn set_local_unique_id(&mut self, unique_id: i64) {
         self.local_unique_id = Some(unique_id);
+    }
+
+    /// Names the UUID the server lists the local player under; call before its player list.
+    pub(crate) fn set_local_uuid(&mut self, uuid: Option<[u8; 16]>) {
+        self.local_uuid = uuid;
     }
 
     /// Records how this session's block metadata encodes air.
@@ -299,6 +308,8 @@ impl ActorStore {
         self.local_feed.local_view_dirty |=
             self.hands.local_equipment_count != feed.equipment_count;
         self.hands.local_equipment_count = feed.equipment_count;
+        self.local_feed.local_view_dirty |= self.hands.local_slot_ids != feed.slot_network_ids;
+        self.hands.local_slot_ids = feed.slot_network_ids;
         self.hands.local_held_network_ids = feed.held_network_ids;
         self.hands.local_main_metadata = feed.main_hand_metadata;
         self.hands.local_held_variants = feed.held_variants;
@@ -429,13 +440,7 @@ impl ActorStore {
     ) -> ([u8; 16], std::sync::Arc<str>) {
         let synthetic = self.synthetic.synthetic_local_uuid;
         if !feed.prefer_client_skin
-            && let Some((uuid, username)) = self
-                .roster
-                .players
-                .iter()
-                .chain(self.roster.unlisted_players.iter())
-                .find(|(uuid, profile)| Some(**uuid) != synthetic && profile.unique_id == unique_id)
-                .map(|(uuid, profile)| (*uuid, std::sync::Arc::clone(&profile.username)))
+            && let Some((uuid, username)) = self.listed_local_identity(unique_id)
         {
             if let Some(stale) = self.synthetic.synthetic_local_uuid.take()
                 && stale != uuid

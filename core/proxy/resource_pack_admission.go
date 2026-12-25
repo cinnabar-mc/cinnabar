@@ -394,6 +394,7 @@ type preparedConnection struct {
 	releaseTarget func() error
 	packAdmission *resourcePackAdmissionTelemetry
 	packStack     *selectedResourcePackStack
+	managedChat   *managedChatConfig
 
 	closeOnce sync.Once
 	closeErr  error
@@ -446,13 +447,14 @@ type preparedSlot struct {
 // *minecraft.Conn identity until Accept transfers ownership to the session.
 type preparedConnections struct {
 	account                     *authcache.Account
+	currentAccount              func() *authcache.Account // nil keeps account
 	logger                      *slog.Logger
 	upstreamClientCache         bool
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
 	httpClient                  *http.Client          // nil keeps the native pack downloader
-	addressNetwork              minecraft.Network     // nil keeps native transfer probing
-	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed NetherNet servers
+	addressNetwork              minecraft.Network     // joins transfer hops; nil uses remoteServerNetwork
+	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed servers
 	loopbackAccountWait         time.Duration
 	dialTarget                  func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error)
 	captureResourcePackStack    func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error)
@@ -492,11 +494,14 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
-			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.account)), logger)
-			dial := attempt.DialContextNetwork
+			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.joinAccount())), logger)
+			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
+				return dialLogin(ctx, attempt, network, address)
+			}
+			dial := login
 			if attempt.TokenSource != nil {
 				dial = func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, attempt.DialContextNetwork)
+					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, login)
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
@@ -508,14 +513,22 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 				return upstream, err
 			}
-			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
-				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, attempt.DialContextNetwork)
+			if (target.keylessFallback || target.lanFallback) && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
 		})
 	}
 	connections.captureResourcePackStack = captureSelectedResourcePackStack
 	return connections
+}
+
+// joinAccount returns the account a join signs in with now; nil joins offline.
+func (connections *preparedConnections) joinAccount() *authcache.Account {
+	if connections.currentAccount != nil {
+		return connections.currentAccount()
+	}
+	return connections.account
 }
 
 func dialMinecraftUpstream(
@@ -645,7 +658,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		cache = observedResourcePackCache{cache: connections.resourcePackCache, telemetry: packAdmission}
 	}
 	// The account is the Dialer's multiplayer token source, so it needs no Xbox or PlayFab client.
-	tokenSource := accountTokenSource(connections.account)
+	tokenSource := accountTokenSource(connections.joinAccount())
 	if target.offline {
 		tokenSource = nil
 	}
@@ -668,7 +681,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		}
 		upstream, err = connections.dialTarget(dialCtx, target, dialer)
 		var localFailure *localBDSLoginError
-		if !target.keylessFallback || tokenSource == nil || dialCtx.Err() != nil ||
+		if !(target.keylessFallback || target.lanFallback) || tokenSource == nil || dialCtx.Err() != nil ||
 			!errors.As(err, &localFailure) || !localFailure.admitsOfflineRetry() {
 			break
 		}
@@ -678,8 +691,8 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 			err = errors.Join(err, cleanupErr)
 			break
 		}
-		// The server runs on this device, so no external server is refusing authentication.
-		// Keep account-backed player data whenever it can validate it.
+		// The server runs on this device or is a LAN host that admits self-signed login, so no external
+		// server is refusing authentication. Keep account-backed player data whenever it can validate it.
 		reason := "server_verification_keys_unavailable"
 		if localFailure.beforeTransport {
 			reason = "account_services_unavailable"
@@ -711,6 +724,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		releaseTarget: target.close,
 		packAdmission: packAdmission,
 		packStack:     packStack,
+		managedChat:   captureManagedChat(upstream, target.loginTokens, connections.httpClient, connections.logger),
 	}
 	return result, nil
 }
@@ -817,7 +831,7 @@ func (connections *preparedConnections) shutdown() error {
 func servePreparedConnection(ctx context.Context, downstream downstreamSession, prepared *preparedConnection) (err error) {
 	prepared.downstream = downstream
 	defer func() { err = errors.Join(err, prepared.close()) }()
-	return relayPackets(ctx, downstream, prepared.upstream, func() { _ = prepared.close() }, prepared.packetDelay)
+	return relayPacketsWithManagedChat(ctx, downstream, prepared.upstream, func() { _ = prepared.close() }, prepared.managedChat, prepared.packetDelay)
 }
 
 // finish stops progress once the dial has returned.

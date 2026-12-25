@@ -18,7 +18,7 @@ join starts one `bedrock-core`, which every later join and transfer reuses; it i
 replaced only if it stops answering. It inherits `GOMAXPROCS` and `GOMEMLIMIT`.
 Connect with a loopback IP or `localhost`, which means 127.0.0.1; the port
 defaults to 19132. The core
-finds out whether the server speaks NetherNet, as BDS and Geyser do, or RakNet.
+joins over NetherNet, through the HTTP signaling the server answers there.
 Wait for `state` to report `in_world`, a positive `tick` and a server position
 before sending input.
 
@@ -71,7 +71,6 @@ swapped bucket shows in `held_item` once the server confirms it. Not covered:
 - Repeating a use on a block while the button is held.
 - Piercing weapons' own attack, and attack timers from item components.
 - Riptide in rain. Water works.
-- Knowing which mobs offer an interaction, so a press on any mob never also uses the held item.
 - Riding. Mounts stay out of movement.
 - NPC dialogues and server settings forms. `state.ignored_events` counts them as `Form`.
 - Stations beyond moving items in and out of their cells.

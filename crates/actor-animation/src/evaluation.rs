@@ -336,7 +336,10 @@ pub struct ActorAnimationVariables<'a> {
     anim_tick: u64,
     input: Option<ActorTickInput>,
     item_context: Option<&'a ActorTickContext>,
-    complete_spear: bool,
+    /// The owner's rig and its catalog layout, which sample its spear pose between ticks.
+    rig: Option<(&'a VariableLayout, &'a ActorRigState)>,
+    /// Where the owner's tick scripts started; absent for a rig that samples no frames.
+    tick_start: Option<&'a render_frame::motion_endpoint::MotionEndpointState>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -435,6 +438,8 @@ pub(super) struct Evaluator<'a> {
     pub(super) finished: (bool, bool),
     /// Seconds since the controller state being evaluated was entered.
     pub(super) state_time: f32,
+    /// Rest pivots that replace the posed skeleton's.
+    pub(super) rest_pivots: Option<&'a rest_pivots::RestPivots>,
     /// The posed skeleton's bones and lowercase names, for bone queries.
     pub(super) bones: &'a [RuntimeBone],
     pub(super) bone_names: &'a [Box<str>],
@@ -591,6 +596,7 @@ impl Evaluator<'_> {
             life_tick: self.life_tick,
             finished: self.finished,
             state_time: self.state_time,
+            rest_pivots: self.rest_pivots,
             bones: self.bones,
             bone_names: self.bone_names,
         };

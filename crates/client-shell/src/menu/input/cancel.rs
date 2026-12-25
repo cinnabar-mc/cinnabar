@@ -60,6 +60,12 @@ impl MenuRuntime {
             return;
         }
         if self.nav.screen == launcher::menu::MenuScreen::Settings
+            && !self.is_connecting()
+            && self.preferences.touch_layout.close_preview()
+        {
+            return;
+        }
+        if self.nav.screen == launcher::menu::MenuScreen::Settings
             && (!self.text.settings_query.as_str().is_empty()
                 || self.preferences.settings.filter != Default::default())
             && self.preferences.settings.slider_selected.is_none()
@@ -226,6 +232,32 @@ mod tests {
         );
         app.update();
         assert!(app.world().resource::<MenuRuntime>().is_visible());
+    }
+
+    /// With this file loaded, every click used to go back instead of reaching the menu.
+    #[test]
+    fn a_saved_left_button_menu_cancel_does_not_turn_clicks_into_back() {
+        let mut menu = MenuRuntime::new(true, 2, "Player".into());
+        menu.preferences.settings_options = std::sync::Arc::new(
+            launcher::menu::settings_options::SettingsOptions::decode(
+                br#"{"keys":{"key.menuCancel":257}}"#,
+            )
+            .unwrap(),
+        );
+        menu.show_world();
+        menu.open_pause();
+        menu.activate(MenuAction::PauseSettings);
+        let mut app = harness(menu);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        let menu = app.world().resource::<MenuRuntime>();
+        assert_eq!(menu.screen(), MenuScreen::Settings);
+        assert!(
+            menu.nav.pointer_down,
+            "the menu's own pointer sees the press"
+        );
     }
 
     #[test]
