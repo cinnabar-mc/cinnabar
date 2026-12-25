@@ -1,4 +1,4 @@
-//! Texture-only weapon attachables use native sprite meshes and hand placement.
+//! Texture-only bows and crossbows use native sprite meshes and hand placement under Java's hand.
 
 use actor_animation::AttachableAnimationInput;
 use assets::{EntityAssetKind, EquipmentBinding};
@@ -6,19 +6,12 @@ use render_model::equipment::{ItemDisplay, attach_to_bone};
 
 use super::*;
 
+/// Weapons Java's hand stack draws from their stage sprites. Spears and tridents are absent: a pack
+/// that only re-textures one still draws its attachable, as the stock item does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum NativeItem {
     Bow,
     Crossbow,
-    Spear,
-}
-
-/// Recognized models retain whether their attachable artwork is a complete sprite.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct NativeArtwork {
-    kind: NativeItem,
-    texture_is_sprite: bool,
-    startup_texture_is_sprite: bool,
 }
 
 impl NativeItem {
@@ -32,20 +25,9 @@ impl NativeItem {
             Some(Self::Bow)
         } else if traits.contains(assets::facts::ItemTraits::CROSSBOW) {
             Some(Self::Crossbow)
-        } else if traits.contains(assets::facts::ItemTraits::TRIDENT)
-            || traits.contains(assets::facts::ItemTraits::SPEAR)
-        {
-            Some(Self::Spear)
         } else {
             None
         }
-    }
-
-    /// Whether this family draws natively under the active animation style. Bows and crossbows
-    /// draw natively only under Java's hand stack; in Bedrock style their attachable animations
-    /// pose the drawn weapon, as the stock attachables do.
-    fn native_in_style(self, java: bool) -> bool {
-        java || self == Self::Spear
     }
 
     /// Selects authored aliases from the native use frame, including loaded projectiles.
@@ -59,32 +41,8 @@ impl NativeItem {
             (Self::Crossbow, 3) => "crossbow_pulling_2",
             (Self::Crossbow, 4) => "crossbow_arrow",
             (Self::Crossbow, 5..) => "crossbow_rocket",
-            (Self::Spear, 1..) => "raised",
             _ => "default",
         }
-    }
-
-    /// Resolves declared artwork or the built-in stage path omitted by older carriers.
-    fn texture_path(self, binding: &EquipmentBinding, alias: &str) -> Option<Box<str>> {
-        binding
-            .resources
-            .textures
-            .get(alias)
-            .cloned()
-            .or_else(|| (alias == "default").then(|| binding.texture.identifier.clone()))
-            .or_else(|| {
-                (binding.resources.textures.is_empty()
-                    && alias != "default"
-                    && matches!(self, Self::Bow | Self::Crossbow))
-                .then(|| {
-                    let texture = if alias == "crossbow_rocket" {
-                        "crossbow_firework"
-                    } else {
-                        alias
-                    };
-                    format!("textures/items/{texture}").into_boxed_str()
-                })
-            })
     }
 
     /// Selects startup animation icons when the matching stage texture is unavailable.
@@ -92,7 +50,6 @@ impl NativeItem {
         match (self, frame) {
             (Self::Bow, 1..) => ("minecraft:bow_pulling", frame - 1),
             (Self::Crossbow, 1..) => ("minecraft:crossbow_pulling", frame - 1),
-            (Self::Spear, _) => (&item.identifier, item.metadata),
             _ => (&item.identifier, 0),
         }
     }
@@ -124,18 +81,37 @@ impl NativeItem {
                     )
                 }
             }
-            Self::Spear => u32::from(input.use_elapsed_ticks.is_some()),
         }
     }
 }
 
-/// Recognizes stock weapon models and full-texture planes once per reload.
+/// Resolves declared artwork or the built-in stage path omitted by older carriers.
+fn texture_path(binding: &EquipmentBinding, alias: &str) -> Option<Box<str>> {
+    binding
+        .resources
+        .textures
+        .get(alias)
+        .cloned()
+        .or_else(|| (alias == "default").then(|| binding.texture.identifier.clone()))
+        .or_else(|| {
+            (binding.resources.textures.is_empty() && alias != "default").then(|| {
+                let texture = if alias == "crossbow_rocket" {
+                    "crossbow_firework"
+                } else {
+                    alias
+                };
+                format!("textures/items/{texture}").into_boxed_str()
+            })
+        })
+}
+
+/// Recognizes stock sprite models and full-texture planes once per reload.
 pub(super) fn recognize(
     pack: &RuntimeEntityAssets,
     catalog: Option<&RuntimeEquipmentCatalog>,
     base: &RuntimeEntityAssets,
     startup: Option<&RuntimeEquipmentCatalog>,
-) -> BTreeMap<Box<str>, NativeArtwork> {
+) -> BTreeMap<Box<str>, NativeItem> {
     let Some(startup) = startup else {
         return BTreeMap::new();
     };
@@ -146,7 +122,7 @@ pub(super) fn recognize(
         catalog.binding(&binding.identifier).is_none()
             && NativeItem::from_identifier(&binding.identifier).is_some_and(|kind| {
                 (0..=5).any(|frame| {
-                    kind.texture_path(binding, kind.alias(frame))
+                    texture_path(binding, kind.alias(frame))
                         .is_some_and(|path| catalog.texture(&path).is_some())
                 })
             })
@@ -177,18 +153,9 @@ pub(super) fn recognize(
             let kind = NativeItem::from_identifier(&binding.identifier)?;
             let stock = startup.binding(&binding.identifier)?;
             let mut references = geometry_names(base, stock);
-            let startup_texture_is_sprite = references.iter().all(|name| {
-                find_geometry_index(base, name).is_some_and(|index| {
-                    render_model::resolve_geometry_bones(base, index as usize).is_ok_and(|bones| {
-                        sprite_artwork(&bones)
-                            || full_texture_plane(&base.geometries()[index as usize], &bones)
-                    })
-                })
-            });
             references.retain(|name| match kind {
                 NativeItem::Bow => name.starts_with("geometry.bow_"),
                 NativeItem::Crossbow => name.starts_with("geometry.crossbow_"),
-                NativeItem::Spear => matches!(*name, "geometry.spear" | "geometry.trident"),
             });
             references.push("geometry.item_sprite");
             let stock_models = references
@@ -204,7 +171,6 @@ pub(super) fn recognize(
                 })
                 .collect::<Vec<_>>();
             let names = geometry_names(candidate_assets, binding);
-            let mut texture_is_sprite = true;
             let recognized = !names.is_empty()
                 && names.into_iter().all(|name| {
                     let Some(index) =
@@ -217,25 +183,15 @@ pub(super) fn recognize(
                     else {
                         return false;
                     };
-                    let plane = full_texture_plane(geometry, &bones);
-                    texture_is_sprite &= sprite_artwork(&bones) || plane;
-                    plane
-                        || stock_models.iter().any(|(width, height, stock_bones)| {
-                            *width == geometry.texture_width
-                                && *height == geometry.texture_height
-                                && *stock_bones == bones
-                        })
+                    full_texture_plane(geometry, &bones)
+                        || (sprite_artwork(&bones)
+                            && stock_models.iter().any(|(width, height, stock_bones)| {
+                                *width == geometry.texture_width
+                                    && *height == geometry.texture_height
+                                    && *stock_bones == bones
+                            }))
                 });
-            recognized.then(|| {
-                (
-                    binding.identifier.clone(),
-                    NativeArtwork {
-                        kind,
-                        texture_is_sprite,
-                        startup_texture_is_sprite,
-                    },
-                )
-            })
+            recognized.then(|| (binding.identifier.clone(), kind))
         })
         .collect()
 }
@@ -314,22 +270,13 @@ fn geometry_names<'a>(
 
 impl EquipmentRuntime {
     /// Whether the current pack's complete model set is recognized as texture-only and drawn
-    /// natively under the active animation style; `java` is Java 1.7 animation mode.
+    /// natively, which only Java 1.7 animation mode (`java`) does; in Bedrock style the
+    /// attachable's own animations pose the weapon.
     pub fn uses_native_item_mesh(&self, identifier: &str, java: bool) -> bool {
-        self.pack
+        java && self
+            .pack
             .as_ref()
-            .and_then(|pack| pack.native_items.get(identifier))
-            .is_some_and(|artwork| {
-                artwork.kind.native_in_style(java)
-                    && (artwork.texture_is_sprite
-                        || self.session_sprite(identifier, 0).is_some()
-                        || self
-                            .icons
-                            .lookup_index(identifier, 0)
-                            .and_then(|index| self.artwork.placements.get(index).copied().flatten())
-                            .and_then(|placement| self.artwork.atlas_locations.get(placement.layer))
-                            .is_some_and(Option::is_some))
-            })
+            .is_some_and(|pack| pack.native_items.contains_key(identifier))
     }
 
     /// Generates the selected native sprite, falling back to the matching startup item frame.
@@ -338,7 +285,7 @@ impl EquipmentRuntime {
         item: &WornItem,
         input: AttachableAnimationInput<'_>,
     ) -> Option<(EntityRigId, ActorArtworkLocation, bool, [f32; 2])> {
-        let Some(artwork) = self
+        let Some(kind) = self
             .pack
             .as_ref()
             .and_then(|pack| pack.native_items.get(item.identifier.as_ref()))
@@ -346,14 +293,6 @@ impl EquipmentRuntime {
         else {
             return self.held_mesh(item, true);
         };
-        if !artwork.texture_is_sprite {
-            let sprite = WornItem {
-                kind: HeldKind::Sprite,
-                ..item.clone()
-            };
-            return self.held_mesh(&sprite, true);
-        }
-        let kind = artwork.kind;
         let frame = kind.frame(item, input);
         if let Some((texture, location)) = self.native_texture(item, kind.alias(frame)) {
             let key = (location.page(), location.layer());
@@ -396,10 +335,6 @@ impl EquipmentRuntime {
         alias: &str,
     ) -> Option<(assets::EquipmentTexture, ActorArtworkLocation)> {
         let pack = self.pack.as_ref()?;
-        let artwork = pack.native_items.get(item.identifier.as_ref())?;
-        if !artwork.texture_is_sprite {
-            return None;
-        }
         let startup = self
             .catalog
             .as_ref()
@@ -409,30 +344,25 @@ impl EquipmentRuntime {
             .as_ref()?
             .binding(&item.identifier)
             .or(startup)?;
-        for identifier in artwork.kind.texture_path(binding, alias).into_iter().chain(
-            startup
-                .filter(|_| artwork.startup_texture_is_sprite)
-                .and_then(|binding| artwork.kind.texture_path(binding, alias)),
-        ) {
+        for identifier in texture_path(binding, alias)
+            .into_iter()
+            .chain(startup.and_then(|binding| texture_path(binding, alias)))
+        {
             if let Some(texture) = pack.catalog.as_ref()?.texture(&identifier)
                 && let Some(location) = pack.texture_locations.get(&identifier)
             {
                 return Some((texture.clone(), location.location));
             }
-            if artwork.startup_texture_is_sprite
-                && let Some(texture) = self
-                    .catalog
-                    .as_ref()
-                    .and_then(|catalog| catalog.texture(&identifier))
+            if let Some(texture) = self
+                .catalog
+                .as_ref()
+                .and_then(|catalog| catalog.texture(&identifier))
                 && let Some(location) = self.artwork.texture_locations.get(&identifier)
             {
                 return Some((texture.clone(), location.location));
             }
         }
-        // A raised spear may reuse its normal texture when the pack has no raised alias.
-        (alias == "raised")
-            .then(|| self.native_texture(item, "default"))
-            .flatten()
+        None
     }
 
     /// Native offhand placement uses the selected image's aspect ratio.
@@ -453,20 +383,11 @@ impl EquipmentRuntime {
         item: &WornItem,
         input: AttachableAnimationInput<'_>,
     ) -> Option<[u16; 2]> {
-        let artwork = *self
+        let kind = *self
             .pack
             .as_ref()?
             .native_items
             .get(item.identifier.as_ref())?;
-        if !artwork.texture_is_sprite {
-            let (identifier, metadata) = self.session_icon_key(item);
-            let sprite = self
-                .session_sprite(identifier, metadata)
-                .and_then(|(index, _, _)| self.session_sprite_pixels(index))
-                .or_else(|| self.icons.sprites().get(self.held_icon_index(item)?))?;
-            return Some([sprite.width, sprite.height]);
-        }
-        let kind = artwork.kind;
         let frame = kind.frame(item, input);
         if let Some((texture, _)) = self.native_texture(item, kind.alias(frame)) {
             return Some([texture.width, texture.height]);

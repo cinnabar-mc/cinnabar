@@ -4,7 +4,8 @@ Spear attachables use the selected resource pack's geometry, textures and
 animation controllers. Player pose inputs complete the spear variables when
 the player definition does not author them itself. The item must carry the
 `minecraft:is_spear` tag; a name suffix or another kinetic weapon does not select
-the vanilla spear pose.
+the vanilla spear pose. A pack that only re-textures a spear or trident keeps the
+stock model, size and poses in both animation styles, at any texture resolution.
 
 Startup behavior data and session item components supply swing duration, attack
 cooldown category and kinetic phase lengths. Session entries override the startup
