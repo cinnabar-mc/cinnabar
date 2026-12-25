@@ -99,6 +99,7 @@ fn text_over_an_offered_pack(version: [u32; 3]) -> [String; 3] {
     use client_packs::resource_packs::join::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
+    let _cache = client_packs::test_support::overlay_cache();
     let id = "916180a7-0b43-5c08-b3c8-000000000001";
     let server = stack_as(
         id,
