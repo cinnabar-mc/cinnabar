@@ -142,7 +142,7 @@ fn a_comparison_showing_vanilla_keeps_the_dimension() {
         app.insert_resource(ShaderPackRequest {
             pack: pack.map(Into::into),
             preview,
-            ..default()
+            ..Default::default()
         });
         app.update();
         app.world().resource::<ShaderPackFrameInputs>().dimension
