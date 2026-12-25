@@ -17,7 +17,9 @@ pub mod helper;
 pub use grants::{Capability, ModGrants, saved_grants};
 mod action_filter;
 mod handlers;
-pub use runtime::cinnabar::extension::chat_handling::ChatSendContext;
+pub use runtime::cinnabar::extension::chat_handling::{
+    ChatLineKind, ChatMessageContext, ChatSendContext,
+};
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
 pub use runtime::cinnabar::extension::teleport_handling::{
     Rotation as TeleportRotation, TeleportContext, TeleportMode,

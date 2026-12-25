@@ -16,6 +16,10 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_api::MAX_SOUND_NAME_BYTES` | 128 | Bytes in a sound definition name for playback or filtering. |
 | `mod_api::TOTAL_TELEPORT_HANDLER_FUEL` | 400000 | Guest fuel shared by all teleport handlers per frame. |
 | `mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL` | 400000 | Guest fuel shared by all chat-send handlers per submitted line. |
+| `mod_api::MAX_CHAT_MESSAGE_BYTES` | 8192 | UTF-8 bytes in each of a received chat row's sender and text, and in replacement text; larger rows pass through unhandled. |
+| `mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL` | 200000 | Fuel for one chat-message handler call, instead of `HANDLER_CALL_FUEL`. |
+| `mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES` | 32768 | Bytes copied from one chat-message handler's returned context, instead of `MAX_HANDLER_RESULT_BYTES`. |
+| `mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL` | 800000 | Guest fuel shared by all chat-message handlers per frame. |
 
 ## Execution and packages
 

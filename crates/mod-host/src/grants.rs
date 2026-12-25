@@ -8,8 +8,8 @@ pub struct Capability {
     pub description: &'static str,
     /// Short name shown in permission controls.
     pub label: &'static str,
-    /// Whether this capability can change combat, movement or gameplay input, read what the
-    /// player sends, or write files outside the client.
+    /// Whether this capability can change combat, movement or gameplay input, read the player's
+    /// chat, or write files outside the client.
     pub sensitive: bool,
     /// Whether this permission belongs exclusively to packet runtimes.
     pub packet_only: bool,
@@ -197,7 +197,7 @@ grants! {
     /// Command names this instance may request; empty denies command requests.
     #[permission("Commands", true)]
     pub commands: Vec<String>,
-    /// Allows reading and stopping the chat messages and commands the player sends.
+    /// Allows reading and stopping sent chat and commands, and reading, changing and hiding received chat.
     #[permission("Chat", true)]
     pub chat: bool,
     /// Allows a package's overlay and view beside the container screens.

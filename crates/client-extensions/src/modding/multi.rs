@@ -34,6 +34,8 @@ pub struct ModHosts {
     label_metrics: Option<std::sync::Arc<LabelWidths>>,
     /// Teleport-handler fuel left in this frame.
     teleport_fuel: u64,
+    /// Chat-message-handler fuel left in this frame.
+    chat_message_fuel: u64,
 }
 
 /// Measures `measure-text` widths with the presenter's label metrics.
@@ -190,6 +192,7 @@ impl ModHosts {
             presentation: Default::default(),
             label_metrics: None,
             teleport_fuel: mod_api::TOTAL_TELEPORT_HANDLER_FUEL,
+            chat_message_fuel: mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL,
         }
     }
 
@@ -212,6 +215,7 @@ impl ModHosts {
             .collect();
         self.budget.schedule_frames(&runnable);
         self.teleport_fuel = mod_api::TOTAL_TELEPORT_HANDLER_FUEL;
+        self.chat_message_fuel = mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL;
         for index in 0..self.host_count() {
             self.host_mut(index).begin_frame();
         }

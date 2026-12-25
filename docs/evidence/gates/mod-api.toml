@@ -60,6 +60,13 @@ summary = "Chat-send handlers and handler-stop reporting in Settings lack live-c
 closes_when = "A live client cancels one line, sends the rest and shows a trapped handler's mod as stopped."
 
 [[gap]]
+id = "mod-api-chat-message-handler"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/handlers.rs", "app/src/modding/chat_handler.rs"]
+summary = "Chat-message handlers lack live-client acceptance."
+closes_when = "A live client shows one row rewritten in the HUD and chat screen, hides another and shows the rest unchanged."
+
+[[gap]]
 id = "mod-api-output-folder-acceptance"
 kind = "unverified"
 paths = ["crates/mod-host/src/runtime/files_host.rs", "crates/mod-host/src/local_files/output.rs"]

@@ -23,7 +23,11 @@ pub(super) fn render() -> String {
         mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
         mod_api::MAX_SOUND_NAME_BYTES => "Bytes in a sound definition name for playback or filtering.",
         mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame.",
-        mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL => "Guest fuel shared by all chat-send handlers per submitted line."
+        mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL => "Guest fuel shared by all chat-send handlers per submitted line.",
+        mod_api::MAX_CHAT_MESSAGE_BYTES => "UTF-8 bytes in each of a received chat row's sender and text, and in replacement text; larger rows pass through unhandled.",
+        mod_api::CHAT_MESSAGE_HANDLER_CALL_FUEL => "Fuel for one chat-message handler call, instead of `HANDLER_CALL_FUEL`.",
+        mod_api::MAX_CHAT_MESSAGE_RESULT_BYTES => "Bytes copied from one chat-message handler's returned context, instead of `MAX_HANDLER_RESULT_BYTES`.",
+        mod_api::TOTAL_CHAT_MESSAGE_HANDLER_FUEL => "Guest fuel shared by all chat-message handlers per frame."
     );
     section!("Execution and packages",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",

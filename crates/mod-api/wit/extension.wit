@@ -718,8 +718,8 @@ interface teleport-handling {
 }
 
 /// Chat messages and slash commands the player submits, before they are sent, for
-/// `handle-chat-send`.
-/// Grants: `chat` to run handle-chat-send; this interface only defines handler types.
+/// `handle-chat-send`, and received chat before it is shown, for `handle-chat-message`.
+/// Grants: `chat` to run either handler; this interface only defines handler types.
 interface chat-handling {
     /// One line the player submitted, such as typed chat, a slash command, a command macro or a
     /// clicked chat command. Server UI may have supplied its words, which the line does not show.
@@ -730,6 +730,33 @@ interface chat-handling {
         text: string,
         /// Whether the line is dropped instead of sent; false unless an earlier handler
         /// cancelled it. It stays in the player's chat history either way.
+        cancelled: bool,
+    }
+
+    /// How the client classifies a received row.
+    enum chat-line-kind {
+        /// A player's message.
+        chat,
+        /// Text the server sent as a plain message.
+        system,
+        /// A private message.
+        whisper,
+        /// A server announcement.
+        announcement,
+        /// A line the client translated, including each line of command output.
+        translation,
+    }
+    /// One received row before the HUD and chat history show it. Only `text` and `cancelled` are
+    /// changeable.
+    record chat-message-context {
+        kind: chat-line-kind,
+        /// The sender name the server supplied, if any.
+        source: option<string>,
+        /// The resolved line, without the client's own `[Unverified]` warning. A replacement may
+        /// use line breaks and style codes, and holds at most `MAX_CHAT_MESSAGE_BYTES`.
+        text: string,
+        /// Whether the row is kept out of the HUD and chat history; false unless an earlier
+        /// handler cancelled it.
         cancelled: bool,
     }
 }
@@ -1557,6 +1584,17 @@ world chat-send-handler {
     export handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
 }
 
+/// See `sound-handler` for the shared handler contract.
+world chat-message-handler {
+    use chat-handling.{chat-message-context};
+    /// One call per received row, before the HUD and chat history show it. Rows with more than
+    /// `MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+    /// unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+    /// frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+    /// instead of the shared limits.
+    export handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+}
+
 /// A personal component with the action filter, every event handler, and ordinary frame and
 /// UI callbacks. A component needing fewer composes its own world from `player-mod` or
 /// `filtered-player-mod` and the handler worlds it implements.
@@ -1565,4 +1603,5 @@ world handled-player-mod {
     include sound-handler;
     include teleport-handler;
     include chat-send-handler;
+    include chat-message-handler;
 }

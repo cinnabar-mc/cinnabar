@@ -303,6 +303,7 @@ impl Scope {
     fn same(&self, other: &Scope) -> bool {
         (Arc::ptr_eq(&self.cursor, &other.cursor) || self.cursor == other.cursor)
             && self.parent_collection == other.parent_collection
+            && self.display_text == other.display_text
             && (Arc::ptr_eq(&self.values, &other.values) || self.values == other.values)
             && (Arc::ptr_eq(&self.for_children, &other.for_children)
                 || self.for_children == other.for_children)

@@ -4,6 +4,35 @@
 
 A world names the host imports and guest exports of a component. Included worlds are expanded below. Each imported interface documents its own grants.
 
+<a id="chat-message-handler"></a>
+
+## chat-message-handler
+
+See `sound-handler` for the shared handler contract.
+
+### Imports
+
+- [cinnabar:extension/chat-handling@0.1.0](chat-handling.md)
+
+### Exports
+
+<a id="chat-message-handler-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
+
+
 <a id="chat-send-handler"></a>
 
 ## chat-send-handler
@@ -544,6 +573,22 @@ its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on
 next `frame`, where host imports are available.
 
 Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
+
+<a id="handled-player-mod-handle-chat-message"></a>
+
+### `handle-chat-message`
+
+```wit
+handle-chat-message: func(ctx: chat-message-context) -> chat-message-context;
+```
+
+One call per received row, before the HUD and chat history show it. Rows with more than
+`MAX_CHAT_MESSAGE_BYTES` of sender or text, and lines the client adds itself, pass through
+unchanged. Rows can be long, so each call has `CHAT_MESSAGE_HANDLER_CALL_FUEL` within the
+frame's `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` and may return `MAX_CHAT_MESSAGE_RESULT_BYTES`
+instead of the shared limits.
+
+Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
 
 
 <a id="packet-handler"></a>
