@@ -35,6 +35,11 @@ impl Entry {
         }
         grants
     }
+
+    /// Whether this mod is enabled and allowed to handle packets with its current file.
+    fn handles_packets(&self) -> bool {
+        self.enabled && self.grants.packets && !self.ordinary_only
+    }
 }
 
 /// Entries retain grants while disabled; enabled entries run in list order.
@@ -120,6 +125,30 @@ impl Registration {
         }
     }
 
+    /// Counts the mods that can handle packets. A saved list may hold several, and its order then
+    /// decides which one does.
+    pub(super) fn packet_mods(&self) -> usize {
+        self.mods
+            .iter()
+            .filter(|entry| entry.handles_packets())
+            .count()
+    }
+
+    /// Rejects an edit that adds a packet mod beside the `before` ones. While a mod handles packets,
+    /// drops consent that other mods' files cannot use, so a later file cannot take it up.
+    pub(super) fn keep_one_packet_mod(&mut self, before: usize) -> Result<(), String> {
+        let after = self.packet_mods();
+        if after > before.max(1) {
+            return Err("Only one packet mod can be enabled at a time.".into());
+        }
+        if after > 0 {
+            for entry in &mut self.mods {
+                entry.grants = entry.applicable_grants();
+            }
+        }
+        Ok(())
+    }
+
     /// Rejects ambiguous identities, unbounded counts and relative source paths.
     pub(super) fn validate(&self) -> Result<(), String> {
         if self.version != VERSION {
@@ -133,15 +162,6 @@ impl Registration {
         }
         if self.mods.len() > mod_api::MAX_LOADED_MODS {
             return Err("local extension limit reached".into());
-        }
-        if self
-            .mods
-            .iter()
-            .filter(|entry| entry.enabled && entry.applicable_grants().packets)
-            .count()
-            > 1
-        {
-            return Err("Only one packet mod can be enabled at a time.".into());
         }
         for (index, entry) in self.mods.iter().enumerate() {
             if !entry.component.is_absolute()

@@ -97,7 +97,9 @@ fn edit(
         .observe(&path, std::time::Instant::now())
         .result?
         .unwrap_or_else(Registration::empty);
+    let packet_mods = registration.packet_mods();
     change(&mut registration)?;
+    registration.keep_one_packet_mod(packet_mods)?;
     registration.request_id = request_id;
     write_selection(&path, registration)
 }

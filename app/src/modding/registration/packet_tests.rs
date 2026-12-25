@@ -93,6 +93,30 @@ fn combined_entry(root: &std::path::Path) -> Entry {
     decoded(&entry)
 }
 
+/// Writes a component under `root` and returns its path.
+fn component_file(root: &std::path::Path, name: &str, source: &str) -> std::path::PathBuf {
+    let path = root.join(name);
+    fs::write(&path, wat::parse_str(source).unwrap()).unwrap();
+    path
+}
+
+/// Allows "Session packets" for a mod through Settings.
+fn allow_packets(config: &std::path::Path, component: &std::path::Path) -> Result<(), String> {
+    let packets = mod_host::ModGrants::CAPABILITIES
+        .iter()
+        .position(|capability| capability.name == "packets")
+        .unwrap();
+    selection::permission(config, component, packets, true, "allow".into())
+}
+
+/// Each saved mod's packet permission in list order, or nothing for a list that does not load.
+fn saved_packet_permissions(config: &std::path::Path) -> Vec<bool> {
+    selection::registered(config)
+        .iter()
+        .map(|registered| registered.entry.grants.packets)
+        .collect()
+}
+
 /// A packet mod selected through the developer environment.
 fn select_developer(world: &mut World, path: std::path::PathBuf) {
     world.init_resource::<crate::modding::packets::PacketMods>();
@@ -185,6 +209,100 @@ fn saved_packet_consent_outlives_a_file_that_cannot_use_it() {
     assert_eq!(relay.inbound(b"b"), None);
     linked_frame(&mut world);
     assert_eq!(joined.inbound(b"c"), Some(b"settings".to_vec()));
+}
+
+#[test]
+fn allowing_another_packet_mod_ends_consent_that_a_replaced_file_left_unused() {
+    for returns in [true, false] {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("config");
+        let first = component_file(root.path(), "first.wasm", BOTH);
+        let second = component_file(root.path(), "second.wasm", BOTH);
+        for component in [&first, &second] {
+            selection::select(&config, component, true, "enable".into()).unwrap();
+        }
+        allow_packets(&config, &first).unwrap();
+        assert!(allow_packets(&config, &second).is_err());
+
+        component_file(root.path(), "first.wasm", &fixture(false, "", "Hello"));
+        assert_eq!(saved_packet_permissions(&config), [true, false]);
+        allow_packets(&config, &second).unwrap();
+        if returns {
+            component_file(root.path(), "first.wasm", BOTH);
+        } else {
+            fs::remove_file(&first).unwrap();
+        }
+        assert_eq!(saved_packet_permissions(&config), [false, true]);
+
+        let third = component_file(root.path(), "third.wasm", BOTH);
+        selection::select(&config, &third, true, "enable".into()).unwrap();
+        selection::reload(&config, &second, "reload".into()).unwrap();
+        selection::disable(&config, &first, "disable".into()).unwrap();
+        assert_eq!(saved_packet_permissions(&config), [false, true, false]);
+    }
+}
+
+#[test]
+fn enabling_a_mod_beside_a_packet_mod_ends_consent_its_file_cannot_use() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    let first = component_file(root.path(), "first.wasm", BOTH);
+    let second = component_file(root.path(), "second.wasm", BOTH);
+    selection::select(&config, &first, true, "enable".into()).unwrap();
+    allow_packets(&config, &first).unwrap();
+    selection::disable(&config, &first, "disable".into()).unwrap();
+    selection::select(&config, &second, true, "enable".into()).unwrap();
+    allow_packets(&config, &second).unwrap();
+    assert_eq!(saved_packet_permissions(&config), [true, true]);
+    assert!(selection::select(&config, &first, true, "enable".into()).is_err());
+
+    component_file(root.path(), "first.wasm", &fixture(false, "", "Hello"));
+    selection::select(&config, &first, true, "enable".into()).unwrap();
+    component_file(root.path(), "first.wasm", BOTH);
+    assert_eq!(saved_packet_permissions(&config), [false, true]);
+}
+
+#[test]
+fn a_saved_list_with_two_packet_mods_loads_and_its_order_selects_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut world, _messages, _retiring) = world();
+    let config = root.path().join("config");
+    let next = BOTH.replace("settingsended", "replacedended");
+    let first = component_file(root.path(), "first.wasm", BOTH);
+    let second = component_file(root.path(), "second.wasm", &next);
+    let third = component_file(root.path(), "third.wasm", BOTH);
+    let mods = [&first, &second].map(|component| {
+        serde_json::json!({"component": component, "enabled": true, "grants": {"packets": true}})
+    });
+    let saved = serde_json::json!({"version": VERSION, "request_id": "saved", "mods": mods});
+    fs::create_dir_all(&config).unwrap();
+    let list = serde_json::to_vec(&saved).unwrap();
+    fs::write(config.join(REGISTRATION_FILE), list).unwrap();
+    let entries = || -> Vec<Entry> {
+        let saved = selection::registered(&config).into_iter();
+        saved.map(|registered| registered.entry).collect()
+    };
+
+    let changes = entries()
+        .iter()
+        .map(|entry| prepared(&world, entry))
+        .collect();
+    apply(&mut world, entries(), changes);
+    let relay = joined_relay(&world);
+    linked_frames(&mut world);
+    assert_eq!(relay.inbound(b"a"), Some(b"settings".to_vec()));
+
+    selection::move_entry(&config, &first, false, "down".into()).unwrap();
+    apply(&mut world, entries(), Vec::new());
+    let relay = joined_relay(&world);
+    linked_frames(&mut world);
+    assert_eq!(relay.inbound(b"b"), Some(b"replaced".to_vec()));
+
+    fs::remove_file(&first).unwrap();
+    selection::select(&config, &third, true, "enable".into()).unwrap();
+    assert!(allow_packets(&config, &third).is_err());
+    selection::disable(&config, &first, "disable".into()).unwrap();
+    assert_eq!(saved_packet_permissions(&config), [true, true, false]);
 }
 
 #[test]
