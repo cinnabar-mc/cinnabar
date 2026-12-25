@@ -45,7 +45,7 @@ pub(crate) fn show_keyboard_requests(
     }
 }
 
-/// Reads the keyboard guide from the rendered view on UIKit's main thread before UI layout.
+/// Publishes the primary view's safe area on UIKit's main thread before layout.
 #[cfg(target_os = "ios")]
 pub(crate) fn update_safe_area(
     windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
@@ -56,7 +56,7 @@ pub(crate) fn update_safe_area(
     let Some(mut presentation) = presentation else {
         return;
     };
-    let bottom = windows
+    let safe = windows
         .single()
         .ok()
         .and_then(|(window, handle)| {
@@ -69,25 +69,44 @@ pub(crate) fn update_safe_area(
             if bounds.is_empty() || view.window().is_none() {
                 return None;
             }
+            let edges = crate::ios_scene::safe_area_insets()?;
             let guide = view.keyboardLayoutGuide();
             if guide.usesBottomSafeArea() {
                 guide.setUsesBottomSafeArea(false);
             }
             let frame = guide.layoutFrame();
-            // A hidden guide can retain the home-indicator strip. A floating keyboard
-            // does not obstruct the entire bottom of the game.
+            // A floating keyboard leaves the bottom of the game accessible.
             let overlap = bounds.max().y - frame.min().y.max(bounds.min().y);
-            if frame.is_empty()
-                || frame.max().y < bounds.max().y - 1.0
-                || overlap <= view.safeAreaInsets().bottom
+            let bottom = if !frame.is_empty()
+                && frame.max().y >= bounds.max().y - 1.0
+                && overlap > view.safeAreaInsets().bottom
             {
-                return None;
-            }
-            Some((overlap / bounds.size.height) as f32 * window.height())
+                edges.bottom.max(overlap)
+            } else {
+                edges.bottom
+            };
+            Some(ios_logical_safe_area(
+                [edges.left, edges.top, edges.right, bottom],
+                [
+                    window.width() / bounds.size.width as f32,
+                    window.height() / bounds.size.height as f32,
+                ],
+            ))
         })
-        .unwrap_or_default();
-    let safe = SafeArea::new(0.0, 0.0, 0.0, bottom).unwrap_or(SafeArea::ZERO);
+        .unwrap_or(SafeArea::ZERO);
     crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+}
+
+/// Converts UIView points into the logical coordinates used for menu drawing and hit tests.
+#[cfg(any(target_os = "ios", test))]
+fn ios_logical_safe_area([left, top, right, bottom]: [f64; 4], [x, y]: [f32; 2]) -> SafeArea {
+    SafeArea::new(
+        left as f32 * x,
+        top as f32 * y,
+        right as f32 * x,
+        bottom as f32 * y,
+    )
+    .unwrap_or(SafeArea::ZERO)
 }
 
 /// The touch driving the UI pointer, as delivered to screens this frame.
@@ -207,6 +226,15 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ios_view_insets_follow_each_axis_into_menu_coordinates() {
+        let safe = ios_logical_safe_area([50.0, 4.0, 12.0, 21.0], [0.5, 2.0]);
+        assert_eq!(
+            [safe.left(), safe.top(), safe.right(), safe.bottom()],
+            [25.0, 8.0, 6.0, 42.0]
+        );
+    }
 
     #[test]
     fn cutout_insets_follow_rotation_and_window_dpi() {

@@ -7,18 +7,24 @@ use bevy::{
     prelude::*,
     window::{PrimaryWindow, RawHandleWrapper},
 };
-use objc2::{ClassType, MainThreadOnly, define_class, rc::Weak, runtime::NSObjectProtocol};
+use objc2::{
+    ClassType, MainThreadOnly, define_class,
+    rc::{Retained, Weak},
+    runtime::NSObjectProtocol,
+};
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{
-    UICoordinateSpace, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIView,
-    UIWindow, UIWindowScene, UIWindowSceneDelegate,
+    UICoordinateSpace, UIEdgeInsets, UIScene, UISceneConnectionOptions, UISceneDelegate,
+    UISceneSession, UIView, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use winit::raw_window_handle::RawWindowHandle;
 
 thread_local! {
     // UIKit and winit can supply their halves in either order, including on reconnection.
-    static SCENE: RefCell<Weak<UIWindowScene>> = RefCell::default();
     static WINDOW: RefCell<Weak<UIWindow>> = RefCell::default();
+    // A frame-created winit window can retain portrait insets after attachment in landscape.
+    // UIKit gives a scene-created window the scene's current insets, even while hidden.
+    static LAYOUT_WINDOW: RefCell<Option<Retained<UIWindow>>> = const { RefCell::new(None) };
 }
 
 define_class!(
@@ -42,24 +48,35 @@ define_class!(
             _options: &UISceneConnectionOptions,
         ) {
             if let Some(scene) = scene.downcast_ref::<UIWindowScene>() {
-                SCENE.with_borrow_mut(|current| *current = Weak::new(scene));
+                LAYOUT_WINDOW.with_borrow_mut(|window| {
+                    *window = Some(UIWindow::initWithWindowScene(
+                        UIWindow::alloc(self.mtm()),
+                        scene,
+                    ));
+                });
                 attach_window();
             }
         }
 
         #[unsafe(method(sceneDidDisconnect:))]
         fn disconnect(&self, scene: &UIScene) {
-            SCENE.with_borrow_mut(|current| {
+            LAYOUT_WINDOW.with_borrow_mut(|current| {
                 if current
-                    .load()
+                    .as_ref()
+                    .and_then(|w| w.windowScene())
                     .is_some_and(|s| std::ptr::eq(s.as_super(), scene))
                 {
-                    *current = Weak::default();
+                    *current = None;
                 }
             });
         }
     }
 );
+
+/// Returns the obstructions for the game scene in UIKit points.
+pub(crate) fn safe_area_insets() -> Option<UIEdgeInsets> {
+    LAYOUT_WINDOW.with_borrow(|window| window.as_ref().map(|window| window.safeAreaInsets()))
+}
 
 pub(crate) fn configure(app: &mut App) {
     // UIKit looks up the delegate by its Objective-C name during UIApplicationMain.
@@ -84,7 +101,8 @@ fn register_window(
 }
 
 fn attach_window() {
-    let Some(scene) = SCENE.with_borrow(Weak::load) else {
+    let Some(scene) = LAYOUT_WINDOW.with_borrow(|w| w.as_ref().and_then(|w| w.windowScene()))
+    else {
         return;
     };
     let Some(window) = WINDOW.with_borrow(Weak::load) else {

@@ -9,6 +9,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import android.os.Bundle;
 import android.view.DisplayCutout;
+import android.view.RoundedCorner;
 import android.view.WindowInsets;
 import java.util.Arrays;
 import java.util.Collections;
@@ -30,6 +31,7 @@ public final class WindowTests extends Instrumentation {
         Bundle results = new Bundle();
         try {
             cutoutInsetsPreserveKeyboardOverlap();
+            if (android.os.Build.VERSION.SDK_INT >= 31) roundedCornersProtectMenuEdges();
             Intent launch = new Intent(getTargetContext(), WindowActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity = (WindowActivity) startActivitySync(launch);
@@ -95,9 +97,21 @@ public final class WindowTests extends Instrumentation {
         checkInsets(new WindowInsets.Builder().build(), 0, new int[4]);
     }
 
+    /** Verifies corner-only windows, asymmetric window bounds and overlapping obstructions. */
+    private void roundedCornersProtectMenuEdges() {
+        WindowInsets.Builder builder = new WindowInsets.Builder()
+                .setRoundedCorner(RoundedCorner.POSITION_TOP_LEFT,
+                        new RoundedCorner(RoundedCorner.POSITION_TOP_LEFT, 100, 100, 100))
+                .setRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT,
+                        new RoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, 50, 965, 450));
+        checkInsets(builder.build(), 0, new int[] {30, 30, 0, 15});
+        builder.setDisplayCutout(new DisplayCutout(new Rect(96, 0, 0, 12), Collections.emptyList()));
+        checkInsets(builder.build(), 360, new int[] {96, 30, 0, 360});
+    }
+
     /** Checks that cutouts and bottom obstructions combine without double-counting overlap. */
     private void checkInsets(WindowInsets insets, int bottom, int[] expected) {
-        int[] actual = WindowGeometry.safeAreaInsetsPixels(insets, bottom);
+        int[] actual = WindowGeometry.safeAreaInsetsPixels(insets, 1000, 500, bottom);
         if (!Arrays.equals(actual, expected)) {
             throw new AssertionError("safe area: " + Arrays.toString(actual)
                     + ", expected " + Arrays.toString(expected));
