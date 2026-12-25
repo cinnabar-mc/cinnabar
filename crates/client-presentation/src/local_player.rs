@@ -216,10 +216,14 @@ pub struct LocalViewPose {
     rotation: ViewRotation,
     freelook_rotation: Option<ViewRotation>,
     camera_reanchor_epoch: u64,
+    ride_offset: Vec3, // From the ticked seat to a streamed mount's eased one.
     sleeping: Option<sleeping::SleepingPose>,
     sleeping_camera: bool,
     sleeping_changed: bool,
 }
+
+/// It outlives a session to seed the next one, and each published pose drops its ride offset.
+impl session_scope::ProcessScoped for LocalViewPose {}
 
 /// Keeps complete yaw turns that a quaternion alone cannot represent.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -265,6 +269,7 @@ impl Default for LocalViewPose {
             },
             freelook_rotation: None,
             camera_reanchor_epoch: 0,
+            ride_offset: Vec3::ZERO,
             sleeping: None,
             sleeping_camera: false,
             sleeping_changed: false,
@@ -281,19 +286,21 @@ impl LocalViewPose {
         pose
     }
 
+    /// The one eye the camera, picks and observations share. On a streamed mount it follows the
+    /// mount's eased seat, so it is never a position to send.
     #[must_use]
-    pub const fn eye_translation(self) -> Vec3 {
+    pub fn eye_translation(self) -> Vec3 {
         match self.sleeping {
             Some(pose) => pose.eye,
-            None => self.eye_translation,
+            None => self.eye_translation + self.ride_offset,
         }
     }
 
     #[must_use]
-    pub const fn feet_translation(self) -> Vec3 {
+    pub fn feet_translation(self) -> Vec3 {
         match self.sleeping {
             Some(pose) => pose.feet,
-            None => self.feet_translation,
+            None => self.feet_translation + self.ride_offset,
         }
     }
 
@@ -392,6 +399,7 @@ impl LocalViewPose {
         if translation.is_finite() {
             self.feet_translation += translation - self.eye_translation;
             self.eye_translation = translation;
+            self.ride_offset = Vec3::ZERO;
         }
     }
 
@@ -400,7 +408,18 @@ impl LocalViewPose {
         if eye.is_finite() && feet.is_finite() {
             self.eye_translation = eye;
             self.feet_translation = feet;
+            self.ride_offset = Vec3::ZERO;
         }
+    }
+
+    /// Moves the subject `offset` off its ticked seat, onto a streamed mount's eased one, until
+    /// the next published pose. A non-finite offset clears it.
+    pub fn set_ride_offset(&mut self, offset: Vec3) {
+        self.ride_offset = if offset.is_finite() {
+            offset
+        } else {
+            Vec3::ZERO
+        };
     }
 
     pub fn set_rotation(&mut self, rotation: Quat) {
@@ -948,51 +967,4 @@ mod sleeping_tests {
 }
 
 #[cfg(test)]
-mod aim_tests {
-    use super::*;
-
-    fn aim(rotation: Quat) -> Vec3 {
-        let mut carrier = LocalPlayerFrameCarrier::default();
-        carrier
-            .publish(LocalPlayerFrameSample {
-                session_generation: SessionGeneration::new(1),
-                actor_session_id: 1,
-                fifo_sequence: FifoSequence::new(1),
-                physics_tick: PhysicsTick::new(1),
-                perspective: PerspectiveMode::FirstPerson,
-                world_collision_identity: sim::CollisionQuery::synthetic(()).identity,
-                pose: Transform::default(),
-                eye: Vec3::ZERO,
-                feet: Vec3::ZERO,
-                rotation,
-            })
-            .unwrap();
-        carrier.snapshot().unwrap().direction()
-    }
-
-    #[test]
-    fn picks_follow_the_quantized_look_vector_of_the_reported_angles() {
-        // Sent rotation and the look angles vanilla resolves from it, both (pitch, yaw).
-        let (sent, resolved) = ([20.438_202_f32, 0.798_873_9_f32], [20.435_22, 0.796_501_16]);
-        let direction = aim(Quat::from_euler(
-            EulerRot::YXZ,
-            (180.0 - sent[1]).to_radians(),
-            -sent[0].to_radians(),
-            0.0,
-        ));
-        let pitch = -direction
-            .y
-            .atan2(direction.x.hypot(direction.z))
-            .to_degrees();
-        let yaw = (-direction.x).atan2(direction.z).to_degrees();
-        assert!((pitch - resolved[0]).abs() < 1e-4, "{pitch}");
-        assert!((yaw - resolved[1]).abs() < 1e-4, "{yaw}");
-    }
-
-    /// An unnormalized pose aims where its published rotation points.
-    #[test]
-    fn picks_ignore_the_length_of_the_rotation() {
-        let rotation = Quat::from_euler(EulerRot::YXZ, 0.5, -0.4, 0.0);
-        assert!(aim(rotation * 1.5).abs_diff_eq(aim(rotation), 1e-5));
-    }
-}
+mod aim_tests;

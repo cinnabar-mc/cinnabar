@@ -457,6 +457,9 @@ Vehicles:
   paddling input flags from the keyboard, and how it handles server motion of a predicted boat, are
   unverified. Open: horse prediction and boat-to-boat collision.
 - Vehicle corrections ease the drawn boat, mounted eye and picks, not the heading. Unverified on the retail client.
+- Riding a mount the server moves: the drawn rider, camera and pick origin follow the mount's eased
+  seat, while sent positions stay on the ticked seat. No live comparison with the retail client yet;
+  a mount that is itself riding another still steps its rider once per tick.
 - Boat hulls' depth-only water box, incomplete: vanilla drops it while the block above the boat is
   liquid. A shader pack that draws water still shows it in the hull. Authored hulls get no box,
   unverified against vanilla. Depth-tested mod highlights leave out the parts of the hull and riders
