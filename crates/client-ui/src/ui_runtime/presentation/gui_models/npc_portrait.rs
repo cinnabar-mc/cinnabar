@@ -129,7 +129,7 @@ impl NpcPortrait {
         artwork: &ActorArtworkPages,
     ) -> Option<(Model, Vec<UiTexturePage>)> {
         let actor = npc.actor();
-        let offsets = actor.npc_portrait_offsets()?;
+        let offsets = npc.npc_portrait_offsets()?;
         // Players stand at another UI origin and wear session skins, which this does not draw.
         if matches!(actor.kind, protocol::ActorKind::Player { .. }) {
             return None;

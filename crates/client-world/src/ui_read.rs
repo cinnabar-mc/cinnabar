@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use crate::{ActorSnapshot, CanonicalItemStack, EffectiveItemUse, PlayerProfile, WorldAuthority};
 use actor_animation::{ActorLifetimeId, ActorRigSnapshot, BoneTransform};
+use protocol::{ActorMetadataValue, NpcPortraitOffsets};
+use protocol_ids::ActorDataKey;
 use world::{BlockEntityKey, BlockPos, NbtCompound};
 
 /// The local actor and evaluated appearance at one caller-selected observation point.
@@ -140,6 +142,19 @@ impl<'a> ActorPortraitUi<'a> {
     /// Evaluates the portrait pose; see [`actor_animation::ActorAnimationStore::portrait_pose`].
     pub fn pose(self) -> Option<actor_animation::ActorPortraitPose> {
         self.authority.actor_portrait_pose(self.actor.runtime_id)
+    }
+
+    /// Where a dialogue places the portrait; `None` unless the server marks the actor an NPC.
+    pub fn npc_portrait_offsets(self) -> Option<NpcPortraitOffsets> {
+        let data = |key: ActorDataKey| self.actor.metadata.get(&key.wire_value());
+        match data(ActorDataKey::HasNPC) {
+            Some(ActorMetadataValue::Byte(marked)) if *marked != 0 => {}
+            _ => return None,
+        }
+        Some(match data(ActorDataKey::NPCData) {
+            Some(ActorMetadataValue::String(json)) => NpcPortraitOffsets::from_npc_data(json),
+            _ => NpcPortraitOffsets::default(),
+        })
     }
 }
 

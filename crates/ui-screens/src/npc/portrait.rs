@@ -12,6 +12,8 @@ const FULL_SIZE_BLOCKS: f32 = 2.0;
 const FEET_FRACTION: f32 = 0.8;
 /// The dialogue turns the model this far toward its text.
 const TEXT_TURN_DEGREES: f32 = 30.0;
+/// Room a placement leaves in `f32` for the bone and pixel scales drawing multiplies it by.
+const PROJECTION_HEADROOM: f32 = 1.0e6;
 
 /// A portrait's model in its control.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -25,7 +27,7 @@ pub struct Placement {
 }
 
 /// Places a model with a collision box of `bounds` blocks in a control of `size` GUI units;
-/// `None` when the control has no extent.
+/// `None` when the control has no extent or drawing `offsets` would overflow.
 pub fn place(
     size: [f32; 2],
     gui_scale: f32,
@@ -34,7 +36,7 @@ pub fn place(
 ) -> Option<Placement> {
     let steps = (size[0] / STEP[0]).min(size[1] / STEP[1]);
     let drawable = steps > 0.0 && steps.is_finite() && gui_scale > 0.0;
-    drawable.then(|| {
+    let placement = drawable.then(|| {
         let longest = bounds.into_iter().fold(0.0, f32::max);
         let block = steps * BLOCK_UNITS * (FULL_SIZE_BLOCKS / longest).min(1.0);
         let [pitch, yaw, roll] = offsets.rotate;
@@ -46,7 +48,10 @@ pub fn place(
             block: offsets.scale.map(|scale| scale * block),
             rotate: [pitch, yaw + TEXT_TURN_DEGREES, roll],
         }
-    })
+    })?;
+    let mut scaled = placement.feet.iter().chain(&placement.block);
+    let projects = scaled.all(|value| (value * PROJECTION_HEADROOM).is_finite());
+    projects.then_some(placement)
 }
 
 #[cfg(test)]
@@ -98,5 +103,26 @@ mod tests {
     fn a_control_without_an_extent_places_nothing() {
         assert_eq!(place([0.0, 144.0], 3.0, NPC_BOUNDS, &NPC_OFFSETS), None);
         assert_eq!(place([80.0, f32::NAN], 3.0, NPC_BOUNDS, &NPC_OFFSETS), None);
+    }
+
+    /// The renderer rejects the whole frame for one non-finite bone, so none may reach it.
+    #[test]
+    fn huge_finite_offsets_place_nothing() {
+        let place = |offsets: NpcPortraitOffsets| place([80.0, 144.0], 1.0, NPC_BOUNDS, &offsets);
+        for huge in [3.0e38, -3.0e38] {
+            for axis in 0..2 {
+                let mut offsets = NPC_OFFSETS;
+                offsets.translate[axis] = huge;
+                assert_eq!(place(offsets), None, "translate {axis} {huge}");
+            }
+        }
+        // The first overflows here; the second only once a bone or pixel scale multiplies it.
+        for huge in [1.0e37, 7.0e36, -1.0e37] {
+            for axis in 0..3 {
+                let mut offsets = NPC_OFFSETS;
+                offsets.scale[axis] = huge;
+                assert_eq!(place(offsets), None, "scale {axis} {huge}");
+            }
+        }
     }
 }
