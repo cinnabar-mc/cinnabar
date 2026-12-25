@@ -784,3 +784,27 @@ fn retirement_started_during_clock_recovery_remains_usable() {
     cache.persist(session, [(pos, ColumnSummary::default().encode())], now);
     assert_eq!(cache.store.version(pos), Some(1));
 }
+
+/// A probed visit whose resolution was refused under admission pressure retries on the next
+/// poll instead of waiting for [`WORLD_PROBE_TIMEOUT`].
+#[test]
+fn probed_visit_retries_resolution_after_admission_refusal_without_waiting_for_timeout() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, _) = resolved_cache(root.path(), 42);
+    cache.begin_visit("remote:cache.example:1", 42, 2);
+    fill_admission(&cache);
+    for x in 0..WORLD_PROBE_COLUMNS as i32 {
+        cache.admit(2, ColumnPos::new(x, 0), surface(96), now);
+    }
+    assert!(!cache.resolving, "saturated admission refused resolution");
+    cache.disk.as_ref().unwrap().events().for_each(drop);
+    cache.poll(now);
+    assert!(cache.resolving, "poll retried refused probed resolution");
+    cache.sync();
+    cache.poll(now);
+    assert_eq!(
+        cache.namespace().map(|namespace| namespace.dimension),
+        Some(2)
+    );
+}
