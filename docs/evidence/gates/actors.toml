@@ -541,6 +541,14 @@ summary = "Loop-heavy scripts, rigs past the shared world budget and the per-act
 closes_when = "Extreme packs animate as retail within the frame budget."
 
 [[gap]]
+id = "actors-ui-script-variables"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/actor-animation/src/hud.rs"]
+summary = "The HUD and menu player keep their own copy of the player's script variables, so their writes never reach the world rig, where native shares one set per actor."
+closes_when = "Every view of an actor reads and writes one set."
+
+[[gap]]
 id = "actors-slim-left-leg"
 kind = "unverified"
 gate = "P4.3-RIGS"
