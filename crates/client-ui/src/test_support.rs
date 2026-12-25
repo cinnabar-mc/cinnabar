@@ -333,31 +333,34 @@ pub fn creative_with(player_runtime: &mut player_state::PlayerState, count: u32)
         CreativeCategory::Equipment,
         CreativeCategory::Items,
     ];
-    let group = |category: CreativeCategory, name: &str| CreativeGroup {
+    let stack = |network_id| protocol::NetworkItemStack {
+        network_id,
+        count: 1,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let group = |category: CreativeCategory, name: &str, icon: Option<i32>| CreativeGroup {
         category,
         name: name.into(),
-        icon: None,
+        icon: icon.map(stack),
     };
     let mut groups: Vec<CreativeGroup> = categories
         .iter()
-        .map(|category| group(*category, ""))
+        .map(|category| group(*category, "", None))
         .collect();
     groups.push(group(
         CreativeCategory::Construction,
         "itemGroup.name.planks",
+        Some(1),
     ));
     groups.push(group(
         CreativeCategory::Construction,
         "itemGroup.name.stone",
+        Some(21),
     ));
     let items = (0..count)
         .map(|index| CreativeItem {
             creative_network_id: index + 1,
-            stack: protocol::NetworkItemStack {
-                network_id: 1 + index as i32,
-                count: 1,
-                ..protocol::NetworkItemStack::empty()
-            },
+            stack: stack(1 + index as i32),
             group: match index {
                 0..20 if index % 4 == 0 => 4,
                 20..40 if index % 4 == 0 => 5,
