@@ -2605,6 +2605,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "ui",
+ "wat",
 ]
 
 [[package]]
