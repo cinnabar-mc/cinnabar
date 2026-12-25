@@ -58,6 +58,8 @@ pub(crate) struct WarpMotionCarry {
     pending: Option<Vec2>,
 }
 
+impl session_scope::ProcessScoped for WarpMotionCarry {}
+
 impl Default for WarpMotionCarry {
     fn default() -> Self {
         Self {
@@ -114,6 +116,10 @@ fn track_focus(
                 .any(|pad| pad.get_just_pressed().next().is_some()),
     );
     let available = focus.available();
+    if !available {
+        // Another app may receive the event that carries the travel.
+        warp.pending = Some(Vec2::ZERO);
+    }
     if driven.is_some() {
         return;
     }
@@ -122,8 +128,6 @@ fn track_focus(
         keys.reset_all();
         buttons.reset_all();
         motion.delta = Vec2::ZERO;
-        // Another app may receive the event that carries the travel.
-        warp.pending = Some(Vec2::ZERO);
     }
 }
 
@@ -169,7 +173,7 @@ pub(crate) fn update_cursor_capture(
     effective_mode: Option<Res<client_state::EffectiveGameplayInputMode>>,
     devices: Option<Res<client_state::ConnectedPhysicalDevices>>,
     captured_last_frame: Local<bool>,
-    warp: ResMut<WarpMotionCarry>,
+    warp: Option<ResMut<WarpMotionCarry>>,
     #[cfg(all(windows, not(test)))] native: Res<native::NativeCaptureReady>,
 ) {
     let mut policy = client_presentation::observations::CursorPolicy {
@@ -255,7 +259,7 @@ fn apply_cursor_policy(
     mut mouse_motion: ResMut<AccumulatedMouseMotion>,
     mut auto_fly: ResMut<AutoFly>,
     mut captured_last_frame: Local<bool>,
-    mut warp: ResMut<WarpMotionCarry>,
+    warp: Option<ResMut<WarpMotionCarry>>,
 ) -> bool {
     let was_captured = std::mem::take(&mut *captured_last_frame);
     if policy.driven {
@@ -302,7 +306,7 @@ fn apply_cursor_policy(
     let captured = client_presentation::camera::input_is_active(&window, &cursor);
     if captured && (!was_captured || !active) {
         let centre = window.size() * 0.5;
-        if warp.enabled {
+        if let Some(mut warp) = warp.filter(|warp| warp.enabled) {
             let to = window.physical_size().as_vec2() * 0.5;
             let points = window.resolution.base_scale_factor();
             warp.pending = (warp.pending)

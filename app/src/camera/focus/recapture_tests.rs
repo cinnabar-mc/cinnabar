@@ -106,14 +106,16 @@ fn escape_from_pause_recentres_a_pointer_outside_the_focused_window() {
 #[test]
 fn recentring_warp_travel_is_removed_from_the_next_mouse_motion() {
     let player = Vec2::new(3.0, -2.0);
-    for scale in [1.0, 2.0] {
+    // The OS backing scale sets the unit of the travel; the override must not.
+    for (backing, scale) in [(1.0, 1.0), (1.0, 2.0), (2.0, 1.0), (2.0, 2.0)] {
         for start in [Some(Vec2::new(100.0, 50.0)), None] {
             let (mut app, window) = pause_app(scale);
             app.world_mut().resource_mut::<WarpMotionCarry>().enabled = true;
-            app.world_mut()
-                .get_mut::<Window>(window)
-                .unwrap()
-                .set_cursor_position(start);
+            {
+                let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
+                window.resolution.set_scale_factor(backing);
+                window.set_cursor_position(start);
+            }
             app.world_mut()
                 .resource_mut::<ButtonInput<KeyCode>>()
                 .press(KeyCode::Escape);
@@ -128,9 +130,12 @@ fn recentring_warp_travel_is_removed_from_the_next_mouse_motion() {
             app.update();
             assert_centred_capture(&app, window);
 
-            // The window is 1280x720 physical pixels at an OS backing scale of 1.
+            // The window is 1280x720 physical pixels; macOS reports the travel in points.
             let (reported, expected) = match start {
-                Some(start) => (Vec2::new(640.0, 360.0) - start * scale + player, player),
+                Some(start) => (
+                    (Vec2::new(640.0, 360.0) - start * scale) / backing + player,
+                    player,
+                ),
                 None => (Vec2::new(500.0, 300.0) + player, Vec2::ZERO),
             };
             for (reported, expected) in [(reported, expected), (player, player)] {
@@ -141,10 +146,48 @@ fn recentring_warp_travel_is_removed_from_the_next_mouse_motion() {
                 assert_eq!(
                     app.world().resource::<AccumulatedMouseMotion>().delta,
                     expected,
-                    "scale {scale}, start {start:?}"
+                    "backing {backing}, scale {scale}, start {start:?}"
                 );
             }
         }
+    }
+}
+
+/// Travel left over from before a focus loss must not be subtracted from later motion.
+#[test]
+fn focus_loss_clears_pending_warp_travel_even_while_driven() {
+    let player = Vec2::new(3.0, -2.0);
+    for driven in [false, true] {
+        let (mut app, window) = focus_app();
+        app.world_mut().resource_mut::<WarpMotionCarry>().enabled = true;
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(100.0, 50.0)));
+        app.update();
+        assert_centred_capture(&app, window);
+        assert_eq!(
+            app.world().resource::<WarpMotionCarry>().pending,
+            Some(Vec2::new(540.0, 310.0))
+        );
+        if driven {
+            app.init_resource::<DrivenInput>();
+        }
+
+        for focused in [false, true] {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+            app.update();
+        }
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = player;
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<AccumulatedMouseMotion>().delta,
+            player,
+            "driven {driven}"
+        );
     }
 }
 
