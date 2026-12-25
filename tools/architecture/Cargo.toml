@@ -7,6 +7,8 @@ publish = false
 
 [package.metadata.cinnabar]
 reads = [
+    "AGENTS.md",
+    "assets/bedrock-target.json",
     "crates/assets/data/block-registry-v2259.bin",
     "crates/assets/data/vanilla-pack-vocabulary-1.26.70.tsv",
     "crates/protocol/data/item_tags_native.tsv",
@@ -26,6 +28,7 @@ assets = { path = "../../crates/assets" }
 cfg-expr = "=0.20.10"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror.workspace = true
 toml = "0.9"
 workspace-declarations = { path = "../workspace-declarations" }
@@ -34,7 +37,6 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 syn = { version = "=2.0.118", features = ["full", "visit"] }
 
 [dev-dependencies]
-serde_json = "1"
 tempfile = "3"
 
 [lints]

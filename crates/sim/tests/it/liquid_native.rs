@@ -407,3 +407,59 @@ fn depth_strider_water_travel_stays_simulable_with_a_large_movement_attribute() 
     };
     assert_eq!(land(2.0), 2.0 * land(1.0));
 }
+
+#[test]
+fn depth_strider_drag_reads_the_ground_reached_by_the_move() {
+    for swimming in [false, true] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 5.1, 0.5));
+        state.swim_pose_active = swimming;
+        state.swim_amount = f32::from(u8::from(swimming));
+        state.velocity = Vec3::new(0.4, -0.3, 0.0);
+        let landing = Simulator::default()
+            .tick(
+                &mut state,
+                MovementInput {
+                    mode: if swimming {
+                        MovementMode::Swimming
+                    } else {
+                        MovementMode::Walking
+                    },
+                    depth_strider: 3,
+                    ..MovementInput::default()
+                },
+                &Floored {
+                    floor: Some(5.0),
+                    water: true,
+                },
+            )
+            .unwrap();
+        assert!(landing.on_ground);
+        assert!(
+            (landing.velocity.x as f32 - 0.4 * 0.546).abs() < 1.0e-6,
+            "swimming {swimming}: {}",
+            landing.velocity.x
+        );
+    }
+}
+
+#[test]
+fn depth_strider_blends_toward_an_uncapped_ground_speed() {
+    let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+    state.on_ground = true;
+    let first = Simulator::default()
+        .tick(
+            &mut state,
+            MovementInput {
+                forward: 1.0,
+                depth_strider: 3,
+                movement_speed: Some(4.0),
+                ..MovementInput::default()
+            },
+            &Floored {
+                floor: Some(5.0),
+                water: true,
+            },
+        )
+        .unwrap();
+    assert!((first.movement.z as f32 - 0.98 * 4.0).abs() < 1.0e-5);
+}

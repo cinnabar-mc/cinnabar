@@ -169,7 +169,12 @@ fn delayed_effective_speed_replays_only_sprint_edges_after_its_stamp() {
         .retime_movement_speed(101, attribute(f64::from(0.13_f32), 0.1, None))
         .unwrap();
     // Re-entry recalculates from packet default after the empty-modifier stop.
-    assert_eq!(speed.prediction_speed(), Some(f64::from(0.1_f32)));
+    assert_eq!(
+        speed.prediction_speed(),
+        Some(crate::test_support::pre_sprint_speed(
+            0.1 * sim::SPRINT_SPEED_MULTIPLIER as f32
+        ))
+    );
 }
 
 fn sprinting_input(sprinting: bool) -> MovementInput {
@@ -333,41 +338,40 @@ fn a_server_window_longer_than_the_outbox_retains_and_replays_every_tick() {
     );
 }
 
-/// A nearby tick-stamped teleport rewinds with motion cleared; a distant one resets history.
 #[test]
-fn a_nearby_retained_teleport_rewinds_and_a_distant_one_snaps() {
+fn a_nearby_teleport_keeps_history_and_a_distant_one_clears_it() {
     let (mut physics, mut ticker) = walked_physics(4);
-    let target = [1.0, 2.620_01, 1.0];
-    let outcome = crate::movement::reconcile_move_player_teleport(
-        &mut ticker,
-        &mut physics,
-        target,
-        102,
-        true,
-        &VersionedFloor(1),
-    )
-    .unwrap();
-    assert!(matches!(
-        outcome,
-        PhysicsCorrectionOutcome::Replayed {
-            corrected_tick: 102,
-            replayed_ticks: 2,
-        }
-    ));
-    assert_eq!(physics.history_len(), 4, "the rewind keeps history");
+    for (target, history) in [([1.0, 2.620_01, 1.0], 4), ([40.0, 2.620_01, 1.0], 0)] {
+        let outcome = crate::movement::reconcile_move_player_teleport(
+            &mut ticker,
+            &mut physics,
+            target,
+            102,
+            true,
+            &VersionedFloor(1),
+        )
+        .unwrap();
+        assert_eq!(outcome, PhysicsCorrectionOutcome::Snapped { tick: 104 });
+        assert_eq!(physics.network_position(), Some(target));
+        assert_eq!(physics.history_len(), history);
+    }
+}
 
-    let far = [40.0, 2.620_01, 1.0];
-    let outcome = crate::movement::reconcile_move_player_teleport(
-        &mut ticker,
-        &mut physics,
-        far,
-        103,
-        true,
-        &VersionedFloor(1),
-    )
-    .unwrap();
-    assert!(matches!(outcome, PhysicsCorrectionOutcome::Snapped { .. }));
-    assert_eq!(physics.history_len(), 0);
+#[test]
+fn an_impulse_stamped_ahead_belongs_to_the_current_frame_in_a_replay() {
+    let motion = [0.0, 0.4, 0.0];
+    let (mut physics, mut ticker) = walked_physics(4);
+    assert_eq!(physics.queue_server_motion(motion, 109), None);
+    let (mut expected, mut expected_ticker) = walked_physics(4);
+    assert_eq!(expected.queue_server_motion(motion, 103), Some(103));
+
+    for (physics, ticker) in [
+        (&mut physics, &mut ticker),
+        (&mut expected, &mut expected_ticker),
+    ] {
+        reconcile_timeline_rewind(ticker, physics, 102, &VersionedFloor(1)).unwrap();
+    }
+    assert_eq!(physics.state(), expected.state());
 }
 
 #[test]
@@ -389,30 +393,33 @@ fn an_item_use_modifier_slows_the_simulated_walk() {
     );
 }
 
-/// An oversized finite motion is skipped instead of pushing the next sweep past the query extent.
 #[test]
-fn an_unsimulable_server_motion_is_skipped_and_prediction_keeps_running() {
-    let (mut physics, _) = walked_physics(1);
-    let mut unguarded = physics.clone();
-    unguarded.replace_live_velocity([1.0e6, 0.0, 0.0]);
-    let failed = unguarded.advance(
-        Duration::from_millis(50),
-        forward_physics_input(),
-        &VersionedFloor(1),
-    );
-    assert!(
-        failed.blocked.is_some(),
-        "the raw value would stop prediction"
-    );
-    let before = physics.state().unwrap().velocity;
-    assert_eq!(physics.queue_server_motion([1.0e6, 0.0, 0.0], 0), None);
-    assert_eq!(physics.state().unwrap().velocity, before);
-    let frame = physics.advance(
-        Duration::from_millis(50),
-        forward_physics_input(),
-        &VersionedFloor(1),
-    );
-    assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+fn server_motion_of_any_size_is_adopted_and_prediction_keeps_running() {
+    for (motion, travelled) in [([0.0, 200.0, 0.0], 16.0), ([0.0, 1.0e6, 0.0], 0.0)] {
+        let (mut physics, _) = walked_physics(1);
+        let start = physics.state().unwrap().position.y;
+        assert_eq!(physics.queue_server_motion(motion, 0), None);
+        assert_eq!(
+            physics.state().unwrap().velocity.y,
+            f64::from(motion[1])
+        );
+        let frame = physics.advance(
+            Duration::from_millis(50),
+            MovementInput::default(),
+            &VersionedFloor(1),
+        );
+        assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
+        let moved = physics.state().unwrap().position.y - start;
+        assert!((moved - travelled).abs() < 1.0e-5, "moved {moved}");
+        assert!(physics.state().unwrap().velocity.y > f64::from(motion[1]) * 0.9);
+    }
+}
+
+fn air_drag(current: f32) -> client_world::MovementModifiers {
+    client_world::MovementModifiers {
+        air_drag: Some(current),
+        ..Default::default()
+    }
 }
 
 fn vertical_input(vertical_physics: sim::VerticalPhysics) -> MovementInput {
@@ -457,16 +464,42 @@ fn delayed_air_drag_modifier_rewinds_to_its_tick_and_matches_on_time_delivery() 
 
     let (mut delayed, mut ticker) = walked_physics(4);
     assert_ne!(delayed.state(), on_time.state());
-    assert_eq!(delayed.retime_air_drag_modifier(102, 2.0), Some(102));
+    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_eq!(delayed.state(), on_time.state());
     assert_eq!(
-        delayed.retime_air_drag_modifier(102, 2.0),
+        delayed.retime_movement_modifiers(102, air_drag(2.0)),
         None,
         "a repeated value changes nothing and needs no replay"
     );
-    assert_eq!(delayed.retime_air_drag_modifier(0, 3.0), None);
-    assert_eq!(delayed.retime_air_drag_modifier(150, 3.0), None);
+    assert_eq!(delayed.retime_movement_modifiers(0, air_drag(3.0)), None);
+    assert_eq!(delayed.retime_movement_modifiers(150, air_drag(3.0)), None);
+}
+
+#[test]
+fn delayed_friction_and_bounciness_rewind_to_their_tick() {
+    let modified = sim::VerticalPhysics {
+        friction_modifier: Some(0.5),
+        bounciness: Some(0.25),
+        ..sim::VerticalPhysics::default()
+    };
+    let (mut on_time, _) = walked_physics(2);
+    run_tick_with(&mut on_time, vertical_input(modified));
+    run_tick_with(&mut on_time, vertical_input(modified));
+
+    let (mut delayed, mut ticker) = walked_physics(4);
+    assert_ne!(delayed.state(), on_time.state());
+    let modifiers = client_world::MovementModifiers {
+        friction: Some(0.5),
+        bounciness: Some(0.25),
+        ..Default::default()
+    };
+    assert_eq!(
+        delayed.retime_movement_modifiers(102, modifiers),
+        Some(102)
+    );
+    reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
+    assert_eq!(delayed.state(), on_time.state());
 }
 
 /// A later update with the same stamp replaces the earlier one in replay and sync.
@@ -481,8 +514,8 @@ fn same_tick_server_updates_replay_the_latest_value() {
     run_tick_with(&mut on_time, vertical_input(tripled));
 
     let (mut delayed, mut ticker) = walked_physics(4);
-    assert_eq!(delayed.retime_air_drag_modifier(102, 2.0), Some(102));
-    assert_eq!(delayed.retime_air_drag_modifier(102, 3.0), Some(102));
+    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(2.0)), Some(102));
+    assert_eq!(delayed.retime_movement_modifiers(102, air_drag(3.0)), Some(102));
     reconcile_timeline_rewind(&mut ticker, &mut delayed, 102, &VersionedFloor(1)).unwrap();
     assert_eq!(delayed.state(), on_time.state());
 

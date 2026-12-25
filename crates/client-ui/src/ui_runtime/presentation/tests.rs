@@ -19,14 +19,12 @@ mod armour_facts_tests;
 mod bed_screen_tests;
 mod chat_screen_tests;
 mod container_screen_tests;
+mod crafting_ghost_tests;
 mod credits_screen_tests;
 mod cursor_durability_tests;
 mod data_driven_screen_tests;
 mod debug_overlay_tests;
 pub mod engine_hud_tests;
-mod fallback_crafting_ghost_tests;
-mod fallback_field_tests;
-mod fallback_inventory_layout_tests;
 mod forms_tests;
 mod frame_reuse_tests;
 mod hud_matrix_tests;
@@ -34,7 +32,6 @@ mod hud_server_pack_tests;
 mod inventory_count_tests;
 mod item_name_tests;
 mod loading_screen_tests;
-mod menu_status_tests;
 mod paper_doll_tests;
 mod publication_split_tests;
 mod redraw_tests;
@@ -80,42 +77,48 @@ fn missing_local_hud_carrier_never_falls_back_to_numeric_corner_text() {
     assert!(input.batches.is_empty());
 }
 
-/// An unchanged frame reuses the last draw list; a changed screen or viewport rebuilds it.
+/// An unchanged frame reuses the last draw list; a changed frame or viewport rebuilds it.
 #[test]
 fn unchanged_frames_skip_tree_layout_and_draw_list() {
-    let mut player_runtime = player_state::PlayerState::new(1);
+    let player_runtime = player_state::PlayerState::new(1);
     let mut presentation = UiPresentationRuntime::with_hud(fixture_font(), fixture_hud()).unwrap();
-    let mut runtime = UiRuntime::new(1);
-    runtime.publish_inventory_authority(&mut player_runtime, protocol::InventoryAuthority::Server);
-    runtime
-        .publish_local_runtime_id(&mut player_runtime, 1, 42)
-        .unwrap();
-    runtime.toggle_inventory(&mut player_runtime, None);
+    let runtime = UiRuntime::new(1);
+    let held = Some(IconRef {
+        color_mask: None,
+        page: 0,
+        uv: [0, 0, 1, 1],
+        glint: false,
+    });
+    presentation.hud.hud_frame.first_person = true;
+    presentation.hud.hud_frame.held_item_icon = held;
     let dpi = DpiScale::new(1.0).unwrap();
     let first = presentation
         .build(&player_runtime, &runtime, 100, [1280, 720], dpi)
         .unwrap();
-    assert!(!first.vertices.is_empty(), "the inventory must draw");
-    let builds = presentation.tree_builds;
+    assert!(!first.vertices.is_empty(), "the held item must draw");
+    let builds = presentation.publication.tree_builds;
     for now in 101..120 {
         let again = presentation
             .build(&player_runtime, &runtime, now, [1280, 720], dpi)
             .unwrap();
         assert_eq!(again, first);
     }
-    assert_eq!(presentation.tree_builds, builds);
-    runtime.toggle_inventory(&mut player_runtime, None);
-    let closed = presentation
+    assert_eq!(presentation.publication.tree_builds, builds);
+    presentation.hud.hud_frame.held_item_icon = None;
+    let emptied = presentation
         .build(&player_runtime, &runtime, 120, [1280, 720], dpi)
         .unwrap();
-    assert_ne!(closed.vertices, first.vertices);
-    assert_eq!(presentation.tree_builds, builds + 1);
-    runtime.toggle_inventory(&mut player_runtime, None);
+    assert_ne!(emptied.vertices, first.vertices);
+    assert_eq!(
+        presentation.publication.tree_builds, builds,
+        "another shape reuses the retained list"
+    );
+    presentation.hud.hud_frame.held_item_icon = held;
     let resized = presentation
         .build(&player_runtime, &runtime, 121, [1920, 1080], dpi)
         .unwrap();
     assert_eq!(resized.viewport_size, [1920, 1080]);
-    assert_eq!(presentation.tree_builds, builds + 2);
+    assert_eq!(presentation.publication.tree_builds, builds + 1);
 }
 
 #[test]

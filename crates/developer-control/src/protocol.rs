@@ -158,6 +158,67 @@ pub enum Condition {
     InventoryReady,
     /// No inventory request is waiting for the server's answer.
     InventorySettled,
+    /// `count` client ticks have run since the wait started.
+    Ticks { count: u32 },
+    /// The player's last simulated tick ended on the ground, or off it when `value` is false.
+    Grounded { value: bool },
+    /// The player's feet are at least `distance` blocks from where the wait started.
+    Moved { distance: f64 },
+    /// The player is in this dimension with no transfer in progress.
+    Dimension { id: i32 },
+    /// The player's health is known and inside the inclusive bounds, in half hearts.
+    Health {
+        #[serde(default)]
+        min: Option<f32>,
+        #[serde(default)]
+        max: Option<f32>,
+    },
+    /// The player's own slots hold at least `count` items whose identifier contains `matches`.
+    Item {
+        matches: String,
+        #[serde(default = "default_item_count")]
+        count: u32,
+    },
+    /// A retained message numbered above `after` contains `matches`; `state.chat_received` is the
+    /// number of the newest one.
+    Chat {
+        matches: String,
+        #[serde(default)]
+        after: u64,
+    },
+    /// The open server form's title or JSON contains `matches`.
+    Form {
+        #[serde(default)]
+        matches: String,
+    },
+}
+
+impl Condition {
+    /// Whether only the renderer-free client evaluates this condition.
+    #[must_use]
+    pub const fn renderer_free_only(&self) -> bool {
+        match self {
+            Self::ChunksLoaded { .. }
+            | Self::Screen { .. }
+            | Self::Entity { .. }
+            | Self::InWorld
+            | Self::CameraFinished
+            | Self::InventoryReady
+            | Self::InventorySettled => false,
+            Self::Ticks { .. }
+            | Self::Grounded { .. }
+            | Self::Moved { .. }
+            | Self::Dimension { .. }
+            | Self::Health { .. }
+            | Self::Item { .. }
+            | Self::Chat { .. }
+            | Self::Form { .. } => true,
+        }
+    }
+}
+
+fn default_item_count() -> u32 {
+    1
 }
 
 /// The cells of an open inventory screen that an [`InventoryClick`] can address.
@@ -202,6 +263,21 @@ pub struct InventoryClick {
     /// Shift-click: moves the stack to the other side of the screen.
     #[serde(default)]
     pub shift: bool,
+}
+
+/// How a [`Command::FormRespond`] answers a server form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum FormAnswer {
+    /// Clicks a menu button by its zero-based index, counting buttons only.
+    Button { index: u32 },
+    /// Clicks a two-button dialog's first button, or its second when `accept` is false.
+    Confirm { accept: bool },
+    /// Submits a custom form with one entry per element, labels included; null keeps the
+    /// element's own value.
+    Submit { values: Vec<Value> },
+    /// Closes the form unanswered.
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -306,11 +382,22 @@ pub enum Command {
     InventoryClick(InventoryClick),
     /// Reports the client's own view of the cursor, inventory and crafting grid.
     Inventory,
+    /// Answers or closes the open server form. `form_id` must be the one `state.form` reports, so
+    /// an answer meant for an earlier form is refused. Only the renderer-free client takes this;
+    /// the graphical client answers through its own pointer and keyboard input.
+    FormRespond {
+        form_id: u32,
+        answer: FormAnswer,
+    },
     /// Read-only timing and effective-setting observations for a diagnostic benchmark.
     BenchmarkState,
     WaitFor {
         condition: Condition,
         timeout_ms: Option<u64>,
+        /// Gives up after this many client ticks instead; only the renderer-free client counts
+        /// them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_ticks: Option<u32>,
     },
     Screenshot {
         path: PathBuf,

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::{BeaconTint, NetworkIdMode, RegistryRecord};
+use crate::{BeaconTint, NetworkIdMode, RegistryRecord, registry::RegistryIdentity};
 
 impl BeaconTint {
     /// Returns a palette colour only for a supported tinting material.
@@ -25,19 +25,19 @@ impl BeaconTintCatalog {
     /// Builds the active catalog at startup; malformed pinned data is a startup error.
     #[must_use]
     pub fn pinned() -> Self {
-        let records = crate::read_registry_for_protocol(
-            crate::pinned_block_registry_bytes(),
-            crate::active_content_registry_protocol(),
-        )
-        .expect("valid pinned beacon tint descriptors; rebuild with make assets");
-        Self::from_records(&records)
+        Self::index(crate::registry::pinned_block_identities().iter().copied())
     }
 
     /// Indexes validated carrier identities without retaining or interpreting block names.
     #[must_use]
     pub fn from_records(records: &[RegistryRecord]) -> Self {
+        Self::index(records.iter().map(Into::into))
+    }
+
+    /// Fills both ID spaces from identities already bounded by their registry reader.
+    fn index<'a>(records: impl ExactSizeIterator<Item = RegistryIdentity<'a>> + Clone) -> Self {
         let count = records
-            .iter()
+            .clone()
             .map(|r| r.sequential_id as usize + 1)
             .max()
             .unwrap_or(0);

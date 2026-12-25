@@ -125,6 +125,14 @@ impl Length {
         ))
     }
 
+    /// Whether every coefficient is a finite number.
+    pub(crate) fn is_finite(&self) -> bool {
+        match self {
+            Self::Terms(terms) => terms.iter().all(|term| term.coeff.is_finite()),
+            Self::Fill | Self::Default => true,
+        }
+    }
+
     /// Writes a layout expression back into the existing property representation.
     pub(crate) fn to_value(&self) -> Value {
         Value::String(match self {

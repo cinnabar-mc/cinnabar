@@ -204,3 +204,21 @@ fn tooltip_wraps_only_when_the_pack_requests_a_positive_maximum() {
     let empty_lines = layout(draw(&engine, "Shield\n\nShield", 0).0);
     assert_eq!(empty_lines.line_count(), 3, "native counts every newline");
 }
+
+#[test]
+fn text_with_more_lines_than_layout_accepts_still_draws() {
+    let engine = engine();
+    let lines = |text: &str, max_width: i32| {
+        let nodes = draw(&engine, text, max_width).0;
+        nodes.iter().find_map(|node| match node.visual() {
+            UiVisual::Text { layout, .. } => Some(layout.line_count()),
+            _ => None,
+        })
+    };
+    let limit = ui::MAX_WRAP_LINES;
+    let accepted = "\n".repeat(limit - 1);
+    let drawn = Some(limit as u16);
+    assert_eq!(lines(&accepted, 0), drawn);
+    assert_eq!(lines(&format!("Box{}Lore", "\n".repeat(limit)), 0), drawn);
+    assert_eq!(lines(&format!("Shield Shield{accepted}"), 40), drawn);
+}

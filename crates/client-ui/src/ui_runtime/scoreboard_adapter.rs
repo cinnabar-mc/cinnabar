@@ -8,7 +8,21 @@ use ui::{
     ScoreEntry, ScoreOwner, ScoreboardEvent,
 };
 
-use super::UiApplyOutcome;
+use super::{UiApplyOutcome, UiRuntime};
+
+impl UiRuntime {
+    /// Whether every entry of `event` repeats a score a displayed objective already holds, so
+    /// applying it changes no answer. Servers restate unchanged sidebars.
+    pub fn restates_scores(&self, event: &ScoreEvent) -> bool {
+        let ScoreboardEvent::Scores { entries } = score(event.clone()) else {
+            return false;
+        };
+        let scores = self.scoreboards();
+        entries
+            .iter()
+            .all(|entry| entry.action == ScoreAction::Change && scores.displays(entry))
+    }
+}
 
 pub(super) const fn apply_outcome(outcome: RetainedUiApply) -> UiApplyOutcome {
     match outcome {

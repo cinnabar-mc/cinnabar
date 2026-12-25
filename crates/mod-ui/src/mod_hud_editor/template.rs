@@ -14,7 +14,7 @@ fn rect(size: [f64; 2], offset: [f64; 2], color: [f64; 4]) -> Value {
 fn label(style: EditorStyle, text: &str, size: [f64; 2], offset: [f64; 2]) -> Value {
     json!({"type":"label","text":text,"size":[size[0],"default"],"max_size":size,
         "offset":[offset[0],offset[1]+size[1]*0.5-1.],"localize":false,
-        "font_type":style.font.name(),"font_scale_factor":style.text_scale,"color":[1,1,1,1],"shadow":true,"text_alignment":"left",
+        "font_type":"default","font_scale_factor":style.text_scale,"color":[1,1,1,1],"shadow":true,"text_alignment":"left",
         "anchor_from":"top_left","anchor_to":"left_middle","clip_children":true})
 }
 /// Gives native hit-testing a host-owned pressed action.
@@ -25,40 +25,30 @@ fn button(action: &str, size: [f64; 2], offset: [f64; 2], controls: Vec<Value>) 
 }
 
 /// Builds stable card previews and a bounded grid with editor controls.
-pub(super) fn catalog(
-    hud: &Hud,
-    viewport: [f64; 2],
-    history_buttons: bool,
-) -> Result<Catalog, String> {
+pub(super) fn catalog(hud: &Hud, viewport: [f64; 2]) -> Result<Catalog, String> {
     let style = EditorStyle::default();
     let color = |value: [f32; 4]| value.map(f64::from);
-    let mut controls = Vec::new();
-    if hud.surface.is_none() {
-        controls.push(named("shade", rect(viewport, [0.; 2], [0., 0., 0., 0.32])));
-    }
+    let mut controls = vec![named("shade", rect(viewport, [0.; 2], [0., 0., 0., 0.32]))];
     // A bounded grid. Larger virtual viewports keep the same drag increment and fewer drawn lines.
-    if hud.surface.is_none() {
-        let mut lines = Vec::new();
-        for axis in 0..2 {
-            let spacing =
-                snapping::GRID * (viewport[axis] / (192. * snapping::GRID)).ceil().max(1.);
-            for n in 1..=(viewport[axis] / spacing) as usize {
-                let mut size = viewport;
-                size[axis] = 0.5;
-                let mut offset = [0.; 2];
-                offset[axis] = n as f64 * spacing;
-                lines.push(named(
-                    &format!("line_{axis}_{n}"),
-                    rect(size, offset, color(style.grid)),
-                ));
-            }
+    let mut lines = Vec::new();
+    for axis in 0..2 {
+        let spacing = snapping::GRID * (viewport[axis] / (192. * snapping::GRID)).ceil().max(1.);
+        for n in 1..=(viewport[axis] / spacing) as usize {
+            let mut size = viewport;
+            size[axis] = 0.5;
+            let mut offset = [0.; 2];
+            offset[axis] = n as f64 * spacing;
+            lines.push(named(
+                &format!("line_{axis}_{n}"),
+                rect(size, offset, color(style.grid)),
+            ));
         }
-        controls.push(named(
-            "grid",
-            json!({"type":"panel","size":viewport,"controls":lines,
-        "bindings":[{"binding_name":"#grid_visible","binding_name_override":"#visible"}]}),
-        ));
     }
+    controls.push(named(
+        "grid",
+        json!({"type":"panel","size":viewport,"controls":lines,
+        "bindings":[{"binding_name":"#grid_visible","binding_name_override":"#visible"}]}),
+    ));
     for axis in 0..2 {
         let mut size = viewport;
         size[axis] = GUIDE_WIDTH;
@@ -70,14 +60,6 @@ pub(super) fn catalog(
         node["layer"] = json!(10);
         controls.push(named(&format!("guide_{axis}"), node));
     }
-    controls.push(named(
-        "keep_out",
-        json!({
-            "type":"custom", "renderer":"cinnabar_hud_keep_out", "size":viewport,
-            "anchor_from":"top_left", "anchor_to":"top_left", "layer":1,
-            "bindings":[{"binding_name":"#hud_dragging","binding_name_override":"#visible"}]
-        }),
-    ));
     for axis in 0..2 {
         let visible = json!({"binding_name":format!("#measurement_{axis}_visible"), "binding_name_override":"#visible"});
         let mut line = rect([1.; 2], [0.; 2], color(style.guide));
@@ -115,50 +97,8 @@ pub(super) fn catalog(
             "controls":[named("background",background),named("label",text)]
         })));
     }
-    if style.selection_caption {
-        let mut name = label(
-            style,
-            "#hud_caption_name",
-            [30., caption::CAPTION_HEIGHT],
-            [5., 0.],
-        );
-        name["max_size"] = json!(["100%", caption::CAPTION_HEIGHT]);
-        name["bindings"] = json!([{"binding_name":"#hud_caption_name"},{"binding_name":"#hud_caption_name_width","binding_name_override":"#size_binding_x_absolute"}]);
-        let mut scale = label(
-            style,
-            "#hud_selected_scale_text",
-            [22., caption::CAPTION_HEIGHT],
-            [0.; 2],
-        );
-        scale["text_alignment"] = json!("right");
-        scale["size"][0] = json!("100%");
-        scale["max_size"][0] = json!("100%");
-        // Offset bindings replace the vector, so keep the measured vertical centering inside a wrapper.
-        scale["bindings"] = json!([{"binding_name":"#hud_selected_scale_text"}]);
-        for text in [&mut name, &mut scale] {
-            text["color"] = json!(style.caption_text);
-            text["shadow"] = json!(false);
-        }
-        let mut background = rect(
-            [64., caption::CAPTION_HEIGHT],
-            [0.; 2],
-            color(style.selected),
-        );
-        background["size"][0] = json!("100%");
-        background["radius"] = json!(3.5);
-        controls.push(named("selection_caption",json!({"type":"panel","size":[64,caption::CAPTION_HEIGHT],"anchor_from":"top_left","anchor_to":"top_left","layer":30,
-            "bindings":[{"binding_name":"#hud_caption_visible","binding_name_override":"#visible"},{"binding_name":"#hud_caption_offset","binding_name_override":"#offset"},{"binding_name":"#hud_caption_width","binding_name_override":"#size_binding_x_absolute"}],
-            "controls":[named("background",background),named("name",name),named("scale",json!({"type":"panel","size":[22,caption::CAPTION_HEIGHT],"anchor_from":"top_left","anchor_to":"top_left","bindings":[{"binding_name":"#hud_caption_scale_offset","binding_name_override":"#offset"},{"binding_name":"#hud_caption_scale_width","binding_name_override":"#size_binding_x_absolute"}],"controls":[named("text",scale)]}))]
-        })));
-    }
     for (index, card) in hud.cards.iter().enumerate() {
-        let visible = json!({"binding_name":format!("#hud_card_{index}_visible"), "binding_name_override":"#visible"});
-        let mut artwork = cards::card(card, index);
-        artwork["bindings"]
-            .as_array_mut()
-            .expect("card bindings")
-            .push(visible.clone());
-        controls.push(named(&format!("card_{index}"), artwork));
+        controls.push(named(&format!("card_{index}"), cards::card(card, index)));
         let size = cards::dimensions(card);
         let edges = [
             ([size[0], 0.5], [0., 0.]),
@@ -172,11 +112,12 @@ pub(super) fn catalog(
             named(&format!("edge_{n}"),node)
         }).collect();
         let mut bounds = button(&format!("hud.card:{index}"), size, [0.; 2], border);
-        bounds["bindings"] = json!([{"binding_name":format!("#card_{index}_offset"),"binding_name_override":"#offset"}, visible.clone()]);
+        let offset = json!([{"binding_name":format!("#card_{index}_offset"),"binding_name_override":"#offset"}]);
+        bounds["bindings"] = offset.clone();
         controls.push(named(&format!("bounds_{index}"), bounds));
         if hud.resizable {
             for corner in 0..4 {
-                let offset: [f64; 2] = std::array::from_fn(|axis| {
+                let at: [f64; 2] = std::array::from_fn(|axis| {
                     if corner & (1 << axis) == 0 {
                         0.
                     } else {
@@ -188,7 +129,7 @@ pub(super) fn catalog(
                 let mut handle = button(
                     &format!("hud.resize:{index}:{corner}"),
                     [8.; 2],
-                    offset,
+                    at,
                     vec![named("square", visual)],
                 );
                 handle["layer"] = json!(20);
@@ -206,124 +147,81 @@ pub(super) fn catalog(
                     named("pressed", feedback(style.handle_pressed)),
                 ]);
                 let mut group = json!({"type":"panel","size":size,"controls":[named("handle",handle)],"anchor_from":"top_left","anchor_to":"top_left","layer":20});
-                group["bindings"] = json!([{"binding_name":format!("#card_{index}_offset"),"binding_name_override":"#offset"}, visible.clone()]);
+                group["bindings"] = offset.clone();
                 controls.push(named(&format!("resize_{index}_{corner}"), group));
             }
         }
-        if !hud.hide_editor_labels && hud.surface.is_some() {
-            let name = format!("#hud_card_{index}_name");
-            let mut text = label(style, &name, [size[0], 12.], [0.; 2]);
-            text["bindings"] = json!([{"binding_name":format!("#bounds_{index}_label_offset"),"binding_name_override":"#offset"}, {"binding_name":name}, visible]);
-            controls.push(named(&format!("name_{index}"), text));
-        }
     }
-    if let Some(surface) = &hud.surface {
-        controls.push(named(&format!("surface@{}", surface.screen), json!({})));
-    } else {
-        let actions: &[(&str, &str)] = if hud.autosave {
-            &[
-                ("close", "Done"),
-                ("reset", "Reset"),
-                ("grid", "#grid_label"),
-                ("snap", "#snap_label"),
-            ]
-        } else if history_buttons {
-            &[
-                ("save", "Save"),
-                ("cancel", "Cancel"),
-                ("undo", "Undo"),
-                ("redo", "Redo"),
-                ("reset", "Reset"),
-                ("grid", "#grid_label"),
-                ("snap", "#snap_label"),
-            ]
-        } else {
-            &[
-                ("save", "Save"),
-                ("cancel", "Cancel"),
-                ("reset", "Reset"),
-                ("grid", "#grid_label"),
-                ("snap", "#snap_label"),
-            ]
-        };
-        let slot = 53_f64.min((viewport[0] - 8.).max(0.) / actions.len() as f64);
-        let width = actions.len() as f64 * slot + 8.;
-        let x = ((viewport[0] - width) * 0.5).max(0.);
-        let y = viewport[1] - 32.;
-        let mut toolbar = vec![named(
-            "surface",
-            rect([width, 28.], [0.; 2], [0.055, 0.065, 0.08, 0.97]),
-        )];
-        for (index, &(action, text)) in actions.iter().enumerate() {
-            let mut textnode = label(style, text, [(slot - 4.).max(0.), 12.], [4., 7.]);
-            if matches!(action, "grid" | "snap") {
-                textnode["bindings"] = json!([{"binding_name":text}]);
-            }
-            let mut control = button(
-                &format!("hud.{action}"),
-                [slot, 24.],
-                [4. + index as f64 * slot, 2.],
-                vec![named("text", textnode)],
-            );
-            if matches!(action, "undo" | "redo") {
-                control["bindings"] = json!([
-                    {"binding_name":format!("#hud_can_{action}"),"binding_name_override":"#enabled"},
-                    {"binding_name":format!("#hud_{action}_alpha"),"binding_name_override":"#alpha"}]);
-            }
-            toolbar.push(named(action, control));
-        }
-        controls.push(named(
-            "toolbar",
-            json!({"type":"panel","size":[width,28.],"offset":[x,y],
-        "anchor_from":"top_left","anchor_to":"top_left","controls":toolbar}),
-        ));
-        if !hud.hide_editor_labels {
-            let mut caption = label(
-                style,
-                "#editor_label",
-                [390_f64.min(viewport[0] - 12.), 12.],
-                [((viewport[0] - 390.) * 0.5).max(6.), viewport[1] - 61.],
-            );
-            caption["text_alignment"] = json!("center");
-            caption["bindings"] = json!([{"binding_name":"#editor_label"}]);
-            controls.push(named("selection_label", caption));
-        }
-        controls.push(named(
-            "help",
-            label(
-                style,
-                if hud.autosave {
-                    "Drag / Shift bypasses snapping / arrows nudge / autosaved"
-                } else {
-                    "Drag / Shift bypasses snapping / Enter saves / Esc cancels"
-                },
-                [390_f64.min(viewport[0] - 12.), 12.],
-                [((viewport[0] - 390.) * 0.5).max(6.), viewport[1] - 46.],
-            ),
-        ));
-    }
-    let definition=json!({"namespace":"cinnabar_hud_editor","layout":{"type":"panel","size":["100%","100%"],"controls":controls}}).to_string();
-    let defs = if hud.surface.is_some() {
-        br#"{"ui_defs":["ui/hud_editor.json","ui/extension_surface.json"]}"#.as_slice()
-    } else {
-        br#"{"ui_defs":["ui/hud_editor.json"]}"#.as_slice()
-    };
-    let surface_document = hud
-        .surface
-        .as_ref()
-        .map(ui::mod_panel::Surface::resolved_document)
-        .transpose()?;
-    let mut files = vec![
-        ("ui/_global_variables.json", &b"{}"[..]),
-        ("ui/_ui_defs.json", defs),
-        ("ui/hud_editor.json", definition.as_bytes()),
+    let actions = [
+        ("save", "Save"),
+        ("cancel", "Cancel"),
+        ("undo", "Undo"),
+        ("redo", "Redo"),
+        ("reset", "Reset"),
+        ("grid", "#grid_label"),
+        ("snap", "#snap_label"),
     ];
-    if let Some(document) = &surface_document {
-        files.push(("ui/extension_surface.json", document.as_bytes()));
+    let slot = 53_f64.min((viewport[0] - 8.).max(0.) / actions.len() as f64);
+    let width = actions.len() as f64 * slot + 8.;
+    let x = ((viewport[0] - width) * 0.5).max(0.);
+    let y = viewport[1] - 32.;
+    let mut toolbar = vec![named(
+        "surface",
+        rect([width, 28.], [0.; 2], [0.055, 0.065, 0.08, 0.97]),
+    )];
+    for (index, (action, text)) in actions.into_iter().enumerate() {
+        let mut textnode = label(style, text, [(slot - 4.).max(0.), 12.], [4., 7.]);
+        if matches!(action, "grid" | "snap") {
+            textnode["bindings"] = json!([{"binding_name":text}]);
+        }
+        let mut control = button(
+            &format!("hud.{action}"),
+            [slot, 24.],
+            [4. + index as f64 * slot, 2.],
+            vec![named("text", textnode)],
+        );
+        if matches!(action, "undo" | "redo") {
+            control["bindings"] = json!([
+                {"binding_name":format!("#hud_can_{action}"),"binding_name_override":"#enabled"},
+                {"binding_name":format!("#hud_{action}_alpha"),"binding_name_override":"#alpha"}]);
+        }
+        toolbar.push(named(action, control));
     }
-    let catalog = Catalog::from_files(files)
-        .map_err(|e| e.to_string())?
-        .with_paint_transforms();
+    controls.push(named(
+        "toolbar",
+        json!({"type":"panel","size":[width,28.],"offset":[x,y],
+        "anchor_from":"top_left","anchor_to":"top_left","controls":toolbar}),
+    ));
+    let line = |text: &str, up: f64| {
+        label(
+            style,
+            text,
+            [390_f64.min(viewport[0] - 12.), 12.],
+            [((viewport[0] - 390.) * 0.5).max(6.), viewport[1] - up],
+        )
+    };
+    let mut caption = line("#editor_label", 61.);
+    caption["text_alignment"] = json!("center");
+    caption["bindings"] = json!([{"binding_name":"#editor_label"}]);
+    controls.push(named("selection_label", caption));
+    controls.push(named(
+        "help",
+        line(
+            "Drag / Shift bypasses snapping / Enter saves / Esc cancels",
+            46.,
+        ),
+    ));
+    let definition = json!({"namespace":"cinnabar_hud_editor","layout":{"type":"panel","size":["100%","100%"],"controls":controls}}).to_string();
+    let catalog = Catalog::from_files([
+        ("ui/_global_variables.json", b"{}".as_slice()),
+        (
+            "ui/_ui_defs.json",
+            br#"{"ui_defs":["ui/hud_editor.json"]}"#.as_slice(),
+        ),
+        ("ui/hud_editor.json", definition.as_bytes()),
+    ])
+    .map_err(|e| e.to_string())?
+    .with_paint_transforms();
     if !catalog.diagnostics().is_empty() {
         return Err(format!(
             "invalid HUD editor catalog: {}",

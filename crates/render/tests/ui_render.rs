@@ -55,6 +55,8 @@ mod scene_target;
 mod shader_safety;
 #[path = "../src/strict_webgpu.rs"]
 mod strict_webgpu;
+#[path = "../src/swap_chain.rs"]
+mod swap_chain;
 #[path = "../src/ui_render.rs"]
 #[allow(
     unused_imports,

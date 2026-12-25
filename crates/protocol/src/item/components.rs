@@ -76,6 +76,8 @@ pub struct ItemComponents {
     /// `use_animation` by name (`eat`, `drink`, `bow`...); the legacy enum maps 1 and 2.
     pub use_animation: Option<Arc<str>>,
     pub use_duration_ticks: Option<u32>,
+    /// Whether `minecraft:throwable` is declared.
+    pub throwable: bool,
     /// Whether `minecraft:food` is declared.
     pub food: bool,
     /// Present only when a food component declares finite numeric nutrition facts.
@@ -344,6 +346,7 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
             }
         }),
         use_duration_ticks,
+        throwable: component("minecraft:throwable").is_some(),
         food: component("minecraft:food").is_some(),
         food_properties: food_properties(component("minecraft:food")),
         wearable_slot: text(

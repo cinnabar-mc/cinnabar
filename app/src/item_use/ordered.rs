@@ -15,8 +15,7 @@ pub(crate) fn synchronize_scope(
     runtime.observe_world(
         movement.interaction_authority_identity().0,
         client_world
-            .stream
-            .as_ref()
+            .stream()
             .map_or(0, |stream| stream.current_dimension()),
     );
 }
@@ -54,7 +53,7 @@ pub(crate) fn press(
     mut swings: ResMut<SwingTracker>,
     mut view: ResMut<LocalViewPose>,
 ) {
-    if context.client_world.respawn.input_held() {
+    if context.client_world.respawn_holds_input() {
         runtime.cancel_for_respawn();
         return;
     }

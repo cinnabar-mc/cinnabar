@@ -6,6 +6,11 @@ pub(crate) mod clear;
 pub(crate) mod nodes;
 #[path = "scene_target/resolve_lut.rs"]
 pub(crate) mod resolve_lut;
+#[path = "scene_target/reuse.rs"]
+mod reuse;
+#[cfg(test)]
+#[path = "scene_target/reuse_tests.rs"]
+mod reuse_tests;
 #[cfg(test)]
 #[path = "scene_target/tests.rs"]
 mod tests;
@@ -19,7 +24,7 @@ use bevy::{
         Render, RenderApp, RenderSystems,
         camera::{CameraMainPassTextureFormats, ExtractedCamera},
         render_resource::*,
-        renderer::{RenderContext, RenderDevice},
+        renderer::{RenderAdapter, RenderContext, RenderDevice},
         view::{ExtractedView, ViewTarget},
     },
 };
@@ -32,6 +37,8 @@ pub(crate) struct SceneTarget {
     encoded: TextureView,
     linear: TextureView,
     format: TextureFormat,
+    /// Bevy's main textures when the scene draws into them; `None` when it owns `texture`.
+    main: Option<[reuse::MainColour; 2]>,
     resolved: AtomicBool,
     /// The last opaque pass began without clearing colour; see `clear`.
     skipped_clear: AtomicBool,
@@ -84,15 +91,17 @@ impl SceneTarget {
             encoded,
             linear,
             format,
+            main: None,
             resolved: AtomicBool::new(false),
             skipped_clear: AtomicBool::new(false),
             pending: AtomicBool::new(false),
         })
     }
 
-    /// Reuses the attachment until its dimensions, colour format or sample count changes.
+    /// Reuses an owned attachment until its dimensions, colour format or sample count changes.
     fn matches(&self, size: Extent3d, format: TextureFormat, samples: u32) -> bool {
-        self.texture.size() == size
+        self.main.is_none()
+            && self.texture.size() == size
             && self.format == format
             && self.texture.sample_count() == samples
     }
@@ -236,11 +245,7 @@ impl SceneTarget {
             return;
         }
         if self.texture.sample_count() == 1 {
-            context.command_encoder().copy_texture_to_texture(
-                self.texture.as_image_copy(),
-                target.main_texture().as_image_copy(),
-                self.texture.size(),
-            );
+            self.copy_to_main(context, target);
             self.resolved.store(true, Ordering::Relaxed);
             return;
         }
@@ -361,7 +366,8 @@ fn restore_view_samples(mut withheld: ResMut<WithheldSamples>, mut views: Query<
     }
 }
 
-/// The AA-off path transfers encoded bytes into Bevy's post-processing image.
+/// The AA-off path transfers encoded bytes into Bevy's post-processing image, unless the scene
+/// draws into that image.
 /// Only cameras still missing the usage are written, so settled cameras are not marked changed.
 fn admit_copy_destination(mut cameras: Query<&mut CameraMainTextureUsages, With<Camera3d>>) {
     for mut usages in &mut cameras {
@@ -434,15 +440,18 @@ type SceneTargetView<'a> = (
     &'a ViewTarget,
     Option<&'a ExtractedCamera>,
     &'a Msaa,
-    Option<&'a SceneTarget>,
+    reuse::SeparateColourEffects,
+    Option<&'a mut SceneTarget>,
 );
 
-/// Keeps one bounded colour allocation per camera and drops stale camera resources.
+/// Keeps at most one bounded colour allocation per camera and drops stale camera resources.
+/// Without an adapter, no optional capability is assumed.
 pub(crate) fn prepare_scene_targets(
     mut commands: Commands,
     device: Res<RenderDevice>,
+    adapter: Option<Res<RenderAdapter>>,
     mut fallback: ResMut<MultisampleFallback>,
-    views: Query<SceneTargetView, With<Camera3d>>,
+    mut views: Query<SceneTargetView, With<Camera3d>>,
     removed: Query<Entity, (With<SceneTarget>, Without<ViewTarget>)>,
     mut failed: Local<FailedRequests<(Extent3d, TextureFormat, u32)>>,
 ) {
@@ -450,15 +459,34 @@ pub(crate) fn prepare_scene_targets(
         commands.entity(entity).remove::<SceneTarget>();
     }
     failed.retain(|view| views.contains(view));
-    for (entity, target, camera, msaa, previous) in &views {
+    let flags = adapter.map_or(wgpu::DownlevelFlags::empty(), |adapter| {
+        adapter.get_downlevel_capabilities().flags
+    });
+    for (entity, target, camera, msaa, effects, previous) in &mut views {
         let size = target.main_texture().size();
         let format = target.main_texture_format();
         let samples = msaa.samples();
-        if previous.is_some_and(|scene| scene.matches(size, format, samples)) {
-            previous.unwrap().begin_frame();
+        let in_main = reuse::allowed(target, flags, samples, effects);
+        let reused = previous.is_some_and(|mut scene| {
+            let current = if in_main {
+                scene.follow_main(target)
+            } else {
+                scene.matches(size, format, samples)
+            };
+            if current {
+                scene.begin_frame();
+            }
+            current
+        });
+        if reused {
             continue;
         }
         let mut view = commands.entity(entity);
+        if in_main {
+            view.insert(SceneTarget::in_main(target))
+                .remove::<SceneTargetUnavailable>();
+            continue;
+        }
         match failed.attempt(entity, (size, format, samples), || {
             SceneTarget::new(&device, size, format, samples)
         }) {

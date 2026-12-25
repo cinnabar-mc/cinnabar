@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -57,17 +56,6 @@ func collect(registry world.BlockRegistry) ([]Record, error) {
 	return records, nil
 }
 
-func validRecordFlags(flags uint8) bool {
-	if flags&^allBlockFlags != 0 {
-		return false
-	}
-	air := flags&flagAir != 0
-	cube := flags&flagCubeGeometry != 0
-	occludes := flags&flagOccludesFullFace != 0
-	leaf := flags&flagLeafModel != 0
-	return (!air || flags == flagAir) && (!occludes || cube) && (!leaf || (cube && !occludes))
-}
-
 func classifyFlags(value world.Block) uint8 {
 	name, properties := value.EncodeBlock()
 	if name == "minecraft:air" {
@@ -121,8 +109,4 @@ func approvedUnknownFullCubeState(name string, properties map[string]any) bool {
 	default:
 		return false
 	}
-}
-
-func canonicalJSON(properties map[string]any) ([]byte, error) {
-	return json.Marshal(properties)
 }

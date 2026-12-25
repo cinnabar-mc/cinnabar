@@ -16,6 +16,7 @@ pub(super) enum PendingEvent {
         namespace: NamespaceKey,
         region: RegionPos,
         columns: std::vec::IntoIter<(ColumnPos, u64)>,
+        saved: bool,
     },
 }
 
@@ -77,11 +78,13 @@ impl FarTerrainCache {
                 namespace,
                 region,
                 columns,
+                saved,
             } => {
                 self.pending_event = Some(PendingEvent::Written {
                     namespace,
                     region,
                     columns: columns.into_iter(),
+                    saved,
                 });
             }
         }
@@ -112,9 +115,12 @@ impl FarTerrainCache {
                     }
                     let newest = newest.clone();
                     let (pos, _) = columns.next().expect("checked above");
-                    if self.namespace == Some(*namespace) && newest.version > self.discarded_through
+                    if self.namespace == Some(*namespace)
+                        && !self
+                            .refused
+                            .outranks(namespace.world(), pos, newest.version)
                     {
-                        self.store.admit_versioned(pos, newest);
+                        self.store.admit_cached(pos, newest);
                     }
                 }
                 if self.namespace != Some(*namespace) {
@@ -134,8 +140,11 @@ impl FarTerrainCache {
                         return false;
                     }
                     let newest = newest.clone();
-                    if newest.version > self.discarded_through {
-                        self.store.admit_versioned(pos, newest);
+                    if !self
+                        .refused
+                        .outranks(namespace.world(), pos, newest.version)
+                    {
+                        self.store.admit_cached(pos, newest);
                     }
                     *after = Some(pos);
                 }
@@ -144,6 +153,7 @@ impl FarTerrainCache {
                 namespace,
                 region,
                 columns,
+                saved,
             } => {
                 let key = (*namespace, *region);
                 while let Some((pos, _)) = columns.as_slice().first() {
@@ -156,6 +166,10 @@ impl FarTerrainCache {
                         return false;
                     }
                     let (pos, version) = columns.next().expect("checked above");
+                    if !*saved {
+                        // The file still holds an older copy, which must stay hidden.
+                        self.refused.record(namespace.world(), pos, version, false);
+                    }
                     if let Some(pending) = self.pending.get_mut(&key) {
                         let writing = &mut pending.columns;
                         if writing

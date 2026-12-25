@@ -39,7 +39,7 @@ pub fn apply_action_rotation(
     if movement.override_action_rotation(
         tick,
         -pitch.to_degrees(),
-        gameplay::movement::wire_yaw(180.0 - yaw.to_degrees()),
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
     ) {
         view.set_rotation(rotation);
     }

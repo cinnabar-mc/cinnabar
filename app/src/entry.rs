@@ -48,6 +48,9 @@ pub(crate) fn dispatch() {
     match ClientArgs::parse_env() {
         Ok(ParseOutcome::Help) => print!("{}", cinnabar::args::HELP),
         Ok(ParseOutcome::Run(args)) => {
+            // Before anything can start wgpu, which reads the variable this sets.
+            #[cfg(windows)]
+            lifecycle::dx12_shaders::persist_dx12_shaders();
             match render_scene::startup_timing::measure("lifecycle", || {
                 lifecycle::before_run(args.assets.is_some(), args.replay.is_some())
             }) {

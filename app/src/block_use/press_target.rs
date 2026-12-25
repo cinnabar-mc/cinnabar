@@ -24,8 +24,7 @@ impl UsePressTarget<'_> {
         ) else {
             return false;
         };
-        let (Some(stream), Some(state)) =
-            (client_world.stream.as_ref(), movement.build_action_state())
+        let (Some(stream), Some(state)) = (client_world.stream(), movement.build_action_state())
         else {
             return false;
         };

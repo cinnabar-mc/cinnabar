@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use sim::{
     Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery, CollisionWorld,
-    MovementEffects, MovementInput, PlayerState, ProvenancedCollider, Simulator, SurfaceResponse,
-    Vec3, WorldQueryError,
+    MovementEffects, MovementInput, MovementMode, PlayerState, ProvenancedCollider, Simulator,
+    SurfaceResponse, Vec3, WorldQueryError,
 };
 
 #[derive(Default)]
@@ -300,4 +300,75 @@ fn requested_displacement_survives_wall_clipping_and_clears_when_immobile() {
         )
         .unwrap();
     assert_eq!(state.requested_movement, Vec3::ZERO);
+}
+
+#[test]
+fn a_sprint_jump_adds_its_impulse_before_steering() {
+    let mut world = TestWorld::default();
+    world.solid([0, 0, 0], 1.0, SurfaceResponse::None);
+    for yaw in 1..180_u8 {
+        let walk = |velocity: f64, jumping| {
+            let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
+            state.on_ground = true;
+            state.velocity.x = velocity;
+            state.velocity.z = velocity;
+            Simulator::default()
+                .tick(
+                    &mut state,
+                    MovementInput {
+                        forward: 1.0,
+                        sprinting: true,
+                        jumping,
+                        jump_pressed: jumping,
+                        yaw_degrees: yaw.into(),
+                        ..Default::default()
+                    },
+                    &world,
+                )
+                .unwrap();
+            state.requested_movement
+        };
+        let steering = walk(0.0, false);
+        let jump = walk(f64::from(0.07_f32), true);
+        let sine = sim::minecraft_sin(f64::from(f32::from(yaw).to_radians())) as f32;
+        assert_eq!(
+            jump.x as f32,
+            steering.x as f32 + (0.07_f32 - sine * 0.2),
+            "yaw {yaw}"
+        );
+    }
+}
+
+#[test]
+fn swimmers_and_flyers_bounce_on_slime() {
+    for mode in [MovementMode::Swimming, MovementMode::Flying] {
+        let land = |response, sneaking| {
+            let mut world = TestWorld::default();
+            world.solid([0, 0, 0], 1.0, response);
+            let mut water = facts(SurfaceResponse::None);
+            water.flags = BlockPhysicsFlags::WATER;
+            water.fluid_height_blocks = 1.0;
+            world.blocks.insert([0, 1, 0], water);
+            let mut state = PlayerState::new(Vec3::new(0.5, 1.1, 0.5));
+            state.swim_pose_active = mode == MovementMode::Swimming;
+            state.swim_amount = 1.0;
+            state.velocity.y = -0.5;
+            let tick = Simulator::default()
+                .tick(
+                    &mut state,
+                    MovementInput {
+                        mode,
+                        sneaking,
+                        ..Default::default()
+                    },
+                    &world,
+                )
+                .unwrap();
+            assert!(tick.collisions.y, "{mode:?}");
+            tick.velocity.y
+        };
+        assert!(land(SurfaceResponse::Slime, false) > 0.2, "{mode:?}");
+        assert_eq!(land(SurfaceResponse::Slime, true), 0.0, "{mode:?}");
+        assert_eq!(land(SurfaceResponse::None, false), 0.0, "{mode:?}");
+    }
 }

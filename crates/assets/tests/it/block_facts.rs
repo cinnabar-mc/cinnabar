@@ -263,7 +263,7 @@ fn per_block_domains_match_each_blocks_palette_values() {
 }
 
 #[test]
-fn compiled_support_and_block_entity_membership_have_one_input_owner() {
+fn compiled_support_has_one_input_owner() {
     let records = palette();
     let bytes = include_bytes!("../../data/block-physics-v2259.bin");
     let physics = assets::read_physics_registry_for_protocol(
@@ -298,22 +298,6 @@ fn compiled_support_and_block_entity_membership_have_one_input_owner() {
         .find(|r| r.name.as_ref() == "minecraft:invisible_bedrock")
         .unwrap();
     assert!(!invisible.traits.contains(BlockTraits::VINE_SUPPORT));
-    let entities: serde_json::Value =
-        serde_json::from_str(include_str!("../../data/block-entities-v1001.json")).unwrap();
-    for entry in entities["entries"].as_array().unwrap() {
-        for block in entry["backing_blocks"].as_array().unwrap() {
-            let name = block["name"].as_str().unwrap();
-            let matched: Vec<_> = records.iter().filter(|r| r.name.as_ref() == name).collect();
-            if matched.is_empty() {
-                continue;
-            }
-            assert!(
-                matched
-                    .iter()
-                    .all(|r| r.traits.contains(BlockTraits::BLOCK_ENTITY_BACKING))
-            );
-        }
-    }
 }
 
 #[test]

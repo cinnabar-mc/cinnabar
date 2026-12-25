@@ -129,8 +129,8 @@ pub fn contain_process(allocator: &'static BoundedAllocator) -> Result<Contained
             rlim_cur: HELPER_MEMORY_BYTES as libc::rlim_t,
             rlim_max: HELPER_MEMORY_BYTES as libc::rlim_t,
         };
-        // SAFETY: plain syscall on a fully initialized struct.
         ensure!(
+            // SAFETY: plain syscall on a fully initialized struct.
             unsafe { libc::setrlimit(libc::RLIMIT_DATA, &limit) } == 0,
             "RLIMIT_DATA unavailable"
         );

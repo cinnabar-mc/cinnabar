@@ -15,6 +15,29 @@ impl CompiledFontCatalog {
         }
     }
 
+    /// Whether this face, or with `fallback` its chain, counts `ch` as its own character rather
+    /// than only holding a glyph for it.
+    pub fn covers(&self, ch: char, fallback: bool) -> bool {
+        std::iter::successors(Some(self), |face| {
+            face.fallback.as_deref().filter(|_| fallback)
+        })
+        .any(|face| face.glyph(ch).is_some() && !face.uncounted.contains(&ch))
+    }
+
+    /// Draws `characters` as before without counting them as covered: blank sheet cells, or
+    /// glyphs another face lends.
+    pub fn with_uncounted(mut self, characters: BTreeSet<char>) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(self.identity.carrier_sha256);
+        hash.update(b"uncounted characters");
+        for &character in &characters {
+            hash.update(u32::from(character).to_le_bytes());
+        }
+        self.identity.carrier_sha256 = hash.finalize().into();
+        self.uncounted = Arc::new(characters);
+        self
+    }
+
     /// A face with only the glyphs `keep` selects, on the same pages and drawn the same way,
     /// without named faces, size alternatives, kerning or a fallback.
     pub fn subset(&self, keep: impl Fn(char) -> bool) -> Self {
@@ -51,6 +74,7 @@ impl CompiledFontCatalog {
             line_metrics: self.line_metrics,
             kerning_64: Arc::default(),
             fallback: None,
+            uncounted: Arc::clone(&self.uncounted),
         }
     }
 

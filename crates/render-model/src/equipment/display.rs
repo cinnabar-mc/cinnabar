@@ -26,6 +26,31 @@ impl ItemDisplay {
         }
     }
 
+    /// How far a mesh boxed by `bounds` (low and high corners) draws from the holding bone at most;
+    /// infinite for a placement that is not finite.
+    #[must_use]
+    pub fn reach(&self, [low, high]: [[f32; 3]; 2]) -> f32 {
+        let scale = self.axis_scale * self.scale;
+        (0..8)
+            .map(|corner| {
+                let point = Vec3::from_array(std::array::from_fn(|axis| {
+                    if (corner >> axis) & 1 == 0 {
+                        low[axis]
+                    } else {
+                        high[axis]
+                    }
+                }));
+                (self.translation + self.rotation * (point * scale)).length()
+            })
+            .fold(0.0, |farthest, distance| {
+                if distance.is_finite() {
+                    farthest.max(distance)
+                } else {
+                    f32::INFINITY
+                }
+            })
+    }
+
     /// This placement inside a `parent` frame of rotation, uniform scale and translation.
     #[must_use]
     pub fn under(self, parent: Mat4) -> Self {

@@ -59,7 +59,7 @@ fn mouse_back_closes_inventory_with_or_without_ordered_pointer_events() {
             .init_resource::<AccumulatedMouseMotion>()
             .insert_resource(player)
             .insert_resource(UiRuntimeResource(runtime))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .add_systems(
                 Update,
                 (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -380,53 +380,6 @@ fn pointer_edge(
 }
 
 #[test]
-fn fallback_recipe_hits_follow_the_controller_layout() {
-    use client_ui::ui_runtime::presentation::screens;
-
-    let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
-    let mut runtime = client_ui::test_support::inventory_session(&mut player);
-    runtime.toggle_inventory(&mut player, None);
-    let mut presentation = UiPresentationRuntime::with_hud(
-        ui_engine::test_support::fixture_font(),
-        client_ui::test_support::fixture_hud(),
-    )
-    .unwrap();
-    let gui_size = presentation
-        .inventory_gui_point(
-            UiPoint::new(SIZE[0] as f32, SIZE[1] as f32).unwrap(),
-            SIZE,
-            1.0,
-        )
-        .unwrap();
-    let origin = screens::panel_origin(InventoryScreen::Personal, gui_size);
-    let cell = screens::book_cell_origin(4, screens::book_origin(origin));
-    let window = window(window_point(&presentation, [cell[0] + 1.0, cell[1] + 1.0]));
-    for (layout, expected) in [
-        (2, Some(InventoryCellHit::Widget(Widget::BookRecipe(4)))),
-        (1, None),
-        (2, Some(InventoryCellHit::Widget(Widget::BookRecipe(4)))),
-    ] {
-        runtime.perform_pointer_action(
-            &mut player,
-            client_ui::ui_runtime::inventory_drag::PointerAction::Click(InventoryCellHit::Widget(
-                Widget::InventoryLayout(layout),
-            )),
-        );
-        redraw(&mut presentation, &player, &runtime);
-        assert!(presentation.engine_container_frame().is_none());
-        pointer_edge(
-            &mut player,
-            &mut runtime,
-            &window,
-            &presentation,
-            false,
-            false,
-        );
-        assert_eq!(runtime.screen_state().hover, expected);
-    }
-}
-
-#[test]
 fn book_exit_retains_written_pages_before_closing() {
     let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
     let mut runtime = client_ui::test_support::inventory_session(&mut player);
@@ -571,7 +524,7 @@ fn ordered_close_press_survives_keyboard_dispatch_until_frame_release() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -747,7 +700,7 @@ fn touch_recipe_search_requests_a_keyboard_until_tapping_outside() {
 }
 
 #[test]
-fn fallback_book_text_reopens_the_keyboard_after_tapping_outside() {
+fn book_text_reopens_the_keyboard_after_tapping_outside() {
     let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
     let mut runtime = client_ui::test_support::inventory_session(&mut player);
     runtime.open_book(BookState::new(
@@ -757,28 +710,32 @@ fn fallback_book_text_reopens_the_keyboard_after_tapping_outside() {
         String::new(),
         String::new(),
     ));
-    let presentation = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
-    assert!(presentation.engine_container_frame().is_none());
-    let center = Vec2::new(SIZE[0] as f32, SIZE[1] as f32) / 2.0;
+    let presentation = presentation_with_controls(
+        &player,
+        &runtime,
+        &[serde_json::json!({
+            "page": {"type":"edit_box", "size":[40,12], "offset":[35,0]}
+        })],
+    );
+    let page = presentation
+        .engine_container_frame()
+        .expect("fixture book frame")
+        .hits
+        .iter()
+        .find(|hit| hit.kind == json_ui::HitKind::EditBox)
+        .expect("fixture book page");
+    let field = window_point(
+        &presentation,
+        [
+            (page.rect.x + page.rect.w / 2.0) as f32,
+            (page.rect.y + page.rect.h / 2.0) as f32,
+        ],
+    );
     let outside = Vec2::new(1.0, 1.0);
     for signing in [false, true] {
         runtime.screen_state_mut().book.as_mut().unwrap().signing = signing;
         batched_tap(&mut player, &mut runtime, &presentation, (outside, outside));
         assert_eq!(runtime.screen_state().keyboard_activation(), None);
-        let field = (0..SIZE[1])
-            .map(|y| Vec2::new(center.x, y as f32))
-            .find(|at| {
-                let window = window(*at);
-                let size = [window.physical_width(), window.physical_height()];
-                let point = UiPoint::new(at.x, at.y).unwrap();
-                let scale = window.scale_factor();
-                presentation
-                    .inventory_gui_point(point, size, scale)
-                    .is_some_and(|gui| {
-                        presentation.inventory_reader_text_hit(gui, size, scale, signing)
-                    })
-            })
-            .expect("the fallback draws a text field");
         batched_tap(&mut player, &mut runtime, &presentation, (field, field));
         assert!(runtime.screen_state().keyboard_activation().is_some());
     }

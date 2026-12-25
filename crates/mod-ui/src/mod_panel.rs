@@ -127,28 +127,25 @@ impl ModUi {
     }
 
     /// Publishes one owner's panel, retaining its open state across value updates.
-    /// Passing no panel clears the selection only when it belongs to this owner.
+    /// Passing no panel clears the selection only when it belongs to this owner. Whether the
+    /// panel changed.
     pub fn set_mod_panel(
         &mut self,
         owner: PanelUiOwner,
         panel: Option<&Panel>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let Some(panel) = panel else {
-            if self
+            return Ok(self
                 .mod_panel
-                .as_ref()
-                .is_some_and(|panel| panel.owner == owner)
-            {
-                self.mod_panel = None;
-            }
-            return Ok(());
+                .take_if(|panel| panel.owner == owner)
+                .is_some());
         };
         if self
             .mod_panel
             .as_ref()
             .is_some_and(|current| current.owner == owner && current.panel == *panel)
         {
-            return Ok(());
+            return Ok(false);
         }
         let same_shape = self.mod_panel.as_ref().is_some_and(|current| {
             current.owner == owner && template::same_shape(&current.panel, panel)
@@ -259,26 +256,30 @@ impl ModUi {
         {
             current.snap_motion();
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Changes visibility once per transition and restores animated feedback when closing.
     /// Closing releases input at once; a painted surface whose transitions declare exit values
     /// keeps drawing until they settle, including authored panel chrome.
     /// Reopening during that exit eases back from the displayed values.
-    pub fn set_mod_panel_open(&mut self, open: bool) {
+    /// Whether the visibility changed; a panel that stays shown is built every frame anyway.
+    pub fn set_mod_panel_open(&mut self, open: bool) -> bool {
         let exit = !self.reduced_motion;
-        if let Some(panel) = self.mod_panel.as_mut() {
-            if open {
-                panel.open = true;
-                panel.motion.transitions.cancel_exit();
-                if self.reduced_motion || !panel.panel.motion {
-                    panel.snap_motion();
-                }
-            } else {
-                panel.close(exit);
+        let Some(panel) = self.mod_panel.as_mut() else {
+            return false;
+        };
+        let before = (panel.open, panel.exiting());
+        if open {
+            panel.open = true;
+            panel.motion.transitions.cancel_exit();
+            if self.reduced_motion || !panel.panel.motion {
+                panel.snap_motion();
             }
+        } else {
+            panel.close(exit);
         }
+        before != (panel.open, panel.exiting())
     }
 
     /// Whether the panel is open and owns input; false while a closed panel plays its exit.
@@ -325,9 +326,7 @@ impl ModUi {
 
     /// Whether the panel draws: open, or closed while bindings ease to their exit values.
     pub fn mod_panel_painting(&self) -> bool {
-        self.mod_panel
-            .as_ref()
-            .is_some_and(|panel| panel.open || panel.exiting())
+        self.mod_panel.as_ref().is_some_and(ModPanel::painting)
     }
 
     /// Native feedback, surface transitions, scrollbar fades and exits need frames only while
@@ -390,11 +389,7 @@ impl ModUi {
     ) {
         let hud_metrics = paint_frame.metrics;
         let animate = !self.reduced_motion;
-        let Some(panel) = self
-            .mod_panel
-            .as_mut()
-            .filter(|panel| panel.open || panel.exiting())
-        else {
+        let Some(panel) = self.mod_panel.as_mut().filter(|panel| panel.painting()) else {
             return;
         };
         let Some(renderer) = engine else {
@@ -768,6 +763,11 @@ impl ModPanel {
         !self.open && self.motion.transitions.exiting()
     }
 
+    /// Whether the panel draws: open, or closed while bindings ease to their exit values.
+    pub(crate) fn painting(&self) -> bool {
+        self.open || self.exiting()
+    }
+
     /// Synchronizes disabled feedback after local edits, then publishes values and viewport size.
     fn refresh_data(&mut self) {
         if !self.panel.motion {
@@ -783,17 +783,19 @@ impl ModPanel {
     }
 
     /// Projects the surface's projected bindings onto the panel root, which covers the HUD
-    /// root `hud` at the panel's own scale, writing changed offsets and their companions.
+    /// root `hud` at the panel's own scale, writing changed offsets and their companions. Whether
+    /// any offset changed.
     pub(crate) fn project(
         &mut self,
         hud: crate::hud_surface::RootPlacement,
         camera: Option<&glam::Mat4>,
         actor: &dyn Fn(u64) -> Option<crate::hud_surface::ProjectedActor>,
         authority: crate::hud_surface::ActorAuthority,
-    ) {
+    ) -> bool {
         if !hud.size[0].is_finite() || hud.size[0] <= 0. || self.viewport[0] <= 0. {
-            return;
+            return false;
         }
+        let mut moved = false;
         let scale = self.viewport[0] / hud.size[0];
         let root = crate::hud_surface::RootPlacement {
             origin: hud.origin.map(|axis| axis * scale),
@@ -811,6 +813,7 @@ impl ModPanel {
                 continue;
             }
             self.projected.insert(name.clone(), offset);
+            moved = true;
             let data = Arc::make_mut(&mut self.data);
             data.set_global(
                 name.as_str(),
@@ -821,6 +824,7 @@ impl ModPanel {
                 json_ui::Scalar::Bool(offset.is_some()),
             );
         }
+        moved
     }
 
     /// Resolves the surface's item values to icon indices, rewriting only changed bindings.

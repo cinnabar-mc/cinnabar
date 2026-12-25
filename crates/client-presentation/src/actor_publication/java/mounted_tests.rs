@@ -133,12 +133,12 @@ fn link(stream: &mut WorldStream, sequence: u64, link_type: ActorLinkType) {
 fn frame(stream: &WorldStream, local: bool, alpha: f32) -> ThirdPerson<'_> {
     let rig = stream.authority().actor_rig(1).unwrap();
     let actor = stream.authority().actor(1).unwrap();
-    let equipment = ActorEquipmentInput::default();
     third_person(
         stream,
         &rig,
         actor,
-        local.then_some(&equipment),
+        None,
+        local,
         alpha,
         &mut PoseScratch::default(),
     )
@@ -250,7 +250,16 @@ fn remote_mounted_head_interpolates_tick_angles_and_ignores_the_pending_target()
     assert_eq!(actor.pitch, 35.0);
     assert_ne!(actor.head_yaw, actor.received_pose.head_yaw);
     let rig = stream.authority().actor_rig(2).unwrap();
-    let posed = third_person(&stream, &rig, actor, None, 0.5, &mut PoseScratch::default()).unwrap();
+    let posed = third_person(
+        &stream,
+        &rig,
+        actor,
+        None,
+        false,
+        0.5,
+        &mut PoseScratch::default(),
+    )
+    .unwrap();
     degrees_near(posed.rig.body_yaw, 112.0);
     head_pose_near(&posed, 68.0, 30.0);
     degrees_near(
@@ -396,12 +405,12 @@ fn local_java_torso_frame_uses_physics_alpha_for_heading_and_cape_rotation() {
     rig.java.body_frame_alpha = Some(0.75);
     rig.java.cape = [[0.0; 3], [10.0, 20.0, 30.0]];
     let actor = stream.authority().actor(1).unwrap();
-    let equipment = ActorEquipmentInput::default();
     let posed = third_person(
         &stream,
         &rig,
         actor,
-        Some(&equipment),
+        None,
+        true,
         0.1,
         &mut PoseScratch::default(),
     )
@@ -440,6 +449,7 @@ fn local_java_torso_phase_without_motion_retains_the_same_hand_source() {
         tick: 1,
         delta: [0.0; 3],
         yaw: 0.0,
+        jumping: false,
         progress: actor_animation::LocalSwingProgress {
             frame_alpha: Some(alpha),
             ..Default::default()

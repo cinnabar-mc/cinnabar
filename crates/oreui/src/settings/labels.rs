@@ -4,6 +4,9 @@ use super::Content;
 use launcher::graphics_backend::Platform;
 use launcher::menu::settings_options::SettingId;
 
+/// Follows the VSync help while frames are held at the refresh rate with VSync off.
+pub(super) const REFRESH_CAP_HINT: &str = "Frame rate appears capped at your monitor's refresh rate even with V-Sync off. Check your GPU driver's Vertical Sync or G-SYNC settings.";
+
 impl Content<'_, '_> {
     /// Resolves the same translated labels and client help text used by editable rows.
     pub(super) fn option_text(&self, id: SettingId) -> (String, String) {
@@ -55,14 +58,20 @@ impl Content<'_, '_> {
         .map(str::to_owned)
         .or_else(|| (self.translate)(&description_key).map(|text| text.to_string()))
         .unwrap_or_default();
-        let description = if id == SettingId::Vsync && self.view.vsync_override.is_some() {
+        let description = if id == SettingId::Vsync && self.view.vsync.forced.is_some() {
             self.word(
                 "Controlled by the launch options. Remove the VSync override to change it here.",
             )
         } else if id == SettingId::ChunkOcclusionCulling {
             "Skip terrain hidden behind other blocks. Visible terrain stays available.".to_owned()
+        } else if id == SettingId::EntityDistance {
+            "How far away mobs, dropped items and other entities are drawn. Players are never hidden.".to_owned()
         } else if id == SettingId::DynamicLights {
             launcher::menu::settings_options::DYNAMIC_LIGHTS_DESCRIPTION.to_owned()
+        } else if id == SettingId::FarTerrain {
+            "Draw simplified terrain received from this world. Off by default. Auto enables it above this device's full-detail distance.".to_owned()
+        } else if id == SettingId::FullDetailDistance {
+            "Chunks around you drawn with every block while Far Terrain is enabled. Auto chooses for this device.".to_owned()
         } else if id == SettingId::RenderScaleSharpen {
             "Sharpen the FSR-upscaled world when Render Resolution is below 100%. Turn off to keep FSR upscaling without sharpening.".to_owned()
         } else if id == SettingId::RenderResolution {
@@ -98,6 +107,16 @@ impl Content<'_, '_> {
                 String::new()
             } else {
                 fallback.to_owned()
+            }
+        } else {
+            description
+        };
+        let description = if id == SettingId::Vsync && self.view.refresh_cap_hint_shown() {
+            let hint = self.word(REFRESH_CAP_HINT);
+            if description.is_empty() {
+                hint
+            } else {
+                format!("{description}\n{hint}")
             }
         } else {
             description

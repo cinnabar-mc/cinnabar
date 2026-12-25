@@ -1,7 +1,8 @@
 // Cinnabar's built-in Java-styled sidebar: rows 9 GUI px apart, names left
 // and red scores right with a ": "-wide gap, a 0.4-opacity title band over a
 // 0.3 body, its right edge 1 GUI px in and its bottom one third of the rows'
-// height below the screen middle. Server packs override these definitions.
+// height below the screen middle. A server pack that authors any scoreboard
+// control patches vanilla's definitions instead.
 {
   "namespace": "scoreboard",
 
@@ -61,34 +62,22 @@
               "body_background": {
                 "type": "image",
                 "texture": "textures/ui/Black",
-                "alpha": "#alpha",
+                "alpha": 0.3,
                 "size": [ "100%", "100% - 9px" ],
                 "anchor_from": "top_left",
                 "anchor_to": "top_left",
-                "offset": [ 0, 9 ],
-                "bindings": [
-                  {
-                    "binding_name": "#objective_background_opacity",
-                    "binding_name_override": "#alpha"
-                  }
-                ]
+                "offset": [ 0, 9 ]
               }
             },
             {
               "displayed_objective_background": {
                 "type": "image",
                 "texture": "textures/ui/Black",
-                "alpha": "#alpha",
+                "alpha": 0.4,
                 "size": [ "100%", 9 ],
                 "anchor_from": "top_left",
                 "anchor_to": "top_left",
-                "layer": 1,
-                "bindings": [
-                  {
-                    "binding_name": "#scoreboard_objective_background_opacity",
-                    "binding_name_override": "#alpha"
-                  }
-                ]
+                "layer": 1
               }
             },
             {

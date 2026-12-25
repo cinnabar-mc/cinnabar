@@ -5,7 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use super::ChunkStore;
+use super::{ChunkStore, column_map::ColumnMap};
 use crate::{
     BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, CollisionRevisionError, PistonMotion,
 };
@@ -34,13 +34,20 @@ impl ChunkStore {
         let mut changed = BTreeSet::new();
         let chunks = &self.chunks;
         self.moving_pistons.retain(|key| {
-            let Some(motion) = piston_motion(chunks, *key) else {
+            let Some(actor) = piston_actor(chunks, *key) else {
                 return false;
             };
-            if motion.step_at(previous).progress != motion.step_at(tick).progress {
+            let Some(motion) = actor.piston_motion() else {
+                return false;
+            };
+            let (before, after) = (motion.step_at(previous), motion.step_at(tick));
+            // Blocks a piston moves also collide where the last update left them, so they
+            // settle a tick after the arm.
+            let moves_blocks = !actor.piston_attached().is_empty();
+            if before.progress != after.progress || (moves_blocks && before != after) {
                 changed.insert(key.chunk());
             }
-            motion.settled_after() > tick
+            motion.settled_after() + u64::from(moves_blocks) > tick
         });
         self.simulation_tick = tick;
         self.revise_columns(changed)
@@ -69,6 +76,18 @@ impl ChunkStore {
             .filter_map(|(&key, nbt)| Some((key, *nbt.piston_motion()?)))
     }
 
+    /// The piston arm actors in `dimension` whose motion may still move them or their attached
+    /// blocks after the simulation tick.
+    pub fn moving_piston_actors(
+        &self,
+        dimension: i32,
+    ) -> impl Iterator<Item = (BlockEntityKey, &BlockEntityNbt)> + '_ {
+        self.moving_pistons
+            .iter()
+            .filter(move |key| key.dimension == dimension)
+            .filter_map(|key| Some((*key, piston_actor(&self.chunks, *key)?)))
+    }
+
     /// Anchors the piston arm actors of a replacement for `chunk` at the simulation tick.
     pub(super) fn report_pistons(
         &mut self,
@@ -90,7 +109,7 @@ impl ChunkStore {
                     .values()
                     .any(|nbt| nbt.piston_motion().is_some())
             })
-            .map(|(&key, _)| key)
+            .map(|(key, _)| key)
             .collect();
         for &column in &columns {
             let chunk = self
@@ -137,13 +156,13 @@ pub(super) fn report(
 ) -> Vec<BlockEntityKey> {
     let mut reported = Vec::new();
     for (&key, nbt) in entities.iter_mut() {
-        let Some(&current) = nbt.piston_motion() else {
+        if nbt.piston_motion().is_none() {
             continue;
-        };
+        }
         let replaced = previous
             .and_then(|chunk| chunk.block_entities.get(&key))
-            .and_then(|previous| previous.piston_motion());
-        if replaced != Some(&current) {
+            .map(AsRef::as_ref);
+        if replaced.map(BlockEntityNbt::shape_actor) != Some(nbt.shape_actor()) {
             Arc::make_mut(nbt).report_piston(replaced, tick);
         }
         reported.push(key);
@@ -151,15 +170,12 @@ pub(super) fn report(
     reported
 }
 
-/// The stored motion of the arm actor at `key`.
-fn piston_motion(
-    chunks: &hashbrown::HashMap<ChunkKey, Chunk>,
-    key: BlockEntityKey,
-) -> Option<PistonMotion> {
+/// The stored arm actor at `key`.
+fn piston_actor(chunks: &ColumnMap<Chunk>, key: BlockEntityKey) -> Option<&BlockEntityNbt> {
     chunks
         .get(&key.chunk())?
         .block_entities
-        .get(&key)?
-        .piston_motion()
-        .copied()
+        .get(&key)
+        .map(AsRef::as_ref)
+        .filter(|actor| actor.piston_motion().is_some())
 }

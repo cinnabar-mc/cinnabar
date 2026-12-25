@@ -35,17 +35,16 @@ Confirmed gaps against the current client:
   provisional.
 - `*_to_opaque` methods render as their near-distance method everywhere; the distance threshold is
   unknown.
-- Server block texture sets keep their normal or height and MER or MERS layers in sparse Enhanced
-  pages keyed by the overlay texture their colour occupies, charged to the terrain byte budget.
-  Server-authored slots win over local Enhanced maps. Only builds that can draw Enhanced decode
-  them, and the Enhanced renderer is disabled, so non-Enhanced draws use colour only, as Bedrock
+- Server block texture sets can keep their normal or height and MER or MERS layers in sparse PBR
+  pages keyed by the overlay texture their colour occupies, charged to the terrain byte budget. No
+  renderer is given those pages, so only tests decode them and draws use colour only, as Bedrock
   does outside Vibrant Visuals. A set that does not decode or fit keeps its colour and is counted;
   the fit is an unverified implementation budget, and deferred admission is incomplete. Their
-  images join the block reload fingerprint, so an unchanged reload neither decodes nor combines
-  them again, and a changed pack releases the previous maps.
+  images join the block reload fingerprint, so an unchanged reload does not decode them
+  again, and a changed pack releases the previous maps.
 - Entity texture references resolve through a same-pack texture set to its colour layer, which is
   all an entity draws outside Vibrant Visuals. Entity MER/MERS and normal layers are not carried
-  yet; a future Enhanced actor path would need them.
+  yet; a future PBR actor path would need them.
 - Entity material files load through the entity material list, `materials/fancy.json` with the
   Graphics Mode option on Fancy (the default) and `materials/sad.json` on Simple, as Bedrock's
   switchable group does; a change applies from the next pack application. Every pack's copy is
@@ -64,7 +63,7 @@ Confirmed gaps against the current client:
   meaning of the sampler bits is unknown. Primitive mode does not affect actors on
   Bedrock either; their topology comes from the mesh.
 - Entity material declarations, interned definitions and names have implementation bounds
-  (16,384 declarations, 16,384 definitions, 256-byte names) that are not verified against the
+  (65,536 declarations, 16,384 definitions, 256-byte names) that are not verified against the
   native client, which shows none. A material past them stays unresolved, is counted in the
   server pack's skip report and draws as a layer without a material.
 - A material's `fragmentShader` stem selects its actor material type. A program that is not

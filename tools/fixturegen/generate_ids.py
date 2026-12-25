@@ -121,7 +121,9 @@ def declarations():
     lines.extend(["        }", "    }", "}", "", "/// Identity of the sprint speed modifier.",
                   f"pub const SPRINT_SPEED_MODIFIER_ID: &str = {json.dumps(movement['sprint_speed_modifier_id'])};",
                   "", "/// Identity of the Speed effect's movement modifier.",
-                  f"pub const SPEED_EFFECT_MODIFIER_ID: &str = {json.dumps(movement['speed_effect_modifier_id'])};"])
+                  f"pub const SPEED_EFFECT_MODIFIER_ID: &str = {json.dumps(movement['speed_effect_modifier_id'])};",
+                  "", "/// Identity of the Slowness effect's movement modifier.",
+                  f"pub const SLOWNESS_EFFECT_MODIFIER_ID: &str = {json.dumps(movement['slowness_effect_modifier_id'])};"])
     sequential, hashed = air_ids(target)
     lines.extend([
         "", "/// Sequential air identity derived from the active block registry.",
