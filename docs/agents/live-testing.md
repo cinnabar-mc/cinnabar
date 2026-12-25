@@ -258,7 +258,8 @@ suppressed slow frames and the violated budgets. `main_ms` covers frame-start ti
 `Last`; `between_updates_ms` covers the rest of the preceding start-to-start
 interval. `main_stages` lists spans completed during that update, and
 `window_stages` includes the intervening render work, both in descending
-milliseconds. `main_first`, `main_pre_update`, `main_fixed_update`, `main_update`,
+milliseconds without stages under 0.05 ms. `CINNABAR_HITCH` reports count spans under 20 µs
+instead of listing them; full exported traces keep every span. `main_first`, `main_pre_update`, `main_fixed_update`, `main_update`,
 `main_post_update` and `main_last` split `main_frame` by schedule phase, so work no named stage
 covers still shows which phase spent it. The `update_*` stages divide the part of `main_update`
 outside every named stage between the frame's sections, and `render_setup`, `render_prepare` and
