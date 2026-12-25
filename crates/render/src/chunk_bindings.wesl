@@ -15,7 +15,7 @@ struct AtmosphereUniform {
     sky_zenith_rain: vec4<f32>, sky_horizon_thunder: vec4<f32>,
     fog_color_start: vec4<f32>, fog_end_time: vec4<f32>,
     sunrise_band: vec4<f32>, sky_extra: vec4<f32>,
-    liquid_distance: vec4<f32>,
+    liquid_distance: vec4<f32>, fog_gamma: vec4<f32>,
 }
 // LIQUID_GEOMETRY_CONSTANTS
 

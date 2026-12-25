@@ -73,41 +73,34 @@ impl PreparedMenuBranding {
 impl UiPresentationRuntime {
     /// Changes only the selected local mod's branding; `None` immediately restores base lookup.
     /// PNG decoding and font/UI preparation must finish on the admission worker before this call.
-    pub fn set_mod_menu_branding(&mut self, branding: Option<Arc<PreparedMenuBranding>>) {
-        let same = match (&self.mod_menu_branding, &branding) {
+    /// Whether it changed.
+    pub fn set_mod_menu_branding(&mut self, branding: Option<Arc<PreparedMenuBranding>>) -> bool {
+        let same = match (&self.menu.mod_menu_branding, &branding) {
             (None, None) => true,
             (Some(old), Some(new)) => old.same(new),
             _ => false,
         };
         if same {
-            return;
+            return false;
         }
-        self.mod_menu_branding = branding;
+        self.menu.mod_menu_branding = branding;
         // A superseded logo never draws while the next artwork atlas is prepared.
-        self.menu_artwork.refs.remove(MOD_MENU_TITLE_KEY);
-        self.retained_menu = None;
-        self.sync_artwork_set(self.menu_artwork_set.clone());
+        self.menu.menu_artwork.refs.remove(MOD_MENU_TITLE_KEY);
+        self.menu.retained_menu = None;
+        self.sync_artwork_set(self.menu.menu_artwork_set.clone());
+        true
     }
 
     /// The active prepared logo only after its latest immutable artwork pages were admitted.
     pub(super) fn mod_menu_logo(&self) -> Option<IconRef> {
-        self.mod_menu_branding.as_ref()?.logo.as_ref()?;
-        self.menu_artwork.refs.get(MOD_MENU_TITLE_KEY).copied()
-    }
-
-    /// Publishes text with its logo, rather than showing a new heading beside stale pixels.
-    pub(super) fn mod_menu_title(&self) -> Option<&str> {
-        let branding = self.mod_menu_branding.as_ref()?;
-        if branding.logo.is_some() && self.mod_menu_logo().is_none() {
-            return None;
-        }
-        branding.title.as_deref()
+        self.menu.mod_menu_branding.as_ref()?.logo.as_ref()?;
+        self.menu.menu_artwork.refs.get(MOD_MENU_TITLE_KEY).copied()
     }
 
     /// Main-menu branding falls back to the shipped original art while a new atlas is pending.
     pub(super) fn home_title_icon(&self) -> Option<IconRef> {
         self.mod_menu_logo()
-            .or_else(|| self.menu_artwork.refs.get(TITLE_KEY).copied())
+            .or_else(|| self.menu.menu_artwork.refs.get(TITLE_KEY).copied())
     }
 }
 

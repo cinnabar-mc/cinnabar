@@ -24,18 +24,18 @@ impl MenuRuntime {
     /// Selects externally driven services before the first menu frame.
     pub fn use_external_services(&mut self, servers: Vec<SavedServer>, gui_scale_offset: i8) {
         self.stop_catalog();
-        self.auth_process = None;
-        self.auth_attempted = true;
-        self.auth_restart_requested = false;
+        self.account.auth_process = None;
+        self.account.auth_attempted = true;
+        self.account.auth_restart_requested = false;
         self.external = Some(ExternalServices {
             gui_scale_offset,
             ..Default::default()
         });
-        self.servers.replace(servers);
-        self.gui_scale_preference = None;
-        self.gui_scale_offset = gui_scale_offset;
-        self.gui_scale_display_offset = gui_scale_offset;
-        self.control_auth = Some(AuthState::SignedOut);
+        self.catalog.servers.replace(servers);
+        self.display.gui_scale_preference = None;
+        self.display.gui_scale_offset = gui_scale_offset;
+        self.display.gui_scale_display_offset = gui_scale_offset;
+        self.account.control_auth = Some(AuthState::SignedOut);
         self.show_home();
     }
 
@@ -69,10 +69,10 @@ impl MenuRuntime {
         if retired {
             self.clear_retry_target();
         }
-        self.feeds.profile = profile;
+        self.catalog.feeds.profile = profile;
         self.apply_control_auth(state);
         if self.is_connecting() {
-            self.feeds.join.observe(stage);
+            self.catalog.feeds.join.observe(stage);
         }
     }
 
@@ -80,7 +80,7 @@ impl MenuRuntime {
     pub fn external_sign_in_link(&self, action: MenuAction) -> Option<String> {
         if self.external.is_none()
             || action != MenuAction::OpenSignInLink
-            || !self.visible
+            || !self.nav.visible
             || !self.sign_in_focus()?.contains(&action)
         {
             return None;
@@ -98,7 +98,8 @@ impl MenuRuntime {
         saved: &launcher::menu::settings_options::SettingsOptions,
     ) {
         if self.external.is_some() {
-            std::sync::Arc::make_mut(&mut self.settings_options).retain_favorites_from(saved);
+            std::sync::Arc::make_mut(&mut self.preferences.settings_options)
+                .retain_favorites_from(saved);
         }
     }
 
@@ -106,25 +107,25 @@ impl MenuRuntime {
     /// The host reports write failures.
     pub fn take_external_preferences(&mut self) -> Option<(Vec<SavedServer>, i8)> {
         let external = self.external.as_mut()?;
-        external.preferences_dirty |= external.gui_scale_offset != self.gui_scale_offset;
-        external.gui_scale_offset = self.gui_scale_offset;
+        external.preferences_dirty |= external.gui_scale_offset != self.display.gui_scale_offset;
+        external.gui_scale_offset = self.display.gui_scale_offset;
         if !std::mem::take(&mut external.preferences_dirty) {
             return None;
         }
-        Some((self.servers.to_vec(), self.gui_scale_offset))
+        Some((self.catalog.servers.to_vec(), self.display.gui_scale_offset))
     }
 
     /// Whether a dialog currently covers the menu screen.
     pub fn dialog_open(&self) -> bool {
-        self.dialog.is_some()
+        self.nav.dialog.is_some()
     }
 
     /// Shows a dismissible notice over the current menu screen.
     pub fn show_notice(&mut self, message: &str) {
         self.message = Some(message.to_owned());
-        self.dialog = Some(launcher::menu::MenuDialog::Notice);
-        self.focused = 0;
-        self.field = None;
+        self.nav.dialog = Some(launcher::menu::MenuDialog::Notice);
+        self.nav.focused = 0;
+        self.text.field = None;
     }
 
     /// Routes account actions to the external host and refuses unsupported native services.
@@ -135,16 +136,16 @@ impl MenuRuntime {
         match action {
             MenuAction::StartSignIn => {
                 external.intent = Some(AccountIntent::SignIn);
-                self.sign_in_requested = true;
-                self.sign_in_cancelled = false;
-                self.control_auth = Some(AuthState::Checking);
+                self.account.sign_in_requested = true;
+                self.account.sign_in_cancelled = false;
+                self.account.control_auth = Some(AuthState::Checking);
                 self.focus_sign_in_prompt();
             }
             MenuAction::CancelSignIn | MenuAction::CloseSignIn => {
                 external.intent = Some(AccountIntent::Cancel);
-                self.sign_in_requested = false;
-                self.sign_in_cancelled = true;
-                self.dialog = None;
+                self.account.sign_in_requested = false;
+                self.account.sign_in_cancelled = true;
+                self.nav.dialog = None;
             }
             MenuAction::SignOut => {
                 external.intent = Some(AccountIntent::SignOut);
@@ -166,7 +167,7 @@ impl MenuRuntime {
     pub(super) fn request_external_connect(&mut self, address: String) {
         if !matches!(
             super::target_for(&address),
-            bridge::contract::ConnectTarget::RakNet(_)
+            bridge::contract::ConnectTarget::Server(_)
         ) {
             self.show_notice(SERVICE_JOINS_UNAVAILABLE);
             return;
@@ -178,12 +179,12 @@ impl MenuRuntime {
         bridge::join_profile::JoinProfile::begin();
         self.remember_session_origin();
         self.remember_retry_target(&address, None, false);
-        self.intents.join = Some(client_state::JoinIntent {
+        self.play.intents.join = Some(client_state::JoinIntent {
             address,
             auth_cache: None,
             local_world: false,
         });
-        self.disconnect_message = None;
+        self.play.disconnect_message = None;
         self.show_connecting();
     }
 }

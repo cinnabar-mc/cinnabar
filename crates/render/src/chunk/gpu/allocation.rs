@@ -3,6 +3,7 @@
 use super::arena::{INITIAL_ARENA_CAPACITIES, INITIAL_INDIRECT_CAPACITY, SharedBiomeRanges};
 use super::telemetry::ArenaMemoryTelemetry;
 use crate::chunk::*;
+use crate::gpu_allocation::{initialize, initialized_buffer};
 
 /// Shared allocation label for identity-offset storage and its recovery telemetry.
 pub(in crate::chunk::gpu) const IDENTITY_VERTEX_OFFSETS_LABEL: &str =
@@ -29,32 +30,6 @@ pub(super) fn terrain_buffer(
     crate::gpu_allocation::buffer(device, &descriptor).map(|buffer| (buffer, true))
 }
 
-/// Validates allocation before touching its initial mapping, then leaves the buffer unmapped.
-fn initialize(buffer: &Buffer, contents: &[u8]) -> Option<()> {
-    buffer
-        .get_mapped_range_mut(..)
-        .ok()?
-        .slice(..contents.len())
-        .copy_from_slice(contents);
-    buffer.unmap();
-    Some(())
-}
-
-/// Creates a nonempty initialized buffer without mapping a failed allocation.
-fn initialized_buffer(device: &RenderDevice, init: &BufferInitDescriptor<'_>) -> Option<Buffer> {
-    let buffer = crate::gpu_allocation::buffer(
-        device,
-        &BufferDescriptor {
-            label: init.label,
-            size: (init.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT),
-            usage: init.usage,
-            mapped_at_creation: true,
-        },
-    )?;
-    initialize(&buffer, init.contents)?;
-    Some(buffer)
-}
-
 /// Checks the minimal indirect allocation before it can be installed in a replacement arena.
 fn initial_indirect_buffer(device: &RenderDevice) -> Option<Buffer> {
     crate::gpu_allocation::buffer(
@@ -63,7 +38,7 @@ fn initial_indirect_buffer(device: &RenderDevice) -> Option<Buffer> {
     )
 }
 
-/// Vertex slot `i` contains `(i, 0)` for CPU-planned draws; GPU culling supplies its own offsets.
+/// Vertex slot `i` contains `(i, 0)` for direct draws; indirect commands supply their own offsets.
 fn identity_vertex_offsets(origin_capacity: usize) -> Vec<u32> {
     let corners = crate::chunk::gpu_cull::model::OFFSET_CORNERS;
     (0..origin_capacity as u32 * corners)
@@ -159,7 +134,12 @@ impl ChunkGpuArena {
                 },
             )?,
             indirect_buffer: initial_indirect_buffer(render_device)?,
-            transparent_indirect_buffer: initial_indirect_buffer(render_device)?,
+            indirect_offset_buffer: crate::gpu_allocation::buffer(
+                render_device,
+                &super::arena::buffers::indirect_offset_buffer_descriptor(
+                    INITIAL_INDIRECT_CAPACITY,
+                ),
+            )?,
             transparent_ref_buffer: crate::gpu_allocation::checked(
                 render_device,
                 "initial terrain reference storage",

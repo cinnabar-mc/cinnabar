@@ -1,5 +1,7 @@
 //! Derives atmosphere frames from clock, weather, sampled profiles, and explicit boss requests.
 
+use std::sync::LazyLock;
+
 use assets::{BiomeVisualProfile, FogMedium, FogProfile, facts::dimension_fallback_biome};
 use meshing::CameraMedium;
 use render_scene::{AtmosphereFrame, SkyKind};
@@ -9,6 +11,12 @@ use super::{
     EnvironmentContext, EnvironmentProfileRoute, WeatherState, WorldClock,
     profile_lookup::find_biome_profile, visual_world_time,
 };
+
+/// Lowest fog layer for powder snow, below a default profile that omits the medium.
+static BUILT_IN_POWDER_SNOW_FOG: LazyLock<FogProfile> = LazyLock::new(|| FogProfile {
+    identifier: "".into(),
+    distances: [render_scene::POWDER_SNOW_FOG].into(),
+});
 
 /// Derives the air-medium atmosphere from server clock and weather state.
 #[must_use]
@@ -127,8 +135,11 @@ pub fn derive_profiled_atmosphere_frame(
         // Air fog profiles use the adjusted render distance in the
         // ordinary above-water route, not the raw packet.
         // The separate native submerged distance admission remains incomplete.
-        let render_distance =
-            render_scene::adjusted_player_render_distance_blocks(context.render_distance_blocks?)?;
+        let mut confirmed = context.render_distance_blocks?;
+        if matches!(requested, FogMedium::Air | FogMedium::Weather) {
+            confirmed = confirmed.max(context.far_horizon_blocks.unwrap_or(0.0));
+        }
+        let render_distance = render_scene::adjusted_player_render_distance_blocks(confirmed)?;
         let camera = [Some(camera_fog?)];
         let layer = samples.as_ref().map_or(&camera[..], |samples| &samples[..]);
         let biome_only = [layer];
@@ -141,9 +152,16 @@ pub fn derive_profiled_atmosphere_frame(
                 .collect();
             &with_server
         };
+        let fallback = if requested == FogMedium::PowderSnow {
+            default_fog
+                .filter(|fog| fog.distance(requested).is_some())
+                .or(Some(&BUILT_IN_POWDER_SNOW_FOG))
+        } else {
+            default_fog
+        };
         assets::resolve_fog_layers(
             layers,
-            default_fog,
+            fallback,
             requested,
             render_distance,
             transition_seconds.filter(|_| requested == FogMedium::Water),
@@ -158,6 +176,9 @@ pub fn derive_profiled_atmosphere_frame(
         ),
         CameraMedium::Water => profiled.with_environment_profile(None, resolve(FogMedium::Water)),
         CameraMedium::Lava => profiled.with_environment_profile(None, resolve(FogMedium::Lava)),
+        CameraMedium::PowderSnow => {
+            profiled.with_environment_profile(None, resolve(FogMedium::PowderSnow))
+        }
     };
     (
         frame,
@@ -228,7 +249,7 @@ where
     state
 }
 
-/// Boss effects respond only in air; water and lava media own their fog
+/// Boss effects respond only in air; water, lava and powder snow own their fog
 /// completely and must not be overridden by a boss flag.
 pub fn apply_boss_environment(
     frame: AtmosphereFrame,
@@ -237,7 +258,7 @@ pub fn apply_boss_environment(
 ) -> AtmosphereFrame {
     match medium {
         CameraMedium::Air => frame.with_boss_environment(state.darken_sky, state.world_fog),
-        CameraMedium::Water | CameraMedium::Lava => frame,
+        CameraMedium::Water | CameraMedium::Lava | CameraMedium::PowderSnow => frame,
     }
 }
 

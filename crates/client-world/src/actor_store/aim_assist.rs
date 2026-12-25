@@ -7,20 +7,20 @@ impl ActorStore {
         &mut self,
         registry: protocol::ActorIdentifierRegistry,
     ) -> ActorApplyResult {
-        let previous_skips = self.actor_identifier_skips;
+        let previous_skips = self.skips.actor_identifier_skips;
         self.apply_entity_bases(&registry);
-        self.actor_identifier_skips += registry.skipped;
+        self.skips.actor_identifier_skips += registry.skipped;
         for actor in self.actors.values_mut() {
             actor.interaction_traits = Self::resolve_actor_interactions(
                 &actor.kind,
-                self.entity_assets.as_deref(),
-                &self.custom_actor_facts,
+                self.facts.entity_assets.as_deref(),
+                &self.facts.custom_actor_facts,
             );
         }
-        if self.actor_identifier_skips != previous_skips {
+        if self.skips.actor_identifier_skips != previous_skips {
             tracing::warn!(
                 "ignored unsupported actor identifiers (total {})",
-                self.actor_identifier_skips
+                self.skips.actor_identifier_skips
             );
         }
         ActorApplyResult::Updated
@@ -42,7 +42,7 @@ impl ActorStore {
                 );
                 match traits {
                     EntityInteractionTraits::Unresolved => custom
-                        .get(identifier)
+                        .get(&*interactions::factory_identifier(identifier))
                         .map_or(EntityInteractionTraits::Unresolved, |fact| {
                             fact.interactions
                         }),
@@ -55,7 +55,9 @@ impl ActorStore {
     /// Custom actor classes and remote-player spectator state are retained at packet admission.
     pub(crate) fn camera_aim_assist_eligible(&self, actor: &ActorSnapshot) -> Option<bool> {
         match &actor.kind {
-            ActorKind::Player { .. } => Some(!actor.is_spectator(self.world_default_game_mode)),
+            ActorKind::Player { .. } => {
+                Some(!actor.is_spectator(self.facts.world_default_game_mode))
+            }
             ActorKind::Entity { .. } => actor.interaction_traits.aim_assist(),
         }
     }
@@ -71,10 +73,10 @@ impl ActorStore {
             protocol::GameModeUpdate::Unknown(_)
                 | protocol::GameModeUpdate::Explicit(protocol::PlayerGameMode::Unknown)
         ) {
-            self.player_game_mode_skips += 1;
+            self.skips.player_game_mode_skips += 1;
             tracing::warn!(
                 "ignored unsupported player game mode (total {})",
-                self.player_game_mode_skips
+                self.skips.player_game_mode_skips
             );
             return;
         }
@@ -90,7 +92,7 @@ impl ActorStore {
 
     /// The world's default game mode, when known.
     pub(crate) const fn world_default_game_mode(&self) -> Option<protocol::PlayerGameMode> {
-        self.world_default_game_mode
+        self.facts.world_default_game_mode
     }
 
     /// The level default is resolved at lookup, so existing default-bound players follow changes.
@@ -99,10 +101,10 @@ impl ActorStore {
             protocol::GameModeUpdate::Explicit(mode)
                 if mode != protocol::PlayerGameMode::Unknown =>
             {
-                self.world_default_game_mode = Some(mode);
+                self.facts.world_default_game_mode = Some(mode);
             }
             protocol::GameModeUpdate::LegacyViewer => {
-                self.world_default_game_mode = None;
+                self.facts.world_default_game_mode = None;
             }
             _ => {}
         }
@@ -175,6 +177,7 @@ mod tests {
         }
         assert_eq!(
             store
+                .facts
                 .custom_actor_facts
                 .get("custom:arrow")
                 .and_then(|fact| fact.interactions.aim_assist()),
@@ -182,6 +185,7 @@ mod tests {
         );
         assert_eq!(
             store
+                .facts
                 .custom_actor_facts
                 .get("custom:mob")
                 .and_then(|fact| fact.interactions.aim_assist()),
@@ -189,22 +193,24 @@ mod tests {
         );
         assert_eq!(
             store
+                .facts
                 .custom_actor_facts
                 .get("custom:unknown")
                 .and_then(|fact| fact.interactions.aim_assist()),
             None
         );
-        assert!(!store.custom_actor_facts.contains_key("minecraft:pig"));
+        assert!(!store.facts.custom_actor_facts.contains_key("minecraft:pig"));
         store.reset_dimension(1, 1, 1);
         assert_eq!(
             store
+                .facts
                 .custom_actor_facts
                 .get("custom:arrow")
                 .and_then(|fact| fact.interactions.aim_assist()),
             Some(false)
         );
         store.begin_session(2, 0);
-        assert!(store.custom_actor_facts.is_empty());
+        assert!(store.facts.custom_actor_facts.is_empty());
     }
     #[test]
     fn interaction_admission_refreshes_earlier_actors_and_preserves_first_base() {
@@ -322,7 +328,7 @@ mod tests {
             Some(false)
         );
         store.apply_player_game_mode(-9, GameModeUpdate::Unknown(99));
-        assert_eq!(store.player_game_mode_skips, 1);
+        assert_eq!(store.skips.player_game_mode_skips, 1);
         assert_eq!(
             store.camera_aim_assist_eligible(store.get(9).unwrap()),
             Some(false)
@@ -339,10 +345,10 @@ mod tests {
         );
         store.reset_dimension(1, 1, 2);
         assert_eq!(
-            store.world_default_game_mode,
+            store.facts.world_default_game_mode,
             Some(PlayerGameMode::Creative)
         );
         store.begin_session(2, 0);
-        assert_eq!(store.world_default_game_mode, None);
+        assert_eq!(store.facts.world_default_game_mode, None);
     }
 }

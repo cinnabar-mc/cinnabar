@@ -16,7 +16,8 @@ use crate::{
     MAX_TOUCH_CONTACTS, MovementButtons, PhysicalControl, ReleaseReason, TouchControlLayout,
     axes::{
         axis_is_positive, clamp_vector, directional_axis, merged_touch_movement, mouse_axis_value,
-        radial_deadzone, scale_look_axis, synthesize_directions, touch_control_strength,
+        radial_deadzone, scale_look_axis, steering_touch, synthesize_directions,
+        touch_control_strength, touch_dpad_direction,
     },
 };
 
@@ -56,6 +57,8 @@ pub struct SemanticInputRouter {
     preferred_input_mode: Option<InputMode>,
     input_activity_sequence: u64,
     touch_layout: TouchControlLayout,
+    /// Contact id of the finger steering the player.
+    steering_touch: Option<u64>,
     activity_watermark: u64,
     previous_frame: DeviceFrame,
     quarantined_controls: Vec<QuarantinedControl>,
@@ -83,6 +86,7 @@ impl Default for SemanticInputRouter {
             preferred_input_mode: None,
             input_activity_sequence: 0,
             touch_layout: TouchControlLayout::default(),
+            steering_touch: None,
             activity_watermark: 0,
             previous_frame: DeviceFrame::default(),
             quarantined_controls: Vec::new(),
@@ -274,6 +278,10 @@ impl SemanticInputRouter {
         } else {
             self.sample(&filtered, input_mode)
         };
+        self.steering_touch = (input_mode == InputMode::Touch
+            && self.context == InputContext::Gameplay)
+            .then(|| steering_touch(&filtered, self.steering_touch))
+            .flatten();
         let ordered = self.finalize_desktop_events(&frame, input_mode, &mut sample);
         let admitted_desktop = self.finalize_desktop_admission(&frame, input_mode, &mut sample);
         let mut phases = [ActionPhase::default(); Action::COUNT];
@@ -346,6 +354,7 @@ impl SemanticInputRouter {
             raw_movement: sample.raw,
             analogue_movement: sample.analogue,
             movement_buttons: sample.movement_buttons,
+            touch_steering: self.steering_touch.is_some(),
             look_delta: sample.look_delta,
             input_mode: self.input_mode,
             phases,
@@ -385,7 +394,31 @@ impl SemanticInputRouter {
         }
     }
 
+    /// Test physical input before movement overrides can replace the player's axes or buttons.
+    fn non_touch_devices_idle(&self, frame: &DeviceFrame) -> bool {
+        frame.keyboard_mouse.as_ref().is_none_or(|keyboard| {
+            keyboard.keys.is_empty()
+                && keyboard.mouse_buttons.is_empty()
+                && keyboard.mouse_motion == [0.0; 2]
+                && keyboard.key_edges == Default::default()
+                && keyboard.mouse_edges == Default::default()
+        }) && frame
+            .desktop_events
+            .as_ref()
+            .is_none_or(|events| events.events().is_empty() && !events.overflowed())
+            && evaluate_controller_state(frame.controllers.iter(), &self.settings).is_neutral()
+    }
+
     fn selected_input_mode(&self, frame: &DeviceFrame) -> (InputMode, u64) {
+        // Touch has no idle sample. A connected but neutral device must not take over
+        // when the last finger lifts, even across a UI focus change.
+        if self.input_mode == InputMode::Touch
+            && self.preferred_input_mode != Some(InputMode::KeyboardMouse)
+            && frame.touches.is_empty()
+            && self.non_touch_devices_idle(frame)
+        {
+            return (InputMode::Touch, self.input_activity_sequence);
+        }
         let keyboard = frame
             .keyboard_mouse
             .as_ref()
@@ -609,7 +642,13 @@ impl SemanticInputRouter {
         };
         if input_mode == InputMode::Touch && self.context == InputContext::Gameplay {
             movement = touch_movement;
-            analogue = touch_movement;
+            // The D-pad is a digital control, so its direction is not an analogue vector.
+            if let Some(direction) = touch_dpad_direction(frame) {
+                movement_buttons = MovementButtons::from_dpad(direction);
+                analogue = [0.0; 2];
+            } else {
+                analogue = touch_movement;
+            }
             synthesize_directions(
                 &mut strengths,
                 movement,
@@ -626,13 +665,11 @@ impl SemanticInputRouter {
             strengths[Action::LookRight as usize] - strengths[Action::LookLeft as usize],
             strengths[Action::LookDown as usize] - strengths[Action::LookUp as usize],
         ];
-        // Mouse look stays in device counts; the camera applies vanilla's sensitivity curve.
+        // Mouse look stays in device counts and stick look in deflection; the camera applies
+        // vanilla's sensitivity curve.
         let (sensitivity, invert_y) = match input_mode {
             InputMode::KeyboardMouse => (1.0, self.settings.invert_mouse_y),
-            InputMode::GamePad => (
-                self.settings.gamepad_look_sensitivity,
-                self.settings.invert_gamepad_y,
-            ),
+            InputMode::GamePad => (1.0, self.settings.invert_gamepad_y),
             InputMode::Touch => (self.settings.touch_look_sensitivity, false),
         };
         if invert_y {

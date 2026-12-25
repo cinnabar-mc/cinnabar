@@ -1,5 +1,5 @@
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::IntoScheduleConfigs;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use std::path::PathBuf;
 
@@ -13,6 +13,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 use server_experience::{policy::Choice, session::State, trust::Settings};
+use session_scope::{SessionScopeExt, SessionScoped};
 
 use client_extensions::server_experiences::consent::{can_disable, chrome};
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
@@ -39,7 +40,40 @@ pub(super) struct ExperienceService {
     )>,
 }
 
+impl SessionScoped for ExperienceService {
+    /// Stops guest code and the download here, as the ended value is freed later on another thread.
+    /// The generation stays old so `drive` still sees the change and clears the consent chrome.
+    fn next_session(&mut self) -> Self {
+        self.live = None;
+        self.download = None;
+        Self {
+            settings: self.settings.take(),
+            generation: self.generation,
+            ..Self::new(
+                std::mem::take(&mut self.settings_path),
+                std::mem::take(&mut self.cache_root),
+            )
+        }
+    }
+}
+
 impl ExperienceService {
+    /// A service with no deployment, which reads its settings on the first offer.
+    fn new(settings_path: PathBuf, cache_root: PathBuf) -> Self {
+        Self {
+            settings_path,
+            cache_root,
+            settings: None,
+            generation: 0,
+            attempted: false,
+            deployment: None,
+            download: None,
+            live: None,
+            items: Default::default(),
+            hotbar: None,
+        }
+    }
+
     /// Drops every old helper and contribution before another signed deployment can run.
     fn select_deployment(&mut self, grant: &server_experience::negotiation::Grant) -> bool {
         let selected = (grant.session.clone(), grant.offer.digest.clone());
@@ -76,34 +110,30 @@ pub(crate) fn configure(app: &mut App) {
             .before(ClientFrameSet::UiPublication)
             .before(crate::environment::update_atmosphere_frame),
     );
+    app.add_systems(
+        Update,
+        super::drawing::publish_actor_outlines
+            .after(client_state::ModCameraInputSet)
+            .after(ClientFrameSet::SemanticFinalize)
+            .before(ClientFrameSet::ActorPreparation),
+    );
     let menu = app.world().resource::<MenuRuntime>();
     let settings_path = menu.experience_settings_path();
     let cache_root = menu.experience_cache_dir();
-    app.insert_resource(ExperienceService {
-        settings_path,
-        cache_root,
-        settings: None,
-        generation: 0,
-        attempted: false,
-        deployment: None,
-        download: None,
-        live: None,
-        items: Default::default(),
-        hotbar: None,
-    })
-    .add_systems(
-        Update,
-        (
-            share_items,
-            drive.before(client_state::ExperienceInputSet),
-            modal_hotbar.before(client_state::ExperienceInputSet),
-            present_media.after(client_state::ExperienceInputSet),
-        )
-            .chain()
-            .before(ClientFrameSet::SemanticSample)
-            .after(ClientFrameSet::RawInput)
-            .after(crate::runtime::world::drain_committed_ui_before_authority),
-    );
+    app.insert_session_resource(ExperienceService::new(settings_path, cache_root))
+        .add_systems(
+            Update,
+            (
+                share_items,
+                drive.before(client_state::ExperienceInputSet),
+                modal_hotbar.before(client_state::ExperienceInputSet),
+                present_media.after(client_state::ExperienceInputSet),
+            )
+                .chain()
+                .before(ClientFrameSet::SemanticSample)
+                .after(ClientFrameSet::RawInput)
+                .after(crate::runtime::world::drain_committed_ui_before_authority),
+        );
 }
 
 /// Hands the session's items to the client parts when one may read them.
@@ -167,7 +197,7 @@ fn drive(
     mut presentation: ResMut<UiPresentationResource>,
     network: Res<NetworkHandle<PackApplication>>,
     drawing: super::drawing::Frame,
-    fatal_error: Res<crate::runtime::shutdown::FatalError>,
+    fatal_error: Res<session_world::FatalError>,
     windows: Query<&Window, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -188,7 +218,7 @@ fn drive(
     let idle_state = match idle.session.state {
         State::Inert => {
             !(fatal_error.0.is_some()
-                || world.transfer_notice.is_some()
+                || world.connection.transfer_notice.is_some()
                 || network.experience_failed())
         }
         State::Disabled => true,
@@ -215,14 +245,10 @@ fn drive(
     let extension = &mut runtime.session.experiences;
     if service.generation != generation {
         service.generation = generation;
-        service.deployment = None;
-        service.attempted = false;
-        service.download = None;
-        service.live = None;
         let _ = presentation.mod_ui_mut().set_experience_chrome(None, false);
     }
     if fatal_error.0.is_some()
-        || world.transfer_notice.is_some()
+        || world.connection.transfer_notice.is_some()
         || network.experience_failed()
         || presentation.mod_ui().experience_chrome_failed()
     {

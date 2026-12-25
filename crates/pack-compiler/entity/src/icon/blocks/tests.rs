@@ -31,6 +31,46 @@ fn crystal_icons_use_the_native_world_binding_unless_carried_art_is_present() {
     }
 }
 
+/// Vanilla declares icicle with a sound alone and no block textures, so its inventory
+/// icon comes from the item atlas sprite instead of resolving block artwork.
+#[test]
+fn sound_only_icicle_icons_use_the_item_atlas_instead_of_block_art() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{"icicle":{"sound":"icicle"}}"#,
+        r#"{"texture_data":{
+            "icicle_top":{"textures":"textures/blocks/icicle_top"},
+            "icicle_side":{"textures":"textures/blocks/icicle_side"},
+            "icicle_tip":{"textures":"textures/blocks/icicle_tip"},
+            "icicle_frustrum":{"textures":"textures/blocks/icicle_frustrum"},
+            "icicle_middle":{"textures":"textures/blocks/icicle_middle"},
+            "icicle_base":{"textures":"textures/blocks/icicle_base"},
+            "icicle_tip_merge":{"textures":"textures/blocks/icicle_tip_merge"}
+        }}"#,
+        "[]",
+    );
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let world = RuntimeAssets::diagnostic();
+    let mut seen = 0;
+    for record in blocks
+        .records
+        .iter()
+        .filter(|record| record.name.as_ref() == "minecraft:icicle")
+    {
+        seen += 1;
+        let visual = BlockVisualId(record.sequential_id);
+        assert!(blocks.is_flat(&world, visual), "{}", record.canonical_state);
+        assert_eq!(
+            blocks.texture_path(visual),
+            None,
+            "{}",
+            record.canonical_state
+        );
+    }
+    assert_eq!(seen, 20, "one flat icon per state");
+}
+
 #[test]
 fn nether_vine_icons_use_stems_instead_of_growing_tips() {
     let root = tempfile::tempdir().unwrap();

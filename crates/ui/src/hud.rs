@@ -322,6 +322,8 @@ pub struct HudStore {
     /// The subtitle shown at the last presentation tick, restored when a queued update is
     /// cancelled before it is shown.
     presented_subtitle: Option<TimedText>,
+    /// The title and subtitle a clear took off screen, which pack bindings still read.
+    cleared_texts: Option<[Arc<str>; 2]>,
     actionbar: Option<TimedText>,
     popup: Option<TimedText>,
     jukebox_popup: Option<TimedText>,
@@ -430,14 +432,22 @@ impl HudStore {
             .filter(|text| text.visible_at(self.presentation_millis))
     }
 
-    /// Latest title input for pack bindings, retained until an explicit clear or reset.
+    /// The latest title for pack bindings, kept after its fade or a clear until the next title.
     pub fn title_text(&self) -> &str {
-        self.title.as_ref().map_or("", |text| text.text.as_ref())
+        self.latest_text(&self.title, 0)
     }
 
-    /// The subtitle of the latest title, kept after its fade and replaced by the next title.
+    /// The subtitle of the latest title, kept as long as that title.
     pub fn subtitle_text(&self) -> &str {
-        self.subtitle.as_ref().map_or("", |text| text.text.as_ref())
+        self.latest_text(&self.subtitle, 1)
+    }
+
+    fn latest_text<'a>(&'a self, current: &'a Option<TimedText>, cleared: usize) -> &'a str {
+        match (current, &self.cleared_texts) {
+            (Some(text), _) => &text.text,
+            (None, Some(texts)) => &texts[cleared],
+            (None, None) => "",
+        }
     }
 
     pub fn toasts(&self) -> &VecDeque<Toast> {
@@ -478,14 +488,18 @@ impl HudStore {
     }
 
     /// Shows a new title with the pending subtitle, or with none: a subtitle never carries over
-    /// from an earlier title.
+    /// from an earlier title. An empty title leaves the shown title and the pending subtitle.
     pub fn set_title(&mut self, text: Arc<str>, fifo_sequence: u64, now_millis: u64) {
+        if text.is_empty() {
+            return;
+        }
         let title = TimedText::new(text, fifo_sequence, now_millis, self.durations);
         self.subtitle = self
             .pending_subtitle
             .clone()
             .map(|(text, sequence)| title.with_text(text, sequence));
         self.title = Some(title);
+        self.cleared_texts = None;
         self.title_since_tick = true;
     }
 
@@ -508,7 +522,11 @@ impl HudStore {
         self.pending_subtitle = Some((text, fifo_sequence));
     }
 
+    /// Replaces the action bar message; an empty one leaves the current message to fade.
     pub fn set_actionbar(&mut self, text: Arc<str>, fifo_sequence: u64, now_millis: u64) {
+        if text.is_empty() {
+            return;
+        }
         self.actionbar = Some(TimedText::new(
             text,
             fifo_sequence,
@@ -554,6 +572,9 @@ impl HudStore {
     }
 
     pub fn clear_titles(&mut self) {
+        if self.title.is_some() {
+            self.cleared_texts = Some([self.title_text().into(), self.subtitle_text().into()]);
+        }
         self.title = None;
         self.subtitle = None;
         self.pending_subtitle = None;

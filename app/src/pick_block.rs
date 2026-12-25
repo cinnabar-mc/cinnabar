@@ -1,23 +1,23 @@
 //! Middle-click picking asks the server for the selected block or actor.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Res, ResMut, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerGameMode;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::{interaction_authority::observe_block_ray_using, runtime::world::ClientWorld},
-    client_interaction::{
-        mining::hand_interaction_selection, movement::PhysicsCollisionRegistries,
-    },
+    client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
-    gameplay::mining::{creative_reach, protocol_input_mode, survival_reach},
+    gameplay::mining::{
+        creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
+    },
+    session_world::{ClientWorld, interaction_authority::observe_block_ray_using},
 };
 
 #[derive(SystemParam)]
@@ -89,17 +89,19 @@ fn observe(
     ) else {
         return None;
     };
-    if let (Some(stream), Some(ray)) = (context.client_world.stream.as_ref(), origin.outbound_ray())
+    if let (Some(stream), Some(ray)) = (context.client_world.stream(), origin.outbound_ray())
         && let Some(unique_id) = gameplay::melee::actor_pick_unique_id(
             stream.authority(),
             ray.origin().to_array(),
             ray.direction().to_array(),
-            reach,
+            gameplay::melee::TargetRange::for_player(
+                player_runtime.facts.game_mode_capabilities(),
+                input_mode,
+            ),
             observed
                 .value
                 .as_ref()
                 .map(|observed| observed.hit_distance()),
-            stream.authority().local_mount_unique_id(),
         )
     {
         return Some(PickAttempt {

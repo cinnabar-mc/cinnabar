@@ -22,8 +22,8 @@ entities and items; `BiomeUniforms` and the `BIOME_*`/`CAT_*`/`PPT_*` macros des
 biomes; `sky_fog` and `BiomeColors` give Java's sky and fog colours.
 
 Every client build includes the experimental shader-pack renderer. Shaders start Off;
-pack loading and GPU pipeline creation wait until a pack is selected. `plan.md` lists
-the remaining gaps.
+pack loading and GPU pipeline creation wait until a pack is selected. The
+[rendering ledger](../../docs/evidence/gates/rendering.toml) lists the remaining gaps.
 
 The client runs `shaderpack-worker` (`crates/shaderpack-worker`) beside the core as a
 disposable CPU compiler process; `make play` and every package build it. It is separate from

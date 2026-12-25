@@ -120,6 +120,175 @@ fn normal(packet: Packet) -> Vec<InventoryActionObservation> {
     transaction.actions
 }
 
+/// One action's source, window and slot, then the item id and count it takes from and to.
+type Leg = (InventorySourceKind, Option<i8>, u32, (i32, u16), (i32, u16));
+
+const EMPTY: (i32, u16) = (0, 0);
+const CURSOR_WINDOW: Option<i8> = Some(protocol::UI_INVENTORY_WINDOW_ID as i8);
+
+/// Flushes the one queued transaction as its legs.
+fn legs(ledger: &mut PlayerInventoryLedger) -> Vec<Leg> {
+    let mut packets = flush(ledger);
+    assert_eq!(packets.len(), 1);
+    normal(packets.remove(0))
+        .into_iter()
+        .map(|action| {
+            (
+                action.source,
+                action.container_id,
+                action.slot,
+                (action.from_item.network_id, action.from_item.count),
+                (action.to_item.network_id, action.to_item.count),
+            )
+        })
+        .collect()
+}
+
+/// An open personal inventory in Creative whose catalog lists apples as entry 44.
+fn creative() -> PlayerInventoryLedger {
+    let mut ledger = ready();
+    ledger.set_permissions(InventoryPermissions {
+        creative: true,
+        instabuild: Some(true),
+    });
+    ledger.apply(&InventoryEvent::Creative(protocol::CreativeContentEvent {
+        groups: Arc::from([]),
+        items: Arc::from([protocol::CreativeItem {
+            creative_network_id: 44,
+            stack: stack(6, 1),
+            group: 0,
+        }]),
+        skipped: 0,
+    }));
+    open(&mut ledger);
+    ledger
+}
+
+/// A server that owns no inventory ignores item stack requests, so catalog clicks must leave as
+/// transactions, and the created stack must stay usable by the clicks after it.
+#[test]
+fn legacy_creative_take_place_and_delete_balance_against_the_catalog() {
+    use InventorySourceKind::{Container, Creative};
+    let mut ledger = creative();
+    ledger
+        .begin_creative_take(44, CreativeDestination::Cursor, None)
+        .unwrap();
+    assert_eq!(
+        legs(&mut ledger),
+        [
+            (Container, CURSOR_WINDOW, 0, EMPTY, (6, 64)),
+            (
+                Creative,
+                None,
+                protocol::CREATIVE_CREATE_SLOT,
+                (6, 64),
+                EMPTY
+            ),
+        ]
+    );
+    ledger.begin_place_count(1, 60).unwrap();
+    assert_eq!(
+        legs(&mut ledger),
+        [
+            (Container, CURSOR_WINDOW, 0, (6, 64), (6, 4)),
+            (Container, Some(0), 1, EMPTY, (6, 60)),
+        ]
+    );
+    ledger.begin_destroy_cursor(Some(1)).unwrap();
+    assert_eq!(
+        legs(&mut ledger),
+        [
+            (Container, CURSOR_WINDOW, 0, (6, 4), (6, 3)),
+            (
+                Creative,
+                None,
+                protocol::CREATIVE_DELETE_SLOT,
+                EMPTY,
+                (6, 1)
+            ),
+        ]
+    );
+    ledger.begin_destroy_cursor(None).unwrap();
+    assert_eq!(
+        legs(&mut ledger),
+        [
+            (Container, CURSOR_WINDOW, 0, (6, 3), EMPTY),
+            (
+                Creative,
+                None,
+                protocol::CREATIVE_DELETE_SLOT,
+                EMPTY,
+                (6, 3)
+            ),
+        ]
+    );
+    assert!(ledger.cursor_stack().is_none());
+    assert_eq!(ledger.displayed_stack(1).unwrap().count, 60);
+    assert_eq!(ledger.pending_request_count(), 0);
+    assert!(!ledger.resync_required());
+}
+
+#[test]
+fn legacy_creative_take_reaches_a_slot_or_the_world_without_the_cursor() {
+    use InventorySourceKind::{Container, Creative, World};
+    let mut ledger = creative();
+    ledger
+        .begin_creative_take(44, CreativeDestination::Player(4), Some(5))
+        .unwrap();
+    assert_eq!(
+        legs(&mut ledger),
+        [
+            (Container, Some(0), 4, EMPTY, (6, 5)),
+            (
+                Creative,
+                None,
+                protocol::CREATIVE_CREATE_SLOT,
+                (6, 5),
+                EMPTY
+            ),
+        ]
+    );
+    ledger
+        .begin_creative_take(44, CreativeDestination::Drop, Some(1))
+        .unwrap();
+    assert_eq!(
+        legs(&mut ledger),
+        [
+            (World, None, 0, EMPTY, (6, 1)),
+            (
+                Creative,
+                None,
+                protocol::CREATIVE_CREATE_SLOT,
+                (6, 1),
+                EMPTY
+            ),
+        ]
+    );
+    assert!(ledger.cursor_stack().is_none());
+    assert_eq!(ledger.displayed_stack(4).unwrap().count, 5);
+    assert_eq!(ledger.pending_request_count(), 0);
+}
+
+/// The creation ability alone does not let a transaction draw on the catalog.
+#[test]
+fn legacy_catalog_transactions_need_the_creative_game_mode() {
+    let mut ledger = creative();
+    ledger.begin_take_count(0, 5).unwrap();
+    flush(&mut ledger);
+    ledger.set_permissions(InventoryPermissions {
+        creative: false,
+        instabuild: Some(true),
+    });
+    for refused in [
+        ledger.begin_creative_take(44, CreativeDestination::Player(4), None),
+        ledger.begin_destroy_cursor(None),
+    ] {
+        assert_eq!(refused, Err(InventoryGestureError::LegacyActionUnavailable));
+    }
+    assert_eq!(ledger.pending_request_count(), 0);
+    assert_eq!(ledger.cursor_stack().unwrap().count, 5);
+}
+
 #[test]
 fn legacy_personal_inventory_uses_the_open_and_close_handshake() {
     let mut ledger = ready();

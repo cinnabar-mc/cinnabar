@@ -2,7 +2,7 @@
 //! view the renderers draw from.
 
 mod settings;
-pub use settings::SettingsInteraction;
+pub use settings::{SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     MenuAction, MenuDialog, MenuField, MenuList, MenuScreen, MenuServerTab, auth::AuthState,
+    flow::MenuInputOwner,
 };
 use ui::IconRef;
 
@@ -105,6 +106,9 @@ pub const EXPERIENCE_ADDRESS_PREFIX: &str = bridge::contract::GATHERING_TARGET_P
 
 /// Marks an address as the friend world hosted by this XUID.
 pub const FRIEND_ADDRESS_PREFIX: &str = bridge::contract::FRIEND_TARGET_PREFIX;
+
+/// Marks an address as the LAN world with this NetherNet network ID.
+pub const LAN_ADDRESS_PREFIX: &str = bridge::contract::LAN_TARGET_PREFIX;
 
 /// Marks a Realm's join target, followed by its service id.
 pub const REALM_ADDRESS_PREFIX: &str = bridge::contract::REALM_TARGET_PREFIX;
@@ -226,11 +230,8 @@ pub struct MenuFeeds {
     pub selected_saved: Option<usize>,
     /// The Realm the Realms tab's details show.
     pub selected_realm: Option<usize>,
-    /// RakNet pongs keyed by the address the row joins.
+    /// Server statuses keyed by the address the row joins.
     pub pings: HashMap<String, PingInfo>,
-    /// The info panel's description and news are expanded past "read more".
-    pub description_expanded: bool,
-    pub news_expanded: bool,
     pub home: MenuHome,
     /// The join the progress screen reports while connecting.
     pub join: JoinProgress,
@@ -355,14 +356,13 @@ impl JoinProgress {
 }
 
 /// The start screen's service data: messaging tile art, inbox and invite
-/// counts, the live event button and the rendered persona head.
+/// counts and the rendered persona head.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuHome {
     pub play_art: Option<ButtonArt>,
     pub inbox_unread: u32,
     pub inbox_counts: std::collections::BTreeMap<usize, u32>,
     pub realm_invites: u32,
-    pub live_event: Option<LiveEventCard>,
     pub persona_head: String,
     /// Inbox messages, newest first as the service lists them.
     pub inbox: Vec<InboxItem>,
@@ -393,25 +393,9 @@ pub struct ButtonArt {
     pub banner: String,
 }
 
-/// The live gathering the start screen's event button leads to.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct LiveEventCard {
-    pub button_text: String,
-    pub caption: String,
-    pub countdown: bool,
-    pub start_unix: i64,
-    pub badge_path: String,
-    pub address: String,
-    pub route_to_servers: bool,
-}
-
 impl MenuFeeds {
-    /// Show another featured server; its panel opens collapsed.
+    /// Show another featured server.
     pub fn select(&mut self, index: usize) {
-        if self.selected_featured != Some(index) {
-            self.description_expanded = false;
-            self.news_expanded = false;
-        }
         self.selected_featured = Some(index);
         self.selected_saved = None;
     }
@@ -420,13 +404,6 @@ impl MenuFeeds {
     pub fn select_saved(&mut self, index: usize) {
         self.selected_saved = Some(index);
         self.selected_featured = None;
-    }
-
-    pub fn toggle_read_more(&mut self, section: u8) {
-        match section {
-            0 => self.description_expanded = !self.description_expanded,
-            _ => self.news_expanded = !self.news_expanded,
-        }
     }
 }
 
@@ -448,6 +425,21 @@ pub struct MenuFriendCard {
     pub xuid: String,
     /// The world's player limit; zero when the host did not publish one.
     pub max_members: u32,
+}
+
+/// One world found on the local network.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct MenuLanCard {
+    pub level_name: String,
+    /// The host's name, usually its player name.
+    pub server_name: String,
+    /// The advertised game mode, such as Survival.
+    pub game_mode: String,
+    pub hardcore: bool,
+    /// The player count line, such as `1/8 players`.
+    pub players: String,
+    /// What joins it: `LAN_ADDRESS_PREFIX` and its network ID.
+    pub address: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -509,6 +501,7 @@ pub struct MenuView {
     pub shader_pack_removing: Option<std::sync::Arc<str>>,
     /// A picked shader-pack import is open or copying; another waits until it finishes.
     pub shader_pack_importing: bool,
+    pub shader_catalog: super::shader_catalog::View,
     /// The requested pack while shader-pack mode is active, even if discovery no longer lists it.
     pub shader_pack: Option<String>,
     /// The highlighted renderer or shader-pack choice; `None` while the selected shader pack is missing.
@@ -519,13 +512,14 @@ pub struct MenuView {
     pub renderer_issue: Option<super::shader_pack_status::PackIssue>,
     /// The render host is still loading the selected shader pack.
     pub shader_pack_loading: bool,
-    /// Session VSync forced by a launch flag; the saved toggle is shown locked to it.
-    pub vsync_override: Option<bool>,
+    pub vsync: VsyncView,
     pub display_name: String,
     pub servers: MenuList<SavedServer>,
     pub featured: MenuList<MenuServerCard>,
     pub realms: MenuList<MenuRealmCard>,
     pub friends: MenuList<MenuFriendCard>,
+    /// Worlds on the local network, listed after friends' worlds.
+    pub lan_worlds: MenuList<MenuLanCard>,
     pub featured_icon: Option<IconRef>,
     pub realm_icon: Option<IconRef>,
     pub friend_icon: Option<IconRef>,
@@ -560,6 +554,7 @@ pub struct MenuView {
     pub settings: SettingsInteraction,
     pub settings_options: std::sync::Arc<super::settings_options::SettingsOptions>,
     pub storage: std::sync::Arc<super::settings_storage::StorageView>,
+    pub settings_transfer: super::settings_transfer::SettingsTransferView,
     pub language_choices: std::sync::Arc<[(String, String)]>,
     pub feeds: MenuFeeds,
     /// The open local world is hosted for Xbox friends, so the pause screen offers invites.
@@ -709,11 +704,9 @@ impl MenuView {
 
     /// The oldest Discord join request's sender, asked in a popup once no other popup is up.
     pub fn join_request_prompt(&self) -> Option<&str> {
-        self.join_request.as_deref().filter(|_| {
-            self.dialog.is_none()
-                && !self.sign_in_prompt_open()
-                && self.server_trust_prompt().is_none()
-        })
+        self.join_request
+            .as_deref()
+            .filter(|_| self.input_owner() == MenuInputOwner::JoinRequest)
     }
 
     /// Whether Settings lists `section`: Server only over a world, Game only in the host's world.
@@ -731,27 +724,12 @@ impl MenuView {
 
     /// Whether a popup draws over the screen and takes its input.
     pub fn popup_open(&self) -> bool {
-        self.dialog.is_some()
-            || self.sign_in_prompt_open()
-            || self.server_trust_prompt().is_some()
-            || self.join_request.is_some()
-            || self.dressing_room.editor.is_some()
+        self.input_owner().is_popup() || self.dressing_room.editor.is_some()
     }
 
     /// The standalone sign-in prompt replaces the route until it finishes or is cancelled.
     pub fn sign_in_prompt_open(&self) -> bool {
-        self.dialog.is_none()
-            && !self.connecting
-            && self.local.progress.is_none()
-            && self.disconnect_message.is_none()
-            && (self.auth_state.awaiting_browser()
-                || (self.sign_in_requested
-                    && matches!(self.auth_state, AuthState::Checking | AuthState::Failed(_))))
-    }
-
-    /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.
-    pub fn auth_state_awaiting_browser(&self) -> bool {
-        self.auth_state.awaiting_browser()
+        self.input_owner() == MenuInputOwner::SignIn
     }
 
     /// Creates the empty home view used before host settings and service feeds are loaded.
@@ -798,17 +776,19 @@ impl MenuView {
             shader_packs_revision: 0,
             shader_pack_removing: None,
             shader_pack_importing: false,
+            shader_catalog: Default::default(),
             shader_pack: None,
             renderer: Some(super::RendererChoice::Vanilla),
             shader_options_available: false,
             renderer_issue: None,
             shader_pack_loading: false,
-            vsync_override: None,
+            vsync: VsyncView::default(),
             display_name,
             servers: MenuList::default(),
             featured: MenuList::default(),
             realms: MenuList::default(),
             friends: MenuList::default(),
+            lan_worlds: MenuList::default(),
             featured_icon: None,
             realm_icon: None,
             friend_icon: None,
@@ -837,6 +817,7 @@ impl MenuView {
             settings: SettingsInteraction::default(),
             settings_options: Default::default(),
             storage: Default::default(),
+            settings_transfer: Default::default(),
             language_choices: Default::default(),
             feeds: Default::default(),
             hosting: false,

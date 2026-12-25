@@ -24,6 +24,7 @@ mod frame_boundary;
 fn app_fixture(capacity: usize) -> (App, client_session::CapturedPackets) {
     let (mut world, _) = selection_fixture();
     world.init_resource::<bevy::input::mouse::AccumulatedMouseScroll>();
+    world.init_resource::<client_state::RuntimeSettings>();
     set_hotbar_stack(&mut world, 2, None);
     let (network, captured) =
         NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(capacity);
@@ -83,8 +84,8 @@ fn fill(app: &App, slots: usize) {
 /// Removes the fixture actor through world ingress while leaving its block ray intact.
 fn remove_actor(world: &mut World) {
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(
@@ -122,10 +123,8 @@ fn ordered_mouse_review_refused_air_press_expires_before_item_maintenance() {
     remove_actor(app.world_mut());
     item_use_tests::hold_snowball(app.world_mut());
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     fill(&app, 2);
@@ -390,10 +389,8 @@ fn ordered_mouse_review_overflow_drains_an_accepted_block_stop_before_neutral_re
         .facts
         .publish_player_game_mode(PlayerGameMode::Creative);
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let records = assets::read_registry_for_protocol(
             assets::pinned_block_registry_bytes(),
             assets::active_content_registry_protocol(),
@@ -566,10 +563,8 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_pick() {
     assert!(!crate::ordered_interactions::pending(app.world()));
     captured.drain();
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     frame(&mut app);
@@ -601,12 +596,9 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_use() {
             .find(|r| r.name.as_ref() == "minecraft:stone")
             .unwrap()
             .sequential_id;
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
         client
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .predict_block([4, 2, 6], 0, stone);
     }
@@ -616,10 +608,8 @@ fn ordered_mouse_review_changed_world_cancels_a_frozen_block_use() {
     assert!(!crate::ordered_interactions::pending(app.world()));
     captured.drain();
     {
-        let mut client = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     frame(&mut app);

@@ -56,6 +56,17 @@ pub(super) fn animation_view(
         })
 }
 
+/// Stops animating non-players past the drawn entity distance; players are unaffected.
+pub(super) fn limit_entities(
+    view: actor_animation::ActorAnimationView,
+    distance: render_api::EntityDistance,
+) -> actor_animation::ActorAnimationView {
+    actor_animation::ActorAnimationView {
+        entity_radius: distance.scale(view.entity_radius),
+        ..view
+    }
+}
+
 /// The last animation view with the camera it was built from; an unchanged camera reuses it.
 #[derive(Default)]
 pub(super) struct AnimationViewMemo(

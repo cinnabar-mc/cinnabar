@@ -4,22 +4,23 @@ use crate::acceptance::AcceptanceRun;
 use ::acceptance::AcceptanceRun;
 use web_time::Instant;
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
+    math::DVec3,
     prelude::{EulerRot, Res, ResMut, Time, Vec3},
     time::Real,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerInputMode;
 use semantic_input::Action;
 use {
-    crate::runtime::world::ClientWorld,
     client_presentation::{
         camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
         local_player::LocalViewPose,
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
+    session_world::ClientWorld,
 };
 
 use client_interaction::movement::{
@@ -79,9 +80,10 @@ pub(crate) fn advance_local_physics(
         return;
     }
     settle_passed_through_vehicle(&mut client_world, &physics);
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(session) = client_world.session.as_ref() else {
         return;
     };
+    let stream = &session.stream;
     let semantic = input.snapshot();
     let active = semantic.is_some();
     let input_mode = semantic.map_or(PlayerInputMode::Mouse, |snapshot| {
@@ -95,10 +97,10 @@ pub(crate) fn advance_local_physics(
     let raw_movement = input.raw_movement();
     let analogue_movement = input.analogue_movement();
     let (bevy_yaw, bevy_pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
-    let yaw = gameplay::movement::wire_yaw(180.0 - bevy_yaw.to_degrees());
+    let yaw = sim::wrap_degrees(180.0 - bevy_yaw.to_degrees());
     let facts = gameplay::movement::local_facts::read(
         player.as_deref().map(|player| &**player),
-        &client_interaction::movement::world_view::GameplayWorldView(stream),
+        stream.authority(),
         interaction
             .item_use
             .as_deref()
@@ -138,6 +140,7 @@ pub(crate) fn advance_local_physics(
         analogue_movement,
         movement_buttons: semantic
             .map_or_else(Default::default, |snapshot| snapshot.movement_buttons),
+        touch_steering: semantic.is_some_and(|snapshot| snapshot.touch_steering),
         yaw,
         pitch: -bevy_pitch.to_degrees(),
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
@@ -145,20 +148,24 @@ pub(crate) fn advance_local_physics(
         jump: input.phase(Action::Jump),
         sprint: input.phase(Action::Sprint),
         sneak: input.phase(Action::Sneak),
-        toggle_sprint: gameplay.toggle_sprint,
+        fly_up_slow: input.phase(Action::FlyUpSlow),
+        fly_down_slow: input.phase(Action::FlyDownSlow),
+        toggle_sprint: gameplay.toggle_sprint
+            || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sprint),
         always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,
-        toggle_sneak: gameplay.toggle_sneak,
+        toggle_sneak: gameplay.toggle_sneak
+            || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sneak),
         facts,
         item_use_modifier: interaction
             .item_use
             .as_deref()
             .and_then(|item_use| item_use.movement_modifier()),
-        hold: (client_world.dimension_transfer.active() || client_world.respawn.input_held()).then(
-            || gameplay::movement::PhysicsFrameHold {
+        hold: (session.dimension_transfer.active() || session.respawn.input_held()).then(|| {
+            gameplay::movement::PhysicsFrameHold {
                 registry: collisions.registry(stream.network_id_mode()).identity(),
-                withhold_input: client_world.respawn.input_held(),
-            },
-        ),
+                withhold_input: session.respawn.input_held(),
+            }
+        }),
     };
     let spectating = settings
         .spectator
@@ -179,6 +186,8 @@ pub(crate) fn advance_local_physics(
         frame.jump = Default::default();
         frame.sprint = Default::default();
         frame.sneak = Default::default();
+        frame.fly_up_slow = Default::default();
+        frame.fly_down_slow = Default::default();
         frame.always_sprint = false;
         frame.toggle_sprint = false;
         frame.toggle_sneak = false;
@@ -187,15 +196,16 @@ pub(crate) fn advance_local_physics(
     // Transport pausing simulation, or a dismount waiting for seated movement already
     // produced (decided for the whole frame by `decide_frame_ticks`), runs no ticks.
     if !movement_ticker.can_advance_physics_frame() || locals.holds_ticks() {
-        // Retain presses and publish the pose while no tick runs.
+        // Retain presses, end touch's sprint and publish the pose while no tick runs.
         locals.observe_dismount(&frame, movement_ticker.session_generation());
+        locals.observe_touch(&frame);
         publish_physics_view(&mut physics, &mut view);
         return;
     }
-    let world = super::collision_world(
+    let world = session_world::colliders::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     );
     // The client gets the player off a mount it places them beside before the frame's ticks;
     // the server moves riders off any other mount once it has the request.
@@ -231,6 +241,8 @@ pub(crate) fn advance_local_physics(
             return;
         };
         world
+    } else if physics.may_spin() {
+        world.with_mobs(super::mob_boxes(stream))
     } else {
         world
     };
@@ -279,25 +291,26 @@ pub(super) fn leave_local_mount<'a>(
     collisions: &'a PhysicsCollisionRegistries,
     physics: &LocalPhysicsController,
 ) -> Option<sim::PaletteWorld<'a>> {
-    client_world.stream.as_mut()?.leave_local_mount();
+    client_world.stream_mut()?.leave_local_mount();
     settle_passed_through_vehicle(client_world, physics);
     let client_world: &'a ClientWorld = client_world;
-    let stream = client_world.stream.as_ref()?;
-    Some(super::collision_world(
+    let session = client_world.session.as_ref()?;
+    let stream = &session.stream;
+    Some(session_world::colliders::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     ))
 }
 
 /// Makes movement collide again with the vehicle the player got off once the player's box no
-/// longer overlaps it, past face contact; until then a player left at its seat is not lifted
-/// out on top of it.
+/// longer overlaps it, past face contact; until then a player placed inside the vehicle's box
+/// is not pushed out of it.
 pub(super) fn settle_passed_through_vehicle(
     client_world: &mut ClientWorld,
     physics: &LocalPhysicsController,
 ) {
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     let Some((min, max)) = stream.authority().local_passed_through_vehicle_bounds() else {
@@ -316,15 +329,19 @@ pub(super) fn settle_passed_through_vehicle(
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
 fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
     if let Some([yaw, pitch]) = physics.take_eased_rotation() {
-        view.set_rotation(crate::runtime::telemetry::bedrock_camera_rotation(
-            yaw, pitch,
-        ));
+        view.set_rotation(session_world::bedrock_camera_rotation(yaw, pitch));
     }
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),
         physics.render_feet_position(),
     ) {
         view.set_subject_position(Vec3::from_array(eye), Vec3::from_array(feet));
+    }
+    if let (Some(eye), Some(feet)) = (
+        physics.exact_render_eye_position(),
+        physics.exact_render_feet_position(),
+    ) {
+        view.set_exact_subject_position(DVec3::from_array(eye), DVec3::from_array(feet));
     }
 }
 
@@ -351,7 +368,7 @@ mod tests {
         let position = [0.5, 2.620_01, 0.5];
         let mut physics = super::LocalPhysicsController::default();
         physics.reanchor_network_position(position, 100, true);
-        assert!(physics.start_server_movement_lerp(position, true, &Air));
+        assert!(physics.start_server_movement_lerp(position, true, Default::default(), &Air));
         physics.set_server_movement_lerp_rotation([90.0, 30.0]);
         let frame = physics.advance(
             simulation_clock::TICK_DURATION,
@@ -361,14 +378,50 @@ mod tests {
         assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
         let mut view = super::LocalViewPose::default();
         super::publish_physics_view(&mut physics, &mut view);
-        assert!(view.rotation().abs_diff_eq(
-            crate::runtime::telemetry::bedrock_camera_rotation(30.0, 10.0),
-            0.0001
-        ));
-        let mouse_rotation = crate::runtime::telemetry::bedrock_camera_rotation(35.0, 12.0);
+        assert!(
+            view.rotation()
+                .abs_diff_eq(session_world::bedrock_camera_rotation(30.0, 10.0), 0.0001)
+        );
+        let mouse_rotation = session_world::bedrock_camera_rotation(35.0, 12.0);
         view.set_rotation(mouse_rotation);
         super::publish_physics_view(&mut physics, &mut view);
         assert_eq!(view.rotation(), mouse_rotation);
+    }
+
+    /// The published view keeps what 32-bit rounding takes from a player far from the origin and
+    /// leaves the rounded eye and feet, which picks and packets read, as physics reports them.
+    #[test]
+    fn a_physics_view_far_from_the_origin_keeps_its_exact_position() {
+        let mut physics = super::LocalPhysicsController::default();
+        physics.reanchor_network_position([150_000.5, 2.620_01, -150_000.5], 100, true);
+        let input = sim::MovementInput {
+            forward: 1.0,
+            yaw_degrees: 30.0,
+            ..sim::MovementInput::default()
+        };
+        let mut view = super::LocalViewPose::default();
+        let mut largest = 0.0_f64;
+        for _ in 0..40 {
+            physics.advance(Duration::from_millis(11), input, &Air);
+            super::publish_physics_view(&mut physics, &mut view);
+            let (eye, feet) = (view.eye_translation(), view.feet_translation());
+            assert_eq!(Some(eye.to_array()), physics.render_eye_position());
+            assert_eq!(Some(feet.to_array()), physics.render_feet_position());
+            let exact = physics.exact_render_eye_position().unwrap();
+            let exact_feet = physics.exact_render_feet_position().unwrap();
+            assert!(view.exact_eye_translation().distance(exact.into()) < 1.0e-6);
+            let drawn_feet = feet.as_dvec3() + view.feet_remainder(feet).as_dvec3();
+            assert!(drawn_feet.distance(exact_feet.into()) < 1.0e-6);
+            largest = largest.max(eye.as_dvec3().distance(exact.into()));
+        }
+        assert!(largest > 0.005, "the rounded eye alone is off by {largest}");
+        // Another sample's feet, or a view placed by something else, has nothing to add.
+        assert_eq!(view.feet_remainder(super::Vec3::ZERO), super::Vec3::ZERO);
+        view.set_eye_translation(super::Vec3::splat(150_000.0));
+        assert_eq!(
+            view.exact_eye_translation(),
+            view.eye_translation().as_dvec3()
+        );
     }
 
     /// One forward walking frame under `settings` with no sprint key input.

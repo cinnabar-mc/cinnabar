@@ -514,15 +514,55 @@ func TestRekeyFallbackWritesTheOutputChecksumSidecar(t *testing.T) {
 	}
 }
 
-func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
+// buildRegistrygen compiles the command so tests can check its exit statuses.
+func buildRegistrygen(t *testing.T) string {
+	t.Helper()
 	binary := filepath.Join(t.TempDir(), "registrygen")
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", binary, ".")
+	// A race-enabled program sleeps for a second as it exits, in every case below.
+	build := exec.Command("go", "build", "-race=false", "-o", binary, ".")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build registrygen: %v\n%s", err, output)
 	}
+	return binary
+}
+
+// Standalone modes must refuse a biome output they would otherwise ignore, before writing anything.
+func TestStandaloneModesRejectBiomeOutput(t *testing.T) {
+	binary := buildRegistrygen(t)
+	data := filepath.Join("..", "..", "crates", "assets", "data")
+	for _, test := range []struct {
+		name string
+		args func(output string) []string
+	}{
+		{"fallback filter", func(output string) []string {
+			return []string{
+				"-fallback-in", filepath.Join("..", "..", "crates", "pack-compiler", "data", "vanilla-fallback-v1001.bin"),
+				"-fallback-breg", filepath.Join(data, "block-registry-v1001.bin"), "-fallback-out", output,
+			}
+		}},
+		{"block items", func(output string) []string {
+			return []string{"-block-item-breg", filepath.Join(data, "block-registry-v2259.bin"), "-block-item-out", output}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			args := append(test.args(filepath.Join(dir, "output")), "-biome-out", filepath.Join(dir, "biomes.bin"))
+			command := exec.Command(binary, args...)
+			if output, err := command.CombinedOutput(); commandExitCode(err) != 2 {
+				t.Fatalf("exit = %d, want 2: %s", commandExitCode(err), output)
+			}
+			if written, err := os.ReadDir(dir); err != nil || len(written) != 0 {
+				t.Fatalf("rejected run wrote %v (%v)", written, err)
+			}
+		})
+	}
+}
+
+func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
+	binary := buildRegistrygen(t)
 	dir := t.TempDir()
 	inputPath := filepath.Join(dir, "input.bin")
 	legacyPath := filepath.Join(dir, "legacy.bin")
@@ -553,8 +593,8 @@ func TestFallbackRekeyCommandModeIsMutuallyExclusive(t *testing.T) {
 		{name: "lone optional flag", args: []string{"-fallback-rekey-manifest", filepath.Join(dir, "manifest.json")}, want: 2},
 		{name: "foreign block-mode output", args: withForeign("-out", filepath.Join(dir, "foreign.bin")), want: 2},
 		{name: "foreign filter-mode input", args: withForeign("-fallback-in", inputPath), want: 2},
-		{name: "foreign refresh-bindings switch", args: withForeign("-refresh-bindings"), want: 2},
-		{name: "foreign physics-mode flag", args: withForeign("-physics-breg", legacyPath), want: 2},
+		{name: "foreign physics-mode flag", args: withForeign("-physics-v2259-breg", legacyPath), want: 2},
+		{name: "no mode selected", args: nil, want: 2},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

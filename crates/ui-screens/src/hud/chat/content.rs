@@ -50,7 +50,7 @@ pub(super) fn preserve_chat_settings_vars(control: &mut RawControl) {
         );
         control.props.insert(
             "line_padding".to_owned(),
-            serde_json::Value::String("($chat_line_spacing - 1)".to_owned()),
+            serde_json::Value::String("(($chat_line_spacing - 1) - .001)".to_owned()),
         );
     }
     for child in &mut control.children {

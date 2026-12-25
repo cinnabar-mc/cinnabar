@@ -279,6 +279,22 @@ void main() {{ float {word}[2] = float[2](0.25, 0.5); gl_FragData[0] = vec4({wor
     }
 }
 
+/// Mobile-oriented packs set default precision for samplers, which desktop GLSL ignores.
+#[test]
+fn default_precision_statements_have_no_effect() {
+    compile_fragment(
+        "#version 330 compatibility
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+uniform sampler2D colortex0;
+in vec2 uv;
+layout(location = 0) out vec4 color;
+void main() { color = texture(colortex0, uv); }
+",
+    );
+}
+
 #[test]
 fn struct_names_reserved_after_the_source_version_compile_at_every_use() {
     for &(word, _) in legacy::RESERVED_SINCE {

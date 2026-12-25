@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 /// Reads the shared UI diagnostic flag once; ordinary rendering never formats a report.
 pub(crate) fn ui_profiling_requested() -> bool {
     static REQUESTED: LazyLock<bool> =
-        LazyLock::new(|| env_compat::var("CINNABAR_GPU_UI").as_deref() == Ok("1"));
+        LazyLock::new(|| std::env::var("CINNABAR_GPU_UI").as_deref() == Ok("1"));
     *REQUESTED
 }
 
@@ -95,21 +95,26 @@ impl GpuTimestamps {
                 && (stage == RuntimeStage::GpuUi || RuntimeStage::GPU_UI.contains(&stage)))
     }
 
-    /// Uses owned queries on Metal, for UI diagnostics, and for detailed terrain culling.
+    /// Uses owned queries for UI diagnostics, and on detailed frames for every Metal pass and for
+    /// terrain culling elsewhere.
     pub(super) fn render_pass(
         &self,
         stage: RuntimeStage,
     ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         let ui_pass = self.ui_categories
             && (stage == RuntimeStage::GpuUi || RuntimeStage::GPU_UI.contains(&stage));
-        if matches!(
+        let culling = matches!(
             stage,
             RuntimeStage::GpuTerrainLate | RuntimeStage::GpuCullRaster
-        ) {
-            if cfg!(target_os = "macos") || !self.pass_detail {
-                return None;
-            }
-        } else if !cfg!(target_os = "macos") && !ui_pass {
+        );
+        // Graph marks time every other pass outside Metal, which cannot place marks between passes.
+        let owned = if cfg!(target_os = "macos") {
+            !culling
+        } else {
+            culling
+        };
+        let timed = ui_pass || (self.pass_detail && owned);
+        if !timed {
             return None;
         }
         let span = self.open_pass(stage)?;

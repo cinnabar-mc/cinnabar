@@ -52,12 +52,12 @@ fn a_data_driven_form_keeps_typing_from_the_sign_beneath_it() {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .insert_resource(client_state::PlayerRuntime(player))
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(Update, drive_sign_editor);
     let window = app
         .world_mut()
@@ -93,12 +93,12 @@ fn a_server_form_keeps_typing_from_the_sign_beneath_it() {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(Update, drive_sign_editor);
     let window = app
         .world_mut()
@@ -133,14 +133,14 @@ fn fill_sign(block: &str, font: bool) -> [String; SIGN_LINES] {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(Update, drive_sign_editor);
     if font {
         app.insert_resource(BlockEntityFont(fixture_font()))
@@ -215,14 +215,14 @@ fn software_return_advances_the_sign_line() {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(Update, drive_sign_editor);
     let window = app
         .world_mut()

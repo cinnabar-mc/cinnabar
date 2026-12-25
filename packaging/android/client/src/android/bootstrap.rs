@@ -39,6 +39,7 @@ static SETUP: Mutex<()> = Mutex::new(());
     reason = "the library loads before any logging exists, so stderr is the only sink"
 )]
 pub unsafe extern "system" fn JNI_OnLoad(vm: *mut jni::sys::JavaVM, _: *mut c_void) -> jint {
+    // SAFETY: Android passes its live VM while loading this library.
     let registered = unsafe { JavaVM::from_raw(vm) }.and_then(|vm| {
         let class = format!(
             "{}/BootstrapActivity",

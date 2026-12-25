@@ -59,6 +59,78 @@ fn sounds() -> Vec<mod_host::SoundContext> {
     ]
 }
 
+#[test]
+fn an_audio_only_guest_can_play_from_frame_but_not_init() {
+    let directory = tempfile::tempdir().unwrap();
+    let probe = Probe {
+        init: "call $play",
+        extra: "call $play",
+        ..Probe::new("random.orb", 1000, 0.5)
+    };
+    let mut host = ModHost::load_with_grants(
+        &probe.write(directory.path()),
+        ModGrants {
+            audio: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(host.take_sounds().is_empty());
+    host.frame(false).unwrap();
+    assert_eq!(host.take_sounds().len(), 1);
+    assert!(host.take_sounds().is_empty());
+}
+
+#[test]
+fn sound_requests_cross_the_component_boundary_only_once_after_success() {
+    let failed = Probe {
+        extra: "call $play unreachable",
+        ..Probe::new("failed", 1000, 0.5)
+    };
+    let played = Probe {
+        extra: "call $play",
+        ..Probe::new("random.orb", 6000, -0.5)
+    };
+    let (mut hosts, _, failures) = run(&[failed, played], 1);
+    assert_eq!(failures, [0]);
+    assert!(!hosts.has_sound_handlers());
+    assert_eq!(
+        hosts.take_sounds().collect::<Vec<_>>(),
+        [mod_host::ModSound {
+            name: "random.orb".into(),
+            volume: 0.5,
+            pitch: 1.25,
+        }]
+    );
+    assert!(hosts.take_sounds().next().is_none());
+}
+
+#[test]
+fn a_burst_from_earlier_mods_cannot_crowd_out_another_mods_first_sound() {
+    let burst = "call $play ".repeat(mod_api::MAX_SOUNDS_PER_FRAME);
+    let count = mod_api::TOTAL_SOUNDS_PER_FRAME.div_ceil(mod_api::MAX_SOUNDS_PER_FRAME);
+    let labels: Vec<_> = (0..count).map(|i| format!("burst.{i}")).collect();
+    let mut probes: Vec<_> = labels
+        .iter()
+        .map(|label| Probe {
+            extra: &burst,
+            ..Probe::new(label, 1000, 0.5)
+        })
+        .collect();
+    probes.push(Probe {
+        extra: "call $play",
+        ..Probe::new("last", 6000, -0.5)
+    });
+    let (mut hosts, _, failures) = run(&probes, 1);
+    assert!(failures.is_empty());
+    let sounds: Vec<_> = hosts.take_sounds().collect();
+    assert_eq!(sounds.len(), mod_api::TOTAL_SOUNDS_PER_FRAME);
+    for probe in &probes {
+        assert!(sounds[..probes.len()].iter().any(|s| s.name == probe.label));
+    }
+    assert!(hosts.take_sounds().next().is_none());
+}
+
 /// A later handler sees an earlier cancellation and cannot undo it.
 #[test]
 fn sound_cancellation_is_sticky_across_components() {

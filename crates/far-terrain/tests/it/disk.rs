@@ -1,9 +1,9 @@
 use far_terrain::{
-    ColumnPos, DiskBounds, DiskCache, DiskEvent, NamespaceKey, RegionPos, ServerKey, Versioned,
-    decode_region, encode_region, region_index,
+    ColumnPos, ColumnSummary, DiskBounds, DiskCache, DiskEvent, NamespaceKey, RegionPos, ServerKey,
+    Versioned, decode_region, encode_region, region_index,
 };
 
-use crate::summary::hilly;
+use crate::summary::{hilly, raised};
 
 fn namespace(destination: &str) -> NamespaceKey {
     NamespaceKey {
@@ -11,7 +11,6 @@ fn namespace(destination: &str) -> NamespaceKey {
         dimension: 0,
         level: 7,
         epoch: 0,
-        resources: [0; 32],
     }
 }
 
@@ -58,26 +57,165 @@ fn server_identity_is_hashed_and_stable() {
     );
 }
 
+/// Directories of the format that kept one namespace per pack name no namespace now.
 #[test]
-fn namespace_directories_keep_resource_identity_and_read_the_legacy_layout() {
-    let base = namespace("remote:a:1");
-    assert_eq!(base.directory(), "0.0000000000000007.0");
-    for resources in [[0; 32], [0xab; 32]] {
-        let key = NamespaceKey { resources, ..base };
-        assert_eq!(NamespaceKey::parse(key.server, &key.directory()), Some(key));
-        assert_eq!(key.world().namespace(key.epoch), key);
+fn namespace_directories_round_trip_and_reject_other_layouts() {
+    let key = namespace("remote:a:1");
+    assert_eq!(key.directory(), "0.0000000000000007.0");
+    assert_eq!(NamespaceKey::parse(key.server, &key.directory()), Some(key));
+    assert_eq!(key.world().namespace(key.epoch), key);
+    for suffix in ["", "0", &"ab".repeat(32)] {
+        let directory = format!("{}.{suffix}", key.directory());
+        assert!(NamespaceKey::parse(key.server, &directory).is_none());
     }
-    for suffix in [
-        "",
-        "ab",
-        &"AB".repeat(32),
-        &"gg".repeat(32),
-        &format!("{}.extra", "ab".repeat(32)),
-    ] {
-        assert!(
-            NamespaceKey::parse(base.server, &format!("{}.{suffix}", base.directory())).is_none()
-        );
+}
+
+/// Appends the integrity trailer every region format ends with.
+fn sealed(mut bytes: Vec<u8>) -> Vec<u8> {
+    let checksum = xxhash_rust::xxh64::xxh64(&bytes, 0);
+    bytes.extend_from_slice(&checksum.to_le_bytes());
+    bytes
+}
+
+/// A well-formed format 1 region holding one column.
+fn format_1_region() -> Vec<u8> {
+    let column = [1_u8, 0x63, 0, 0];
+    let mut bytes = b"CNBRLOD3".to_vec();
+    bytes.extend_from_slice(&1_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&(column.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&7_u64.to_le_bytes());
+    bytes.extend_from_slice(&1_u64.to_le_bytes());
+    bytes.extend_from_slice(&column);
+    sealed(bytes)
+}
+
+/// Format 1 files read as missing, are deleted wherever they lie, and never block a write.
+#[test]
+fn format_1_regions_are_discarded() {
+    assert!(decode_region(&format_1_region()).is_err());
+    let root = tempfile::tempdir().unwrap();
+    let bounds = DiskBounds {
+        server_cap_bytes: u64::MAX,
+        global_cap_bytes: u64::MAX,
+    };
+    let ns = namespace("remote:a:1");
+    let server = root.path().join(ns.server.to_string());
+    let current = server.join(ns.directory());
+    let per_pack = server.join(format!("{}.{}", ns.directory(), "ab".repeat(32)));
+    let regions = [0, 1, 2].map(|x| RegionPos { x, z: 0 });
+    for directory in [&current, &per_pack] {
+        std::fs::create_dir_all(directory).unwrap();
+        for region in regions {
+            std::fs::write(directory.join(region.file_name()), format_1_region()).unwrap();
+        }
     }
+    let disk = DiskCache::spawn(root.path().to_owned(), bounds).unwrap();
+    disk.load(ns, regions[0]);
+    assert!(loaded(&disk).is_empty());
+    assert!(!current.join(regions[0].file_name()).exists());
+
+    let summary = Versioned {
+        version: 1,
+        summary: hilly().encode(),
+    };
+    disk.write(ns, regions[1], vec![(0, summary.clone())]);
+    disk.load(ns, regions[1]);
+    assert_eq!(
+        loaded(&disk),
+        [(ColumnPos::new(32, 0), summary.summary.hash)]
+    );
+    assert!(!current.join(regions[2].file_name()).exists());
+    assert!(!per_pack.exists());
+}
+
+/// Truncated files fail whole, and damage behind a valid checksum never panics.
+#[test]
+fn damaged_regions_are_rejected() {
+    let column = |version: u64| Versioned {
+        version,
+        summary: raised(&hilly(), version as i16).encode(),
+    };
+    let bytes = encode_region(&[(3, column(1)), (900, column(2))]);
+    for length in 0..bytes.len() {
+        assert!(decode_region(&bytes[..length]).is_err(), "{length} bytes");
+    }
+    let content = &bytes[..bytes.len() - 8];
+    for index in 0..content.len() {
+        let mut damaged = content.to_vec();
+        damaged[index] ^= 0xff;
+        for (_, column) in decode_region(&sealed(damaged)).unwrap_or_default() {
+            let _ = ColumnSummary::decode(&column.summary.bytes);
+        }
+        assert!(decode_region(&sealed(content[..index].to_vec())).is_err());
+    }
+}
+
+/// Rolling ground with lakes, trees over the grass and a cave mouth.
+fn terrain(pos: ColumnPos) -> ColumnSummary {
+    use far_terrain::{ColumnSpan, MaterialId, SpanKind, SpanLight};
+    let material = |id: u32| MaterialId::from_network_hash(id.wrapping_mul(0x9e37_79b9));
+    ColumnSummary::from_fn(|x, z| {
+        let (x, z) = (pos.x * 16 + x as i32, pos.z * 16 + z as i32);
+        let height = 66.0
+            + 9.0 * (x as f32 / 37.0).sin() * (z as f32 / 53.0).cos()
+            + 3.0 * (x as f32 / 11.0 + z as f32 / 17.0).sin();
+        let top = height as i16;
+        let span = |min_y, max_y, block| ColumnSpan {
+            min_y,
+            max_y,
+            material: material(block),
+            biome: (x.div_euclid(100) & 3) as u16,
+            light: SpanLight::new(15, 0),
+            kind: SpanKind::Solid,
+        };
+        let mut spans = Vec::new();
+        if top < 62 {
+            spans.push(ColumnSpan {
+                kind: SpanKind::Water,
+                ..span(top + 1, 62, 1)
+            });
+            spans.push(span(16, top, 2));
+        } else {
+            let (tree_x, tree_z) = (x.rem_euclid(13) - 5, z.rem_euclid(11) - 5);
+            if tree_x * tree_x + tree_z * tree_z < 6 {
+                spans.push(span(top + 4, top + 6, 3));
+            }
+            if (x.rem_euclid(90)) < 12 && z.rem_euclid(70) < 9 {
+                spans.push(span(top - 5, top, 4));
+                spans.push(span(16, top - 10, 5));
+            } else {
+                spans.push(span(16, top, if (x ^ z) % 7 == 0 { 6 } else { 4 }));
+            }
+        }
+        spans
+    })
+}
+
+/// A region round-trips and stays within the average the disk cap is planned for.
+#[test]
+fn a_region_of_terrain_stays_within_its_disk_budget() {
+    let region = RegionPos { x: -1, z: 2 };
+    let columns: Vec<_> = (0..1024)
+        .map(|index| {
+            let summary = terrain(region.column(index)).encode();
+            (
+                index,
+                Versioned {
+                    version: 1,
+                    summary,
+                },
+            )
+        })
+        .collect();
+    let bytes = encode_region(&columns);
+    assert_eq!(bytes, encode_region(&columns));
+    assert_eq!(decode_region(&bytes).unwrap(), columns);
+    let average = bytes.len() as u64 / 1024;
+    assert!(
+        average <= far_terrain::config::AVERAGE_SUMMARY_BYTES,
+        "{average} bytes a column"
+    );
 }
 
 fn loaded(disk: &DiskCache) -> Vec<(ColumnPos, u64)> {
@@ -219,11 +357,9 @@ fn region_writes_keep_the_higher_version() {
         version: 9,
         summary: hilly().encode(),
     };
-    let mut flat = hilly();
-    flat.cells_mut()[0].height += 3;
     let older = Versioned {
         version: 4,
-        summary: flat.encode(),
+        summary: raised(&hilly(), 3).encode(),
     };
     disk.write(ns, region, vec![(0, newer.clone())]);
     disk.write(ns, region, vec![(0, older)]);
@@ -244,8 +380,7 @@ fn resolutions_reserve_their_epochs() {
     };
     let disk = DiskCache::spawn(root.path().to_owned(), bounds).unwrap();
     let world = namespace("remote:a:1").world();
-    let mut hilly_probe = hilly();
-    hilly_probe.cells_mut()[0].height += 9;
+    let hilly_probe = raised(&hilly(), 9);
     disk.resolve(
         world,
         1,

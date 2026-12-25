@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use world::{BiomeIds, DecodedBiomeColumn, RawBiomeIds};
+use world::{BiomeIds, ChunkKey, ChunkStore, DecodedBiomeColumn, RawBiomeIds, SubChunkKey};
 
 const DEFAULT: u32 = 1;
 const IDS: RawBiomeIds = RawBiomeIds {
@@ -130,6 +130,50 @@ fn empty_slots_take_the_default_below_and_the_top_layer_above() {
         &column.storage(3).unwrap(),
         &column.storage(4).unwrap()
     ));
+}
+
+#[test]
+fn repeated_top_layers_invalidate_only_when_the_layer_changes() {
+    let column = |section: Vec<u8>| DecodedBiomeColumn::decode(0, 4, &section, &IDS);
+    let border = |bottom: u32, top: u32| {
+        let mut words = vec![0_u32; 128];
+        words[0] = bottom | (top << 15);
+        column(packed(1, &words, 2, &[7, 9]))
+    };
+    let key = ChunkKey::new(0, 0, 0);
+    let changed_from = |old: DecodedBiomeColumn, new: DecodedBiomeColumn| {
+        let mut store = ChunkStore::new();
+        store.commit_biome_column(key, old);
+        let before = [0, 1, 2, 3].map(|y| {
+            store
+                .biome_storage(SubChunkKey::from_chunk(key, y))
+                .unwrap()
+        });
+        let dirty = store.commit_biome_column(key, new);
+        let changed = [0, 1, 2, 3].map(|y| {
+            let after = store
+                .biome_storage(SubChunkKey::from_chunk(key, y))
+                .unwrap();
+            !Arc::ptr_eq(&before[y as usize], &after)
+        });
+        assert_eq!(dirty.is_empty(), changed == [false; 4]);
+        changed
+    };
+
+    assert_eq!(changed_from(border(0, 1), border(0, 1)), [false; 4]);
+    assert_eq!(
+        changed_from(border(0, 1), border(1, 1)),
+        [true, false, false, false]
+    );
+    assert_eq!(changed_from(border(0, 1), border(0, 0)), [true; 4]);
+    assert_eq!(
+        changed_from(column(uniform(7)), border(1, 0)),
+        [true, false, false, false]
+    );
+    assert_eq!(
+        changed_from(column(uniform(7)), column(uniform(9))),
+        [true; 4]
+    );
 }
 
 #[test]

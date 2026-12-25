@@ -21,7 +21,7 @@ fn query_edits_clear_and_category_selection_preserve_saved_options() {
     assert_eq!(menu.view().settings.section, section);
     assert!(menu.view().settings_query.is_empty());
     assert_eq!(menu.view().settings_options, saved);
-    assert!(!menu.settings_dirty);
+    assert!(!menu.preferences.settings_dirty);
 }
 
 /// Opening a result must retain a safe destination for the next navigation confirmation.
@@ -32,7 +32,7 @@ fn category_search_shortcuts_retarget_focus_before_results_disappear() {
 
     for mode in [MenuInputMode::Keyboard, MenuInputMode::Gamepad] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
         menu.activate(MenuAction::SearchSettings);
         menu.edit_text("vsync");
@@ -58,7 +58,7 @@ fn category_search_shortcuts_retarget_focus_before_results_disappear() {
         let saved = menu.view().settings_options;
         menu.activate_focused();
         assert_eq!(menu.view().settings_options, saved);
-        assert!(!menu.settings_dirty);
+        assert!(!menu.preferences.settings_dirty);
     }
 }
 
@@ -74,9 +74,9 @@ fn search_shortcut_pin_locate_and_reset_use_one_live_value() {
     assert!(menu.focus_settings_search());
     menu.edit_text("brightness");
     let id = SettingId::Gamma;
-    menu.settings_apply = false;
+    menu.preferences.settings_apply = false;
     menu.activate(MenuAction::SettingsFavorite(id));
-    assert!(menu.settings_dirty && !menu.settings_apply);
+    assert!(menu.preferences.settings_dirty && !menu.preferences.settings_apply);
     menu.activate(MenuAction::SettingsFilter(SettingsFilter::Favorites));
     menu.activate(MenuAction::SettingsOption(id.index() as u16, 75));
     menu.activate_from_input(MenuAction::SettingsLocate(SettingPanel::VideoGraphics, id));
@@ -264,7 +264,7 @@ fn confirming_a_toggle_search_jump_edits_the_setting_instead_of_pinning_it() {
     let id = SettingId::HideHand;
     for mode in [MenuInputMode::Keyboard, MenuInputMode::Gamepad] {
         let mut menu = MenuRuntime::new(true, 2, "Player".into());
-        menu.input_mode = mode;
+        menu.nav.input_mode = mode;
         menu.activate(MenuAction::Navigate(MenuScreen::Settings));
         menu.activate(MenuAction::SearchSettings);
         menu.edit_text("hide hand");
@@ -309,4 +309,29 @@ fn jumping_after_an_edit_in_the_same_frame_uses_the_live_toggle() {
         menu.view().focused_action,
         Some(MenuAction::SettingsOption(row, 0))
     );
+}
+
+#[test]
+fn video_search_links_open_the_owning_tab_and_expand_advanced() {
+    use launcher::menu::settings_options::layout::{SettingPanel, VideoTab};
+    for &panel in SettingPanel::ALL {
+        let Some(tab) = panel.video_tab() else {
+            continue;
+        };
+        for option in panel.options() {
+            let mut menu = MenuRuntime::new(true, 2, "Player".into());
+            menu.activate(MenuAction::Navigate(MenuScreen::Settings));
+            menu.activate(MenuAction::SettingsTab(VideoTab::Overview));
+            menu.activate(MenuAction::SettingsLocate(panel, option.id));
+            let settings = menu.view().settings;
+            assert_eq!(settings.section, SettingSection::Video.definition().index);
+            assert_eq!(settings.video_tab, tab, "{:?}", option.id);
+            assert_eq!(
+                settings.advanced_graphics,
+                panel == SettingPanel::VideoAdvanced,
+                "{:?}",
+                option.id
+            );
+        }
+    }
 }

@@ -59,39 +59,40 @@ impl UiPresentationRuntime {
     /// Prepares visible skin thumbnails without rasterizing them during a frame.
     pub fn sync_menu_artwork_view(&mut self, view: &MenuView) {
         if self
+            .menu
             .menu_artwork_loader
             .gallery
             .as_ref()
             .is_some_and(|request| {
                 request.matches(
                     view,
-                    &self.menu_skin_thumbnail_indices,
-                    &self.menu_cape_thumbnail_indices,
-                    &self.menu_cosmetic_thumbnail_indices,
-                    &self.menu_preview_model.cosmetics,
+                    &self.menu.menu_skin_thumbnail_indices,
+                    &self.menu.menu_cape_thumbnail_indices,
+                    &self.menu.menu_cosmetic_thumbnail_indices,
+                    &self.preview.menu_preview_model.cosmetics,
                 )
             })
         {
-            if self.menu_artwork_loader.poll() {
+            if self.menu.menu_artwork_loader.poll() {
                 self.rebuild_dynamic_textures();
             }
             return;
         }
         let request = super::request_cache::GalleryRequest::capture(
             view,
-            &self.menu_skin_thumbnail_indices,
-            &self.menu_cape_thumbnail_indices,
-            &self.menu_cosmetic_thumbnail_indices,
-            &self.menu_preview_model.cosmetics,
+            &self.menu.menu_skin_thumbnail_indices,
+            &self.menu.menu_cape_thumbnail_indices,
+            &self.menu.menu_cosmetic_thumbnail_indices,
+            &self.preview.menu_preview_model.cosmetics,
         );
         let skins = if view.screen == MenuScreen::DressingRoom {
             let mut indices: Vec<_> = view.dressing_room.selected.into_iter().collect();
-            for index in &self.menu_skin_thumbnail_indices {
+            for index in &self.menu.menu_skin_thumbnail_indices {
                 if !indices.contains(index) {
                     indices.push(*index);
                 }
             }
-            if self.menu_skin_thumbnail_indices.is_empty() {
+            if self.menu.menu_skin_thumbnail_indices.is_empty() {
                 for index in 0..view.dressing_room.skins.len().min(12) {
                     if !indices.contains(&index) {
                         indices.push(index);
@@ -124,12 +125,12 @@ impl UiPresentationRuntime {
             && view.dressing_room.section == launcher::dressing_room::DressingRoomSection::Capes
         {
             let mut indices: Vec<_> = view.dressing_room.selected_cape.into_iter().collect();
-            for index in &self.menu_cape_thumbnail_indices {
+            for index in &self.menu.menu_cape_thumbnail_indices {
                 if !indices.contains(index) {
                     indices.push(*index);
                 }
             }
-            if self.menu_cape_thumbnail_indices.is_empty() {
+            if self.menu.menu_cape_thumbnail_indices.is_empty() {
                 indices.extend(0..view.dressing_room.capes.len().min(12));
             }
             capes.extend(
@@ -144,23 +145,20 @@ impl UiPresentationRuntime {
             );
         }
         self.sync_artwork_set(ArtworkSet {
-            logo: self.menu_artwork_set.logo.clone(),
+            logo: self.menu.menu_artwork_set.logo.clone(),
             paths: super::view_paths(view),
-            images: super::view_images(view, &self.menu_hit_targets),
-            oversized: self.oversized_ui_textures(),
-            // `sync_artwork_set` keeps the frame-owned priority.
-            drawn_oversized: Default::default(),
+            images: super::view_images(view, &self.menu.menu_hit_targets),
             skins,
             capes,
             cosmetics: super::cosmetic_requests::requested(
-                &self.menu_preview_model.cosmetics,
-                &self.menu_cosmetic_thumbnail_indices,
+                &self.preview.menu_preview_model.cosmetics,
+                &self.menu.menu_cosmetic_thumbnail_indices,
                 view.screen == MenuScreen::DressingRoom
                     && view.dressing_room.section
                         == launcher::dressing_room::DressingRoomSection::Cosmetics,
             ),
         });
-        self.menu_artwork_loader.gallery = request;
+        self.menu.menu_artwork_loader.gallery = request;
     }
 }
 
@@ -223,8 +221,8 @@ mod tests {
             selected_cape: Some(0),
             ..Default::default()
         });
-        presentation.menu_skin_thumbnail_indices = vec![0];
-        presentation.menu_cape_thumbnail_indices = vec![0];
+        presentation.menu.menu_skin_thumbnail_indices = vec![0];
+        presentation.menu.menu_cape_thumbnail_indices = vec![0];
         for section in [DressingRoomSection::Skins, DressingRoomSection::Capes] {
             std::sync::Arc::make_mut(&mut view.dressing_room).section = section;
             presentation.sync_menu_artwork_view(&view);
@@ -247,7 +245,7 @@ mod tests {
         presentation.set_preview_cosmetics(&[equipped]);
         let view = MenuView::new(true, "Fixture".into());
         presentation.sync_menu_artwork_view(&view);
-        let requested: Vec<_> = sources(&presentation.menu_artwork_set)
+        let requested: Vec<_> = sources(&presentation.menu.menu_artwork_set)
             .into_iter()
             .filter_map(|source| match source {
                 Source::Item(item, thumbnail) => Some((item, thumbnail)),
@@ -257,7 +255,7 @@ mod tests {
         assert_eq!(requested, vec![(equipped, false)]);
         presentation.sync_menu_artwork(Vec::new());
         assert!(
-            sources(&presentation.menu_artwork_set)
+            sources(&presentation.menu.menu_artwork_set)
                 .iter()
                 .any(|source| source.key().0 == equipped.texture_key())
         );
@@ -292,14 +290,14 @@ mod tests {
         .into();
         wardrobe.selected = Some(0);
         for shown in [catalog[catalog.len() - 2], equipped] {
-            presentation.menu_cosmetic_thumbnail_indices = vec![
+            presentation.menu.menu_cosmetic_thumbnail_indices = vec![
                 cosmetics::Item::all()
                     .iter()
                     .position(|item| *item == shown)
                     .unwrap(),
             ];
             presentation.sync_menu_artwork_view(&view);
-            let requested = sources(&presentation.menu_artwork_set);
+            let requested = sources(&presentation.menu.menu_artwork_set);
             assert!(requested.len() < super::super::MAX_ARTWORKS);
             assert!(
                 requested
@@ -409,17 +407,17 @@ mod tests {
             selected: Some(0),
             ..Default::default()
         });
-        presentation.menu_skin_thumbnail_indices = vec![98, 99];
+        presentation.menu.menu_skin_thumbnail_indices = vec![98, 99];
         presentation.sync_menu_artwork_view(&view);
-        let keys: Vec<_> = sources(&presentation.menu_artwork_set)
+        let keys: Vec<_> = sources(&presentation.menu.menu_artwork_set)
             .iter()
             .map(Source::key)
             .collect();
         assert_eq!(keys.len(), 3);
         assert!(keys.iter().any(|key| key.0 == thumbnail_key("skin-99")));
-        let before = presentation.menu_artwork_set.clone();
+        let before = presentation.menu.menu_artwork_set.clone();
         presentation.sync_menu_artwork_view(&view);
-        assert!(before.same(&presentation.menu_artwork_set));
+        assert!(before.same(&presentation.menu.menu_artwork_set));
     }
 
     #[test]
@@ -500,7 +498,7 @@ mod tests {
                 .menu_artwork_icon(&thumbnail_key("restored"))
                 .is_some()
         );
-        assert!(presentation.menu_artwork_set.paths.is_empty());
+        assert!(presentation.menu.menu_artwork_set.paths.is_empty());
     }
 
     #[test]

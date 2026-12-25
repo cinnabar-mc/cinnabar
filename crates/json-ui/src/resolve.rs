@@ -2,14 +2,15 @@
 //! `UIResolvedDef` order: `ignored` evaluates in the enclosing scope, then the
 //! control's `$` declarations and selected `variables` blocks form its frame, and
 //! its properties, factory and children resolve in that scope. Base references on
-//! child keys are resolved here because they may be `$var`s only the scope knows.
+//! child keys are resolved here because they may hold `$var`s only the scope knows.
 
 use serde_json::{Map, Value};
 
 use crate::anim;
-use crate::catalog::{Catalog, RawControl, child_controls};
-use crate::env::{Env, evaluate, substitute};
+use crate::catalog::{Catalog, RawControl, child_controls, split_key};
+use crate::env::{Env, evaluate, expand_key, substitute};
 use crate::merge::{Layering, flatten_def, flatten_properties, inherit};
+use crate::pack::texture;
 use crate::tree::{ControlRef, Factory, ResolvedControl};
 
 pub(crate) const MAX_DEPTH: usize = 256;
@@ -174,7 +175,7 @@ impl<'a> Resolver<'a> {
         }
         let children = self.resolve_children(control, env, depth);
         ResolvedControl {
-            name: instance_name(&control.name, env),
+            name: control.name.clone(),
             control_type,
             base: provenance,
             unresolved_base,
@@ -201,7 +202,6 @@ impl<'a> Resolver<'a> {
         control: &RawControl,
     ) {
         properties.remove(anim::GRAPH_KEY);
-        properties.remove(anim::GEOMETRY_KEY);
         let catalog = self.catalog;
         let owner_ns = &control.owner_ns;
         let mut load = |target: &ControlRef| {
@@ -293,8 +293,10 @@ impl<'a> Resolver<'a> {
             } else {
                 child
             };
-            let (mut working, provenance, unresolved) = self.resolve_child_base(child, env);
-            if child.base.is_none() && !child.name.starts_with('$') {
+            let expanded = expand_child_key(child, env);
+            let child = expanded.as_ref().unwrap_or(child);
+            let (mut working, provenance, unresolved) = self.resolve_child_base(child);
+            if child.base.is_none() {
                 working.name = crate::catalog::unqualified(&child.name).to_owned();
             }
             // `ignored` reads the enclosing scope only: the vanilla client
@@ -341,44 +343,21 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Resolve a child's `@base` (literal or `$var`) and merge it under the child.
+    /// Resolve an expanded child's `@base` and merge it under the child.
     fn resolve_child_base(
         &mut self,
         child: &RawControl,
-        env: &Env,
     ) -> (RawControl, Option<ControlRef>, Option<String>) {
-        // A variable child key may supply both its instance name and inherited template.
-        if child.base.is_none()
-            && let Some(Value::String(text)) = child
-                .name
-                .strip_prefix('$')
-                .and_then(|variable| env.get(variable))
-            && let Some((name, reference)) = text.split_once('@')
-        {
-            let mut named = child.clone();
-            named.name = if name.is_empty() {
-                child.reference(reference).name
-            } else {
-                name.to_owned()
-            };
-            named.base = Some(reference.to_owned());
-            return self.resolve_child_base(&named, env);
-        }
-        let Some(base) = &child.base else {
+        let Some(reference) = &child.base else {
             return (child.clone(), None, None);
         };
-        let reference = match base.strip_prefix('$') {
-            Some(variable) => match env.get(variable) {
-                Some(Value::String(text)) => text.clone(),
-                _ => {
-                    let mut cleared = child.clone();
-                    cleared.base = None;
-                    return (cleared, None, Some(base.clone()));
-                }
-            },
-            None => base.clone(),
-        };
-        let base_ref = child.reference(&reference);
+        // The base's leading variable is unset.
+        if reference.starts_with('$') {
+            let mut cleared = child.clone();
+            cleared.base = None;
+            return (cleared, None, Some(reference.clone()));
+        }
+        let base_ref = child.reference(reference);
         match flatten_def(
             self.catalog,
             &base_ref.namespace,
@@ -397,7 +376,7 @@ impl<'a> Resolver<'a> {
                 ));
                 let mut cleared = child.clone();
                 cleared.base = None;
-                (cleared, Some(base_ref), Some(reference))
+                (cleared, Some(base_ref), Some(reference.clone()))
             }
         }
     }
@@ -481,8 +460,8 @@ impl<'a> Resolver<'a> {
                     .is_some_and(|value| !evaluate(value, env).is_null())
             };
             if names("control_name") || names("control_ids") {
-                let name = instance_name(&control.name, env);
-                let factory = self.factory_from(&control.props, Some(name), control, env);
+                let name = Some(control.name.clone());
+                let factory = self.factory_from(&control.props, name, control, env);
                 return (Some(factory), true);
             }
         }
@@ -584,13 +563,17 @@ fn build_properties(
 ) -> std::collections::BTreeMap<String, Value> {
     let mut properties = std::collections::BTreeMap::new();
     for (key, value) in &control.props {
-        if key.starts_with('$') || is_reserved(key) {
+        if key.starts_with('$') || is_reserved(key) || texture::is_layer_key(key) {
             continue;
         }
         if control_ids_consumed && key == "control_ids" {
             continue;
         }
         properties.insert(key.clone(), substitute(value, env, missing));
+    }
+    if let Some(value) = texture::selected(&control.props) {
+        let value = substitute(value, env, missing);
+        properties.insert(texture::PROPERTY.to_owned(), value);
     }
     if control.definition_scope.is_some()
         && let Some(template) = properties.get("grid_item_template").and_then(Value::as_str)
@@ -633,16 +616,25 @@ fn value_string(value: Value) -> Option<String> {
     }
 }
 
-/// An instance name written as a `$var` (`"$tab_view_binding_name@common.toggle"`)
-/// takes the variable's string value; view bindings find the control by it.
-fn instance_name(name: &str, env: &Env) -> String {
-    match name
-        .strip_prefix('$')
-        .and_then(|variable| env.get(variable))
-    {
-        Some(Value::String(value)) => value.clone(),
-        _ => name.to_owned(),
+/// `child` with the `$vars` in its key read from the enclosing scope and the result split
+/// into name and base again; `None` when the key has none.
+fn expand_child_key(child: &RawControl, env: &Env) -> Option<RawControl> {
+    let has_variable = |text: &str| text.contains('$');
+    if !has_variable(&child.name) && !child.base.as_deref().is_some_and(has_variable) {
+        return None;
     }
+    let (name, base) = split_key(&expand_key(&child.key(), env));
+    let mut expanded = child.clone();
+    expanded.name = name;
+    expanded.base = base.filter(|base| !base.is_empty());
+    // A variable holding a whole `@ns.control` key names its instance after the control.
+    if child.base.is_none()
+        && expanded.name.is_empty()
+        && let Some(base) = &expanded.base
+    {
+        expanded.name = child.reference(base).name;
+    }
+    Some(expanded)
 }
 
 #[cfg(test)]

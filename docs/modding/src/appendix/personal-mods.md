@@ -71,6 +71,7 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | Nearby terrain | [Terrain reference](terrain.md) |
 | Block search and fullbright | `terrain.find-blocks` drawn with world drawing; `environment.set-fullbright` |
 | Attack/use filtering | Opt-in `filter-actions` export through `mod_api::filtered_player_mod`; `controls` |
+| Sound playback and filtering | `audio` grants [`gameplay.play-sound`](../reference/gameplay.md#play-sound) for nonempty names using only `[a-z0-9._-]` and [`handle-sound`](../guides/presentation.md#sounds) for cancellation |
 | Remaining callback fuel | WIT `budget`; no grant: it reads only the running callback's own allowance |
 | Modules and features the server turns off | WIT `server-policy`; no grant: it reads only this mod's entries and the shared feature IDs |
 
@@ -335,6 +336,14 @@ to newest. Adding capabilities appends their stable revision while retaining old
 supported entries. Breaking changes remove revisions that can no longer run.
 Local installation still admits binaries through the native compatibility checks.
 
+## Removed packet delay
+
+Updates no longer accept API revisions that exposed `gameplay.set-packet-delay`
+and `gameplay.read-relayed-position`. Mods that import either function or request
+the `packet_delay` grant fail to load. Remove those imports and the grant from the
+mod and rebuild against the current WIT. Saved mod lists discard only the retired
+grant and keep the player's other permissions.
+
 ## Removed observation reads
 
 Three reads that duplicated other imports were removed, retiring earlier revisions.
@@ -368,17 +377,22 @@ even though the version number is unchanged.
 
 ### Movement input
 
-With the `movement` grant, `read_movement_input` returns admitted walking axes and
-jump, sneak and sprint holds before mod output is applied. `set_movement_input`
-accepts a complete replacement walking vector for input remapping and assisted
-controls. Its buttons hold their controls as if bound, so the player's toggle
-sprint, toggle sneak and always-sprint modes still apply. Both axes must be finite and within -1..1.
-The earliest active mod supplying a vector owns it for that frame.
+With the `movement` grant, `set_movement_input` replaces the walking axes a mod
+supplies, for input remapping and assisted controls. An axis left as `None` keeps
+the player's own input. Its buttons hold their controls as if bound, so the
+player's toggle sprint, toggle sneak and always-sprint modes still apply. Supplied
+axes must be finite and within -1..1. The earliest active mod supplying an override
+owns all of it for that frame, including the axes it leaves to the player.
 
-The host preserves camera direction and applies sprint to the supplied movement
-direction. Hunger, item-use, collision, input locks and server authority remain
-in force. The override only operates while focused gameplay owns walking input;
-passing `None`, omitting renewal or unloading restores ordinary controls. Older
+`read_movement_input` returns admitted walking axes and jump, sneak and sprint holds
+before mod output is applied. It is deprecated: leave an axis as `None` instead of
+reading it to supply it again. Components built when both axes were required still
+load. Rebuilding one needs `MovementOverride` with each axis wrapped in `Some`.
+
+The host preserves camera direction. Supplying the forward axis lets sprint apply in
+any direction; otherwise sprint needs ordinary forward input. Hunger, item-use,
+collision, input locks and server authority remain in force. The override only
+operates while focused gameplay owns walking input; passing `None`, omitting renewal or unloading restores ordinary controls. Older
 hosts cannot load components importing these operations.
 
 ## Explicit panel ownership

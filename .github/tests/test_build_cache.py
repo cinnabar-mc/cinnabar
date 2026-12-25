@@ -1,10 +1,12 @@
 """Check artifact reuse, changed-input invalidation, and bounded cache retention."""
 
+import contextlib
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -310,6 +312,13 @@ class RetentionTests(unittest.TestCase):
         cache.prune(self.env)
         self.deleted.assert_not_called()
 
+    def test_saved_entry_near_its_budget_warns(self):
+        for size, warnings in ((26, 0), (27, 1)):
+            self.entries[1]["size_in_bytes"] = size
+            with self.subTest(size=size), contextlib.redirect_stdout(io.StringIO()) as output:
+                cache.prune(self.env)
+            self.assertEqual(output.getvalue().count("::warning"), warnings)
+
     def test_valid_replacement_retires_only_older_entries(self):
         """Validated saves preserve concurrent newer writes and unrelated buckets."""
         self.entries.extend([
@@ -335,7 +344,7 @@ class BudgetTests(unittest.TestCase):
     def test_observed_ci_archives_fit_their_budgets(self):
         """The largest observed Rust and Go archives must survive retention."""
         self.assertLessEqual(3_663_641_777, cache.budget("artifact", "build-v1-rust-Linux-X64-ci-"))
-        self.assertLessEqual(2_555_389_355, cache.budget("artifact", "build-v1-rust-Windows-X64-ci-"))
+        self.assertLessEqual(3_565_271_741, cache.budget("artifact", "build-v1-rust-Windows-X64-ci-"))
         self.assertLessEqual(2_173_649_337, cache.budget("cache", "build-v1-rust-macOS-ARM64-ci-"))
         self.assertLessEqual(857_488_115, cache.budget("artifact", "build-v1-go-Linux-X64-ci-"))
 
@@ -344,6 +353,25 @@ class BudgetTests(unittest.TestCase):
         budgets = json.loads(cache.BUDGETS.read_text())
         self.assertTrue(all(bucket.endswith("-ci-") for bucket in budgets["cache"]))
         self.assertTrue(all(bucket.endswith(("-release-", "-ci-")) for bucket in budgets["artifact"]))
+
+    def test_caches_near_their_budget_are_reported(self):
+        """Without a warning, the first sign of a full budget is a save that fails."""
+        for size, warns in ((0, False), (899, False), (900, True), (1000, True), (1001, False)):
+            with self.subTest(size=size), contextlib.redirect_stdout(io.StringIO()) as output:
+                cache.report_usage("linux", size, 1000)
+            self.assertEqual("::warning title=Cache budget::linux uses" in output.getvalue(), warns)
+
+    def test_ci_lanes_outlive_release_lanes(self):
+        """`preflight-ci` and the other small CI lanes used to expire with the release caches."""
+        action = MODULE.with_name("action.yml").read_text()
+        [suffix, days, otherwise] = re.search(
+            r"^        retention-days: \$\{\{ endsWith\(inputs\.lane, '(.+)'\) && (\d+) \|\| (\d+) \}\}$",
+            action, re.MULTILINE).groups()
+        self.assertEqual((days, otherwise), ("7", "3"))
+        workflows = "".join(path.read_text() for path in (MODULE.parents[2] / "workflows").glob("*.yml"))
+        lanes = {"ci", *re.findall(r"^ +(?:- )?lane: ([\w-]+)$", workflows, re.MULTILINE)}
+        self.assertLessEqual({"preflight-ci", "go-fixtures-ci", "perf-ci", "release"}, lanes)
+        self.assertEqual({lane for lane in lanes if not lane.endswith(suffix)}, {"release"})
 
     def test_unbudgeted_buckets_cannot_be_saved(self):
         with self.assertRaisesRegex(cache.BudgetError, "has no cache budget"):
@@ -513,6 +541,28 @@ class ArchiveTests(unittest.TestCase):
                             for path in profile.rglob("*") if path.is_file()}
                 self.assertEqual(restored, set(kept))
 
+    def test_checkouts_no_lockfile_pins_are_left_out(self):
+        """Every update of a forked dependency would otherwise stay in each cache saved after it."""
+        pinned, fuzz, old = "94c588b" + "a" * 33, "3fa4120" + "b" * 33, "1234567"
+        kept = ["db/bevy-0123/packed-refs", "checkouts/bevy-0123/94c588b/Cargo.toml",
+                "checkouts/wgpu-4567/3fa4120/Cargo.toml"]
+        with tempfile.TemporaryDirectory() as temp:
+            root, home = Path(temp) / "source", Path(temp) / "home/git"
+            (root / "fuzz").mkdir(parents=True)
+            for lock, revision in (("Cargo.lock", pinned), ("fuzz/Cargo.lock", fuzz)):
+                (root / lock).write_text(f'source = "git+https://example.invalid/x?rev={revision}#{revision}"\n')
+            cache.command("git", "init", "-q", cwd=root)
+            self.assertIsNone(cache.pinned_revisions(root), "without tracked lockfiles nothing is stale")
+            cache.command("git", "add", ".", cwd=root)
+            for name in [*kept, f"checkouts/bevy-0123/{old}/Cargo.toml"]:
+                (home / name).parent.mkdir(parents=True, exist_ok=True)
+                (home / name).write_text("x")
+            entries = list(cache.cache_entries([str(home)], None, cache.pinned_revisions(root)))
+            files = {path.relative_to(home).as_posix() for _, _, path, keep in entries if keep and path.is_file()}
+            self.assertEqual(files, set(kept))
+            everything = {path for _, _, path, keep in cache.cache_entries([str(home)]) if keep}
+            self.assertIn(home / f"checkouts/bevy-0123/{old}/Cargo.toml", everything)
+
     def test_missing_or_failed_cargo_messages_keep_every_unit(self):
         """Without a complete record of the build's units, nothing may be pruned."""
         with tempfile.TemporaryDirectory() as temp:
@@ -595,19 +645,8 @@ class ProvenanceTests(unittest.TestCase):
         self.assertFalse(cache.trusted_run({**run, "path": ".github/workflows/package.yml"}, env))
         self.assertFalse(cache.trusted_run({**run, "event": "pull_request"}, env))
         self.assertFalse(cache.trusted_run({**run, "head_branch": "feature"}, env))
-        for workflow in cache.CI_WORKFLOWS | cache.CI_READERS:
+        for workflow in cache.CI_WORKFLOWS:
             self.assertTrue((MODULE.parents[3] / workflow).is_file(), workflow)
-
-    def test_ci_readers_restore_ci_archives_and_nothing_they_saved(self):
-        """An offloaded command starts from dev's CI cache, never from an archive of a maintainer branch."""
-        for reader in cache.CI_READERS:
-            env = {**self.ENV, "CACHE_BUCKET": "build-v1-rust-Linux-X64-ci-",
-                   "GITHUB_WORKFLOW_REF": f"{self.REPOSITORY}/{reader}@refs/heads/offload/1"}
-            for workflow in cache.CI_WORKFLOWS:
-                self.assertTrue(cache.trusted_run(self.run_(path=workflow), env))
-                self.assertFalse(cache.trusted_run(self.run_(path=workflow, head_branch="offload/1"), env))
-            self.assertFalse(cache.trusted_run(self.run_(path=reader), env))
-            self.assertFalse(cache.trusted_run(self.run_(), {**env, "CACHE_BUCKET": "build-v1-rust-Linux-X64-release-"}))
 
     def test_workflows_sharing_ci_caches_set_the_same_compiler_environment(self):
         """Cache keys hash the compiler environment, so a workflow whose `env` drifts restores nothing."""
@@ -620,7 +659,7 @@ class ProvenanceTests(unittest.TestCase):
 
         shared = workflow_env(".github/workflows/ci.yml")
         self.assertTrue(shared)
-        for workflow in cache.CI_WORKFLOWS | cache.CI_READERS:
+        for workflow in cache.CI_WORKFLOWS:
             self.assertEqual(workflow_env(workflow), shared, workflow)
 
     def test_artifact_listing_accepts_attempt_names_and_legacy_names(self):
@@ -703,7 +742,7 @@ class ArtifactRetentionTests(unittest.TestCase):
             env = {"RUNNER_TEMP": temporary, "CACHE_PREFIX": "compiler-", "CACHE_BUCKET": "linux-ci-",
                    "CACHE_PATHS": "source", "GITHUB_RUN_ID": "123"}
             names = []
-            def pack(paths, archive, live=None):
+            def pack(paths, archive, live=None, pinned=None):
                 """Create a small compressed archive without invoking a compiler."""
                 archive.write_bytes(b"archive")
             for attempt in ("1", "2"):
@@ -714,12 +753,26 @@ class ArtifactRetentionTests(unittest.TestCase):
             self.assertNotEqual(*names)
             self.assertTrue(all((Path(temporary) / f"{name}.tar.gz").is_file() for name in names))
 
+    def test_archive_near_its_budget_warns_and_is_still_published(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            env = {"RUNNER_TEMP": temporary, "CACHE_PREFIX": "linux-ci-compiler-", "CACHE_BUCKET": "linux-ci-",
+                   "CACHE_PATHS": "source", "GITHUB_OUTPUT": str(output)}
+            def pack(paths, archive, live=None, pinned=None):
+                """Write a fixture archive at exactly 90% of the allocation."""
+                archive.write_bytes(b"x" * 27)
+            with patch.object(cache, "pack", side_effect=pack), patch.object(cache, "budget", return_value=30), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                cache.pack_artifact(env)
+            self.assertIn("::warning title=Cache budget::", log.getvalue())
+            self.assertIn("archive=", output.read_text())
+
     def test_oversized_archive_is_rejected_before_publication(self):
         """A compressed candidate over budget cannot replace an existing valid archive."""
         with tempfile.TemporaryDirectory() as temporary:
             env = {"RUNNER_TEMP": temporary, "CACHE_PREFIX": "linux-ci-compiler-", "CACHE_BUCKET": "linux-ci-",
                    "CACHE_PATHS": "source"}
-            def pack(paths, archive, live=None):
+            def pack(paths, archive, live=None, pinned=None):
                 """Write an already compressed fixture archive that exceeds the allocation."""
                 archive.write_bytes(b"x" * 31)
             with patch.object(cache, "pack", side_effect=pack), patch.object(cache, "budget", return_value=30), \
@@ -739,6 +792,39 @@ class DeletionTests(unittest.TestCase):
         with patch.object(cache.subprocess, "run", return_value=failing), \
                 self.assertRaises(subprocess.CalledProcessError):
             cache.delete("repos/o/r/actions/caches/1")
+
+
+class MacosWorkflowSaveTests(unittest.TestCase):
+    """ci.yml saves the macOS cache after its tests, one of which builds an example in the checkout."""
+
+    def command_before_save(self):
+        """Return the command of the step just before the save, so nothing can write in between."""
+        workflow = (MODULE.parents[2] / "workflows/ci.yml").read_text()
+        job = workflow.split("\n  rust-tests:\n")[1].split("\n  windows-build:\n")[0]
+        steps = re.findall(r"^      - name: (.+)\n((?:(?!      - ).*\n)*)", job, re.MULTILINE)
+        save = [name for name, _ in steps].index("Save macOS Rust build cache")
+        clean = re.search(r"^        run: (git clean .+)$", steps[save - 1][1], re.MULTILINE)
+        self.assertIsNotNone(clean, "the checkout is not cleaned just before the save")
+        return clean.group(1)
+
+    def test_save_accepts_the_checkout_the_tests_leave(self):
+        """A refused save would leave pull requests with an old cache."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            example = root / "examples/mods/cosmic"
+            example.mkdir(parents=True)
+            (example / "Cargo.toml").write_text("tracked")
+            (root / ".gitignore").write_text("/target/\n")
+            cache.command("git", "init", "-q", cwd=root)
+            cache.command("git", "add", ".", cwd=root)
+            cache.restore_inputs(root)
+            for output in ("dist/cosmic.cmod", ".local/state"):
+                (example / output).parent.mkdir()
+                (example / output).write_text("built")
+            with self.assertRaisesRegex(RuntimeError, "refusing to cache outputs"):
+                cache.verify_inputs(root)
+            subprocess.run(self.command_before_save(), shell=True, cwd=root, check=True)
+            cache.verify_inputs(root)
 
 
 if __name__ == "__main__":

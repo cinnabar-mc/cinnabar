@@ -12,6 +12,8 @@ pub(super) struct Key {
     legacy: bool,
     color: [u32; 4],
     hurt: bool,
+    /// Burning state and fire clock, while the fire tint shows.
+    fire: Option<(bool, Option<u32>)>,
     skin: bool,
     skin_tick: Option<u64>,
 }
@@ -99,8 +101,12 @@ impl Key {
             color: crate::query::tint::default_render_color(evaluator.actor, evaluator.life_tick)
                 .map(f32::to_bits),
             hurt: evaluator.actor.shows_damage(),
+            fire: evaluator
+                .actor
+                .shows_fire()
+                .then(|| (evaluator.actor.is_on_fire(), evaluator.actor.on_fire_time())),
             skin,
-            skin_tick: (skin && !state.skin_layers.is_empty()).then_some(evaluator.life_tick),
+            skin_tick: (skin && !state.skin.layers.is_empty()).then_some(evaluator.life_tick),
         }
     }
 }
@@ -115,12 +121,36 @@ struct Output {
     camera_read: bool,
 }
 
+impl Output {
+    /// Pairs `render`, this output's texture layers, with its other retained results.
+    fn layers<'s>(
+        &self,
+        render: Vec<RenderTextureLayer>,
+        state: &'s ActorRigState,
+    ) -> ActorRenderLayers<'s> {
+        ActorRenderLayers {
+            render: Cow::Owned(render),
+            visibility: self.visibility,
+            skin: self
+                .skin
+                .as_ref()
+                .map_or(Cow::Borrowed(state.skin.layers.as_slice()), |skin| {
+                    Cow::Owned(skin.clone())
+                }),
+            held_item_scale: self.scale,
+            head_rotation: self.head_rotation,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Sample {
     inputs: cache::Inputs,
     key: Option<Key>,
     output: Option<Output>,
     valid: bool,
+    /// Stores samples that [`Self::get`] cannot validate, for [`Self::held`] alone.
+    pub(super) keep: bool,
 }
 
 impl Sample {
@@ -153,6 +183,7 @@ impl Sample {
             key: None,
             output: None,
             valid: false,
+            keep: false,
         }
     }
 
@@ -189,22 +220,23 @@ impl Sample {
             && let Some(output) = &self.output
         {
             render.clone_from(&output.render);
-            return Some(ActorRenderLayers {
-                render: Cow::Owned(std::mem::take(render)),
-                visibility: output.visibility,
-                skin: output
-                    .skin
-                    .as_ref()
-                    .map_or(Cow::Borrowed(state.skin_layers.as_slice()), |skin| {
-                        Cow::Owned(skin.clone())
-                    }),
-                held_item_scale: output.scale,
-                head_rotation: output.head_rotation,
-            });
+            return Some(output.layers(std::mem::take(render), state));
         }
+        self.begin(key);
+        None
+    }
+
+    /// Invalidates the previous output and names the sample about to replace it.
+    pub(super) fn begin(&mut self, key: Key) {
         self.key = Some(key);
         self.valid = false;
-        None
+    }
+
+    /// This tick's last full sample, whatever its inputs read since.
+    pub(super) fn held<'s>(&self, state: &'s ActorRigState) -> Option<ActorRenderLayers<'s>> {
+        let output = self.output.as_ref()?;
+        (self.valid && self.key.is_some_and(|key| key.skin))
+            .then(|| output.layers(output.render.clone(), state))
     }
 
     /// Stores only completed samples; borrowed persona layers remain tick-owned.
@@ -217,7 +249,10 @@ impl Sample {
         head_rotation: Option<HeadRotation>,
         camera_read: bool,
     ) {
-        if !self.inputs.pure() && self.key.as_ref().is_none_or(|key| key.revision.is_none()) {
+        if !self.keep
+            && !self.inputs.pure()
+            && self.key.as_ref().is_none_or(|key| key.revision.is_none())
+        {
             return;
         }
         let output = self.output.get_or_insert_with(|| Output {

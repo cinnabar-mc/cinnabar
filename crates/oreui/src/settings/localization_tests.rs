@@ -49,6 +49,9 @@ fn french_settings_text_preserves_accents_and_punctuation() {
     let cases = [
         ("options.framerateLimit.max", "Illimité"),
         ("options.fullscreen", "Plein écran"),
+        ("Java 1.7", "Java 1.7"),
+        ("Bedrock 1.12", "Bedrock 1.12"),
+        ("Latest Bedrock", "Dernière version de Bedrock"),
         ("options.cinnabar.advanced", "Avancé"),
         ("menu.accessibility.tab.tts.title", "Synthèse vocale"),
         (
@@ -163,6 +166,78 @@ fn mention_target_fallbacks_use_current_chat_labels() {
             expected,
             "{key}"
         );
+    }
+}
+
+/// The wheel toggle has built-in English and French text without a resource-pack catalog.
+#[test]
+fn wheel_hotbar_labels_use_builtin_english_and_french() {
+    let title = "mouse_wheel_hotbar_scrolling";
+    let help = "mouse_wheel_hotbar_scrolling.description";
+    for (locale, expected_title, expected_help) in [
+        (
+            "en_US",
+            "Mouse wheel hotbar scrolling",
+            "Cycle hotbar slots with the mouse wheel. Turn off to ignore wheel input in gameplay.",
+        ),
+        (
+            "fr_FR",
+            "Défilement de la barre d'outils avec la molette",
+            "Alterne les emplacements de la barre d'outils avec la molette. Désactivez cette option pour ignorer la molette pendant le jeu.",
+        ),
+        (
+            "fr_CA",
+            "Défilement de la barre d'outils avec la molette",
+            "Alterne les emplacements de la barre d'outils avec la molette. Désactivez cette option pour ignorer la molette pendant le jeu.",
+        ),
+    ] {
+        assert_eq!(
+            localization::word(title, Some(locale), &|_| None),
+            expected_title,
+            "{locale}"
+        );
+        assert_eq!(
+            localization::word(help, Some(locale), &|_| None),
+            expected_help,
+            "{locale}"
+        );
+    }
+}
+
+/// Locales without built-in text read the toggle's title and help from the active catalog.
+#[test]
+fn wheel_hotbar_row_uses_catalog_text_where_no_builtin_locale_exists() {
+    let translate = |key: &str| match key {
+        "mouse_wheel_hotbar_scrolling" => Some(Arc::<str>::from("Katalog Mausrad")),
+        "mouse_wheel_hotbar_scrolling.description" => Some(Arc::<str>::from("Katalog Hilfe")),
+        _ => None,
+    };
+    for (locale, expected_title, expected_help) in [
+        ("de_DE", "Katalog Mausrad", "Katalog Hilfe"),
+        (
+            "fr_FR",
+            "Défilement de la barre d'outils avec la molette",
+            "Alterne les emplacements de la barre d'outils avec la molette. Désactivez cette option pour ignorer la molette pendant le jeu.",
+        ),
+    ] {
+        let mut view = MenuView::new(true, "Player".into());
+        assert!(Arc::make_mut(&mut view.settings_options).set_language(locale));
+        paint(HashMap::new(), |canvas| {
+            let content = Content {
+                canvas,
+                view: &view,
+                span: [0.0, 1000.0],
+                column_width: 1000.0,
+                y: 0.0,
+                translate: &translate,
+                nested: false,
+            };
+            assert_eq!(
+                content.option_text(SettingId::MouseWheelHotbarScrolling),
+                (expected_title.to_owned(), expected_help.to_owned()),
+                "{locale}"
+            );
+        });
     }
 }
 

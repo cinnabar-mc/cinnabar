@@ -32,11 +32,15 @@ pub struct ShaderPackRequest {
     /// Bumped to reload `pack` from disk. A reload of the shown pack keeps drawing it until
     /// the reloaded pipelines are ready.
     pub revision: u64,
+    /// A comparison asks for `pack`, or for Vanilla while that is `None`. Packs it takes off
+    /// screen stay loaded until a request without this flag.
+    pub preview: bool,
 }
 
 /// The [`ShaderPackRequest::revision`] whose load last finished, ready or failed. Written by
 /// the render host so a reload can tell when its own load has settled, since reloading the
-/// shown pack leaves [`ShaderPackStatus`] at `Ready` throughout.
+/// shown pack leaves [`ShaderPackStatus`] at `Ready` throughout. Loads for a comparison never
+/// write it.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShaderPackSettledRevision(pub u64);
 
@@ -47,6 +51,11 @@ pub struct ShaderPackCompilerExecutable(pub PathBuf);
 /// Diagnostics for programs skipped in a ready pack; empty for a fully supported pack.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShaderPackWarnings(pub String);
+
+/// Whether the ready pack asks for far terrain over its finished frame; every other pack runs
+/// without any. Means nothing unless [`ShaderPackStatus`] is `Ready`.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaderPackFarTerrain(pub bool);
 
 /// Load state of the requested pack, written by the render host.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
@@ -96,8 +105,18 @@ impl ShaderPackLoadProgress {
     /// Stops publishing a completed or cancelled load, leaving late worker updates detached.
     pub fn finish(&mut self) {
         if let Some(counter) = self.counter.take() {
-            counter.cancelled.store(true, Ordering::Relaxed);
+            counter.cancel();
         }
+    }
+
+    /// Stops publishing a load that keeps running out of sight.
+    pub fn set_aside(&mut self) {
+        self.counter = None;
+    }
+
+    /// Publishes a load again after [`Self::set_aside`].
+    pub fn resume(&mut self, counter: Arc<LoadProgress>) {
+        self.counter = Some(counter);
     }
 
     /// Whether a load is running, including reloads that keep the previous pack drawing.
@@ -157,6 +176,11 @@ impl LoadProgress {
         self.pipelines.fetch_add(1 << 32, Ordering::Relaxed);
     }
 
+    /// Signals a retired worker to stop.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
     /// Whether the host has completed or replaced this load and the worker should stop.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
@@ -194,6 +218,9 @@ pub struct ShaderPackDrawnCategories {
     /// Terrain: a section the pack has not expanded yet shows nothing, as Iris draws no
     /// unbuilt section, rather than Vanilla-lit terrain or far-terrain tiles.
     pub terrain: bool,
+    /// Far terrain: left out of the pack's cameras, unless the pack opts into having it drawn
+    /// over its finished frame ([`ShaderPackFarTerrain`]).
+    pub far_terrain: bool,
     pub actors: bool,
     pub block_entities: bool,
     pub hand: bool,

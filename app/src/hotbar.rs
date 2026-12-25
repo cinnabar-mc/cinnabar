@@ -3,14 +3,12 @@
 //! Number keys, the mouse wheel and controller buttons announce the selected slot through
 //! equipment packets. Selection-only input stays local until the next tick's announcement.
 
-use crate::runtime::{
-    network::resource_packs::PackApplication,
-    shutdown::{FatalError, record_fatal_error},
-};
 use bevy::prelude::{Res, ResMut};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_session::PacketSendError;
 use protocol::Packet;
+use session_world::{FatalError, record_fatal_error};
 
 pub(crate) mod ordered;
 
@@ -35,7 +33,14 @@ pub(crate) fn flush_hotbar_selection(
         let phase = input.phases[action as usize];
         phase.pressed || phase.held || phase.released
     });
-    if input.ordered.is_some() || !hand_action {
+    // Borrowing the player mutably with nothing to announce would mark it changed for the UI frame.
+    if input.ordered.is_some()
+        || !hand_action
+        || player_runtime
+            .inventory
+            .pending_hotbar_selection()
+            .is_none()
+    {
         return;
     }
     ordered::flush_existing_with(
@@ -227,7 +232,9 @@ mod tests {
             })
             .insert_resource(NetworkHandle::<PackApplication>::disconnected())
             .insert_resource(FatalError::default());
-        app.init_resource::<client_state::ScreenFocus>();
+        app.init_resource::<client_state::ScreenFocus>()
+            .init_resource::<client_state::RuntimeSettings>()
+            .init_resource::<Time<Real>>();
         app.world_mut()
             .run_system_once(client_shell::menu::screen_focus::publish_screen_focus)
             .unwrap();
@@ -309,7 +316,7 @@ mod tests {
                 2,
                 "Tester".into(),
             ))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(SemanticInputSnapshot::default())
             .insert_resource(AccumulatedMouseScroll {
                 delta: Vec2::new(0.0, -1.0),
@@ -317,7 +324,9 @@ mod tests {
             })
             .insert_resource(NetworkHandle::<PackApplication>::disconnected())
             .insert_resource(FatalError::default());
-        app.init_resource::<client_state::ScreenFocus>();
+        app.init_resource::<client_state::ScreenFocus>()
+            .init_resource::<client_state::RuntimeSettings>()
+            .init_resource::<Time<Real>>();
         app.world_mut()
             .run_system_once(client_shell::menu::screen_focus::publish_screen_focus)
             .unwrap();
@@ -336,7 +345,7 @@ mod tests {
             .world_mut()
             .remove_resource::<UiPresentationResource>()
             .unwrap();
-        (slot, presentation.0)
+        (slot, *presentation.0)
     }
 
     /// A client part's modal screen is a screen like any other: while it is open the wheel and
@@ -411,7 +420,7 @@ mod tests {
 
         assert_eq!(sends, 1);
         assert_eq!(player_runtime.inventory.pending_hotbar_selection(), None);
-        let hand = client_interaction::mining::hand_interaction_selection(&player_runtime)
+        let hand = gameplay::mining::hand_interaction_selection(&player_runtime)
             .expect("the admitted selection releases bare-hand actions");
         assert_eq!(hand.slot, 2);
         assert_eq!(hand.item.network_id(), 0);

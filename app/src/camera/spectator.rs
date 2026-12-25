@@ -4,21 +4,22 @@ use client_presentation::{
     actor_publication::ActorFramePartialTick,
     camera::{
         CameraSettingsAuthority, FlyCamera, ServerCameraView, SpectatorCamera,
-        spectated_player_pose,
+        spectated_player_pose, spectated_player_remainder,
     },
     local_player::LocalViewPose,
 };
 use client_state::{PlayerRuntime, ScreenFocus, SemanticInputSnapshot};
 use gameplay::{
-    melee::{Crosshair, classify_block_hit, pick_actor_by, trim_actor_pick},
+    melee::{Crosshair, TargetRange, classify_block_hit, pick_presented_actor, trim_actor_pick},
     mining::{protocol_input_mode, survival_reach},
     movement::player_pose_eye_drop,
 };
 use protocol::PlayerGameMode::Spectator;
 use protocol_ids::ActorFlag;
+use render_scene::CameraPositionRemainder;
 use semantic_input::Action;
 
-use crate::{block_ray_cache::CachedPickWorld, runtime::world::ClientWorld};
+use session_world::{ClientWorld, WorldSession, block_ray_cache::CachedPickWorld};
 
 #[cfg(test)]
 mod tests;
@@ -50,10 +51,10 @@ pub(super) fn select(
         && !input.phase(Action::Sneak).pressed;
     let target = world
         .as_deref()
-        .filter(|world| allowed && !world.dimension_transfer.active())
+        .filter(|world| allowed && !world.dimension_transfer_active())
         .and_then(|world| {
-            let stream = world.stream.as_ref()?;
-            let authority = stream.authority();
+            let session = world.session.as_ref()?;
+            let authority = session.stream.authority();
             let target = match follow.target {
                 Some(target) => target,
                 None if !focus.menu_visible
@@ -62,8 +63,7 @@ pub(super) fn select(
                     && input.phase(Action::Attack).pressed =>
                 {
                     pick_player(
-                        world,
-                        stream,
+                        session,
                         collisions.as_ref()?,
                         camera.single().ok()?,
                         view.eye_translation(),
@@ -92,16 +92,16 @@ pub(super) fn present(
     partial_tick: Option<Res<ActorFramePartialTick>>,
     settings: Res<CameraSettingsAuthority>,
     server: Res<ServerCameraView>,
-    mut camera: Query<&mut Transform, With<FlyCamera>>,
+    mut camera: Query<(&mut Transform, &mut CameraPositionRemainder), With<FlyCamera>>,
     mut follow: ResMut<SpectatorCamera>,
 ) {
     let Some(target) = follow.target else {
         return;
     };
     let mut next = SpectatorCamera::default();
-    if let Some(stream) = world.as_deref().and_then(|world| world.stream.as_ref())
+    if let Some(stream) = world.as_deref().and_then(|world| world.stream())
         && let Some(actor) = stream.authority().actor(target.runtime_id)
-        && let Ok(mut camera) = camera.single_mut()
+        && let Ok((mut camera, mut remainder)) = camera.single_mut()
     {
         let flag = |flag: ActorFlag| actor_animation::AnimatedActor::flag(actor, flag.wire_value());
         let horizontal = actor.is_gliding()
@@ -120,10 +120,15 @@ pub(super) fn present(
         };
         let alpha = partial_tick.map_or(1.0, |tick| tick.0);
         if let Some(mut pose) = spectated_player_pose(actor, alpha, eye_drop) {
+            let mut exact =
+                pose.translation.as_dvec3() + spectated_player_remainder(actor, alpha).as_dvec3();
             if settings.feel().camera_shake {
-                server.shake_offset().apply(&mut pose);
+                let shake = server.shake_offset();
+                exact += shake.translation.as_dvec3();
+                shake.apply(&mut pose);
             }
             *camera = pose;
+            *remainder = CameraPositionRemainder::new(exact, pose.translation);
             next = SpectatorCamera {
                 target: Some(target),
                 teleports: actor.status.teleports,
@@ -136,19 +141,19 @@ pub(super) fn present(
 /// Resolves a visible player at the camera's crosshair within `reach` of the local `eye`, using
 /// the shared actor and block pick geometry.
 fn pick_player(
-    world: &ClientWorld,
-    stream: &chunk_pipeline::WorldStream,
+    session: &WorldSession,
     collisions: &Res<PhysicsCollisionRegistries>,
     camera: &Transform,
     eye: Vec3,
     reach: f64,
     alpha: f32,
 ) -> Option<actor_animation::ActorLifetimeId> {
+    let stream = &session.stream;
     let authority = stream.authority();
     let origin = camera.translation;
     let direction = *camera.forward();
     let ray_length = reach + f64::from(origin.distance(eye));
-    let hit = pick_actor_by(
+    let hit = pick_presented_actor(
         authority
             .present_remote_players()
             .filter(|actor| !actor.status.dead && !actor.is_invisible()),
@@ -159,18 +164,23 @@ fn pick_player(
                 .into_iter()
                 .flat_map(move |position| actor.hit_boxes_at(position))
         },
-        None,
         origin.to_array(),
         direction.to_array(),
         ray_length,
-    )?;
+    )?
+    .into_inner();
     let overlay_ids = authority.decode_ids(stream.current_dimension());
     let picks = CachedPickWorld::new(
-        &world.block_rays,
+        &session.block_rays,
         stream,
         collisions.registry(stream.network_id_mode()),
         collisions.last_changed(),
-        crate::interaction_authority::pick_context(stream, collisions, Some(Spectator), None),
+        gameplay::interaction_authority::pick_context(
+            stream.authority(),
+            collisions,
+            Some(Spectator),
+            None,
+        ),
         &overlay_ids,
     );
     let vector = |v: Vec3| sim::Vec3::new(f64::from(v.x), f64::from(v.y), f64::from(v.z));
@@ -179,7 +189,12 @@ fn pick_player(
     let block = picks
         .ray_prefix(vector(origin), vector(direction), ray_length, prefix)
         .ok()?;
-    let crosshair = classify_block_hit(Some(hit), origin.to_array(), block.as_ref(), ray_length);
+    let crosshair = classify_block_hit(
+        Some(hit),
+        origin.to_array(),
+        block.as_ref(),
+        TargetRange::uncapped(ray_length),
+    );
     match trim_actor_pick(crosshair, eye.to_array(), reach) {
         Crosshair::Actor(hit) => authority.actor_lifetime(hit.runtime_id),
         _ => None,

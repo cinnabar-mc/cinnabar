@@ -125,6 +125,17 @@ fn configure_dispatch(app: &mut App, server: ControlServer) {
 fn dispatch(world: &mut World) {
     let pending = world.resource::<Control>().server.drain().collect();
     dispatch_pending(world, pending);
+    trust_local_server(world);
+}
+
+/// Accepts a server on this machine as the renderer-free client does, so a scripted join of a
+/// local server never waits on the trust question.
+fn trust_local_server(world: &mut World) {
+    if let Some(mut menu) = world.get_resource_mut::<client_shell::menu::MenuRuntime>()
+        && menu.asks_to_trust_local_server()
+    {
+        menu.answer_server_trust(true);
+    }
 }
 
 fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
@@ -136,6 +147,7 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
             } => connect(world, address, auth_cache),
             Command::Disconnect => disconnect(world),
             Command::Input(command) => input::apply(world, &command),
+            Command::LookAt(command) => input::look_at(world, &command),
             Command::ImportSkin { path } => {
                 if let Some(mut menu) = world.get_resource_mut::<client_shell::menu::MenuRuntime>()
                 {
@@ -194,11 +206,21 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
             Command::InventoryClose => inventory::close(world),
             Command::InventoryClick(click) => inventory::click(world, click),
             Command::Inventory => Ok(inventory::snapshot(world)),
+            Command::FormRespond { .. } => {
+                Err("only the renderer-free client takes form answers; click the form".into())
+            }
             Command::BenchmarkState => benchmark::snapshot(world),
             Command::WaitFor {
                 condition,
                 timeout_ms,
+                max_ticks,
             } => {
+                if max_ticks.is_some() || condition.renderer_free_only() {
+                    reply.send(Err(
+                        "only the renderer-free client evaluates this wait".into()
+                    ));
+                    continue;
+                }
                 state::wait(world, condition, timeout_ms, reply);
                 continue;
             }
@@ -259,13 +281,13 @@ fn global_packs(
         .get_resource_mut::<client_shell::menu::MenuRuntime>()
         .ok_or("the launcher menu is unavailable")?;
     if let Some(action) = action {
-        menu.global_resource_actions.push(match action {
+        menu.content.global_resource_actions.push(match action {
             GlobalPackAction::Activate { index } => Action::Activate(index),
             GlobalPackAction::Deactivate { index } => Action::Deactivate(index),
             GlobalPackAction::Apply => Action::Apply,
         });
     }
-    let snapshot = &menu.global_resources;
+    let snapshot = &menu.content.global_resources;
     let names = |packs: &[resource_pack::InstalledPack]| {
         packs
             .iter()

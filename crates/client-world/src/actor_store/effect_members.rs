@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use assets::facts::entity::NativeEntityClass;
 
-use super::{ActorSnapshot, entities};
+use super::{ActorSnapshot, entities, mob_effect_particles::shows_mob_effects};
 
 #[derive(Debug, Default)]
 pub(super) struct EffectMembers {
@@ -15,6 +15,8 @@ pub(super) struct EffectMembers {
     pub crystals: BTreeSet<u64>,
     pub dragons: BTreeSet<u64>,
     pub paintings: BTreeSet<u64>,
+    /// Mobs and players the server lists visible status effects on.
+    pub mob_effects: BTreeSet<u64>,
     pub collidable: super::colliders::ActorColliders,
     /// Streamed bed positions for actors currently sleeping in a known bed.
     pub sleepers: BTreeMap<u64, [i32; 3]>,
@@ -39,6 +41,7 @@ impl EffectMembers {
             runtime,
             class == NativeEntityClass::Painting,
         );
+        set(&mut self.mob_effects, runtime, shows_mob_effects(actor));
         set(
             &mut self.blocks,
             runtime,
@@ -79,6 +82,7 @@ impl EffectMembers {
         self.crystals.remove(&runtime);
         self.dragons.remove(&runtime);
         self.paintings.remove(&runtime);
+        self.mob_effects.remove(&runtime);
         self.collidable.remove(runtime);
         self.sleepers.remove(&runtime);
     }

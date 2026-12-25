@@ -11,7 +11,6 @@ fn depth_biases(units: bool, msaa: Msaa) -> [bevy::render::render_resource::Dept
     let key = ChunkPipelineKey {
         msaa,
         hdr: false,
-        enhanced: false,
         tint_cache: false,
     };
     [2, 1].map(|stream| {

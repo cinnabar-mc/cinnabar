@@ -22,7 +22,7 @@ fn motion_world(
     world.init_resource::<LocomotionState>();
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(acceptance::AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(acceptance::AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<crate::acceptance::AcceptanceRun>();
     (schedule, world)
@@ -38,7 +38,7 @@ fn reanchored_world() -> (bevy::ecs::schedule::Schedule, World) {
         .reanchor_network_position_before_advance(anchor, tick, false);
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(3, crate::block_use::published_tests::empty_column(0, 0))
             .unwrap();
@@ -59,7 +59,7 @@ fn remote_actor_motion_shares_the_first_local_tick_after_reanchor() {
     let tick = world.resource::<MovementTicker>().completed_tick();
     let initial = {
         let client = world.resource::<ClientWorld>();
-        let stream = client.stream.as_ref().unwrap();
+        let stream = client.stream().unwrap();
         stream.authority().actor(2).unwrap().hit_boxes().next()
     };
     let half = simulation_clock::TICK_DURATION / 2;
@@ -82,13 +82,7 @@ fn remote_actor_motion_shares_the_first_local_tick_after_reanchor() {
             assert_eq!(world.resource::<PickedBox>().0, initial);
         }
         let client = world.resource::<ClientWorld>();
-        let actor = client
-            .stream
-            .as_ref()
-            .unwrap()
-            .authority()
-            .actor(2)
-            .unwrap();
+        let actor = client.stream().unwrap().authority().actor(2).unwrap();
         assert_eq!(actor.position[2], expected_z, "after {ticks} local ticks");
     }
 }
@@ -146,8 +140,7 @@ fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicke
     let local_tick = movement.completed_tick();
     let anchor = world
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .resolved_server_position()
@@ -157,7 +150,7 @@ fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicke
     world.insert_resource(physics);
     {
         let mut client = world.resource_mut::<ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(3, move_actor(2, [2.0, 64.0, 9.0], 0.0))
             .unwrap();
@@ -173,7 +166,7 @@ fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicke
     schedule.run(&mut world);
     let (position, actor_tick) = {
         let client = world.resource::<ClientWorld>();
-        let authority = client.stream.as_ref().unwrap().authority();
+        let authority = client.stream().unwrap().authority();
         (
             authority.actor(2).unwrap().position,
             authority.actor_rig(2).unwrap().completed_tick,
@@ -183,8 +176,7 @@ fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicke
     for (index, expected_z) in [6.0, 9.0, 9.0].into_iter().enumerate() {
         let before = world
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .actor(2)
@@ -201,7 +193,7 @@ fn assert_remote_actor_motion_advances(ticker: gameplay::movement::MovementTicke
 
         assert_eq!(world.resource::<PickedBox>().0, before);
         let client = world.resource::<ClientWorld>();
-        let authority = client.stream.as_ref().unwrap().authority();
+        let authority = client.stream().unwrap().authority();
         let mut expected_position = position;
         expected_position[2] = expected_z;
         assert_eq!(authority.actor(2).unwrap().position, expected_position);

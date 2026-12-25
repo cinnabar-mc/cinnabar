@@ -199,6 +199,39 @@ fn set_files_keep_order_and_per_mod_grants() {
 }
 
 #[test]
+fn set_files_with_a_retired_grant_keep_their_mods_and_other_grants() {
+    let directory = tempfile::tempdir().unwrap();
+    let set = directory.path().join("mods.json");
+    let camera = directory.path().join("camera.wasm");
+    let package = directory.path().join("package");
+    let write = |package_grants: serde_json::Value| {
+        let mods = serde_json::json!({"version":1,"mods":[
+            {"component":camera,"grants":{"camera":true,"packet_delay":true}},
+            {"package":package,"grants":package_grants},
+        ]});
+        std::fs::write(&set, mods.to_string()).unwrap();
+    };
+    write(serde_json::json!({"packet_delay":false,"commands":["ability"]}));
+    let camera_only = ModGrants {
+        camera: true,
+        ..Default::default()
+    };
+    let commands_only = ModGrants {
+        commands: vec!["ability".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        read_set(&set).unwrap(),
+        [
+            (ModSource::Component(camera.clone()), camera_only),
+            (ModSource::Package(package.clone()), commands_only),
+        ]
+    );
+    write(serde_json::json!({"packet_delay":true,"not_a_grant":true}));
+    assert!(read_set(&set).unwrap_err().contains("not_a_grant"));
+}
+
+#[test]
 fn set_entries_name_one_component_or_one_package() {
     let directory = tempfile::tempdir().unwrap();
     let set = directory.path().join("mods.json");
@@ -373,24 +406,26 @@ fn removing_the_last_host_is_rejected() {
 }
 
 /// A guest that labels, sets time, a rig and a command, emits a cue, and checks polled cues.
-struct Probe {
-    label: &'static str,
+struct Probe<'a> {
+    label: &'a str,
     ticks: u32,
     rig_x: f32,
     command: String,
     second_frame_cues: usize,
-    extra: &'static str,
+    init: &'a str,
+    extra: &'a str,
 }
 
-impl Probe {
+impl<'a> Probe<'a> {
     /// Creates a component probe with the selected presentation output.
-    fn new(label: &'static str, ticks: u32, rig_x: f32) -> Self {
+    fn new(label: &'a str, ticks: u32, rig_x: f32) -> Self {
         Self {
             label,
             ticks,
             rig_x,
             command: "/ability flash".into(),
             second_frame_cues: 2,
+            init: "",
             extra: "",
         }
     }
@@ -416,6 +451,7 @@ impl Probe {
             .replace("$TICKS", &self.ticks.to_string())
             .replace("$RIG_X", &self.rig_x.to_string())
             .replace("$SECOND_FRAME_CUES", &self.second_frame_cues.to_string())
+            .replace("$INIT", self.init)
             .replace("$EXTRA", self.extra);
         let path = directory.join(format!("{}.wat", self.label));
         std::fs::write(&path, source).unwrap();
@@ -426,6 +462,7 @@ impl Probe {
 /// Grants the capabilities exercised by the load-order probes.
 fn granted() -> ModGrants {
     ModGrants {
+        audio: true,
         environment: true,
         camera: true,
         commands: vec!["ability".into()],
@@ -451,7 +488,7 @@ fn snapshot() -> GameplaySnapshot {
 }
 
 /// Loads `probes` as one set and runs `frames` frames, returning the last merge and failures.
-fn run(probes: &[Probe], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
+fn run(probes: &[Probe<'_>], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
     let directory = tempfile::tempdir().unwrap();
     let set = probes
         .iter()

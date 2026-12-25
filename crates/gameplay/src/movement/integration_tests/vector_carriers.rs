@@ -23,6 +23,31 @@ fn captured_digital_directions_are_independent_of_all_vector_carriers() {
     );
 }
 
+#[test]
+fn dpad_diagonals_report_only_their_own_button() {
+    for (buttons, expected) in [
+        (
+            semantic_input::MovementButtons {
+                forward_left: true,
+                ..Default::default()
+            },
+            PlayerInputFlags::UP_LEFT,
+        ),
+        (
+            semantic_input::MovementButtons {
+                forward_right: true,
+                ..Default::default()
+            },
+            PlayerInputFlags::UP_RIGHT,
+        ),
+    ] {
+        assert_eq!(
+            super::encoding::direction_flags(buttons).bits(),
+            expected.bits()
+        );
+    }
+}
+
 /// An analogue diagonal has no corresponding digital button presses.
 #[test]
 fn analogue_diagonals_do_not_synthesize_direction_buttons() {

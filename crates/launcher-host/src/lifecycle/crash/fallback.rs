@@ -115,8 +115,8 @@ mod windows {
             )
         };
         let mut name = [0_u16; 1024];
-        // SAFETY: The buffer is writable for its supplied length; the handle came from Windows.
         let length = if found != 0 {
+            // SAFETY: The buffer is writable for its length; the handle came from Windows.
             unsafe { GetModuleFileNameW(module, name.as_mut_ptr(), name.len() as u32) }
         } else {
             0
@@ -222,8 +222,8 @@ fn fault(crash: &crash_handler::CrashContext) -> crash_report::prepared::SignalF
     crash_report::prepared::SignalFault {
         signal: info.si_signo,
         code: info.si_code,
-        // SAFETY: These kernel fault signals initialize the si_addr member of the union.
         address: if kernel_fault {
+            // SAFETY: These kernel fault signals initialize the si_addr member of the union.
             unsafe { info.si_addr() as usize as u64 }
         } else {
             0
@@ -266,8 +266,9 @@ fn fault(crash: &crash_handler::CrashContext) -> crash_report::prepared::SignalF
 /// Unix milliseconds from the async-signal-safe `clock_gettime`.
 #[cfg(all(unix, not(target_os = "ios")))]
 fn signal_safe_now_ms() -> u64 {
-    // SAFETY: clock_gettime only writes the supplied timespec.
+    // SAFETY: `timespec` is plain integers, for which all zeros is a valid value.
     let mut now: libc::timespec = unsafe { std::mem::zeroed() };
+    // SAFETY: clock_gettime only writes the supplied timespec.
     if unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut now) } != 0 {
         return 0;
     }

@@ -1,4 +1,4 @@
-//! Canonical container-address regressions (VPA-122): every wire path naming
+//! Canonical container-address regressions: every wire path naming
 //! one physical cell must resolve to exactly one canonical cell, distinct
 //! surfaces can never collide, and unknown container identities are typed
 //! counted skips that never mutate retained cells or end the session.

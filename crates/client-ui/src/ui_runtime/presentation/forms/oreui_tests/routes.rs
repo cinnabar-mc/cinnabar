@@ -169,7 +169,7 @@ fn death_immediate_respawn_finishes_the_backdrop_animation() {
 #[test]
 fn home_owns_oreui_actions_and_directional_focus() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    presentation.player_preview_icon = Some(ui::IconRef {
+    presentation.preview.player_preview_icon = Some(ui::IconRef {
         color_mask: None,
         page: 0,
         uv: [0, 0, 64, 64],
@@ -195,7 +195,7 @@ fn home_owns_oreui_actions_and_directional_focus() {
         );
         assert!(presentation.projections.menu_focus.contains(&action));
     }
-    assert!(presentation.menu_preview.control.is_some());
+    assert!(presentation.preview.menu_preview.control.is_some());
 }
 
 #[test]
@@ -487,6 +487,7 @@ fn add_server_footer_stays_visible_and_keyboard_reveals_the_port() {
             assert!(bounds.max().x() <= size[0] && bounds.max().y() <= size[1]);
         }
         let offset = presentation
+            .menu
             .menu_scrolls
             .offsets()
             .get("add_server_fields")
@@ -496,6 +497,7 @@ fn add_server_footer_stays_visible_and_keyboard_reveals_the_port() {
         append(&mut presentation, &view, size);
         assert_eq!(
             presentation
+                .menu
                 .menu_scrolls
                 .offsets()
                 .get("add_server_fields")

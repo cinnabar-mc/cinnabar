@@ -145,7 +145,7 @@ fn raised_exit_probe_uses_the_low_pose_below_a_roof() {
 }
 
 #[test]
-fn raised_primary_liquid_denies_exit_but_secondary_liquid_does_not() {
+fn raised_liquid_in_either_layer_denies_exit() {
     for secondary in [false, true] {
         let world = Shore {
             raised_liquid: !secondary,
@@ -153,11 +153,11 @@ fn raised_primary_liquid_denies_exit_but_secondary_liquid_does_not() {
             ..Shore::water()
         };
         let result = swim_into_shore(MovementMode::Swimming, &world);
-        if secondary {
-            assert_eq!(result.velocity.y, f64::from(f32::from_bits(0x3e99_999a)));
-        } else {
-            assert_eq!(result.velocity.y, f64::from(f32::from_bits(0x3d03_126f)));
-        }
+        assert_eq!(
+            result.velocity.y,
+            f64::from(f32::from_bits(0x3d03_126f)),
+            "secondary layer: {secondary}"
+        );
     }
 }
 

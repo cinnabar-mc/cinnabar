@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use bevy::prelude::{Res, ResMut};
 use bevy::render::render_resource::{BindGroupEntry, BindingResource, PipelineCache};
+use render_api::Stamp;
 use render_model::UiRenderRejectReason;
 
 use super::{UiGpu, pipeline::UiPipeline};
@@ -160,25 +161,10 @@ pub(super) struct UiGpuTextures {
     retry: Option<(Duration, u64)>,
     pub(super) residency_generation: u64,
     /// Changes whenever anything [`Self::resident`] reads may have changed.
-    residency_epoch: ResidencyEpoch,
+    residency_epoch: Stamp,
     /// The catalog last found resident, at [`Self::residency_epoch`]; held weakly so a later
     /// catalog never reuses its address.
-    resident_memo: Option<(std::sync::Weak<UiTextureCatalog>, u64)>,
-}
-
-/// A process-wide stamp, so a replaced texture store never repeats one its predecessor held.
-struct ResidencyEpoch(u64);
-
-impl Default for ResidencyEpoch {
-    fn default() -> Self {
-        Self(next_residency_epoch())
-    }
-}
-
-/// A stamp no texture store has held before.
-fn next_residency_epoch() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    resident_memo: Option<(std::sync::Weak<UiTextureCatalog>, Stamp)>,
 }
 
 impl UiGpuTextures {
@@ -187,13 +173,13 @@ impl UiGpuTextures {
     pub(super) fn shared_resident(&mut self, catalog: &std::sync::Arc<UiTextureCatalog>) -> bool {
         if let Some((memo, epoch)) = &self.resident_memo
             && std::ptr::eq(memo.as_ptr(), std::sync::Arc::as_ptr(catalog))
-            && *epoch == self.residency_epoch.0
+            && *epoch == self.residency_epoch
         {
             return true;
         }
         let resident = self.resident(catalog);
         self.resident_memo =
-            resident.then(|| (std::sync::Arc::downgrade(catalog), self.residency_epoch.0));
+            resident.then(|| (std::sync::Arc::downgrade(catalog), self.residency_epoch));
         resident
     }
 
@@ -209,7 +195,7 @@ impl UiGpuTextures {
 
     /// Invalidates failed glyph writes and delays another attempt on the same plan.
     pub(super) fn failed_font_uploads(&mut self, pages: &[usize], bytes: u64, now: Duration) {
-        self.residency_epoch.0 = next_residency_epoch();
+        self.residency_epoch.bump();
         self.state.forget(pages);
         self.fonts.clear();
         self.retry = Some((now.saturating_add(TEXTURE_RETRY_DELAY), bytes));
@@ -221,10 +207,12 @@ impl UiGpuTextures {
         if !self.page_resident(page) {
             return None;
         }
-        self.buckets[self.locations[page].bucket]
-            .as_ref()?
-            .bind_group
-            .as_ref()
+        self.bucket_binding(self.locations[page].bucket)
+    }
+
+    /// The bind group every page in `bucket` shares.
+    pub(super) fn bucket_binding(&self, bucket: usize) -> Option<&BindGroup> {
+        self.buckets.get(bucket)?.as_ref()?.bind_group.as_ref()
     }
 
     pub(super) fn allocated_buckets(&self) -> &[render_model::UiTextureBucket] {
@@ -255,7 +243,7 @@ impl UiGpuTextures {
         now: Duration,
     ) -> Result<(), UiRenderRejectReason> {
         // Preparing may upload, forget, rebind or reallocate pages.
-        self.residency_epoch.0 = next_residency_epoch();
+        self.residency_epoch.bump();
         let limits = device.limits();
         catalog.plan().validate_device(
             limits.max_texture_dimension_2d,
@@ -311,11 +299,10 @@ impl UiGpuTextures {
             failed_bytes += self.reallocate(catalog, device);
         }
         let dirty = self.state.dirty(catalog)?;
-        if dirty
-            .iter()
-            .any(|&page| catalog.pages()[page].font_atlas_side().is_some())
-        {
-            self.fonts.clear();
+        for &page in &dirty {
+            if catalog.pages()[page].font_atlas_side().is_some() {
+                self.fonts.forget(page);
+            }
         }
         for (index, bucket) in self.buckets.iter().enumerate() {
             let Some(bucket) = bucket else {
@@ -381,10 +368,10 @@ impl UiGpuTextures {
                 previous[old].take()
             }));
         }
-        // Moving the plan invalidates pages in all superseded or missing buckets.
+        // Moving the plan invalidates pages in all superseded or missing buckets. Glyphs stay
+        // resident unless their own page is among them, which `prepare` sees as a dirty page.
         self.state.rebind(plan, &kept);
         self.residency_generation = self.residency_generation.wrapping_add(1);
-        self.fonts.clear();
         self.allocation_identity = Some(catalog.static_identity());
         self.allocation_plan = Some(plan.clone());
         self.locations = plan.locations().to_vec();
@@ -435,6 +422,7 @@ fn allocate_bucket(
     gpu_allocation::checked(device, "UI bucket bindings", bytes, || {
         bind_texture(device, bucket, texture)
     })
+    .flatten()
 }
 
 /// Creates one bucket's array texture.
@@ -466,33 +454,36 @@ fn create_texture(device: &RenderDevice, bucket: &render_model::UiTextureBucket)
     })
 }
 
-/// Wraps a successfully created bucket texture with its view and page-format uniform.
+/// Wraps a bucket texture with its view and page-format uniform, or drops it when the uniform
+/// cannot be created.
 fn bind_texture(
     device: &RenderDevice,
     bucket: &render_model::UiTextureBucket,
     texture: Texture,
-) -> GpuBucket {
+) -> Option<GpuBucket> {
     let view = texture.create_view(&TextureViewDescriptor {
         label: Some("bounded UI dimension bucket view"),
         dimension: Some(TextureViewDimension::D2Array),
         ..Default::default()
     });
     let format = render_model::ui_page_uniform::words(bucket.format == UiTextureFormat::Coverage);
-    let format_uniform =
-        device.create_buffer_with_data(&bevy::render::render_resource::BufferInitDescriptor {
+    let format_uniform = gpu_allocation::initialized_buffer(
+        device,
+        &bevy::render::render_resource::BufferInitDescriptor {
             label: Some("UI bucket page format"),
             contents: bytemuck::cast_slice(&format),
             usage: bevy::render::render_resource::BufferUsages::UNIFORM
                 | bevy::render::render_resource::BufferUsages::COPY_DST,
-        });
-    GpuBucket {
+        },
+    )?;
+    Some(GpuBucket {
         texture,
         view,
         format_uniform,
         bind_group: None,
         #[cfg(test)]
         allocation_lifetime: std::sync::Arc::new(()),
-    }
+    })
 }
 
 /// Writes one whole non-font page to its bucket layer.

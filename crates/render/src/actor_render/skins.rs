@@ -7,6 +7,12 @@ use render_model::SKIN_CLASS_SIDES;
 
 use crate::actor::gpu::ArtworkRawViews;
 
+const _: () = assert!(
+    render_model::MAX_PLAYER_SKIN_SLOTS
+        <= wgpu::Limits::downlevel_webgl2_defaults().max_texture_array_layers as usize,
+    "every backend must bind a full skin array"
+);
+
 #[derive(Clone)]
 struct GpuSkinClass {
     texture: Option<Texture>,

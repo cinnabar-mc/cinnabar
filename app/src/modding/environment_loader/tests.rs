@@ -29,12 +29,12 @@ fn environment_packages_use_worker_admission() {
     let mut app = App::new();
     super::super::install(&mut app, vec![host]);
     assert!(app.world().contains_resource::<Loader>());
-    app.insert_resource(UiPresentationResource(
+    app.insert_resource(UiPresentationResource(Box::new(
         client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
             ui_engine::test_support::fixture_font(),
         )
         .unwrap(),
-    ));
+    )));
     let digest = app
         .world()
         .resource::<ModRuntime>()
@@ -146,12 +146,12 @@ fn world(prepared: admission::PreparedMod) -> World {
     metadata.font = prepared.font;
     metadata.branding = prepared.branding;
     let mut world = World::new();
-    world.insert_resource(UiPresentationResource(
+    world.insert_resource(UiPresentationResource(Box::new(
         client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
             ui_engine::test_support::fixture_font(),
         )
         .unwrap(),
-    ));
+    )));
     world.insert_resource(ModRuntime::new(prepared.host, metadata));
     world
 }

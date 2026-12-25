@@ -12,6 +12,7 @@ use launcher::menu::{
         macro_row_index, macro_title,
     },
     settings_support::{SupportAction, SupportDialog, SupportLink},
+    settings_transfer::SettingsTransferAction,
 };
 use ui_engine::engine::screen::PaintError;
 
@@ -55,18 +56,53 @@ fn options(content: &mut Content<'_, '_>, panel: SettingPanel) -> Result<(), Pai
     Ok(())
 }
 
+/// Returns the heading that identifies a panel in its category and in search.
+/// Panels found by their category title alone return an empty string.
+pub(super) const fn panel_heading(panel: SettingPanel) -> &'static str {
+    match panel {
+        SettingPanel::AccessibilityGameplay => "menu.accessibility.tab.gameplay.title",
+        SettingPanel::AccessibilityUi => "menu.accessibility.tab.ui.title",
+        SettingPanel::VideoOverview => "Quick settings",
+        SettingPanel::VideoClouds => "Sky & terrain",
+        SettingPanel::VideoCrosshair => "Crosshair & names",
+        SettingPanel::VideoAccessibility => "Motion",
+        SettingPanel::VideoGraphics => "Quality",
+        SettingPanel::VideoDisplay => "Window & refresh rate",
+        SettingPanel::VideoPerformance => "Frame rate & rendering",
+        SettingPanel::VideoCamera => "Perspective",
+        SettingPanel::VideoHud => "Interface",
+        SettingPanel::VideoAdvanced | SettingPanel::GeneralAdvanced => "options.cinnabar.advanced",
+        SettingPanel::Appearance
+        | SettingPanel::Audio
+        | SettingPanel::Keyboard
+        | SettingPanel::Controller
+        | SettingPanel::Touch
+        | SettingPanel::General
+        | SettingPanel::GeneralPause
+        | SettingPanel::GeneralNetwork
+        | SettingPanel::Replays
+        | SettingPanel::GlobalResources
+        | SettingPanel::Updates
+        | SettingPanel::ModUpdates
+        | SettingPanel::CreatorCoordinates
+        | SettingPanel::Chat
+        | SettingPanel::Discord
+        | SettingPanel::DiscordDetails => "",
+    }
+}
+
 fn accessibility(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     content.heading(
         "menu.accessibility.tab.title",
         "menu.accessibility.tab.description",
     )?;
     content.heading(
-        "menu.accessibility.tab.gameplay.title",
+        panel_heading(SettingPanel::AccessibilityGameplay),
         "menu.accessibility.tab.gameplay.description",
     )?;
     options(content, SettingPanel::AccessibilityGameplay)?;
     content.heading(
-        "menu.accessibility.tab.ui.title",
+        panel_heading(SettingPanel::AccessibilityUi),
         "menu.accessibility.tab.ui.description",
     )?;
     options(content, SettingPanel::AccessibilityUi)?;
@@ -96,9 +132,10 @@ fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         {
             continue;
         }
+        let heading = panel_heading(panel);
         if panel == SettingPanel::VideoAdvanced {
             let expanded = content.view.settings.advanced_graphics;
-            let title = content.word("options.cinnabar.advanced");
+            let title = content.word(heading);
             super::services::action_row_text(
                 content,
                 &title,
@@ -110,18 +147,6 @@ fn video(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                 continue;
             }
         } else {
-            let heading = match panel {
-                SettingPanel::VideoOverview => "Quick settings",
-                SettingPanel::VideoClouds => "Sky & terrain",
-                SettingPanel::VideoCrosshair => "Crosshair & names",
-                SettingPanel::VideoAccessibility => "Motion",
-                SettingPanel::VideoGraphics => "Quality",
-                SettingPanel::VideoDisplay => "Window & refresh rate",
-                SettingPanel::VideoPerformance => "Frame rate & rendering",
-                SettingPanel::VideoCamera => "Perspective",
-                SettingPanel::VideoHud => "Interface",
-                _ => unreachable!(),
-            };
             content.heading(heading, "")?;
         }
         options(content, panel)?;
@@ -505,6 +530,7 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             ),
         )?;
     }
+    settings_transfer(content)?;
     for (key, action) in [
         ("options.helpCenter", SupportAction::Open(SupportLink::Help)),
         (
@@ -528,8 +554,38 @@ fn general(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             Some(MenuAction::SettingsSupport(action)),
         )?;
     }
-    content.heading("options.cinnabar.advanced", "")?;
-    options(content, SettingPanel::GeneralAdvanced)
+    content.heading(panel_heading(SettingPanel::GeneralAdvanced), "")?;
+    options(content, SettingPanel::GeneralAdvanced)?;
+    super::services::action_row(
+        content,
+        "Copy performance report",
+        "Copy hardware, settings and recent frame timing for a bug report, without private details.",
+        "Copy",
+        Some(MenuAction::SettingsSupport(
+            SupportAction::CopyPerformanceReport,
+        )),
+    )
+}
+
+/// Offers the settings file actions; export needs a file manager to show the new file.
+fn settings_transfer(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
+    let idle = !content.view.settings_transfer.busy;
+    if content.view.storage.opens_folders {
+        super::services::action_row(
+            content,
+            "Export settings",
+            "Save settings and key bindings to a file. Server pins and command macros stay on this device.",
+            "Export",
+            idle.then_some(MenuAction::SettingsTransfer(SettingsTransferAction::Export)),
+        )?;
+    }
+    super::services::action_row(
+        content,
+        "Import settings",
+        "Replace your current settings with an exported file. You will be asked to confirm.",
+        "Import",
+        idle.then_some(MenuAction::SettingsTransfer(SettingsTransferAction::Import)),
+    )
 }
 
 fn creator(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
@@ -560,4 +616,57 @@ fn discord(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
     )?;
     options(content, SettingPanel::DiscordDetails)?;
     reset(content, SettingsGroup::Discord, "discord.settings.reset")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review_tests::paint;
+    use launcher::menu::{
+        MenuView,
+        settings_options::{SettingId, layout::VideoTab},
+    };
+    use std::collections::HashMap;
+
+    /// Far Terrain and its near-detail radius follow Render Distance at both row widths.
+    #[test]
+    fn far_terrain_rows_follow_render_distance() {
+        let mut view = MenuView::new(true, "Player".into());
+        view.settings.video_tab = VideoTab::Performance;
+        for width in [400.0, 800.0] {
+            let mut tracks = HashMap::new();
+            let (_, hits, _) = paint(HashMap::new(), |canvas| {
+                let mut content = Content {
+                    canvas,
+                    view: &view,
+                    span: [100.0, 100.0 + width],
+                    column_width: width,
+                    y: 100.0,
+                    translate: &|_| None,
+                    nested: false,
+                };
+                draw(&mut content, SettingSection::Video).unwrap();
+                for (action, track, _) in &content.canvas.slider_tracks {
+                    if let MenuAction::SettingsOption(index, _) = action {
+                        tracks.insert(usize::from(*index), *track);
+                    }
+                }
+            });
+            let render = tracks[&SettingId::RenderDistance.index()];
+            let full = tracks[&SettingId::FullDetailDistance.index()];
+            let far = hits
+                .iter()
+                .find_map(|(action, bounds)| match action {
+                    MenuAction::SettingsDropdown(index) | MenuAction::SettingsOption(index, _)
+                        if usize::from(*index) == SettingId::FarTerrain.index() =>
+                    {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                })
+                .expect("far terrain selector");
+            assert!(render.max().y() < far.min().y());
+            assert!(far.max().y() < full.min().y());
+        }
+    }
 }

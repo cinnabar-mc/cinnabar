@@ -423,9 +423,11 @@ mod signals {
         let original = signal == libc::SIGSEGV
             && !info.is_null()
             && !context.is_null()
+            // SAFETY: The kernel passed this non-null record to the handler.
             && unsafe {
                 (*info).si_code > 0 && (*info).si_addr() == FAULT_ADDRESS.load(Ordering::Relaxed)
             };
+        // SAFETY: `_exit` is async-signal-safe and has no preconditions.
         unsafe {
             libc::_exit(if original { 77 } else { 78 });
         }
@@ -433,6 +435,7 @@ mod signals {
 
     /// Exits through the handler installed before capture, proving it remains in control.
     unsafe extern "C" fn previous_handler(_signal: i32) {
+        // SAFETY: `_exit` is async-signal-safe and has no preconditions.
         unsafe {
             libc::_exit(77);
         }
@@ -488,6 +491,7 @@ mod signals {
             explicit: false,
         };
         state::set_renderer(&root, Some(&attempt));
+        // SAFETY: Faulting this disposable subprocess is the test; the mapping is its own.
         unsafe {
             if hardware {
                 let page_size = libc::sysconf(libc::_SC_PAGESIZE);

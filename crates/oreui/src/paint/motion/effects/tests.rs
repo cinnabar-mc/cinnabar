@@ -28,7 +28,7 @@ fn overlay_frame(effects: &mut Effects, alpha: Option<u8>, seconds: f64) -> Vec<
         next += 1;
     }
     effects
-        .finish(&mut nodes, &mut next, &|| seconds, SIZE)
+        .finish(&mut nodes, &mut next, &|| seconds, SIZE, SafeArea::ZERO)
         .unwrap();
     assert!(nodes.iter().any(
         |node| matches!(node.visual(), UiVisual::Solid { color, .. } if *color == [50, 60, 70, 255])
@@ -64,11 +64,30 @@ fn background_dim_and_undim_are_finite_and_reverse_continuously() {
 }
 
 #[test]
+fn fading_dimmer_tracks_the_current_window_after_a_resize() {
+    let mut effects = Effects::default();
+    overlay_frame(&mut effects, Some(128), 0.0);
+    let safe = SafeArea::new(24.0, 12.0, 16.0, 8.0).unwrap();
+    let mut nodes = Vec::new();
+    effects
+        .finish(&mut nodes, &mut 1, &|| 1.0, [600.0, 340.0], safe)
+        .unwrap();
+    let mut tree = ui::UiTree::new(nodes).unwrap();
+    let window = rect(0.0, 0.0, 640.0, 360.0).unwrap();
+    tree.layout(window, ui::UiScale::default(), safe).unwrap();
+    let draw = tree.build_draw_list().unwrap();
+    assert_eq!(draw.batches[0].clip, window);
+    for corner in [[0.0, 0.0], [640.0, 360.0]] {
+        assert!(draw.vertices.iter().any(|v| v.position == corner));
+    }
+}
+
+#[test]
 fn first_screen_after_empty_frames_is_dimmed_at_once() {
     let mut effects = Effects::default();
     for seconds in [0.0, 0.5] {
         effects
-            .finish(&mut Vec::new(), &mut 1, &|| seconds, SIZE)
+            .finish(&mut Vec::new(), &mut 1, &|| seconds, SIZE, SafeArea::ZERO)
             .unwrap();
     }
     assert_eq!(dim_alpha(&overlay_frame(&mut effects, Some(96), 1.0)), 96);
@@ -102,7 +121,7 @@ fn exit_frame(effects: &mut Effects, seconds: f64) -> Vec<UiNode> {
         rect(0.0, 0.0, 100.0, 100.0).unwrap(),
     )];
     effects
-        .finish(&mut nodes, &mut 3, &|| seconds, SIZE)
+        .finish(&mut nodes, &mut 3, &|| seconds, SIZE, SafeArea::ZERO)
         .unwrap();
     let mut tree = ui::UiTree::new(nodes.clone()).unwrap();
     let frame = tree
@@ -172,12 +191,18 @@ fn reopening_cancels_exit_and_resize_discards_stale_geometry() {
     effects.capture(Surface::Dialog(1), &source, 10.0, SIZE);
     let mut reopened = source.clone();
     effects
-        .finish(&mut reopened, &mut 4, &|| 1.02, SIZE)
+        .finish(&mut reopened, &mut 4, &|| 1.02, SIZE, SafeArea::ZERO)
         .unwrap();
     assert_eq!(reopened, source);
     let mut resized = Vec::new();
     effects
-        .finish(&mut resized, &mut 1, &|| 1.03, [640.0, 360.0])
+        .finish(
+            &mut resized,
+            &mut 1,
+            &|| 1.03,
+            [640.0, 360.0],
+            SafeArea::ZERO,
+        )
         .unwrap();
     assert!(resized.is_empty());
 }
@@ -198,7 +223,9 @@ fn unregistered_json_ui_backgrounds_keep_their_authored_alpha() {
         }),
     ];
     let authored = nodes.clone();
-    effects.finish(&mut nodes, &mut 2, &|| 1.0, SIZE).unwrap();
+    effects
+        .finish(&mut nodes, &mut 2, &|| 1.0, SIZE, SafeArea::ZERO)
+        .unwrap();
     assert_eq!(nodes, authored);
     assert!(effects.overlays.is_empty());
 }

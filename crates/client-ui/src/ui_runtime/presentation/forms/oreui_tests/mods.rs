@@ -46,6 +46,7 @@ fn mod_headers_share_pointer_and_navigation_activation_and_keep_focus_when_close
                         .find(|target| target.action == header)
                         .expect("the header remains the navigation target");
                     let bounds = presentation
+                        .menu
                         .menu_hit_targets
                         .iter()
                         .find_map(|(action, bounds)| (*action == header).then_some(*bounds))
@@ -73,21 +74,18 @@ fn mod_headers_share_pointer_and_navigation_activation_and_keep_focus_when_close
                                     | Action::Customize(_)
                             )
                         )));
-                        assert!(
-                            !presentation
-                                .menu_hit_targets
-                                .iter()
-                                .any(|(action, _)| matches!(
-                                    action,
-                                    MenuAction::Mods(
-                                        Action::Enable(_)
-                                            | Action::Disable(_)
-                                            | Action::Reload(_)
-                                            | Action::Remove(_)
-                                            | Action::Customize(_)
-                                    )
-                                ))
-                        );
+                        assert!(!presentation.menu.menu_hit_targets.iter().any(
+                            |(action, _)| matches!(
+                                action,
+                                MenuAction::Mods(
+                                    Action::Enable(_)
+                                        | Action::Disable(_)
+                                        | Action::Reload(_)
+                                        | Action::Remove(_)
+                                        | Action::Customize(_)
+                                )
+                            )
+                        ));
                     }
                     presentation.set_menu_seconds(presentation.menu_seconds() + 1.0);
                 }

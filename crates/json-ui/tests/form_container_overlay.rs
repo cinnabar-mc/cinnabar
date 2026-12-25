@@ -72,7 +72,7 @@ fn server_forms_hide_container_overlays_and_preserve_normal_hover_text() {
             "a form must not paint inherited container-only overlays"
         );
     }
-    let data = form_data_source(&FormModel::Modal(ModalForm::default()));
+    let data = form_data_source(&FormModel::Modal(ModalForm::default()), &context);
     let root = json_ui::resolve(&catalog, "server_form.content", &context)
         .control
         .unwrap();

@@ -74,10 +74,9 @@ fn control_modes_are_granted_focused_and_frame_scoped() {
     );
 }
 
-/// The presented camera follows read-frame's grants and frame; the relayed position needs only
-/// packet-delay authority and a delivered sample.
+/// The presented camera follows read-frame's grants and frame.
 #[test]
-fn camera_and_relayed_position_reads_follow_their_grants() {
+fn camera_reads_follow_their_grants() {
     let camera = GameplayCameraPose {
         position: vector(1.0, 66.0, -3.0),
         yaw: 0.5,
@@ -87,52 +86,32 @@ fn camera_and_relayed_position_reads_follow_their_grants() {
         movement_input: None,
         camera: Some(camera),
         damage_shake: None,
-        relayed_position: Some(vector(4.0, 64.0, 6.0)),
         use_held: false,
         ..Default::default()
     };
     let mut denied = state(ModGrants::default());
     denied.gameplay_facts = facts;
     assert!(denied.read_camera().unwrap().is_err());
-    assert!(denied.read_relayed_position().unwrap().is_err());
     let mut granted = state(ModGrants {
         terrain: true,
-        packet_delay: true,
         ..Default::default()
     });
     granted.gameplay_facts = facts;
     assert_eq!(granted.read_camera().unwrap(), Ok(Some(camera)));
-    assert_eq!(
-        granted.read_relayed_position().unwrap(),
-        Ok(facts.relayed_position)
-    );
     granted.snapshot = None;
     assert_eq!(
         granted.read_camera().unwrap(),
         Ok(None),
         "the camera needs input-owned gameplay"
     );
-    assert_eq!(
-        granted.read_relayed_position().unwrap(),
-        Ok(facts.relayed_position)
-    );
-    granted.gameplay_facts = GameplayFacts::default();
-    assert_eq!(granted.read_relayed_position().unwrap(), Ok(None));
-    for invalid in [
-        GameplayFacts {
-            camera: Some(GameplayCameraPose {
-                yaw: f32::NAN,
-                ..camera
-            }),
-            ..facts
-        },
-        GameplayFacts {
-            relayed_position: Some(vector(f32::INFINITY, 0.0, 0.0)),
-            ..facts
-        },
-    ] {
-        assert!(validate_facts(&invalid).is_err());
-    }
+    let invalid = GameplayFacts {
+        camera: Some(GameplayCameraPose {
+            yaw: f32::NAN,
+            ..camera
+        }),
+        ..facts
+    };
+    assert!(validate_facts(&invalid).is_err());
     assert!(validate_facts(&facts).is_ok());
 }
 
@@ -346,6 +325,118 @@ fn commands_must_name_a_granted_command_in_printable_text() {
     assert_eq!(state.world.commands, ["/ability beam start", "/ability"]);
 }
 
+/// Grants playback without any gameplay observations.
+fn audio_granted() -> ModGrants {
+    ModGrants {
+        audio: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn denied_and_invalid_sound_calls_spend_the_frame_budget() {
+    for (grants, name) in [
+        (ModGrants::default(), "random.orb"),
+        (audio_granted(), "random:orb"),
+    ] {
+        let mut state = state(grants);
+        for _ in 0..MAX_SOUNDS_PER_FRAME {
+            assert!(state.play_sound(name.into(), 1.0, 1.0).unwrap().is_err());
+        }
+        assert!(state.play_sound("random.orb".into(), 1.0, 1.0).is_err());
+        state.world.commit();
+        assert!(state.world.sounds.is_empty());
+        state.world.begin_frame();
+        assert!(state.play_sound(name.into(), 1.0, 1.0).unwrap().is_err());
+    }
+}
+
+#[test]
+fn sounds_must_name_a_definition_within_the_volume_and_pitch_bounds() {
+    let long = "a".repeat(MAX_SOUND_NAME_BYTES + 1);
+    for (name, volume, pitch) in [
+        ("", 1.0, 1.0),
+        ("Random.Orb", 1.0, 1.0),
+        ("random orb", 1.0, 1.0),
+        ("random.orb/", 1.0, 1.0),
+        (long.as_str(), 1.0, 1.0),
+        ("random.orb", -0.1, 1.0),
+        ("random.orb", MAX_PLAYED_SOUND_VOLUME + 0.1, 1.0),
+        ("random.orb", f32::NAN, 1.0),
+        ("random.orb", 1.0, MIN_PLAYED_SOUND_PITCH - 0.1),
+        ("random.orb", 1.0, MAX_PLAYED_SOUND_PITCH + 0.1),
+        ("random.orb", 1.0, f32::INFINITY),
+    ] {
+        let mut state = state(audio_granted());
+        assert!(
+            state
+                .play_sound(name.into(), volume, pitch)
+                .unwrap()
+                .is_err(),
+            "{name} {volume} {pitch}"
+        );
+        state.world.commit();
+        assert!(state.world.sounds.is_empty());
+    }
+}
+
+#[test]
+fn sounds_commit_with_their_frame_and_expire_at_the_next_frame() {
+    let mut state = state(audio_granted());
+    let name = format!("{:x<MAX_SOUND_NAME_BYTES$}", "a.0_-");
+    state
+        .play_sound(
+            name.clone(),
+            MAX_PLAYED_SOUND_VOLUME,
+            MAX_PLAYED_SOUND_PITCH,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        state.world.sounds.is_empty(),
+        "staged until the callback returns"
+    );
+    state.world.commit();
+    assert_eq!(
+        state.world.sounds,
+        [ModSound {
+            name,
+            volume: MAX_PLAYED_SOUND_VOLUME,
+            pitch: MAX_PLAYED_SOUND_PITCH,
+        }]
+    );
+    state.world.begin_frame();
+    state.world.commit();
+    assert!(state.world.sounds.is_empty());
+}
+
+#[test]
+fn a_sound_from_a_frame_that_cannot_commit_is_dropped() {
+    let mut state = state(audio_granted());
+    let mut late = state.world.transaction();
+    late.pending_sounds.push(ModSound {
+        name: "random.orb".into(),
+        volume: 1.0,
+        pitch: 1.0,
+    });
+    state.world.begin_frame();
+    state.world.accept(late, false, false);
+    state.world.commit();
+    assert!(state.world.sounds.is_empty());
+}
+
+#[test]
+fn the_per_frame_sound_budget_traps() {
+    let mut state = state(audio_granted());
+    for _ in 0..MAX_SOUNDS_PER_FRAME {
+        state
+            .play_sound("random.orb".into(), 1.0, 1.0)
+            .unwrap()
+            .unwrap();
+    }
+    assert!(state.play_sound("random.orb".into(), 1.0, 1.0).is_err());
+}
+
 #[test]
 fn per_frame_command_and_cue_budgets_trap() {
     let mut state = state(granted());
@@ -481,8 +572,6 @@ fn movement() -> GameplayMovementSnapshot {
         velocity: vector(0.1, -0.08, 0.1),
         on_ground: true,
         jump_held: false,
-        sprint_held: false,
-        sneak_held: false,
         eligible: true,
         knockback_sequence: 1,
     }
@@ -548,16 +637,17 @@ fn movement_snapshot_rejects_nonfinite_or_foreign_authority() {
     }
 }
 
-/// Complete control vectors are bounded, granted, staged atomically and renewed each frame.
+/// Movement overrides are bounded per supplied axis, granted, staged atomically and renewed each frame.
 #[test]
 fn movement_input_is_bounded_granted_and_frame_scoped() {
-    let input = crate::GameplayMovementInput {
+    let native = crate::GameplayMovementInput {
         right: -0.5,
         forward: 0.75,
         jump: true,
         sneak: false,
         sprint: false,
     };
+    let input = crate::GameplayMovementOverride::from(native);
     let mut denied = state(ModGrants::default());
     denied.controls.frame.focused = true;
     denied.controls.frame.gameplay = true;
@@ -567,7 +657,7 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
         movement: true,
         ..Default::default()
     });
-    state.gameplay_facts.movement_input = Some(input);
+    state.gameplay_facts.movement_input = Some(native);
     assert!(state.set_movement_input(Some(input)).unwrap().is_err());
     assert!(state.read_movement_input().unwrap().unwrap().is_none());
     assert!(state.set_movement_input(None).unwrap().is_ok());
@@ -577,13 +667,14 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
     assert!(state.set_movement_input(Some(input)).unwrap().is_err());
     assert!(state.read_movement_input().unwrap().unwrap().is_none());
     state.controls.frame.panel_open = false;
-    assert_eq!(state.read_movement_input().unwrap().unwrap(), Some(input));
+    assert_eq!(state.read_movement_input().unwrap().unwrap(), Some(native));
     for axis in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.01, 1.01] {
         state.motion.begin_frame();
         assert!(
             state
-                .set_movement_input(Some(crate::GameplayMovementInput {
-                    right: axis,
+                .set_movement_input(Some(crate::GameplayMovementOverride {
+                    right: Some(axis),
+                    forward: None,
                     ..input
                 }))
                 .unwrap()
@@ -591,8 +682,9 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
         );
         assert!(
             state
-                .set_movement_input(Some(crate::GameplayMovementInput {
-                    forward: axis,
+                .set_movement_input(Some(crate::GameplayMovementOverride {
+                    right: None,
+                    forward: Some(axis),
                     ..input
                 }))
                 .unwrap()
@@ -610,6 +702,18 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
     state.set_movement_input(None).unwrap().unwrap();
     state.world.commit();
     assert!(state.world.movement_input.is_none());
+    let strafe = crate::GameplayMovementOverride {
+        right: Some(1.0),
+        forward: None,
+        ..input
+    };
+    state.set_movement_input(Some(strafe)).unwrap().unwrap();
+    state.world.commit();
+    assert_eq!(
+        state.world.movement_input,
+        Some(strafe),
+        "an unset axis stays unset"
+    );
 }
 
 /// Crosshair mining is opt-in, transactional, and released with other frame interactions.
@@ -794,9 +898,9 @@ fn retained_movement_output_follows_completed_callbacks_and_eligibility() {
         sprint: true,
         sneak: false,
     };
-    let input = crate::GameplayMovementInput {
-        right: 1.0,
-        forward: 1.0,
+    let input = crate::GameplayMovementOverride {
+        right: Some(1.0),
+        forward: Some(1.0),
         jump: false,
         sneak: false,
         sprint: false,

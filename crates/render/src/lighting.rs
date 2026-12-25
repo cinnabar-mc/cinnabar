@@ -14,13 +14,15 @@ use bevy::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
             BindingType, Buffer, BufferBindingType, BufferInitDescriptor, BufferSize, BufferUsages,
-            PipelineCache, ShaderStages,
+            PipelineCache, ShaderStages, ShaderType,
         },
         renderer::{RenderDevice, RenderQueue},
     },
 };
 use render_model::{LightmapInputs, LightmapUniform};
 use render_scene::{WorldFullbright, WorldLighting, WorldPointLight, WorldPointLightSource};
+
+use crate::atmosphere_render::AtmosphereUniform;
 
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 #[repr(C)]
@@ -126,9 +128,7 @@ pub(crate) fn layout() -> BindGroupLayoutDescriptor {
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: BufferSize::new(std::mem::size_of::<
-                        render_scene::AtmosphereFrame,
-                    >() as u64),
+                    min_binding_size: Some(AtmosphereUniform::min_size()),
                 },
                 count: None,
             },
@@ -186,15 +186,7 @@ pub(crate) fn install(app: &mut App) {
     load_internal_asset!(app, GLINT_SHADER, "glint.wesl", |source, path| {
         crate::shader_safety::from_wesl(crate::material_shader::source(source), path)
     });
-    // Terrain, models, liquids and block overlays share one projection.
-    const WORLD_PROJECTION_SHADER: Handle<Shader> =
-        uuid_handle!("b6411dfb-6a07-4283-ab58-3aedb7cdb856");
-    load_internal_asset!(
-        app,
-        WORLD_PROJECTION_SHADER,
-        "world_projection.wesl",
-        crate::shader_safety::from_wesl
-    );
+    crate::world_projection::install_shader(app);
     app.sub_app_mut(RenderApp)
         .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources));
 }
@@ -258,7 +250,9 @@ fn prepare(
     let atmosphere = atmosphere.map(|gpu| gpu.buffer.clone()).unwrap_or_else(|| {
         device.create_buffer_with_data(&BufferInitDescriptor {
             label: Some("fallback world atmosphere"),
-            contents: bytemuck::bytes_of(&render_scene::AtmosphereFrame::default()),
+            contents: bytemuck::bytes_of(&AtmosphereUniform::from(
+                render_scene::AtmosphereFrame::default(),
+            )),
             usage: BufferUsages::UNIFORM,
         })
     });
@@ -337,6 +331,75 @@ impl<P: PhaseItem> RenderCommand<P> for SetWorldLightmap {
     ) -> RenderCommandResult {
         pass.set_bind_group(1, &gpu.into_inner().bind_group, &[]);
         RenderCommandResult::Success
+    }
+}
+
+#[cfg(test)]
+mod prepared_fog_tests {
+    use super::*;
+    use crate::shader_test_support::{loads_uniform_field, uniform_span};
+
+    /// The WESL source a checked shader constructor registers.
+    fn wesl(shader: Shader) -> String {
+        let bevy::shader::Source::Wesl(source) = shader.source else {
+            panic!("shader constructor produces WESL");
+        };
+        source.into_owned()
+    }
+
+    /// Fog is one colour per frame, so no lit world fragment may load the linear value to encode it.
+    #[test]
+    fn lit_world_shaders_read_the_prepared_encoded_fog() {
+        let uniform_size = AtmosphereUniform::min_size();
+        let BindingType::Buffer {
+            min_binding_size, ..
+        } = layout().entries[1].ty
+        else {
+            panic!("lighting binding 1 is the atmosphere buffer");
+        };
+        assert_eq!(min_binding_size, Some(uniform_size));
+
+        let actor = wesl(crate::shader_safety::from_actor_wesl(
+            include_str!("actor.wesl"),
+            "actor.wesl",
+            render_model::ACTOR_GPU_INSTANCE_WORDS,
+            render_model::ACTOR_RIG_VERTEX_WORDS,
+        ));
+        let block_entity = wesl(crate::shader_safety::from_block_entity_wesl(
+            include_str!("block_entity/block_entity.wesl"),
+            "block_entity.wesl",
+            render_model::BLOCK_ENTITY_VERTEX_WORDS,
+            render_model::BLOCK_SELECTION_VERTICES_PER_EDGE,
+        ));
+        for (name, source) in [
+            ("actor", actor.as_str()),
+            ("block entity", block_entity.as_str()),
+            ("dropped item", include_str!("dropped_item.wesl")),
+            ("far terrain", include_str!("far_terrain.wesl")),
+            ("terrain marker", include_str!("terrain_markers.wesl")),
+        ] {
+            for definitions in [
+                &[][..],
+                &["ALPHA_TO_COVERAGE"][..],
+                &["ACTOR_GAMMA_BLEND"][..],
+            ] {
+                let source = crate::shader_source::composed(source, definitions);
+                let module = naga::front::wgsl::parse_str(&source).unwrap();
+                assert_eq!(
+                    uniform_span(&module, 1, 1),
+                    uniform_size.get(),
+                    "{name} {definitions:?} declares the whole uploaded uniform"
+                );
+                assert!(
+                    loads_uniform_field(&module, 1, 1, "fog_gamma"),
+                    "{name} {definitions:?}"
+                );
+                assert!(
+                    !loads_uniform_field(&module, 1, 1, "fog_color_start"),
+                    "{name} {definitions:?}"
+                );
+            }
+        }
     }
 }
 
@@ -431,5 +494,99 @@ mod fullbright_tests {
         assert_eq!(remote_only.sources[1], [1.0, 2.0, 3.0, 5.0]);
         assert_eq!(remote_only.strengths[0][1], 0.5);
         assert_eq!(remote_only.sources.len(), 8);
+    }
+}
+
+#[cfg(test)]
+mod point_light_gain_tests {
+    use super::*;
+    use crate::gpu_snapshot::{Draw, Gpu, SNAPSHOT_SIDE};
+
+    /// Evaluates every packed light sample at increasing distance from the light at the origin.
+    /// Red marks a wrong gain and green a gain other than one.
+    fn raster(gpu: &Gpu, light: WorldPointLight) -> Vec<[u8; 4]> {
+        let mut source = crate::shader_source::standalone(include_str!("lighting.wesl"), &[])
+            .replace("@group(1) @binding(0)", "@group(0) @binding(0)")
+            .replace("@group(1) @binding(2)", "@group(0) @binding(2)");
+        source.push_str(
+            r#"
+@vertex fn gain_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    return vec4(vec2(f32((index << 1u) & 2u), f32(index & 2u)) * 2.0 - vec2(1.0), 0.5, 1.0);
+}
+@fragment fn gain_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let light = u32(position.x);
+    let world = vec3(position.y / 16.0, 0.0, 0.0);
+    let vertex_lit = actor_light_colour(light);
+    let gain = point_light_actor_gain(light, world);
+    let expected = vertex_lit * (point_lit_actor_light_colour(light, world) / max(vertex_lit, vec3(0.0001)));
+    let wrong = any(abs(vertex_lit * gain - expected) > vec3(0.00001));
+    return select(vec4(0.0), vec4(1.0), vec4(wrong, any(gain != vec3(1.0)), false, true));
+}
+"#,
+        );
+        let table = gpu.lightmap(bytemuck::cast_slice(&light_table(Some(
+            LightmapInputs::default(),
+        ))));
+        let uniform = PointLightUniform::from(light);
+        let point_light = gpu.buffer(
+            bytemuck::cast_slice(bytemuck::bytes_of(&uniform)),
+            BufferUsages::UNIFORM,
+        );
+        gpu.render(
+            &source,
+            "gain_vertex",
+            &[Draw {
+                fragment: "gain_fragment",
+                vertices: 0..3,
+                bindings: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: table.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: point_light.as_entire_binding(),
+                    },
+                ],
+                blend: None,
+                write_depth: false,
+            }],
+        )
+        .as_chunks::<4>()
+        .0
+        .to_vec()
+    }
+
+    #[test]
+    fn point_light_gain_is_one_until_a_light_outshines_block_light() {
+        let Some(gpu) = Gpu::for_fixture("point light actor gain") else {
+            return;
+        };
+        let lit = WorldPointLight {
+            enabled: true,
+            local: WorldPointLightSource {
+                position: [0.0; 3],
+                intensity: 1.0,
+                radius: 8.0,
+            },
+            ..Default::default()
+        };
+        let unlit = WorldPointLight {
+            enabled: false,
+            ..lit
+        };
+        let side = SNAPSHOT_SIDE as usize;
+        for (light, scaled) in [(lit, true), (unlit, false)] {
+            let pixels = raster(&gpu, light);
+            assert!(
+                pixels.iter().all(|pixel| pixel[0] == 0),
+                "gain must match the point-lit light"
+            );
+            assert_eq!(pixels[..side * side / 4].iter().any(|p| p[1] != 0), scaled);
+            assert!(
+                pixels[side * side / 2..].iter().all(|pixel| pixel[1] == 0),
+                "light past its radius adds nothing"
+            );
+        }
     }
 }

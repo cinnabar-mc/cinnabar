@@ -2,7 +2,7 @@
 
 The packet carries ordered changes for network-owned debug geometry. These rules describe
 Bedrock 1.26.50. The implementation uses retained instance slots and shared meshes; its remaining
-parity work is tracked in `plan.md`.
+parity work is tracked in [the rendering ledger](../evidence/gates/rendering.toml).
 
 ## Vanilla rules
 

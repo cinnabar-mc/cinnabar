@@ -16,7 +16,10 @@ pub(crate) fn dimension_id(dimension: &DimensionType) -> i32 {
     dimension.0
 }
 
-use crate::{ChunkResyncEvent, LevelChunkEvent, Packet, SubChunkReplyAdmissionEvent, WorldEvent};
+use crate::{
+    ChunkResyncEvent, LevelChunkEvent, Packet, SubChunkBatchEvent, SubChunkEntryEvent,
+    SubChunkReplyAdmissionEvent, SubChunkResult, WorldEvent,
+};
 use bytes::Bytes;
 
 #[cfg(test)]
@@ -300,6 +303,14 @@ impl ClientBlobCache {
         drop(store);
         self.touch(&have);
         (have, missing, staged_bytes)
+    }
+
+    /// Adds one pin to each hash that a classification has already pinned and charged.
+    fn pin_again(&self, hashes: &[u64]) {
+        let mut store = self.lock();
+        for hash in hashes {
+            *store.pins.entry(*hash).or_default() += 1;
+        }
     }
 
     /// Releases pins and trims only released entries when a pinned burst exceeded the trigger.

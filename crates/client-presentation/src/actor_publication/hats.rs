@@ -4,7 +4,7 @@ use crate::presentation::actors::ActorPresentationBatch;
 use bevy::prelude::Resource;
 use cosmetics::Item;
 use render_model::{
-    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute, MAX_RENDERED_PLAYERS,
+    ACTOR_LAYER_BODY, ActorEmitterTransform, ActorMaterial, ActorRigRoute,
     hats::{self, HatPoseCache},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -29,6 +29,8 @@ pub struct CosmeticEmitterPlacement {
     /// effects; `None` when the effect samples a runtime atlas path.
     pub sprite: Option<hats::CosmeticSprite>,
     pub transform: ActorEmitterTransform,
+    /// What 32-bit rounding took from `transform.position`, for drawing only.
+    pub position_remainder: [f32; 3],
 }
 
 /// Emitters of every cosmetic the latest actor frame draws; absent items have no emitters.
@@ -242,6 +244,8 @@ impl HatState {
             self.attachments.clear();
             return;
         };
+        // Built for the first companion and shared by the rest.
+        let mut terrain = None;
         self.textures.clear();
         if self.local.is_empty() && items.is_empty() {
             self.attachments.clear();
@@ -328,13 +332,20 @@ impl HatState {
                     let Some(collisions) = frame.collisions else {
                         continue;
                     };
+                    let world = terrain.get_or_insert_with(|| {
+                        sim::PaletteWorld::new(
+                            stream.collision_store(),
+                            collisions.registry(stream.network_id_mode()),
+                            stream.current_dimension(),
+                            Default::default(),
+                        )
+                    });
                     let Some(frame) = attachment.companion.advance(
                         item,
                         &body,
                         actor.head_yaw,
                         self.seconds,
-                        stream,
-                        collisions,
+                        world,
                     ) else {
                         continue;
                     };
@@ -359,11 +370,9 @@ impl HatState {
                 let texture_layer = if let Some(layer) = self.textures.get(&item) {
                     *layer
                 } else {
-                    if batch.skin_layers.len() >= MAX_RENDERED_PLAYERS {
+                    let Some(layer) = batch.admit_skin(model.world_pixels().clone()) else {
                         continue;
-                    }
-                    let layer = batch.skin_layers.len() as u32;
-                    batch.skin_layers.push(model.world_pixels().clone());
+                    };
                     self.textures.insert(item, layer);
                     layer
                 };
@@ -374,6 +383,7 @@ impl HatState {
                 // The catalog slot index keeps layers unique for multiple attachments on one actor.
                 if let Some((placement, _)) = &companion {
                     submission.world_from_actor = *placement;
+                    submission.position_remainder = [0.0; 3];
                     submission.light = super::companions::lighting(*placement, |position| {
                         stream.solved_light_at(position)
                     });
@@ -430,14 +440,23 @@ impl HatState {
                 continue;
             }
             let model = hats::rig(item);
+            let around_model = submission
+                .world_from_actor
+                .map(|[x, y, z, _]| [x, y, z, 0.0]);
             for (emitter, definition) in model.emitters().iter().enumerate() {
-                let Some(transform) = model.emitter_transform(
-                    emitter,
-                    &submission.input.previous_bones,
-                    &submission.input.current_bones,
-                    submission.world_from_actor,
-                    partial_tick,
-                ) else {
+                let Some((transform, position_remainder)) = model
+                    .emitter_transform(
+                        emitter,
+                        &submission.input.previous_bones,
+                        &submission.input.current_bones,
+                        around_model,
+                        partial_tick,
+                    )
+                    .and_then(|transform| {
+                        let origin = submission.world_from_actor.map(|row| row[3]);
+                        transform.placed_at(origin, submission.position_remainder)
+                    })
+                else {
                     continue;
                 };
                 placements.push(CosmeticEmitterPlacement {
@@ -451,6 +470,7 @@ impl HatState {
                     effect: Arc::clone(&definition.effect),
                     sprite: definition.sprite.clone(),
                     transform,
+                    position_remainder,
                 });
             }
         }
@@ -511,6 +531,55 @@ mod tests {
                 .seconds,
             0.1
         );
+    }
+
+    /// 32-bit positions this far out are 1/128 block apart, but an emitter keeps its exact place on
+    /// a wearer who walks by less than that, or its effect would shake against the wearer.
+    #[test]
+    fn emitters_keep_their_place_on_a_wearer_far_from_the_origin() {
+        use bevy::math::DVec3;
+        let mut wearer = crate::presentation::actors::local_diagnostic_presentation(
+            1,
+            0,
+            1,
+            render_api::PoseGeneration::new(1),
+            [0.0; 3],
+            35.0,
+            0.0,
+        )
+        .unwrap()
+        .submission;
+        let state = HatState {
+            drawn: vec![(0, render_model::hats::fixture::glowing_crown())],
+            ..Default::default()
+        };
+        let mut place_from = |origin: DVec3| {
+            let rounded = origin.as_vec3();
+            for axis in 0..3 {
+                wearer.world_from_actor[axis][3] = rounded[axis];
+            }
+            wearer.position_remainder = (origin - rounded.as_dvec3()).as_vec3().to_array();
+            let batch = ActorPresentationBatch {
+                submissions: vec![wearer.clone()],
+                skin_layers: Vec::new(),
+                artwork: Default::default(),
+            };
+            let mut placements = Vec::new();
+            state.place_emitters(&batch, 1.0, &mut placements);
+            let [placement] = &placements[..] else {
+                panic!("the crown has one emitter");
+            };
+            DVec3::from_array(placement.transform.position.map(f64::from))
+                + DVec3::from_array(placement.position_remainder.map(f64::from))
+                - origin
+        };
+        let near = place_from(DVec3::ZERO);
+        assert!(near.length() > 1.0, "the emitter sits on the head: {near}");
+        for step in 0..8 {
+            let walked = DVec3::new(0.0031, 0.0, -0.0023) * f64::from(step);
+            let far = place_from(DVec3::new(100_000.0, 64.0, -100_000.0) + walked);
+            assert!(far.distance(near) < 1.0e-5, "step {step}: {far} {near}");
+        }
     }
 
     #[test]

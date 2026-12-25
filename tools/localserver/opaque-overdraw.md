@@ -107,7 +107,7 @@ recording a stable set of layer samples.
 | --- | --- |
 | Draw categories | `crates/render/src/chunk/draw.rs` inserts solid, cutout, model and depth-liquid bins. Direct draws insert per visible section, so a section without solid faces can establish a cutout/model bin first. Bevy's non-mesh phase retains bin insertion order and entity hash-map order. |
 | Front-to-back work | The indirect path orders solid/cutout sections by camera depth, with entity ties, through `chunk/pipeline/commands.rs::front_to_back_cube_entities`. Models and depth liquids use entity order. Direct phase entities and within-section runs are not depth sorted; solid face runs are camera-facing filtered in `chunk/pipeline/solid.rs`. |
-| Existing depth pass | `chunk/gpu_cull/direct.rs` temporarily draws sorted solid colour/depth before other opaque work when its static occlusion verdict changes. There is no ordinary alpha-tested cutout depth prepass. Shadow-depth shader entries belong to Enhanced rendering. |
+| Existing depth pass | `chunk/gpu_cull/direct.rs` temporarily draws sorted solid colour/depth before other opaque work when its static occlusion verdict changes. There is no ordinary alpha-tested cutout depth prepass. |
 | Discard | `chunk.wgsl` rejects invisible material faces, samples texture alpha, then discards below 0.5 for alpha-tested materials. `model.wgsl` rejects hidden/back faces and alpha below 0.5 before tint/lighting/fog. The solid entry has no discard and uses back-face culling. Discard constrains early depth writes, but does not imply that every adapter disables all early depth rejection. |
 | Fragment work | Terrain uses a material-selected texture array sample, plus a second sample for interpolated animation frames. Tint, baked AO/face lighting, world lightmap and distance fog follow. `biome_tint.wgsl` has a uniform-record shortcut; mixed records visit eight lattice points, each with up to four biome weights, storage reads and gamma conversions. Model tint inputs are already block constant; cube tint positions can vary across merged geometry. |
 | Filtering | `chunk/gpu/bind_groups.rs::chunk_sampler_descriptor` uses repeat, nearest magnification, linear minification/mips and anisotropy 1. `material_shader.rs::native_leaf_sampler_descriptor` uses clamp, nearest min/mag and linear mips; native leaf views are UNORM. Sampling and mip policies must remain unchanged for pixel parity. |
@@ -117,7 +117,7 @@ The candidate resolves ordinary model tint once per vertex and carries it flat;
 its fragment tests raw texture alpha before RGB decoding. Ordinary cubes reuse
 vertex tint only for position-independent uniform biome records. Mixed or invalid
 records and swamp grass retain the existing fragment lookup. Seasonal exposure,
-texture filtering, lighting, fog and Enhanced/shadow behavior remain unchanged.
+texture filtering, lighting and fog remain unchanged.
 
 Reducing block-constant model tint work avoids texture/filter changes and does not
 change coverage. It can reduce fragment ALU and storage traffic on immediate-mode

@@ -221,16 +221,6 @@ fn is_personal_ui_storage(identity: &ContainerIdentity) -> bool {
     identity.window_id == Some(UI_INVENTORY_WINDOW_ID)
 }
 
-/// Selects the four personal input references from an exact UI storage snapshot.
-/// This contextual observation does not add a canonical or ordinary ledger alias.
-#[must_use]
-pub fn personal_craft_content_indices(
-    identity: &ContainerIdentity,
-    slots: usize,
-) -> Option<[usize; 4]> {
-    (is_personal_ui_storage(identity) && slots == 54).then_some([28, 29, 30, 31])
-}
-
 /// Selects one personal input observation from the default UI storage identity.
 /// Other UI cells, named containers and cursor authority are not inferred here.
 #[must_use]
@@ -391,15 +381,8 @@ mod tests {
     }
 
     #[test]
-    fn contextual_personal_inputs_require_ui_window_and_exact_snapshot_shape() {
+    fn contextual_personal_inputs_require_the_ui_window() {
         let valid = identity(124, Some(0));
-        assert_eq!(
-            personal_craft_content_indices(&valid, 54),
-            Some([28, 29, 30, 31])
-        );
-        for count in [0, 4, 53, 55, usize::MAX] {
-            assert_eq!(personal_craft_content_indices(&valid, count), None);
-        }
         for slot in 28..32 {
             assert_eq!(
                 personal_craft_slot_index(&valid, slot),
@@ -422,7 +405,6 @@ mod tests {
                 ..valid
             },
         ] {
-            assert_eq!(personal_craft_content_indices(&invalid, 54), None);
             assert_eq!(personal_craft_slot_index(&invalid, 28), None);
         }
     }
@@ -442,10 +424,6 @@ mod tests {
                     dynamic_id,
                 };
                 assert!(is_personal_ui_inventory(&identity));
-                assert_eq!(
-                    personal_craft_content_indices(&identity, 54),
-                    Some([28, 29, 30, 31])
-                );
                 assert_eq!(personal_craft_slot_index(&identity, 28), Some(0));
                 assert_eq!(personal_craft_slot_index(&identity, 0), None);
             }

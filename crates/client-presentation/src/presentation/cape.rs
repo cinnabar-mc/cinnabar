@@ -6,8 +6,8 @@ use client_world::PlayerProfile;
 use protocol::PlayerSkin;
 use render_api::SkinRgba8;
 use render_model::{
-    ACTOR_LAYER_BODY, ActorRigRoute, ActorRigSubmission, MAX_RENDERED_PLAYERS, RenderBoneTransform,
-    cape::CapeRig, java_animation::JavaCapeInput,
+    ACTOR_LAYER_BODY, ActorRigRoute, ActorRigSubmission, RenderBoneTransform, cape::CapeRig,
+    java_animation::JavaCapeInput,
 };
 use std::{borrow::Cow, sync::Arc};
 
@@ -35,6 +35,11 @@ impl CapeState {
             self.rig = CapeRig::resolve(assets);
         }
         Some((self.rig.as_ref()?, &mut self.preparation))
+    }
+
+    /// How far any cape can swing from its wearer's shoulder, in blocks; zero while none can draw.
+    pub(crate) fn reach(&mut self, assets: Option<&RuntimeEntityAssets>) -> f32 {
+        self.rig(assets).map_or(0.0, |(rig, _)| rig.reach())
     }
 }
 
@@ -74,7 +79,7 @@ pub fn apply_capes<'a>(
     mut elytra_of: impl FnMut(u64) -> bool,
 ) {
     preparation.begin_frame();
-    let mut capes: Vec<(SkinRgba8, usize)> = Vec::new();
+    let mut capes: Vec<(SkinRgba8, u32)> = Vec::new();
     let mut extras = Vec::new();
     for index in 0..batch.submissions.len() {
         let body = &batch.submissions[index];
@@ -93,15 +98,16 @@ pub fn apply_capes<'a>(
         };
         let layer = match capes.iter().find(|(known, _)| *known == cape_pixels) {
             Some((_, layer)) => *layer,
-            None if batch.skin_layers.len() < MAX_RENDERED_PLAYERS => {
-                batch.skin_layers.push(cape_pixels.clone());
-                capes.push((cape_pixels, batch.skin_layers.len() - 1));
-                batch.skin_layers.len() - 1
+            None => {
+                let Some(layer) = batch.admit_skin(cape_pixels.clone()) else {
+                    continue;
+                };
+                capes.push((cape_pixels, layer));
+                layer
             }
-            None => continue,
         };
         if wearing_elytra {
-            replace_elytra_texture(batch, identity.runtime_id, layer as u32);
+            replace_elytra_texture(batch, identity.runtime_id, layer);
             continue;
         }
         let Some(rig) = rig_of(identity.runtime_id) else {
@@ -148,7 +154,7 @@ pub fn apply_capes<'a>(
                 submission.input.current_bones = current;
             }
         }
-        submission.texture_layer = layer as u32;
+        submission.texture_layer = layer;
         submission.tint = 0;
         submission.overlay_rgba8 = 0;
         extras.push(submission);

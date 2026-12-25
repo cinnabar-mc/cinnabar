@@ -56,6 +56,48 @@ fn unchanged_frame_inputs_run_no_layer_bytecode() {
     assert_eq!(evaluation::take_expression_work().iter().sum::<usize>(), 0);
 }
 
+/// The body, its equipment and its layers read one sample; none of them copies its poses.
+#[test]
+fn every_consumer_of_a_frame_shares_one_sample() {
+    let (store, actor) = fixture();
+    let actors = HashMap::from([(actor.runtime_id, actor)]);
+    let frame = |alpha| ActorRenderFrame::new(&store, &actors, [0.0; 2], [0.0; 3], alpha);
+    let mut first = frame(0.25);
+    let body = first.layers_with_skin(1).unwrap();
+    assert!(matches!(body.render, Cow::Owned(_)), "sampled this frame");
+    let remaining = first.remaining_ops();
+    for _ in 0..3 {
+        assert!(std::ptr::eq(&*body, &*first.layers_with_skin(1).unwrap()));
+    }
+    assert_eq!(first.remaining_ops(), remaining);
+    let mut later = frame(0.75);
+    let later = later.layers_with_skin(1).unwrap();
+    assert!(!std::ptr::eq(&*body, &*later));
+    assert_ne!(later.render[1].color, body.render[1].color);
+}
+
+/// A crowd that only draws completed ticks shares its layers without an allocation per actor.
+#[test]
+fn completed_layers_are_shared_without_allocating() {
+    let (store, _) = fixture();
+    let rig = store.get(1).unwrap();
+    let completed = ActorRenderLayers {
+        render: Cow::Borrowed(rig.render),
+        visibility: rig.visibility,
+        skin: Cow::Borrowed(rig.skin_layers),
+        held_item_scale: rig.held_item_scale,
+        head_rotation: None,
+    };
+    let ((first, second), allocated) = test_alloc::measure(|| {
+        let first = SharedRenderLayers::from(completed);
+        let second = first.clone();
+        (first, second)
+    });
+    assert_eq!(allocated, test_alloc::Allocations::default());
+    assert!(!first.render.is_empty());
+    assert!(std::ptr::eq(first.render.as_ptr(), second.render.as_ptr()));
+}
+
 #[test]
 fn changed_fraction_evaluates_only_its_dependent_layer() {
     let (store, actor) = fixture();
@@ -544,5 +586,139 @@ fn remote_batch_keeps_local_riding_and_swinging_players_at_frame_rate() {
             frame.sample_remote_players(&[1]);
             assert_eq!(frame.layers_with_skin(1).unwrap().render[0].color[0], alpha);
         }
+    }
+}
+
+/// Position of the setup script [`setup_fixture`] adds.
+const SETUP: usize = 5;
+
+/// The moving player with a setup script storing query symbol `read` for the bone and tint.
+fn setup_fixture(read: u32) -> (ActorAnimationStore, HashMap<u64, TestActor>) {
+    moving_fixture_with("query.frame_alpha", |compiled| {
+        let mut expressions = compiled.molang_expressions.to_vec();
+        assert_eq!(expressions.len(), SETUP);
+        expressions.push(assets::CompiledMolangExpression {
+            first_op: compiled.molang_ops.len() as u32,
+            op_count: 3,
+            max_stack: 1,
+        });
+        let mut ops = compiled.molang_ops.to_vec();
+        ops.extend([
+            MolangOp::LoadQuery(read),
+            MolangOp::StoreVariable(5),
+            MolangOp::Push(crate::test_support::scalar(0.0)),
+        ]);
+        compiled.molang_ops = ops.into();
+        compiled.molang_expressions = expressions.into();
+        compiled.rig_bindings[0].pre_animation = Some(SETUP as u32);
+        compiled.animation_keyframes[0].expressions = [Some(2), Some(4), None];
+        compiled.render.layers[0].color = Some([2, 3, 3, 3]);
+    })
+}
+
+/// Walks the player `step` blocks and completes the tick.
+fn walk(store: &mut ActorAnimationStore, actors: &mut HashMap<u64, TestActor>, step: f32) {
+    let actor = actors.get_mut(&1).unwrap();
+    actor.previous_position = actor.position;
+    actor.position[0] += step;
+    store.advance_tick(actors, None, None, true, false, |_| {
+        ActorTickContext::default()
+    });
+}
+
+/// A stride moves with every fraction, so recording what the script read could never pay off.
+#[test]
+fn a_walking_setup_script_is_never_recorded_and_matches_an_uncached_sample() {
+    let (mut store, mut actors) = setup_fixture(4);
+    for tick in 0..9 {
+        if tick % 4 == 3 {
+            store.start_swing(1, 6, 6);
+        }
+        walk(&mut store, &mut actors, 0.1 + tick as f32 * 0.01);
+        if tick < 2 {
+            continue;
+        }
+        let authored = authored_state(&store);
+        evaluation::frame_cache::take_recorded();
+        let mut strides = Vec::new();
+        for alpha in [0.2, 0.4, 0.6, 0.8] {
+            let cached = sample(&store, &actors[&1], alpha);
+            assert_eq!(
+                evaluation::frame_cache::take_recorded(),
+                0,
+                "tick {tick}, fraction {alpha}"
+            );
+            assert_eq!(
+                cached,
+                cache::uncached(|| sample(&store, &actors[&1], alpha)),
+                "tick {tick}, fraction {alpha}"
+            );
+            strides.push(cached[0].color[0]);
+        }
+        assert!(
+            strides.windows(2).all(|pair| pair[0] < pair[1]),
+            "the stride stays smooth between ticks: {strides:?}"
+        );
+        assert_eq!(authored_state(&store), authored);
+    }
+    assert_eq!(store.frame_fallbacks(), 0);
+}
+
+/// Standing still leaves the stride alone, so the script's recorded result replays all tick.
+#[test]
+fn a_still_setup_script_replays_its_recorded_result() {
+    let (mut store, mut actors) = setup_fixture(4);
+    for _ in 0..3 {
+        walk(&mut store, &mut actors, 0.0);
+    }
+    sample(&store, &actors[&1], 0.2);
+    evaluation::frame_cache::take_recorded();
+    evaluation::take_expression_work();
+    for alpha in [0.4, 0.6, 0.8] {
+        let cached = sample(&store, &actors[&1], alpha);
+        let work = evaluation::take_expression_work();
+        assert_eq!(work.get(SETUP).copied().unwrap_or(0), 0);
+        assert_eq!(evaluation::frame_cache::take_recorded(), 0);
+        assert_eq!(
+            cached,
+            cache::uncached(|| sample(&store, &actors[&1], alpha))
+        );
+        evaluation::take_expression_work();
+    }
+}
+
+/// Stock players' setup reads a clock that advances even for a player standing still.
+#[test]
+fn a_clock_reading_setup_script_is_never_recorded() {
+    let (mut store, mut actors) = setup_fixture(1);
+    for _ in 0..3 {
+        walk(&mut store, &mut actors, 0.0);
+    }
+    evaluation::frame_cache::take_recorded();
+    for alpha in [0.2, 0.4, 0.6] {
+        let cached = sample(&store, &actors[&1], alpha);
+        assert_eq!(evaluation::frame_cache::take_recorded(), 0);
+        assert_eq!(cached[0].color[0], alpha);
+        assert_eq!(
+            cached,
+            cache::uncached(|| sample(&store, &actors[&1], alpha))
+        );
+    }
+}
+
+/// Frames of a tick run the same expressions in the same order, so none is searched for again.
+#[test]
+fn a_repeated_expression_order_is_never_searched() {
+    let (mut store, mut actors) = setup_fixture(4);
+    for tick in 0..4 {
+        walk(&mut store, &mut actors, 0.1 + tick as f32 * 0.01);
+    }
+    for alpha in [0.2, 0.3] {
+        sample(&store, &actors[&1], alpha);
+    }
+    evaluation::frame_cache::take_searches();
+    for alpha in [0.4, 0.6, 0.8] {
+        sample(&store, &actors[&1], alpha);
+        assert_eq!(evaluation::frame_cache::take_searches(), 0);
     }
 }

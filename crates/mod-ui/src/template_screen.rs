@@ -603,7 +603,9 @@ pub fn package_catalog(vanilla: &Catalog, files: &screen::Files) -> Result<Arc<C
                 "{path}: {namespace}.{name} is neither vanilla nor the package's"
             ));
         }
-        catalog.overlay_text(path, &String::from_utf8_lossy(bytes));
+        // A pack file at the same path would otherwise impose its namespace on the template.
+        let entry = format!("mod-template:{}/{path}", files.namespace);
+        catalog.overlay_text(&entry, &String::from_utf8_lossy(bytes));
     }
     if !files.templates.is_empty() && catalog.namespace_count() != before + 1 {
         return Err(format!(

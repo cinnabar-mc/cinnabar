@@ -31,7 +31,6 @@ pub struct ScreenOverlayBase(pub Option<Arc<ScreenOverlayTextures>>);
 fn overlay_kind(kind: OverlayKind) -> ScreenOverlayKind {
     match kind {
         OverlayKind::Suffocation | OverlayKind::ServerFade => ScreenOverlayKind::Flat,
-        OverlayKind::PowderSnow => ScreenOverlayKind::PowderSnow,
         OverlayKind::Fire => ScreenOverlayKind::Fire,
         OverlayKind::Portal => ScreenOverlayKind::Portal,
         OverlayKind::PumpkinBlur => ScreenOverlayKind::PumpkinBlur,

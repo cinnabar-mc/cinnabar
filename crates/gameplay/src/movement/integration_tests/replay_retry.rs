@@ -129,6 +129,9 @@ fn retained_correction_replays_physics_and_replaces_only_unsent_fifo_ticks() {
     // Transport-focused fixture: the provisional spawn-settle window is
     // orthogonal to what this test asserts.
     for sample in frame.samples {
+        if sample.tick == 102 {
+            assert!(ticker.mark_offhand_swap());
+        }
         ticker.enqueue_completed_physics(sample).unwrap();
     }
     let sent = ticker.pop_pending().unwrap();
@@ -139,7 +142,7 @@ fn retained_correction_replays_physics_and_replaces_only_unsent_fifo_ticks() {
     assert!(before.iter().all(|pending| pending.snapshot.flags.bits()
         & PlayerInputFlags::HORIZONTAL_COLLISION.bits()
         == 0));
-    for pending in &mut ticker.outbox {
+    for pending in &mut ticker.queues.outbox {
         pending.snapshot.delta = [99.0; 3];
         pending.snapshot.flags |= PlayerInputFlags::HORIZONTAL_COLLISION;
     }
@@ -185,6 +188,11 @@ fn retained_correction_replays_physics_and_replaces_only_unsent_fifo_ticks() {
     );
     assert_ne!(after[0].snapshot.position, before[0].snapshot.position);
     assert_ne!(after[1].snapshot.position, before[1].snapshot.position);
+    let swap = PlayerInputFlags::SWAP_OFFHAND.bits();
+    for queue in [&before, &after] {
+        assert_ne!(queue[0].snapshot.flags.bits() & swap, 0);
+        assert_eq!(queue[1].snapshot.flags.bits() & swap, 0);
+    }
     // Translation-only replay preserves end-of-tick motion within float noise.
     for (a, b) in after.iter().zip(&before) {
         for axis in 0..3 {

@@ -19,6 +19,7 @@ names! {
         Bar = "bar",
         BarAnimation = "bar_animation",
         Base = "base",
+        BgNoSafezoneScreenPanel = "bg_no_safezone_screen_panel",
         Bindings = "bindings",
         Black = "black",
         Body = "body",

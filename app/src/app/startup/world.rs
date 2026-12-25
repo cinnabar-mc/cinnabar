@@ -1,6 +1,7 @@
 //! Prepares world resources after the first menu frame and installs them atomically.
 
 use super::*;
+use crate::runtime::network::PackReload;
 use bevy::{
     ecs::world::CommandQueue,
     prelude::{App, IntoScheduleConfigs, Last, Resource, World},
@@ -104,10 +105,8 @@ fn poll(world: &mut World) {
         match result {
             Ok(mut queue) => queue.apply(world),
             Err(error) => {
-                crate::runtime::shutdown::record_fatal_error(
-                    &mut world
-                        .resource_mut::<crate::runtime::shutdown::FatalError>()
-                        .0,
+                session_world::record_fatal_error(
+                    &mut world.resource_mut::<session_world::FatalError>().0,
                     format!("World startup failed: {error:#}"),
                 );
             }
@@ -154,12 +153,11 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         }
     };
     let mut core = core.context("load startup world assets")?;
-    core.publish();
+    let entity_context = core.publish(ui.vanilla_pack.clone());
     let CoreCarriers {
         assets,
         actor,
         equipment,
-        authored_texture_loading,
     } = core;
     super::super::logging::loaded_assets(&assets);
     let entities = Arc::clone(assets.entities.runtime());
@@ -168,7 +166,7 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
     let default_skin =
         client_shell::player_skin::LocalPlayerSkin::generated_default("").standard_skin();
     let hand_geometry = render_model::ViewmodelGeometry::from_runtime(&entities, &artwork);
-    crate::runtime::network::install_vanilla_item_assets(&entities, &ui.icons);
+    client_packs::item_icons::install_vanilla_item_assets(&entities, &ui.icons);
     let (equipment_runtime, artwork, geometries) =
         client_presentation::presentation::equipment::EquipmentRuntime::build(
             Arc::clone(&entities),
@@ -185,8 +183,8 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         client_presentation::actor_publication::WorldActorFlames::prepare(artwork, flame);
     let mut block_scene = crate::block_entities::block_entity_scene(block_entities.as_deref());
     block_scene.install_entity_assets(&entities);
-    crate::runtime::network::block_entity_art::install_base(block_entities, &block_scene);
-    crate::runtime::network::set_base_actor_artwork(artwork.clone(), entities.clone());
+    client_packs::block_entity_art::install_base(block_entities, &block_scene);
+    client_packs::entity_texture_reload::set_base_actor_artwork(artwork.clone(), entities.clone());
     let gui = render_scene::startup_timing::measure("gui_models", || {
         ui.gui
             .prepare(&assets.runtime, &entities, equipment.as_deref())
@@ -236,22 +234,22 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         ui_runtime.set_item_fuel_catalog(Arc::clone(&entities));
         ui_runtime.set_food_catalog(equipment);
         world
-            .resource_mut::<crate::runtime::visibility::AppMetrics>()
+            .resource_mut::<session_world::visibility::AppMetrics>()
             .0
             .set_asset_metrics(metrics);
-        world.insert_resource(crate::runtime::world::ClientWorld::new_with_entity_assets(
+        world.insert_resource(session_world::ClientWorld::new_with_entity_assets(
             Arc::clone(&runtime),
             entities,
         ));
         world.insert_resource(render_scene::ActorArtworkResource(artwork));
         world.insert_resource(flames);
         crate::runtime::network::install_actor_scene(world, actors);
+        install_entity_context(world, entity_context);
         world.insert_resource(equipment_runtime);
-        world.insert_resource(hands);
+        crate::runtime::network::install_hand_rig(world, hands);
         world.insert_resource(collision);
         world.insert_resource(biome);
         world.insert_resource(render_scene::ChunkTextureAssets::new(runtime));
-        world.insert_resource(authored_texture_loading);
         world.insert_resource(render_scene::BlockEntitySceneResource(block_scene));
         if let Some(geometry) = hand_geometry {
             world.insert_resource(render_scene::ViewmodelGeometryResource(geometry));
@@ -264,17 +262,22 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         let atmosphere = world
             .resource::<render_scene::AtmosphereTextureAssets>()
             .clone();
-        world.insert_resource(
-            crate::runtime::network::reload_environment::EnvironmentBase::new(
-                atmosphere,
-                particles,
-                weather.clone(),
-            ),
-        );
+        world.insert_resource(client_packs::reload_environment::EnvironmentBase::new(
+            atmosphere,
+            particles,
+            weather.clone(),
+        ));
         world.insert_resource(weather);
         world.insert_resource(WorldReady);
     });
     Ok(queue)
+}
+
+/// Hands `context` to pack compiles; direct joins run this before the frame systems add their owner.
+fn install_entity_context(world: &mut World, context: CompileContext) {
+    world
+        .get_resource_or_init::<PackReload>()
+        .set_entity_context(context);
 }
 
 #[cfg(test)]
@@ -315,6 +318,28 @@ mod tests {
         assert!(
             admission.is_admitted(),
             "completed menu admits background GPU preparation too"
+        );
+    }
+
+    /// A direct join applies its bundle before frame configuration initializes `PackReload`.
+    #[test]
+    fn a_direct_join_keeps_its_entity_context_through_frame_configuration() {
+        let context = CompileContext {
+            vanilla_pack_dir: Some(PathBuf::from("vanilla")),
+            ..Default::default()
+        };
+        let installed = context.clone();
+        let mut queue = CommandQueue::default();
+        queue.push(move |world: &mut World| install_entity_context(world, installed));
+        let mut app = App::new();
+        assert!(!app.world().contains_resource::<PackReload>());
+
+        WorldPreparation::Ready(queue).install(&mut app);
+        crate::game_frame::configure_pack_publication(&mut app);
+
+        assert_eq!(
+            app.world().resource::<PackReload>().entity_context(),
+            &context
         );
     }
 }

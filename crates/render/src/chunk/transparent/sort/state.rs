@@ -821,12 +821,8 @@ pub(in crate::chunk) struct TransparentSortRuntime {
     pub(in crate::chunk) requested_at: HashMap<ViewSortGeneration, Instant>,
     pub(in crate::chunk) staged_distinct_tint_counts: HashMap<ViewSortGeneration, usize>,
     pub(in crate::chunk) committed_distinct_tint_count: usize,
-    pub(in crate::chunk) last_indirect_identity: Option<(u8, usize)>,
     pub(in crate::chunk) manifest: Option<TransparentManifest>,
     /// Refs one snapshot may sort; nearer water is preferred beyond it.
     pub(in crate::chunk) ref_ceiling: usize,
     pub(in crate::chunk) last_ceiling_log: Option<Instant>,
-    /// Whether the active view draws order-independent water from its records instead of
-    /// sorting it.
-    pub(in crate::chunk) direct_order_independent: bool,
 }
