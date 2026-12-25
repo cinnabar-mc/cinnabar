@@ -570,7 +570,7 @@ id = "rendering-gles-robustness"
 kind = "defect"
 paths = ["crates/render/src/device_settings.rs"]
 summary = "On GLES an out-of-range vertex-pulling or shader-pack index is undefined behaviour, and the EGL backend can panic after a failed swap or a context held past 6 s."
-closes_when = "Indices are bounded, EGL failures recover, and the reporting Adreno draws water and lava."
+closes_when = "Indices are bounded, EGL failures recover, and the reporting Adreno 650 draws water, lava, transparent terrain and entity shadows."
 
 [[gap]]
 id = "rendering-android-api-fallback"
