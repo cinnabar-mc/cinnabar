@@ -197,6 +197,84 @@ fn authored_player_spear_inputs_keep_their_own_pre_animation() {
     );
 }
 
+/// An authored pose moves with the swing between ticks, like the arm that holds the spear.
+#[test]
+fn a_held_spear_samples_its_owners_authored_pose_at_the_frame() {
+    let scalar = crate::test_support::scalar;
+    let position = "variable.fp_melee_spear_attack_item_position_z";
+    let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
+    compiled.molang_symbols[7].identifier = "variable.attack_time".into();
+    let mut symbols = compiled.molang_symbols.into_vec();
+    symbols.extend(
+        [position, "variable.melee_spear_equipped"].map(|identifier| assets::MolangSymbol {
+            kind: assets::MolangSymbolKind::Variable,
+            identifier: identifier.into(),
+        }),
+    );
+    compiled.molang_symbols = symbols.into();
+    compiled.molang_ops = [
+        MolangOp::Push(scalar(1.0)),
+        MolangOp::StoreVariable(9),
+        MolangOp::LoadVariable(7),
+        MolangOp::Push(scalar(16.0)),
+        MolangOp::Multiply,
+        MolangOp::StoreVariable(8),
+        MolangOp::Push(scalar(0.0)),
+        // The fixture's keyframe and colour expressions.
+        MolangOp::Push(scalar(0.0)),
+        MolangOp::Push(scalar(0.0)),
+        MolangOp::Push(scalar(0.0)),
+    ]
+    .into();
+    compiled.molang_expressions = [(0, 7, 2), (7, 1, 1), (8, 1, 1), (9, 1, 1)]
+        .map(
+            |(first_op, op_count, max_stack)| assets::CompiledMolangExpression {
+                first_op,
+                op_count,
+                max_stack,
+            },
+        )
+        .into();
+    let assets = Arc::new(
+        RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+    );
+    let mut actor = super::super::tests::actor_with_metadata(HashMap::new());
+    actor.kind = ActorKind::Player {
+        uuid: [1; 16],
+        username: "Player".into(),
+    };
+    let mut store = ActorAnimationStore::with_assets(Arc::clone(&assets));
+    store.insert(1, 0, &actor);
+    let actors = HashMap::from([(1, actor)]);
+    let context = ActorTickContext {
+        main_hand_is_spear: true,
+        ..Default::default()
+    };
+    store.advance_tick(&actors, None, None, true, true, |_| context.clone());
+    let slot = store.layout.named_slot(&assets, position).unwrap();
+    let owner = store.get(1).unwrap().animation_variables;
+    let mut held = store.layout.fresh(1);
+    owner.copy_to(&assets, &store.layout, &mut held);
+    assert_eq!(held.number_at(slot), Some(0.0), "the tick saw no swing");
+    owner.sample_spear_to(
+        &assets,
+        &store.layout,
+        &mut held,
+        &actors[&1],
+        &ActorTickInput {
+            attack_time: 0.5,
+            ..Default::default()
+        },
+        0.5,
+    );
+    assert_eq!(held.number_at(slot), Some(8.0));
+    assert_eq!(
+        owner.value(position),
+        Some(MolangValue::Number(0.0)),
+        "sampling leaves the owner's tick alone"
+    );
+}
+
 #[test]
 fn installed_player_spear_thrust_moves_its_arm_and_samples_frames_without_advancing() {
     let path = std::env::var_os("CINNABAR_ENTITY_ASSETS")
@@ -237,6 +315,14 @@ fn installed_player_spear_thrust_moves_its_arm_and_samples_frames_without_advanc
         is_local: true,
         is_local_first_person: true,
         main_hand: Some("minecraft:iron_spear".into()),
+        // The player script gates its spear pose on the held item's tag.
+        held_item_facts: [
+            *assets::facts::ItemFacts::builtin()
+                .unwrap()
+                .by_identifier("minecraft:iron_spear")
+                .unwrap(),
+            assets::facts::ItemFact::default(),
+        ],
         main_hand_is_spear: true,
         main_hand_kinetic: Some(timing()),
         main_hand_swing_seconds: Some(0.95),
@@ -262,11 +348,16 @@ fn installed_player_spear_thrust_moves_its_arm_and_samples_frames_without_advanc
     );
     let lifetime = store.runtime_to_lifetime[&1];
     let state = &store.rigs[&lifetime];
-    assert!(state.samples_swing_poses && state.complete_spear_variables);
-    let slot = store
-        .layout
-        .named_slot(&assets, "variable.fp_melee_spear_attack_item_position_z")
-        .unwrap();
+    assert!(state.samples_swing_poses);
+    let slot = |name| store.layout.named_slot(&assets, name).unwrap();
+    assert_eq!(
+        state
+            .variables
+            .number_at(slot("variable.melee_spear_equipped")),
+        Some(1.0),
+        "the player script or its native completion must supply the spear pose"
+    );
+    let slot = slot("variable.fp_melee_spear_attack_item_position_z");
     assert!(state.variables.number_at(slot).unwrap().abs() > 1.0);
     let completed = (store.completed_tick, state.current.clone());
     let input = state.history.back().unwrap();
@@ -274,7 +365,8 @@ fn installed_player_spear_thrust_moves_its_arm_and_samples_frames_without_advanc
     let mut sampled = store.layout.fresh(1);
     owner.copy_to(&assets, &store.layout, &mut sampled);
     owner.sample_spear_to(
-        &store.layout.engine.spear,
+        &assets,
+        &store.layout,
         &mut sampled,
         &actors[&1],
         &ActorTickInput {

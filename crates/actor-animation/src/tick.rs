@@ -490,7 +490,8 @@ pub(super) fn evaluate_state(
             .variables
             .copy_to(assets, layout, &mut variables);
         inheritance.variables.sample_spear_to(
-            &engine.spear,
+            assets,
+            layout,
             &mut variables,
             actor,
             &input,
