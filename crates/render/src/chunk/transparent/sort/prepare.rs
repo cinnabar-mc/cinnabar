@@ -9,6 +9,7 @@ use super::{
     transparent_ref_offset,
 };
 use crate::chunk::transparent::face_metric::TransparentFaceMetric;
+use crate::chunk::transparent::model::SortViews;
 use crate::chunk::*;
 use crate::queue_writes::ProfiledQueue as _;
 use render_scene::{
@@ -133,7 +134,7 @@ fn write_transparent_refs(
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::chunk) fn prepare_transparent_sorts(
-    views: Query<(Entity, &ExtractedView), (With<ExtractedCamera>, With<RenderVisibleEntities>)>,
+    views: SortViews,
     instances: Query<&ChunkRenderInstance>,
     texture_assets: Res<ChunkTextureAssets>,
     biome_tints: Res<ChunkBiomeTints>,
