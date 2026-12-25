@@ -392,6 +392,7 @@ fn a_space_that_overflows_at_the_end_of_a_label_adds_no_line() {
     };
     let wrapped = |text| lines(&layout(text, 8, wrap).unwrap());
     assert_eq!(wrapped("abcd "), ["abcd"]);
+    assert_eq!(wrapped("ab a "), ["ab a"]);
     assert_eq!(wrapped("abcd ab"), ["abcd", "ab"]);
 }
 
@@ -427,9 +428,9 @@ fn a_doubled_space_adds_no_line_when_its_first_space_overflows() {
 }
 
 #[test]
-fn single_spaces_between_words_keep_their_line_breaks() {
+fn a_single_space_that_overflows_keeps_the_word_before_it() {
     let wrapped = |text| lines(&layout(text, 8, label(WordChop::Hyphen)).unwrap());
-    assert_eq!(wrapped("ab a ab"), ["ab", "a ab"]);
+    assert_eq!(wrapped("ab a ab"), ["ab a", "ab"]);
     assert_eq!(wrapped("abc ab a"), ["abc", "ab a"]);
 }
 
@@ -447,6 +448,20 @@ fn a_formatting_code_after_the_last_break_keeps_its_line() {
 }
 
 #[test]
+fn only_a_newline_directly_behind_an_overflowing_space_goes_with_it() {
+    let wrapped = |text| lines(&layout(text, 8, label(WordChop::Hyphen)).unwrap());
+    for (text, expected) in [
+        ("abcd \nb", &["abcd", "b"][..]),
+        ("abcd §r\nb", &["abcd", "", "b"]),
+        ("ab a §r\nb", &["ab a", "", "b"]),
+        ("abcd §r\n", &["abcd", ""]),
+        ("abcd§r \nb", &["abcd", "b"]),
+    ] {
+        assert_eq!(wrapped(text), expected, "{text:?}");
+    }
+}
+
+#[test]
 fn a_caret_line_follows_a_last_break() {
     let wrap = TextWrap {
         chop: WordChop::Hyphen,
@@ -458,6 +473,7 @@ fn a_caret_line_follows_a_last_break() {
         ("a ", 1),
         ("a\n", 2),
         ("abcd ", 2),
+        ("ab a ", 2),
         ("a       ", 2),
         ("abcd \n", 2),
         ("ab a \n", 2),

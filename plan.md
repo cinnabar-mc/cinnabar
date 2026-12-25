@@ -830,6 +830,8 @@ Chat and HUD text:
     light-variant tokens, touch icons (touch still names the keyboard bindings with text) and the
     vanilla key-name table.
   - `font_type: "smooth"` labels, open: live acceptance; sizing has no matched native capture.
+  - Label wrapping, trailing newlines and the resulting server-form height: the retail comparison is
+    unverified.
   - Label backup faces: for characters a kept face lacks, native draws `?` or a box and replaces
     controls; Cinnabar draws sheet or fallback glyphs and no controls. Shipped faces cover some
     characters the native ones lack. Spaces and line feeds in pack faces, blank sheet cells and the

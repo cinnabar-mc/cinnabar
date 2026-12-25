@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Paints a content-height label with `text`, `width` glyphs wide.
+/// Paints a content-height label with `text`, `glyphs` wide; `caret` is a selected box's blink.
 fn painted(text: &str, glyphs: usize, caret: Option<bool>) -> Arc<ui::TextLayout> {
     let font = drawing_caret();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
@@ -11,6 +11,7 @@ fn painted(text: &str, glyphs: usize, caret: Option<bool>) -> Arc<ui::TextLayout
         "size": [extent(&font, metrics, glyphs)[0], "default"]
     });
     if let Some(caret) = caret {
+        label["#text_edit_selected"] = true.into();
         label["#text_edit_caret"] = caret.into();
     }
     let json = serde_json::json!({
@@ -65,7 +66,7 @@ fn extent(font: &RuntimeFontCatalog, metrics: TextMetrics, glyphs: usize) -> [f6
 #[test]
 fn a_shown_caret_keeps_its_line_after_a_last_break() {
     for text in [
-        "0\n", "0\n\n", "\n", "0000 ", "0000\n", "0000 \n", "00 0 \n",
+        "0\n", "0\n\n", "\n", "0000 ", "00 0 ", "0000\n", "0000 \n", "00 0 \n",
     ] {
         let shown = painted(text, 4, Some(true));
         let caret = shown.glyphs().last().unwrap();
@@ -86,7 +87,7 @@ fn a_constrained_edit_box_counts_the_line_its_caret_moves_to() {
     let edit = json_ui::EditMeta {
         max_length: 10,
         constrain_to_rect: true,
-        text_target: Some(("/value".into(), line)),
+        text_target: Some(("/value".into(), line, 1.0)),
         ..Default::default()
     };
     measure(&font, metrics, |measure| {

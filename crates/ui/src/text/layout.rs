@@ -76,20 +76,18 @@ pub(super) fn build_layout(
         if lines.glyphs.len() > lines.line_start && lines.overflows(&candidate)? {
             let point = space.take().filter(|point| point.glyphs > lines.line_start);
             if label && codepoint == ' ' {
-                let next = characters.get(index).map(|next| next.0);
-                let doubled = point.as_ref().filter(|point| point.resume == source);
-                if point.is_none() || doubled.is_some() || matches!(next, Some(' ' | '\n')) {
-                    // The space goes with the line it overflows, as do a space it doubles and a
-                    // newline right behind it.
-                    if let Some(point) = doubled {
-                        lines.truncate(point.glyphs);
-                    }
-                    index += usize::from(next == Some('\n'));
-                    if ends_label(index) || !lines.break_line()? {
-                        break;
-                    }
-                    continue;
+                // The space goes with the line it overflows, as do a space it doubles and a newline
+                // right behind it in the source, with no formatting code between them.
+                if let Some(point) = point.filter(|point| point.resume == source) {
+                    lines.truncate(point.glyphs);
                 }
+                let newline = characters.get(index).is_some_and(|next| next.0 == '\n')
+                    && sources[index] == sources[source] + 1;
+                index += usize::from(newline);
+                if ends_label(index) || !lines.break_line()? {
+                    break;
+                }
+                continue;
             }
             if let Some(point) = point {
                 // Drop the space and the partial word; the word restarts the next line.
