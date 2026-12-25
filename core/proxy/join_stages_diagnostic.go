@@ -96,14 +96,6 @@ func withDiagnosticDialStages(ctx context.Context, network minecraft.Network, di
 			return diagnosticSelection{withLoginClient(network, dialer)}
 		}
 		return network
-	case minecraft.RakNet:
-		if dialer.TokenSource == nil { // a signed-in dial is timed by its prepared transport
-			return diagnosticRakNet{RakNet: network, selected: network}
-		}
-		return network
-	case minecraft.NetherNetHTTP:
-		network.NetherNet.Dialer = withDiagnosticNegotiation(ctx, network.NetherNet.Dialer)
-		return network
 	case localNetherNetNetwork:
 		network.Dialer = withDiagnosticNegotiation(ctx, network.Dialer)
 		return network
@@ -127,21 +119,17 @@ func withDiagnosticDialStages(ctx context.Context, network minecraft.Network, di
 	return network
 }
 
-// diagnosticSelection makes a signed-out Dialer select through addressedServerNetwork.Select, which
+// diagnosticSelection makes a signed-out Dialer select through addressedServerNetwork.bind, which
 // marks the probe, and times the dial that follows. The Dialer otherwise finds the embedded network's
 // own selection first.
 type diagnosticSelection struct{ minecraft.Network }
 
 func (s diagnosticSelection) Select(ctx context.Context, address string) (minecraft.Network, error) {
-	addressed := s.Network.(addressedServerNetwork)
-	selected, err := addressed.Select(ctx, address)
+	bound, err := s.Network.(addressedServerNetwork).bind(ctx, address)
 	if err != nil {
 		return nil, err
 	}
-	if netherNet, ok := selected.(minecraft.NetherNetHTTP); ok {
-		return diagnosticNetherNet{netherNet}, nil
-	}
-	return diagnosticRakNet{RakNet: addressed.RakNet, selected: selected}, nil
+	return diagnosticNetherNet{bound}, nil
 }
 
 // diagnosticNetherNet times a signed-out Dialer's NetherNet dial. It embeds the concrete network, whose
@@ -151,18 +139,6 @@ type diagnosticNetherNet struct{ minecraft.NetherNetHTTP }
 func (n diagnosticNetherNet) DialContextIdentity(ctx context.Context, address, token string, key *ecdsa.PrivateKey) (net.Conn, error) {
 	defer joinprofile.Stage(ctx, "transport_dial")()
 	return n.NetherNetHTTP.DialContextIdentity(ctx, address, token, key)
-}
-
-// diagnosticRakNet times a signed-out Dialer's dial on selected. The embedded RakNet keeps it
-// recognizable to minecraft.IsRakNet.
-type diagnosticRakNet struct {
-	minecraft.RakNet
-	selected minecraft.Network
-}
-
-func (n diagnosticRakNet) DialContext(ctx context.Context, address string) (net.Conn, error) {
-	defer joinprofile.Stage(ctx, "transport_dial")()
-	return n.selected.DialContext(ctx, address)
 }
 
 // withDiagnosticNegotiation marks the negotiation steps of an HTTP-signaled dialer, which bundles its

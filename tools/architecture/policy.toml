@@ -1210,7 +1210,6 @@ sleep_exceptions = [
     { path = "core/proxy/first_join_token_live_test.go", reason = "a live, opt-in join profile that keeps credentials warm" },
     { path = "core/proxy/packet_delay_position_test.go", reason = "virtual time inside synctest bubbles" },
     { path = "core/proxy/packet_delay_test.go", reason = "virtual time inside synctest bubbles" },
-    { path = "core/proxy/prepared_transport_test.go", reason = "stands in for credential acquisition time" },
     { path = "core/proxy/proxy_test.go", reason = "asserts nothing else arrives within a window" },
     { path = "core/proxy/relay_backpressure_test.go", reason = "a stalled sink; racy wait for the pump to block needs a ready signal" },
     { path = "core/proxy/resource_pack_admission_test.go", reason = "a server that trickles a slow download" },

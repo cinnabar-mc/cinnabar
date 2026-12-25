@@ -52,7 +52,6 @@ mod trade;
 pub(crate) mod trims;
 pub use trims::TrimRegistry;
 mod transaction;
-mod validation;
 mod virtual_container;
 mod windows;
 pub(crate) use trade::normalize_trade;
@@ -103,7 +102,6 @@ pub use request::{
     item_stack_request_packet_filtered, open_inventory_packet,
     repeated_container_open_warning_packet,
 };
-use validation::validate_item_user_data;
 mod retained_digest;
 pub const MAX_CONTAINER_SLOTS: usize = 4_096;
 pub const MAX_ITEM_NBT_BYTES: usize = 1_048_576;
@@ -355,12 +353,6 @@ pub enum InventoryPacketError {
     InvalidStackNetworkId(i32),
     #[error("item stack-ID presence or kind is contradictory")]
     ContradictoryStackId,
-    #[error("item NBT has unsupported version {0}; expected version 1")]
-    UnsupportedItemNbtVersion(u8),
-    #[error("item NBT is malformed")]
-    InvalidItemNbt,
-    #[error("verified item extra data is malformed or unsupported")]
-    InvalidItemExtra,
     #[error("item extra string has {bytes} bytes, exceeding {max}")]
     ItemExtraStringTooLarge { bytes: usize, max: usize },
     #[error("failed to encode validated inventory packet data")]
@@ -804,7 +796,6 @@ pub(crate) fn normalize_armor_equipment(
 fn normalize_item_descriptor(
     item: ItemStackDescriptor,
 ) -> Result<NetworkItemStack, InventoryPacketError> {
-    validate_item_user_data(&item.user_data_buffer)?;
     if item.id.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
@@ -819,7 +810,7 @@ fn normalize_item_descriptor(
         stack_network_id,
         item.stack_size.0,
         i32::from_ne_bytes(item.block_runtime_id.0.to_ne_bytes()),
-        item.user_data_buffer.to_vec(),
+        &item.user_data_buffer,
     )
 }
 
@@ -829,7 +820,7 @@ fn make_stack(
     stack_network_id: i32,
     count: u16,
     block_runtime_id: i32,
-    extra_data: Vec<u8>,
+    extra_data: &[u8],
 ) -> Result<NetworkItemStack, InventoryPacketError> {
     if network_id == 0 {
         return Err(InventoryPacketError::InvalidItemNetworkId(network_id));
@@ -848,12 +839,13 @@ fn make_stack(
             max: MAX_ITEM_EXTRA_BYTES,
         });
     }
+    let extra_data = crate::item::readable_user_data(extra_data);
     Ok(NetworkItemStack {
         network_id,
         metadata: u32::from_ne_bytes(metadata.to_ne_bytes()),
         stack_network_id,
         count,
-        nbt_digest: Sha256::digest(&extra_data).into(),
+        nbt_digest: Sha256::digest(extra_data).into(),
         block_runtime_id,
         extra_data: Arc::from(extra_data),
     })

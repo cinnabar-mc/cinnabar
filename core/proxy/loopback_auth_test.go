@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,8 +15,6 @@ import (
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
-	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
-	"github.com/sandertv/go-raknet"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -160,78 +157,6 @@ func TestLoopbackLoginReadyAfterItsWait(t *testing.T) {
 	var failure *localBDSLoginError
 	if !errors.As(err, &failure) || !failure.admitsOfflineRetry() || !errors.Is(err, errAccountWait) || offers.Load() != 0 {
 		t.Fatalf("offers = %d, error = %v; want an account timeout that admits the local retry", offers.Load(), err)
-	}
-}
-
-// loopbackRakNet accepts RakNet connections and leaves them idle.
-func loopbackRakNet(t *testing.T) string {
-	listener, err := raknet.Listen("127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
-	go func() {
-		for {
-			if _, err := listener.Accept(); err != nil {
-				return
-			}
-		}
-	}()
-	return listener.Addr().String()
-}
-
-// When the prepared transport goes stale, the redial authenticates again: that login has its own
-// wait, and only its own outcome decides the local retry.
-func TestLoopbackRedialIsItsOwnLogin(t *testing.T) {
-	refused := func(reason int32) func(context.Context, minecraft.Network, string) error {
-		return func(ctx context.Context, network minecraft.Network, address string) error {
-			if err := openLoginTransport(ctx, network, address); err != nil {
-				return err
-			}
-			return &minecraft.DisconnectPacketError{Reason: reason}
-		}
-	}
-	for _, test := range []struct {
-		name      string
-		wait      time.Duration
-		redial    func(context.Context, minecraft.Network, string) error
-		wantRetry bool
-		wantErr   error
-	}{
-		{name: "account services hang", wait: 500 * time.Millisecond, wantRetry: true, wantErr: errAccountWait,
-			redial: func(ctx context.Context, _ minecraft.Network, _ string) error {
-				<-ctx.Done()
-				return ctx.Err()
-			}},
-		{name: "account services fail", wait: time.Hour, wantRetry: true,
-			redial: func(context.Context, minecraft.Network, string) error { return errors.New("account service offline") }},
-		{name: "server without keys", wait: time.Hour, wantRetry: true, redial: refused(packet.DisconnectReasonHostWithoutKeys)},
-		{name: "server refusal", wait: time.Hour, redial: refused(packet.DisconnectReasonNotAuthenticated)},
-		{name: "stale again", wait: time.Hour, wantErr: net.ErrClosed,
-			redial: func(ctx context.Context, network minecraft.Network, address string) error {
-				return errors.Join(openLoginTransport(ctx, network, address), net.ErrClosed)
-			}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			ctx, cancel := context.WithTimeout(t.Context(), testwait.DefaultTimeout)
-			defer cancel()
-			dials := 0
-			_, err := dialLoopbackAccount(ctx, remoteServerNetwork(slog.New(slog.DiscardHandler), nil, nil), loopbackRakNet(t), test.wait,
-				func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-					if dials++; dials > 1 {
-						return nil, test.redial(ctx, network, address)
-					}
-					return nil, errors.Join(openLoginTransport(ctx, network, address), net.ErrClosed)
-				})
-			if ctx.Err() != nil {
-				t.Fatal("the redial outlasted its account wait")
-			}
-			var failure *localBDSLoginError
-			if !errors.As(err, &failure) || dials != 2 || failure.admitsOfflineRetry() != test.wantRetry || test.wantErr != nil && !errors.Is(err, test.wantErr) {
-				t.Fatalf("dials = %d, error = %v; want a redial with retry %v", dials, err, test.wantRetry)
-			}
-		})
 	}
 }
 

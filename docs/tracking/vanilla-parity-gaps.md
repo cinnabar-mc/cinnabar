@@ -84,7 +84,7 @@ carrier's full-resolution cube faces (FOV 85°, 2°/s turn, 25±5° tilt follow 
 cube; the real values remain unresolved and need measurement).
 The Servers tab lists featured servers then gatherings with the vanilla info panel (description,
 news, screenshots, games; artwork up to 512 px, selected-row highlight,
-NetherNet or RakNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
+NetherNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
 owned/member with players and expiry. Every client-owned menu, including the main menu, play,
 settings, pause, connecting, death, profile and inbox, is drawn with our code-drawn OreUI design
 system (`docs/oreui.md`), also where vanilla defaults to JSON-UI. The home screen does not draw the
@@ -246,10 +246,11 @@ animated rig remotes use. All three below flow from that.
   swim-speed factor, underwater narrowing and the final [5, 130] clamp are missing. Walk view-bob,
   hurt tilt, nausea/portal wobble, server shake and `CameraInstruction` set/clear/fade/FOV are implemented
   presentation-only under `app/src/camera/`; their magnitudes, curves and signs are provisional *(measure)* (MED).
-- Screen overlays (pumpkin blur, spyglass scope, portal, freezing, suffocation, fire, server fade) draw in a dedicated
+- Screen overlays (pumpkin blur, spyglass scope, portal, suffocation, fire, server fade) draw in a dedicated
   pass (`ScreenOverlayRenderPlugin`); pumpkin and spyglass use the vanilla PNGs when found and procedural art
-  otherwise; portal, fire and freezing are procedural, suffocation is a flat tint, and the HUD's native
+  otherwise; portal and fire are procedural, suffocation is a flat tint, and the HUD's native
   `vignette_renderer` draws the vignette (MED).
+- Freezing draws no overlay. A camera inside powder snow gets short-range fog instead; `plan.md` lists its gaps (LOW).
 - Presets, target, attach and detach are applied; orbit presets ignore collision. Not applied: view/entity offsets,
   spline instructions, blindness/darkness/night-vision consumers (`VisionEffects`), first-person hand consumer of
   `FirstPersonHandMotion` (MED).
@@ -344,13 +345,13 @@ aim assist, sounds, buoyancy, container data) have no visual effect and are reta
 | 53 width, 54 height | yes | hitbox (melee, block use, particles), nametag height, primed-TNT offset |
 | 56 seat_offset | yes | rider placement; whether the mount's scale scales authored seats is unverified |
 | 5 owner, 6 target, 12 hurt_direction, 15 value, 16 display_block, 19 swell, 23 carry_block, 26 player_flags, 37 leash_holder, 89 sit_amount, 93 lie_amount | yes | ownership/leash ropes, look-at, hurt tilt, XP orb frame, minecart block, creeper swell, enderman block query, sleeping, pose blends |
-| 7 air, 42 max_air, 120 freezing | yes | HUD bubbles and freeze vignette (local player) |
+| 7 air, 42 max_air, 120 freezing | yes | HUD bubbles, and icy hearts at full freezing strength (local player) |
 | 84 score, 140 nameplate_render_distance_max (current target) | yes | synced below-name score inside the native ten-block gate; per-actor tag range |
 | 136 filtered_name (older table's target) | no | filtered tag text — missing; current target key mapping still needs reconciliation |
 
 World actors now draw collision-box flame billboards from on-fire metadata;
 matched-version world placement and playback acceptance remain incomplete in `plan.md`.
-Missing presentation that the flags drive: `on_fire_color`, entity ground shadows (none are drawn at any scale), the charged-creeper
+Missing presentation that the flags drive: entity ground shadows (none are drawn at any scale), the charged-creeper
 armor layer (needs `uv_anim`), and per-tick Molang `scripts.scale` (only a constant authored scale
 is carried).
 
@@ -363,9 +364,9 @@ Molang state, and every texture a candidate can select is built into the actor p
 
 | Status | Coverage |
 | --- | --- |
-| Drawn | geometry candidates from ternary and `Array.x[expr]` expressions, re-selected every tick (baby, sheared), texture aliases, `Array.x[expr]` selection, nested ternaries, several `textures` entries per controller (drawn as stacked layers), several controllers per entity that share the rig's geometry, `part_visibility` (bone-name patterns, trailing `*`), `color` as the tint, `overlay_color`, `is_hurt_color` while the actor shows damage |
+| Drawn | geometry candidates from ternary and `Array.x[expr]` expressions, re-selected every tick (baby, sheared), texture aliases, `Array.x[expr]` selection, nested ternaries, several `textures` entries per controller (drawn as stacked layers), several controllers per entity that share the rig's geometry, `part_visibility` (bone-name patterns, trailing `*`), `color` as the tint, `overlay_color`, `is_hurt_color` while the actor shows damage, `on_fire_color` or its built-in default while a body burns and for five ticks after |
 | Approximated | materials are all drawn with the neutral binary-alpha material; a controller layer whose `geometry` never selects the rig's default geometry is skipped; hidden bones hide only their own cubes; fractional-alpha and mis-sized variant rasters are omitted; an entity without a `default` geometry alias rests on its first alias until its controller selects |
-| Missing | `uv_anim`, `light_color_multiplier`, `ignore_lighting`, `on_fire_color` (compiled, not drawn), per-bone `materials`, controllers using another geometry (sheep wool geometry, cape-style second rigs other than the player cape) |
+| Missing | `uv_anim`, `light_color_multiplier`, `ignore_lighting`, per-bone `materials`, controllers using another geometry (sheep wool geometry, cape-style second rigs other than the player cape) |
 
 Player skins: a skin's own geometry (resource patch `geometry.default`, inheritance only within
 the skin's JSON, lenient field parsing) replaces the default humanoid, driven by the player's

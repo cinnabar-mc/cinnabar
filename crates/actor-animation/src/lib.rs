@@ -41,6 +41,8 @@ pub use catalog::ActorAnimationCatalog;
 
 mod actor;
 pub use actor::{AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
+mod fire;
+pub use fire::{FIRE_FADE_TICKS, default_on_fire_color};
 pub mod consumables;
 mod properties;
 mod rig_plans;

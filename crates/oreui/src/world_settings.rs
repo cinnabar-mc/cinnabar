@@ -128,6 +128,9 @@ pub(super) fn draw(
         Tab::Advanced if view.local.options_available() => {
             advanced::edit(canvas, view, &view.local, area)?
         }
+        tab if tab.pack_kind().is_some() => {
+            options::draw_packs(canvas, view, &view.local, area, tab, editing)?
+        }
         tab if tab.supported() => options::draw(canvas, view, &view.local, area, area[1], editing)?,
         _ => sections::row(canvas, area, area[1], |canvas, inner| {
             caption(canvas, "Not available yet", inner, inner[1])

@@ -180,6 +180,8 @@ struct MeshSlots {
 struct PoseCaches {
     memo: PoseMemo,
     attachments: placement_cache::PlacementCache,
+    /// Storage for the controllers of the held model being drawn; empty between models.
+    held: Vec<modern::HeldDraw>,
     /// One armor piece's previous and current poses, refilled per piece.
     armor: [Vec<RenderBoneTransform>; 2],
 }

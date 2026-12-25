@@ -71,12 +71,9 @@ const (
 
 // Select claims the login for the server, unless it was abandoned. The Dialer calls it once, when
 // authentication is done.
-func (l *accountLogin) Select(ctx context.Context, address string) (minecraft.Network, error) {
+func (l *accountLogin) Select(context.Context, string) (minecraft.Network, error) {
 	if !l.state.CompareAndSwap(accountAuthenticating, accountReachedServer) {
 		return nil, context.Canceled
-	}
-	if server, ok := l.Network.(addressedServerNetwork); ok { // a redial has no prepared transport
-		return server.Select(ctx, address)
 	}
 	return l.Network, nil
 }
@@ -87,7 +84,7 @@ func (l *accountLogin) abandon() bool {
 }
 
 // dialLoopbackAccount dials an addressed same-device server with the account. Its error records
-// whether authentication failed, or outlasted wait, before the last login reached the server.
+// whether authentication failed, or outlasted wait, before the login reached the server.
 func dialLoopbackAccount(
 	ctx context.Context,
 	network minecraft.Network,
@@ -97,7 +94,6 @@ func dialLoopbackAccount(
 ) (upstreamSession, error) {
 	beforeTransport := false
 	upstream, err := dialMinecraftUpstream(ctx, network, address, func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-		// A redial on a fresh transport authenticates again, so every dial is its own login.
 		return dialWithPreparedTransport(ctx, network, address, func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
 			attempt := &accountLogin{Network: network}
 			ctx, cancel := context.WithCancelCause(ctx)

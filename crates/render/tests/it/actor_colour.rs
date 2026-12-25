@@ -730,10 +730,9 @@ fn render_cases(gpu: &Gpu, cases: Vec<Case>) {
         let item_glint = glint_view(gpu, case.item_glint_texel, case.foil_pattern);
         let table = table(case);
         let lightmap = gpu.lightmap(&table);
-        let material = gpu.buffer(
-            &case.material.map(f32::from_bits),
-            wgpu::BufferUsages::UNIFORM,
-        );
+        let mut material = [0; render::ACTOR_MATERIAL_CLASS_WORDS];
+        material[..case.material.len()].copy_from_slice(&case.material);
+        let material = gpu.words(&material, wgpu::BufferUsages::UNIFORM);
         let light = if case.unlit {
             0
         } else {

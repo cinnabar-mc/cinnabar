@@ -292,6 +292,12 @@ Render Resolution and `HardwareTier`-sized Video presets, incomplete:
   together with the remaining terrain publication and remesh qualification.
   - Whether the game clears a server fog stack on a dimension change or respawn is unverified; it
     lasts until the next stack or session.
+  - Powder snow fog and the removed freezing overlay lack a side-by-side comparison with the retail
+    client. Missing: the blend between media as the camera crosses a block boundary, near-plane
+    sampling, spectators in lava, and scaling water, lava and powder snow fog color by
+    `0.5 + 0.5 * block brightness`. Clouds draw through the fog, server fog is ignored in custom
+    dimensions whose camera biome has no visual profile, and shader packs always get the default
+    powder snow `fogColor`.
   - Vanilla dynamic light (default off, on in Quality and Ultra) is a lightmap-based prototype. Its
     strength/radius curve (2-8 blocks) is an incomplete approximation pending a version-matched
     behavior reference. Source color is fixed, nothing occludes or shadows it, the first-person hand
@@ -497,6 +503,11 @@ Crowds and mobs:
   performance qualification of body composition.
 - Open: matched snow-golem [arm geometry](docs/reference/snow-golem-rendering.md), turning, lighting
   and depth qualification, and ocelots' moving-state visuals (captures confirm the sitting pose).
+- Burning tint: the controller's fire colour or the default pulse, after damage and before the
+  overlay; never on thrown tridents, worn armor or held items. Incomplete: charged blazes, magma
+  cubes, shulker bullets and wither skulls follow the plain burning flag where native overrides it,
+  and the first-person arm stays untinted while burning. Open: matched retail captures. The tint
+  does not follow the combat animation setting.
 
 Equipment and attachables:
 
@@ -526,14 +537,22 @@ Equipment and attachables:
 - Confirmed incomplete: a pack's attachable art is decoded at join, while native queues each texture
   when first requested, with no native count limit found. Art past Cinnabar's 1 GiB per-pack ceiling
   is counted, logged and left out until deferred loading exists.
+- Molang constants support packed property arithmetic through 2^24 in magnitude. The literal
+  limit beyond that range and matched retail behavior remain unverified.
 - Native's animation schema skips only an unmatched member; matching that for members other than
   timeline keys is incomplete.
 - Render controllers, incomplete: when only non-body models pass, the player still draws its skin
   body, while native draws no default body; a player's body layer draws before controller models
   listed ahead of it, unlike native list order where a blended model overlaps the body; other
-  entities choose their primary rig controller at compilation; the UI paperdoll and first-person
-  hand draw only the body. How native substitutes a skin's model for controllers other than the body
-  is unverified, and version-matched in-game acceptance is missing.
+  entities choose their primary rig controller at compilation; the UI paperdoll draws only the
+  body. How native substitutes a skin's model for controllers other than the body is unverified, and
+  version-matched in-game acceptance is missing.
+- Pack models in first person, incomplete: a held model draws at most 16 render controllers per hand
+  (`HELD_OVERLAY_LAYERS`), further ones being logged and left out, and the native limit is
+  unverified. Arms, and the first layer of a shield with a banner, ignore their controller's
+  material and colour. The player's skin on a pack's own model is not drawn. Under a shader pack, a
+  hand with pack models draws natively, without the pack's hand programs. There is no retail
+  side-by-side comparison of these models, their controllers or a line cast from a pack's rod.
 
 - [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
   skeletal rendering and distinct tick/frame interpolation with native evidence.
@@ -743,6 +762,8 @@ Inventory sessions:
 - Multi-action requests: a pinned Gophertunnel wire check covers partial moves only. Open: gather
   wire evidence and live shift-move, gather and follow-up drop qualification.
 - A version-matched retail equip packet comparison for built-in armor remains unverified.
+- Items with unreadable user data keep their identity and count without it. A retail comparison,
+  including of the data sent back for them, remains unverified.
 - Stack merging ignores block runtime IDs. Incomplete: vanilla keeps a few block items, such as
   slabs and leaves, apart by block data, while Cinnabar separates them only by metadata. A
   version-matched retail packet comparison remains open.
@@ -765,6 +786,8 @@ Chat and HUD text:
 - [ ] `P5.1-UI` — Close pack-driven UI, bounded text/draw work, formatting, scaling, safe areas,
   focus/navigation and keyboard/mouse/controller/touch acceptance. Prove stable retained resources
   and correct supported DPI/aspect behavior.
+  - Deferred bindings preserve JSON float variables. Comparison with retail and the byte
+    limit after variable substitution remain open.
   - Open: broader text acceptance and matched native frames for [sliced
     backgrounds](docs/reference/ui-sprite-seams.md). In-game comparisons confirm the HUD seam fix
     and oversized bitmap glyph placement.
@@ -789,8 +812,8 @@ Chat and HUD text:
     always reads LB / RB rather than the connected controller's own glyph.
   - Menu Cancel: vanilla unassigns duplicates from every row in the layout on both remap and row
     reset, while Cinnabar's other rows can still share a control or refuse the reset. Vanilla's
-    handling of a keyboard Menu Cancel inside text boxes is unverified. Open: cross-platform device
-    acceptance.
+    handling of a keyboard Menu Cancel inside text boxes is unverified. Open: closing containers
+    with a physical controller, compared with vanilla, and cross-platform device acceptance.
   - Controller Start: physical controller acceptance and vanilla's handling of a rebound Start are
     unverified.
   - Screen input goes to the scene on top when the frame began. That is Cinnabar's choice: where the
@@ -816,9 +839,11 @@ Chat and HUD text:
     retail comparison is unverified.
 - [ ] `P5.2-HUD` — Close received text, titles, actionbar, toasts, survival/status HUD and lifecycle
   behavior without leaking UI-owned input into movement.
-  - Locator bar: distance-dependent icons, legacy color selection, tracked-actor fallback behavior,
-    XP/anvil/enchanting timing and exact projection are provisional and incomplete pending
-    native-reference and rendered-frame acceptance.
+  - Locator bar: distance-dependent icons, legacy color selection, XP/anvil/enchanting timing and
+    exact projection are provisional and incomplete pending native-reference and rendered-frame
+    acceptance. Leaving the player list clears that player's location. Incomplete: a tracked waypoint
+    whose actor unloads falls back to the last server-sent position, where vanilla keeps the last
+    live one; and a matched retail comparison of players leaving or changing dimension.
   - Vignette: its ambient light reads the sky light at the camera, where vanilla averages the drawn
     chunks that sky light reaches; it fills its control, where vanilla fills the screen; and what
     advances vanilla's sleep value is unverified. These and the retail visual comparison are
@@ -839,6 +864,8 @@ Chat and HUD text:
     light-variant tokens, touch icons (touch still names the keyboard bindings with text) and the
     vanilla key-name table.
   - `font_type: "smooth"` labels, open: live acceptance; sizing has no matched native capture.
+  - Label wrapping, trailing newlines and the resulting server-form height: the retail comparison is
+    unverified.
   - Label backup faces: for characters a kept face lacks, native draws `?` or a box and replaces
     controls; Cinnabar draws sheet or fallback glyphs and no controls. Shipped faces cover some
     characters the native ones lack. Spaces and line feeds in pack faces, blank sheet cells and the
@@ -1030,8 +1057,9 @@ transport/session identity.
 
 NetherNet:
 
-- The one RakNet retry at the same address after ICE fails in a signed-in addressed join: parity and
-  live acceptance are unverified.
+- NetherNet is the only transport. A server without HTTP signaling reads offline and cannot be joined,
+  and a gathering assigned `DEFAULT` (RakNet) is refused. Unverified against retail: addressed-server
+  joins and the handling of `DEFAULT`.
 - A refused relay config request, or one past the unverified 10 s implementation bound, leaves a
   join on local ICE candidates.
 - Confirmed gap: Cinnabar drops the relay config's TURN URL and never relays a join, while vanilla
@@ -1096,10 +1124,15 @@ offline play, reload, import, persistence and hosting/session teardown across su
 this does not establish full vanilla world-generation parity.
 
 - World options persist through generated server properties, level data and live console commands.
-  Console write success does not confirm the server applied the player mode. Incomplete: pack and
-  experiment configuration, hardcore, flat presets, Education Edition, operator status for a
-  signed-out or offline-fallback host, the in-game Personal Game Mode and Multiplayer section,
-  native settings parity, and live acceptance of every option on supported platforms.
+  Console write success does not confirm the server applied the player mode. Incomplete: experiment
+  configuration, hardcore, flat presets, Education Edition, operator status for a signed-out or
+  offline-fallback host, the in-game Personal Game Mode and Multiplayer section, native settings
+  parity, and live acceptance of every option on supported platforms.
+- World packs install, reorder and come off from Create World and Edit world. Incomplete: a notice
+  for a dependency the file lacks, and picks made while creating a world on Android. The size and
+  entry limits on pack files are guards of ours, not known vanilla limits. Unverified: delivery of
+  a world's resource packs to the local client, and retail's handling of nested add-on archives,
+  pack dependencies and list order, which needs a version-matched comparison.
 - The offline Android join report still lacks a reproduced failure or session log.
 - Confirmed gap: without a non-loopback network interface native BDS offers no NetherNet route, so
   offline play fails with an explanation instead of connecting. Android's translated runtime
