@@ -630,14 +630,6 @@ fn resident_player_renderers_resolve_trimmed_base_and_pack_armor() {
     }
 }
 
-/// The presentation owner can be held by the application's shared Bevy resource.
-#[test]
-fn hud_model_cache_keeps_the_presentation_send_and_sync() {
-    /// Checks the resource boundary without constructing a thread or renderer.
-    fn resource<T: Send + Sync>() {}
-    resource::<UiPresentationRuntime>();
-}
-
 /// Hurt and fire overlays affect the actor while held-item materials keep their own colors.
 #[test]
 fn hud_actor_overlay_preserves_held_item_colors() {

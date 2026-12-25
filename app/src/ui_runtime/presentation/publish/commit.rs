@@ -138,7 +138,7 @@ mod tests {
         let mut presentation =
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
         presentation.set_menu_view(Some(launcher::menu::MenuView::new(true, "Fixture".into())));
-        world.insert_resource(UiPresentationResource(presentation));
+        world.insert_resource(UiPresentationResource(Box::new(presentation)));
         world.init_resource::<PreparedUiPublication>();
         world.init_resource::<render_scene::UiRenderSceneResource>();
         world.init_resource::<render_scene::UiRenderStatsResource>();

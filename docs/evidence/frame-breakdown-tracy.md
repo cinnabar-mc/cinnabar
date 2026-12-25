@@ -45,9 +45,7 @@ thread counters; the sampler never requests environment or process arguments.
 Tracy marks the post-present boundary; cleanup and completion submissions can
 follow. FPS below means complete hidden render intervals per second, not display
 presentations. Quantiles use linear interpolation over complete interior samples.
-Nested/parallel rows overlap and must not be added. The full
-[625-stage table](frame-breakdown-tracy-stages.csv) includes schedules, systems,
-extraction, preparation, queueing and graph nodes.
+Nested/parallel rows overlap and must not be added.
 
 | Pixels | Complete intervals | FPS | Frame p50 / p99 / max ms | >100 ms |
 |---|---:|---:|---|---:|
@@ -69,9 +67,9 @@ Their p50 elapsed latencies were 2.573/6.218/5.227 ms at 1080p and
 7.729/16.021/16.979 ms at Retina. These overlapping summed pass latencies are
 neither GPU busy time nor positions on a GPU timeline. Receipt time cannot
 identify the originating frame. Retina published 8,155 samples per category for
-9,044 `render_system` zones; skipped timings remain absent. See the
-[plot table](frame-breakdown-tracy-gpu.csv). Full per-pass GPU attribution remains
-open; these plots cannot independently establish CPU versus GPU saturation.
+9,044 `render_system` zones; skipped timings remain absent. Full per-pass GPU
+attribution remains open; these plots cannot independently establish CPU versus
+GPU saturation.
 
 ## Working versus waiting
 
@@ -114,8 +112,7 @@ The nested occlusion poll lasts only 0.0065 ms, so that delay is not attributabl
 to the poll. On render thread 19310075, `render_system` lasts 13.484 ms and
 `main_graph` lasts 4.091 ms. This frame's graph submit is 0.294 ms and surface
 preparation 0.101 ms. Their short
-duration is below the sampler's useful resolution. See the
-[same-frame children](frame-breakdown-tracy-worst-frame.csv); elapsed time
+duration is below the sampler's useful resolution. Elapsed time
 still lacks a complete execution/wait breakdown. A separate 161.645-ms interval
 contains the 37.323-ms Last schedule overlapping the 36.021-ms poll on another thread.
 Overlap does not establish their dependency or lock owner. No mesh, lighting or
@@ -124,11 +121,11 @@ and waiting observations are consistent with scheduling/wait delays, but cannot
 quantify non-CPU time or distinguish yielding, contention and preemption.
 Earlier native stacks show drawable waits,
 allocation locks and resource retirement; they are not proof of the exact cause
-of these new occurrences. See [per-thread observations](frame-breakdown-tracy-cpu.csv).
+of these new occurrences.
 
 ## Cost per recorded item and fix
 
-Actual [payload counts](frame-breakdown-tracy-uploads.csv) show three pose writes
+Actual payload counts show three pose writes
 per rendered pose (132+816+816 bytes), and one 16-byte UI viewport write. At
 1080p these calls have p50/p99/max 0.008/0.640/47.727 ms for pose and
 0.012/2.282/20.278 ms for viewport; Retina p99s are about 10 ms despite the tiny

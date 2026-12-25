@@ -612,7 +612,6 @@ mod tests {
                 let warm = WarmView {
                     msaa,
                     hdr,
-                    enhanced: false,
                     shader_pack: false,
                     output: None,
                 };

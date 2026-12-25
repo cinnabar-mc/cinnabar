@@ -185,6 +185,7 @@ fn with_equipment_geometry(
         rig_bindings: entities.rig_bindings().into(),
         rig_geometries: entities.rig_geometries().into(),
         rig_animations: entities.rig_animations().into(),
+        clip_schedules: entities.clip_schedules().into(),
         rig_controllers: entities.rig_controllers().into(),
         item_visuals: entities.item_visuals().into(),
         item_visual_aliases: entities.item_visual_aliases().into(),

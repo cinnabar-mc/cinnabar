@@ -78,6 +78,7 @@ impl Emitter {
                     return true;
                 }
                 let (mut bound, mut actor_attachment) = (None, None);
+                let mut queries = self.queries.clone();
                 if matches!(kind, SpawnKind::EmitterBound) {
                     let from_emitter = span_exact(
                         (self.pos, self.remainder),
@@ -91,6 +92,9 @@ impl Emitter {
                         attachment.world_offset = extend(attachment.world_offset);
                         attachment
                     });
+                } else {
+                    // A detached child has no actor, so nothing would refresh the parent's answers.
+                    queries.actor = None;
                 }
                 output.spawns.push(SpawnRequest {
                     effect: effect.to_string(),
@@ -98,7 +102,7 @@ impl Emitter {
                     position_remainder: source.remainder,
                     bound,
                     basis: Some(self.basis),
-                    queries: self.queries.clone(),
+                    queries,
                     actor_attachment,
                     inherit_velocity: matches!(kind, SpawnKind::ParticleWithVelocity)
                         .then_some(source.velocity),

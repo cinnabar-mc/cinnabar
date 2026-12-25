@@ -19,6 +19,9 @@ use super::{ATMOSPHERE_COMPILE_COMMAND, AssetStartupError, COMPILE_COMMAND, form
 use crate::pinned_world_provenance;
 use crate::{active_content_registry_protocol, pinned_block_registry_bytes};
 const VANILLA_SOURCE_JSON: &str = crate::VANILLA_SOURCE_MANIFEST;
+/// Physics reads the block registry and icons read the world carrier, so one target is not enough.
+const REGISTRY_REBUILD_COMMAND: &str =
+    "make assets (make world-assets alone can leave block physics and item icons stale)";
 
 /// Fails closed unless the decoded world carrier was compiled from exactly
 /// the checkout-pinned manifest and registry inputs.
@@ -29,26 +32,30 @@ pub(crate) fn verify_world_carrier(
     verify_pinned_registries_bind(active_content_registry_protocol())?;
     let expected = pinned_world_provenance();
     let actual = runtime.provenance();
-    for (component, expected, actual) in [
+    for (component, expected, actual, rebuild_command) in [
         (
             "source manifest",
             expected.source_manifest_sha256,
             actual.source_manifest_sha256,
+            COMPILE_COMMAND,
         ),
         (
             "block registry",
             expected.block_registry_sha256,
             actual.block_registry_sha256,
+            REGISTRY_REBUILD_COMMAND,
         ),
         (
             "light registry",
             expected.light_registry_sha256,
             actual.light_registry_sha256,
+            REGISTRY_REBUILD_COMMAND,
         ),
         (
             "biome registry",
             expected.biome_registry_sha256,
             actual.biome_registry_sha256,
+            REGISTRY_REBUILD_COMMAND,
         ),
     ] {
         if expected != actual {
@@ -57,7 +64,7 @@ pub(crate) fn verify_world_carrier(
                 component,
                 expected: format_sha256(expected),
                 actual: format_sha256(actual),
-                rebuild_command: COMPILE_COMMAND,
+                rebuild_command,
             });
         }
     }

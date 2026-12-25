@@ -49,6 +49,8 @@ pub struct RasterState {
     pub actor_fragment: Option<&'static str>,
     /// Optional dissolve companion, rendered with its independent coverage parameter.
     pub actor_companion: Option<render_model::ActorMaterial>,
+    /// Optional material class words for the actor raster fixture; zeros bind when absent.
+    pub actor_class: Option<Vec<u32>>,
     /// Optional attachment retained for a later pass to sample or probe.
     pub depth_target: Option<wgpu::Texture>,
     pub layout: Option<wgpu::PipelineLayout>,
@@ -82,6 +84,7 @@ impl Default for RasterState {
             clear_color: CLEAR_COLOR,
             actor_fragment: None,
             actor_companion: None,
+            actor_class: None,
             depth_target: None,
             layout: None,
             primitive: Default::default(),

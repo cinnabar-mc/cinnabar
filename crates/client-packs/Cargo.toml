@@ -45,7 +45,6 @@ serde_json = "1"
 server-experience = { path = "../server-experience", default-features = false }
 sha2.workspace = true
 simulation-clock = { path = "../simulation-clock" }
-ui-screens = { path = "../ui-screens" }
 wgpu.workspace = true
 zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 

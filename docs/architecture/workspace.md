@@ -6,11 +6,10 @@ How the client, the Go core and their libraries fit together, and what each crat
 
 ```text
 cinnabar (Rust)  ── local socket ──  bedrock-core (Go, gophertunnel)
-                                             ├─ go-raknet ──── servers and BDS
-                                             └─ go-nethernet ─ Realms and friend worlds
+                                             └─ go-nethernet ─ servers, BDS, Realms and friend worlds
 ```
 
-Rust never implements Xbox authentication, encryption, RakNet or NetherNet; the core owns those
+Rust never implements Xbox authentication, encryption or NetherNet; the core owns those
 and relays packets over a local stream.
 
 | Library | Used for |
@@ -18,8 +17,7 @@ and relays packets over a local stream.
 | [protocolgen](https://github.com/cinnabar-mc/protocolgen) | Generates the Bedrock packet codec vendored in `crates/protocol/vendor`. |
 | [Axolotl Stack](https://github.com/axolotl-stack/axolotl-stack) | Jolyne (client session library), whose raw packet entries and spawn sequence `crates/protocol` adapts. MIT; see `THIRD_PARTY_NOTICES.md`. |
 | [gophertunnel](https://github.com/Sandertv/gophertunnel) | Bedrock login, encryption, resource packs and the packet relay. |
-| [go-raknet](https://github.com/Sandertv/go-raknet) | RakNet transport to servers, plus server-list pings. |
-| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for Realms and friend worlds. |
+| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for servers, Realms and friend worlds. |
 | [go-xsapi](https://github.com/df-mc/go-xsapi) | Xbox Live identity, friends, presence and signaling. |
 | [go-playfab](https://github.com/df-mc/go-playfab) | PlayFab sign-in and the menu catalog (featured servers). |
 | [dragonfly](https://github.com/df-mc/dragonfly) | Checkout-only server and mod development tools in `tools/localserver`; player worlds use BDS. |
@@ -62,7 +60,7 @@ coordinates work that crosses these owners.
 | `crates/client-audio` | `client-audio` | Sound admission, playback and local audio cues; install its audio plugin. | `assets` supplies sound data; interaction and session adapters publish observations. |
 | `crates/client-packs` | `client-packs` | One session's compiled resource packs: icons, glyphs, UI, environment, block registries and kept stacks, for joins and live reloads; use `prepare_join`, `prepare_diffed_application` and the carrier installers. | `block-overlay` and `pack-runtime` compile blocks and entities; `cinnabar` schedules reloads and publishes the result; `client-runtime` queues the browser's pack jobs. |
 | `crates/client-extensions` | `client-extensions` | Local mod and server Experience adapters, including consent input; install its extension plugin. | `mod-host` executes guests; `server-experience` negotiates them; `mod-ui` draws their surfaces. |
-| `crates/render-mode` | `render-mode` | Native render-mode setting, per-camera opt-ins, shader-pack library and options host, and authored Enhanced map loading; install `RenderModePlugin` and supply `AuthoredTextureLoading`. | `render` draws the modes; `shaderpack` loads packs; `client-shell` owns the menu requests; `cinnabar` publishes shader-pack frame inputs. |
+| `crates/render-mode` | `render-mode` | Native render-mode setting, the per-camera shader-pack opt-in, and the shader-pack library and options host; install `RenderModePlugin`. | `render` draws the modes; `shaderpack` loads packs; `client-shell` owns the menu requests; `cinnabar` publishes shader-pack frame inputs. |
 
 ### Game state and input
 
@@ -202,7 +200,7 @@ the SDK for their own host contract; they do not import client runtime authority
 | --- | --- | --- | --- |
 | `crates/diagnostics` | `diagnostics` | Runtime metrics, the process `tracing` subscriber and log categories, the ordered console writer, bounded per-session log files, the redacted performance report text and shared diagnostic markers; install logging through it before anything logs. | `acceptance` evaluates evidence; subsystem owners produce observations; `app` adds Bevy-only profiler layers. |
 | `crates/crash-report` | `crash-report` | Crash report schema, `crashes/<UTC time>-<id>/` folder layout, session log sections and retention; write, read, list and prune reports through it with caller-supplied time. | `launcher-host` installs the crash handlers that write reports; `devtool` bundles them; `diagnostics` owns the session identity. |
-| `crates/acceptance` | `acceptance` | Optional acceptance evidence over committed runtime observations; use its control and witness adapters. | `diagnostics` owns marker contracts; world and render owners publish committed observations. |
+| `crates/acceptance` | `acceptance` | Optional timed runs, their world-ready gate and metrics output over committed runtime observations. | `diagnostics` owns marker contracts; world and render owners publish committed observations. |
 | `crates/headless` | `cinnabar-headless` | Renderer-free local fixture client for simulation, input, interaction, inventory, form, transfer and reconnect testing. | `client-session` runs the transport, `client-world` packs terrain requests, `client-world` and `gameplay` own dimension and respawn handshakes, `gameplay` owns interactions and collision data, `player-state` owns player facts and `pack-runtime` admits packs. |
 | `crates/video-encode` | `video-encode` | Desktop FFmpeg discovery and raw-frame encoder arguments; use it wherever the client writes video. | `app` and `developer-control` own capture, frame pacing and the encoder process. |
 | `crates/developer-control` | `developer-control` | Authenticated loopback control protocol, client/server and recording primitives; use it to drive developer builds. | `app` applies commands; `cinnabar-mcp` exposes them as tools. |

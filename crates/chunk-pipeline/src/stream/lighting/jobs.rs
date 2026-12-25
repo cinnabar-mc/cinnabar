@@ -434,7 +434,7 @@ impl WorldStream {
             .remove_in_flight(completion.key, Some(completion.identity));
         if self.lighting.fatal_failure {
             self.lighting.remove_waiters_for(completion.key);
-            self.record_stale_light(completion.key, completion.identity, "fatal_failure");
+            self.record_stale_light();
             return;
         }
         let current = self
@@ -451,7 +451,7 @@ impl WorldStream {
                 .map(|light| light.generation())
                 == completion.identity.previous_light_generation;
         if !current {
-            self.record_stale_light(completion.key, completion.identity, "identity_changed");
+            self.record_stale_light();
             return;
         }
         let solved = match completion.result {
@@ -501,11 +501,7 @@ impl WorldStream {
         }
         if !light_levels_changed && !direct_sky_changed {
             let Some(light_revision) = completion.identity.previous_light_generation else {
-                self.record_stale_light(
-                    completion.key,
-                    completion.identity,
-                    "missing_noop_generation",
-                );
+                self.record_stale_light();
                 return;
             };
             let Some(current_direct) = self
@@ -515,11 +511,7 @@ impl WorldStream {
                 .filter(|direct| direct.light_revision == light_revision)
                 .cloned()
             else {
-                self.record_stale_light(
-                    completion.key,
-                    completion.identity,
-                    "missing_noop_provenance",
-                );
+                self.record_stale_light();
                 return;
             };
             self.lighting.sections.renew_ownership(
@@ -547,11 +539,7 @@ impl WorldStream {
         }
         if !light_levels_changed && direct_sky_changed {
             let Some(light_revision) = completion.identity.previous_light_generation else {
-                self.record_stale_light(
-                    completion.key,
-                    completion.identity,
-                    "missing_provenance_generation",
-                );
+                self.record_stale_light();
                 return;
             };
             let new_direct = StoredDirectSky {
@@ -589,11 +577,7 @@ impl WorldStream {
             completion.identity.previous_light_generation,
             replacement,
         ) {
-            self.record_stale_light(
-                completion.key,
-                completion.identity,
-                "commit_generation_changed",
-            );
+            self.record_stale_light();
             return;
         }
         self.lighting.sections.record_solve(
@@ -624,6 +608,12 @@ impl WorldStream {
             monotonic_faces,
         );
     }
+
+    /// Counts a completion discarded because its inputs changed while it was solving.
+    fn record_stale_light(&mut self) {
+        self.stats.stale_light_jobs = self.stats.stale_light_jobs.saturating_add(1);
+    }
+
     #[cfg(test)]
     pub(in crate::stream) fn finish_accepted_light_completion(
         &mut self,

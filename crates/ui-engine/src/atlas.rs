@@ -33,7 +33,6 @@ pub(crate) mod gui_sheet;
 mod image_slots;
 pub mod jobs;
 mod local_sources;
-mod outlines;
 mod pending_work;
 mod residency;
 pub use client_rasters::LOCAL_PLAYER_HEAD;
@@ -273,7 +272,6 @@ pub struct ServerAtlas {
     decodes: Decodes,
     native_enabled: bool,
     native: native_sheets::NativeSheets,
-    outlines: outlines::Outlines,
     work: ImageWork,
     /// Changes whenever what a sprite lookup or residency check reads changes.
     revision: Revision,
@@ -482,37 +480,6 @@ impl ServerAtlas {
             }
     }
 
-    /// Requests draw-sized source coverage independently of GPU sheets, outside painting.
-    pub(crate) fn prepare_outline(&mut self, key: &str, size: [u32; 2]) {
-        if !self.outlines.needs(key, size) {
-            return;
-        }
-        let carrier = (!self.has_image(key))
-            .then(|| {
-                let carrier = self.installed.carrier.as_ref()?;
-                let slot = carrier.texture(key)?;
-                Some(outlines::Input::Carrier {
-                    page: carrier.atlas_pages().get(usize::from(slot.page))?.clone(),
-                    bounds: [slot.x, slot.y, slot.width, slot.height].map(u32::from),
-                })
-            })
-            .flatten();
-        if let Some(input) =
-            carrier.or_else(|| self.native_source(key).map(outlines::Input::Encoded))
-        {
-            self.outlines.request(key, size, input, self.work.workers);
-        }
-    }
-
-    /// Reads a ready draw-sized mask without doing source work during paint.
-    pub(crate) fn original_outline(
-        &self,
-        key: &str,
-        size: [u32; 2],
-    ) -> Option<Arc<render_api::sprite_mask::SpriteMask>> {
-        self.outlines.get(key, size)
-    }
-
     /// Whether an original virtual image has finished its one-time decode.
     pub fn native_sheet_ready(&self, key: &str) -> bool {
         self.native.get(key).is_some()
@@ -547,7 +514,7 @@ impl ServerAtlas {
             self.metadata.dirty = true;
             self.revision.bump();
         }
-        ready | self.native.collect() | self.outlines.collect() | self.collect_decodes()
+        ready | self.native.collect() | self.collect_decodes()
     }
 
     /// Changes to image dimensions must rebuild normalized UVs, aspect ratios and slice geometry.
@@ -560,7 +527,6 @@ impl ServerAtlas {
         AtlasRevision {
             atlas: self.revision,
             native: self.native.revision(),
-            outlines: self.outlines.revision(),
         }
     }
 
@@ -688,7 +654,7 @@ impl ServerAtlas {
         self.require_current(keys);
     }
 
-    /// Adds prepared artwork without making earlier draws in this paint eligible for eviction.
+    /// [`Self::require`] without starting a request, so draws since the last one stay protected.
     pub(crate) fn require_current<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
         self.poll_native_images();
         // Mark what is already resident first, so a miss never evicts a page

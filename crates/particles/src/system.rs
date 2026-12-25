@@ -106,6 +106,13 @@ impl ParticleSystem {
         self.resolve(name).is_some()
     }
 
+    /// Queries the effect's own scripts read from the actor it plays on.
+    pub fn actor_queries(&self, name: &str) -> impl Iterator<Item = &crate::ActorQuery> {
+        self.resolve(name)
+            .into_iter()
+            .flat_map(|def| def.interner.actor_queries())
+    }
+
     #[must_use]
     pub fn effect_count(&self) -> usize {
         self.library.len()
@@ -265,15 +272,15 @@ impl ParticleSystem {
             .collect()
     }
 
-    /// Moves each active actor-bound emitter once, to its exact offset from the position that
-    /// `transform` returns for its actor. A missing transform stops its emission; its existing
-    /// particles finish as usual.
+    /// Moves each actor-bound emitter once, to its exact offset from the position that `transform`
+    /// returns for its actor. A missing transform stops its emission and ends the particles that
+    /// live in the actor's space; others finish as usual.
     pub fn update_bound_emitters(
         &mut self,
         mut transform: impl FnMut(u64) -> Option<([f32; 3], [[f32; 3]; 3])>,
     ) {
         for emitter in &mut self.emitters {
-            if emitter.done {
+            if !emitter.follows_actor() {
                 continue;
             }
             let Some((actor, offset)) = emitter.bound else {
@@ -283,20 +290,20 @@ impl ParticleSystem {
                 let (position, remainder) = offset_exact(position, [0.0; 3], offset);
                 emitter.place(position, remainder, basis);
             } else {
-                self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
-                    emitter.done = true;
-                });
+                self.bookkeeping
+                    .edit(emitter, &mut self.atlas, Emitter::lose_actor);
             }
         }
     }
 
-    /// Updates placed attachments, retains pending ones, and stops removed actor lifetimes.
+    /// Updates placed attachments, retains pending ones, and stops those of removed actors as
+    /// [`Self::update_bound_emitters`] does.
     pub fn update_actor_attachments(
         &mut self,
         mut transform: impl FnMut(&super::actor::ActorAttachment) -> super::actor::ActorAttachmentUpdate,
     ) {
         for emitter in &mut self.emitters {
-            if emitter.done {
+            if !emitter.follows_actor() {
                 continue;
             }
             let Some(attachment) = &emitter.actor_attachment else {
@@ -318,9 +325,8 @@ impl ParticleSystem {
                 }
                 super::actor::ActorAttachmentUpdate::Pending => {}
                 super::actor::ActorAttachmentUpdate::Removed => {
-                    self.bookkeeping.edit(emitter, &mut self.atlas, |emitter| {
-                        emitter.done = true;
-                    });
+                    self.bookkeeping
+                        .edit(emitter, &mut self.atlas, Emitter::lose_actor);
                 }
             }
         }
@@ -414,6 +420,14 @@ impl ParticleSystem {
     /// drains this and resolves `event_name` against the sound catalog.
     pub fn take_sounds(&mut self) -> Vec<ParticleSound> {
         std::mem::take(&mut self.sounds)
+    }
+
+    /// Queues a sound beside the ones particle events raise, dropping the oldest past the bound.
+    pub fn push_sound(&mut self, sound: ParticleSound) {
+        self.accept_outputs(Outputs {
+            sounds: [sound].into(),
+            ..Outputs::default()
+        });
     }
 
     /// Advances every emitter by `dt` seconds against `world`.
@@ -608,6 +622,34 @@ mod tests {
             count,
             "removed lifetimes stop emission"
         );
+    }
+
+    #[test]
+    fn particles_in_actor_space_follow_a_finished_emitter_and_leave_with_the_actor() {
+        for (local, left) in [(true, 0), (false, 4)] {
+            let mut system = ParticleSystem::default();
+            let effect = EFFECT.replace(
+                "\"minecraft:emitter_rate_instant\"",
+                &format!(
+                    "\"minecraft:emitter_local_space\":{{\"position\":{local},\"rotation\":{local}}},\"minecraft:emitter_rate_instant\""
+                ),
+            );
+            assert!(system.register_effect(effect.as_bytes()));
+            let id = system
+                .spawn(&SpawnRequest {
+                    bound: Some((42, [0.0; 3])),
+                    ..request("burst", 0.0)
+                })
+                .unwrap();
+            system.tick(0.05, &EmptyWorld);
+            assert_eq!(system.live_particles(), 4);
+            system.stop(id);
+            let basis = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            system.update_bound_emitters(|_| Some(([5.0, 0.0, 0.0], basis)));
+            assert_eq!(system.emitter(id).unwrap().pos[0] == 5.0, local);
+            system.update_bound_emitters(|_| None);
+            assert_eq!(system.live_particles(), left);
+        }
     }
 
     #[test]

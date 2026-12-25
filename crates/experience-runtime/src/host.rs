@@ -1,17 +1,15 @@
 //! The host side of the `server` world: generated bindings, per-store state and the imports.
-//! The current WIT is `crates/experience-sdk/wit/server/server.wit`; [`v0_1`] to [`v0_11`] keep
-//! the worlds that older artifacts target.
+//! The WIT is `crates/experience-sdk/wit/server/server.wit`, the only version hosted.
 #![expect(
     clippy::too_many_arguments,
     reason = "the generated on-interact export takes the WIT's six parameters besides its store"
 )]
 
-use experience_sdk::artifact::SERVER_WASM;
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
-use wasmtime::component::{Component, HasSelf, Linker, Resource, ResourceTable};
+use anyhow::{Result, bail};
+use wasmtime::component::{Resource, ResourceTable};
 use wasmtime::{
     Engine, ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline,
 };
@@ -21,17 +19,6 @@ use crate::limits::{
     MAX_MEMORY_BYTES, MAX_TABLE_ELEMENTS,
 };
 
-pub(crate) mod v0_1;
-pub(crate) mod v0_10;
-pub(crate) mod v0_11;
-pub(crate) mod v0_2;
-pub(crate) mod v0_3;
-pub(crate) mod v0_4;
-pub(crate) mod v0_5;
-pub(crate) mod v0_6;
-pub(crate) mod v0_8;
-pub(crate) mod v0_9;
-
 wasmtime::component::bindgen!({
     path: "../experience-sdk/wit/server",
     world: "server",
@@ -40,8 +27,8 @@ wasmtime::component::bindgen!({
 });
 
 use cinnabar::experience_server::types::{
-    BlockDef, BlockState, BlockType, CallbackInfo, Crafted, GameMode, Inventory, ItemKey, LogLevel,
-    Network, NewStack, PlacementStates, PlayerPose, WorldError,
+    BlockState, CallbackInfo, Crafted, GameMode, Inventory, ItemKey, LogLevel, Network, NewStack,
+    PlayerPose, WorldError,
 };
 use cinnabar::experience_server::{diagnostics, types, types as wit, world_access};
 
@@ -51,248 +38,19 @@ use crate::callback::CallbackRes;
 /// version.
 const WIT: &str = include_str!("../../experience-sdk/wit/server/server.wit");
 
-/// A server WIT version that the runtime implements; an artifact's manifest `api` selects it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Api {
-    /// The 0.1 world: no client messages.
-    V0_1,
-    /// The 0.2 world: client messages of scalars, and no epoch.
-    V0_2,
-    /// The 0.3 world: client messages and epochs without a focus.
-    V0_3,
-    /// The 0.4 world: plain cube blocks, and the player's focus.
-    V0_4,
-    /// The 0.5 world: no crafting recipes or scheduled updates.
-    V0_5,
-    /// Crafting recipes and scheduled updates.
-    V0_6,
-    /// World and player operations.
-    V0_8,
-    /// Simulation ticks and cancellable callbacks.
-    V0_9,
-    /// Cell overlays and the click position of an interaction.
-    V0_10,
-    /// Registered entities, seats and entity observations.
-    V0_11,
-    /// Block drops and item listing rules, whether a break harvests, and passing an
-    /// interaction's click on.
-    V0_12,
+/// The hosted WIT package, `cinnabar:experience-server@<major.minor.patch>`.
+pub(crate) fn package() -> &'static str {
+    WIT.lines()
+        .find_map(|line| line.strip_prefix("package ")?.strip_suffix(';'))
+        .expect("server.wit declares its package")
 }
 
-impl Api {
-    pub(crate) const ALL: [Api; 11] = [
-        Api::V0_1,
-        Api::V0_2,
-        Api::V0_3,
-        Api::V0_4,
-        Api::V0_5,
-        Api::V0_6,
-        Api::V0_8,
-        Api::V0_9,
-        Api::V0_10,
-        Api::V0_11,
-        Api::V0_12,
-    ];
-
-    /// Whether this world's client messages and epochs take their player's focus.
-    pub(crate) fn focus(self) -> bool {
-        match self {
-            Api::V0_1 | Api::V0_2 | Api::V0_3 => false,
-            Api::V0_4
-            | Api::V0_5
-            | Api::V0_6
-            | Api::V0_8
-            | Api::V0_9
-            | Api::V0_10
-            | Api::V0_11
-            | Api::V0_12 => true,
-        }
-    }
-
-    /// Whether this world has simulation ticks and timers.
-    pub(crate) fn simulation(self) -> bool {
-        matches!(self, Api::V0_9 | Api::V0_10 | Api::V0_11 | Api::V0_12)
-    }
-
-    /// The version whose manifest `api` is `api`.
-    pub(crate) fn of(api: &str) -> Option<Api> {
-        Self::ALL.into_iter().find(|version| version.api() == api)
-    }
-
-    /// The WIT package, `cinnabar:experience-server@<major.minor.patch>`.
-    pub(crate) fn package(self) -> &'static str {
-        let wit = match self {
-            Api::V0_1 => v0_1::WIT,
-            Api::V0_2 => v0_2::WIT,
-            Api::V0_3 => v0_3::WIT,
-            Api::V0_4 => v0_4::WIT,
-            Api::V0_5 => v0_5::WIT,
-            Api::V0_6 => v0_6::WIT,
-            Api::V0_8 => v0_8::WIT,
-            Api::V0_9 => v0_9::WIT,
-            Api::V0_10 => v0_10::WIT,
-            Api::V0_11 => v0_11::WIT,
-            Api::V0_12 => WIT,
-        };
-        wit.lines()
-            .find_map(|line| line.strip_prefix("package ")?.strip_suffix(';'))
-            .expect("server.wit declares its package")
-    }
-
-    /// The manifest `api`: the WIT package's `major.minor`.
-    pub(crate) fn api(self) -> &'static str {
-        let (_, version) = self
-            .package()
-            .rsplit_once('@')
-            .expect("server.wit's package is versioned");
-        version.rsplit_once('.').map_or(version, |(api, _)| api)
-    }
-}
-
-/// A guest component pre-linked against exactly the imports of its version's `server` world.
-pub(crate) enum Pre {
-    V0_1(v0_1::ServerPre<HostState>),
-    V0_2(v0_2::ServerPre<HostState>),
-    V0_3(v0_3::ServerPre<HostState>),
-    V0_4(v0_4::ServerPre<HostState>),
-    V0_5(v0_5::ServerPre<HostState>),
-    V0_6(v0_6::ServerPre<HostState>),
-    V0_8(v0_8::ServerPre<HostState>),
-    V0_9(v0_9::ServerPre<HostState>),
-    V0_10(v0_10::ServerPre<HostState>),
-    V0_11(v0_11::ServerPre<HostState>),
-    V0_12(ServerPre<HostState>),
-}
-
-impl Pre {
-    pub(crate) fn link(engine: &Engine, component: &Component, api: Api) -> Result<Self> {
-        let mut linker = Linker::new(engine);
-        Ok(match api {
-            Api::V0_1 => {
-                v0_1::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_1(v0_1::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_2 => {
-                v0_2::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_2(v0_2::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_3 => {
-                v0_3::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_3(v0_3::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_4 => {
-                v0_4::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_4(v0_4::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_5 => {
-                v0_5::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_5(v0_5::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_6 => {
-                v0_6::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_6(v0_6::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_8 => {
-                v0_8::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_8(v0_8::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_9 => {
-                v0_9::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_9(v0_9::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_10 => {
-                v0_10::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_10(v0_10::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_11 => {
-                v0_11::Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_11(v0_11::ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-            Api::V0_12 => {
-                Server::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)?;
-                Self::V0_12(ServerPre::new(linker.instantiate_pre(component)?)?)
-            }
-        })
-    }
-
-    /// Runs `register` on a fresh instance in `store`. Worlds before 0.5 declare plain blocks,
-    /// which become cube block types and no items.
-    pub(crate) fn register(
-        &self,
-        store: &mut Store<HostState>,
-    ) -> Result<Result<Registration, GuestError>> {
-        let instantiating = || format!("instantiating {SERVER_WASM}");
-        let plain = |result: Result<Vec<BlockDef>, GuestError>| result.map(cube_registration);
-        let result = match self {
-            Self::V0_1(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store)
-                .map(plain),
-            Self::V0_2(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store)
-                .map(plain),
-            Self::V0_3(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store)
-                .map(plain),
-            Self::V0_4(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store)
-                .map(plain),
-            Self::V0_5(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store),
-            Self::V0_6(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store),
-            Self::V0_8(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store),
-            Self::V0_9(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store),
-            Self::V0_10(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store),
-            Self::V0_11(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store),
-            Self::V0_12(pre) => pre
-                .instantiate(&mut *store)
-                .with_context(instantiating)?
-                .call_register(store),
-        };
-        result.context("register trapped")
-    }
-}
-
-/// The 0.5 registration of plain blocks: each a stateless cube, and no items.
-fn cube_registration(defs: Vec<BlockDef>) -> Registration {
-    Registration {
-        blocks: defs
-            .into_iter()
-            .map(|def| BlockType {
-                def,
-                states: Vec::new(),
-                placement: PlacementStates::empty(),
-                visual: None,
-                permutations: Vec::new(),
-                network: false,
-            })
-            .collect(),
-        items: Vec::new(),
-    }
+/// The only manifest `api` the runtime hosts: the WIT package's `major.minor`.
+pub(crate) fn api() -> &'static str {
+    let (_, version) = package()
+        .rsplit_once('@')
+        .expect("server.wit's package is versioned");
+    version.rsplit_once('.').map_or(version, |(api, _)| api)
 }
 
 /// A store limit or a per-callback cap was exceeded. A trap with this error fails the callback
@@ -850,6 +608,30 @@ impl world_access::HostCallback for HostState {
         self.table
             .get_mut(&ctx)?
             .set_redstone_power(pos.into(), power)
+    }
+
+    fn set_velocity(
+        &mut self,
+        ctx: Resource<CallbackRes>,
+        player: String,
+        velocity: wit::Position,
+    ) -> Result<Result<(), WorldError>> {
+        self.table
+            .get_mut(&ctx)?
+            .set_velocity(player, velocity.into())
+    }
+
+    fn knock_back(
+        &mut self,
+        ctx: Resource<CallbackRes>,
+        player: String,
+        source: wit::Position,
+        force: f64,
+        height: f64,
+    ) -> Result<Result<(), WorldError>> {
+        self.table
+            .get_mut(&ctx)?
+            .knock_back(player, source.into(), force, height)
     }
 
     /// Only reachable for an owned handle, and the guest is only ever lent a callback.

@@ -1,3 +1,4 @@
+use actor_animation::ActorClipEffects;
 use bevy::prelude::IntoScheduleConfigs;
 use std::sync::Arc;
 
@@ -25,8 +26,8 @@ use render_scene::{
 use session_scope::{SessionScopeExt, SessionScoped};
 
 use super::actors::{
-    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, queue_actor_particles,
-    route_actor_particles,
+    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, play_clip_effects,
+    queue_actor_particles, route_actor_particles,
 };
 use super::{
     ambient::AmbientParticles,
@@ -82,6 +83,8 @@ mod worldless_tests;
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
     actor_commands: Vec<ActorParticleCommand>,
+    /// Sounds and particles actor animations passed since the last drive.
+    clip_effects: Vec<ActorClipEffects>,
     events: Vec<CommittedParticleEvent>,
     notices: Vec<ActorStatusNotice>,
     /// Level events `(id, position, data)` the audio runtime drains; separate so particles can consume theirs.
@@ -100,6 +103,14 @@ impl ParticleInbox {
     /// Drops everything queued, including audio's copies.
     pub(crate) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Drops the actor effects and particle events queued for any other session or dimension.
+    fn retain_identity(&mut self, identity: (u64, i32)) {
+        self.actor_commands.clear();
+        self.clip_effects
+            .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
+        self.events.retain(|event| event.dimension == identity.1);
     }
 
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
@@ -130,6 +141,9 @@ const BODY_HEIGHT_FRACTION: f32 = 0.5;
 const ITEM_ICON_PIECES: f32 = ITEM_ICON_PARTICLES as f32;
 
 pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut ParticleInbox) {
+    inbox.clip_effects.extend(stream.take_actor_clip_effects());
+    let clip_excess = inbox.clip_effects.len().saturating_sub(MAX_QUEUED_INBOX);
+    inbox.clip_effects.drain(..clip_excess);
     let committed = stream.take_committed_particles();
     for committed in &committed {
         if let ParticleEvent::Level(level) = &committed.event
@@ -721,10 +735,9 @@ fn drive_particles(
         *session = identity;
         *break_echoes = client_audio::audio::EchoLedger::default();
         system.clear();
-        inbox.actor_commands.clear();
+        inbox.retain_identity(identity);
         ambient.reset();
         cosmetics.reset();
-        inbox.events.retain(|event| event.dimension == identity.1);
     }
     let mode = stream.network_id_mode();
     let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions))
@@ -823,6 +836,7 @@ fn drive_particles(
         ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
     queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
     route_actor_particles(&mut system, &mut inbox.actor_commands);
+    play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
     follow_bound_emitters(&mut system, stream);
     follow_actor_particles(&mut system, &mut actor_frame);
     cosmetics.sync(

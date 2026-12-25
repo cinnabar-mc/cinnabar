@@ -258,7 +258,7 @@ pub(super) fn eligible(
     state: &ActorRigState,
     previous: &[ControllerState],
 ) -> bool {
-    clocks_are_timeless(assets, &state.clip_clocks)
+    clocks_are_timeless(assets, &state.clips.clocks)
         && state.server_animations.is_empty()
         && state.controllers.len() == previous.len()
         && state

@@ -2,7 +2,6 @@ use std::time::Duration;
 use web_time::Instant;
 
 use serde::Serialize;
-use world::SubChunkKey;
 
 mod diagnostics;
 
@@ -13,79 +12,6 @@ pub use diagnostics::{
 
 const FRAME_HISTOGRAM_RESOLUTION_MS: f64 = 0.1;
 const FRAME_HISTOGRAM_BUCKETS: usize = 20_001;
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ExactFullViewProof {
-    pub target: String,
-    pub committed: String,
-    pub ms: f64,
-    pub view_generation: u64,
-    pub transparent_sort_generation: u64,
-    pub render_ready_ms: f64,
-    pub first_frame_sequence: u64,
-    pub stable_frame_sequence: u64,
-    pub first_present_ms: f64,
-    pub first_gpu_ms: f64,
-    pub stable_present_ms: f64,
-    pub stable_gpu_ms: f64,
-    pub frame_count: u64,
-    pub expected_manifest_count: usize,
-    pub expected_manifest_hash: String,
-    pub first_presented_manifest_count: usize,
-    pub first_presented_manifest_hash: String,
-    pub stable_presented_manifest_count: usize,
-    pub stable_presented_manifest_hash: String,
-    pub expected: usize,
-    pub loaded_target: usize,
-    pub missing_target: usize,
-    pub foreign_loaded: usize,
-    pub foreign_requested: usize,
-    pub foreign_resident: usize,
-    pub source_leftover: usize,
-    pub resident_count: usize,
-    pub resident_hash: String,
-    pub known_air_count: usize,
-    pub known_air_hash: String,
-    pub missing_target_instances: usize,
-    pub unexpected_target_instances: usize,
-    pub source_instances: usize,
-    pub foreign_instances: usize,
-    pub stale_generation_instances: usize,
-    pub orphan_allocations: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TeleportProof {
-    #[serde(flatten)]
-    pub exact: ExactFullViewProof,
-    pub publisher_ms: Option<f64>,
-    pub first_level_ms: Option<f64>,
-    pub last_level_ms: Option<f64>,
-    pub level_events: u64,
-    pub first_sub_ms: Option<f64>,
-    pub last_sub_ms: Option<f64>,
-    pub sub_events: u64,
-}
-
-#[must_use]
-pub fn deterministic_manifest_hash(manifest: &[(SubChunkKey, u64)]) -> u64 {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
-    let mut entries = manifest.to_vec();
-    entries.sort_unstable();
-    let mut hash = FNV_OFFSET_BASIS;
-    for (key, generation) in entries {
-        for byte in [key.dimension, key.x, key.y, key.z]
-            .into_iter()
-            .flat_map(i32::to_le_bytes)
-            .chain(generation.to_le_bytes())
-        {
-            hash = (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME);
-        }
-    }
-    hash
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AssetMetrics {
@@ -338,10 +264,6 @@ pub struct MetricsCollector {
     mutation_coordinate: Option<[i32; 3]>,
     visible_mutation_count: u64,
     max_remesh_milliseconds: f64,
-    teleport_settle_milliseconds: Option<f64>,
-    forced_full_view_remesh_milliseconds: Option<f64>,
-    teleport_proof: Option<TeleportProof>,
-    forced_full_view_remesh_proof: Option<ExactFullViewProof>,
     max_mutation_to_visible_milliseconds: f64,
     max_decode_milliseconds: f64,
     max_mesh_milliseconds: f64,
@@ -415,7 +337,6 @@ impl From<render_model::TransparentSortMetricsSnapshot> for TransparentSortMetri
 pub struct ModelWorkloadCountSnapshot {
     pub model_ref_count: usize,
     pub model_draw_ref_count: usize,
-    pub legacy_fixed_slot_quad_invocations_avoided: usize,
 }
 
 impl From<render_model::ModelWorkloadCount> for ModelWorkloadCountSnapshot {
@@ -423,8 +344,6 @@ impl From<render_model::ModelWorkloadCount> for ModelWorkloadCountSnapshot {
         Self {
             model_ref_count: snapshot.model_ref_count,
             model_draw_ref_count: snapshot.model_draw_ref_count,
-            legacy_fixed_slot_quad_invocations_avoided: snapshot
-                .legacy_fixed_slot_quad_invocations_avoided,
         }
     }
 }
@@ -500,10 +419,6 @@ impl MetricsCollector {
             mutation_coordinate: None,
             visible_mutation_count: 0,
             max_remesh_milliseconds: 0.0,
-            teleport_settle_milliseconds: None,
-            forced_full_view_remesh_milliseconds: None,
-            teleport_proof: None,
-            forced_full_view_remesh_proof: None,
             max_mutation_to_visible_milliseconds: 0.0,
             max_decode_milliseconds: 0.0,
             max_mesh_milliseconds: 0.0,
@@ -642,10 +557,6 @@ impl MetricsCollector {
         self.max_mutation_to_visible_milliseconds = 0.0;
         self.max_decode_milliseconds = 0.0;
         self.max_mesh_milliseconds = 0.0;
-        self.teleport_settle_milliseconds = None;
-        self.forced_full_view_remesh_milliseconds = None;
-        self.teleport_proof = None;
-        self.forced_full_view_remesh_proof = None;
     }
 
     /// Freezes duration-bound performance evidence at the requested session
@@ -673,26 +584,6 @@ impl MetricsCollector {
         self.max_mutation_to_visible_milliseconds = self
             .max_mutation_to_visible_milliseconds
             .max(duration.as_secs_f64() * 1_000.0);
-    }
-
-    #[cfg(test)]
-    pub fn record_teleport_settle(&mut self, duration: Duration) {
-        self.teleport_settle_milliseconds = Some(duration.as_secs_f64() * 1_000.0);
-    }
-
-    #[cfg(test)]
-    pub fn record_forced_full_view_remesh(&mut self, duration: Duration) {
-        self.forced_full_view_remesh_milliseconds = Some(duration.as_secs_f64() * 1_000.0);
-    }
-
-    pub fn record_teleport_proof(&mut self, proof: TeleportProof) {
-        self.teleport_settle_milliseconds = Some(proof.exact.ms);
-        self.teleport_proof = Some(proof);
-    }
-
-    pub fn record_forced_full_view_remesh_proof(&mut self, proof: ExactFullViewProof) {
-        self.forced_full_view_remesh_milliseconds = Some(proof.ms);
-        self.forced_full_view_remesh_proof = Some(proof);
     }
 
     pub fn add_decode_errors(&mut self, count: u64) {
@@ -825,10 +716,6 @@ impl MetricsCollector {
             max_decode_ms: self.max_decode_milliseconds,
             max_mesh_ms: self.max_mesh_milliseconds,
             max_remesh_ms: self.max_remesh_milliseconds,
-            teleport_settle_ms: self.teleport_settle_milliseconds,
-            forced_full_view_remesh_ms: self.forced_full_view_remesh_milliseconds,
-            teleport_proof: self.teleport_proof.clone(),
-            forced_full_view_remesh_proof: self.forced_full_view_remesh_proof.clone(),
             max_mutation_to_visible_ms: self.max_mutation_to_visible_milliseconds,
             decode_error_count: self.decode_errors,
             rendered_sub_chunks: self.rendered_sub_chunks,
@@ -874,16 +761,8 @@ impl MetricsCollector {
                 .transparent_water_distinct_tint_count,
             resident_model_ref_count: self.model_workload.resident.model_ref_count,
             resident_model_draw_ref_count: self.model_workload.resident.model_draw_ref_count,
-            resident_legacy_fixed_slot_quad_invocations_avoided: self
-                .model_workload
-                .resident
-                .legacy_fixed_slot_quad_invocations_avoided,
             visible_model_ref_count: self.model_workload.visible.model_ref_count,
             visible_model_draw_ref_count: self.model_workload.visible.model_draw_ref_count,
-            visible_legacy_fixed_slot_quad_invocations_avoided: self
-                .model_workload
-                .visible
-                .legacy_fixed_slot_quad_invocations_avoided,
             assets: self.assets.clone(),
         }
     }

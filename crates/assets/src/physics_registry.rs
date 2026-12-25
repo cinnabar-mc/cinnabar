@@ -152,16 +152,6 @@ impl PhysicsRegistry {
     }
 }
 
-/// Decodes a physics artifact bound to the exact protocol-1001 BREG
-/// bytes and records.
-pub fn read_physics_registry(
-    preg: &[u8],
-    breg: &[u8],
-    records: &[RegistryRecord],
-) -> Result<PhysicsRegistry, AssetError> {
-    read_physics_registry_for_protocol(preg, breg, records, LEGACY_PHYSICS_REGISTRY_PROTOCOL)
-}
-
 /// Reads the wire protocol stamped in a supported physics carrier header without
 /// decoding record payloads or verifying the trailer digest.
 ///

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/df-mc/go-nethernet"
+	"github.com/hashimthearab/rust-mcbe/core/authcache"
 	"github.com/hashimthearab/rust-mcbe/core/internal/redact"
 	"github.com/sandertv/gophertunnel/minecraft/service"
 	"github.com/sandertv/gophertunnel/minecraft/service/signaling"
@@ -179,6 +180,52 @@ func (r *xboxRelay) request(ctx context.Context, answered chan<- relayAnswer) {
 	answered <- answer
 	if conn != nil {
 		_ = callSafely("closing relay signaling", conn.Close)
+	}
+}
+
+// accountRelays holds the relay of the account joins sign in with. A new sign-in's account gets its
+// own, since a relay ends with its account.
+type accountRelays struct {
+	lifetime context.Context           // also ends every relay
+	account  func() *authcache.Account // the current account; nil when signed out
+	dial     relayDialer               // nil dials each account's signaling service
+	logger   *slog.Logger
+
+	mu    sync.Mutex
+	owner *authcache.Account
+	relay *xboxRelay
+}
+
+// current returns the account a join signs in with now and its relay, both nil when signed out. A new
+// account's relay starts fetching its config at once.
+func (r *accountRelays) current() (*authcache.Account, *xboxRelay) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	account := r.account()
+	if account == r.owner {
+		return r.owner, r.relay
+	}
+	r.owner, r.relay = account, nil
+	if account == nil {
+		return nil, nil
+	}
+	dial := r.dial
+	if dial == nil {
+		dial = playerMessagingRelay(account, r.logger)
+	}
+	r.relay = newXboxRelay(account.Context(), dial, r.logger)
+	context.AfterFunc(r.lifetime, r.relay.cancel)
+	r.relay.start()
+	return r.owner, r.relay
+}
+
+// Close closes the current account's relay; an earlier one ended with its account.
+func (r *accountRelays) Close() {
+	r.mu.Lock()
+	relay := r.relay
+	r.mu.Unlock()
+	if relay != nil {
+		relay.Close()
 	}
 }
 

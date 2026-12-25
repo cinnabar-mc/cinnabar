@@ -131,8 +131,9 @@ fn basis_for(
             None => facing_axes(view.up),
         },
         Facing::EmitterTransformXy => (emitter_basis[0], emitter_basis[1]),
-        Facing::EmitterTransformXz => (emitter_basis[0], emitter_basis[2]),
-        Facing::EmitterTransformYz => (emitter_basis[1], emitter_basis[2]),
+        // The emitter frame turned a quarter about its own X or Y axis.
+        Facing::EmitterTransformXz => (emitter_basis[0], emitter_basis[2].map(|c| -c)),
+        Facing::EmitterTransformYz => (emitter_basis[2].map(|c| -c), emitter_basis[1]),
     }
 }
 

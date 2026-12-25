@@ -1,5 +1,5 @@
 import bevy_render::view::View;
-import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, placed_normal};
+import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, placed_point, placed_normal};
 import render::glint::glint_layer_uvs;
 import render::lighting::{actor_lighting, actor_distance_fog, actor_light_colour, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
 import render::world_projection::camera_offset_clip;
@@ -9,6 +9,18 @@ import render::lighting::{CutoutSample, cutout_alpha_array_region};
 struct GeometrySpan {
     first_vertex: u32,
     vertex_count: u32,
+}
+
+// What every draw of one bound page shares. Player layers drawn with the first-person hand are
+// posed in the camera's space: `w` projects them from there with the hand's field of view and
+// places them in the world for lighting and fog only.
+struct ActorMaterialClass {
+    x: u32,
+    y: u32,
+    z: u32,
+    w: u32,
+    world_from_hand: array<vec4<f32>, 3>,
+    clip_scale: vec4<f32>,
 }
 
 // ActorGpuInstance is read as packed words; the loader substitutes its Rust layout stride.
@@ -23,7 +35,7 @@ struct GeometrySpan {
 @group(0) @binding(5) var<storage, read> current_bones: array<BoneMatrix>;
 @group(2) @binding(6) var skins: texture_2d_array<f32>;
 @group(2) @binding(7) var skin_sampler: sampler;
-@group(2) @binding(8) var<uniform> material_class: vec4<u32>;
+@group(2) @binding(8) var<uniform> material_class: ActorMaterialClass;
 @group(2) @binding(9) var skins_64: texture_2d_array<f32>;
 @group(2) @binding(10) var skins_128: texture_2d_array<f32>;
 @group(2) @binding(11) var skins_256: texture_2d_array<f32>;
@@ -252,9 +264,23 @@ fn actor_vertex(
         word_f32(instance_base + 42u),
     );
     var offset = transform_direction(placement, posed) + (origin + remainder);
+    var world_normal = placed_normal(placement, bone_normal);
+    // A hand's layer is placed in the camera's space.
+    let in_hand = placed_point(placement, posed);
+    if (material_class.w != 0u) {
+        let world_from_hand = BoneMatrix(material_class.world_from_hand[0], material_class.world_from_hand[1], material_class.world_from_hand[2]);
+        offset = placed_point(world_from_hand, in_hand) - view.world_position;
+        world_normal = placed_normal(world_from_hand, world_normal);
+    }
     @if(ACTOR_MASK)
     { offset = offset + mask_displacement.xyz; }
     out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
+    if (material_class.w != 0u) {
+        // World coordinates far from spawn are too coarse to hold a hand's detail. The hand hangs
+        // from the eye, the point without clip x, y or w, wherever the projection puts it.
+        let eye = view.view_from_clip[2];
+        out.position = view.clip_from_view * vec4(in_hand + eye.xyz / eye.w, 1.0) * material_class.clip_scale;
+    }
     @if(ACTOR_MOTION)
     {
         let motion = actor_motion[instance_index];
@@ -266,7 +292,6 @@ fn actor_vertex(
         }
     }
     out.world_position = view.world_position + offset;
-    let world_normal = placed_normal(placement, bone_normal);
     @if(!ACTOR_MOTION)
     out.world_normal = world_normal;
     out.native_lighting = actor_lighting(out.light, world_normal, out.overlay.a) * light_color_multiplier;

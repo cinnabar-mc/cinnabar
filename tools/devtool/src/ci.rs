@@ -62,9 +62,8 @@ pub fn plan_ci(changed_paths: &[&str], packages: &[Package]) -> CiPlan {
 }
 
 impl CiPlan {
-    /// Renders `key=value` lines for `$GITHUB_OUTPUT`. Tests are selected with nextest
-    /// filtersets rather than `-p`, because Cargo unifies features only across the selected
-    /// packages and a subset would miss the cache built for the whole workspace.
+    /// Renders `key=value` lines for `$GITHUB_OUTPUT`. Tests are nextest filtersets, which
+    /// `.github/scripts/test_packages.py` turns into packages that reuse the workspace's cache.
     #[must_use]
     pub fn outputs(&self, packages: &[Package]) -> String {
         let (scope, affected): (_, Vec<&Package>) = match &self.selection {

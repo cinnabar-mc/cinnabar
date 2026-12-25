@@ -35,14 +35,10 @@ mod deferred_resource;
 mod device_poll;
 pub mod device_settings;
 
-mod enhanced;
 mod entity_shadow_render;
-pub use enhanced::EnhancedRenderPlugin;
 pub use entity_shadow_render::EntityShadowRenderPlugin;
 mod far_terrain;
 pub use far_terrain::FarTerrainRenderPlugin;
-#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "frame-generation")))]
-pub mod frame_generation;
 mod gpu_allocation;
 mod gpu_error_policy;
 pub use gpu_error_policy::{GpuFailure, install_error_policy};
@@ -156,13 +152,15 @@ use meshing::{
 pub use actor::gpu::storage_binding_bytes as actor_storage_binding_bytes;
 pub use actor::material::blend_state as actor_material_blend_state;
 pub use actor_render::ActorRenderPlugin;
+pub use actor_render::bindings::ACTOR_MATERIAL_CLASS_WORDS;
 #[cfg(feature = "publication-test-support")]
 pub use actor_render::equipment_test_support::{
     EquipmentPreparation, PreparedEquipmentDraw, equipment_pixels,
 };
 #[cfg(feature = "publication-test-support")]
 pub use actor_render::publication_test_support::{
-    ActorArtworkBenchmark, PublicationActorPreparation, publication_actor_preparation,
+    ActorArtworkBenchmark, PublicationActorPreparation, publication_actor_frame_complete,
+    publication_actor_preparation,
 };
 
 pub use atmosphere_render::AtmospherePlugin;

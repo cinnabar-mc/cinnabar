@@ -318,10 +318,11 @@ struct BuildScratch {
     rasters: Vec<render_api::render_state::RenderState>,
 }
 
-/// Where one admitted submission draws: by layer, texture page and geometry, then in identity
-/// order (`rank`) among equals.
-#[derive(Clone, Copy, Debug)]
+/// Where one admitted submission draws: untested materials first, then by layer, texture page and
+/// geometry, then in identity order (`rank`) among equals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DrawKey {
+    after_untested: bool,
     layer: u8,
     page: ActorArtworkPageId,
     rig: EntityRigId,
@@ -608,24 +609,24 @@ impl ActorRigFrameBuilder {
         manifest.clear();
         rasters.clear();
         let mut maximum_vertex_count = 0;
-        // Layers in ascending order so a coplanar overlay draws after the layers beneath it.
+        // Layers in ascending order: of two coplanar ones, the depth test decides which stays.
         let mut draw_order = std::mem::take(&mut scratch.draw_order);
         draw_order.clear();
         draw_order.extend(order.iter().zip(&drawable).enumerate().filter_map(
             |(rank, (&index, &drawable))| {
                 let submission = &ordered[index as usize];
                 let identity = submission.input.identity;
-                let page = page_of(&identity, locations[index as usize]);
                 drawable.then_some(DrawKey {
+                    after_untested: !submission.material.draws_untested(),
                     layer: identity.layer,
-                    page,
+                    page: page_of(&identity, locations[index as usize]),
                     rig: submission.input.rig,
                     rank: rank as u32,
                     index,
                 })
             },
         ));
-        draw_order.sort_unstable_by_key(|draw| (draw.layer, draw.page, draw.rig, draw.rank));
+        draw_order.sort_unstable();
         for draw in &draw_order {
             let submission = &ordered[draw.index as usize];
             let location = locations[draw.index as usize];

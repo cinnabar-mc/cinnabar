@@ -1,8 +1,6 @@
 mod actor;
 mod audio;
-mod audio_pcm;
 mod biome_appearance;
-mod biome_registry;
 mod biome_registry_v2259;
 mod blob;
 mod block_entity_facts;

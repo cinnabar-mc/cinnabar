@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use assets::{
     BlockFace, ItemVisualRoute, MATERIAL_FLAG_FOLIAGE_TINT, MATERIAL_FLAG_GRASS_TINT,
-    MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT, NetworkIdMode, RuntimeAssets, VisualKind,
+    MATERIAL_FLAG_NORMAL_DIMMING, MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT, NetworkIdMode,
+    RuntimeAssets, VisualKind,
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -265,7 +266,14 @@ fn template_model(
                 material_indices.insert(quad.material, index);
                 index
             };
-            let grid = assets.texture_source_grid(assets.material(quad.material).texture);
+            let material = assets.material(quad.material);
+            // A tilted face's code only names the block face nearest it; its corners shade it.
+            let origin = quad.positions[0];
+            let varies = |axis: usize| quad.positions.iter().any(|p| p[axis] != origin[axis]);
+            if material.flags & MATERIAL_FLAG_NORMAL_DIMMING != 0 && (0..3).all(varies) {
+                quad.flags &= !assets::MODEL_QUAD_FLAG_FACE_MASK;
+            }
+            let grid = assets.texture_source_grid(material.texture);
             for uv in &mut quad.uvs {
                 *uv = uv.map(|axis| axis >> grid);
             }
@@ -742,20 +750,7 @@ impl DroppedItemPublisher<'_, '_> {
                     {
                         continue;
                     }
-                    let rows = match &cache.models[model as usize] {
-                        DroppedItemModel::Block(_)
-                            if placement.identifier.as_ref()
-                                == assets::gui_item::SHIELD_IDENTIFIER =>
-                        {
-                            render_model::equipment::shield::framed_transform(
-                                placement.world_from_item,
-                            )
-                        }
-                        DroppedItemModel::Block(_) | DroppedItemModel::Cube(_) => placement
-                            .world_from_block
-                            .unwrap_or(placement.world_from_item),
-                        _ => placement.world_from_item,
-                    };
+                    let rows = special::held_rows(&cache.models[model as usize], placement);
                     let (block_level, sky_level) = placement.light.unwrap_or_else(|| {
                         stream.light_level_at([rows[0][3], rows[1][3], rows[2][3]])
                     });

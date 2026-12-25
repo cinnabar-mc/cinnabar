@@ -272,15 +272,15 @@ fn reset_gpu_cull_frame(mut frame: ResMut<GpuCullFrame>, cull: Option<ResMut<Gpu
 
 /// Picks the GPU-culled view: the lowest-id unmirrored perspective view on render layer 0.
 pub(in crate::chunk) fn select_gpu_cull_view<'a>(
-    candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView, bool)>,
+    candidates: impl IntoIterator<Item = (Entity, &'a MainEntity, &'a ExtractedView)>,
     eligible: impl Fn(Entity) -> bool,
 ) -> Option<Entity> {
     candidates
         .into_iter()
-        .filter(|&(entity, _, view, enhanced)| {
-            pipeline::solid::solid_cull_camera(view, enhanced).is_some() && eligible(entity)
+        .filter(|&(entity, _, view)| {
+            pipeline::solid::solid_cull_camera(view).is_some() && eligible(entity)
         })
-        .min_by_key(|(_, main, _, _)| main.id().to_bits())
+        .min_by_key(|(_, main, _)| main.id().to_bits())
         .map(|(entity, ..)| entity)
 }
 

@@ -7,7 +7,9 @@
 
 use std::collections::VecDeque;
 
-use sim::{BoatBody, BoatBuoyancy, BoatFloat, BoatState, CollisionWorld, WorldQueryError};
+use sim::{BoatBody, BoatBuoyancy, BoatFloat, BoatState, CollisionWorld, Vec3, WorldQueryError};
+
+use super::physics::visual_correction::VisualCorrection;
 
 /// The boat the local player steers from its controlling seat.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -70,6 +72,15 @@ pub struct VehicleCorrection {
     pub on_ground: bool,
 }
 
+/// Where a corrected boat seats its rider.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CorrectedSeat {
+    /// Seat feet on the boat's latest tick.
+    pub seat: [f32; 3],
+    /// Seat feet one tick before it, which rendering eases from.
+    pub previous: [f32; 3],
+}
+
 /// Identifies one prediction session: the steered boat and the pose revision it started from.
 /// A change of owner starts a new session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +104,8 @@ struct Session {
     /// Corrections at or before this tick belong to an earlier session or are already
     /// applied; `None` until the session's first tick completes.
     stale_through: Option<u64>,
+    /// Eases corrections of the drawn position. The heading has no such offset.
+    visual_correction: VisualCorrection,
 }
 
 /// What one boat tick consumed besides the preceding state.
@@ -174,8 +187,10 @@ impl VehiclePrediction {
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: None,
+                visual_correction: VisualCorrection::default(),
             },
         };
+        session.visual_correction.tick();
         session.seat = vehicle.seat;
         session.state.body = vehicle.body;
         let wave_draw = next_draw(&mut self.wave_seed);
@@ -236,6 +251,7 @@ impl VehiclePrediction {
         if let Some(session) = &mut self.session {
             session.previous_yaw = session.state.yaw;
             session.previous_position = session.state.position;
+            session.visual_correction.finish_interpolation();
         }
     }
 
@@ -275,6 +291,14 @@ impl VehiclePrediction {
         Some(session.previous_yaw + turn * alpha.clamp(0.0, 1.0))
     }
 
+    /// The correction offset the boat draws with, which also carries its rider; zero without a
+    /// boat.
+    pub(super) fn visual_offset(&self, alpha: f32) -> Vec3 {
+        self.session.as_ref().map_or(Vec3::ZERO, |session| {
+            session.visual_correction.offset(alpha)
+        })
+    }
+
     /// The predicted boat's latest pose for the actor store, and where it renders `alpha` of
     /// the way through the current tick, on the rider's clock.
     pub(super) fn feed(&self, alpha: f32) -> Option<client_world::LocalVehicleFeed> {
@@ -290,9 +314,10 @@ impl VehiclePrediction {
             ]
         };
         let alpha = alpha.clamp(0.0, 1.0);
+        let offset = session.visual_correction.offset(alpha);
         let shown = std::array::from_fn(|axis| {
             let from = session.previous_position[axis];
-            from + (session.state.position[axis] - from) * alpha
+            from + (session.state.position[axis] - from) * alpha + offset[axis] as f32
         });
         Some(client_world::LocalVehicleFeed {
             runtime_id: session.owner.runtime_id,
@@ -310,14 +335,15 @@ impl VehiclePrediction {
 
     /// Corrects the boat at the correction's tick, replays the retained ticks after it and
     /// returns the rider's seat feet on the result. An unretained tick, or terrain missing
-    /// from the replay, continues from the corrected state instead. A correction of another
-    /// vehicle, from before this session or its revision, no newer than one already applied,
-    /// or with non-finite state is ignored.
+    /// from the replay, continues from the corrected state instead. The drawn position eases
+    /// onto the result; the heading takes it at once. A correction of another vehicle, from
+    /// before this session or its revision, no newer than one already applied, or with
+    /// non-finite state is ignored.
     pub(super) fn correct(
         &mut self,
         correction: &VehicleCorrection,
         world: &impl CollisionWorld,
-    ) -> Option<[f32; 3]> {
+    ) -> Option<CorrectedSeat> {
         let session = self.session.as_mut()?;
         let finite = correction
             .position
@@ -338,6 +364,7 @@ impl VehiclePrediction {
         session.owner.pose_revision = correction.revision.pose;
         session.motion_revision = correction.revision.motion;
         session.stale_through = Some(correction.tick);
+        let [drawn, drawn_previous] = [session.state.position, session.previous_position].map(vec3);
         self.pending = None;
         while self
             .history
@@ -369,7 +396,15 @@ impl VehiclePrediction {
         session.previous_yaw = previous.yaw;
         session.previous_position = previous.position;
         session.state = latest;
-        Some(seat_feet(&session.state, session.seat))
+        session.visual_correction.correct(
+            drawn - vec3(latest.position),
+            drawn_previous - vec3(previous.position),
+            vec3(latest.velocity),
+        );
+        Some(CorrectedSeat {
+            seat: seat_feet(&latest, session.seat),
+            previous: seat_feet(&previous, session.seat),
+        })
     }
 }
 
@@ -429,6 +464,7 @@ impl VehiclePrediction {
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: Some(completed),
+                visual_correction: VisualCorrection::default(),
             }),
             ..Self::default()
         }
@@ -449,6 +485,10 @@ fn seat_feet(state: &BoatState, seat: [f32; 3]) -> [f32; 3] {
     let offset = client_world::seat_world_offset(seat, state.yaw);
     let [x, _, z] = state.position;
     [x + offset[0], state.feet_y() + offset[1], z + offset[2]]
+}
+
+fn vec3([x, y, z]: [f32; 3]) -> Vec3 {
+    Vec3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
 /// A uniform draw in `[0, 1)` for the wave's big-wave chance.

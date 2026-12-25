@@ -38,7 +38,6 @@ Values marked *(measure)* may now be taken directly from the client references (
 
 ## In progress (branches)
 - `task/resource-packs` — server pack download/decrypt/apply (review fixes).
-- `task/enhanced-shaders` — opt-in Enhanced render mode (non-parity, off by default).
 
 ## JSON-UI engine (Bedrock target; Java HUD stays an override)
 Owner decision: a faithful 1:1 Bedrock JSON-UI interpreter drives forms, container
@@ -50,9 +49,10 @@ views and scrollbar box, slider travel and progress clipping), relative layers, 
 labels, grids, hit regions/modal blocking/global mappings, `dropdown_area` re-parenting,
 focus auto-scroll, server-pack ui json (with `modifications`) and textures. The optional
 `.mcbeui` carrier loads at startup (absent: fallback dialog); action/element/modal/custom
-forms always draw through the engine with vanilla input. Container screens draw through
-the engine by default (owner decision; the Java-styled screens remain only for a failed
-render): survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
+forms always draw through the engine with vanilla input. Container screens always draw through
+the engine; one a resource pack breaks is logged and drawn from the base catalog (vanilla plus the
+built-in packs) until that pack changes, and if the base catalog fails too, an error is logged and
+nothing draws: survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
 table, chest/large chest/barrel/shulker/ender chest by block entity, every station
 (furnace family and brewing progress, anvil name, enchanting options, grindstone, loom
 patterns, smithing, cartography, stonecutter recipes, beacon powers, hopper, dispenser,
@@ -74,25 +74,21 @@ pattern previews, the anvil result preview and repair cost; the paper doll's hel
 a flat quad and it draws no offhand or armor trims. Needs native measurement: the virtual UI scale (engine
 pixel = the HUD's GUI pixel), slider travel and `clip_direction`, slider `label: value`
 text, tooltip and durability placement/colours, the preview's size and vertical placement in its box, layer
-relativity, and the T2 inferences (omitted `size` = 100%, `anchor_to` = parent point). Menus (landed, uncompiled): start, play (worlds/friends/servers tabs), add/edit server,
-settings (sections, GUI scale, sound sliders bound to `AudioSettings` at 5% snaps whose
-granularity needs measurement; no text-to-speech controls), pause, death, connecting, disconnect reason, device-code sign-in, NPC dialogue
-(student view) and server settings (a form over the settings menu, not yet a settings
-section) draw from their vanilla screens, as do launcher dialogs (vanilla two-button popup);
-profile (OreUI in 26.30, no `ui/*.json` screen) and first-run progress (it completes before the
-window opens) stay programmatic, and the programmatic launcher remains only for a missing
-carrier or a failed render. Launcher screens sit on the vanilla panorama, a render pass that ray-casts the
+relativity, and the T2 inferences (omitted `size` = 100%, `anchor_to` = parent point). The
+in-session invite and disconnect screens, NPC dialogue (student view) and server settings (a form
+over the settings menu, not yet a settings section) draw from their vanilla JSON-UI screens; a
+failed invite or disconnect paint falls back to OreUI. Settings sound sliders snap at 5%, whose
+granularity needs measurement, and there are no text-to-speech controls. First-run progress
+completes before the window opens and has its own window. Launcher screens sit on the vanilla panorama, a render pass that ray-casts the
 carrier's full-resolution cube faces (FOV 85°, 2°/s turn, 25±5° tilt follow the title-screen
 cube; the real values remain unresolved and need measurement).
 The Servers tab lists featured servers then gatherings with the vanilla info panel (description,
-news, screenshots, games; artwork up to 512 px, read-more toggles, selected-row highlight,
-NetherNet or RakNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
-owned/member with players and expiry; the start screen shows the profile gamertag and gamerpic
-(else the persona head), messaging tile art (first GIF frame), inbox badge, Realms invite
-count and the live-event button. OreUI screens that 26.30 shows by default are drawn with our code-drawn OreUI design system
-(`docs/oreui.md`): play (Worlds/Realms/Servers), death, profile, inbox and the friends drawer;
-settings, disconnect and the main menu stay JSON-UI as in 26.30's defaults. Bed and
-create/edit-world OreUI screens are not built. All need screenshot checks. Not
+news, screenshots, games; artwork up to 512 px, selected-row highlight,
+NetherNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
+owned/member with players and expiry. Every client-owned menu, including the main menu, play,
+settings, pause, connecting, death, profile and inbox, is drawn with our code-drawn OreUI design
+system (`docs/oreui.md`), also where vanilla defaults to JSON-UI. The home screen does not draw the
+messaging Play-button art. All need screenshot checks. Not
 served: persona appearance pieces for the paper doll, gathering venues. A launcher run keeps one `-control-status` core (restarted
 on sign-in/sign-out) that feeds account, realms, friends and local worlds; joins select their
 target over `connect.v1` and fall back to a per-session core; opened local worlds are joined and
@@ -182,20 +178,17 @@ animated rig remotes use. All three below flow from that.
   horse, crafter, anvil, enchanting, grindstone, loom, smithing, cartography, stonecutter, beacon and the
   chest family (barrel/shulker names too); named cells address requests by vanilla container name, screen
   inputs by UI slot; `ContainerSetData` drives furnace flame/arrow and brewing bubbles/fuel; enchant options
-  (`PlayerEnchantOptions`) select via CraftRecipe. Java-styled screens for each (`presentation/screens`,
-  `hud_layout/windows.rs`), creative catalog screen (tabs, search, scroll, take/delete), hover highlight,
-  tooltips (name, enchantments, lore), durability bars, server block-entity titles, whole-stack shift-click,
-  drag-distribute, double-click gather, craft-all, number-key craft into hotbar, in-world Q drop.
-- Provisional *(measure)*: every screen offset, widget shape/colour, shift-click destination order and item
-  role tables (`item_roles.rs`), horse/crafter/cartography/smithing-template wire slots, cook totals (200/100)
-  and brew total (400), anvil/grindstone/loom/smithing consume amounts and craft-action mix (`screen_actions.rs`).
+  (`PlayerEnchantOptions`) select via CraftRecipe. Creative catalog (tabs, search, scroll, take/delete),
+  hover highlight, tooltips (name, enchantments, lore), durability bars, server block-entity titles,
+  whole-stack shift-click, drag-distribute, double-click gather, craft-all, number-key craft into hotbar,
+  in-world Q drop.
+- Provisional *(measure)*: shift-click destination order and item role tables (`item_roles.rs`),
+  horse/crafter/cartography/smithing-template wire slots, cook totals (200/100) and brew total (400),
+  anvil/grindstone/loom/smithing consume amounts and craft-action mix (`screen_actions.rs`).
 - Round 2 landed uncompiled: CraftingData screen recipes (stonecutter, cartography, smithing transform and
   trim, multi-recipe ids) feed stonecutter/smithing/cartography result takes; anvil rename field and repair
   multi-recipe id; loom pattern picker (blind take, provisional pattern list); beacon level gating and effect
-  icons; ghost slot icons (need item-atlas art named `empty_armor_slot_*`, `empty_armor_slot_shield`,
-  `empty_slot_smithing_template`; absent art draws nothing); 26px result cells; Java-styled recipe book
-  (craftable recipes, vanilla auto-craft into the cursor, drawn beside the panel instead of shifting it);
-  bundle contents (dynamic container 63 keyed by the item's `bundle_id`), tooltip lines, insert/extract;
+  icons; bundle contents (dynamic container 63 keyed by the item's `bundle_id`), tooltip lines, insert/extract;
   writable-book editor, written-book reader and lectern page screens (`BookEdit`, `LecternUpdate`); middle-click
   block pick for survival and creative; right-click with a book in hand opens it.
 - Still missing: smithing-trim results (unpredicted), grindstone repair cost and recipe id (no server data
@@ -240,7 +233,7 @@ animated rig remotes use. All three below flow from that.
 ## HUD (Java target; chat/scoreboard intentionally Java — not gaps)
 - Title/subtitle/action bar centered, magnified, alpha-faded from SetTitle timings; placement constants need measurement (uncompiled).
 - Screen overlays: see the camera section (dedicated overlay pass landed uncompiled; underwater overlay not listed there) (MED). No red damage flash is correct.
-- Boss-bar colors/notches approximate; effect-blink approximate; boss-bar Java sprites (no source pack carries them; notches stay procedural) (LOW). Hardcore hearts ship via the optional `make hud-extras-assets` carrier. Heart jitter/regen wave, hunger shake, boxed sliding toasts remain unaccepted. Name tags now use the native world-plane geometry, multiline background and independent centering; [source record and remaining branches](../reference/nametag-rendering.md). No native visual gate is closed. Offhand handedness has no Bedrock source.
+- Boss-bar colors/notches approximate; effect-blink approximate; boss-bar Java sprites (no source pack carries them; notches stay procedural) (LOW). Hardcore hearts draw from the active pack's `textures/ui/hardcore/` sprites. Heart jitter/regen wave, hunger shake, boxed sliding toasts remain unaccepted. Name tags now use the native world-plane geometry, multiline background and independent centering; [source record and remaining branches](../reference/nametag-rendering.md). No native visual gate is closed. Offhand handedness has no Bedrock source.
 - Chat/killfeed glyphs: ranges widened (IPA/small caps, super/subscripts, number forms) and zero-width/control/variation-selector code points now lay out as nothing; needs `make assets` and live recheck of the garbling (MED).
 - Round 3, all uncompiled: AvailableCommands drives chat suggestions (names, enums, soft enums, targets, usage hint, permission filter, Tab cycling; Enter always sends); F2 screenshot to `screenshots/` with chat confirmation (UTC names); bed screen (sleep tint, Leave Bed, StopSleeping; tint timing/colour and button geometry need measurement); F3 debug overlay (targeted block shows runtime id only; no block-name lookup).
 - Faithful already: hotbar, hearts/armor/absorption, hunger, air, XP, crosshair.
@@ -253,10 +246,11 @@ animated rig remotes use. All three below flow from that.
   swim-speed factor, underwater narrowing and the final [5, 130] clamp are missing. Walk view-bob,
   hurt tilt, nausea/portal wobble, server shake and `CameraInstruction` set/clear/fade/FOV are implemented
   presentation-only under `app/src/camera/`; their magnitudes, curves and signs are provisional *(measure)* (MED).
-- Screen overlays (pumpkin blur, spyglass scope, portal, freezing, suffocation, fire, server fade) draw in a dedicated
+- Screen overlays (pumpkin blur, spyglass scope, portal, suffocation, fire, server fade) draw in a dedicated
   pass (`ScreenOverlayRenderPlugin`); pumpkin and spyglass use the vanilla PNGs when found and procedural art
-  otherwise; portal, fire and freezing are procedural, suffocation is a flat tint, and the HUD's native
+  otherwise; portal and fire are procedural, suffocation is a flat tint, and the HUD's native
   `vignette_renderer` draws the vignette (MED).
+- Freezing draws no overlay. A camera inside powder snow gets short-range fog instead; `plan.md` lists its gaps (LOW).
 - Presets, target, attach and detach are applied; orbit presets ignore collision. Not applied: view/entity offsets,
   spline instructions, blindness/darkness/night-vision consumers (`VisionEffects`), first-person hand consumer of
   `FirstPersonHandMotion` (MED).
@@ -351,13 +345,13 @@ aim assist, sounds, buoyancy, container data) have no visual effect and are reta
 | 53 width, 54 height | yes | hitbox (melee, block use, particles), nametag height, primed-TNT offset |
 | 56 seat_offset | yes | rider placement; whether the mount's scale scales authored seats is unverified |
 | 5 owner, 6 target, 12 hurt_direction, 15 value, 16 display_block, 19 swell, 23 carry_block, 26 player_flags, 37 leash_holder, 89 sit_amount, 93 lie_amount | yes | ownership/leash ropes, look-at, hurt tilt, XP orb frame, minecart block, creeper swell, enderman block query, sleeping, pose blends |
-| 7 air, 42 max_air, 120 freezing | yes | HUD bubbles and freeze vignette (local player) |
+| 7 air, 42 max_air, 120 freezing | yes | HUD bubbles, and icy hearts at full freezing strength (local player) |
 | 84 score, 140 nameplate_render_distance_max (current target) | yes | synced below-name score inside the native ten-block gate; per-actor tag range |
 | 136 filtered_name (older table's target) | no | filtered tag text — missing; current target key mapping still needs reconciliation |
 
 World actors now draw collision-box flame billboards from on-fire metadata;
 matched-version world placement and playback acceptance remain incomplete in `plan.md`.
-Missing presentation that the flags drive: `on_fire_color`, entity ground shadows (none are drawn at any scale), the charged-creeper
+Missing presentation that the flags drive: entity ground shadows (none are drawn at any scale), the charged-creeper
 armor layer (needs `uv_anim`), and per-tick Molang `scripts.scale` (only a constant authored scale
 is carried).
 
@@ -370,9 +364,9 @@ Molang state, and every texture a candidate can select is built into the actor p
 
 | Status | Coverage |
 | --- | --- |
-| Drawn | geometry candidates from ternary and `Array.x[expr]` expressions, re-selected every tick (baby, sheared), texture aliases, `Array.x[expr]` selection, nested ternaries, several `textures` entries per controller (drawn as stacked layers), several controllers per entity that share the rig's geometry, `part_visibility` (bone-name patterns, trailing `*`), `color` as the tint, `overlay_color`, `is_hurt_color` while the actor shows damage |
+| Drawn | geometry candidates from ternary and `Array.x[expr]` expressions, re-selected every tick (baby, sheared), texture aliases, `Array.x[expr]` selection, nested ternaries, several `textures` entries per controller (drawn as stacked layers), several controllers per entity that share the rig's geometry, `part_visibility` (bone-name patterns, trailing `*`), `color` as the tint, `overlay_color`, `is_hurt_color` while the actor shows damage, `on_fire_color` or its built-in default while a body burns and for five ticks after |
 | Approximated | materials are all drawn with the neutral binary-alpha material; a controller layer whose `geometry` never selects the rig's default geometry is skipped; hidden bones hide only their own cubes; fractional-alpha and mis-sized variant rasters are omitted; an entity without a `default` geometry alias rests on its first alias until its controller selects |
-| Missing | `uv_anim`, `light_color_multiplier`, `ignore_lighting`, `on_fire_color` (compiled, not drawn), per-bone `materials`, controllers using another geometry (sheep wool geometry, cape-style second rigs other than the player cape) |
+| Missing | `uv_anim`, `light_color_multiplier`, `ignore_lighting`, per-bone `materials`, controllers using another geometry (sheep wool geometry, cape-style second rigs other than the player cape) |
 
 Player skins: a skin's own geometry (resource patch `geometry.default`, inheritance only within
 the skin's JSON, lenient field parsing) replaces the default humanoid, driven by the player's

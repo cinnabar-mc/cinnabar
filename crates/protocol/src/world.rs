@@ -262,9 +262,7 @@ impl From<ActorPacketError> for WorldPacketError {
             &error,
             ActorPacketError::InvalidAbsoluteMoveRuntimeId
                 | ActorPacketError::InvalidAbsoluteMoveLength { .. }
-                | ActorPacketError::Item(
-                    ItemPacketError::InvalidItemNbt | ItemPacketError::MalformedWire
-                )
+                | ActorPacketError::Item(ItemPacketError::MalformedWire)
         ) {
             Self::Wire(WorldWireError::Actor(error))
         } else {
@@ -288,12 +286,7 @@ impl From<ItemPacketError> for WorldPacketError {
 
 impl From<InventoryPacketError> for WorldPacketError {
     fn from(error: InventoryPacketError) -> Self {
-        if matches!(
-            error,
-            InventoryPacketError::MalformedWire
-                | InventoryPacketError::InvalidItemNbt
-                | InventoryPacketError::InvalidItemExtra
-        ) {
+        if matches!(error, InventoryPacketError::MalformedWire) {
             Self::Wire(WorldWireError::Inventory(error))
         } else {
             Self::Inventory(error)

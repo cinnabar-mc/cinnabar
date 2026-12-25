@@ -6,6 +6,7 @@ use render_model::{ActorRigSubmission, RenderBoneTransform, pack_overlay_rgba8};
 const INHERITED: [f32; 4] = [0.0, 1.0, 0.0, 0.5];
 const BODY_OVERLAY: [f32; 4] = [1.0, 0.0, 0.0, 0.5];
 const ARMOR_OVERLAY: [f32; 4] = [0.0, 0.0, 1.0, 0.5];
+const HURT_OVERLAY: [f32; 4] = [0.0, 1.0, 1.0, 0.5];
 
 /// Gives lit controls a distinct world-light sample that cannot pass as an unlit material.
 fn baseline_light() -> u32 {
@@ -85,6 +86,7 @@ fn publish_overlay(
     local: bool,
     profile: CombatVisuals,
     java_mode: bool,
+    partial_tick: f32,
     remote_equipment: &mut equipment::RemoteEquipment,
 ) -> ActorPresentationBatch {
     let authority = stream.authority();
@@ -95,7 +97,8 @@ fn publish_overlay(
         ..equipment::remote_input(stream, 2)
     };
     let mut body =
-        crate::presentation::actors::actor_rig_presentation(&rig, actor, None, 1.0).unwrap();
+        crate::presentation::actors::actor_rig_presentation(&rig, actor, None, partial_tick)
+            .unwrap();
     let mut java_posed = Vec::new();
     if java_mode {
         let third = java::third_person(
@@ -104,11 +107,11 @@ fn publish_overlay(
             actor,
             input.main.as_ref().map(|item| item.identifier.as_ref()),
             local,
-            1.0,
+            partial_tick,
             &mut java::PoseScratch::default(),
         )
         .expect("the original player fixture supports Java posing");
-        java::apply_pose(&mut body, &third.bones, local, actor, 1.0);
+        java::apply_pose(&mut body, &third.bones, local, actor, partial_tick);
         java_posed.push(third.posed);
     }
     body.submission.overlay_rgba8 = pack_overlay_rgba8(INHERITED);
@@ -118,7 +121,7 @@ fn publish_overlay(
     } else {
         crate::presentation::actors::select_actor_presentations(1, false, None, [body])
     };
-    let mut frame = authority.actor_render_frame(1.0);
+    let mut frame = authority.actor_render_frame(partial_tick);
     state.layer_poses.begin_frame();
     layers::attach(
         &mut batch,
@@ -255,6 +258,7 @@ fn primary_player_lighting_reaches_held_and_worn_equipment_without_masking_their
                             local,
                             profile,
                             false,
+                            1.0,
                             &mut Default::default(),
                         );
                         let expected = if unlit {
@@ -371,6 +375,7 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
                                     local,
                                     profile,
                                     java_mode,
+                                    1.0,
                                     &mut Default::default(),
                                 );
                                 let rig_id = if authored_armor {
@@ -442,6 +447,115 @@ fn inherited_and_authored_overlays_preserve_unmasked_worn_categories_for_each_pr
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Gives the body's primary controller a damage colour distinct from its overlay.
+fn author_hurt_color(files: &mut [(Box<str>, Vec<u8>)]) {
+    let (_, bytes) = files
+        .iter_mut()
+        .find(|(path, _)| path.as_ref() == "render_controllers/fixture.json")
+        .unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let primary = &mut json["render_controllers"]["controller.render.body_overlay"];
+    primary["is_hurt_color"] = serde_json::json!({
+        "r": HURT_OVERLAY[0], "g": HURT_OVERLAY[1],
+        "b": HURT_OVERLAY[2], "a": HURT_OVERLAY[3]
+    });
+    *bytes = serde_json::to_vec(&json).unwrap();
+}
+
+/// Vanilla tints a burning body orange without its worn equipment, and red as soon as it is hit.
+/// An authored damage colour samples every frame, so the plain controller proves fire does too.
+#[test]
+fn a_burning_body_is_tinted_without_its_armor_until_it_is_hit() {
+    let submit = |stream: &mut WorldStream, sequence, event| {
+        stream.submit(sequence, WorldEvent::Actor(event)).unwrap();
+    };
+    for (local, authored_hurt) in [(false, false), (false, true), (true, false), (true, true)] {
+        for profile in [CombatVisuals::Legacy112, CombatVisuals::Modern] {
+            let mut files = overlay_files(false, false);
+            let hurt = pack_overlay_rgba8(if authored_hurt {
+                author_hurt_color(&mut files);
+                HURT_OVERLAY
+            } else {
+                BODY_OVERLAY
+            });
+            let (entities, catalog) = compile_fixture(files);
+            let (mut runtime, pages) = build_runtime(&entities, Some(catalog));
+            let mut state = ActorFrameState::default();
+            let mut stream = equipped_stream(Arc::clone(&entities), &mut state);
+            let mut overlays = |stream: &WorldStream, partial_tick| {
+                let batch = publish_overlay(
+                    stream,
+                    &entities,
+                    &mut runtime,
+                    &pages,
+                    &mut state,
+                    local,
+                    profile,
+                    false,
+                    partial_tick,
+                    &mut Default::default(),
+                );
+                [
+                    render_model::ACTOR_LAYER_BODY,
+                    crate::presentation::entity_layers::ACTOR_LAYER_TEXTURE_BASE,
+                    equipment::ELYTRA_LAYER,
+                ]
+                .map(|layer| drawn(&batch, layer).overlay_rgba8)
+            };
+            submit(
+                &mut stream,
+                4,
+                ActorEvent::Metadata(protocol::ActorMetadataUpdateEvent {
+                    runtime_id: 2,
+                    dimension: 0,
+                    tick: 0,
+                    metadata: Arc::from([protocol::ActorMetadata {
+                        key: protocol_ids::ActorDataKey::Flags.wire_value(),
+                        value: protocol::ActorMetadataValue::Flags(
+                            1 << protocol_ids::ActorFlag::OnFire.wire_value(),
+                        ),
+                    }]),
+                    properties: Arc::from([]),
+                }),
+            );
+            stream.advance_actor_interpolation_ticks(10);
+            let fire = pack_overlay_rgba8([0.8, 0.3, 0.0, 0.7]);
+            let worn = if profile == CombatVisuals::Legacy112 {
+                pack_overlay_rgba8(INHERITED)
+            } else {
+                0
+            };
+            assert_eq!(
+                overlays(&stream, 1.0),
+                [fire, fire, worn],
+                "burning, local={local}, profile={profile:?}, authored_hurt={authored_hurt}"
+            );
+
+            submit(
+                &mut stream,
+                5,
+                ActorEvent::Status(protocol::ActorStatusEvent {
+                    runtime_id: 2,
+                    kind: protocol::ActorStatusKind::Hurt,
+                    data: 0,
+                }),
+            );
+            let worn = if profile == CombatVisuals::Legacy112 {
+                hurt
+            } else {
+                0
+            };
+            for partial_tick in [0.0, 1.0] {
+                assert_eq!(
+                    overlays(&stream, partial_tick),
+                    [hurt, pack_overlay_rgba8(INHERITED), worn],
+                    "hit, local={local}, profile={profile:?}, authored_hurt={authored_hurt}, partial_tick={partial_tick}"
+                );
             }
         }
     }
@@ -570,6 +684,7 @@ fn a_fully_equipped_remote_player_resolves_its_equipment_once() {
                 local,
                 profile,
                 false,
+                1.0,
                 &mut Default::default(),
             );
             // The fixture itself resolves the stacks once for its local input.
@@ -611,6 +726,7 @@ fn a_live_profile_switch_restyles_worn_armor() {
             false,
             profile,
             false,
+            1.0,
             &mut Default::default(),
         );
         assert_ne!(
@@ -658,6 +774,7 @@ fn layers_reuse_resolved_equipment_but_not_its_measured_grip() {
             false,
             CombatVisuals::Modern,
             java_mode,
+            1.0,
             &mut remote,
         );
         assert_eq!(remote.resolve(&stream, 2).java.is_some(), java_mode);

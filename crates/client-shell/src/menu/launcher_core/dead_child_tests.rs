@@ -443,3 +443,44 @@ fn an_exit_just_short_of_a_stable_run_noticed_after_it_stays_quick() {
         "a run never seen alive for the stable interval leaves the retries exhausted"
     );
 }
+
+#[test]
+fn a_rejected_sign_in_retires_the_idle_core_and_checks_the_saved_account_again() {
+    use launcher_host::auth::test_support::{event_child_holding, supervisor};
+    let (mut slot, mut menu, mut world, _) = fixture(false);
+    let cache = menu.layout.auth_cache();
+    let core = slot.core.as_mut().unwrap();
+    core.authenticated = true;
+    core.auth_cache = Some(cache);
+    let (child, directory) = event_child_holding(&[]);
+    menu.account.auth_process = Some(supervisor(child, AuthState::Authenticated, true));
+    menu.account.auth_attempted = true;
+    menu.account.control_auth = Some(AuthState::Failed("Sign in again.".into()));
+
+    drive(&mut slot, &mut menu, &mut world, false);
+    assert!(slot.core.is_some(), "a core in use is never retired");
+    assert!(menu.account.auth_attempted);
+
+    drive(&mut slot, &mut menu, &mut world, true);
+    assert!(slot.core.is_none(), "the core cannot adopt another sign-in");
+    assert!(!world.contains_resource::<LauncherAccount>());
+    assert!(menu.account.control_auth.is_none());
+    assert!(
+        menu.account.auth_process.is_none() && !menu.account.auth_attempted,
+        "the menu must check the saved account again"
+    );
+    assert!(
+        slot.retiring.is_some(),
+        "the frame must not wait for the core to stop"
+    );
+    test_time::eventually_within(Duration::from_secs(5), "the rejected core to stop", || {
+        if slot.retiring.is_none() {
+            return true;
+        }
+        assert!(slot.failed.is_none(), "a replacement waits for the core");
+        drive(&mut slot, &mut menu, &mut world, true);
+        false
+    });
+    assert_eq!(slot.failed, Some(false), "then the replacement is tried");
+    std::fs::remove_dir_all(directory).unwrap();
+}

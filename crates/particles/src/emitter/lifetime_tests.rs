@@ -267,7 +267,10 @@ fn controller_initialization_uses_emitter_values_and_runs_once_before_particles(
         initialization: Some(Arc::new(initialization)),
         queries: crate::Queries {
             actor: Some(Arc::new(std::collections::BTreeMap::from([(
-                "variant".into(),
+                crate::ActorQuery {
+                    name: "variant".into(),
+                    arguments: Box::default(),
+                },
                 3.0,
             )]))),
             ..Default::default()

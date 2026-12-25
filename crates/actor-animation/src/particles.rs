@@ -88,9 +88,21 @@ impl<'a> super::ActorRigSnapshot<'a> {
     }
 }
 
+/// A constant a particle script passes to an actor query.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ActorQueryArgument<'a> {
+    Number(f32),
+    Text(&'a str),
+}
+
 impl ActorParticleQueries<'_> {
     /// Reads a numeric actor query; unknown facts retain the actor evaluator's idle value.
     pub fn query(&self, name: &str) -> f32 {
+        self.query_with(name, &[])
+    }
+
+    /// Reads a numeric actor query that takes arguments.
+    pub fn query_with(&self, name: &str, arguments: &[ActorQueryArgument<'_>]) -> f32 {
         let name = name.strip_prefix("query.").unwrap_or(name);
         if name == "frame_alpha" {
             return self.alpha;
@@ -120,7 +132,16 @@ impl ActorParticleQueries<'_> {
             bones: &[],
             bone_names: self.bone_names,
         };
-        super::query::query(&inputs, binding, &[]).number()
+        let arguments: Vec<_> = arguments
+            .iter()
+            .map(|argument| match *argument {
+                ActorQueryArgument::Number(value) => crate::evaluation::MolangValue::Number(value),
+                ActorQueryArgument::Text(value) => {
+                    crate::evaluation::MolangValue::String(value.into())
+                }
+            })
+            .collect();
+        super::query::query(&inputs, binding, &arguments).number()
     }
 }
 
@@ -157,6 +178,32 @@ mod tests {
             assert_eq!(queries.query(name), expected, "{name}");
             assert_eq!(queries.query(&format!("query.{name}")), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn particle_queries_read_the_property_their_argument_names() {
+        let mut actor = crate::tests::actor_with_metadata(Default::default());
+        actor.int_properties.insert(0, 5);
+        let queries = ActorParticleQueries {
+            actor: &actor,
+            input: Default::default(),
+            context: crate::ActorTickContext {
+                properties: Some(std::sync::Arc::from([crate::PropertyDefinition {
+                    name: "test:liquid".into(),
+                    kind: crate::PropertyKind::Number,
+                    default: 0.0,
+                }])),
+                ..Default::default()
+            },
+            life_tick: 0,
+            anim_tick: 0,
+            bone_names: &[],
+            alpha: 0.0,
+            state_time: 0.0,
+        };
+        let property = |name| queries.query_with("property", &[ActorQueryArgument::Text(name)]);
+        assert_eq!(property("test:liquid"), 5.0);
+        assert_eq!(property("test:other"), 0.0);
     }
 
     #[test]

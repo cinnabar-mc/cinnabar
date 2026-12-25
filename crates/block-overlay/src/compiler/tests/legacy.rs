@@ -14,6 +14,12 @@ const COLORS: [(&str, [u8; 4]); 9] = [
     ("other", [90, 0, 0, 255]),
 ];
 
+/// Material flags of a visual's top face.
+fn top_flags(compiled: &crate::CompiledBlockOverlay) -> u32 {
+    let overlay = &compiled.overlay;
+    overlay.materials[overlay.visuals[0].faces[BlockFace::Up as usize] as usize].flags
+}
+
 #[test]
 fn legacy_texture_bindings_apply_to_geometryless_blocks_with_auto_materials() {
     // Servers may add an automatic material_instances component to an otherwise
@@ -45,6 +51,11 @@ fn legacy_texture_bindings_apply_to_geometryless_blocks_with_auto_materials() {
             .all(|face| face != 0)
     );
     assert_eq!(face_color(&compiled.overlay, 0, BlockFace::Up), COLORS[7].1);
+    assert_eq!(
+        top_flags(&compiled) & assets::MATERIAL_FLAG_NORMAL_DIMMING,
+        0,
+        "an ordinary cube keeps the ordinary face shades"
+    );
 }
 
 #[test]
@@ -69,6 +80,10 @@ fn geometry_component_keeps_terrain_texture_materials() {
     let compiled = compile_block_overlay(&view, &blocks, false, None).unwrap();
     assert_eq!(compiled.gaps.missing_textures, 0);
     assert_eq!(face_color(&compiled.overlay, 0, BlockFace::Up), COLORS[7].1);
+    assert_ne!(
+        top_flags(&compiled) & assets::MATERIAL_FLAG_NORMAL_DIMMING,
+        0
+    );
 }
 
 #[test]

@@ -10,24 +10,21 @@ use bevy::window::WindowCloseRequested;
 use bridge::{bridge_endpoint_exists, session_endpoint_path as bridge_endpoint_path};
 use client_state::PlayerRuntime;
 use meshing::{
-    ChunkBiomeTintIdentity, ChunkMesh, DiagnosticGeometryCount, DiagnosticGeometrySummary,
-    FaceConnectivity, PackedBiomeRecord, PackedModelDrawRef, PackedModelRef, PackedQuadLighting,
+    ChunkMesh, DiagnosticGeometryCount, DiagnosticGeometrySummary, FaceConnectivity,
+    PackedModelDrawRef, PackedModelRef, PackedQuadLighting,
 };
 use protocol::{
-    ActorKind, BiomeDefinitionEvent, BiomeDefinitionsEvent, BlockUpdateEvent, LevelChunkEvent,
-    LevelChunkMode, PlayerMovementCorrectionEvent, PlayerSkin, SubChunkBatchEvent,
-    SubChunkEntryEvent, SubChunkResult, WorldBootstrap, WorldEvent,
+    BiomeDefinitionEvent, BiomeDefinitionsEvent, BlockUpdateEvent, LevelChunkEvent, LevelChunkMode,
+    PlayerMovementCorrectionEvent, SubChunkBatchEvent, SubChunkEntryEvent, SubChunkResult,
+    WorldBootstrap, WorldEvent,
 };
-use render_api::StandardSkin;
-use render_model::{
-    GraphicsAdapterMetadata, OpaqueDrawMode, VisibilityDiagnosticSnapshot, VisibilityKeyDigest,
-};
+use render_model::VisibilityKeyDigest;
 use std::{
     path::Path,
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
-use world::{ChunkKey, LightSolveError, SubChunkKey};
+use world::{LightSolveError, SubChunkKey};
 use {
     render::ChunkRenderPlugin,
     render_scene::{
@@ -64,19 +61,10 @@ fn actor_snapshot(spawn: protocol::ActorSpawnEvent) -> client_world::ActorSnapsh
         .clone()
 }
 
-use acceptance::committed_control::{
-    model_gallery_camera_committed_marker, refresh_mutation_anchor_from_committed_control,
-};
-use chunk_pipeline::{
-    ForcedRemeshManifest, ForcedRemeshManifestState, ViewCohortStatus, WorldMeshChange,
-    WorldStream, WorldStreamFatalError, WorldStreamStats,
-};
+use acceptance::committed_control::refresh_mutation_anchor_from_committed_control;
+use chunk_pipeline::{ViewCohortStatus, WorldMeshChange, WorldStream, WorldStreamFatalError};
 use client_world::{CommittedControlEvent, PublisherViewGeometry, ViewCohort};
-use diagnostics::markers::{
-    ACCEPTANCE_RUNTIME_METADATA, CAMERA_COMMITTED, GALLERY_ANCHOR_READY, MOVE_PLAYER_INGRESS,
-    MUTATION_COORDINATE, TARGET_MUTATION_ARMED, TELEPORT_COHORT, TELEPORT_GLOBAL_STAGE_DIAGNOSTIC,
-    TRANSPARENT_SORT_COMMITTED, WORLD_PUBLICATION_SNAPSHOT, WORLD_READY,
-};
+use diagnostics::markers::{ACCEPTANCE_RUNTIME_METADATA, MUTATION_COORDINATE, WORLD_READY};
 use diagnostics::metrics::{
     DiagnosticQuadTracker, MetricsCollector, TransparentSortMetricsSnapshot,
 };
@@ -86,13 +74,8 @@ use {
 };
 use {
     crate::runtime::{
-        network::{actor_render_source, update_actor_render_scene},
         shutdown::{exit_on_window_close_requested, fatal_runtime_exit, window_close_exit},
-        telemetry::{
-            CommittedBiomeBlendSnapshot, biome_blend_diagnostic_marker_if_changed,
-            biome_blend_diagnostics_enabled, refresh_diagnostic_attribution,
-            update_visibility_diagnostics,
-        },
+        telemetry::{refresh_diagnostic_attribution, update_visibility_diagnostics},
         world::{apply_committed_control, flush_sub_chunk_requests, startup_biome_tints},
     },
     client_runtime::{
@@ -111,24 +94,13 @@ use {
 };
 use {
     acceptance::mutation::{
-        MutationTracker, accepted_move_player_ingress_marker, deterministic_mutation_coordinate,
-        leaf_forest_target_mutation_coordinate, target_mutation_armed_marker, world_ready_markers,
-        write_move_player_ingress_before_source_capture,
-    },
-    acceptance::proofs::{exact_full_view_proof_marker_fields, teleport_proof},
-    acceptance::remesh::FullViewRemeshTracker,
-    acceptance::teleport::{
-        FullViewTeleportCompletion, FullViewTeleportTracker, TeleportReadySnapshot,
-        teleport_global_stage_diagnostic_marker,
+        MutationTracker, deterministic_mutation_coordinate, world_ready_markers,
     },
     acceptance::world_ready::{
-        GalleryAnchorEmitter, SubChunkTimeoutProgress, WORLD_READY_QUIET_INTERVAL,
-        WorldReadySettler, WorldReadySnapshot, WorldReadyWork, mutation_look_target,
-        orient_acceptance_camera, orient_mutation_camera,
+        WORLD_READY_QUIET_INTERVAL, WorldReadySettler, WorldReadySnapshot, WorldReadyWork,
+        mutation_look_target, orient_acceptance_camera, orient_mutation_camera,
     },
-    acceptance::{
-        AcceptanceExitDecision, MovementTerminalDrainDecision, TRANSPARENT_PRESENTATION_EXIT_GRACE,
-    },
+    acceptance::{AcceptanceExitDecision, TRANSPARENT_PRESENTATION_EXIT_GRACE},
 };
 
 const DESTINATION_COHORT: ViewCohort = ViewCohort {
@@ -163,57 +135,11 @@ fn exact_destination_status() -> ViewCohortStatus {
         foreign_loaded: 0,
         foreign_requested: 0,
         foreign_resident: 0,
-        source_leftover: 0,
         resident_count: 9_000,
         resident_hash: 0x1234,
         known_air_count: 1_000,
         known_air_hash: 0x5678,
     }
-}
-
-fn settled_teleport_snapshot() -> TeleportReadySnapshot {
-    TeleportReadySnapshot {
-        received_radius_chunks: Some(16),
-        publisher_radius_chunks: Some(16),
-        rendered_sub_chunks: 8_000,
-        resident_sub_chunks: 9_000,
-        visible_sub_chunks: 7_000,
-        loaded_columns: 797,
-        cohort: Some(exact_destination_status()),
-        last_chunk_commit_at: None,
-        last_mesh_dispatch_at: None,
-        last_mesh_completion_at: None,
-        last_mesh_ack_at: None,
-        work: WorldReadyWork::default(),
-        readiness_produced: 0,
-        readiness_consumed: 0,
-    }
-}
-
-fn destination_tracker(started: Instant) -> FullViewTeleportTracker {
-    let mut tracker = FullViewTeleportTracker::new(true);
-    tracker.set_source_mutation_coordinate([0, 58, 0]);
-    tracker.begin_world_ready([0.5, 70.0, 0.5], 1);
-    assert!(tracker.observe(
-        &WorldEvent::MovePlayer(protocol::MovePlayerEvent {
-            runtime_id: 1,
-            position: [1_040.5, 70.0, 1_040.5],
-            pitch: 0.0,
-            yaw: 0.0,
-            ..Default::default()
-        }),
-        started,
-        0,
-    ));
-    tracker.observe(
-        &WorldEvent::PublisherUpdate(protocol::PublisherUpdateEvent {
-            center: [1_040, 70, 1_040],
-            radius_blocks: 256,
-        }),
-        started + Duration::from_millis(100),
-        0,
-    );
-    tracker
 }
 
 fn proposed_render_expectation(
@@ -232,7 +158,6 @@ fn proposed_render_expectation(
             SOURCE_COHORT.radius,
         )),
         target_columns: None,
-        target_keys: None,
         manifest: Arc::from(manifest.into_iter().collect::<Vec<_>>()),
         view_generation: 0,
         render_ready_at,
@@ -262,43 +187,7 @@ fn presented_acknowledgement(
         stale_generation_instances: 0,
         orphan_allocations: 0,
         transparent_sort_generation: 17,
-        model_witness: None,
     }
-}
-
-fn binding_teleport_completion(
-    started: Instant,
-    settle_latency: Duration,
-) -> FullViewTeleportCompletion {
-    let mut tracker = destination_tracker(started);
-    let key = SubChunkKey::new(0, 64, 65, 65);
-    let render_ready = Duration::from_millis(200);
-    let expectation = tracker
-        .reconcile_presented_expectation(
-            settled_teleport_snapshot(),
-            proposed_render_expectation(started + render_ready, [(key, 7)]),
-            started + render_ready,
-        )
-        .unwrap();
-    let stable_gpu_after_ready = settle_latency.saturating_sub(render_ready);
-    let first_gpu_after_ready = stable_gpu_after_ready.saturating_sub(Duration::from_millis(20));
-    assert_eq!(
-        tracker.observe_presented_frame(presented_acknowledgement(
-            &expectation,
-            41,
-            first_gpu_after_ready.saturating_sub(Duration::from_millis(10)),
-            first_gpu_after_ready,
-        )),
-        None
-    );
-    tracker
-        .observe_presented_frame(presented_acknowledgement(
-            &expectation,
-            42,
-            stable_gpu_after_ready.saturating_sub(Duration::from_millis(10)),
-            stable_gpu_after_ready,
-        ))
-        .unwrap()
 }
 
 pub(crate) mod actor_frame_allocations;
@@ -331,11 +220,9 @@ mod menu_scene;
 mod pack_entity_metadata;
 mod player_animation;
 mod publication;
-mod publication_evidence;
 mod runtime_metrics;
 mod shader_pack_inputs;
 
-mod teleport;
 mod viewmodel_presentation;
 
 use core::{complete_world_stream_decodes, overworld_biome_payload, settled_world_snapshot};

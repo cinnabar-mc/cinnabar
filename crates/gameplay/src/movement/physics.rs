@@ -32,9 +32,10 @@ mod lifecycle;
 mod motion_ticks;
 mod movement_lerp;
 mod posture;
+mod terrain_wait;
 pub(in crate::movement) use posture::ClimberFlags;
 mod timeline;
-mod visual_correction;
+pub(in crate::movement) mod visual_correction;
 
 #[cfg(test)]
 mod fall_tests;
@@ -359,7 +360,7 @@ pub struct LocalPhysicsController {
     state: Option<PlayerState>,
     view: ViewOffsets,
     clock: FrameClock,
-    /// A snapped server teleport suppresses travel on the next completed tick.
+    /// A server teleport suppresses travel on the next completed tick that has terrain.
     skip_travel_pending: bool,
     jump: JumpState,
     input_edges: super::input_state::PendingInputEdges,
@@ -378,6 +379,9 @@ pub struct LocalPhysicsController {
     modes: ModeTracker,
     last_environment: sim::MovementEnvironment,
     dimension_waiting: bool,
+    /// What a tick without terrain sends for its controls: those of the last tick that read
+    /// them, or neutral ones after a hold or death.
+    held_controls: Option<terrain_wait::HeldControls>,
     pub(super) prediction_sync: super::prediction_sync::PredictionSyncCountdown,
     /// The steered boat's prediction.
     vehicle: super::vehicle::VehiclePrediction,
@@ -449,6 +453,7 @@ impl Default for LocalPhysicsController {
             modes: ModeTracker::default(),
             last_environment: sim::MovementEnvironment::default(),
             dimension_waiting: false,
+            held_controls: None,
             prediction_sync: Default::default(),
             vehicle: Default::default(),
         }
@@ -545,14 +550,16 @@ impl LocalPhysicsController {
         (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0) as f32
     }
 
-    /// The interpolated actor origin, independent of the camera's stance offset.
+    /// The interpolated actor origin, independent of the camera's stance offset. A steered
+    /// boat's correction offset carries its rider.
     #[must_use]
     pub fn render_feet_position(&self) -> Option<[f32; 3]> {
         let state = self.state.as_ref()?;
         let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
         let feet = self.view.previous_position
             + (state.position - self.view.previous_position) * alpha
-            + self.view.visual_correction.offset(alpha as f32);
+            + self.view.visual_correction.offset(alpha as f32)
+            + self.vehicle.visual_offset(alpha as f32);
         Some([feet.x as f32, feet.y as f32, feet.z as f32])
     }
 
@@ -570,7 +577,8 @@ impl LocalPhysicsController {
     pub fn exact_render_feet_position(&self) -> Option<[f64; 3]> {
         let (from, to) = (self.view.previous_position, self.state.as_ref()?.position);
         let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
-        let correction = self.view.visual_correction.offset(alpha as f32);
+        let correction = self.view.visual_correction.offset(alpha as f32)
+            + self.vehicle.visual_offset(alpha as f32);
         // `sim::Vec3` arithmetic rounds each result to 32 bits, so this works on its components.
         Some([
             from.x + (to.x - from.x) * alpha + correction.x,

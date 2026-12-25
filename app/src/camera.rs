@@ -71,7 +71,7 @@ impl Plugin for FlyCameraPlugin {
         .init_resource::<client_state::GameplayScreenControls>()
         .init_resource::<PendingDeviceFrame>()
         .init_resource::<SemanticRouteState>()
-        .init_resource::<SemanticTouchTargets>()
+        .init_session_resource::<SemanticTouchTargets>()
         .init_resource::<freeform_pick::FreeformPickPoint>()
         .init_resource::<RuntimeSettings>()
         .init_resource::<client_presentation::camera::SpectatorCamera>()

@@ -443,7 +443,6 @@ fn production_actor_preparation_preserves_same_frame_swing_admission() {
     world.init_resource::<client_interaction::melee::SwingTracker>();
     world.init_resource::<SwingAdmission>();
     world.init_resource::<render_scene::ActorRenderFrame>();
-    world.init_resource::<render_scene::ActorRuntimeWitness>();
     let states = [
         (true, [0.0, 0.0]),
         (
@@ -591,7 +590,6 @@ fn production_early_ui_readiness_matches_the_current_hand_source() {
     let mut world = fixture_with_skin(true);
     world.init_resource::<HandReadiness>();
     world.init_resource::<render_scene::ActorRenderFrame>();
-    world.init_resource::<render_scene::ActorRuntimeWitness>();
     for (index, (mode, active)) in [
         (PerspectiveMode::FirstPerson, true),
         (PerspectiveMode::ThirdPersonBack, false),

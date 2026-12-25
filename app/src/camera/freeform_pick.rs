@@ -37,16 +37,14 @@ pub(crate) fn publish(
     mut movement: ResMut<client_interaction::movement::MovementTicker>,
     mut last_tick: Local<u64>,
 ) {
-    movement.set_touch_control_mode(presentation.as_ref().map_or(
-        TouchControlMode::Crosshair,
-        |view| {
-            if view.touch_controls_enabled() {
+    // Vanilla reports the control mode setting even when nothing on screen is touched.
+    movement.set_touch_control_mode(
+        presentation
+            .as_ref()
+            .map_or(TouchControlMode::default(), |view| {
                 view.touch_control_mode()
-            } else {
-                TouchControlMode::Crosshair
-            }
-        },
-    ));
+            }),
+    );
     let Some(point) = point.and_then(|point| point.0) else {
         // Ticks completed without a finger keep their own aim once one lands.
         if let Some(ray) = interaction.outbound_ray() {

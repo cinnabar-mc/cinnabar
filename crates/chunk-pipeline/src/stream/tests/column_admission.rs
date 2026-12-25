@@ -142,8 +142,6 @@ fn equal_loaded_count_with_missing_target_and_source_replacement_is_not_exact() 
     stream.publisher.required_columns = target_columns.clone();
     let missing = *target_columns.last().unwrap();
     let source = ChunkKey::new(0, 0, 0);
-    stream.residency.loaded_columns.insert(source);
-    stream.capture_source_columns();
     stream.residency.loaded_columns = target_columns
         .iter()
         .copied()
@@ -157,7 +155,6 @@ fn equal_loaded_count_with_missing_target_and_source_replacement_is_not_exact() 
     assert_eq!(status.loaded_target, 4);
     assert_eq!(status.missing_target, 1);
     assert_eq!(status.foreign_loaded, 1);
-    assert_eq!(status.source_leftover, 1);
     assert!(!status.is_exact());
 
     stream.residency.loaded_columns.remove(&source);

@@ -95,6 +95,45 @@ fn creation_fanout_stops_before_unbounded_temporary_outputs_or_expressions() {
 }
 
 #[test]
+fn only_an_emitter_bound_child_reads_the_actor_queries_of_its_parent() {
+    let child = Arc::new(
+        parse_effect(&document(
+            json!({"minecraft:emitter_initialization": {
+                "creation_expression": "v.seen = q.property('test:liquid');"
+            }}),
+            json!({}),
+        ))
+        .unwrap(),
+    );
+    let seen = child.interner.get("seen").unwrap() as usize;
+    for (kind, expected) in [
+        ("emitter_bound", 4.0),
+        ("emitter", 0.0),
+        ("particle", 0.0),
+        ("particle_with_velocity", 0.0),
+    ] {
+        let mut parent = emitter(
+            json!({}),
+            json!({"spawn": {"particle_effect": {"effect": "test:child", "type": kind}}}),
+        );
+        let answers = child.interner.actor_queries().iter();
+        parent.queries.actor = Some(Arc::new(
+            answers.map(|query| (query.clone(), 4.0)).collect(),
+        ));
+        let mut output = Outputs::default();
+        assert!(parent.run_event("spawn", EventSource::default(), &mut output));
+        let spawned = Emitter::new(
+            2,
+            Arc::clone(&child),
+            ParticleAtlas::default().fallback(),
+            &output.spawns[0],
+            7,
+        );
+        assert_eq!(spawned.vars[seen], expected, "{kind}");
+    }
+}
+
+#[test]
 fn sound_retention_keeps_the_latest_admitted_entries_in_order() {
     let sequence: Vec<_> = (0..10)
         .map(|index| {

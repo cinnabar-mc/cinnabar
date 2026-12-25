@@ -58,8 +58,7 @@ impl Plugin for FarTerrainRenderPlugin {
     }
 }
 
-/// Orders far terrain after opaque terrain and its late cull, before the enhanced-rendering
-/// scene snapshot that reflections sample and before translucent geometry.
+/// Orders far terrain after opaque terrain and its late cull and before translucent geometry.
 fn install_graph(world: &mut World) {
     if world.contains_resource::<FarTerrainPassInstalled>() {
         return;
@@ -73,8 +72,6 @@ fn install_graph(world: &mut World) {
                     .after(crate::chunk::GpuCullLateLabel)
                     .before(crate::scene_target::ScenePass::Transparent)
                     .in_set(Core3dSystems::MainPass);
-            #[cfg(feature = "enhanced")]
-            let pass = pass.before(crate::enhanced::snapshot::EnhancedSnapshotLabel);
             schedule.add_systems(pass);
         })
         .is_ok();
