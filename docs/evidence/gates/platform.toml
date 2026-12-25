@@ -49,15 +49,15 @@ closes_when = "One owner captures and each device passes."
 [[gap]]
 id = "platform-android-gestures"
 kind = "defect"
-paths = ["crates/client-shell/src/touch_travel.rs", "docs/android.md"]
-summary = "Android lacks touch scrolling in some menus, item drop, pick block, emotes, the player list and perspective by touch, clipboard, links and background sign-in; finger-drag scrolling is uncalibrated."
+paths = ["crates/client-shell/src/touch_travel.rs", "app/src/ui_runtime/gameplay_touch.rs", "docs/android.md"]
+summary = "Android lacks touch scrolling in some menus, item drop, pick block and perspective by touch, clipboard, links and background sign-in; the touch emote and player-list controls lack device acceptance, and finger-drag scrolling is uncalibrated."
 closes_when = "Each works on a phone."
 
 [[gap]]
 id = "platform-ios-support"
 kind = "defect"
 paths = ["docs/ios.md", "crates/client-shell/src/ios_scene.rs"]
-summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, safe-area insets and a render-scale option; shader faults can terminate the app, and 120 Hz, Game Mode, input and the device-code page lack device evidence."
+summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), safe-area insets and a render-scale option; shader faults can terminate the app, and 120 Hz, Game Mode, input and the device-code page lack device evidence."
 closes_when = "Each works on a device."
 
 [[gap]]
@@ -214,14 +214,14 @@ closes_when = "Both are tested against changed and partial downloads."
 id = "platform-ownership-account-source"
 kind = "defect"
 paths = ["crates/launcher/src/ownership.rs", "core/authflow/ownership.go"]
-summary = "macOS and Linux wait for Mojang's approval of the client ID, iOS has no in-game gate, and Windows without Gaming Services stays ungated."
+summary = "macOS and Linux wait for Mojang's approval of the client ID, iOS has no in-game gate, and Windows stays ungated only on AtlasOS missing both the game and Gaming Services."
 closes_when = "Every packaged platform is gated."
 
 [[gap]]
 id = "platform-windows-ownership-marker"
 kind = "defect"
 paths = ["crates/launcher-host/src/ownership.rs"]
-summary = "The Windows ownership marker is a registry value anyone can set."
+summary = "The AtlasOS marker that lets Windows drop its store source is a registry value anyone can set."
 closes_when = "The marker cannot be forged locally."
 
 [[gap]]

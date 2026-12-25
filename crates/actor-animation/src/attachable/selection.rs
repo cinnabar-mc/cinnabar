@@ -230,7 +230,8 @@ impl AttachablesRuntime {
         rig.animation_variables
             .copy_to(&self.assets, &self.layout, &mut self.selection_variables);
         rig.animation_variables.sample_spear_to(
-            &self.layout.engine.spear,
+            &self.assets,
+            &self.layout,
             &mut self.selection_variables,
             owner,
             &tick_input,
@@ -248,7 +249,7 @@ impl AttachablesRuntime {
             &tick_input,
         );
         PreparedOwner {
-            input: tick::evaluation_input(tick_input, &context),
+            input: tick_input.evaluated_in(&context),
             context,
             frame_alpha,
         }

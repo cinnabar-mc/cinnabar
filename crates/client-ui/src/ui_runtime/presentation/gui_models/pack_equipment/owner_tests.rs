@@ -105,7 +105,7 @@ fn missing_pack_chest_art_keeps_the_startup_chest_category() {
         &STARTUP
     );
     assert!(
-        !presentation.gui_models.wearing_elytra,
+        presentation.preview.player_preview_gear.elytra.is_none(),
         "the drawn startup chestplate must keep its cape"
     );
     assert!(
@@ -170,14 +170,16 @@ fn preview_cape_suppression_follows_the_admitted_chest_definition() {
                 },
             },
         );
-        let selected = presentation.preview.player_preview_gear.armor[1]
-            .as_ref()
-            .unwrap();
+        let gear = &presentation.preview.player_preview_gear;
         assert_eq!(
-            &selected.rgba[..4],
-            if enchanted { &PLAYER } else { &STARTUP }
+            gear.elytra.as_ref().map(|worn| worn.from_pack),
+            enchanted.then_some(true)
         );
-        assert_eq!(presentation.gui_models.wearing_elytra, enchanted);
+        assert_eq!(
+            gear.armor[1].as_ref().map(|armor| &armor.rgba[..4]),
+            (!enchanted).then_some(&STARTUP[..]),
+            "wings have no humanoid boxes to paint"
+        );
         for view in material_tests::views() {
             presentation.preview.player_preview_view = view;
             let mesh = presentation.gui_player_mesh().unwrap();
@@ -191,9 +193,9 @@ fn preview_cape_suppression_follows_the_admitted_chest_definition() {
         }
     }
     presentation.set_player_preview_gear([None, Some((ITEM, None)), None, None], None);
-    assert!(!presentation.gui_models.wearing_elytra);
+    assert!(presentation.preview.player_preview_gear.elytra.is_none());
     presentation.set_player_preview_gear([None; 4], None);
-    assert!(!presentation.gui_models.wearing_elytra);
+    assert!(presentation.preview.player_preview_gear.elytra.is_none());
 }
 
 struct Definition<'a> {

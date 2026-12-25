@@ -113,7 +113,7 @@ enum Status {
 }
 
 /// Requires every completion ID exactly once in its roadmap phase and once across valid domain
-/// ledgers, each linked from the roadmap.
+/// ledgers, which the roadmap's links must match.
 pub(super) fn check_completion_plan(
     root: &Path,
     policy: &Policy,
@@ -128,16 +128,26 @@ pub(super) fn check_completion_plan(
             .into_iter()
             .map(|failure| format!("{}: {failure}", plan.roadmap)),
     );
+    let domains = domains(&root.join(&plan.ledger))?;
+    let linked = linked_domains(&roadmap, &plan.roadmap, &plan.ledger);
+    for domain in &linked {
+        if !domains.contains(*domain) {
+            diagnostics.push(format!(
+                "{}: links missing `{}/{domain}.toml`",
+                plan.roadmap, plan.ledger
+            ));
+        }
+    }
     let mut ledger = Ledger::default();
-    for domain in domains(&root.join(&plan.ledger))? {
+    for domain in &domains {
         let path = format!("{}/{domain}.toml", plan.ledger);
-        if !links_to(&roadmap, &plan.roadmap, &path) {
+        if !linked.contains(domain.as_str()) {
             diagnostics.push(format!("{}: does not link `{path}`", plan.roadmap));
         }
         match toml::from_str::<Ledger>(&read(&root.join(&path))?) {
             Ok(found) => {
                 diagnostics.extend(
-                    misnamed_gaps(&domain, &found.gaps).map(|failure| format!("{path}: {failure}")),
+                    misnamed_gaps(domain, &found.gaps).map(|failure| format!("{path}: {failure}")),
                 );
                 ledger.gates.extend(found.gates);
                 ledger.areas.extend(found.areas);
@@ -156,44 +166,62 @@ pub(super) fn check_completion_plan(
     Ok(())
 }
 
-/// The sorted names of the `<domain>.toml` files in `directory`.
-fn domains(directory: &Path) -> Result<Vec<String>, ArchitectureError> {
+/// The names of the `<domain>.toml` files in `directory`.
+fn domains(directory: &Path) -> Result<BTreeSet<String>, ArchitectureError> {
     let failed = |source| ArchitectureError::Read {
         path: directory.to_path_buf(),
         source,
     };
-    let mut domains = Vec::new();
+    let mut domains = BTreeSet::new();
     for entry in fs::read_dir(directory).map_err(failed)? {
         let name = entry.map_err(failed)?.file_name();
         if let Some(domain) = name.to_string_lossy().strip_suffix(".toml") {
-            domains.push(domain.to_owned());
+            domains.insert(domain.to_owned());
         }
     }
-    domains.sort();
     Ok(domains)
 }
 
-/// Whether the roadmap has an inline Markdown link to `path`, relative to its own directory.
-fn links_to(roadmap: &str, roadmap_path: &str, path: &str) -> bool {
+/// The domains whose `<domain>.toml` in `ledger` the roadmap links, relative to its own directory.
+fn linked_domains<'a>(roadmap: &'a str, roadmap_path: &str, ledger: &str) -> BTreeSet<&'a str> {
     let directory = roadmap_path
         .rsplit_once('/')
         .map_or("", |(directory, _)| directory);
-    let relative = path
+    let relative = ledger
         .strip_prefix(directory)
-        .map_or(path, |path| path.trim_start_matches('/'));
-    roadmap.contains(&format!("]({relative})"))
+        .map_or(ledger, |path| path.trim_start_matches('/'));
+    let link = format!("]({relative}/");
+    roadmap
+        .split(link.as_str())
+        .skip(1)
+        .filter_map(|rest| {
+            rest.split([')', '#', ' '])
+                .next()
+                .and_then(|file| file.strip_suffix(".toml"))
+        })
+        .collect()
 }
 
-/// Gap IDs that do not name the domain file holding them.
+/// Gap IDs other than the name of the domain file holding them, a hyphen and a slug.
 fn misnamed_gaps<'a>(domain: &'a str, gaps: &'a [Gap]) -> impl Iterator<Item = String> + 'a {
     gaps.iter()
         .filter(move |gap| {
             gap.id
                 .strip_prefix(domain)
                 .and_then(|rest| rest.strip_prefix('-'))
-                .is_none_or(str::is_empty)
+                .is_none_or(|slug| !is_slug(slug))
         })
         .map(move |gap| format!("gap `{}` must be named `{domain}-<slug>`", gap.id))
+}
+
+/// Whether `slug` holds only lowercase ASCII letters, digits and inner hyphens.
+fn is_slug(slug: &str) -> bool {
+    !slug.is_empty()
+        && !slug.starts_with('-')
+        && !slug.ends_with('-')
+        && slug
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'))
 }
 
 fn roadmap_failures(roadmap: &str) -> Vec<String> {
@@ -604,6 +632,28 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_id_without_a_valid_slug_is_reported() {
+        for id in [
+            "world- ",
+            "world-a b",
+            "world-gap ",
+            "world--gap",
+            "world-gap-",
+            "world-Gap",
+            "world-g_p",
+            "world-gäp",
+        ] {
+            assert_ledger_problem(&format!("gap `{id}` must be named"), |ledger| {
+                *ledger = ledger.replace("world-gap", id);
+            });
+        }
+        assert_eq!(
+            diagnostics(|_, ledger| *ledger = ledger.replace("world-gap", "world-1-gap-2")),
+            [""; 0]
+        );
+    }
+
+    #[test]
     fn a_gap_alone_keeps_an_unfinished_gate_open() {
         assert_eq!(
             diagnostics(|_, ledger| {
@@ -622,6 +672,17 @@ mod tests {
             }),
             ["docs/roadmap.md: does not link `docs/gates/ui.toml`"]
         );
+    }
+
+    /// Deleting a ledger would otherwise drop its gaps unnoticed.
+    #[test]
+    fn a_linked_domain_ledger_that_is_missing_is_reported() {
+        for target in ["gates/audio.toml", "gates/audio.toml#playback"] {
+            assert_eq!(
+                diagnostics(|roadmap, _| roadmap.push_str(&format!("[Audio]({target})\n"))),
+                ["docs/roadmap.md: links missing `docs/gates/audio.toml`"]
+            );
+        }
     }
 
     #[test]

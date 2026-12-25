@@ -612,8 +612,16 @@ id = "ui-npc-dialogue"
 kind = "defect"
 gate = "P5.6-FORMS"
 paths = ["crates/ui-screens/src/npc.rs"]
-summary = "NPC text is read once, dialogues for unknown actors open, and portraits, larger lists and touch and console behaviour are incomplete."
+summary = "NPC text is read once, dialogues for unknown and non-NPC actors open, player-type NPCs show no portrait, and larger lists and touch and console behaviour are incomplete."
 closes_when = "Each matches retail."
+
+[[gap]]
+id = "ui-npc-portrait"
+kind = "unverified"
+gate = "P5.6-FORMS"
+paths = ["crates/ui-screens/src/npc/portrait.rs", "crates/client-ui/src/ui_runtime/presentation/gui_models/npc_portrait.rs"]
+summary = "NPC dialogue portraits' placement, scale and pose have no retail comparison."
+closes_when = "Matched captures pass, with and without authored offsets."
 
 [[gap]]
 id = "ui-form-widgets"

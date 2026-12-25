@@ -589,8 +589,15 @@ closes_when = "Native values replace them."
 id = "world-ice-block-states"
 kind = "defect"
 paths = ["crates/pack-compiler/src/compiler/visuals/crystals.rs", "crates/asset-compiler/src/block_shapes"]
-summary = "Disc presses and icicles stay reserved because their 26.70 geometry is unverified, and ice crystals borrow the amethyst-cluster shape."
+summary = "Disc presses stay reserved because their 26.70 geometry is unverified, and ice crystals borrow the amethyst-cluster shape."
 closes_when = "Their collision, selection, rendering and interaction match 26.70 retail."
+
+[[gap]]
+id = "world-icicles"
+kind = "unverified"
+paths = ["crates/pack-compiler/src/compiler/visuals/icicle.rs", "crates/asset-compiler/src/registry_policy/projection.rs"]
+summary = "Icicles project through pointed dripstone; their liquid-flow material, the random horizontal offset they inherit, and their rendering, collision and mining are unverified against retail."
+closes_when = "A matched retail comparison settles each."
 
 [[gap]]
 id = "world-brittle-ice-movement"

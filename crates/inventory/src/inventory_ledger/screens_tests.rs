@@ -680,23 +680,26 @@ fn bundle_extract_takes_the_newest_item_from_the_dynamic_container() {
     assert_eq!(ledger.cursor_stack().unwrap().stack_network_id, -3);
 }
 
-/// Insert appends after the last content slot and empties the cursor.
+/// Insert merges into the matching content slot and empties the cursor.
 #[test]
-fn bundle_insert_appends_to_the_dynamic_container() {
+fn bundle_insert_merges_into_the_dynamic_container() {
     let mut ledger = bundle_ledger(7, vec![stack(80, 3)]);
     set_cursor(&mut ledger, stack(60, 4));
     ledger
         .begin_bundle_insert(InventoryTarget::Player(0))
         .unwrap();
-    let Some(StackRequestAction::Place {
+    let Some(StackRequestAction::Take {
         amount,
         destination,
         ..
     }) = ledger.newest_action()
     else {
-        panic!("a place into the bundle");
+        panic!("a take into the bundle");
     };
-    assert_eq!((amount, destination.slot), (4, 1));
+    assert_eq!(
+        (amount, destination.slot, destination.stack_network_id),
+        (4, 0, 80)
+    );
     assert!(ledger.cursor_stack().is_none());
 }
 

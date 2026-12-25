@@ -31,7 +31,7 @@ ownership in the [workspace map](architecture/workspace.md).
 
 Each `[[gap]]` is one missing behavior or piece of evidence:
 
-- `id`: `<domain>-<slug>`, unique across the ledgers.
+- `id`: `<domain>-<slug>` in `a-z`, `0-9` and `-`, unique across the ledgers.
 - `kind`: `defect` (missing or wrong), `provisional` (our own approximation or bound), `unverified`
   (no matching retail comparison or acceptance run) or `unmeasured` (no hardware capture).
 - `gate`: the phase requirement it keeps open, if any.
@@ -45,8 +45,8 @@ means no evidence is recorded. `tests` lists coverage, not a fresh run; "unrun" 
 run when recorded. A gate is `complete` only with every evidence field, no open item and no gap. A
 merged PR, passing unit test or refactor alone closes no parity or performance gate.
 
-The architecture check validates every ledger, requires each to be linked above and each
-requirement ID once in its phase below, and caps this file's size.
+The architecture check validates every ledger, requires the links above to match the files and
+each requirement ID once in its phase below, and caps this file's size.
 
 ## Phase 0: End-to-end acceptance
 

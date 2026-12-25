@@ -87,6 +87,8 @@ pub struct ActorTickContext {
     pub is_in_ui: bool,
     /// The actor is drawn by a paper-doll renderer, independently of its screen context.
     pub is_paperdoll: bool,
+    /// The actor is drawn as a menu portrait, facing forward and standing still.
+    pub is_portrait: bool,
     /// `[pitch, yaw]` of the view in degrees, for camera-facing billboards.
     pub camera_rotation: [f32; 2],
     /// World position of the view, for camera-relative queries.
@@ -440,7 +442,7 @@ pub(super) fn evaluate_state(
     let observed = state.history.back().copied().ok_or(EvalError::Invalid)?;
     // The first-person draw zeroes the actor's rotations, so the view-following target, body
     // and head rotation queries read 0 there; the camera placement carries the view instead.
-    let input = evaluation_input(observed, context);
+    let input = observed.evaluated_in(context);
     let motion = state.motion;
     let evaluator = Evaluator {
         assets,
@@ -486,7 +488,8 @@ pub(super) fn evaluate_state(
             .variables
             .copy_to(assets, layout, &mut variables);
         inheritance.variables.sample_spear_to(
-            &engine.spear,
+            assets,
+            layout,
             &mut variables,
             actor,
             &input,
@@ -975,21 +978,4 @@ fn blend_weight(
     };
     // A non-finite weight propagates, as in vanilla, and fails the pose closed.
     Ok(parent * weight)
-}
-/// Uses neutral owner rotations for view-following queries in the camera-space hand.
-pub(super) fn evaluation_input(
-    input: ActorTickInput,
-    context: &ActorTickContext,
-) -> ActorTickInput {
-    if context.is_local_first_person {
-        ActorTickInput {
-            body_yaw: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
-            pitch: 0.0,
-            ..input
-        }
-    } else {
-        input
-    }
 }

@@ -356,6 +356,22 @@ summary = "Close-handshake causes, duplicate sessions and live servers are unver
 closes_when = "Live servers close and reopen in each order."
 
 [[gap]]
+id = "gameplay-bundle-selection"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/bundles.rs"]
+summary = "Scrolling over a bundle does not select the item to take out."
+closes_when = "The wheel and stick select as native."
+
+[[gap]]
+id = "gameplay-bundle-requests"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/bundles.rs"]
+summary = "Bundle insert, merge and swap requests have no retail packet comparison, and the order in which native merges several split items is unknown."
+closes_when = "A matched packet recording settles both."
+
+[[gap]]
 id = "gameplay-gather-requests"
 kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"

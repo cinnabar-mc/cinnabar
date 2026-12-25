@@ -34,6 +34,10 @@ pub struct ItemComponents {
     pub repairable_declared: bool,
     /// Both storage components required to register a dynamic item container are present.
     pub storage_container: bool,
+    /// The most weight a storage item holds, from `minecraft:storage_weight_limit`.
+    pub storage_weight_limit: Option<u32>,
+    /// What a storage item weighs inside another, besides its own contents.
+    pub storage_weight_modifier: Option<u32>,
     /// Attack and kinetic presentation facts, when this item declares them.
     pub attack: Option<super::ItemAttackTiming>,
     /// `minecraft:shooter` draw facts, when declared.
@@ -290,6 +294,14 @@ pub(super) fn parse_components(bytes: &[u8]) -> Option<ItemComponents> {
         storage_container: ["minecraft:storage_item", "minecraft:storage_weight_limit"]
             .into_iter()
             .all(|name| component(name).is_some_and(|value| matches!(value, Nbt::Compound(_)))),
+        storage_weight_limit: count(
+            component("minecraft:storage_weight_limit")
+                .and_then(|limit| limit.field("max_weight_limit")),
+        ),
+        storage_weight_modifier: count(
+            component("minecraft:storage_weight_modifier")
+                .and_then(|modifier| modifier.field("weight_in_storage_item")),
+        ),
         attack: super::attack::parse_attack(components),
         shooter: super::shooter::parse_shooter(component("minecraft:shooter")),
         render_offsets: super::render_offsets::parse_render_offsets(component(

@@ -559,7 +559,14 @@ impl ActorAnimationStore {
                 state.completed_tick.saturating_sub(state.animation_epoch),
             )
             .with_input(state.history.back().copied())
-            .with_item_context(Some(&state.query_context), state.complete_spear_variables),
+            .with_rig(
+                if state.pack {
+                    self.pack.as_ref().map(|pack| pack.layout.as_ref())
+                } else {
+                    Some(self.layout.as_ref())
+                },
+                state,
+            ),
             java: state.java.motion,
             java_equipped: state.java.equipped(),
             presentation_revision: PresentationRevision::new(

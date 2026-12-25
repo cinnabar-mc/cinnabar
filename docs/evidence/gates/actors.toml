@@ -143,8 +143,8 @@ id = "actors-burning-tint"
 kind = "defect"
 gate = "P4.3-RIGS"
 paths = ["crates/actor-animation/src/fire.rs", "crates/client-world/src/actor_store/fire.rs"]
-summary = "Charged blazes, magma cubes, shulker bullets and wither skulls follow the plain burning flag where native overrides it, and the first-person arm stays untinted while burning."
-closes_when = "Each matches a retail capture."
+summary = "Charged blazes, magma cubes, shulker bullets and wither skulls follow the plain burning flag where native overrides it, the first-person arm stays untinted while burning, and the tint ignores the combat animation setting."
+closes_when = "Each matches a retail capture and the tint follows the setting."
 
 [[gap]]
 id = "actors-world-flames"
@@ -304,8 +304,24 @@ id = "actors-preview-attachables"
 kind = "defect"
 gate = "P4.3-RIGS"
 paths = ["crates/client-ui/src/ui_runtime/presentation/player_preview/equipment.rs"]
-summary = "The UI player preview paints worn attachables, and the paper doll an elytra, onto armour boxes instead of drawing their models."
+summary = "The UI player preview and paper doll paint worn attachables other than an elytra onto armour boxes instead of drawing their models."
 closes_when = "Previews draw the models."
+
+[[gap]]
+id = "actors-worn-elytra"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/elytra.rs", "crates/client-ui/src/ui_runtime/presentation/gui_models/live_equipment.rs", "docs/reference/elytra-rendering.md"]
+summary = "Worn elytra wings, in the world and on the paper doll and inventory player, have no retail comparison, and whether native draws worn items on menu dolls, which show no wings here, is unverified."
+closes_when = "Matched captures pass for each view."
+
+[[gap]]
+id = "actors-elytra-cape-image"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/presentation/cape.rs"]
+summary = "Any player's cape replaces their wings' image, where native does so only for persona skins and persona capes on classic skins."
+closes_when = "Both skin flags decide the image."
 
 [[gap]]
 id = "actors-attachable-art-decoding"
@@ -461,6 +477,14 @@ summary = "Effects animations ignore loop_delay, run start delays while weightle
 closes_when = "Timing, order and effects match a retail comparison."
 
 [[gap]]
+id = "actors-effect-name-versions"
+kind = "defect"
+gate = "P4.3-RIGS"
+paths = ["crates/client-packs/src/reload_environment/particles.rs"]
+summary = "An entity no pack changes takes its effect names from every vanilla version of it, not just the loaded one."
+closes_when = "Only the loaded version's names resolve."
+
+[[gap]]
 id = "actors-render-time-molang"
 kind = "defect"
 gate = "P4.3-RIGS"
@@ -556,6 +580,22 @@ gate = "P4.4-LIVE-ACTOR"
 paths = ["crates/client-world/src/actor_store/death_visibility.rs"]
 summary = "Player death visibility has no acceptance on the original Zeqa scenario."
 closes_when = "That scenario passes."
+
+[[gap]]
+id = "actors-potion-swirls"
+kind = "defect"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/mob_effect_particles.rs", "crates/client-world/src/actor_store/lifecycle.rs"]
+summary = "Potion swirls use current effect colours in worlds pinned to a pre-1.20 base version, would also emit from ordinary non-mob actors such as balloons if a server gave them effects, and stop for the local player after a dimension change until the server resends its metadata."
+closes_when = "Each case matches native."
+
+[[gap]]
+id = "actors-potion-swirl-frames"
+kind = "unverified"
+gate = "P4.4-LIVE-ACTOR"
+paths = ["crates/client-world/src/actor_store/mob_effect_particles.rs"]
+summary = "Potion swirls, including the separate particles of effects 31 to 36, have no matched retail frames or emission rates."
+closes_when = "Matched frames and rates pass."
 
 [[gap]]
 id = "actors-spawner-actors"
@@ -715,8 +755,16 @@ id = "actors-ice-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/client-packs/src/item_icons/vanilla.rs"]
-summary = "Brittle ice, ice balls, ice crystals and icicles keep missing-item art until their pack routes are verified."
+summary = "Brittle ice and ice balls keep missing-item art until their pack routes are verified."
 closes_when = "Their pack art draws."
+
+[[gap]]
+id = "actors-ice-sprites"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/pack-compiler/entity/src/icon/sprites.rs", "crates/asset-compiler/data/registry-policy.json"]
+summary = "Ice crystals and icicles draw their item-atlas sprites without a retail comparison."
+closes_when = "Matched captures pass."
 
 [[gap]]
 id = "actors-combined-hotbar-renderer"
@@ -758,6 +806,14 @@ gate = "P4.5-ITEM-ACTIONS"
 paths = ["crates/render-model/src/block_entity/loyalty_rope.rs", "docs/projectile-rendering.md"]
 summary = "Tridents lack the loyalty rope's native material and pack-renamed texture, the native trident material and light point, pole-only bones and abstract-arrow motion seeding."
 closes_when = "Each matches native."
+
+[[gap]]
+id = "actors-held-spears"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/actor-animation/src/spear.rs", "docs/reference/spear-actions.md"]
+summary = "Held spears' attack and charge poses, sampled between ticks, have no retail comparison."
+closes_when = "A matched capture passes in both perspectives."
 
 [[gap]]
 id = "actors-brushes"
