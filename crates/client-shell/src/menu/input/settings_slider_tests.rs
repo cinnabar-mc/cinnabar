@@ -34,7 +34,7 @@ fn settings_swipe_moves_content_without_activating_the_pressed_row() {
     touch(&mut app, window, start - Vec2::Y * 150.0, TouchPhase::Ended);
     build(&mut app);
     let menu = app.world().resource::<MenuRuntime>();
-    assert_eq!(menu.settings_options.value(option), value);
+    assert_eq!(menu.preferences.settings_options.value(option), value);
     let moved = app
         .world()
         .resource::<UiPresentationResource>()
@@ -65,6 +65,7 @@ fn settings_second_finger_does_not_steal_a_pending_tap() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(option),
         value
@@ -73,6 +74,7 @@ fn settings_second_finger_does_not_steal_a_pending_tap() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(option),
         1 - value
@@ -96,24 +98,24 @@ fn add_server_fields_do_not_activate_on_touch_down_or_cancel() {
         (bounds.min().x() + bounds.max().x()) * 0.5,
         (bounds.min().y() + bounds.max().y()) * 0.5,
     );
-    let revision = app.world().resource::<MenuRuntime>().field_activation;
+    let revision = app.world().resource::<MenuRuntime>().text.field_activation;
     touch(&mut app, window, point, TouchPhase::Started);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field_activation,
+        app.world().resource::<MenuRuntime>().text.field_activation,
         revision
     );
     touch(&mut app, window, point, TouchPhase::Canceled);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field_activation,
+        app.world().resource::<MenuRuntime>().text.field_activation,
         revision
     );
     touch(&mut app, window, point, TouchPhase::Started);
     touch(&mut app, window, point, TouchPhase::Ended);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field,
+        app.world().resource::<MenuRuntime>().text.field,
         Some(MenuField::Address)
     );
-    assert!(app.world().resource::<MenuRuntime>().field_activation > revision);
+    assert!(app.world().resource::<MenuRuntime>().text.field_activation > revision);
 }
 
 /// A short Add Server viewport scrolls under the finger instead of selecting a field.
@@ -136,12 +138,12 @@ fn add_server_overflow_accepts_a_touch_scroll() {
         (bounds.min().x() + bounds.max().x()) * 0.5,
         (bounds.min().y() + bounds.max().y()) * 0.5,
     );
-    let revision = app.world().resource::<MenuRuntime>().field_activation;
+    let revision = app.world().resource::<MenuRuntime>().text.field_activation;
     touch(&mut app, window, start, TouchPhase::Started);
     touch(&mut app, window, start - Vec2::Y * 100.0, TouchPhase::Moved);
     touch(&mut app, window, start - Vec2::Y * 100.0, TouchPhase::Ended);
     assert_eq!(
-        app.world().resource::<MenuRuntime>().field_activation,
+        app.world().resource::<MenuRuntime>().text.field_activation,
         revision
     );
     build(&mut app);
@@ -173,6 +175,7 @@ fn accessibility_fixture() -> (App, Entity, SettingId, i32, ui::UiRect) {
     let value = app
         .world()
         .resource::<MenuRuntime>()
+        .preferences
         .settings_options
         .value(option);
     let bounds = app
@@ -317,9 +320,9 @@ fn shader_fixture() -> (App, Entity) {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -453,7 +456,7 @@ fn shader_slider_touch_drag_updates_steps_and_mouse_capture_rejects_new_screens(
     mouse(&mut app, window, end, None);
     let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
     assert!(menu.take_shader_option_actions().is_empty());
-    assert!(menu.settings_input.shader_slider_drag.is_none());
+    assert!(menu.preferences.settings_input.shader_slider_drag.is_none());
     assert_eq!(
         native_release_action(action(0), Some(action(3))),
         Some(action(3))
@@ -497,7 +500,7 @@ fn fixture(test: &str) -> Option<(App, Entity)> {
         return None;
     };
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
-    menu.input_mode = MenuInputMode::Keyboard;
+    menu.nav.input_mode = MenuInputMode::Keyboard;
     menu.set_gui_scale_preference(None);
     menu.set_option(gamma(), SETTINGS_OPTIONS[usize::from(gamma())].default);
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
@@ -514,7 +517,7 @@ fn fixture(test: &str) -> Option<(App, Entity)> {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -661,7 +664,7 @@ fn focus_gamma(app: &mut App) {
     let action = MenuAction::SettingsOption(gamma(), persisted(app));
     let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
     menu.focus_pointer(action);
-    menu.input_mode = MenuInputMode::Keyboard;
+    menu.nav.input_mode = MenuInputMode::Keyboard;
     assert_eq!(menu.view().focused_action, Some(action));
 }
 
@@ -861,7 +864,7 @@ fn native_slider_rail_hover_keeps_focus_and_thumb_hover_is_independent() {
     assert!(
         matches!(view.focused_action, Some(MenuAction::SettingsOption(index, _)) if index == gamma())
     );
-    app.world_mut().resource_mut::<MenuRuntime>().input_mode = MenuInputMode::Keyboard;
+    app.world_mut().resource_mut::<MenuRuntime>().nav.input_mode = MenuInputMode::Keyboard;
     app.update();
     assert_eq!(
         app.world()
@@ -994,7 +997,7 @@ fn native_picker_space_commits_the_focused_choice() {
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
         menu.focus_pointer(MenuAction::SettingsOption(index, 1));
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         assert_eq!(
             menu.view().focused_action,
             Some(MenuAction::SettingsOption(index, 1))

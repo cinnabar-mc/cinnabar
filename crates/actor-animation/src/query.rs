@@ -99,11 +99,7 @@ pub(super) fn query(
             let Some(MolangValue::String(slot)) = arguments.first() else {
                 return None;
             };
-            Some(match slot.as_ref() {
-                "main_hand" => "rightitem",
-                "off_hand" => "leftitem",
-                name => name,
-            })
+            Some(super::attachable::slot_bone_name(slot))
         })),
         Q::Property => property(evaluator, arguments.first()),
         Q::HasProperty => MolangValue::Number(truth(match arguments {

@@ -154,13 +154,15 @@ impl SliderManager {
     }
 }
 
-/// The step marks a step slider's component creates through its factory:
-/// one per inner step, spaced across the
-/// slider, the ones past the current step drawn as progress.
+/// The step marks a step slider's component creates through its factory: one per inner
+/// step, spaced across the slider, in a run up to the current step and a run of progress
+/// past it. A slider with more than `budget` marks creates none; the budget counts only the
+/// marks, so ones with children of their own can still exhaust it.
 pub(crate) fn step_marks(
     control: &ResolvedControl,
     own: &BTreeMap<String, Scalar>,
-) -> Option<Vec<FactoryItem>> {
+    budget: usize,
+) -> Option<[impl Iterator<Item = FactoryItem>; 2]> {
     if control.control_type.as_deref() != Some("slider") || control.factory.is_none() {
         return None;
     }
@@ -176,24 +178,23 @@ pub(crate) fn step_marks(
                 .and_then(Value::as_f64)
         })
         .unwrap_or(1.0) as i64;
-    if steps <= 2 || steps - 2 > crate::bind::feed::MAX_FACTORY_ITEMS as i64 {
+    if steps <= 2 || (steps - 2) as u64 > budget as u64 {
         return None;
     }
     let current = number("#slider_value").unwrap_or(0.0) as i64;
-    let items = (1..steps - 1)
-        .map(|step| {
-            let id = if current < step {
-                "slider_step_progress"
-            } else {
-                "slider_step"
-            };
+    let progress = current.clamp(0, steps - 2) + 1;
+    let runs = [
+        ("slider_step", 1..progress),
+        ("slider_step_progress", progress..steps - 1),
+    ];
+    Some(runs.map(move |(id, run)| {
+        run.map(move |step| {
             // `-w/2 + step·w/(steps-1)` from the slider's centre, as a share of its width.
             let share = (step as f64 / (steps - 1) as f64 - 0.5) * 100.0;
             FactoryItem::new(id, 0.0)
                 .var("step_offset", serde_json::json!([format!("{share}%"), 0]))
         })
-        .collect();
-    Some(items)
+    }))
 }
 
 #[cfg(test)]
@@ -243,20 +244,28 @@ mod tests {
         assert!((value - 0.75).abs() < 1e-6);
         assert!((meta.stepped(0.5, 1).0 - 0.49).abs() < 1e-9);
     }
+
+    // Every inner step is marked past 4,096; a count over the budget allocates nothing.
     #[test]
-    fn review_step_mark_factory_checks_the_budget_before_building_items() {
-        let control = ResolvedControl {
+    fn step_marks_are_bounded_only_by_the_node_budget() {
+        let control = |steps: i64| ResolvedControl {
             name: "slider".into(),
             control_type: Some("slider".into()),
             base: None,
             unresolved_base: None,
-            properties: [("slider_steps".into(), serde_json::json!(5000))]
+            properties: [("slider_steps".into(), serde_json::json!(steps))]
                 .into_iter()
                 .collect::<BTreeMap<_, _>>()
                 .into(),
             children: Vec::new(),
             factory: Some(crate::tree::Factory::default()),
         };
-        assert!(step_marks(&control, &BTreeMap::new()).is_none());
+        let marks = |steps, budget| {
+            step_marks(&control(steps), &BTreeMap::new(), budget)
+                .map(|runs| runs.into_iter().flatten().count())
+        };
+        assert_eq!(marks(4_202, 4_200), Some(4_200));
+        assert_eq!(marks(4_202, 4_199), None);
+        assert_eq!(marks(i64::MAX, crate::resolve::MAX_NODES), None);
     }
 }

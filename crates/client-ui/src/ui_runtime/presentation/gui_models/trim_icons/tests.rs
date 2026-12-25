@@ -237,7 +237,7 @@ fn trimmable_custom_armor_icons_draw_the_stack_trim() {
         .trim_icon("fixture:coat", 0, &trim, None)
         .expect("inventory icons draw the custom trim");
     let page = &presentation.gui_models.trim_icons.pages()[usize::from(icon.page)
-        - presentation.textures.dynamic_start()
+        - presentation.images.textures.dynamic_start()
         - render_model::UI_TRIM_PAGE_OFFSET];
     let [x, y, _, _] = icon.uv;
     let at = (usize::from(y) * page.dimensions()[0] as usize + usize::from(x)) * 4;
@@ -342,7 +342,7 @@ fn repeated_observations_retire_removed_trims_and_follow_artwork_reloads() {
     let texel = |presentation: &UiPresentationRuntime| {
         let icon = presentation.trim_icon("fixture:coat", 0, &gold, None)?;
         let page = &presentation.gui_models.trim_icons.pages()[usize::from(icon.page)
-            - presentation.textures.dynamic_start()
+            - presentation.images.textures.dynamic_start()
             - render_model::UI_TRIM_PAGE_OFFSET];
         let [x, y, _, _] = icon.uv;
         let at = (usize::from(y) * page.dimensions()[0] as usize + usize::from(x)) * 4;
@@ -350,6 +350,7 @@ fn repeated_observations_retire_removed_trims_and_follow_artwork_reloads() {
     };
     assert_eq!(texel(&presentation).as_deref(), Some(&[1, 2, 3, 255][..]));
     let mut textures = presentation
+        .preview
         .equipment_catalog
         .as_ref()
         .unwrap()

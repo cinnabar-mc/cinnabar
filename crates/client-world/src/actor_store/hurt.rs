@@ -78,6 +78,8 @@ impl ActorDamageState {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct ActorStatus {
     pub(crate) creeper_swell: super::creeper::CreeperSwell,
+    /// A shulker's lid-open fraction as its box shows it.
+    pub(super) shulker_peek: f32,
     pub(super) terrain_interlock: super::terrain_interlock::TerrainInterlock,
     pub(super) movement_interpolation: super::movement_interpolation::MovementInterpolation,
     /// Teleports applied over this lifetime; later ordinary moves never hide one.
@@ -283,8 +285,8 @@ impl ActorStore {
         let Some(actor) = self.actors.get_mut(&event.runtime_id) else {
             return ActorApplyResult::MissingActor;
         };
-        if self.status_notices.len() < MAX_STATUS_NOTICES {
-            self.status_notices.push(ActorStatusNotice {
+        if self.notices.status_notices.len() < MAX_STATUS_NOTICES {
+            self.notices.status_notices.push(ActorStatusNotice {
                 runtime_id: event.runtime_id,
                 kind: event.kind,
                 data: event.data,
@@ -347,19 +349,19 @@ impl ActorStore {
 
     /// Drains the status events decoded since the last call, in arrival order.
     pub(crate) fn take_status_notices(&mut self) -> Vec<ActorStatusNotice> {
-        std::mem::take(&mut self.status_notices)
+        std::mem::take(&mut self.notices.status_notices)
     }
 
     /// Remembers the latest horizontal knockback impulse the local player received.
     pub(crate) fn note_local_knockback(&mut self, sequence: u64, motion: [f32; 3]) {
         if motion[0].hypot(motion[2]) > f32::EPSILON {
-            self.local_knockback = Some((sequence, [motion[0], motion[2]]));
+            self.vitals.local_knockback = Some((sequence, [motion[0], motion[2]]));
         }
     }
 
     /// Direction toward the damage source: opposite the recent knockback, if one is fresh.
     pub(crate) fn hurt_source_direction(&self, sequence: u64) -> Option<[f32; 2]> {
-        let (noted, [x, z]) = self.local_knockback?;
+        let (noted, [x, z]) = self.vitals.local_knockback?;
         let length = x.hypot(z);
         (sequence.saturating_sub(noted) <= KNOCKBACK_FRESH_SEQUENCES && length > f32::EPSILON)
             .then(|| [-x / length, -z / length])

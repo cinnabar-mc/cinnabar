@@ -64,7 +64,7 @@ pub(in crate::chunk) fn supported(
 /// Reads only the diagnostic opt-out, `CINNABAR_TERRAIN_TINT_CACHE=0`, which keeps the uncached
 /// blend for same-binary output comparisons.
 pub(in crate::chunk) fn requested() -> bool {
-    env_compat::var_os("CINNABAR_TERRAIN_TINT_CACHE").is_none_or(|value| value != "0")
+    std::env::var_os("CINNABAR_TERRAIN_TINT_CACHE").is_none_or(|value| value != "0")
 }
 
 /// The cache's read-only entry in the opaque terrain bind group layout.

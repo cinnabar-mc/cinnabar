@@ -6,7 +6,7 @@ use std::time::Instant;
 #[test]
 fn hidden_play_paces_the_service_pass_and_anything_waited_on_runs_it() {
     let mut menu = MenuRuntime::new(true, 2, "Fixture".into());
-    menu.visible = false;
+    menu.nav.visible = false;
     let start = Instant::now();
     assert!(menu.services_due(true, start), "the first quiet frame runs");
     assert!(
@@ -19,28 +19,28 @@ fn hidden_play_paces_the_service_pass_and_anything_waited_on_runs_it() {
         menu.services_due(false, later),
         "outside play every frame runs"
     );
-    menu.visible = true;
+    menu.nav.visible = true;
     assert!(
         menu.services_due(true, later),
         "a visible menu runs every frame"
     );
     assert!(menu.services_due(true, later));
-    menu.visible = false;
-    menu.feeds.profile_refresh_requested = true;
+    menu.nav.visible = false;
+    menu.catalog.feeds.profile_refresh_requested = true;
     assert!(
         menu.services_due(true, later),
         "a held core decision runs every frame"
     );
-    menu.feeds.profile_refresh_requested = false;
-    menu.skin_update_pending = true;
+    menu.catalog.feeds.profile_refresh_requested = false;
+    menu.skins.skin_update_pending = true;
     assert!(
         menu.services_due(true, later),
         "a skin change on its way runs every frame"
     );
-    menu.skin_update_pending = false;
-    menu.intents.disconnect = true;
+    menu.skins.skin_update_pending = false;
+    menu.play.intents.disconnect = true;
     assert!(menu.services_due(true, later));
-    menu.intents.disconnect = false;
+    menu.play.intents.disconnect = false;
     assert!(
         menu.services_due(true, later),
         "the first quiet frame after waiting runs at once"

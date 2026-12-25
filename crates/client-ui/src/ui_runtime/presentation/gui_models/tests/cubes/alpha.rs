@@ -63,7 +63,8 @@ fn copper_grate_meshes_preserve_fractional_source_alpha() {
                 .unwrap();
             let icon = presentation.item_icon(name, 0).unwrap();
             let mesh = &presentation.gui_models.sources.models[&icon_key(icon)];
-            let page = &presentation.textures.pages()[usize::from(mesh.batches()[0].texture_page)];
+            let page =
+                &presentation.images.textures.pages()[usize::from(mesh.batches()[0].texture_page)];
             let pixels = page.pixels().as_chunks::<4>().0;
             assert!(
                 pixels.contains(&[20, 40, 60, alpha]),
@@ -177,7 +178,7 @@ fn fractional_non_blended_texels_are_thresholded_before_mesh_sampling() {
             presentation
                 .set_gui_models(&world([flags; 6]), &entities)
                 .unwrap();
-            let icons = presentation.icon_catalog.as_deref().unwrap();
+            let icons = presentation.images.icon_catalog.as_deref().unwrap();
             let sheet = &icons.sprites()[icons.block_sheets()[0].sprite as usize];
             let mut expected = sheet.rgba8.to_vec();
             for texel in expected.as_chunks_mut::<4>().0 {
@@ -185,7 +186,7 @@ fn fractional_non_blended_texels_are_thresholded_before_mesh_sampling() {
             }
             let source = presentation.gui_models.sources.textures
                 [&super::super::super::atlas::key([sheet.width, sheet.height], &expected)];
-            let page = &presentation.textures.pages()[usize::from(source.page)];
+            let page = &presentation.images.textures.pages()[usize::from(source.page)];
             for y in 0..usize::from(sheet.height) {
                 let width = usize::from(sheet.width);
                 let original = y * width * 4;
@@ -229,11 +230,17 @@ fn fractional_blended_cube_faces_keep_the_composited_thumbnail_under_pressure() 
                 .set_gui_models(&world(blended_faces), &entities)
                 .unwrap();
             assert_eq!(presentation.gui_models.sources.pages.len(), pages);
-            for entry in presentation.icon_catalog.as_deref().unwrap().entries() {
+            for entry in presentation
+                .images
+                .icon_catalog
+                .as_deref()
+                .unwrap()
+                .entries()
+            {
                 let icon = presentation
                     .item_icon(&entry.identifier, entry.metadata)
                     .unwrap();
-                let page = &presentation.textures.pages()[usize::from(icon.page)];
+                let page = &presentation.images.textures.pages()[usize::from(icon.page)];
                 let texel = (usize::from(icon.uv[1]) * page.dimensions()[0] as usize
                     + usize::from(icon.uv[0]))
                     * 4;
@@ -258,7 +265,7 @@ fn fractional_blended_cube_faces_keep_the_composited_thumbnail_under_pressure() 
 fn gui_only_cutout_sheets_override_world_artwork_and_keep_thumbnail_fades() {
     for alpha in [assets::gui_item::GUI_BLOCK_ALPHA_THRESHOLD, 255] {
         let (base, entities) = catalog_for(ITEM, alpha, 255);
-        let original = base.icon_catalog.as_deref().unwrap();
+        let original = base.images.icon_catalog.as_deref().unwrap();
         let models: Vec<_> = original
             .entries()
             .iter()
@@ -305,7 +312,8 @@ fn gui_only_cutout_sheets_override_world_artwork_and_keep_thumbnail_fades() {
             let vertices = mesh.vertices();
             let x = ((vertices[0].uv[0] + vertices[2].uv[0]) / 2.0) as usize;
             let y = ((vertices[0].uv[1] + vertices[2].uv[1]) / 2.0) as usize;
-            let page = &presentation.textures.pages()[usize::from(mesh.batches()[0].texture_page)];
+            let page =
+                &presentation.images.textures.pages()[usize::from(mesh.batches()[0].texture_page)];
             let at = (y * page.dimensions()[0] as usize + x) * 4;
             assert_eq!(
                 &page.pixels()[at..at + 3],

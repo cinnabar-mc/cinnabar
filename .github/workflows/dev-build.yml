@@ -1,0 +1,98 @@
+name: Dev build
+
+# Publishes a Linux client with the developer-control endpoint, for tools and test suites that drive
+# it, under the `dev-builds` prerelease. It is separate from Package so another platform's failure
+# never holds it back, and it never touches a release or an update channel. Each build is named by
+# its commit and the 20 newest stay, so a tool can pin one.
+on:
+  schedule:
+    # GitHub can start a schedule hours late; this leaves time to finish before 06:00 UTC.
+    - cron: "17 21 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: dev-build
+
+permissions:
+  contents: read
+
+env:
+  ASSET: cinnabar-dev-${{ github.sha }}-linux-x86_64.tar.gz
+  TAG: dev-builds
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  build:
+    name: Linux x86_64
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      published: ${{ steps.published.outputs.published }}
+    env:
+      # As in Package, so the build's account ownership check matches the nightly's.
+      CINNABAR_MSA_CLIENT_ID: ${{ vars.CINNABAR_MSA_CLIENT_ID }}
+      CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
+      CARGO_INCREMENTAL: "0"
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Look for a build of this commit
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          names="$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.state == \"uploaded\") | .name")"
+          if grep -qxF "$ASSET" <<< "$names"; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Install the pinned Rust toolchain
+        if: steps.published.outputs.published != 'true'
+        run: rustup toolchain install
+      - uses: actions/setup-go@v6
+        if: steps.published.outputs.published != 'true'
+        with:
+          go-version: 'stable'
+          cache: false
+      - name: Install build dependencies
+        if: steps.published.outputs.published != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev librsvg2-bin
+      - name: Build and pack
+        if: steps.published.outputs.published != 'true'
+        run: bash packaging/linux/build-dev.sh "$RUNNER_TEMP/$ASSET"
+      - uses: actions/upload-artifact@v7
+        if: steps.published.outputs.published != 'true'
+        with:
+          name: dev-build
+          path: ${{ runner.temp }}/${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v7
+        if: needs.build.outputs.published != 'true'
+        with:
+          name: dev-build
+      - name: Publish the build
+        if: needs.build.outputs.published != 'true'
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title 'Development builds' \
+            --notes 'Linux clients with the developer-control endpoint, for automated testing. Not for playing: download the latest release instead. Each file is named by its commit; only the 20 newest stay.'
+          gh release upload "$TAG" "$ASSET" --clobber
+      # Runs even when the build was already there, so a rerun finishes a cleanup that failed.
+      - name: Drop old builds
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[20:][].name' > "$RUNNER_TEMP/old-builds"
+          while IFS= read -r old; do gh release delete-asset "$TAG" "$old" --yes; done < "$RUNNER_TEMP/old-builds"

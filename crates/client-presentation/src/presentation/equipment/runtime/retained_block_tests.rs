@@ -101,7 +101,7 @@ fn every_installed_block_item_holds_with_a_retained_state() {
         // The mesh table is bounded for one session's items; this walks the whole catalog.
         runtime.meshes.clear();
         runtime.pending.clear();
-        runtime.next_mesh = 0;
+        runtime.mesh_slots.next = 0;
         runtime.held_mesh(&item, true).map(|(_, _, block, _)| block)
     };
     for definition in entities.item_visuals() {

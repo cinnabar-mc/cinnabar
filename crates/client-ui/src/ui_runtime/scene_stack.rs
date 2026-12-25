@@ -51,7 +51,7 @@ impl Scene {
     /// frame of such scenes may repeat without being built. Other screens are built every frame.
     pub const fn repeats_from_inputs(self) -> bool {
         match self {
-            Self::Gameplay | Self::Crosshair | Self::Hud => true,
+            Self::Gameplay | Self::Crosshair | Self::Hud | Self::ServerForm => true,
             Self::Bed
             | Self::Container
             | Self::Chat
@@ -61,7 +61,6 @@ impl Scene {
             | Self::ResourcePackLoading
             | Self::SignEditor
             | Self::CommandBlock
-            | Self::ServerForm
             | Self::DataDriven
             | Self::Menu(_)
             | Self::ServerSettingsForm

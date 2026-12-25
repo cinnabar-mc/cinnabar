@@ -4,7 +4,7 @@ use ui::mod_hud::Placement;
 #[cfg(test)]
 mod tests;
 
-pub(in super::super) struct Drag {
+pub(super) struct Drag {
     index: usize,
     before: Placement,
     grab: [f64; 2],
@@ -25,6 +25,11 @@ struct Resize {
     fixed: [f64; 2],
 }
 
+/// Converts a window-logical pointer position into the frame's GUI pixels.
+pub(super) fn frame_point(frame: &EngineFrame, position: [f32; 2]) -> [f64; 2] {
+    std::array::from_fn(|axis| f64::from((position[axis] - frame.origin[axis]) / frame.scale))
+}
+
 /// Card index named by a `hud.card:N` or `hud.resize:N:corner` action.
 fn card_action_index(action: &str) -> Option<usize> {
     action
@@ -43,15 +48,11 @@ fn card_action_index(action: &str) -> Option<usize> {
 impl HudEditor {
     /// Ends capture once; later presentation failures stop painting without replacing the result.
     pub(super) fn finish(&mut self, saved: bool) {
+        self.frame = None;
         if !self.open {
-            self.stop_exit();
             return;
         }
         self.data_dirty = true;
-        self.cancel_slider();
-        if self.autosave {
-            self.cancel_drag();
-        }
         // An unpainted layout has no geometry from which to derive saved anchors.
         let saved = saved
             && (self.draft.cards.is_empty()
@@ -59,111 +60,61 @@ impl HudEditor {
                     .viewport
                     .into_iter()
                     .all(|extent| extent.is_finite() && extent > 0.));
-        // A completed gesture can precede dismissal in the same input batch.
-        // Ownership-loss cancellation separately drains this retained result.
-        if saved || !self.autosave || !self.result.as_ref().is_some_and(|result| result.saved) {
-            self.result = Some(self.snapshot(saved));
-        }
+        self.result = Some(self.snapshot(saved));
         self.open = false;
-        self.transitions.cancel_exit();
-        self.frame = None;
         self.drag = None;
         self.view = ViewState::default();
         self.hovered = None;
     }
-    /// Captures the complete bounded placement set for one persistence callback.
+    /// The complete bounded placement set, or an empty result for a cancelled draft.
     fn snapshot(&self, saved: bool) -> EditorResult {
+        if !saved {
+            return EditorResult::default();
+        }
+        let placement = |c: &ui::mod_hud::Card| {
+            let at = cards::origin(c, self.viewport);
+            let size = cards::dimensions(c);
+            let (anchor, offset) = if c.position.is_some() {
+                ui::mod_hud::Anchor::from_origin(at, size, self.viewport)
+            } else {
+                (c.anchor, c.offset)
+            };
+            let factory_preview = c.editor_size.is_some()
+                && c.position.is_none()
+                && c.anchor == c.reset_anchor.unwrap_or(c.anchor)
+                && c.offset == c.reset_offset.unwrap_or(c.offset)
+                && c.scale == c.reset_scale.unwrap_or(c.scale);
+            Placement {
+                id: c.id.clone(),
+                anchor,
+                offset,
+                position: (!factory_preview).then(|| {
+                    c.position.unwrap_or_else(|| {
+                        std::array::from_fn(|axis| {
+                            let available = (self.viewport[axis] - size[axis]).max(0.);
+                            if available > 0. {
+                                (at[axis] / available) as f32
+                            } else {
+                                0.
+                            }
+                        })
+                    })
+                }),
+                scale: c.scale,
+            }
+        };
         EditorResult {
             saved,
-            replace_pending_reset: saved
-                && self
-                    .result
-                    .as_ref()
-                    .is_some_and(|result| result.replace_pending_reset),
-            reset: saved
-                && (self.reset
-                    || self
-                        .result
-                        .as_ref()
-                        .is_some_and(|result| result.saved && result.reset)),
-            placements: if saved {
-                self.draft
-                    .cards
-                    .iter()
-                    .map(|c| {
-                        let at = cards::origin(c, self.viewport);
-                        let size = cards::dimensions(c);
-                        let (anchor, offset) = if c.position.is_some() {
-                            ui::mod_hud::Anchor::from_origin(at, size, self.viewport)
-                        } else {
-                            (c.anchor, c.offset)
-                        };
-                        let factory_preview = c.editor_size.is_some()
-                            && c.position.is_none()
-                            && c.anchor == c.reset_anchor.unwrap_or(c.anchor)
-                            && c.offset == c.reset_offset.unwrap_or(c.offset)
-                            && c.scale == c.reset_scale.unwrap_or(c.scale);
-                        Placement {
-                            id: c.id.clone(),
-                            anchor,
-                            offset,
-                            position: (!factory_preview).then(|| {
-                                c.position.unwrap_or_else(|| {
-                                    std::array::from_fn(|axis| {
-                                        let available = (self.viewport[axis] - size[axis]).max(0.);
-                                        if available > 0. {
-                                            (at[axis] / available) as f32
-                                        } else {
-                                            0.
-                                        }
-                                    })
-                                })
-                            }),
-                            scale: c.scale,
-                        }
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            },
-            hidden_cards: if saved {
-                self.draft
-                    .cards
-                    .iter()
-                    .filter(|card| self.hidden.contains(&card.id))
-                    .map(|card| card.id.clone())
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            reset: self.reset,
+            placements: self.draft.cards.iter().map(placement).collect(),
         }
     }
-    /// Persists completed opted-in gestures while retaining the live editor.
-    pub(super) fn checkpoint(&mut self) {
-        self.history.record(&self.draft, &self.hidden, self.reset);
-        self.persist(false);
+    /// Records a completed edit as one history step.
+    fn checkpoint(&mut self) {
+        self.history.record(&self.draft, self.reset);
     }
-    /// Publishes completed edits, replacing unread reset intent for an explicit history restore.
-    pub(super) fn persist(&mut self, history_restore: bool) {
-        if self.autosave
-            && (history_restore
-                || self.draft != self.committed
-                || self.hidden != self.committed_hidden)
-        {
-            let mut result = self.snapshot(true);
-            if history_restore {
-                result.reset = self.reset;
-                result.replace_pending_reset = true;
-            }
-            self.result = Some(result);
-            self.committed = self.draft.clone();
-            self.committed_hidden.clone_from(&self.hidden);
-            self.reset = false;
-        }
-    }
-    /// Releases an unfinished drag or slider without promoting it to a saved placement.
-    pub(in super::super) fn cancel_drag(&mut self) {
-        self.cancel_slider();
+    /// Releases an unfinished drag without promoting it to a saved placement.
+    pub(super) fn cancel_drag(&mut self) {
         self.data_dirty |= self.drag.is_some();
         if let Some(drag) = self.drag.take() {
             let resized = self.draft.cards[drag.index].scale != drag.before.scale;
@@ -174,7 +125,7 @@ impl HudEditor {
         }
     }
     /// Releases pointer feedback and rolls back an unfinished captured gesture.
-    pub(in super::super) fn cancel_pointer_input(&mut self) {
+    pub(super) fn cancel_pointer_input(&mut self) {
         self.data_dirty |= self.view.hovered.is_some();
         self.cancel_drag();
         self.view.hovered = None;
@@ -218,9 +169,6 @@ impl HudEditor {
     /// Restores explicit factory values or the authored anchor and offset captured on open.
     fn reset_layout(&mut self) {
         self.cancel_drag();
-        self.anchor_motion = None;
-        self.toast = Default::default();
-        // Reset restores placement only; which modules are shown is the player's choice.
         self.data_dirty = true;
         for card in &mut self.draft.cards {
             card.anchor = card.reset_anchor.unwrap_or(card.anchor);
@@ -284,24 +232,15 @@ impl HudEditor {
     }
 
     /// Uses rendered hit regions and retains a drag until its physical release.
-    pub(in super::super) fn pointer(
-        &mut self,
-        position: [f32; 2],
-        pressed: bool,
-        held: bool,
-        controls: &mut [ui::mod_panel::Control],
-    ) -> Vec<ui::mod_panel::Event> {
+    pub(super) fn pointer(&mut self, position: [f32; 2], pressed: bool, held: bool) {
         if !self.open || !position.into_iter().all(f32::is_finite) {
             self.cancel_pointer_input();
-            return Vec::new();
-        }
-        if !pressed && self.slider.is_some() {
-            return self.drag_slider(position, held, controls);
+            return;
         }
         let Some(frame) = self.frame.as_ref() else {
-            return Vec::new();
+            return;
         };
-        let point = slider::frame_point(frame, position);
+        let point = frame_point(frame, position);
         let hit = frame
             .hits
             .iter()
@@ -347,48 +286,16 @@ impl HudEditor {
         let action = pressed
             .then(|| hit.and_then(|hit| hit.pressed.clone()))
             .flatten();
-        if let Some(events) = action
-            .as_deref()
-            .and_then(|action| self.begin_slider(action, point, controls))
-        {
-            if !held {
-                self.drag_slider(position, false, controls);
+        if let Some(action) = action.as_deref() {
+            if self.action(action) {
+                return;
             }
-            return events;
-        }
-        if let Some(events) = action
-            .as_deref()
-            .and_then(|action| self.action(action, controls))
-        {
-            return events;
-        }
-        if let Some(id) = action
-            .as_deref()
-            .and_then(|action| action.strip_prefix("hud.done:"))
-            .and_then(|index| index.parse::<usize>().ok())
-            .and_then(|index| controls.get(index))
-            .and_then(|control| match control {
-                ui::mod_panel::Control::Button { id, .. } => Some(id.clone()),
-                _ => None,
-            })
-        {
-            self.finish(true);
-            return vec![ui::mod_panel::Event { id, value: 1. }];
-        }
-        match action.as_deref() {
-            Some("hud.close" | "hud.save") => {
-                self.finish(true);
-                return Vec::new();
+            match action {
+                "hud.save" => return self.finish(true),
+                "hud.cancel" => return self.finish(false),
+                "hud.reset" => return self.reset_layout(),
+                _ => {}
             }
-            Some("hud.cancel") => {
-                self.finish(false);
-                return Vec::new();
-            }
-            Some("hud.reset") => {
-                self.reset_layout();
-                return Vec::new();
-            }
-            _ => {}
         }
         if pressed {
             self.cancel_drag();
@@ -402,23 +309,18 @@ impl HudEditor {
                     .resizable
                     .then_some((index.parse::<usize>().ok()?, Some(corner)))
             });
-            let capture = capture.filter(|(index, _)| {
-                *index < self.draft.cards.len()
-                    && !self.hidden.contains(&self.draft.cards[*index].id)
-            });
-            let before = capture.map(|(index, _)| Placement::capture(&self.draft.cards[index]));
-            let frozen = capture.is_some_and(|(index, _)| self.freeze_anchor_motion(index));
+            let capture = capture.filter(|(index, _)| *index < self.draft.cards.len());
             self.drag = capture.map(|(index, corner)| {
                 let card = &self.draft.cards[index];
                 let at = cards::origin(card, self.viewport);
                 let size = cards::dimensions(card);
                 Drag {
                     index,
-                    before: before.expect("captured placement"),
+                    before: Placement::capture(card),
                     grab: std::array::from_fn(|axis| point[axis] - at[axis]),
                     start: point,
                     last: point,
-                    moved: frozen,
+                    moved: false,
                     guides: [None; 2],
                     targets: [None; 2],
                     resize: corner.map(|corner| Resize {
@@ -458,9 +360,7 @@ impl HudEditor {
                         index,
                         at,
                         self.viewport,
-                        &self.keep_out,
                         !self.snap || self.bypass_snap,
-                        &self.hidden,
                     );
                     let mut aligned = at;
                     for axis in 0..2 {
@@ -482,10 +382,9 @@ impl HudEditor {
                 self.checkpoint();
             }
         }
-        Vec::new()
     }
     /// Handles editor keys while keeping them away from gameplay input.
-    pub(in super::super) fn key(&mut self, key: &str) {
+    pub(super) fn key(&mut self, key: &str) {
         if !self.open {
             return;
         }
@@ -493,10 +392,9 @@ impl HudEditor {
             "Escape" => self.finish(false),
             "Enter" | "NumpadEnter" => self.finish(true),
             "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" => {
-                if self.drag.is_some() || self.slider.is_some() {
+                if self.drag.is_some() {
                     return;
                 }
-                self.settle_anchor_motion();
                 if let Some(index) = self.selected {
                     let mut at = cards::origin(&self.draft.cards[index], self.viewport);
                     let axis = usize::from(matches!(key, "ArrowUp" | "ArrowDown"));
@@ -519,7 +417,7 @@ impl HudEditor {
     }
 
     /// Preserves physical modifiers for the editor's undo and redo shortcuts.
-    pub(in super::super) fn key_with_modifiers(
+    pub(super) fn key_with_modifiers(
         &mut self,
         key: &str,
         modifiers: ui::mod_panel::FieldModifiers,
@@ -652,9 +550,9 @@ mod resize_tests {
         }
     }
 
-    /// A host's narrower scale bounds stop corner drags, scale keys and validation alike.
+    /// A host's narrower scale bounds stop corner drags and validation alike.
     #[test]
-    fn host_scale_bounds_limit_every_scaling_path() {
+    fn host_scale_bounds_limit_resizes_and_validation() {
         for (direction, bound) in [(-1., 0.5), (1., 1.5)] {
             let mut editor = editor([2000., 1600.]);
             editor.draft.scale_range = Some([0.5, 1.5]);
@@ -662,14 +560,6 @@ mod resize_tests {
             editor.resize_card(0, resize, [direction * 10000.; 2]);
             assert_eq!(editor.draft.cards[0].scale, bound);
             assert_bounds(&editor);
-            editor.selected = Some(0);
-            let key = if direction < 0. {
-                "hud.scale_down"
-            } else {
-                "hud.scale_up"
-            };
-            editor.action(key, &mut []).unwrap();
-            assert_eq!(editor.draft.cards[0].scale, bound);
         }
         let mut hud = editor([400., 300.]).draft.clone();
         hud.scale_range = Some([0.5, 1.5]);

@@ -191,7 +191,7 @@ fn new_dimension_definition_is_available_to_later_decode_while_commits_wait() {
     let Some(QueuedDecodeJob {
         job: DecodeJob::InlineLevelChunk { slots, .. },
         ..
-    }) = stream.pending_decode.back()
+    }) = stream.decode.pending_decode.back()
     else {
         panic!("declared dimension must retain its decode job");
     };

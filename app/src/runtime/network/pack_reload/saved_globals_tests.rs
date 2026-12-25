@@ -1,7 +1,7 @@
 use super::*;
 use resource_pack::{GlobalPackLibrary, LayeredPackView};
 
-use super::super::pack_reload_tests::stack;
+use super::super::pack_reload_tests::{player_stack, stack, stack_as};
 
 #[test]
 fn saved_globals_reopen_the_selected_revision_in_the_launcher_layout() {
@@ -76,7 +76,7 @@ fn joined_server_packs_allow_global_replacement_and_removal() {
         ),
         (Vec::new(), None),
     ] {
-        reload.request_globals(stack(&files));
+        reload.request_globals(player_stack(&files));
         reload.start(
             Arc::new(assets::RuntimeAssets::diagnostic()),
             None,
@@ -84,20 +84,92 @@ fn joined_server_packs_allow_global_replacement_and_removal() {
             None,
             None,
         );
-        let prepared = reload
-            .pending
-            .take()
-            .unwrap()
-            .result
-            .into_inner()
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
+        let prepared = reload.finish_compile();
         let language = prepared.application.server_lang.as_ref().unwrap();
         assert_eq!(language.lookup("global"), expected);
         assert_eq!(language.lookup("shared"), Some("server"));
         assert_eq!(language.lookup("server"), Some("kept"));
         reload.previous = Some(prepared.application);
+    }
+}
+
+/// Joins a server offering a pack at 1.1.31 while a pack of the same UUID at `version` is active,
+/// then reloads the player's packs with and without it. Returns the shared text at each step.
+fn text_over_an_offered_pack(version: [u32; 3]) -> [String; 3] {
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
+    use server_experience::policy::MARKER_PATH;
+
+    let id = "916180a7-0b43-5c08-b3c8-000000000001";
+    let server = stack_as(
+        id,
+        [1, 1, 31],
+        &[
+            ("texts/en_US.lang", b"shared=server"),
+            (MARKER_PATH, b"server marker"),
+        ],
+    );
+    let player = stack_as(
+        id,
+        version,
+        &[
+            ("texts/en_US.lang", b"shared=player"),
+            (MARKER_PATH, b"player marker"),
+        ],
+    );
+    let offered = &server.packs()[0];
+    let handoff = protocol::ResourcePackHandoff::from_archives(vec![
+        protocol::ResourcePackArchive::unencrypted(
+            offered.pack_id(),
+            offered.version().into(),
+            String::new(),
+            offered.archive_bytes().to_vec(),
+        ),
+    ])
+    .with_required(true);
+    let game_data = protocol::GameData::default();
+    let joined = prepare_join(
+        &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
+        &game_data,
+        &CompileContext::default(),
+        &|| false,
+        JoinBases {
+            globals: Some(&player),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        joined.extension_marker.as_deref(),
+        Some(b"server marker".as_slice()),
+        "a copy never offers an experience for the server"
+    );
+    let shared = |application: &PackApplication| {
+        let lang = application.server_lang.as_ref().unwrap();
+        lang.lookup("shared").unwrap().to_owned()
+    };
+    let mut reload = PackReload::default();
+    reload.begin_session(1, &joined);
+    let mut reloaded = |globals| {
+        reload.request_globals(globals);
+        let base = Arc::new(assets::RuntimeAssets::diagnostic());
+        reload.start(base, None, None, None, None);
+        shared(&reload.finish_compile().application)
+    };
+    [shared(&joined), reloaded(stack(&[])), reloaded(player)]
+}
+
+#[test]
+fn an_active_copy_of_a_required_server_pack_applies_in_its_place() {
+    assert_eq!(
+        text_over_an_offered_pack([1, 1, 31]),
+        ["player", "server", "player"]
+    );
+}
+
+#[test]
+fn another_version_of_a_server_pack_stays_below_it() {
+    for version in [[1, 1, 30], [1, 1, 32]] {
+        assert_eq!(text_over_an_offered_pack(version), ["server"; 3]);
     }
 }

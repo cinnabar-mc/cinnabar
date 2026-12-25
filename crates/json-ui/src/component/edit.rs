@@ -3,7 +3,8 @@
 
 use serde_json::Value;
 
-use super::{descendant, text_of};
+use super::{Components, descendant, text_of};
+use crate::input::HitRegion;
 use crate::layout::{LaidOut, TextMeasure};
 use crate::widgets::bound_bool;
 
@@ -11,6 +12,8 @@ use crate::widgets::bound_bool;
 pub const CARET_BLINK_SECONDS: f64 = 0.3;
 /// The glyph a selected box's text target draws at its caret.
 pub const CARET_GLYPH: char = '_';
+/// The bag property a text target reads for its caret blink.
+pub(crate) const CARET_PROPERTY: &str = "#text_edit_caret";
 
 /// `text_type`: the platform keyboard mode the box asks for; physical-keyboard
 /// characters are not filtered by it.
@@ -177,6 +180,31 @@ pub(crate) fn type_text(
     edit.caret_shown = true;
     edit.blink = 0.0;
     CharOutcome::Changed
+}
+
+/// The text target's text and selection, and the placeholder's visibility.
+pub(super) fn write_text(
+    region: &HitRegion,
+    text: &str,
+    selected: bool,
+    components: &mut Components,
+) {
+    let Some(meta) = &region.widget.edit else {
+        return;
+    };
+    components.write(&region.key, "#text_edit_selected", Value::Bool(selected));
+    if let Some((target, _)) = &meta.text_target {
+        components.write(target, "text", Value::String(text.to_owned()));
+        components.write(target, "#text_edit_selected", Value::Bool(selected));
+        components.write(target, CARET_PROPERTY, Value::Bool(selected));
+    }
+    if let Some(placeholder) = &meta.placeholder {
+        components.write(
+            placeholder,
+            "visible",
+            Value::Bool(text.is_empty() && !selected),
+        );
+    }
 }
 
 #[cfg(test)]

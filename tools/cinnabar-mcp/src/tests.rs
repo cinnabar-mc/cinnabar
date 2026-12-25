@@ -163,7 +163,8 @@ fn tool_arguments_become_commands_with_resolved_paths() {
         command,
         Command::WaitFor {
             condition: Condition::InWorld,
-            timeout_ms: Some(1000)
+            timeout_ms: Some(1000),
+            max_ticks: None
         }
     );
     assert!(timeout > Duration::from_millis(1000));

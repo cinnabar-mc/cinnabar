@@ -57,6 +57,8 @@ schemas document every argument. Agents drive the client only through this endpo
   station's. `wait_for` `inventory_settled` waits for the server's answers. Like the player's
   input, the commands refuse while another screen (a form, sign editor, menu or a mod's view)
   is in front.
+- `form_respond` answers a server form in the [renderer-free client](../../crates/headless/README.md)
+  only; here, click the targets `state.form.hits` reports.
 - `record_start` needs `ffmpeg` on PATH. Its default fixed clock steps game time exactly 1/fps per
   rendered frame, so it suits the local showcase server; record remote servers with
   `fixed_clock: false`. Audio is captured to a WAV and muxed in. A real-time recording never
@@ -85,7 +87,7 @@ schemas document every argument. Agents drive the client only through this endpo
 ```
 
 Keep default features enabled for client MCP builds so acceptance evidence remains available.
-`make package-binaries` excludes the acceptance harness and developer control.
+`make package-binaries` excludes acceptance runs and developer control.
 
 ## Join timing logs
 

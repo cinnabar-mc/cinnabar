@@ -2,7 +2,10 @@ package proxy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -16,18 +19,45 @@ import (
 // local candidates only, as it does when the signaling service refuses the request.
 const relayFetchTimeout = 10 * time.Second
 
+// relayCloseTimeout bounds how long Close waits for signaling to close, inside the core's shutdown
+// grace. A connection whose peer never answers the close ends on its own timeouts.
+const relayCloseTimeout = time.Second
+
+// relaySignaling is one signaling connection that a relay config is requested over.
+type relaySignaling interface {
+	AwaitCredentials(ctx context.Context) (*nethernet.Credentials, error)
+	Close() error
+}
+
+// relayDialer opens the signaling connection for one relay config request.
+type relayDialer func(ctx context.Context) (relaySignaling, error)
+
+// playerMessagingRelay dials the Player Messaging signaling service as account.
+func playerMessagingRelay(account service.TokenSource, logger *slog.Logger) relayDialer {
+	return func(ctx context.Context) (relaySignaling, error) {
+		conn, err := signaling.Dialer{Log: logger}.DialContext(ctx, account)
+		if err != nil {
+			return nil, err
+		}
+		return conn, nil
+	}
+}
+
 // xboxRelay supplies a signed-in account's NetherNet relay config: the STUN and TURN servers the
 // Player Messaging signaling service issues. Vanilla gathers candidates for every NetherNet
 // connection with this config, including addressed joins signaled over HTTP, so peers behind NAT
 // can reach each other. One xboxRelay is shared by the account's joins, which reach it through
-// their own joinRelay.
+// their own joinRelay. The config is kept in memory only, until it expires or the account closes.
 type xboxRelay struct {
-	fetch  func(context.Context) (*nethernet.Credentials, error)
-	logger *slog.Logger
-	now    func() time.Time
+	ctx     context.Context // ends with the account, or earlier with Close
+	cancel  context.CancelFunc
+	dial    relayDialer
+	logger  *slog.Logger
+	now     func() time.Time
+	workers sync.WaitGroup // requests, including closing their signaling
 
-	mu      sync.Mutex
-	pending *relayFetch
+	mu     sync.Mutex
+	latest *relayFetch // the running request or the last one's answer
 }
 
 // relayFetch is one relay config request; credentials is nil when it failed.
@@ -37,74 +67,142 @@ type relayFetch struct {
 	expires     time.Time
 }
 
-// newXboxRelay requests account's relay config over a short-lived Player Messaging connection.
-func newXboxRelay(account service.TokenSource, logger *slog.Logger) *xboxRelay {
-	return &xboxRelay{
-		logger: logger,
-		now:    time.Now,
-		fetch: func(ctx context.Context) (*nethernet.Credentials, error) {
-			conn, err := signaling.Dialer{Log: logger}.DialContext(ctx, account)
-			if err != nil {
-				return nil, err
-			}
-			// The graceful close has its own timeouts; it must not hold back the answer.
-			defer func() { go func() { _ = conn.Close() }() }()
-			// Credentials no longer waits for the pending request, and closing would cancel it.
-			return conn.AwaitCredentials(ctx)
-		},
+// newXboxRelay returns a relay that requests configs over dial until lifetime, the account's
+// context, ends. It requests nothing before start.
+func newXboxRelay(lifetime context.Context, dial relayDialer, logger *slog.Logger) *xboxRelay {
+	ctx, cancel := context.WithCancel(lifetime)
+	r := &xboxRelay{ctx: ctx, cancel: cancel, dial: dial, logger: logger, now: time.Now}
+	context.AfterFunc(ctx, r.forget)
+	return r
+}
+
+// Close cancels the running request, drops the config and waits up to relayCloseTimeout for
+// signaling to close. Later requests fail without dialing.
+func (r *xboxRelay) Close() {
+	r.cancel()
+	r.forget() // taking mu also orders Wait after any start that found the relay open
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		r.workers.Wait()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(relayCloseTimeout):
 	}
+}
+
+// forget drops the config, or detaches the running request from later joins.
+func (r *xboxRelay) forget() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.latest = nil
 }
 
 // start returns the running request or an unexpired config, and otherwise begins a request; a
-// failed request is never returned again, so every later join asks anew. The request outlives
-// ctx's cancellation so a join that selected NetherNet early can prefetch, and it completes by
-// relayFetchTimeout even if the fetch does not.
-func (r *xboxRelay) start(ctx context.Context) *relayFetch {
+// failed request is never returned again, so every later join asks anew. The request belongs to
+// the account, so no join's cancellation ends it, and it completes by relayFetchTimeout even if
+// its signaling does not.
+func (r *xboxRelay) start() *relayFetch {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if current := r.pending; current != nil {
+	if latest := r.latest; latest != nil {
 		select {
-		case <-current.done:
-			if current.credentials != nil && r.now().Before(current.expires) {
-				return current
+		case <-latest.done:
+			if r.usable(latest) {
+				return latest
 			}
 		default:
-			return current
+			return latest
 		}
 	}
 	fetch := &relayFetch{done: make(chan struct{})}
-	r.pending = fetch
-	go func() {
-		defer close(fetch.done)
-		fetchContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), relayFetchTimeout)
-		defer cancel()
-		type answer struct {
-			credentials *nethernet.Credentials
-			err         error
-		}
-		answered := make(chan answer, 1)
-		go func() {
-			credentials, err := r.fetch(fetchContext)
-			answered <- answer{credentials: credentials, err: err}
-		}()
-		var result answer
-		select {
-		case result = <-answered:
-		case <-fetchContext.Done():
-			result.err = context.Cause(fetchContext)
-		}
-		if result.err != nil || result.credentials == nil {
-			r.logger.Warn("NetherNet relay config unavailable; gathering local candidates only", "error", redact.Error(result.err))
-			return
-		}
-		fetch.credentials = result.credentials
-		fetch.expires = r.now().Add(time.Duration(result.credentials.ExpirationInSeconds) * time.Second)
-	}()
+	if r.ctx.Err() != nil {
+		close(fetch.done)
+		return fetch
+	}
+	r.latest = fetch
+	r.workers.Go(func() { r.run(fetch) })
 	return fetch
 }
 
-// join returns a handle for one join and the transfers that follow it.
-func (r *xboxRelay) join() *joinRelay { return &joinRelay{shared: r} }
+// usable reports whether a connection may gather with a completed request's config.
+func (r *xboxRelay) usable(fetch *relayFetch) bool {
+	return fetch.credentials != nil && r.ctx.Err() == nil && r.now().Before(fetch.expires)
+}
+
+// relayAnswer is what signaling returned for one request.
+type relayAnswer struct {
+	credentials *nethernet.Credentials
+	err         error
+}
+
+// run completes fetch with signaling's answer, or without one when the request's time or the
+// account ends first.
+func (r *xboxRelay) run(fetch *relayFetch) {
+	defer close(fetch.done)
+	ctx, cancel := context.WithTimeout(r.ctx, relayFetchTimeout)
+	defer cancel()
+	answered := make(chan relayAnswer, 1)
+	r.workers.Go(func() { r.request(ctx, answered) })
+	var answer relayAnswer
+	select {
+	case answer = <-answered:
+	case <-ctx.Done():
+		answer.err = context.Cause(ctx)
+	}
+	var lifetime time.Duration
+	if answer.err == nil {
+		lifetime, answer.err = relayLifetime(answer.credentials)
+	}
+	if answer.err != nil {
+		if r.ctx.Err() == nil {
+			r.logger.Warn("NetherNet relay config unavailable; gathering local candidates only", "error", redact.Error(answer.err))
+		}
+		return
+	}
+	fetch.credentials, fetch.expires = answer.credentials, r.now().Add(lifetime)
+}
+
+// request asks for one relay config over its own signaling connection, answering before the
+// graceful close, which has its own timeouts.
+func (r *xboxRelay) request(ctx context.Context, answered chan<- relayAnswer) {
+	var conn relaySignaling
+	var answer relayAnswer
+	answer.err = callSafely("requesting the relay config", func() (err error) {
+		if conn, err = r.dial(ctx); err != nil {
+			return err
+		}
+		answer.credentials, err = conn.AwaitCredentials(ctx)
+		return err
+	})
+	answered <- answer
+	if conn != nil {
+		_ = callSafely("closing relay signaling", conn.Close)
+	}
+}
+
+// relayLifetime returns how long credentials last. It refuses a lifetime that is not positive or
+// does not fit a Duration, which would otherwise wrap.
+func relayLifetime(credentials *nethernet.Credentials) (time.Duration, error) {
+	if credentials == nil {
+		return 0, errors.New("proxy: signaling returned no relay config")
+	}
+	seconds := int64(credentials.ExpirationInSeconds)
+	if seconds <= 0 || seconds > int64(math.MaxInt64/time.Second) {
+		return 0, fmt.Errorf("proxy: relay config lifetime of %d seconds is unusable", seconds)
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+// join returns a handle for one join and the transfers that follow it, or nil for a nil relay,
+// which signed-out joins have.
+func (r *xboxRelay) join() *joinRelay {
+	if r == nil {
+		return nil
+	}
+	return &joinRelay{shared: r}
+}
 
 // joinRelay is one join's view of its account's shared relay config. It remembers the request the
 // join prefetched, so the join's first connection takes that request's answer, failed or not,
@@ -117,8 +215,8 @@ type joinRelay struct {
 }
 
 // start prefetches the relay config for this join's next connection.
-func (j *joinRelay) start(ctx context.Context) *relayFetch {
-	fetch := j.shared.start(ctx)
+func (j *joinRelay) start() *relayFetch {
+	fetch := j.shared.start()
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.prefetched == nil {
@@ -128,41 +226,29 @@ func (j *joinRelay) start(ctx context.Context) *relayFetch {
 }
 
 // Credentials returns the relay config's STUN servers for one connection's candidate gathering,
-// or nil when none could be obtained, which gathers local candidates only.
+// or nil when none could be obtained, which gathers local candidates only. A config that expired
+// since it was prefetched, as slow authentication allows, is requested once more.
 func (j *joinRelay) Credentials(ctx context.Context) (*nethernet.Credentials, error) {
 	j.mu.Lock()
 	fetch := j.prefetched
 	j.prefetched = nil
 	j.mu.Unlock()
-	if fetch == nil {
-		fetch = j.shared.start(ctx)
+	for range 2 {
+		if fetch == nil {
+			fetch = j.shared.start()
+		}
+		select {
+		case <-fetch.done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if fetch.credentials == nil {
+			return nil, nil
+		}
+		if j.shared.usable(fetch) {
+			return stunOnly(fetch.credentials), nil
+		}
+		fetch = nil
 	}
-	select {
-	case <-fetch.done:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if fetch.credentials == nil {
-		return nil, nil
-	}
-	return stunOnly(fetch.credentials), nil
-}
-
-// accountRelays keeps the most recent signed-in account's relay config across joins, as vanilla
-// holds its config from sign-in, so only the first NetherNet join after starting or switching
-// accounts waits for the request. The config lasts as long as the service says, a week today.
-var accountRelays struct {
-	mu      sync.Mutex
-	account service.TokenSource
-	relay   *xboxRelay
-}
-
-// relayForAccount returns account's shared relay config, replacing the previous account's.
-func relayForAccount(account service.TokenSource, logger *slog.Logger) *xboxRelay {
-	accountRelays.mu.Lock()
-	defer accountRelays.mu.Unlock()
-	if accountRelays.relay == nil || accountRelays.account != account {
-		accountRelays.account, accountRelays.relay = account, newXboxRelay(account, logger)
-	}
-	return accountRelays.relay
+	return nil, nil
 }

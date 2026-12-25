@@ -96,7 +96,7 @@ fn equipment_fixture_with_bow_override(
     entries.sort_by(|a, b| a.identifier.cmp(&b.identifier));
     let icons = Arc::new(
         assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 entities.source_manifest_sha256(),
                 &[sprite, sheet],
                 &entries,
@@ -104,6 +104,9 @@ fn equipment_fixture_with_bow_override(
                     visual: assets::BlockVisualId(0),
                     sprite: 1,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )
@@ -499,8 +502,8 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
                     write_bow_frame(name, source, meshes);
                 }
             }
-            let baseline_item = &baseline.items[0].as_ref().unwrap().0;
-            let rejected_item = &rejected.items[0].as_ref().unwrap().0;
+            let (baseline_item, baseline_atlas) = baseline.items[0].as_ref().unwrap();
+            let (rejected_item, rejected_atlas) = rejected.items[0].as_ref().unwrap();
             let admitted_item = &admitted.items[0].as_ref().unwrap().0;
             assert!(baseline_item.java_camera.is_some());
             assert_eq!(
@@ -512,6 +515,7 @@ fn java_bow_hand_follows_the_owner_admitted_definition() {
                 rejected_item.presentation.location,
                 baseline_item.presentation.location
             );
+            assert_eq!(rejected_atlas.rgba8, baseline_atlas.rgba8);
             assert_eq!(
                 rejected_item.presentation.submission.input.current_bones,
                 baseline_item.presentation.submission.input.current_bones
@@ -814,8 +818,10 @@ fn retained_native_bow_stays_idle_when_the_newly_selected_food_is_used() {
         &mut cache,
     )
     .unwrap();
-    let draw = &source.items[0].as_ref().unwrap().0;
-    assert_eq!(draw.presentation.location, idle.presentation.location);
+    let (draw, atlas) = source.items[0].as_ref().unwrap();
+    let frame = |item| crate::actor_publication::hand::item_atlas(item, &artwork).unwrap();
+    assert!(atlas.rgba8.ptr_eq(&frame(&idle).rgba8));
+    assert!(!atlas.rgba8.ptr_eq(&frame(&pulling).rgba8));
     assert_eq!(
         draw.presentation.submission.input.rig,
         idle.presentation.submission.input.rig

@@ -192,46 +192,28 @@ func TestLoadDropsMissingImagePaths(t *testing.T) {
 	}
 }
 
-// A version-one cache survives a failed refresh, migrates on disk, and loads after restart.
-func TestVersionOneCacheSurvivesRefreshFailureAndRestart(t *testing.T) {
+// A cache from another version is dropped even while fresh, and the next fetch replaces it.
+func TestOtherCacheVersionIsRefetched(t *testing.T) {
 	f := newFeedFixture(t)
-	f.writeCache(t, "Cached", "")
-	data, err := os.ReadFile(f.file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var snap snapshot
-	if err := json.Unmarshal(data, &snap); err != nil {
-		t.Fatal(err)
-	}
-	snap.Version = 1
-	data, err = json.Marshal(snap)
+	data, err := json.Marshal(snapshot{
+		Version:  cacheVersion - 1,
+		Featured: feed[[]catalog.FeaturedServer]{Fetched: time.Now(), Value: []catalog.FeaturedServer{{Name: "Old"}}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(f.file, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.featured = func() ([]catalog.FeaturedServer, error) { return nil, errors.New("offline") }
-	for range 2 {
-		service := f.service()
-		servers, err := service.FeaturedServers(context.Background())
-		settle(service)
-		if err != nil || len(servers) != 1 || servers[0].Name != "Cached" || servers[0].Group != "featured" {
-			t.Fatalf("servers = %+v, err = %v", servers, err)
-		}
-		home, err := service.Home(context.Background())
-		settle(service)
-		if err != nil || home.RealmInvites != 3 {
-			t.Fatalf("home = %+v, err = %v", home, err)
-		}
+	f.featured = func() ([]catalog.FeaturedServer, error) { return []catalog.FeaturedServer{{Name: "Fresh"}}, nil }
+	service := f.service()
+	servers, err := service.FeaturedServers(context.Background())
+	settle(service)
+	if err != nil || len(servers) != 1 || servers[0].Name != "Fresh" {
+		t.Fatalf("servers = %+v, err = %v", servers, err)
 	}
-	data, err = os.ReadFile(f.file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &snap); err != nil || snap.Version != cacheVersion {
-		t.Fatalf("persisted version = %d, err = %v", snap.Version, err)
+	if cached := f.cachedFeatured(t); cached != "Fresh" {
+		t.Fatalf("cached server = %q", cached)
 	}
 }
 

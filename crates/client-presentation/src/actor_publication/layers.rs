@@ -1,8 +1,12 @@
 //! Composes actor layers in draw order and applies final visibility and cosmetic routes.
 use super::*;
 use crate::presentation::{
-    actors::ActorPresentationBatch, cape::CapeState, entity_layers::LayerPoseCache,
-    equipment::ActorEquipmentInput, skin_layers::ActorLayerCache, skin_rig::SkinRigCache,
+    actors::ActorPresentationBatch,
+    cape::CapeState,
+    entity_layers::LayerPoseCache,
+    equipment::{ActorEquipmentInput, RemoteEquipment},
+    skin_layers::ActorLayerCache,
+    skin_rig::SkinRigCache,
 };
 
 /// Sampled actor poses used by equipment, capes and skin layers.
@@ -35,9 +39,11 @@ impl<'a> LayerPoses<'a> {
 pub(super) struct LayerCaches<'a> {
     pub layer_poses: &'a mut LayerPoseCache,
     pub equipment: Option<&'a mut EquipmentRuntime>,
+    pub remote_equipment: &'a mut RemoteEquipment,
     pub cape_state: &'a mut CapeState,
     pub skin_layers: &'a mut ActorLayerCache,
     pub skin_rigs: &'a mut SkinRigCache,
+    pub profiler: Option<&'a RuntimeStageProfiler>,
 }
 
 /// Attaches equipment to unmasked poses, then masks the body before composing capes.
@@ -58,7 +64,7 @@ pub(super) fn attach(
         local_runtime_id,
         local_equipment: _,
         java_posed,
-        combat_visuals: _,
+        combat_visuals,
         local_emote_pose: _,
         remote_emote_poses: _,
         native_body_sampled,
@@ -69,53 +75,56 @@ pub(super) fn attach(
     let LayerCaches {
         layer_poses,
         mut equipment,
+        remote_equipment,
         cape_state,
         skin_layers,
         skin_rigs,
+        profiler,
     } = caches;
     let (partial_tick, delta_seconds, glint_settings) = frame;
+    let equipping = profiler.map(|profiler| profiler.time(RuntimeStage::ActorEquipment));
     let wearing_elytra = if let (Some(equipment), Some(stream)) = (equipment.as_deref_mut(), stream)
     {
         equipment_layers::attach(
             batch,
-            equipment,
+            (equipment, &mut *remote_equipment),
             stream,
             render_frame.as_deref_mut(),
             &poses,
             (partial_tick, delta_seconds, glint_settings, local_coverage),
-            |body, runtime_skin, render_frame| {
-                let runtime_id = body.input.identity.runtime_id;
-                let render_frame = render_frame?;
-                let layers = if let Some(pose) = poses.emote(runtime_id) {
-                    std::borrow::Cow::Borrowed(pose.render.as_slice())
-                } else if local_coverage && runtime_id == local_runtime_id {
-                    stream.authority().actor_ui_layers(runtime_id)?.render
-                } else {
-                    render_frame.layers_with_skin(runtime_id)?.render
-                };
-                Some(crate::presentation::entity_layers::controller_style(
+            |body, runtime_skin, layers| {
+                crate::presentation::entity_layers::controller_style(
                     body,
-                    &layers,
+                    layers,
                     artwork,
                     layer_poses,
                     runtime_skin,
-                ))
+                )
             },
         )
     } else {
         Default::default()
     };
+    drop(equipping);
+    let _layering = profiler.map(|profiler| profiler.time(RuntimeStage::ActorLayers));
     let mut layers_of = |runtime_id| {
         let render_frame = render_frame.as_mut()?;
-        let mut layers = if local_coverage && runtime_id == local_runtime_id {
-            stream?.authority().actor_ui_layers(runtime_id)?
+        let layers = if local_coverage && runtime_id == local_runtime_id {
+            Arc::new(stream?.authority().actor_ui_layers(runtime_id)?)
         } else {
             render_frame.layers_with_skin(runtime_id)?
         };
-        if let Some(pose) = poses.emote(runtime_id) {
-            layers.render = std::borrow::Cow::Borrowed(pose.render.as_slice());
-        }
-        Some(layers)
+        let Some(pose) = poses.emote(runtime_id) else {
+            return Some(layers);
+        };
+        Some(Arc::new(actor_animation::ActorRenderLayers {
+            render: std::borrow::Cow::Borrowed(pose.render.as_slice()),
+            // Composing controller layers reads no persona layers.
+            skin: std::borrow::Cow::Borrowed(&[]),
+            visibility: layers.visibility,
+            held_item_scale: layers.held_item_scale,
+            head_rotation: layers.head_rotation,
+        }))
     };
     // Equipment inherits animation poses before body-only visibility masks are applied.
     crate::presentation::entity_layers::apply_render_layers_cached(
@@ -125,6 +134,7 @@ pub(super) fn attach(
         layer_poses,
     );
     for submission in &mut batch.submissions {
+        submission.material.glint.select_profile(combat_visuals);
         if submission.material.state.is_some_and(|state| state.glint) {
             equipment_layers::animate_material_glint(submission, partial_tick, glint_settings);
         } else if submission.material.glint.texture == render_model::GlintTexture::Item {
@@ -204,15 +214,13 @@ pub(super) fn attach(
                 if layer != LAYER_MAIN_HAND && layer != LAYER_OFF_HAND && !is_armor_layer(layer) {
                     return None;
                 }
-                let remote;
-                let input = if draw.input.identity.runtime_id == local_runtime_id {
+                let equipment = equipment.as_deref_mut()?;
+                let location = location?;
+                let runtime_id = draw.input.identity.runtime_id;
+                let input = if runtime_id == local_runtime_id {
                     poses.local_equipment
                 } else {
-                    remote = crate::presentation::equipment::remote_input(
-                        stream,
-                        draw.input.identity.runtime_id,
-                    );
-                    &remote
+                    &*remote_equipment.resolve(stream, runtime_id)
                 };
                 let item = match layer {
                     LAYER_MAIN_HAND => input.main.as_ref(),
@@ -222,8 +230,6 @@ pub(super) fn attach(
                         .get(armor_slot_index(layer)?)
                         .and_then(Option::as_ref),
                 }?;
-                let equipment = equipment.as_deref_mut()?;
-                let location = location?;
                 if let Some(raster) =
                     equipment.trim_draw(item, artwork, location, draw, is_armor_layer(layer))
                 {
@@ -250,14 +256,24 @@ pub fn mod_actor_facts(
     }
 }
 
+/// What the drawn actors need from the effect passes after styling, learned while each is looked
+/// up, so a pass no actor needs is skipped whole.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct EffectNeeds {
+    pub burning: bool,
+    /// Some actor is not a player, and so may carry or wear a block.
+    pub carried_blocks: bool,
+}
+
 /// Applies cosmetic overlays before hiding body layers, leaving armor and held items visible.
 pub(super) fn apply_style_and_visibility(
     batch: &mut ActorPresentationBatch,
     stream: Option<&WorldStream>,
     style: Option<&ActorPresentationStyle>,
-) {
+) -> EffectNeeds {
+    let mut needs = EffectNeeds::default();
     if style.is_none() && stream.is_none() {
-        return;
+        return needs;
     }
     // Each submission's overlay and route depend only on itself, so one pass with one lookup
     // per run of an actor's adjacent layers matches separate style and visibility passes.
@@ -269,6 +285,11 @@ pub(super) fn apply_style_and_visibility(
             _ => {
                 let actor = stream.and_then(|stream| stream.authority().actor(identity.runtime_id));
                 looked_up = Some((identity.runtime_id, actor));
+                if let Some(actor) = actor {
+                    needs.burning |= actor.is_on_fire();
+                    needs.carried_blocks |=
+                        !matches!(actor.kind, protocol::ActorKind::Player { .. });
+                }
                 actor
             }
         };
@@ -296,4 +317,5 @@ pub(super) fn apply_style_and_visibility(
             submission.route = render_model::ActorRigRoute::NoDraw;
         }
     }
+    needs
 }

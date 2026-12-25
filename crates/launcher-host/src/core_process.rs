@@ -208,10 +208,10 @@ pub fn core_command_for_address(
 
 /// Drops any endpoint publication left behind by an earlier core.
 ///
-/// [`wait_for_core`] can only observe that the endpoint exists, so a stale
+/// [`wait_for_core`] cannot tell which core published the endpoint, so a stale
 /// publication would satisfy it immediately and the client would dial a socket
 /// nothing is listening on. Clearing it first means the wait observes the newly
-/// spawned core's own bind.
+/// spawned core's own endpoint.
 pub fn clear_stale_bridge_endpoint(socket_dir: &Path) -> Result<()> {
     let endpoint = bridge_endpoint_path(socket_dir);
     match fs::remove_file(&endpoint) {

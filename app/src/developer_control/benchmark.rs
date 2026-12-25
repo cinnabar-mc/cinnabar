@@ -29,7 +29,7 @@ pub(super) fn snapshot(world: &mut World) -> Result<Value, String> {
         "native_video_options": format!("{:?}", settings.video),
         "render_distance": settings.video.render_distance_chunks,
         "render_distance_blocks": usize::from(settings.video.render_distance_chunks) * world::SUB_CHUNK_SIDE,
-        "render_scale_percent": settings.video.render_scale_percent,
+        "render_scale_percent": crate::camera::dynamic_resolution::effective_percent(world),
     });
     let pacing = world.get_resource::<render::FramePacing>().map(|pacing| {
         json!({
@@ -54,8 +54,8 @@ pub(super) fn snapshot(world: &mut World) -> Result<Value, String> {
                 * 1000.
         });
     let distance = world
-        .get_resource::<crate::runtime::world::ClientWorld>()
-        .and_then(|client| client.stream.as_ref())
+        .get_resource::<session_world::ClientWorld>()
+        .and_then(|client| client.stream())
         .map(|stream| stream.render_distance_blocks());
     Ok(json!({
         "app": {"name": "cinnabar", "version": env!("CARGO_PKG_VERSION"), "commit": diagnostics::session::COMMIT},

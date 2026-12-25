@@ -120,7 +120,7 @@ fn assisted_riptide_release_keeps_its_charge_and_first_launch_input() {
                 .abs()
                 < 1e-3
         );
-        ticker.send_held_release(|_| Err(gameplay::BatchSendError::Full));
+        ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
         let input = gameplay::movement::physics_movement_input(
             [0.0, 1.0],
             0.0,

@@ -240,10 +240,8 @@ fn pinned_identity_projection_borrows_exact_text_with_one_allocation() {
     assert_eq!(identities.len(), records.len());
     let byte_range = bytes.as_ptr_range();
     for (index, (identity, record)) in identities.iter().zip(records.iter()).enumerate() {
-        assert_eq!(identity.sequential_id, record.sequential_id);
+        assert_eq!(*identity, RegistryIdentity::from(record));
         assert_eq!(identity.sequential_id as usize, index);
-        assert_eq!(identity.name, record.name.as_ref());
-        assert_eq!(identity.canonical_state, record.canonical_state.as_ref());
         assert!(byte_range.contains(&identity.name.as_ptr()));
         assert!(byte_range.contains(&identity.canonical_state.as_ptr()));
         assert_eq!(
@@ -309,6 +307,14 @@ fn identity_projection_checks_text_framing_without_decoding_state_facts() {
             identity::read_identities(&malformed, 2259),
             Err(AssetError::InvalidRegistryUtf8 { .. })
         ));
+    }
+    for offset in [45, 46, 51, 92] {
+        let mut reserved = bytes.clone();
+        reserved[offset] = 0xff;
+        assert!(
+            identity::read_identities(&reserved, 2259).is_err(),
+            "offset {offset}"
+        );
     }
     assert!(identity::read_identities(&bytes, 0).is_err());
     assert!(identity::read_identities(&bytes[..bytes.len() - 1], 2259).is_err());
