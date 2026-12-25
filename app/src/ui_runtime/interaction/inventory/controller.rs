@@ -227,12 +227,13 @@ pub(crate) fn drive_container(
     }
 
     let screen = InventoryScreen::of_runtime(player, runtime);
+    let hit = at.and_then(|gui| presentation.engine_container_hit(gui));
     // X and Y act on stacks only, so they never press a button or tab under the cursor.
-    let on_control = screen == InventoryScreen::Book
-        || at
-            .and_then(|gui| presentation.engine_container_hit(gui))
-            .is_some_and(|hit| !hit.is_item_cell());
-    let quick_move = input.quick_move && !on_control && !input.take_all.held;
+    let on_control = screen == InventoryScreen::Book || hit.is_some_and(|hit| !hit.is_item_cell());
+    // Y over a cell would delete a held stack on the creative catalog, or move the cell's own.
+    let holding_over_cell =
+        hit.is_some() && runtime.inventory_ledger(player).cursor_stack().is_some();
+    let quick_move = input.quick_move && !on_control && !holding_over_cell && !input.take_all.held;
     PointerEdges {
         primary_pressed: input.take_all.pressed || quick_move,
         primary_released: input.take_all.released || quick_move,

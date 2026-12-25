@@ -790,8 +790,8 @@ Chat and HUD text:
     LT and RT, on-screen text entry and mod overlays have no controller path, and on the item grid's
     empty background X (`clear_hotbar_or_remove_one`) and Y (`container_reset_held`) do nothing with
     the held stack. Unverified against vanilla: the stick deadzone, where the cursor starts, how it
-    is layered and splitting by holding A. No physical controller or side-by-side capture has been
-    compared.
+    is layered, splitting by holding A and Y over a cell doing nothing while a stack is held. No
+    physical controller or side-by-side capture has been compared.
   - Controller Start: physical controller acceptance and vanilla's handling of a rebound Start are
     unverified.
   - Screen input goes to the scene on top when the frame began. That is Cinnabar's choice: where the

@@ -60,6 +60,9 @@ pub struct ScreenFocus {
     pub draws_cursor: bool,
 }
 
+/// Each frame replaces it whole from the open menu and UI, with or without a session.
+impl session_scope::ProcessScoped for ScreenFocus {}
+
 /// Menu-configured controls sampled by the shell for gameplay consumers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Resource)]
 pub struct GameplayScreenControls {

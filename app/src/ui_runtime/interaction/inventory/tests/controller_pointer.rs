@@ -9,6 +9,11 @@ use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent, Network
 use semantic_input::{InputMode, PhysicalControl};
 use ui_screens::container_actions::SEARCH_TAB;
 
+/// The creative fixture's first group head on its Construction tab, after six loose items.
+const GROUP_HEAD: u16 = 6;
+/// The catalog group that head folds.
+const HEADED_GROUP: u32 = 4;
+
 struct Harness {
     app: App,
     window: Entity,
@@ -72,8 +77,8 @@ impl Harness {
         Self::new((app, window))
     }
 
-    /// The creative inventory drawn with its five item tabs, a catalog that shows its first entry
-    /// and a patch of the item grid's empty background.
+    /// The creative inventory drawn with its five item tabs, a catalog that shows its first entry,
+    /// the entry at `GROUP_HEAD` and a patch of the item grid's empty background.
     fn creative() -> Self {
         let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
         let mut runtime = client_ui::test_support::creative_with(&mut player, 64);
@@ -116,12 +121,16 @@ impl Harness {
                 }},
             ],
         }});
+        let head = serde_json::json!({"head": {
+            "type": "button", "size": [18, 18], "offset": [60, -10],
+            "collection_scope": "recipe_book", "collection_index": GROUP_HEAD,
+        }});
         let background = serde_json::json!({"background": {
             "type": "input_panel", "size": [20, 20], "offset": [40, 30],
             "button_mappings": [{"from_button_id": "button.menu_select",
                 "to_button_id": "button.destroy_selection", "mapping_type": "pressed"}],
         }});
-        let extra: Vec<_> = tabs.chain([catalog, background]).collect();
+        let extra: Vec<_> = tabs.chain([catalog, head, background]).collect();
         let view = presentation_with_controls(&player, &runtime, &extra);
         Self::new(ordered::inventory_app(player, runtime, view, Vec2::ONE))
     }
@@ -461,6 +470,45 @@ fn only_a_deletes_the_held_stack_on_the_item_grid() {
     assert_eq!(creative.held(), 64);
     creative.tap(GamepadButton::South);
     assert_eq!(creative.held(), 0);
+}
+
+/// A quick move on the catalog deletes a held stack, so Y must not start one.
+#[test]
+fn y_keeps_the_held_stack_on_a_catalog_item_and_a_group_head() {
+    let item = InventoryCellHit::RecipeBook(0);
+    let head = InventoryCellHit::RecipeBook(GROUP_HEAD);
+    let mut creative = Harness::creative();
+    creative.aim_control(InventoryCellHit::CreativeTab(0));
+    creative.tap(GamepadButton::South);
+    creative.aim_control(item);
+    creative.tap(GamepadButton::South);
+    assert_eq!(creative.held(), 64);
+    for entry in [item, head] {
+        creative.aim_control(entry);
+        creative.tap(GamepadButton::North);
+        assert_eq!(creative.held(), 64, "{entry:?}");
+    }
+    creative.tap(GamepadButton::South);
+    assert_eq!(creative.held(), 0);
+    // With nothing held the same entry unfolds, so it is a group's head.
+    let unfolded = |creative: &Harness| {
+        let state = creative.runtime().screen_state();
+        state.creative_expanded.contains(&HEADED_GROUP)
+    };
+    assert!(!unfolded(&creative));
+    creative.tap(GamepadButton::South);
+    assert!(unfolded(&creative));
+}
+
+#[test]
+fn y_leaves_the_stack_in_a_slot_while_another_is_held() {
+    let mut chest = Harness::server_window(8, protocol::WINDOW_TYPE_CONTAINER, 27);
+    chest.aim(InventoryCellHit::Player(0));
+    chest.tap(GamepadButton::West);
+    assert_eq!((chest.slot(0), chest.held()), (4, 4));
+    chest.tap(GamepadButton::North);
+    assert_eq!((chest.slot(0), chest.held()), (4, 4));
+    assert_eq!(chest.count(InventoryTarget::Storage(0)), 0);
 }
 
 #[test]
