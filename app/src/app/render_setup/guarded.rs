@@ -10,10 +10,10 @@ use super::device::{
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_apis, try_candidates,
-    with_recovery, with_video_fallback,
+    Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
+    try_apis, try_candidates, with_recovery, with_video_fallback,
 };
-use crate::runtime::shutdown::FatalError;
+use crate::app::startup::world::WorldReady;
 use anyhow::{Context, Result};
 use bevy::{
     app::OnAppExitSystems,
@@ -30,6 +30,7 @@ use bevy::{
 };
 use launcher::graphics_backend::{Backend, Platform, candidates};
 use launcher_host::renderer_startup::StartupGuard;
+use session_world::FatalError;
 
 /// The startup guard and the worker, if any, that is saving the working renderer with it.
 #[derive(Resource)]
@@ -52,6 +53,25 @@ impl RendererGuard {
             let _ = worker.join();
         }
         change(&mut self.guard.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// The adapters startup found and the one it settled on.
+#[derive(Resource, Clone, Debug)]
+pub(crate) struct RendererSelection {
+    /// Every adapter of every probed API, including incompatible ones.
+    pub adapters: Vec<wgpu::AdapterInfo>,
+    pub chosen: wgpu::AdapterInfo,
+    /// The requested API, the API in use, why, and how driver rules affected Auto.
+    pub reason: String,
+}
+
+impl session_scope::ProcessScoped for RendererSelection {}
+
+/// Adds an adapter once, since a retry probes the same API again.
+fn list_adapter(listed: &mut Vec<wgpu::AdapterInfo>, info: wgpu::AdapterInfo) {
+    if !listed.contains(&info) {
+        listed.push(info);
     }
 }
 
@@ -101,7 +121,9 @@ pub(super) fn render_plugin(
     let software = force_fallback(&settings);
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
-    let ((creation, chosen), fallback) = with_video_fallback(
+    let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
+    let drivers = std::cell::RefCell::new(FlaggedDrivers::default());
+    let ((creation, chosen, info), fallback) = with_video_fallback(
         environment.is_some(),
         video,
         crashed,
@@ -157,6 +179,7 @@ pub(super) fn render_plugin(
                         }
                         let mut found = Vec::new();
                         for adapter in native {
+                            list_adapter(&mut listed.borrow_mut(), adapter.get_info());
                             if let Err(error) = meets_requirements(&adapter) {
                                 failures.push(format!(
                                     "{} ({backend:?}): {error:#}",
@@ -168,21 +191,19 @@ pub(super) fn render_plugin(
                                 ));
                                 continue;
                             }
-                            let candidate = Candidate {
+                            let mut candidate = Candidate {
                                 backend,
                                 identity: identity(&adapter),
                                 device_type: adapter.get_info().device_type,
+                                driver_rule: None,
                                 native: (instance.clone(), adapter),
                             };
-                            if eligible(
-                                &candidate,
-                                platform,
-                                requested_name.as_deref(),
-                                software,
-                                explicit,
-                            ) {
-                                found.push(candidate);
+                            if !matches_request(&candidate, requested_name.as_deref(), software) {
+                                continue;
                             }
+                            drivers.borrow_mut().flag(&mut candidate, platform, explicit);
+                            failures.extend(candidate.driver_rule.clone());
+                            found.push(candidate);
                         }
                         Ok(found)
                     });
@@ -196,11 +217,25 @@ pub(super) fn render_plugin(
                 }
                 rank(&mut adapters, platform, settings.power_preference);
                 try_candidates(adapters, guard, explicit, |candidate| {
+                    drivers.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
+                    let info = adapter.get_info();
+                    if backend == Backend::Dx12 {
+                        let fxc = matches!(compiler, wgpu::Dx12Compiler::Fxc)
+                            || render::device_settings::software_adapter_requires_fxc(
+                                &compiler,
+                                &info,
+                            );
+                        log(format_args!(
+                            "{} {}",
+                            render_api::DX12_COMPILER_LOG,
+                            if fxc { "fxc" } else { "dxc" }
+                        ));
+                    }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
-                        .map(|creation| (creation, backend))
+                        .map(|creation| (creation, backend, info))
                 })
                 })
                 .with_context(|| {
@@ -208,7 +243,7 @@ pub(super) fn render_plugin(
                         "No compatible graphics adapter could be initialized".to_owned()
                     } else {
                         format!(
-                            "Graphics adapters lack required capabilities: {}",
+                            "No usable graphics adapter: {}",
                             failures.join("; ")
                         )
                     }
@@ -216,11 +251,21 @@ pub(super) fn render_plugin(
             })
         },
     )?;
-    log(format_args!(
-        "{}",
-        summary(environment.as_deref(), video, chosen, fallback.as_ref())
-    ));
-    install_guard(app, guard);
+    let reason = summary(
+        environment.as_deref(),
+        video,
+        chosen,
+        fallback.as_ref(),
+        &drivers.into_inner(),
+    );
+    log(format_args!("{reason}"));
+    app.insert_resource(RendererSelection {
+        adapters: listed.into_inner(),
+        chosen: info,
+        reason,
+    });
+    let automatic = environment.is_none() && (video.is_none() || fallback.is_some());
+    install_guard(app, guard, platform == Platform::Android && automatic);
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
     } else if environment.is_none() {
@@ -308,9 +353,16 @@ fn show_fallback_notice(
 }
 
 /// Tracks presentation and device loss before cancelling controlled exits during teardown.
-fn install_guard(app: &mut App, guard: StartupGuard) {
+/// `through_warmup` keeps the attempt pending until the world pipelines behind the menu have
+/// compiled too, since an Android driver can end the process there.
+fn install_guard(app: &mut App, guard: StartupGuard, through_warmup: bool) {
+    let mark = if through_warmup {
+        mark_presented.run_if(warmup_settled)
+    } else {
+        mark_presented.into_configs()
+    };
     app.insert_resource(RendererGuard::new(guard))
-        .add_systems(Update, (mark_presented, record_device_loss).chain())
+        .add_systems(Update, (mark, record_device_loss).chain())
         .add_systems(Last, cancel_on_exit.in_set(OnAppExitSystems));
 }
 
@@ -424,6 +476,23 @@ async fn create_renderer(
     ))
 }
 
+/// Whether the world's pipelines have finished compiling. Readiness trails the render world by up
+/// to two updates, so it must hold for one more once the last world resources are installed.
+fn warmup_settled(
+    world: Option<Res<WorldReady>>,
+    pipelines: Option<Res<render_scene::PipelineWarmupReadiness>>,
+    mut ready_updates: Local<u8>,
+) -> bool {
+    const SETTLED_UPDATES: u8 = 3;
+    let ready = world.is_some() && pipelines.is_some_and(|pipelines| pipelines.is_ready());
+    *ready_updates = if ready {
+        ready_updates.saturating_add(1)
+    } else {
+        0
+    };
+    *ready_updates >= SETTLED_UPDATES
+}
+
 /// Clears the guard after a GPU-completed primary-window presentation. The save syncs files to
 /// storage (a full flush on macOS, tens of milliseconds), so it runs on a worker.
 fn mark_presented(
@@ -444,7 +513,7 @@ fn mark_presented(
             .presented();
         match result {
             Ok(()) => log(format_args!(
-                "Renderer first frame completed {:.1} ms after launch; saved working backend and adapter",
+                "Renderer startup confirmed {:.1} ms after launch; saved working backend and adapter",
                 elapsed.as_secs_f64() * 1e3
             )),
             Err(error) => log(format_args!(

@@ -22,22 +22,22 @@ fn diagonal_change_invalidates_ao_dependents() {
     let mut stream = stream();
     let source = SubChunkKey::new(0, 0, 0, 0);
     let dependent = SubChunkKey::new(0, 1, 1, 0);
-    stream.resident.insert(dependent);
+    stream.residency.resident.insert(dependent);
     let generation = stream.mark_dirty_exact(dependent, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         dependent,
         generation,
         MeshDependencyMask::new(true, false),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.mark_changed(source, Instant::now());
 
     assert_ne!(
-        stream.revisions.dirty(dependent).unwrap().revision,
+        stream.mesh.revisions.dirty(dependent).unwrap().revision,
         generation
     );
-    assert!(stream.mesh_jobs.pending.contains_key(&dependent));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&dependent));
 }
 
 #[test]
@@ -45,22 +45,22 @@ fn horizontal_corner_change_invalidates_liquid_dependent() {
     let mut stream = stream();
     let source = SubChunkKey::new(0, 0, 0, 0);
     let dependent = SubChunkKey::new(0, 1, 0, 1);
-    stream.resident.insert(dependent);
+    stream.residency.resident.insert(dependent);
     let generation = stream.mark_dirty_exact(dependent, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         dependent,
         generation,
         MeshDependencyMask::new(false, true),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.mark_changed(source, Instant::now());
 
     assert_ne!(
-        stream.revisions.dirty(dependent).unwrap().revision,
+        stream.mesh.revisions.dirty(dependent).unwrap().revision,
         generation
     );
-    assert!(stream.mesh_jobs.pending.contains_key(&dependent));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&dependent));
 }
 
 /// Neighbour data cannot change geometry in an absent slot; explicit source removal still runs.
@@ -69,14 +69,14 @@ fn absent_neighbours_do_not_queue_empty_removals() {
     let mut stream = stream();
     let source = SubChunkKey::new(0, 0, 0, 0);
     stream.mark_changed(source, Instant::now());
-    assert_eq!(stream.mesh_jobs.pending.len(), 1);
-    assert!(stream.mesh_jobs.pending.contains_key(&source));
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 1);
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&source));
     stream.dispatch_mesh_jobs([0.0; 3], 1);
     assert!(matches!(
         stream.pop_mesh_change(),
         Some(super::WorldMeshChange::Remove { key, .. }) if key == source
     ));
-    assert!(stream.mesh_jobs.pending.is_empty());
+    assert!(stream.mesh.mesh_jobs.pending.is_empty());
 }
 
 #[test]
@@ -84,22 +84,22 @@ fn liquid_dependency_skips_vertical_corner_outside_sample_set() {
     let mut stream = stream();
     let source = SubChunkKey::new(0, 0, 0, 0);
     let outside = SubChunkKey::new(0, 1, 1, 1);
-    stream.resident.insert(outside);
+    stream.residency.resident.insert(outside);
     let generation = stream.mark_dirty_exact(outside, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         outside,
         generation,
         MeshDependencyMask::new(false, true),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.mark_changed(source, Instant::now());
 
     assert_eq!(
-        stream.revisions.dirty(outside).unwrap().revision,
+        stream.mesh.revisions.dirty(outside).unwrap().revision,
         generation
     );
-    assert!(!stream.mesh_jobs.pending.contains_key(&outside));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&outside));
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn face_only_target_skips_diagonal_but_face_neighbour_still_dirties() {
     let diagonal = SubChunkKey::new(0, 1, 0, 1);
     let face = SubChunkKey::new(0, 1, 0, 0);
     for target in [diagonal, face] {
-        stream.resident.insert(target);
+        stream.residency.resident.insert(target);
         let generation = stream.mark_dirty_exact(target, Instant::now());
         assert!(stream.register_mesh_dependency_mask(
             target,
@@ -117,22 +117,22 @@ fn face_only_target_skips_diagonal_but_face_neighbour_still_dirties() {
             MeshDependencyMask::default(),
         ));
     }
-    let diagonal_generation = stream.revisions.dirty(diagonal).unwrap().revision;
-    let face_generation = stream.revisions.dirty(face).unwrap().revision;
-    stream.mesh_jobs.pending.clear();
+    let diagonal_generation = stream.mesh.revisions.dirty(diagonal).unwrap().revision;
+    let face_generation = stream.mesh.revisions.dirty(face).unwrap().revision;
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.mark_changed(source, Instant::now());
 
     assert_eq!(
-        stream.revisions.dirty(diagonal).unwrap().revision,
+        stream.mesh.revisions.dirty(diagonal).unwrap().revision,
         diagonal_generation
     );
-    assert!(!stream.mesh_jobs.pending.contains_key(&diagonal));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&diagonal));
     assert_ne!(
-        stream.revisions.dirty(face).unwrap().revision,
+        stream.mesh.revisions.dirty(face).unwrap().revision,
         face_generation
     );
-    assert!(stream.mesh_jobs.pending.contains_key(&face));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&face));
 }
 
 #[test]
@@ -141,7 +141,7 @@ fn adding_and_removing_snow_above_face_only_grass_invalidates_lower_subchunk() {
     // Grass at local y=15 samples a snow block at y=0 in the subchunk above.
     let grass = SubChunkKey::new(0, 0, 0, 0);
     let snow = SubChunkKey::new(0, 0, 1, 0);
-    stream.resident.insert(grass);
+    stream.residency.resident.insert(grass);
     let now = Instant::now();
     let mut generation = stream.mark_dirty_exact(grass, now);
     for _mutation in ["add snow", "remove snow"] {
@@ -150,11 +150,11 @@ fn adding_and_removing_snow_above_face_only_grass_invalidates_lower_subchunk() {
             generation,
             MeshDependencyMask::default()
         ));
-        stream.mesh_jobs.pending.clear();
+        stream.mesh.mesh_jobs.pending.clear();
         stream.mark_live_mutation_changed(snow, now, false);
-        let revised = stream.revisions.dirty(grass).unwrap().revision;
+        let revised = stream.mesh.revisions.dirty(grass).unwrap().revision;
         assert_ne!(revised, generation);
-        assert!(stream.mesh_jobs.pending.contains_key(&grass));
+        assert!(stream.mesh.mesh_jobs.pending.contains_key(&grass));
         generation = revised;
     }
 }
@@ -164,8 +164,8 @@ fn rapid_liquid_changes_coalesce_latest_generation_and_oldest_since() {
     let mut stream = stream();
     let source = SubChunkKey::new(0, 0, 0, 0);
     let dependent = SubChunkKey::new(0, 1, 0, 1);
-    stream.resident.extend(source.mesh_dependents());
-    stream.resident.insert(dependent);
+    stream.residency.resident.extend(source.mesh_dependents());
+    stream.residency.resident.insert(dependent);
     let registered_at = Instant::now();
     let registered = stream.mark_dirty_exact(dependent, registered_at);
     assert!(stream.register_mesh_dependency_mask(
@@ -173,31 +173,31 @@ fn rapid_liquid_changes_coalesce_latest_generation_and_oldest_since() {
         registered,
         MeshDependencyMask::new(false, true),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     let first_at = Instant::now();
 
-    let before_first = stream.revisions.next_revision;
+    let before_first = stream.mesh.revisions.next_revision;
     stream.mark_changed_sources([source, source], first_at);
     assert_eq!(
-        stream.revisions.next_revision - before_first,
+        stream.mesh.revisions.next_revision - before_first,
         8,
         "duplicate sources must assign one revision per deduplicated dirty target"
     );
-    let first = stream.mesh_jobs.pending[&dependent];
+    let first = stream.mesh.mesh_jobs.pending[&dependent];
     let second_at = first_at + std::time::Duration::from_millis(5);
-    let before_second = stream.revisions.next_revision;
+    let before_second = stream.mesh.revisions.next_revision;
     stream.mark_changed_sources([source, source], second_at);
     assert_eq!(
-        stream.revisions.next_revision - before_second,
+        stream.mesh.revisions.next_revision - before_second,
         0,
         "pending snapshots must coalesce repeated invalidations"
     );
-    let second = stream.mesh_jobs.pending[&dependent];
+    let second = stream.mesh.mesh_jobs.pending[&dependent];
 
     assert_eq!(first.revision, second.revision);
     assert_eq!(
         second.revision,
-        stream.revisions.dirty(dependent).unwrap().revision
+        stream.mesh.revisions.dirty(dependent).unwrap().revision
     );
     assert_eq!(first.since, registered_at);
     assert_eq!(second.since, registered_at);
@@ -208,22 +208,22 @@ fn known_empty_mask_skips_diagonal_change() {
     let mut stream = stream();
     let source = SubChunkKey::new(0, 0, 0, 0);
     let diagonal = SubChunkKey::new(0, 1, 1, 0);
-    stream.resident.insert(diagonal);
+    stream.residency.resident.insert(diagonal);
     let generation = stream.mark_dirty_exact(diagonal, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         diagonal,
         generation,
         MeshDependencyMask::default(),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.mark_changed(source, Instant::now());
 
     assert_eq!(
-        stream.revisions.dirty(diagonal).unwrap().revision,
+        stream.mesh.revisions.dirty(diagonal).unwrap().revision,
         generation
     );
-    assert!(!stream.mesh_jobs.pending.contains_key(&diagonal));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&diagonal));
 }
 
 #[test]
@@ -231,11 +231,11 @@ fn unknown_new_mask_dirties_diagonal_conservatively() {
     let mut stream = stream();
     let source = SubChunkKey::new(0, 0, 0, 0);
     let diagonal = SubChunkKey::new(0, 1, 1, 0);
-    stream.resident.insert(diagonal);
+    stream.residency.resident.insert(diagonal);
 
     stream.mark_changed(source, Instant::now());
 
-    assert!(stream.mesh_jobs.pending.contains_key(&diagonal));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&diagonal));
 }
 
 #[test]
@@ -256,24 +256,27 @@ fn inline_full_column_change_invalidates_registered_corner_dependency() {
         .authority
         .commit_level_chunk(source.chunk(), decoded)
         .unwrap();
-    stream.resident.insert(source);
-    stream.resident.insert(corner);
+    stream.residency.resident.insert(source);
+    stream.residency.resident.insert(corner);
     let generation = stream.mark_dirty_exact(corner, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         corner,
         generation,
         MeshDependencyMask::new(true, false),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.submit(1, super::inline_air_event(0)).unwrap();
     super::complete_pending_decode_jobs(&mut stream);
 
-    assert_ne!(stream.revisions.dirty(corner).unwrap().revision, generation);
-    assert!(stream.mesh_jobs.pending.contains_key(&corner));
+    assert_ne!(
+        stream.mesh.revisions.dirty(corner).unwrap().revision,
+        generation
+    );
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&corner));
     assert_eq!(
-        stream.revisions.next_revision - generation,
-        stream.mesh_jobs.pending.len() as u64,
+        stream.mesh.revisions.next_revision - generation,
+        stream.mesh.mesh_jobs.pending.len() as u64,
         "one inline batch must assign exactly one revision per dirty target"
     );
 }
@@ -296,25 +299,25 @@ fn known_air_removal_replaces_stale_mask_and_skips_neighbour_changes() {
         .authority
         .commit_level_chunk(target.chunk(), decoded)
         .unwrap();
-    stream.resident.insert(target);
+    stream.residency.resident.insert(target);
     let stale_generation = stream.mark_dirty_exact(target, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         target,
         stale_generation,
         MeshDependencyMask::new(true, true),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.submit(1, super::inline_air_event(target.x)).unwrap();
     super::complete_pending_decode_jobs(&mut stream);
 
-    assert!(stream.known_air.contains(&target));
+    assert!(stream.residency.known_air.contains(&target));
     assert_eq!(
         stream.mesh_dependency_mask(target),
         None,
         "transitioning to known air must clear the stale non-empty mask"
     );
-    let empty_generation = stream.revisions.dirty(target).unwrap().revision;
+    let empty_generation = stream.mesh.revisions.dirty(target).unwrap().revision;
     stream.dispatch_mesh_jobs([24.0, -56.0, 8.0], 1);
     assert_eq!(
         stream.mesh_dependency_mask(target),
@@ -325,16 +328,16 @@ fn known_air_removal_replaces_stale_mask_and_skips_neighbour_changes() {
     stream.mark_changed(diagonal_source, Instant::now());
 
     assert_eq!(
-        stream.revisions.dirty(target).unwrap().revision,
+        stream.mesh.revisions.dirty(target).unwrap().revision,
         empty_generation
     );
-    assert!(!stream.mesh_jobs.pending.contains_key(&target));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&target));
     stream.mark_changed(SubChunkKey::new(0, 0, -4, 0), Instant::now());
-    assert!(!stream.mesh_jobs.pending.contains_key(&target));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&target));
     stream.mark_changed(target, Instant::now());
-    assert!(stream.mesh_jobs.pending.contains_key(&target));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&target));
     assert_ne!(
-        stream.revisions.dirty(target).unwrap().revision,
+        stream.mesh.revisions.dirty(target).unwrap().revision,
         empty_generation
     );
 }
@@ -343,7 +346,7 @@ fn known_air_removal_replaces_stale_mask_and_skips_neighbour_changes() {
 fn mask_generation_replacement() {
     let mut stream = stream();
     let key = SubChunkKey::new(0, 3, 4, 5);
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     let first = stream.mark_dirty_exact(key, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         key,
@@ -367,7 +370,7 @@ fn mask_generation_replacement() {
 fn stale_mask_rejection() {
     let mut stream = stream();
     let key = SubChunkKey::new(0, 3, 4, 5);
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     let stale = stream.mark_dirty_exact(key, Instant::now());
     let current = stream.mark_dirty_exact(key, Instant::now());
 
@@ -396,9 +399,12 @@ fn dependency_masks_follow_blocks_and_assets_instead_of_mesh_revisions() {
     let generation = stream.mark_dirty_exact(key, now);
     let mask = MeshDependencyMask::default();
     assert!(stream.register_mesh_dependency_mask(key, generation, mask));
-    stream.mesh_jobs.clear_queued();
+    stream.mesh.mesh_jobs.clear_queued();
     stream.mark_changed(SubChunkKey::new(0, 1, 0, 0), now);
-    assert_ne!(stream.revisions.dirty(key).unwrap().revision, generation);
+    assert_ne!(
+        stream.mesh.revisions.dirty(key).unwrap().revision,
+        generation
+    );
     assert_eq!(stream.current_mesh_dependency_mask(key), Some(mask));
 
     stream
@@ -406,7 +412,7 @@ fn dependency_masks_follow_blocks_and_assets_instead_of_mesh_revisions() {
         .commit_sub_chunk(key, super::uniform_sub_chunk(8))
         .unwrap();
     assert_eq!(stream.current_mesh_dependency_mask(key), None);
-    let generation = stream.revisions.dirty(key).unwrap().revision;
+    let generation = stream.mesh.revisions.dirty(key).unwrap().revision;
     assert!(stream.register_mesh_dependency_mask(key, generation, mask));
     let old_assets = std::sync::Arc::downgrade(stream.authority.runtime_assets());
     stream.reload_resource_assets(std::sync::Arc::new(assets::RuntimeAssets::diagnostic()));
@@ -455,17 +461,17 @@ fn block_changes_remesh_only_the_neighbours_their_cells_border() {
     let east = SubChunkKey::new(0, 1, 0, 0);
     let diagonal = SubChunkKey::new(0, 1, 1, 0);
     for key in [source, east, diagonal] {
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
     }
     let now = Instant::now();
     stream.mark_block_mutation_changed(source, now, false, NeighbourReach::of_cell(8, 8, 8), &[]);
-    assert!(stream.mesh_jobs.pending.contains_key(&source));
-    assert!(!stream.mesh_jobs.pending.contains_key(&east));
-    assert!(!stream.mesh_jobs.pending.contains_key(&diagonal));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&source));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&east));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&diagonal));
 
     stream.mark_block_mutation_changed(source, now, false, NeighbourReach::of_cell(15, 8, 8), &[]);
-    assert!(stream.mesh_jobs.pending.contains_key(&east));
-    assert!(!stream.mesh_jobs.pending.contains_key(&diagonal));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&east));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&diagonal));
 }
 
 /// Leaf depth reads a neighbouring leaf's own neighbours, so a change two cells from a face
@@ -477,18 +483,18 @@ fn block_changes_two_cells_from_a_face_remesh_the_neighbour_across_it() {
     let west = SubChunkKey::new(0, -1, 0, 0);
     let east = SubChunkKey::new(0, 1, 0, 0);
     for key in [source, west, east] {
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
     }
     let now = Instant::now();
     stream.mark_block_mutation_changed(source, now, false, NeighbourReach::of_cell(2, 8, 8), &[]);
-    assert!(!stream.mesh_jobs.pending.contains_key(&west));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&west));
 
     stream.mark_block_mutation_changed(source, now, false, NeighbourReach::of_cell(1, 8, 8), &[]);
-    assert!(stream.mesh_jobs.pending.contains_key(&west));
-    assert!(!stream.mesh_jobs.pending.contains_key(&east));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&west));
+    assert!(!stream.mesh.mesh_jobs.pending.contains_key(&east));
 
     stream.mark_block_mutation_changed(source, now, false, NeighbourReach::of_cell(14, 8, 8), &[]);
-    assert!(stream.mesh_jobs.pending.contains_key(&east));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&east));
 }
 
 /// Air (0), twin cubes 1 and 2 with identical visuals and light, and a visibly different cube 3.
@@ -580,7 +586,7 @@ fn check_equivalent_state_change(states: Option<Vec<u32>>, neutral: bool) {
             .authority
             .commit_sub_chunk(key, super::uniform_sub_chunk(id))
             .unwrap();
-        stream.resident.insert(key);
+        stream.residency.resident.insert(key);
     }
     let update = |stream: &mut WorldStream, id| {
         let mutation = world::ChunkStore::prepare_sub_chunk_blocks(
@@ -603,7 +609,7 @@ fn check_equivalent_state_change(states: Option<Vec<u32>>, neutral: bool) {
     };
 
     if let Some(states) = states {
-        stream.surface_rules = std::sync::Arc::from([meshing::surface::SurfaceRule {
+        stream.mesh_inputs.surface_rules = std::sync::Arc::from([meshing::surface::SurfaceRule {
             states,
             border: 16,
             clauses: vec![],
@@ -611,17 +617,17 @@ fn check_equivalent_state_change(states: Option<Vec<u32>>, neutral: bool) {
     }
     update(&mut stream, 2);
     if neutral {
-        assert!(stream.mesh_jobs.pending.is_empty());
-        assert!(stream.revisions.dirty(source).is_none());
-        assert!(stream.revisions.dirty(east).is_none());
+        assert!(stream.mesh.mesh_jobs.pending.is_empty());
+        assert!(stream.mesh.revisions.dirty(source).is_none());
+        assert!(stream.mesh.revisions.dirty(east).is_none());
     } else {
-        assert!(stream.mesh_jobs.pending.contains_key(&source));
-        assert!(stream.mesh_jobs.pending.contains_key(&east));
+        assert!(stream.mesh.mesh_jobs.pending.contains_key(&source));
+        assert!(stream.mesh.mesh_jobs.pending.contains_key(&east));
     }
 
     update(&mut stream, 3);
-    assert!(stream.mesh_jobs.pending.contains_key(&source));
-    assert!(stream.mesh_jobs.pending.contains_key(&east));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&source));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&east));
 }
 
 #[test]
@@ -644,7 +650,7 @@ fn surface_snapshot_preserves_authoritative_empty_neighbours() {
     let key = SubChunkKey::new(0, 0, 0, 0);
     let neighbour = SubChunkKey::new(0, 1, 0, 0);
     let center = std::sync::Arc::new(super::uniform_sub_chunk(7));
-    stream.surface_rules = std::sync::Arc::from([SurfaceRule {
+    stream.mesh_inputs.surface_rules = std::sync::Arc::from([SurfaceRule {
         states: vec![7],
         border: 16,
         clauses: vec![CoverageClause {
@@ -657,13 +663,13 @@ fn surface_snapshot_preserves_authoritative_empty_neighbours() {
     }]);
     let missing = stream.mesh_snapshot(key, center.clone(), Default::default());
     assert_eq!(
-        stream.surface_rules[0]
+        stream.mesh_inputs.surface_rules[0]
             .coverage(
                 &mut meshing::surface::Neighbours::new(
-                    &stream.surface_rules[0],
+                    &stream.mesh_inputs.surface_rules[0],
                     &missing.neighbourhood(),
                     [15, 8, 8],
-                    stream.classifier.air_network_id()
+                    stream.mesh_inputs.classifier.air_network_id()
                 ),
                 meshing::Face::PositiveZ
             )
@@ -681,13 +687,13 @@ fn surface_snapshot_preserves_authoritative_empty_neighbours() {
             .has_no_storages()
     );
     assert_eq!(
-        stream.surface_rules[0]
+        stream.mesh_inputs.surface_rules[0]
             .coverage(
                 &mut meshing::surface::Neighbours::new(
-                    &stream.surface_rules[0],
+                    &stream.mesh_inputs.surface_rules[0],
                     &known.neighbourhood(),
                     [15, 8, 8],
-                    stream.classifier.air_network_id()
+                    stream.mesh_inputs.classifier.air_network_id()
                 ),
                 meshing::Face::PositiveZ
             )

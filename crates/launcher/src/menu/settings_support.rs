@@ -19,6 +19,8 @@ pub enum SupportDialog {
 pub enum SupportAction {
     Open(SupportLink),
     Dialog(SupportDialog),
+    /// Copies the redacted performance report the app assembles.
+    CopyPerformanceReport,
 }
 
 impl SupportLink {

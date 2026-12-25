@@ -1,11 +1,12 @@
+use actor_animation::ActorClipEffects;
 use bevy::prelude::IntoScheduleConfigs;
 use std::sync::Arc;
 
 use assets::{NetworkIdMode, RuntimeIconCatalog};
 use bevy::camera::Projection;
 use bevy::prelude::{
-    App, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time, Transform,
-    Update, With, resource_exists,
+    App, DetectChanges, DetectChangesMut, Local, MessageReader, Query, Res, ResMut, Resource, Time,
+    Transform, Update, With, resource_exists,
 };
 use chunk_pipeline::WorldStream;
 use client_world::{ActorStatusNotice, CommittedParticleEvent};
@@ -21,23 +22,24 @@ use protocol::{ActorStatusKind, ParticleEvent, SpawnParticleEffectEvent};
 use render_scene::{
     ParticleGpuFrame, ParticleSimulation, RainSplashQueue, particle_view, update_particle_frame,
 };
+use session_scope::{SessionScopeExt, SessionScoped};
 
 use super::actors::{
-    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, queue_actor_particles,
-    route_actor_particles,
+    ActorParticleCommand, ActorParticleFrame, follow_actor_particles, play_clip_effects,
+    queue_actor_particles, route_actor_particles,
 };
 use super::{
     ambient::AmbientParticles,
     cosmetics::CosmeticEmitters,
     tiles::{BlockTile, block_tile},
-    world_adapter::StreamParticleWorld,
+    world_adapter::{ParticleShapes, StreamParticleWorld},
 };
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         movement::PhysicsCollisionRegistries, survival_mining::SurvivalMiningRuntime,
     },
     client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
 mod brush_dust;
@@ -69,10 +71,16 @@ mod crack_tests;
 #[path = "drive/fishing_tests.rs"]
 mod fishing_tests;
 
+#[cfg(test)]
+#[path = "drive/worldless_tests.rs"]
+mod worldless_tests;
+
 /// Committed particle triggers and actor status notices waiting for the next frame's drive.
 #[derive(Resource, Debug, Default)]
 pub(crate) struct ParticleInbox {
     actor_commands: Vec<ActorParticleCommand>,
+    /// Sounds and particles actor animations passed since the last drive.
+    clip_effects: Vec<ActorClipEffects>,
     events: Vec<CommittedParticleEvent>,
     notices: Vec<ActorStatusNotice>,
     /// Level events `(id, position, data)` the audio runtime drains; separate so particles can consume theirs.
@@ -81,7 +89,26 @@ pub(crate) struct ParticleInbox {
     status_audio: Vec<ActorStatusNotice>,
 }
 
+impl SessionScoped for ParticleInbox {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl ParticleInbox {
+    /// Drops everything queued, including audio's copies.
+    pub(crate) fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Drops the actor effects and particle events queued for any other session or dimension.
+    fn retain_identity(&mut self, identity: (u64, i32)) {
+        self.actor_commands.clear();
+        self.clip_effects
+            .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
+        self.events.retain(|event| event.dimension == identity.1);
+    }
+
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
         std::mem::take(&mut self.status_audio)
     }
@@ -110,6 +137,9 @@ const BODY_HEIGHT_FRACTION: f32 = 0.5;
 const ITEM_ICON_PIECES: f32 = ITEM_ICON_PARTICLES as f32;
 
 pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut ParticleInbox) {
+    inbox.clip_effects.extend(stream.take_actor_clip_effects());
+    let clip_excess = inbox.clip_effects.len().saturating_sub(MAX_QUEUED_INBOX);
+    inbox.clip_effects.drain(..clip_excess);
     let committed = stream.take_committed_particles();
     for committed in &committed {
         if let ParticleEvent::Level(level) = &committed.event
@@ -134,7 +164,7 @@ pub(crate) fn drain_committed_particles(stream: &mut WorldStream, inbox: &mut Pa
 }
 
 pub(crate) fn configure_particles(app: &mut App) {
-    app.init_resource::<ParticleInbox>()
+    app.init_session_resource::<ParticleInbox>()
         .add_message::<LocalBrushDust>()
         .add_systems(
             Update,
@@ -144,7 +174,8 @@ pub(crate) fn configure_particles(app: &mut App) {
                 .after(client_state::ClientFrameSet::ActorPreparation)
                 // Cosmetic emitters follow the attachments this frame's actor finalization placed.
                 .after(client_state::ClientFrameSet::ActorFinalization)
-                .after(crate::environment::update_seasonal_foliage),
+                // A late session end's restart can wait for the end of the frame.
+                .after_ignore_deferred(crate::environment::update_seasonal_foliage),
         );
 }
 
@@ -623,9 +654,10 @@ type ParticleCues<'w, 's> = (
     Option<Res<'w, client_presentation::camera::ServerCameraView>>,
 );
 
-/// Cave culling, profiling and the cosmetic emitters placed by this frame's actor finalization.
+/// Cave culling, profiling, the cosmetic emitters placed by this frame's actor finalization and
+/// the collision boxes kept from the last one.
 type ParticleFrameContext<'w, 's> = (
-    Res<'w, crate::runtime::visibility::CaveVisibilityCache>,
+    Res<'w, session_world::visibility::CaveVisibilityCache>,
     Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     Option<Res<'w, client_presentation::actor_publication::CosmeticEmitterPlacements>>,
     Local<'s, CosmeticEmitters>,
@@ -633,6 +665,7 @@ type ParticleFrameContext<'w, 's> = (
     Local<'s, super::ground_effects::GroundEffects>,
     Option<Res<'w, client_presentation::actor_publication::GroundEffectWearers>>,
     Option<Res<'w, client_interaction::movement::MovementTicker>>,
+    Local<'s, ParticleShapes>,
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -667,6 +700,7 @@ fn drive_particles(
         mut ground,
         ground_wearers,
         movement,
+        mut shapes,
     ): ParticleFrameContext<'_, '_>,
 ) {
     let (time, actor_alpha) = frame_time;
@@ -674,13 +708,11 @@ fn drive_particles(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Particles));
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         if system.emitter_count() > 0 {
             system.clear();
         }
-        inbox.events.clear();
-        inbox.notices.clear();
-        inbox.actor_commands.clear();
+        inbox.clear();
         block_cues.clear();
         eating_cues.clear();
         brush_strokes.clear();
@@ -700,13 +732,13 @@ fn drive_particles(
         *session = identity;
         *break_echoes = client_audio::audio::EchoLedger::default();
         system.clear();
-        inbox.actor_commands.clear();
+        inbox.retain_identity(identity);
         ambient.reset();
         cosmetics.reset();
-        inbox.events.retain(|event| event.dimension == identity.1);
     }
     let mode = stream.network_id_mode();
-    let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions));
+    let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions))
+        .reusing(std::mem::take(&mut *shapes), collisions.last_changed());
     let routing = Routing {
         world: &world,
         stream,
@@ -800,6 +832,7 @@ fn drive_particles(
         ActorParticleFrame::new(stream, actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0));
     queue_actor_particles(&mut actor_frame, &mut system, &mut inbox.actor_commands);
     route_actor_particles(&mut system, &mut inbox.actor_commands);
+    play_clip_effects(&mut actor_frame, &mut system, inbox.clip_effects.drain(..));
     follow_bound_emitters(&mut system, stream);
     follow_actor_particles(&mut system, &mut actor_frame);
     cosmetics.sync(
@@ -822,7 +855,7 @@ fn drive_particles(
         time.delta_secs(),
         actor_alpha.as_ref().map_or(0.0, |alpha| alpha.0),
     );
-    let camera = crate::runtime::telemetry::camera_sub_chunk_key(
+    let camera = session_world::camera_sub_chunk_key(
         stream.current_dimension(),
         bevy::math::Vec3::from_array(view.position),
     );
@@ -856,6 +889,7 @@ fn drive_particles(
         ground_wearers.as_deref().map_or(&[], |wearers| &wearers.0),
         &view,
     );
+    *shapes = world.into_shapes();
     if changed {
         frame.set_changed();
     }

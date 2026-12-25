@@ -1,8 +1,7 @@
 //! Player placement preferences the built-in HUD pack reads as context flags: the chat's edge
 //! and whether the bottom stack sits at vanilla Bedrock's hotbar height.
 
-use json_ui::{Catalog, Context};
-use serde_json::json;
+use json_ui::Context;
 
 use launcher::menu::settings_options::{BEDROCK_HOTBAR_OPTION, SettingsOptions};
 
@@ -72,30 +71,6 @@ impl Default for HudPlacement {
     }
 }
 
-/// Adds the Bedrock hotbar toggle after the vanilla Video section's interface opacity slider.
-pub fn install(catalog: &mut Catalog) {
-    let name = BEDROCK_HOTBAR_OPTION.name;
-    let overlay = json!({
-        "namespace": "general_section",
-        "video_section": {
-            "modifications": [{
-                "array_name": "controls",
-                "operation": "insert_after",
-                "control_name": "hud_opacity_slider",
-                "value": [{
-                    format!("{name}@settings_common.option_toggle"): {
-                        "$option_label": BEDROCK_HOTBAR_OPTION.label,
-                        "$option_binding_name": format!("#{name}"),
-                        "$option_enabled_binding_name": format!("#{name}_enabled"),
-                        "$toggle_name": name
-                    }
-                }]
-            }]
-        }
-    });
-    catalog.overlay_text("ui/cinnabar_bedrock_hotbar.json", &overlay.to_string());
-}
-
 /// A placed context kept until its base context or placement changes, so the retained screen
 /// reading it compares it by pointer rather than variable by variable.
 pub struct PlacedContext<P = HudPlacement> {
@@ -138,7 +113,7 @@ mod tests {
         BEDROCK_HOTBAR_OPTION, CHAT_POSITION_OPTION, SETTINGS_OPTIONS, SettingsOptions,
     };
 
-    use super::{HudPlacement, PlacedContext, install};
+    use super::{HudPlacement, PlacedContext};
 
     #[test]
     fn placed_context_is_rebuilt_only_for_a_new_base_or_placement() {
@@ -202,47 +177,5 @@ mod tests {
             HudPlacement::new(false, true),
             "vanilla Bedrock's hotbar height and bottom chat are the defaults"
         );
-    }
-
-    /// Searches inherited labels without depending on template nesting.
-    fn has_text(control: &json_ui::ResolvedControl, text: &str) -> bool {
-        control
-            .properties
-            .get("text")
-            .and_then(|value| value.as_str())
-            == Some(text)
-            || control.children.iter().any(|child| has_text(child, text))
-    }
-
-    #[test]
-    fn video_section_shows_the_bedrock_hotbar_toggle_after_interface_opacity() {
-        let Some(carrier) = ui_engine::test_support::carrier() else {
-            eprintln!(
-                "skipping video_section_shows_the_bedrock_hotbar_toggle_after_interface_opacity: missing UI carrier (make assets)"
-            );
-            return;
-        };
-        let files = carrier.ui_files();
-        let mut catalog =
-            json_ui::Catalog::from_files(files.iter().map(|file| (&*file.path, &*file.bytes)))
-                .unwrap();
-        install(&mut catalog);
-        let section = json_ui::resolve(
-            &catalog,
-            "general_section.video_section",
-            &json_ui::Context::retail(false),
-        )
-        .control
-        .expect("video settings");
-        let position = |name: &str| section.children.iter().position(|child| child.name == name);
-        let toggle = position(BEDROCK_HOTBAR_OPTION.name).expect("bedrock hotbar toggle");
-        assert_eq!(
-            Some(toggle),
-            position("hud_opacity_slider").map(|at| at + 1)
-        );
-        assert!(has_text(
-            &section.children[toggle],
-            BEDROCK_HOTBAR_OPTION.label
-        ));
     }
 }

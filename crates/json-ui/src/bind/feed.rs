@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::bag::Bag;
 use super::spec::{Binding, Kind};
-use super::{Binder, Node, Scope, Src, with_index};
+use super::{Binder, CollectionItem, Node, Scope, Src, with_index};
 use crate::predicate::Scalar;
 use crate::tree::{ControlRef, Factory, ResolvedControl};
 
@@ -80,6 +80,12 @@ impl FactoryItem {
     }
 }
 
+/// The scope and tree a factory creates its items from.
+type Creation = (Scope, Arc<ResolvedControl>);
+
+/// What one expansion found for each control it creates from; `None` cannot be created.
+type Creations<'c> = BTreeMap<&'c ControlRef, Option<Creation>>;
+
 impl<'a> Binder<'a> {
     /// The items a screen fed to this control's named factory.
     pub(super) fn feed(&self, control: &ResolvedControl) -> Option<&'a [FactoryItem]> {
@@ -90,82 +96,114 @@ impl<'a> Binder<'a> {
     /// One control per fed item, oldest first: a `control_name` template as
     /// declared, else the item's `control_ids` entry with its own and the
     /// captured variables; an id the factory lacks creates nothing.
+    #[inline(never)]
     pub(super) fn expand_feed(
         &mut self,
         control: &ResolvedControl,
         items: &[FactoryItem],
         scope: &Scope,
     ) -> Vec<Node> {
-        let Some(factory) = control.factory.clone() else {
-            return Vec::new();
-        };
         let mut nodes = Vec::new();
         let mut siblings = crate::layout::SiblingKeys::default();
-        for item in items.iter().take(MAX_FACTORY_ITEMS) {
+        for item in items {
             if !self.can_create() {
                 break;
             }
-            let (reference, vars) = match &factory.control_name {
-                Some(template) => (template.clone(), BTreeMap::new()),
-                None => match factory.control_ids.get(&item.control_id) {
-                    Some(reference) => (reference.clone(), factory.creation_vars(&item.vars)),
-                    None => continue,
-                },
-            };
-            let Some(inner) = self.expansion_scope(scope, &reference) else {
-                continue;
-            };
-            let Some(resolved) = self.resolve_scoped(&reference, control, &vars) else {
-                continue;
-            };
-            let name = item
-                .name
-                .clone()
-                .or_else(|| factory.instance_names.get(&item.control_id).cloned());
-            let instance = Src::root(resolved).patched(|patch| {
-                patch.name.clone_from(&name);
-                patch
-                    .properties
-                    .insert(crate::anim::BORN_KEY.to_owned(), Value::from(item.born));
-                if let Some(clock) = &item.clock {
-                    patch.properties.insert(
-                        crate::anim::CLOCK_KEY.to_owned(),
-                        Value::from(clock.clone()),
-                    );
-                }
-            });
-            // The item's property bag is readable throughout the created subtree.
-            let mut item_scope = inner;
-            item_scope.incarnation = Some(super::state::key_hash(
-                item_scope.incarnation.unwrap_or(super::state::KEY_ROOT),
-                &item
-                    .instance_id
-                    .unwrap_or(item.born.to_bits())
-                    .to_le_bytes(),
-            ));
-            if let Some((collection, index)) = &item.cursor {
-                std::sync::Arc::make_mut(&mut item_scope.cursor)
-                    .indices
-                    .insert(collection.clone(), *index as i64);
-            }
-            let mut values = (*item_scope.values).clone();
-            values.extend(
-                item.values
-                    .iter()
-                    .map(|(name, value)| (name.clone(), value.clone())),
-            );
-            item_scope.values = std::sync::Arc::new(values);
-            let repeat = siblings.repeat(
-                instance.name(),
-                instance.prop("collection_index").and_then(Value::as_u64),
-            );
-            nodes.push(self.build(instance, &item_scope, repeat));
+            nodes.extend(self.create_fed(control, item, scope, &mut siblings));
         }
         nodes
     }
 
+    /// A step slider's marks, in runs sharing a control id. A mark that cannot be created
+    /// ends its run, so a huge step count never retries it.
+    #[inline(never)]
+    pub(super) fn expand_step_marks(
+        &mut self,
+        control: &ResolvedControl,
+        runs: impl IntoIterator<Item = impl Iterator<Item = FactoryItem>>,
+        scope: &Scope,
+    ) -> Vec<Node> {
+        let mut nodes = Vec::new();
+        let mut siblings = crate::layout::SiblingKeys::default();
+        for run in runs {
+            for item in run {
+                if !self.can_create() {
+                    return nodes;
+                }
+                let Some(node) = self.create_fed(control, &item, scope, &mut siblings) else {
+                    break;
+                };
+                nodes.push(node);
+            }
+        }
+        nodes
+    }
+
+    /// The control `item` creates; `None` when its id is unlisted, unresolved or recursive.
+    fn create_fed(
+        &mut self,
+        control: &ResolvedControl,
+        item: &FactoryItem,
+        scope: &Scope,
+        siblings: &mut crate::layout::SiblingKeys,
+    ) -> Option<Node> {
+        let factory = control.factory.as_ref()?;
+        let (reference, vars) = match &factory.control_name {
+            Some(template) => (template, BTreeMap::new()),
+            None => (
+                factory.control_ids.get(&item.control_id)?,
+                factory.creation_vars(&item.vars),
+            ),
+        };
+        let inner = self.expansion_scope(scope, reference)?;
+        let resolved = self.resolve_scoped(reference, control, &vars)?;
+        let name = item
+            .name
+            .clone()
+            .or_else(|| factory.instance_names.get(&item.control_id).cloned());
+        let instance = Src::root(resolved).patched(|patch| {
+            patch.name.clone_from(&name);
+            patch
+                .properties
+                .insert(crate::anim::BORN_KEY.to_owned(), Value::from(item.born));
+            if let Some(clock) = &item.clock {
+                patch.properties.insert(
+                    crate::anim::CLOCK_KEY.to_owned(),
+                    Value::from(clock.clone()),
+                );
+            }
+        });
+        // The item's property bag is readable throughout the created subtree.
+        let mut item_scope = inner;
+        item_scope.incarnation = Some(super::state::key_hash(
+            item_scope.incarnation.unwrap_or(super::state::KEY_ROOT),
+            &item
+                .instance_id
+                .unwrap_or(item.born.to_bits())
+                .to_le_bytes(),
+        ));
+        if let Some((collection, index)) = &item.cursor {
+            std::sync::Arc::make_mut(&mut item_scope.cursor)
+                .indices
+                .insert(collection.clone(), *index as i64);
+        }
+        let mut values = (*item_scope.values).clone();
+        values.extend(
+            item.values
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+        item_scope.values = std::sync::Arc::new(values);
+        let repeat = siblings.repeat(
+            instance.name(),
+            instance.prop("collection_index").and_then(Value::as_u64),
+        );
+        Some(self.build(instance, &item_scope, repeat))
+    }
+
     /// One control per collection item: a bound `#collection_length` decides
     /// the count, else the screen's collection, else the literal length.
+    #[inline(never)]
     pub(super) fn expand_factory(
         &mut self,
         control: &ResolvedControl,
@@ -177,78 +215,102 @@ impl<'a> Binder<'a> {
         };
         let collection = collection_name(control);
         let key = collection.map(|collection| self.collection_key(collection, scope));
-        let supplied = key.as_ref().and_then(|key| self.data.collections.get(key));
-        let roles: Vec<Option<String>> = match node.native.collection_length.as_ref() {
+        let data = self.data;
+        let supplied: Option<&[CollectionItem]> = key
+            .as_ref()
+            .and_then(|key| data.collections.get(key))
+            .map(|items| &**items);
+        let roles = match (&node.native.collection_length, supplied) {
             // A bound count takes each instance's role from its supplied item.
-            Some(length) => bound_roles(length)
-                .into_iter()
-                .enumerate()
-                .map(|(index, role)| role.or_else(|| supplied?.get(index)?.role.clone()))
-                .collect(),
-            None => match supplied {
-                Some(items) => items.iter().map(|item| item.role.clone()).collect(),
-                None => unsupplied_roles(factory, &node.own),
-            },
+            (Some(length), _) => Roles::bound(length, supplied.unwrap_or_default()),
+            (None, Some(items)) => Roles::supplied(items),
+            (None, None) => Roles::unsupplied(factory, &node.own),
         };
-        let capped = factory.max_children_size.is_some();
-        let cap = factory.max_children_size.unwrap_or(roles.len());
-        let mut nodes = Vec::with_capacity(cap.min(roles.len()).min(self.remaining_nodes()));
-        let mut surviving = Vec::new();
-        // Only successfully resolved creations count toward the insertion cap.
-        for offset in 0..roles.len() {
-            if (capped && surviving.len() == cap) || !self.can_create() {
+        let mut made = Creations::new();
+        // Items past the listed ones share one control: when it cannot be created, a huge
+        // count must not retry it for each of them.
+        let listed = roles.listed();
+        let count = if roles.count > listed
+            && self
+                .item_control(control, factory, None, scope, &mut made)
+                .is_none()
+        {
+            listed
+        } else {
+            roles.count
+        };
+        // A capped factory starts at its oldest surviving item. Only items that can be
+        // created count toward the cap.
+        let mut start = 0;
+        if let Some(cap) = factory.max_children_size {
+            let mut surviving = 0;
+            start = count;
+            while start > 0 && surviving < cap && self.can_create_after(surviving) {
+                start -= 1;
+                let role = roles.get(start);
+                let found = self.item_control(control, factory, role, scope, &mut made);
+                surviving += usize::from(found.is_some());
+            }
+        }
+        // Not reserved: a list whose items all fail would keep the space.
+        let mut nodes = Vec::new();
+        // Bind in creation order; placement still owns front/back insertion and literal children.
+        for index in start..count {
+            if !self.can_create() {
                 break;
             }
-            let index = if capped {
-                roles.len() - 1 - offset
-            } else {
-                offset
-            };
-            let role = roles[index].as_deref();
-            let Some(reference) = select_control(factory, role) else {
-                self.note(format!(
-                    "{}: factory has no control for role {role:?}",
-                    control.name
-                ));
-                continue;
-            };
-            let reference = reference.clone();
-            let vars = match factory.control_name {
-                Some(_) => BTreeMap::new(),
-                None => factory.creation_vars(&BTreeMap::new()),
-            };
-            let Some(inner) = self.expansion_scope(scope, &reference) else {
-                continue;
-            };
-            let Some(resolved) = self.resolve_scoped(&reference, control, &vars) else {
-                self.note(format!(
-                    "{}: factory control {reference} unresolved",
-                    control.name
-                ));
+            let role = roles.get(index);
+            let Some((inner, resolved)) =
+                self.item_control(control, factory, role, scope, &mut made)
+            else {
                 continue;
             };
             let child_scope = match (collection, &key) {
                 (Some(collection), Some(key)) => inner.enter(collection, key.clone(), index),
-                _ => inner,
+                _ => inner.clone(),
             };
-            let instance = Src::root(resolved).patched(|patch| {
+            let instance = Src::root(Arc::clone(resolved)).patched(|patch| {
                 patch.name = role.and_then(|role| factory.instance_names.get(role).cloned());
             });
-            let instance = with_index(instance, index);
-            if capped {
-                surviving.push((instance, child_scope));
-            } else {
-                nodes.push(self.build(instance, &child_scope, 0));
-            }
-        }
-        // Bind in creation order; placement still owns front/back insertion and literal children.
-        for (instance, child_scope) in surviving.into_iter().rev() {
-            if !self.can_create() {
-                break;
-            }
-            nodes.push(self.build(instance, &child_scope, 0));
+            nodes.push(self.build(with_index(instance, index), &child_scope, 0));
         }
         nodes
+    }
+
+    /// What `factory` creates an item of `role` from, looked up once per control in `made`;
+    /// `None` when the role has no control, or its control is unresolved or recursive.
+    fn item_control<'c, 'm>(
+        &mut self,
+        control: &ResolvedControl,
+        factory: &'c Factory,
+        role: Option<&str>,
+        scope: &Scope,
+        made: &'m mut Creations<'c>,
+    ) -> Option<&'m Creation> {
+        let Some(reference) = select_control(factory, role) else {
+            self.note(format!(
+                "{}: factory has no control for role {role:?}",
+                control.name
+            ));
+            return None;
+        };
+        made.entry(reference)
+            .or_insert_with(|| {
+                let vars = match factory.control_name {
+                    Some(_) => BTreeMap::new(),
+                    None => factory.creation_vars(&BTreeMap::new()),
+                };
+                let inner = self.expansion_scope(scope, reference)?;
+                let Some(resolved) = self.resolve_scoped(reference, control, &vars) else {
+                    self.note(format!(
+                        "{}: factory control {reference} unresolved",
+                        control.name
+                    ));
+                    return None;
+                };
+                Some((inner, resolved))
+            })
+            .as_ref()
     }
 
     /// Resolve `reference` in `scope`'s factory scope plus `extra` vars.
@@ -300,42 +362,73 @@ pub(crate) fn factory_scope(control: &ResolvedControl) -> BTreeMap<String, Value
     }
 }
 
-/// Most instances a factory makes from a bound or literal count.
-pub(crate) const MAX_FACTORY_ITEMS: usize = 4096;
-
-/// Roles for a bound `#collection_length`: one per control id, or that many
-/// of a `control_name` template.
-fn bound_roles(length: &Value) -> Vec<Option<String>> {
-    // The factory evicts children after insertion, preserving the newest collection cursor.
-    let cap = MAX_FACTORY_ITEMS;
-    match length {
-        Value::Array(ids) => ids
-            .iter()
-            .take(cap)
-            .map(|id| id.as_str().map(str::to_owned))
-            .collect(),
-        other => {
-            let count = other.as_i64().unwrap_or(0).max(0) as usize;
-            vec![None; count.min(cap)]
-        }
-    }
+/// A collection factory's instance count and the role each takes. Counts come from packs
+/// and servers, so they are never materialized; the node budget bounds what is created.
+struct Roles<'a> {
+    /// Control ids an array `#collection_length` lists.
+    ids: &'a [Value],
+    /// Supplied items, whose roles fill in where `ids` has none.
+    items: &'a [CollectionItem],
+    count: usize,
 }
 
-/// Roles for a collection the screen does not supply, from a literal
-/// `#collection_length`: an array of control ids makes one instance per id; a
-/// number makes that many only for a `control_name` template.
-fn unsupplied_roles(factory: &Factory, own: &Bag) -> Vec<Option<String>> {
-    match own.get("#collection_length") {
-        Some(Scalar::Json(Value::Array(ids))) => ids
-            .iter()
-            .take(MAX_FACTORY_ITEMS)
-            .map(|id| id.as_str().map(str::to_owned))
-            .collect(),
-        Some(length) if factory.control_name.is_some() => {
-            let count = length.as_number().unwrap_or(0.0).max(0.0) as usize;
-            vec![None; count.min(MAX_FACTORY_ITEMS)]
+impl<'a> Roles<'a> {
+    /// One instance per supplied item.
+    fn supplied(items: &'a [CollectionItem]) -> Self {
+        Self {
+            ids: &[],
+            items,
+            count: items.len(),
         }
-        _ => Vec::new(),
+    }
+
+    /// One instance per listed control id.
+    fn ids(ids: &'a [Value], items: &'a [CollectionItem]) -> Self {
+        Self {
+            ids,
+            items,
+            count: ids.len(),
+        }
+    }
+
+    /// Roles for a bound `#collection_length`: one per control id, or that many instances.
+    fn bound(length: &'a Value, items: &'a [CollectionItem]) -> Self {
+        match length {
+            Value::Array(ids) => Self::ids(ids, items),
+            other => Self {
+                ids: &[],
+                items,
+                count: usize::try_from(other.as_i64().unwrap_or(0).max(0)).unwrap_or(usize::MAX),
+            },
+        }
+    }
+
+    /// Roles for a collection the screen does not supply, from a literal
+    /// `#collection_length`: an array of control ids makes one instance per id; a
+    /// number makes that many only for a `control_name` template.
+    fn unsupplied(factory: &Factory, own: &'a Bag) -> Self {
+        match own.get("#collection_length") {
+            Some(Scalar::Json(Value::Array(ids))) => Self::ids(ids, &[]),
+            Some(length) if factory.control_name.is_some() => Self {
+                ids: &[],
+                items: &[],
+                count: length.as_number().unwrap_or(0.0).max(0.0) as usize,
+            },
+            _ => Self::supplied(&[]),
+        }
+    }
+
+    /// Instances whose role can differ; every later one has none.
+    fn listed(&self) -> usize {
+        self.ids.len().max(self.items.len()).min(self.count)
+    }
+
+    fn get(&self, index: usize) -> Option<&'a str> {
+        let item = self.items.get(index);
+        self.ids
+            .get(index)
+            .and_then(Value::as_str)
+            .or_else(|| item?.role.as_deref())
     }
 }
 

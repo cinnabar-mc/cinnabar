@@ -24,8 +24,7 @@ fn active_and_suspended_frames_share_the_world_identity() {
     let actor = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_session_id();
@@ -65,7 +64,7 @@ fn native_frames_list_remote_protocol_players_only() {
     let mut app = app();
     {
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.submit(1, player(1, [0.0; 3])).unwrap();
         stream.submit(2, player(2, [2.0, 0.0, 0.0])).unwrap();
         let impostor = ActorKind::Entity {
@@ -76,8 +75,7 @@ fn native_frames_list_remote_protocol_players_only() {
     let session = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .authority()
         .actor_session_id();

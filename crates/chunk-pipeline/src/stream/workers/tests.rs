@@ -20,34 +20,102 @@ fn cooperative_retirement_drops_allocations_without_worker_threads() {
     assert!(!run_one(&pool.shared, now, &mut scratch));
 }
 
-/// Mesh can use every world thread while light stays on the background share.
+/// Far tiles wait on the summary lane, so near-terrain work always goes first.
 #[test]
-fn pool_sizing_leaves_frame_cores_and_foreground_threads() {
-    let sizes = [4, 8, 12].map(PoolSize::for_cores);
-    assert_eq!(
-        sizes[0],
-        PoolSize {
-            foreground: 1,
-            background: 2
-        }
-    );
-    assert_eq!(
-        sizes[1],
-        PoolSize {
-            foreground: 2,
-            background: 4
-        }
-    );
-    assert_eq!(
-        sizes[2],
-        PoolSize {
-            foreground: 4,
-            background: 6
-        }
-    );
-    for size in [1, 2, 3, 64].map(PoolSize::for_cores) {
-        assert!(size.foreground >= 1);
+fn far_tiles_build_on_the_summary_lane() {
+    use far_terrain::{ColumnPos, ColumnSummary, FarTiles, NearMask, SummaryStore, TileView};
+    let pool = WorldPool {
+        shared: Arc::default(),
+        size: PoolSize {
+            foreground: 0,
+            background: 0,
+        },
+    };
+    let (queue, builds) = crossbeam_channel::unbounded();
+    let mut tiles = FarTiles::new(1, move |build| {
+        let _ = queue.send(build);
+    });
+    // Inside its tile, so no neighbour's build needs it.
+    let column = ColumnPos::new(6, 2);
+    let mut store = SummaryStore::new(usize::MAX);
+    store.admit(column, &ColumnSummary::default());
+    let mask = NearMask::around([0, 0], 12, 2, []);
+    tiles.set_view(TileView::around([0, 0], &mask, 2, 12));
+    let started = std::time::Instant::now();
+    let build = (0..1000)
+        .find_map(|_| {
+            tiles.update(&mut store, started);
+            builds.try_recv().ok()
+        })
+        .expect("the column's tile is dispatched");
+    super::super::far_summaries::spawn_tile_build(&pool, build);
+    {
+        let queues = pool.shared.lock();
+        assert_eq!(queues.summary.len(), 1);
+        assert!(queues.mesh.is_empty() && queues.decode.is_empty() && queues.light.is_empty());
+    }
+    tiles.update(&mut store, started);
+    assert!(!tiles.ready(column), "only the lane's worker builds it");
+    let mut scratch = WorkerScratch::default();
+    assert!(run_one(&pool.shared, Moment::default(), &mut scratch));
+    tiles.update(&mut store, started);
+    assert!(tiles.ready(column));
+}
+
+/// The world pool leaves the frame its headroom at every size, without dropping below the
+/// threads streaming needs to progress.
+#[test]
+fn thread_budget_reserves_frame_headroom_by_core_count() {
+    for (cores, foreground, background) in [
+        (1, 1, 2),
+        (2, 1, 2),
+        (4, 1, 2),
+        (6, 1, 2),
+        (8, 1, 3),
+        (12, 2, 5),
+        (16, 3, 8),
+        (24, 6, 13),
+        (32, 9, 18),
+    ] {
+        let size = PoolSize::for_cores(cores);
+        let expected = PoolSize {
+            foreground,
+            background,
+        };
+        assert_eq!(size, expected, "{cores} cores");
         assert!(size.background >= super::super::MIN_EFFECTIVE_LIGHT_JOB_CAP);
+    }
+}
+
+/// A larger machine never gets fewer world workers, including where the reserve steps up.
+#[test]
+fn thread_budget_never_shrinks_as_cores_grow() {
+    let threads: Vec<_> = (1..=128).map(world_worker_threads).collect();
+    assert!(threads.is_sorted(), "{threads:?}");
+}
+
+/// Efficiency cores run world work too, so a hybrid CPU with few performance cores keeps enough
+/// workers to stream.
+#[test]
+fn thread_budget_counts_efficiency_cores_on_hybrid_cpus() {
+    for (performance_threads, efficiency_threads, workers) in
+        [(4, 4, 4), (4, 8, 7), (12, 4, 11), (12, 8, 15), (16, 16, 27)]
+    {
+        let cores = worker_core_budget(performance_threads + efficiency_threads, None, false);
+        assert_eq!(
+            world_worker_threads(cores),
+            workers,
+            "{performance_threads}P + {efficiency_threads}E threads"
+        );
+    }
+}
+
+/// The override sizes the pool as on the smaller machine, reserve included.
+#[test]
+fn thread_budget_override_applies_the_smaller_machines_reserve() {
+    for (requested, workers) in [("2", 3), ("8", 4), ("12", 7), ("64", 27), ("0", 27)] {
+        let cores = worker_core_budget(32, Some(requested), false);
+        assert_eq!(world_worker_threads(cores), workers, "override {requested}");
     }
 }
 

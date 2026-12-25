@@ -1,18 +1,20 @@
 //! Movement boosts as tick intervals, so live prediction and replay read the same answer.
 //!
-//! A server `MovementEffect` and a rocket the client fires while gliding each
-//! add a half-open interval starting on the first tick they boost. Live ticks
-//! and replayed ticks both ask [`BoostTimeline::boosted`].
+//! A server `MovementEffect`, a rocket the client fires while gliding and each tick
+//! in a geyser's plume add a half-open interval starting on the first tick they
+//! boost. Live ticks and replayed ticks both ask [`BoostTimeline::boosted`].
 
 use super::effects::{BoostSpan, MovementBoost};
 
 /// Ticks of glide boost the client predicts for its own rocket until a server boost restates it.
 const PREDICTED_ROCKET_BOOST_TICKS: u64 = 20;
+/// Ticks an erupting vent boosts a body for, counting the tick it grants them on.
+const GEYSER_BOOST_TICKS: u64 = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct BoostInterval {
     boost: MovementBoost,
-    /// Server boosts bound older restated server boosts; rocket predictions never do.
+    /// Server boosts bound older restated server boosts; predictions never do.
     server: bool,
     start: u64,
     /// First tick no longer boosted; `None` never ends.
@@ -45,23 +47,40 @@ impl BoostTimeline {
 
     /// Sets every boost lane of the input simulated on `tick`.
     pub(super) fn apply(&self, tick: u64, effects: &mut sim::MovementEffects) {
-        for boost in [MovementBoost::Glide, MovementBoost::Dolphin] {
+        for boost in MovementBoost::ALL {
             *boost.flag(effects) = self.boosted(boost, tick);
         }
     }
 
     /// Predicts the glide boost of a rocket fired for the tick `start` onward.
     pub(super) fn predict_rocket(&mut self, start: u64) {
+        self.predict(MovementBoost::Glide, start, PREDICTED_ROCKET_BOOST_TICKS);
+    }
+
+    /// Predicts the boost a geyser's plume grants on the tick `start`. A replay reads the
+    /// recorded grant and never repeats it, as vanilla's block ticks do not.
+    pub(super) fn predict_geyser(&mut self, start: u64) {
+        // A tick that could not run asks again.
+        let granted = self.intervals.iter().any(|interval| {
+            interval.boost == MovementBoost::Geyser && !interval.server && interval.start == start
+        });
+        if granted {
+            return;
+        }
+        self.predict(MovementBoost::Geyser, start, GEYSER_BOOST_TICKS);
+    }
+
+    fn predict(&mut self, boost: MovementBoost, start: u64, ticks: u64) {
         self.intervals.push(BoostInterval {
-            boost: MovementBoost::Glide,
+            boost,
             server: false,
             start,
-            end: Some(start + PREDICTED_ROCKET_BOOST_TICKS),
+            end: Some(start + ticks),
         });
     }
 
     /// Records a server boost from `start`. Earlier server boosts of its kind and
-    /// rockets predicted to start no later than it end at `start`, so ticks before
+    /// boosts predicted to start no later than it end at `start`, so ticks before
     /// the authoritative boundary keep their predicted boost.
     pub(super) fn record_server(&mut self, boost: MovementBoost, start: u64, span: BoostSpan) {
         self.intervals.retain_mut(|interval| {

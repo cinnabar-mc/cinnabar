@@ -49,6 +49,8 @@ pub struct RasterState {
     pub actor_fragment: Option<&'static str>,
     /// Optional dissolve companion, rendered with its independent coverage parameter.
     pub actor_companion: Option<render_model::ActorMaterial>,
+    /// Optional material class words for the actor raster fixture; zeros bind when absent.
+    pub actor_class: Option<Vec<u32>>,
     /// Optional attachment retained for a later pass to sample or probe.
     pub depth_target: Option<wgpu::Texture>,
     pub layout: Option<wgpu::PipelineLayout>,
@@ -82,6 +84,7 @@ impl Default for RasterState {
             clear_color: CLEAR_COLOR,
             actor_fragment: None,
             actor_companion: None,
+            actor_class: None,
             depth_target: None,
             layout: None,
             primitive: Default::default(),
@@ -206,6 +209,14 @@ impl Gpu {
         )
     }
 
+    /// Uploads `frame` with its fog colour appended in encoded RGB, as production does.
+    pub fn atmosphere(&self, frame: render_scene::AtmosphereFrame) -> wgpu::Buffer {
+        let mut words: Vec<f32> = bytemuck::cast_slice(bytemuck::bytes_of(&frame)).to_vec();
+        words.extend(render_model::celestial::rgb_to_gamma(frame.fog_color()));
+        words.push(0.0);
+        self.buffer(&words, wgpu::BufferUsages::UNIFORM)
+    }
+
     /// Creates a physical device for explicitly requested snapshot fixtures.
     pub fn new() -> Option<Self> {
         Self::for_fixture("native GPU snapshot")
@@ -231,17 +242,26 @@ impl Gpu {
     }
 
     /// Retains format capabilities for fixtures checking all supported coverage patterns.
-    #[allow(
-        clippy::print_stderr,
-        reason = "names the missing GPU fixture when the test skips; test-exempt where render's unit tests include this file"
-    )]
     pub fn for_fixture_with_adapter(
         name: &str,
         features: wgpu::Features,
         limits: wgpu::Limits,
     ) -> Option<(Self, wgpu::Adapter)> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        Self::for_fixture_on(name, &wgpu::Instance::new(descriptor), features, limits)
+    }
+
+    /// As [`Self::for_fixture_with_adapter`], on an instance with the fixture's own flags.
+    #[allow(
+        clippy::print_stderr,
+        reason = "names the missing GPU fixture when the test skips; test-exempt where render's unit tests include this file"
+    )]
+    pub fn for_fixture_on(
+        name: &str,
+        instance: &wgpu::Instance,
+        features: wgpu::Features,
+        limits: wgpu::Limits,
+    ) -> Option<(Self, wgpu::Adapter)> {
         let adapter = fixture_adapter(
             name,
             finish(instance.request_adapter(&wgpu::RequestAdapterOptions::default())),

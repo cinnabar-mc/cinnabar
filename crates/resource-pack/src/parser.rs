@@ -26,7 +26,7 @@ use crate::{
     read_cache::{MAX_CACHED_CONTAINER_BYTES, ReadCache},
 };
 #[cfg(feature = "handoff")]
-use crate::{PackRejection, ValidatedPackStack};
+use crate::{PackRejection, ValidatedPackStack, fingerprint::ContentHash};
 
 const MAX_CONTENTS_INDEX_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -170,15 +170,23 @@ fn admit_stack_entry<T>(
     } else {
         Some(ContentKey::new(key).ok_or(AdmissionError::InvalidContentKey)?)
     };
-    let (pack, declared) = validate_archive_parts_cached(
+    let received_bytes = archive.archive.len();
+    let verified_sha256 = archive.archive.verified_sha256();
+    let (mut pack, declared) = validate_archive_parts_cached(
         archive.pack_id,
         &archive.sub_pack_name,
-        archive.archive,
+        archive.archive.into_bytes(),
         key,
         memory,
         caches,
         IdentityPolicy::ServerAdvertisement(archive.version),
     )?;
+    // Admission may strip a ZIP comment; the received digest does not describe what remains.
+    if let Some(sha256) = verified_sha256
+        && pack.archive_bytes == received_bytes
+    {
+        pack.content_hash = Arc::new(ContentHash::verified(sha256));
+    }
     let bounds = stack_bounds(&pack, declared)?;
     seen.extend(identity);
     Ok((pack, bounds))

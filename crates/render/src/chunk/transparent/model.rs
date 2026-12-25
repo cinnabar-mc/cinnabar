@@ -238,11 +238,9 @@ impl Default for TransparentSortRuntime {
             requested_at: HashMap::new(),
             staged_distinct_tint_counts: HashMap::new(),
             committed_distinct_tint_count: 0,
-            last_indirect_identity: None,
             manifest: None,
             ref_ceiling: MAX_TRANSPARENT_DRAW_REFS,
             last_ceiling_log: None,
-            direct_order_independent: false,
         }
     }
 }
@@ -626,7 +624,7 @@ fn scan_visible_models(
 }
 
 /// Extracted cameras that have a visible-entity list to sort for.
-type SortViews<'w, 's> = Query<
+pub(super) type SortViews<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static ExtractedView),

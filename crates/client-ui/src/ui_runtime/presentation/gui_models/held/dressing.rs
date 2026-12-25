@@ -20,7 +20,7 @@ impl UiPresentationRuntime {
                 owner_variables: &[],
                 ..owner.input
             });
-        let base = self.equipment_catalog.clone();
+        let base = self.preview.equipment_catalog.clone();
         let pack = self.gui_models.pack_equipment.source.clone();
         let selected: [_; 2] = std::array::from_fn(|index| {
             let (hand, enchanted) = hands[index].as_ref()?;
@@ -29,7 +29,7 @@ impl UiPresentationRuntime {
                 input: owner.input.for_hand(index == 1),
                 ..owner
             });
-            let selection = self.preview_equipment_selection.binding(
+            let selection = self.preview.preview_equipment_selection.binding(
                 base.as_deref(),
                 pack.as_deref(),
                 &hand.identifier,
@@ -40,11 +40,12 @@ impl UiPresentationRuntime {
             )?;
             let binding = selection.binding;
             let mut entities = self
+                .preview
                 .preview_equipment_selection
                 .entities(selection.from_pack)?;
             if render_model::find_geometry_index(&entities, &binding.geometry.identifier).is_none()
             {
-                entities = self.preview_equipment_selection.entities(false)?;
+                entities = self.preview.preview_equipment_selection.entities(false)?;
             }
             let artwork = pack
                 .as_ref()
@@ -178,12 +179,12 @@ impl UiPresentationRuntime {
         include_held: [bool; 2],
     ) -> [Option<player_preview::PreviewHeldModel>; 2] {
         std::array::from_fn(|index| {
-            let hand = &self.player_preview_gear.hands[index];
+            let hand = &self.preview.player_preview_gear.hands[index];
             if !include_held[index] {
                 return None;
             }
             let hand = hand.as_ref()?;
-            let pack_model_suppressed = !self.player_preview_gear.show_custom_item_models
+            let pack_model_suppressed = !self.preview.player_preview_gear.show_custom_item_models
                 && self
                     .gui_models
                     .pack_equipment
@@ -230,7 +231,7 @@ impl UiPresentationRuntime {
             let model = if !pack_model_suppressed
                 && sprite.is_none()
                 && let Some((source, vertices, alpha_mode)) =
-                    self.session_icons.held_block(identifier, metadata)
+                    self.images.session_icons.held_block(identifier, metadata)
             {
                 player_preview::PreviewHeldModel {
                     alpha_mode,
@@ -243,8 +244,8 @@ impl UiPresentationRuntime {
                 || ((sprite_only || base.is_none_or(HeldModel::is_sprite))
                     && self.session_item_icon(identifier, metadata).is_some())
             {
-                let (source, vertices) =
-                    sprite.or_else(|| self.session_icons.held_sprite(identifier, metadata))?;
+                let (source, vertices) = sprite
+                    .or_else(|| self.images.session_icons.held_sprite(identifier, metadata))?;
                 match base.filter(|base| base.is_sprite()) {
                     Some(base) => base.with_sprite(source, vertices),
                     None => player_preview::PreviewHeldModel {
@@ -258,7 +259,7 @@ impl UiPresentationRuntime {
                     },
                 }
             } else {
-                let icons = self.icon_catalog.as_deref()?;
+                let icons = self.images.icon_catalog.as_deref()?;
                 if sprite_only {
                     base?.sprite_model(icons)?
                 } else {
@@ -274,10 +275,10 @@ impl UiPresentationRuntime {
     pub(in crate::ui_runtime::presentation::gui_models) fn preview_head_block(
         &self,
     ) -> Option<player_preview::PreviewHeldModel> {
-        let head = self.player_preview_gear.head.as_ref()?;
+        let head = self.preview.player_preview_gear.head.as_ref()?;
         let (identifier, metadata) = (head.identifier.as_ref(), head.metadata);
         let model = if let Some((source, vertices, alpha_mode)) =
-            self.session_icons.held_block(identifier, metadata)
+            self.images.session_icons.held_block(identifier, metadata)
         {
             player_preview::PreviewHeldModel {
                 alpha_mode,
@@ -292,7 +293,7 @@ impl UiPresentationRuntime {
             if base.is_sprite() {
                 return None;
             }
-            let model = base.model(self.icon_catalog.as_deref()?)?;
+            let model = base.model(self.images.icon_catalog.as_deref()?)?;
             model
                 .placements
                 .iter()

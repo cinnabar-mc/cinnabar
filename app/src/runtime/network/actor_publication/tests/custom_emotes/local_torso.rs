@@ -105,7 +105,6 @@ fn production_java_torso_joins_physics_history_after_same_frame_admission() {
         world.init_resource::<client_interaction::movement::LocalMovementEffectTimeline>();
         world.init_resource::<client_interaction::melee::SwingTracker>();
         world.init_resource::<render_scene::ActorRenderFrame>();
-        world.init_resource::<render_scene::ActorRuntimeWitness>();
         {
             let mut effects =
                 world.resource_mut::<client_interaction::movement::LocalMovementEffectTimeline>();
@@ -139,15 +138,14 @@ fn production_java_torso_joins_physics_history_after_same_frame_admission() {
                 .advance_by(Duration::from_millis(actor_millis));
             let actor_tick = world
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .unwrap()
                 .authority()
                 .actor_rig(1)
                 .unwrap()
                 .completed_tick;
             schedule.run(&mut world);
-            let stream = world.resource::<ClientWorld>().stream.as_ref().unwrap();
+            let stream = world.resource::<ClientWorld>().stream().unwrap();
             let rig = stream.authority().actor_rig(1).unwrap();
             assert_eq!(rig.completed_tick, actor_tick + actor_ticks);
             assert_eq!(

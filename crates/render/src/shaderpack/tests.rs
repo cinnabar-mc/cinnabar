@@ -1023,6 +1023,7 @@ impl super::frame_geometry::TerrainDraws for EmptyTerrain {
         _pass: &mut bevy::render::render_phase::TrackedRenderPass<'w>,
         _category: super::geometry::GeometryCategory,
         _shadow: bool,
+        _reads_draw_indices: bool,
     ) -> u32 {
         0
     }

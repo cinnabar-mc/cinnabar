@@ -44,7 +44,7 @@ fn connected_glass_clauses() -> Vec<meshing::surface::CoverageClause> {
 }
 
 #[test]
-#[ignore = "offline connected surface timing fixture"]
+#[ignore = "benchmark: offline connected surface timing"]
 fn connected_surface_mesh_timing() {
     let fixture = compiled_stained_glass_fixture();
     let clauses = connected_glass_clauses();

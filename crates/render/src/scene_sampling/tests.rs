@@ -27,7 +27,7 @@ fn unchanged_depth_attachments_reuse_sampling_views_and_resolves() {
     for samples in [1, 4] {
         let cached = cached_depth(device, wgpu::TextureFormat::Depth32Float, samples);
         let first = attachment(&cached);
-        let resolved = ResolvedDepth::new(device, &first, RuntimeStage::GpuPost).unwrap();
+        let resolved = ResolvedDepth::new(device, &first, RuntimeStage::GpuPost, None).unwrap();
         for _ in 0..3 {
             let next = attachment(&cached);
             assert_ne!(
@@ -64,6 +64,59 @@ fn unchanged_depth_attachments_reuse_sampling_views_and_resolves() {
             if samples == 1 { 4 } else { 1 },
         ));
         assert!(!resolved.matches(&changed_samples));
+    }
+}
+
+/// A resize must not recompile the resolve; a source format or sample count change must.
+#[test]
+fn resized_resolves_keep_their_pipeline_until_format_or_samples_change() {
+    let (app, _) = crate::queue_review_support::app();
+    let device = app.world().resource::<RenderDevice>();
+    let depth = |width, format, sample_count| {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("resized depth fixture"),
+            size: wgpu::Extent3d {
+                width,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        attachment(&CachedTexture {
+            default_view: texture.create_view(&Default::default()),
+            texture,
+        })
+    };
+    let resolve = |depth: &ViewDepthStencilTexture, previous: Option<&ResolvedDepth>| {
+        ResolvedDepth::new(device, depth, RuntimeStage::GpuPost, previous).unwrap()
+    };
+    let format = wgpu::TextureFormat::Depth32Float;
+    for (samples, other_samples) in [(1, 4), (4, 1)] {
+        let first = resolve(&depth(2, format, samples), None);
+        let larger = depth(4, format, samples);
+        assert!(!first.matches(&larger));
+
+        let resized = resolve(&larger, Some(&first));
+        assert!(resized.matches(&larger));
+        assert_eq!(resized.pipeline, first.pipeline);
+        assert_eq!(resized._texture.size(), larger.texture().size());
+        assert_ne!(resized._texture.id(), first._texture.id());
+        assert_ne!(resized.view.id(), first.view.id());
+        assert_ne!(resized.binding, first.binding);
+
+        for changed in [
+            depth(4, format, other_samples),
+            depth(4, wgpu::TextureFormat::Depth24Plus, samples),
+        ] {
+            let recompiled = resolve(&changed, Some(&resized));
+            assert!(recompiled.matches(&changed));
+            assert_ne!(recompiled.pipeline, resized.pipeline);
+        }
     }
 }
 
@@ -369,7 +422,7 @@ fn scene_depth_and_hiz_preserve_nearest_and_conservative_sample_coverage() {
             Some(0.0),
             None,
         );
-        let resolved = ResolvedDepth::new(&device, &depth, RuntimeStage::GpuPost).unwrap();
+        let resolved = ResolvedDepth::new(&device, &depth, RuntimeStage::GpuPost, None).unwrap();
         assert!(resolved.matches(&depth));
         for uncovered in [false, true] {
             let (_, commands) =

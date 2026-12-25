@@ -77,7 +77,8 @@ pub fn is_mob(fact: &EntityFact) -> bool {
         | NativeEntityClass::Wolf
         | NativeEntityClass::Sheep
         | NativeEntityClass::Tropicalfish
-        | NativeEntityClass::Shulker => true,
+        | NativeEntityClass::Shulker
+        | NativeEntityClass::HappyGhast => true,
         // Custom actors without a resolved base and ordinary classes are mostly mobs.
         NativeEntityClass::Unresolved | NativeEntityClass::Ordinary => !fact.projectile,
         NativeEntityClass::Arrow

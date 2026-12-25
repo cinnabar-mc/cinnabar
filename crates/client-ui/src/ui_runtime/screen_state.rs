@@ -11,8 +11,16 @@ use field_editor::FieldEditor;
 pub(in crate::ui_runtime) use field_editor::{FieldKind, FieldLimit};
 
 use super::inventory_drag::InventoryPointer;
-use super::presentation::screens::{GRID_CELLS, GRID_COLUMNS};
 use ui_screens::container_actions::{InventoryCellHit, SEARCH_TAB};
+
+/// Recipes on one page of [`ScreenState::book_page`].
+pub const BOOK_CELLS: usize = 20;
+/// Columns and cells on one page of the creative grid [`ScreenState::creative_row`] scrolls.
+pub const GRID_COLUMNS: usize = 9;
+pub const GRID_CELLS: usize = GRID_COLUMNS * 5;
+/// Columns and cells on one page of the loom pattern grid [`ScreenState::loom_row`] scrolls.
+pub const LOOM_COLUMNS: usize = 4;
+pub const LOOM_CELLS: usize = 16;
 
 #[derive(Clone, Debug, Default)]
 pub struct ScreenState {
@@ -20,6 +28,8 @@ pub struct ScreenState {
     /// A primary press on the container's close control, awaiting its release.
     pub container_close_armed: bool,
     pub hover: Option<InventoryCellHit>,
+    /// Points at the screen in the mouse's place while a controller drives it.
+    pub controller: super::controller_cursor::ControllerCursor,
     /// Chosen beacon effects; `0` means none.
     pub beacon: (i32, i32),
     /// First visible row of the creative grid.
@@ -134,6 +144,7 @@ impl ScreenState {
             self.window = generation;
             self.reset_field_keyboard();
             self.pointer.reset();
+            self.controller.enter_window();
             self.container_close_armed = false;
             self.beacon = (0, 0);
             self.search_focused = false;
@@ -154,6 +165,24 @@ impl ScreenState {
             self.storage_radios.clear();
             self.creative_expanded.clear();
         }
+    }
+
+    /// Whether a press began something that lasts until its release: a drag, an armed close
+    /// button or a text field tap. The first half of a double-click is not one.
+    pub fn holds_gesture(&self) -> bool {
+        self.pointer.is_dragging()
+            || self.container_scroll_drag.is_some()
+            || self.container_close_armed
+            || self.text_field_held()
+    }
+
+    /// Ends every gesture in flight without acting on it, for when the device behind it loses
+    /// the screen or its button.
+    pub fn end_gestures(&mut self) {
+        self.pointer.reset();
+        self.container_scroll_drag = None;
+        self.container_close_armed = false;
+        self.cancel_text_field_press();
     }
 
     /// Installs a preference snapshot with every inventory list at its first page.
@@ -279,11 +308,8 @@ impl ScreenState {
     /// Scrolls the loom pattern grid by whole rows.
     pub fn scroll_loom(&mut self, rows: isize, total: usize) {
         let max_row = total
-            .div_ceil(super::presentation::screens::LOOM_COLUMNS)
-            .saturating_sub(
-                super::presentation::screens::LOOM_CELLS
-                    / super::presentation::screens::LOOM_COLUMNS,
-            );
+            .div_ceil(LOOM_COLUMNS)
+            .saturating_sub(LOOM_CELLS / LOOM_COLUMNS);
         self.loom_row = self.loom_row.saturating_add_signed(rows).min(max_row);
     }
 
@@ -314,6 +340,39 @@ mod tests {
 
     use super::field_editor::{MAX_ANVIL_NAME_CHARS, MAX_SEARCH_CHARS};
     use super::*;
+
+    #[test]
+    fn ending_gestures_drops_every_kind_of_held_press() {
+        use crate::ui_runtime::inventory_drag::PointerFrame;
+
+        let presses: [fn(&mut ScreenState); 4] = [
+            |state| {
+                state.pointer.step(PointerFrame {
+                    primary_pressed: true,
+                    primary_released: false,
+                    secondary_pressed: false,
+                    secondary_released: false,
+                    shift: false,
+                    quick_move: false,
+                    holding: true,
+                    hit: Some(InventoryCellHit::Player(0)),
+                    hit_stack: None,
+                    now_millis: 0,
+                });
+            },
+            |state| state.container_scroll_drag = Some(("list".into(), 0.0)),
+            |state| state.container_close_armed = true,
+            |state| state.press_text_field(true, [0.0; 2]),
+        ];
+        for press in presses {
+            let mut state = ScreenState::default();
+            assert!(!state.holds_gesture());
+            press(&mut state);
+            assert!(state.holds_gesture());
+            state.end_gestures();
+            assert!(!state.holds_gesture());
+        }
+    }
 
     // Local toggles show until the block entity has had a second to echo them.
     #[test]

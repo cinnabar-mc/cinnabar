@@ -50,7 +50,7 @@ fn direction(control: &ResolvedControl, key: &str) -> Direction {
 }
 
 pub(super) fn is_grid(control: &ResolvedControl) -> bool {
-    control.control_type.as_deref() == Some("grid")
+    control.is_grid()
 }
 
 /// Whether the grid builds its cells from a `grid_item_template`.
@@ -320,6 +320,9 @@ impl Layout {
             (count as f64 / cells_fitting(self.extent[1], size[1]))
                 .ceil()
                 .max(1.0) as usize
+        } else if size[0] > 0.0 && size[0] == self.even(0) {
+            // Dividing the extent by its even share can round to a column short.
+            self.dims[0] as usize
         } else {
             grid_template_columns(self.extent[0], size[0])
         };

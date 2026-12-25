@@ -289,5 +289,68 @@ fn cached_owner_predicates_do_not_treat_scratch_writes_as_inherited_inputs() {
     assert!(budget < remaining, "cache reuse charges its observed reads");
 }
 
+/// Stock player armour is selected by the owner's type alone, so one player answers for a crowd.
+#[test]
+fn an_owner_type_condition_prepares_its_owner_once_for_every_player() {
+    use crate::evaluation::selection_work;
+    let mut compiled = owner_reference_tests::compiled_fixture(true);
+    compiled.rig_bindings[0].item_condition = Some(0);
+    let mut symbols = compiled.molang_symbols.into_vec();
+    symbols[1].identifier = "query.owner_identifier".into();
+    symbols.push(assets::MolangSymbol {
+        kind: assets::MolangSymbolKind::String,
+        identifier: "minecraft:player".into(),
+    });
+    compiled.molang_symbols = symbols.into();
+    compiled.molang_ops = [
+        assets::MolangOp::LoadQuery(1),
+        assets::MolangOp::PushString(4),
+        assets::MolangOp::Equal,
+    ]
+    .into();
+    compiled.molang_expressions[0].op_count = 3;
+    let mut runtime = AttachablesRuntime::new(Arc::new(
+        RuntimeEntityAssets::from_compiled(compiled).unwrap(),
+    ));
+    let mut select = |runtime_id, player: bool| {
+        let mut owner = crate::tests::actor_with_metadata(HashMap::new());
+        owner.runtime_id = runtime_id;
+        if player {
+            owner.kind = ActorKind::Player {
+                uuid: [0; 16],
+                username: "fixture".into(),
+            };
+        }
+        let mut rig = tests::owner_rig();
+        rig.actor.runtime_id = runtime_id;
+        let mut budget = MAX_MOLANG_OPS_PER_ACTOR_TICK;
+        selection_work::take();
+        let matches = runtime.matches_owner(
+            "minecraft:test_item",
+            &owner,
+            &rig,
+            AttachableAnimationInput::default(),
+            &mut budget,
+        );
+        assert!(budget < MAX_MOLANG_OPS_PER_ACTOR_TICK, "reuse is charged");
+        (matches, selection_work::take())
+    };
+    let (matches, prepared) = select(1, true);
+    assert_eq!(matches, Some(true));
+    assert_ne!(prepared, selection_work::Work::default());
+    for runtime_id in 2..50 {
+        assert_eq!(
+            select(runtime_id, true),
+            (Some(true), selection_work::Work::default())
+        );
+    }
+    assert_eq!(
+        select(50, false).0,
+        Some(false),
+        "other owners answer for themselves"
+    );
+    assert_eq!(select(51, true).0, Some(true));
+}
+
 #[path = "selection_budget_tests.rs"]
 mod budget;

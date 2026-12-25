@@ -7,16 +7,17 @@ use sim::MovementInput;
 impl LocalPhysicsController {
     /// Drops unconsumed mod input when gameplay ownership or its world changes.
     pub fn set_jump_pulse_scope(&mut self, scope: Option<(u64, i32)>) {
-        if scope.is_none() || scope != self.jump_pulse_scope {
-            self.jump_pulse_pending = false;
+        if scope.is_none() || scope != self.jump.jump_pulse_scope {
+            self.jump.jump_pulse_pending = false;
         }
-        self.jump_pulse_scope = scope;
+        self.jump.jump_pulse_scope = scope;
     }
 
-    /// Queues one ordinary jump input for the next successful fixed tick.
+    /// Queues one ordinary jump input for the next successful fixed tick; one without terrain
+    /// drops it.
     pub fn request_jump_pulse(&mut self) {
-        if self.jump_pulse_scope.is_some() && self.is_active() {
-            self.jump_pulse_pending = true;
+        if self.jump.jump_pulse_scope.is_some() && self.is_active() {
+            self.jump.jump_pulse_pending = true;
         }
     }
 
@@ -29,35 +30,31 @@ impl LocalPhysicsController {
             && !self.dimension_waiting
     }
 
-    /// Revokes unconsumed requests immediately, including while prediction is paused.
+    /// Revokes an unconsumed mod jump immediately, including while prediction is paused.
+    ///
+    /// Device buttons are kept: a lock only masks the ticks that run under it.
     pub fn revoke_input_requests(&mut self, locks: ClientInputLocks) {
-        self.input_edges.apply_input_locks(locks);
         if locks.blocks(ClientInputLock::Jump) {
-            self.jump_edge_pending = false;
-            self.previous_jump_held = false;
-            self.jump_pulse_pending = false;
+            self.jump.jump_pulse_pending = false;
         }
     }
 
-    /// Admits current presses and holds only when allowed, preserving cleanup releases.
+    /// Masks the locked controls of this frame's ticks, leaving the raw buttons.
     pub(super) fn filter_input_requests(
         &mut self,
         input: &mut MovementInput,
         context: &mut PhysicsSampleContext,
     ) {
-        let locks = context.input_locks;
+        let locks = context.input.locks;
         if locks.blocks(ClientInputLock::Jump) {
             input.jumping = false;
             input.jump_pressed = false;
-            context.input.jump.pressed = false;
-            context.input.jump.held = false;
+            input.fly_up_slow = false;
         }
         if locks.blocks(ClientInputLock::Sneak) {
             input.sneaking = false;
-            context.input.sneak.pressed = false;
-            context.input.sneak.held = false;
+            input.fly_down_slow = false;
             context.input.sneak_down = false;
-            context.input.sneak_toggle_down = false;
         }
     }
 }

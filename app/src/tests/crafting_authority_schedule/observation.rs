@@ -1,4 +1,4 @@
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use {super::*, inventory::CraftingPreview};
 
@@ -52,16 +52,14 @@ fn production_registration_orders_actual_network_control_before_observer_drain()
 #[test]
 fn actual_control_and_committed_drain_execute_transfer_fence_with_valid_old_frontier() {
     use {
-        crate::runtime::{
-            network::{receive_network_events, session::NetworkControlEvent},
-            visibility::AppMetrics,
-        },
+        crate::runtime::network::{receive_network_events, session::NetworkControlEvent},
         client_interaction::movement::PhysicsAuthorityGate,
         client_presentation::{camera::AutoFly, local_player::LocalAvatarPresentation},
         client_runtime::{
             pack_admission::ResourcePackAdmissionState, publication::PublicationController,
         },
         client_session::SessionTransferTarget,
+        session_world::visibility::AppMetrics,
     };
     let mut app = app();
     ingress(&mut app, 1, clear_recipes());
@@ -70,8 +68,7 @@ fn actual_control_and_committed_drain_execute_transfer_fence_with_valid_old_fron
     let old_frontier = app
         .world()
         .resource::<ClientWorld>()
-        .stream
-        .as_ref()
+        .stream()
         .unwrap()
         .inventory_committed_through();
     assert!(old_frontier.is_some());
@@ -111,9 +108,9 @@ fn actual_control_and_committed_drain_execute_transfer_fence_with_valid_old_fron
     );
     schedule.run(app.world_mut());
     let world = app.world().resource::<ClientWorld>();
-    assert!(world.transfer_notice.is_some());
+    assert!(world.connection.transfer_notice.is_some());
     assert_eq!(
-        world.stream.as_ref().unwrap().inventory_committed_through(),
+        world.stream().unwrap().inventory_committed_through(),
         old_frontier
     );
     assert_eq!(

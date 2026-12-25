@@ -198,10 +198,11 @@ fn bound_control(model: &FormModel, binding: Binding, kind: &str) -> ResolvedCon
             }]
         }
     }).to_string());
-    let root = resolve(&catalog, "probe.control", &Context::desktop())
+    let context = Context::desktop();
+    let root = resolve(&catalog, "probe.control", &context)
         .control
         .unwrap();
-    bind(&root, &form_data_source(model), &EmptyLibrary)
+    bind(&root, &form_data_source(model, &context), &EmptyLibrary)
 }
 
 struct Metrics;

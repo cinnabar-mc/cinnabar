@@ -187,7 +187,6 @@ fn mesh_sub_chunk_core<
     // Every pass below asks about each voxel and its neighbours, so the section decodes once.
     facts.decode_voxels();
     if facts.is_air() {
-        let connectivity = cave_connectivity(&facts, |_| true);
         scratch.palette = facts.scratch;
         return ChunkMesh {
             cube_streams: Box::default(),
@@ -197,11 +196,11 @@ fn mesh_sub_chunk_core<
             liquid_quads: Arc::from([]),
             liquid_lighting: Arc::from([]),
             terrain_markers: Arc::from([]),
-            connectivity,
+            connectivity: FaceConnectivity::all(),
         };
     }
     let masks = VisibilityMasks::from_facts(&facts);
-    let connectivity = cave_connectivity(&facts, |[x, y, z]| !masks.occludes(x, y, z));
+    let connectivity = cave_connectivity(masks.vertical_occluders());
     let block_bits = crate::palette_bits::NeighbourhoodBlockBits::new(
         *classifier,
         visuals,
@@ -655,8 +654,8 @@ use super::{
     },
 };
 use crate::{
-    BlockClassifier, ChunkMesh, Face, Neighbourhood, PackedModelDrawRef, PackedModelRef,
-    PackedQuadLighting, SIDE,
+    BlockClassifier, ChunkMesh, Face, FaceConnectivity, Neighbourhood, PackedModelDrawRef,
+    PackedModelRef, PackedQuadLighting, SIDE,
     connectivity::cave_connectivity,
     contributors::{PaletteFacts, pack_model_transform},
     types::{CubeStreams, ModelDrawRefs},

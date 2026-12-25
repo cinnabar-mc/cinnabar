@@ -31,6 +31,11 @@ impl AuthState {
             Self::AwaitingCode { .. } | Self::AwaitingXboxSignup { .. }
         )
     }
+
+    /// Whether this status asks for the sign-in prompt; background checks and failures do not.
+    pub fn prompts_sign_in(&self, requested: bool) -> bool {
+        self.awaiting_browser() || (requested && matches!(self, Self::Checking | Self::Failed(_)))
+    }
 }
 
 /// An active helper owns its prompt; the launcher core owns completed account status.

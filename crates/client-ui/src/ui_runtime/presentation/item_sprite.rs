@@ -59,22 +59,23 @@ impl UiPresentationRuntime {
         let source = IconPixels::new(self, sheet, assets::MAX_TILE_SIZE)?;
         let grid = assets::BLOCK_ITEM_SHEET_GRID.map(u32::from);
         let [width, height] = [source.width / grid[0], source.height / grid[1]];
-        let vertices =
-            if let Some((_, vertices, _)) = self.session_icons.held_block(identifier, metadata) {
-                if width == 0
-                    || height == 0
-                    || source.width != width * grid[0]
-                    || source.height != height * grid[1]
-                {
-                    return None;
-                }
-                render_model::equipment::blocks::dropped_vertex_count(&vertices)?
-            } else {
-                if [source.width, source.height] != assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from) {
-                    return None;
-                }
-                36
-            };
+        let vertices = if let Some((_, vertices, _)) =
+            self.images.session_icons.held_block(identifier, metadata)
+        {
+            if width == 0
+                || height == 0
+                || source.width != width * grid[0]
+                || source.height != height * grid[1]
+            {
+                return None;
+            }
+            render_model::equipment::blocks::dropped_vertex_count(&vertices)?
+        } else {
+            if [source.width, source.height] != assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from) {
+                return None;
+            }
+            36
+        };
         ItemModelCost::new(
             width.max(height),
             assets::BlockFace::ALL.len(),
@@ -106,7 +107,8 @@ impl UiPresentationRuntime {
 
     /// The admitted six-face sheet for this pack item variant, falling back to variant zero.
     pub fn session_block_sheet(&self, identifier: &str, metadata: u32) -> Option<IconRef> {
-        self.session_icons
+        self.images
+            .session_icons
             .sheets
             .get(identifier)
             .and_then(|variants| variants.get(&metadata).or_else(|| variants.get(&0)))
@@ -132,7 +134,7 @@ impl UiPresentationRuntime {
         metadata: u32,
         sheet: IconRef,
     ) -> Option<render_model::DroppedItemModel> {
-        if let Some((_, vertices, _)) = self.session_icons.held_block(identifier, metadata) {
+        if let Some((_, vertices, _)) = self.images.session_icons.held_block(identifier, metadata) {
             let pixels = crop_icon(self, sheet, assets::MAX_TILE_SIZE)?;
             let sprite = render_model::DroppedItemSprite {
                 width: pixels.width,
@@ -162,7 +164,7 @@ impl UiPresentationRuntime {
         visual: u32,
         source_manifest_sha256: [u8; 32],
     ) -> Option<&assets::IconSprite> {
-        let catalog = self.icon_catalog.as_deref()?;
+        let catalog = self.images.icon_catalog.as_deref()?;
         if catalog.source_manifest_sha256() != source_manifest_sha256 {
             return None;
         }
@@ -245,15 +247,20 @@ pub(in crate::ui_runtime::presentation) struct IconPixels<'a> {
 }
 
 impl<'a> IconPixels<'a> {
-    /// Validates the rectangle and reduction once before either reader visits its pixels.
+    /// Validates the icon's world cell and reduction once before either reader visits its pixels.
     pub(in crate::ui_runtime::presentation) fn new(
         runtime: &'a UiPresentationRuntime,
         icon: IconRef,
         max_side: u32,
     ) -> Option<Self> {
+        let icon = runtime.images.session_icons.world_icon(icon);
         let width = u32::from(icon.uv[2].checked_sub(icon.uv[0])?);
         let height = u32::from(icon.uv[3].checked_sub(icon.uv[1])?);
-        let page = runtime.textures.pages().get(usize::from(icon.page))?;
+        let page = runtime
+            .images
+            .textures
+            .pages()
+            .get(usize::from(icon.page))?;
         let [stride, rows] = page.dimensions();
         if u32::from(icon.uv[2]) > stride || u32::from(icon.uv[3]) > rows {
             return None;

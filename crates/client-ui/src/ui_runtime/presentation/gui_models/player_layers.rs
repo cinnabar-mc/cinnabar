@@ -142,11 +142,6 @@ impl UiPresentationRuntime {
         true
     }
 
-    /// Whether this session can supply authored player-controller layers to HUD controls.
-    pub fn has_preview_player_layers(&self) -> bool {
-        self.gui_models.player_layers.source.is_some()
-    }
-
     /// Captures both completed controller contexts without advancing either animation.
     pub(super) fn capture_player_layers(
         &mut self,
@@ -221,16 +216,19 @@ impl UiPresentationRuntime {
             layers.selected = wanted;
             layers.pages.clear();
             layers.icons.clear();
-            let available = (render_model::MAX_UI_TEXTURE_LAYERS as usize).saturating_sub(
-                self.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET,
+            let available = (render_model::MAX_UI_TEXTURE_PAGES as usize).saturating_sub(
+                self.images.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET,
             );
             let selected = layers
                 .selected
                 .iter()
                 .filter_map(|id| source.textures.iter().find(|texture| texture.source == *id))
                 .collect::<Vec<_>>();
-            let bytes: usize = selected.iter().map(|texture| texture.rgba8.len()).sum();
-            if selected.len() <= available && bytes <= render_model::MAX_UI_NATIVE_SHEET_BYTES {
+            let growth: usize = selected
+                .iter()
+                .map(|texture| render_model::ui_native_sheet_growth(texture.rgba8.len()))
+                .sum();
+            if selected.len() <= available && growth <= render_model::MAX_UI_NATIVE_SHEET_BYTES {
                 for texture in selected {
                     let size = [u32::from(texture.width), u32::from(texture.height)];
                     let Ok(page) = UiTexturePage::owned(size, Arc::clone(&texture.rgba8)) else {
@@ -239,7 +237,7 @@ impl UiPresentationRuntime {
                     layers.icons.insert(
                         texture.source,
                         IconRef {
-                            page: (self.textures.dynamic_start()
+                            page: (self.images.textures.dynamic_start()
                                 + render_model::UI_SELECTED_MODEL_PAGE_OFFSET
                                 + layers.pages.len()) as u16,
                             uv: [0, 0, texture.width, texture.height],
@@ -252,7 +250,7 @@ impl UiPresentationRuntime {
             } else {
                 tracing::warn!(
                     textures = selected.len(),
-                    bytes,
+                    growth,
                     "selected player artwork exceeds the UI catalog budget"
                 );
             }
@@ -291,9 +289,11 @@ impl UiPresentationRuntime {
         if changed {
             self.rebuild_dynamic_textures();
             let layers = &mut self.gui_models.player_layers;
-            let first = self.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET;
+            let first =
+                self.images.textures.dynamic_start() + render_model::UI_SELECTED_MODEL_PAGE_OFFSET;
             let admitted = layers.pages.iter().enumerate().all(|(index, page)| {
-                self.textures
+                self.images
+                    .textures
                     .pages()
                     .get(first + index)
                     .is_some_and(|placed| placed == page)
@@ -304,6 +304,7 @@ impl UiPresentationRuntime {
                     live.icon = None;
                     live.model = None;
                 }
+                layers.pages.clear();
                 layers.icons.clear();
                 layers.selected.clear();
             }

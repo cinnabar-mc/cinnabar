@@ -1,21 +1,22 @@
 //! A full solve: light computed from the blocks, sky seeds and trusted halo alone. Light is a
-//! fixed point of those inputs, so this equals [`super::solve_light_with_scratch`] for any prior,
-//! without reading or darkening the retained interior light, which costs more than solving afresh.
+//! fixed point of those inputs, so the retained interior light is never read or darkened, which
+//! costs more than solving afresh.
 //!
 //! Cells live in a dense grid padded by one blocked cell on every side, so neighbour steps need
 //! no bounds checks. Direct sky is one top-down pass per column; the rest of each channel spreads
 //! from 15 down through per-level buckets, so a cell spreads once, at its final level.
 
+use std::ops::RangeInclusive;
+
 use crate::{BLOCKS_PER_SUB_CHUNK, LightChannel, SUB_CHUNK_SIDE, SubChunkKey};
 
 use super::{
-    cache::DensePositionSet,
-    output::{LightSolveOutput, MutableOutput},
+    output::{DensePositionSet, LightSolveOutput, MutableOutput},
     scratch::LightSolverScratch,
-    solve::enqueue_counted,
     types::{
-        BlockPos, DimensionLightProfile, LightBlockAccess, LightBlockSample, LightBounds,
-        LightReadAccess, LightSolveError, LightSolveStats, SolverLimits, light_axis_len,
+        BlockPos, BoundaryLightSection, DimensionLightProfile, LightBlockAccess, LightBlockSample,
+        LightBounds, LightReadAccess, LightSolveError, LightSolveStats, NEIGHBOURS, SolverLimits,
+        enqueue_counted, light_axis_len,
     },
 };
 
@@ -74,19 +75,7 @@ impl Grid {
         (x + 1) * self.x_step + (y + 1) * self.y_step + z + 1
     }
 
-    /// The world position of in-bounds cell `[x, y, z]`, counted from the bounds' minimum.
-    #[inline]
-    fn position(self, bounds: LightBounds, x: usize, y: usize, z: usize) -> BlockPos {
-        let min = bounds.min();
-        // In-bounds offsets keep every coordinate within the bounds, so none wraps.
-        BlockPos::new(
-            min.x.wrapping_add(x as i32),
-            min.y.wrapping_add(y as i32),
-            min.z.wrapping_add(z as i32),
-        )
-    }
-
-    /// Index offsets to the six face neighbours, in [`super::solve::NEIGHBOURS`] order.
+    /// Index offsets to the six face neighbours, in [`NEIGHBOURS`] order.
     fn steps(self) -> [isize; 6] {
         let (x, y) = (self.x_step as isize, self.y_step as isize);
         [-x, x, -y, y, -1, 1]
@@ -94,7 +83,7 @@ impl Grid {
 }
 
 /// Solves `bounds` from `blocks` and the trusted halo of `prior`, ignoring `prior`'s interior
-/// light; the result matches [`super::solve_light_with_scratch`] with the same inputs.
+/// light.
 #[allow(clippy::too_many_arguments)]
 pub fn solve_light_full_with_scratch<A: LightBlockAccess, P: LightReadAccess>(
     blocks: &A,
@@ -262,7 +251,8 @@ fn read_blocks<A: LightBlockAccess>(
 }
 
 /// Raises each face cell to the light its trusted halo neighbours send in, recording the top
-/// face's columns that direct sky enters from above.
+/// face's columns that direct sky enters from above. Each face resolves a neighbour sub-chunk
+/// once, through the sources' whole-section reads where they have them.
 fn seed_halo<A: LightBlockAccess, P: LightReadAccess>(
     blocks: &A,
     prior: &P,
@@ -271,62 +261,124 @@ fn seed_halo<A: LightBlockAccess, P: LightReadAccess>(
     profile: DimensionLightProfile,
     full: &mut FullSolveScratch,
 ) {
-    let last = |len: usize| len - 1;
-    // Each face: the outward direction and its cells, as in-bounds offsets.
-    for direction in 0..6 {
-        let (x_range, y_range, z_range) = match direction {
-            0 => (0..1, 0..grid.y_len, 0..grid.z_len),
-            1 => (last(grid.x_len)..grid.x_len, 0..grid.y_len, 0..grid.z_len),
-            2 => (0..grid.x_len, 0..1, 0..grid.z_len),
-            3 => (0..grid.x_len, last(grid.y_len)..grid.y_len, 0..grid.z_len),
-            4 => (0..grid.x_len, 0..grid.y_len, 0..1),
-            _ => (0..grid.x_len, 0..grid.y_len, last(grid.z_len)..grid.z_len),
+    let (min, max) = (bounds.min(), bounds.max());
+    for (direction, offset) in NEIGHBOURS.into_iter().enumerate() {
+        let face = if direction % 2 == 0 { min } else { max };
+        let Some(outside) = face.checked_offset(offset) else {
+            continue;
         };
-        let offset = super::solve::NEIGHBOURS[direction];
-        for x in x_range {
-            for y in y_range.clone() {
-                for z in z_range.clone() {
-                    let cell = grid.index(x, y, z);
-                    let filter = full.filter[cell];
-                    if filter == BLOCKED {
+        let mut halo = Halo {
+            direction,
+            low: [min.x, min.y, min.z],
+            high: [max.x, max.y, max.z],
+        };
+        let axis = direction / 2;
+        halo.low[axis] = [outside.x, outside.y, outside.z][axis];
+        halo.high[axis] = halo.low[axis];
+        for section_x in halo.sections(0) {
+            for section_y in halo.sections(1) {
+                for section_z in halo.sections(2) {
+                    let key = SubChunkKey::new(bounds.dimension(), section_x, section_y, section_z);
+                    let known = blocks.is_section_known(key);
+                    let light = prior.boundary_section(key);
+                    if known == Some(false) || light.is_some_and(BoundaryLightSection::is_dark) {
                         continue;
                     }
-                    let position = grid.position(bounds, x, y, z);
-                    let Some(neighbour) = position.checked_offset(offset) else {
+                    let sample = |position, index, channel| {
+                        light
+                            .map_or_else(
+                                || prior.boundary_light(bounds.dimension(), position, channel),
+                                |light| light.sample(channel, index),
+                            )
+                            .trusted_parts()
+                    };
+                    let is_known = |position| known.unwrap_or_else(|| blocks.is_known(position));
+                    seed_halo_section(&halo, key, bounds, grid, profile, full, is_known, sample);
+                }
+            }
+        }
+    }
+}
+
+/// The one-cell layer beyond one face of the bounds, as inclusive world coordinates.
+struct Halo {
+    /// Index of the face's outward step in [`NEIGHBOURS`].
+    direction: usize,
+    low: [i32; 3],
+    high: [i32; 3],
+}
+
+impl Halo {
+    /// The sub-chunk coordinates this layer covers along `axis`.
+    fn sections(&self, axis: usize) -> RangeInclusive<i32> {
+        let side = SUB_CHUNK_SIDE as i32;
+        self.low[axis].div_euclid(side)..=self.high[axis].div_euclid(side)
+    }
+
+    /// The world coordinates this layer shares with sub-chunk coordinate `section` along `axis`.
+    fn clip(&self, axis: usize, section: i32) -> RangeInclusive<i32> {
+        let origin = section * SUB_CHUNK_SIDE as i32;
+        self.low[axis].max(origin)..=self.high[axis].min(origin + (SUB_CHUNK_SIDE as i32 - 1))
+    }
+}
+
+/// [`seed_halo`] for the halo cells within sub-chunk `key`. `sample` takes a cell's position, its
+/// section index `x << 8 | z << 4 | y`, and a channel, and returns trusted light only.
+#[allow(clippy::too_many_arguments)]
+fn seed_halo_section(
+    halo: &Halo,
+    key: SubChunkKey,
+    bounds: LightBounds,
+    grid: Grid,
+    profile: DimensionLightProfile,
+    full: &mut FullSolveScratch,
+    is_known: impl Fn(BlockPos) -> bool,
+    sample: impl Fn(BlockPos, usize, LightChannel) -> Option<(u8, bool)>,
+) {
+    let min = bounds.min();
+    let [step_x, step_y, step_z] = NEIGHBOURS[halo.direction];
+    let local = |value: i32| value.rem_euclid(SUB_CHUNK_SIDE as i32) as usize;
+    for halo_x in halo.clip(0, key.x) {
+        for halo_y in halo.clip(1, key.y) {
+            for halo_z in halo.clip(2, key.z) {
+                let x = (halo_x - step_x - min.x) as usize;
+                let y = (halo_y - step_y - min.y) as usize;
+                let z = (halo_z - step_z - min.z) as usize;
+                let cell = grid.index(x, y, z);
+                let filter = full.filter[cell];
+                if filter == BLOCKED {
+                    continue;
+                }
+                let position = BlockPos::new(halo_x, halo_y, halo_z);
+                debug_assert!(!bounds.contains(position));
+                if !is_known(position) {
+                    continue;
+                }
+                let index = local(halo_x) << 8 | local(halo_z) << 4 | local(halo_y);
+                for channel in [LightChannel::Block, LightChannel::Sky] {
+                    if channel == LightChannel::Sky && !profile.allows_sky() {
+                        continue;
+                    }
+                    let Some((level, direct)) = sample(position, index, channel) else {
                         continue;
                     };
-                    debug_assert!(!bounds.contains(neighbour));
-                    if !blocks.is_known(neighbour) {
+                    if level == 0 {
                         continue;
                     }
-                    for channel in [LightChannel::Block, LightChannel::Sky] {
-                        if channel == LightChannel::Sky && !profile.allows_sky() {
-                            continue;
-                        }
-                        let Some((level, direct)) = prior
-                            .boundary_light(bounds.dimension(), neighbour, channel)
-                            .trusted_parts()
-                        else {
-                            continue;
-                        };
-                        if level == 0 {
-                            continue;
-                        }
-                        let values = match channel {
-                            LightChannel::Block => &mut full.block,
-                            LightChannel::Sky => &mut full.sky,
-                        };
-                        let incoming = level.saturating_sub(filter.max(1));
-                        values[cell] = values[cell].max(incoming);
-                        if channel == LightChannel::Sky
-                            && direction == 3
-                            && profile.direct_sky_down()
-                            && level == 15
-                            && direct
-                            && filter == 0
-                        {
-                            full.direct_above[x * grid.z_len + z] = true;
-                        }
+                    let values = match channel {
+                        LightChannel::Block => &mut full.block,
+                        LightChannel::Sky => &mut full.sky,
+                    };
+                    let incoming = level.saturating_sub(filter.max(1));
+                    values[cell] = values[cell].max(incoming);
+                    if channel == LightChannel::Sky
+                        && step_y == 1
+                        && profile.direct_sky_down()
+                        && level == 15
+                        && direct
+                        && filter == 0
+                    {
+                        full.direct_above[x * grid.z_len + z] = true;
                     }
                 }
             }

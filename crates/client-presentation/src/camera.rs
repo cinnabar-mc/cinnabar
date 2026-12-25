@@ -11,6 +11,7 @@ use bevy::{
     render::render_resource::TextureUsages,
     window::{PrimaryWindow, Window},
 };
+use session_scope::SessionScopeExt;
 use ui::UserSettings;
 
 use crate::local_player::{
@@ -181,7 +182,7 @@ impl Plugin for CameraPresentationPlugin {
                 self.auto_fly,
                 self.capture_on_start,
             ))
-            .init_resource::<CameraSettingsAuthority>()
+            .init_session_resource::<CameraSettingsAuthority>()
             .init_resource::<antialiasing::CameraAntiAliasingSupport>()
             .init_resource::<CameraFovInputs>()
             .init_resource::<CameraFovState>()
@@ -191,13 +192,13 @@ impl Plugin for CameraPresentationPlugin {
             .init_resource::<java::JavaCameraState>()
             .init_resource::<legacy::LegacyCameraMotion>()
             .init_resource::<CameraHurtState>()
-            .init_resource::<ServerCameraView>()
+            .init_session_resource::<ServerCameraView>()
             .init_resource::<PortalProgress>()
             .init_resource::<HeadMedium>()
             .init_resource::<VisionEffects>()
             .init_resource::<ScreenOverlays>()
             .init_resource::<ScreenEffectFacts>()
-            .init_resource::<FirstPersonHandMotion>()
+            .init_session_resource::<FirstPersonHandMotion>()
             .init_resource::<actor_effects::PresentedDamageShake>()
             .init_resource::<LocalViewPose>()
             .init_resource::<CameraPose>()

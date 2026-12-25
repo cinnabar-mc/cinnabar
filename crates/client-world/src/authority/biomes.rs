@@ -42,16 +42,16 @@ impl WorldAuthority {
         resolved: ResolvedBiomeTints,
     ) -> BiomeCommitReport {
         let resolution_failures = resolved.skipped_definitions;
-        let Some(next_revision) = self.biome_tint_revision.checked_add(1) else {
+        let Some(next_revision) = self.biomes.biome_tint_revision.checked_add(1) else {
             return BiomeCommitReport {
                 resolution_failures,
                 revision_overflow: true,
                 changed: false,
             };
         };
-        self.biome_tint_revision = next_revision;
-        self.biome_definitions = definitions;
-        self.resolved_biome_tints = Arc::new(resolved);
+        self.biomes.biome_tint_revision = next_revision;
+        self.biomes.biome_definitions = definitions;
+        self.biomes.resolved_biome_tints = Arc::new(resolved);
         BiomeCommitReport {
             resolution_failures,
             revision_overflow: false,
@@ -61,13 +61,13 @@ impl WorldAuthority {
 
     /// Publishes only seasonal palette colours, preserving mesh identities and revision.
     pub fn replace_seasonal_biome_tints(&mut self, resolved: ResolvedBiomeTints) -> bool {
-        if resolved.raw_id_to_dense != self.resolved_biome_tints.raw_id_to_dense
-            || resolved.biomes != self.resolved_biome_tints.biomes
-            || resolved == *self.resolved_biome_tints
+        if resolved.raw_id_to_dense != self.biomes.resolved_biome_tints.raw_id_to_dense
+            || resolved.biomes != self.biomes.resolved_biome_tints.biomes
+            || resolved == *self.biomes.resolved_biome_tints
         {
             return false;
         }
-        self.resolved_biome_tints = Arc::new(resolved);
+        self.biomes.resolved_biome_tints = Arc::new(resolved);
         true
     }
 }
