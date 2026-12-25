@@ -124,6 +124,16 @@ impl ServerAtlas {
                 .as_ref()
                 .is_some_and(|pack| pack.reads.in_flight())
     }
+
+    /// Whether a full worker queue refused image work this atlas asked for, so nothing finishes
+    /// until a later frame asks again.
+    #[cfg(test)]
+    pub(crate) fn image_work_refused(&self) -> bool {
+        self.decodes.jobs.refused()
+            || self.native.refused()
+            || self.fallbacks.local_reads.refused()
+            || self.pack.as_ref().is_some_and(|pack| pack.reads.refused())
+    }
 }
 
 /// Whether a download finished, with or without an image.

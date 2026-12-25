@@ -106,6 +106,14 @@ impl CompiledStacks {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The kept stacks, newest first, for work that must not hold the lock.
+    pub fn stacks(&self) -> Vec<Arc<ValidatedPackStack>> {
+        self.lock()
+            .iter()
+            .map(|kept| Arc::clone(&kept.stack))
+            .collect()
+    }
+
     /// The kept stack and application compiled from contents every read of `stack` matches,
     /// under `environment`.
     fn matching(
@@ -175,12 +183,8 @@ impl CompiledStacks {
         let PackAdmission::Validated(stack) = &application.admission else {
             return;
         };
-        let kept_stacks: Vec<_> = self
-            .lock()
-            .iter()
-            .map(|kept| Arc::clone(&kept.stack))
-            .collect();
-        let replaced: Vec<_> = kept_stacks
+        let replaced: Vec<_> = self
+            .stacks()
             .into_iter()
             .filter(|kept| same(kept, stack))
             .collect();
@@ -299,6 +303,16 @@ impl From<Arc<ValidatedPackStack>> for CompiledStacks {
         );
         kept
     }
+}
+
+/// Frees the inflated and decrypted reads a finished join or reload left in `stacks`, off the
+/// calling thread. Composed and cloned stacks share them; later reads inflate again.
+pub fn release_reads<'a>(stacks: impl IntoIterator<Item = &'a ValidatedPackStack>) {
+    let reads: Vec<_> = stacks
+        .into_iter()
+        .map(ValidatedPackStack::take_cached_reads)
+        .collect();
+    client_runtime::session::release_off_frame(reads);
 }
 
 /// Compiles from an equivalent retained stack, rebuilding only changed StartGame subscribers.

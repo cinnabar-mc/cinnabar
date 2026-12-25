@@ -420,7 +420,6 @@ impl FormEngine {
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let dpi_scale = frame.metrics.dpi_scale.get();
         let text = frame.language;
-        let texture_metadata = self.textures.metadata_revision();
         render_with(self.art(), frame, art, |env, root| {
             let key = screen_cache::ScreenKey {
                 reference,
@@ -432,7 +431,7 @@ impl FormEngine {
                 px,
                 dpi_scale,
                 text,
-                texture_metadata,
+                texture_metadata: env.textures.metadata_revision(),
             };
             self.screens.render(key, env, self.registry)
         })

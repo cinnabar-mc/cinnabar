@@ -122,7 +122,7 @@ impl Core {
     /// withdrawn its trust question, so a rejoin meets neither.
     fn select(&self, address: &str) -> Result<()> {
         let dir = self.socket_dir();
-        let target = bridge::ConnectTarget::RakNet(address.to_owned());
+        let target = bridge::ConnectTarget::Server(address.to_owned());
         self.control.block_on(async {
             tokio::time::timeout(SELECT_TIMEOUT, async {
                 while bridge::read_status(dir).await?.network.is_some()

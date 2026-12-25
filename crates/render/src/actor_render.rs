@@ -9,6 +9,7 @@ mod artwork;
 pub(crate) mod bindings;
 mod bones;
 mod dissolve;
+pub(crate) mod hand_layers;
 pub(crate) mod masks;
 pub(crate) mod motion;
 pub(crate) mod phase;
@@ -19,7 +20,7 @@ pub(crate) mod shaderpack_source;
 mod skins;
 use crate::gpu_allocation;
 use artwork::{GpuArtwork, draw_spans};
-use bindings::prepare_actor_bind_group;
+use bindings::{MaterialClass, prepare_actor_bind_group};
 use phase::{DrawActorCommands, DrawTransparentActorCommands, queue_actors};
 use pipeline::*;
 use skins::GpuSkinArrays;
@@ -147,6 +148,7 @@ fn install_actor_render(app: &mut App) {
         .insert_resource(ActorRenderInstalled)
         .insert_resource(pipeline_readiness)
         .init_gpu_resource::<ActorPipeline>()
+        .init_resource::<hand_layers::HandLayers>()
         .add_render_command::<Opaque3d, DrawActorCommands>()
         .add_render_command::<Transparent3d, DrawTransparentActorCommands>()
         .add_systems(RenderStartup, init_actor_gpu)
@@ -156,7 +158,9 @@ fn install_actor_render(app: &mut App) {
                 prepare_actor_resources
                     .in_set(RenderSystems::Queue)
                     .before(queue_actors),
-                prepare_actor_bind_group.in_set(RenderSystems::PrepareBindGroups),
+                (prepare_actor_bind_group, hand_layers::prepare)
+                    .chain()
+                    .in_set(RenderSystems::PrepareBindGroups),
                 queue_actors
                     .in_set(crate::world_passes::WorldPassSystems)
                     .in_set(RenderSystems::Queue),
@@ -182,6 +186,8 @@ pub(crate) struct ActorGpu {
     multitexture_material: Buffer,
     spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     mask_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
+    /// The local player's model layers, drawn with the first-person hand only.
+    hand_spans: Vec<crate::actor::gpu::ActorDrawSpan>,
     main_manifest: std::sync::Arc<[render_model::ActorDrawManifestEntry]>,
     sorted: dissolve::SortedDraws,
     instances: std::sync::Arc<[ActorGpuInstance]>,
@@ -263,25 +269,26 @@ fn create_actor_gpu(render_device: &RenderDevice, render_queue: &RenderQueue) ->
             render_device,
             render_queue,
             "unchanged player material class",
-            bytemuck::cast_slice(&[0u32; 4]),
+            bytemuck::bytes_of(&MaterialClass::default()),
             BufferUsages::UNIFORM,
         )?,
         neutral_material: gpu_allocation::buffer_with_data(
             render_device,
             render_queue,
             "neutral binary-alpha material class",
-            bytemuck::cast_slice(&[1u32, 0, 0, 0]),
+            bytemuck::bytes_of(&MaterialClass::NEUTRAL),
             BufferUsages::UNIFORM,
         )?,
         multitexture_material: gpu_allocation::buffer_with_data(
             render_device,
             render_queue,
             "native actor three-sampler material",
-            bytemuck::cast_slice(&[0u32, 0, 1, 0]),
+            bytemuck::bytes_of(&MaterialClass::MULTITEXTURE),
             BufferUsages::UNIFORM,
         )?,
         spans: Vec::new(),
         mask_spans: Vec::new(),
+        hand_spans: Vec::new(),
         main_manifest: std::sync::Arc::from([]),
         sorted: dissolve::SortedDraws::default(),
         instances: std::sync::Arc::from([]),
@@ -467,7 +474,8 @@ fn prepare_actor_resources(
                 prepared.manifest.iter().map(|entry| entry.identity.layer),
             );
             gpu.mask_spans.clear();
-            if frame.mask_only_runtime_ids.is_empty() {
+            gpu.hand_spans = hand_layers::split_spans(&mut gpu.spans, &prepared.manifest);
+            if frame.mask_only_runtime_ids.is_empty() && frame.main_pass_instance_count.is_none() {
                 gpu.main_manifest = std::sync::Arc::clone(&prepared.manifest);
             } else {
                 gpu.mask_spans = gpu.spans.clone();
@@ -508,6 +516,7 @@ fn prepare_actor_resources(
             gpu.manifest = std::sync::Arc::from([]);
             gpu.spans.clear();
             gpu.mask_spans.clear();
+            gpu.hand_spans.clear();
             gpu.main_manifest = std::sync::Arc::from([]);
             gpu.sorted.prepare(&[], &[]);
             gpu.instances = std::sync::Arc::from([]);

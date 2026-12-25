@@ -111,7 +111,7 @@ impl Host {
                         skin: Some(skin),
                         settings: &settings,
                         tap: None,
-                        target: Some(bridge::ConnectTarget::RakNet(address)),
+                        target: Some(bridge::ConnectTarget::Server(address)),
                     },
                     join,
                     packs,

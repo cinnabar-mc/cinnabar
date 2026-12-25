@@ -26,6 +26,7 @@ pub mod inventory_drag;
 pub mod inventory_ingress;
 
 pub mod command_block;
+pub mod controller_cursor;
 mod food;
 mod furnace_options;
 mod inventory_options;
@@ -842,19 +843,17 @@ impl UiRuntime {
             && screen.hover.is_none()
             && screen.pointer.is_idle()
             && !screen.text_field_held()
-            && (self.inventory_open() || screen.book.is_none())
+            && (self.inventory_open() || (screen.book.is_none() && screen.controller.is_idle()))
         {
             return false;
         }
         let open = self.inventory_open();
         let screen = &mut self.session.screen;
-        screen.container_close_armed = false;
-        screen.container_scroll_drag = None;
+        screen.end_gestures();
         screen.hover = None;
-        screen.pointer.reset();
-        screen.cancel_text_field_press();
         if !open {
             screen.book = None;
+            screen.controller = Default::default();
         }
         self.session.inventory_pointer_gui = None;
         true
@@ -882,6 +881,11 @@ impl UiRuntime {
         let changed = *self.control_settings != *settings;
         self.control_settings = settings;
         changed
+    }
+
+    /// The input mode the player last used.
+    pub const fn input_mode(&self) -> semantic_input::InputMode {
+        self.input_mode
     }
 
     /// Names controls in server text received from now on, and binds server forms, for the

@@ -214,7 +214,14 @@ pub(super) const STATES: &[State] = &[
         name: "inventory-cursor-durability",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: || Fixture::CursorDurability,
+        fixture: || Fixture::CursorDurability { controller: false },
+    },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "inventory-controller-cursor",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::CursorDurability { controller: true },
     },
     #[cfg(feature = "test-support")]
     State {
@@ -403,6 +410,12 @@ pub(super) const STATES: &[State] = &[
         size: SIZE,
         gui_scale: GUI_SCALE,
         fixture: out_of_game::disconnect_local_world_offline,
+    },
+    State {
+        name: "disconnect-login-unanswered",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: out_of_game::disconnect_login_unanswered,
     },
     State {
         name: "connect-failed",

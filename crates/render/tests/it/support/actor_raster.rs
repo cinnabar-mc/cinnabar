@@ -424,7 +424,13 @@ fn raster_batch_in_scene(
         mag_filter: wgpu::FilterMode::Nearest,
         ..Default::default()
     });
-    let class = gpu.buffer(&[0.0; 4], wgpu::BufferUsages::UNIFORM);
+    let class = gpu.words(
+        state
+            .actor_class
+            .as_deref()
+            .unwrap_or(&[0; render::ACTOR_MATERIAL_CLASS_WORDS]),
+        wgpu::BufferUsages::UNIFORM,
+    );
     let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
     let mut atmosphere = [0.0; 40];
     atmosphere[19] = 1000.0;

@@ -262,6 +262,7 @@ impl<'a> LabelMetrics<'a> {
             } else {
                 WordChop::Hyphen
             },
+            caret_line: shape.caret_line,
             ..request.wrap
         };
         request
@@ -304,6 +305,7 @@ impl<'a> LabelMetrics<'a> {
             scale: f64::from(self.authored_factor),
             line_padding: f64::from(options.line_padding),
             hide_hyphen: options.hide_hyphen,
+            caret_line: false,
         };
         let mut request = self.request(text, f64::from(dest[2] - dest[0]), shape, px);
         // Rounded up past the device scale's 1/65536 precision, so a label at its own measured
@@ -402,6 +404,7 @@ impl TextMeasure for Measure<'_, '_> {
                 scale: 1.0,
                 line_padding: 0.0,
                 hide_hyphen: false,
+                caret_line: false,
             },
         )
     }

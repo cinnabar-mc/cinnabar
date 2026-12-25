@@ -465,7 +465,6 @@ impl AttachablesRuntime {
             actor_left: allowance,
             world_left: &mut world_left,
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-            transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
             used: 0,
             stack: OperandStack::lease(),
             static_draw: (!self.previewing)
@@ -506,7 +505,7 @@ impl AttachablesRuntime {
             &context,
             owner_rig.completed_tick,
             &mut budget,
-            true,
+            EvaluationPass::Tick,
             Some(tick::EvaluationInheritance {
                 variables: owner_rig.animation_variables,
                 overrides: input.owner_variables,

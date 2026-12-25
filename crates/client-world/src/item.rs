@@ -1,6 +1,6 @@
 mod use_profile;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, OnceLock},
 };
 pub use use_profile::{
@@ -473,6 +473,14 @@ impl ItemStateStore {
             retail_animation_facts()
         };
         *facts.get(network_id)
+    }
+
+    /// Empty hands carry network ID zero and never inherit a registry entry's tags.
+    pub(crate) fn held_custom_tags(&self, network_id: i32) -> Option<Arc<BTreeSet<Arc<str>>>> {
+        if network_id == 0 {
+            return None;
+        }
+        self.facts.custom_tags(network_id)
     }
 
     pub(crate) fn apply_registry(&mut self, registry: ItemRegistryEvent) -> bool {

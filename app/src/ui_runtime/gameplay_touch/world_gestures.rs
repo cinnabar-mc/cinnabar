@@ -2,6 +2,7 @@
 
 use std::{collections::VecDeque, time::Duration};
 
+use crate::semantic_controls::TouchFood;
 use semantic_input::{TouchContact, TouchGesture, TouchGestures, touch};
 
 /// What a finger on the world points at, which selects the action it performs.
@@ -21,11 +22,29 @@ impl WorldTarget {
         }
     }
 
-    /// A hold breaks a block and otherwise interacts with what it points at.
-    const fn hold_action(self) -> u16 {
+    /// Give the targeted actor the first chance to interact, even with edible food.
+    const fn hold_action(self, food: Option<TouchFood>) -> HoldAction {
+        match (self, food) {
+            (Self::Actor, _) => HoldAction::Interact,
+            (_, Some(food)) => HoldAction::Eat(food),
+            (Self::Block, None) => HoldAction::Mine,
+            (Self::Nothing, None) => HoldAction::Interact,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HoldAction {
+    Mine,
+    Interact,
+    Eat(TouchFood),
+}
+
+impl HoldAction {
+    const fn control(self) -> u16 {
         match self {
-            Self::Block => touch::ATTACK,
-            Self::Actor | Self::Nothing => touch::USE,
+            Self::Mine => touch::ATTACK,
+            Self::Interact | Self::Eat(_) => touch::USE,
         }
     }
 }
@@ -48,7 +67,7 @@ struct PendingTap {
 #[derive(Debug)]
 struct Hold {
     contact_id: u64,
-    action: Option<u16>,
+    action: Option<HoldAction>,
     aim: [f32; 2],
     ray_frames: u8,
 }
@@ -74,6 +93,8 @@ pub(crate) struct WorldTouches {
 /// The interactions one frame of world touches produced.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct WorldFrame {
+    /// The held Use is for eating, even when the finger points at a usable block.
+    pub(super) food_hold: Option<TouchFood>,
     /// Actions a finger newly pressed.
     pub(super) pressed: Vec<u16>,
     /// Tap actions to route once.
@@ -93,6 +114,7 @@ impl WorldTouches {
         now: Duration,
         size: [f32; 2],
         target: WorldTarget,
+        food: Option<TouchFood>,
     ) -> WorldFrame {
         let mut frame = WorldFrame::default();
         lifted.retain_mut(|sample| {
@@ -125,6 +147,11 @@ impl WorldTouches {
                 });
             }
         }
+        // A hold starts only once per finger. Ending an interrupted meal here
+        // prevents that same finger from starting to mine when the player fills up.
+        self.holds.retain(
+            |hold| !matches!(hold.action, Some(HoldAction::Eat(start)) if food != Some(start)),
+        );
         for sample in held
             .iter_mut()
             .filter(|sample| sample.hit_id == Some(touch::LOOK_SURFACE))
@@ -142,7 +169,8 @@ impl WorldTouches {
                 }),
                 Some(TouchGesture::HoldEnded) => {
                     self.holds.retain(|hold| {
-                        hold.contact_id != sample.contact_id || hold.action == Some(touch::ATTACK)
+                        hold.contact_id != sample.contact_id
+                            || hold.action == Some(HoldAction::Mine)
                     });
                 }
                 _ => {}
@@ -151,33 +179,27 @@ impl WorldTouches {
                 .holds
                 .iter_mut()
                 .find(|hold| hold.contact_id == sample.contact_id);
-            match hold {
-                Some(hold) if hold.action.is_none() => {
-                    if frame.point.is_none() {
-                        frame.point = Some(hold.aim);
-                        if hold.ray_frames < RAY_SETTLE_FRAMES {
-                            hold.ray_frames += 1;
-                        } else {
-                            let action = target.hold_action();
-                            hold.action = Some(action);
-                            frame.pressed.push(action);
-                        }
+            if let Some(hold) = hold {
+                if hold.action.is_none() && frame.point.is_none() {
+                    frame.point = Some(hold.aim);
+                    if hold.ray_frames < RAY_SETTLE_FRAMES {
+                        hold.ray_frames += 1;
+                    } else {
+                        let action = target.hold_action(food);
+                        hold.action = Some(action);
+                        frame.pressed.push(action.control());
                     }
                 }
-                _ => {
-                    if frame.point.is_none() {
-                        frame.point = Some(sample.position);
-                        self.note_ray(sample.contact_id, sample.position);
+                if let Some(action) = hold.action {
+                    if let HoldAction::Eat(food) = action {
+                        frame.food_hold = Some(food);
                     }
+                    sample.hit_id = Some(action.control());
                 }
             }
-            if let Some(action) = self
-                .holds
-                .iter()
-                .find(|hold| hold.contact_id == sample.contact_id)
-                .and_then(|hold| hold.action)
-            {
-                sample.hit_id = Some(action);
+            if frame.point.is_none() {
+                frame.point = Some(sample.position);
+                self.note_ray(sample.contact_id, sample.position);
             }
         }
         let is_held = |id: u64| held.iter().any(|sample| sample.contact_id == id);
@@ -216,7 +238,7 @@ impl WorldTouches {
         let step = sample.delta[0].hypot(sample.delta[1] * size[1] / size[0]);
         let mining = step > 0.0
             && self.holds.iter().any(|hold| {
-                hold.contact_id == sample.contact_id && hold.action == Some(touch::ATTACK)
+                hold.contact_id == sample.contact_id && hold.action == Some(HoldAction::Mine)
             });
         let (turning, gesture) = self.gestures.advance(sample.contact_id, step, size[0], now);
         (turning || mining, gesture)
@@ -287,7 +309,7 @@ mod tests {
         target: WorldTarget,
     ) -> (WorldFrame, TouchContact) {
         let mut held = [finger(delta)];
-        let frame = world.apply(&mut held, &mut Vec::new(), ms(at), SIZE, target);
+        let frame = world.apply(&mut held, &mut Vec::new(), ms(at), SIZE, target, None);
         let [sample] = held;
         (frame, sample)
     }
@@ -299,7 +321,7 @@ mod tests {
         target: WorldTarget,
     ) -> (WorldFrame, Vec<TouchContact>) {
         let mut lifted = vec![finger([0.0; 2])];
-        let frame = world.apply(&mut [], &mut lifted, ms(at), SIZE, target);
+        let frame = world.apply(&mut [], &mut lifted, ms(at), SIZE, target, None);
         (frame, lifted)
     }
 
@@ -319,7 +341,9 @@ mod tests {
         ] {
             let mut world = WorldTouches::default();
             settle(&mut world, target);
-            let (frame, routed) = up(&mut world, 100, target);
+            let mut routed = vec![finger([0.0; 2])];
+            let frame = world.apply(&mut [], &mut routed, ms(100), SIZE, target, Some(FOOD));
+            assert!(frame.food_hold.is_none());
             assert_eq!(frame.pressed, [action]);
             assert_eq!(frame.pulses[0].hit_id, Some(action));
             assert_eq!(frame.point, Some([0.6, 0.4]));
@@ -329,7 +353,7 @@ mod tests {
 
     /// Runs one frame with no finger on the world.
     fn idle(world: &mut WorldTouches, at: u64, target: WorldTarget) -> WorldFrame {
-        world.apply(&mut [], &mut Vec::new(), ms(at), SIZE, target)
+        world.apply(&mut [], &mut Vec::new(), ms(at), SIZE, target, None)
     }
 
     /// A tap too short for the pick to see its ray keeps that ray aimed and acts on what the pick
@@ -378,6 +402,7 @@ mod tests {
                 ms(at),
                 SIZE,
                 WorldTarget::Actor,
+                None,
             );
             assert_eq!(frame.point, Some([0.6, 0.4]));
         }
@@ -392,7 +417,14 @@ mod tests {
         settle(&mut world, WorldTarget::Block);
         let mut held = [finger([0.0; 2])];
         let mut lifted = vec![finger([0.0; 2])];
-        let frame = world.apply(&mut held, &mut lifted, ms(100), SIZE, WorldTarget::Block);
+        let frame = world.apply(
+            &mut held,
+            &mut lifted,
+            ms(100),
+            SIZE,
+            WorldTarget::Block,
+            None,
+        );
         assert_eq!(frame.pulses.len(), 1);
         assert_ne!(frame.pulses[0].contact_id, held[0].contact_id);
     }
@@ -417,6 +449,128 @@ mod tests {
         down(&mut world, [0.0; 2], 33, WorldTarget::Block);
         let (frame, _) = up(&mut world, 50, WorldTarget::Block);
         assert_eq!(frame.pressed, [touch::USE]);
+    }
+
+    const FOOD: TouchFood = TouchFood { slot: 2, item: 47 };
+
+    #[test]
+    fn eating_stops_without_mining_until_a_fresh_hold_at_full_hunger() {
+        for target in [WorldTarget::Block, WorldTarget::Nothing] {
+            let mut world = WorldTouches::default();
+            settle(&mut world, target);
+            for at in [400, 450] {
+                let mut held = [finger([0.0; 2])];
+                let frame =
+                    world.apply(&mut held, &mut Vec::new(), ms(at), SIZE, target, Some(FOOD));
+                assert_eq!(frame.food_hold, Some(FOOD));
+                assert_eq!(
+                    frame.pressed,
+                    if at == 400 { vec![touch::USE] } else { vec![] }
+                );
+                assert_eq!(held[0].hit_id, Some(touch::USE));
+            }
+
+            // Once full, this finger cannot start a second action.
+            let (frame, held) = down(&mut world, [0.0; 2], 500, target);
+            assert!(frame.food_hold.is_none() && frame.pressed.is_empty());
+            assert_eq!(held.hit_id, Some(touch::LOOK_SURFACE));
+            let (released, _) = up(&mut world, 550, target);
+            assert_eq!(released, WorldFrame::default());
+
+            // A new hold with no eligible food uses the ordinary block or air action.
+            down(&mut world, [0.0; 2], 600, target);
+            down(&mut world, [0.0; 2], 616, target);
+            let (frame, held) = down(&mut world, [0.0; 2], 1000, target);
+            let action = if target == WorldTarget::Block {
+                touch::ATTACK
+            } else {
+                touch::USE
+            };
+            assert!(frame.food_hold.is_none());
+            assert_eq!(frame.pressed, [action]);
+            assert_eq!(held.hit_id, Some(action));
+        }
+    }
+
+    #[test]
+    fn becoming_hungry_does_not_interrupt_mining_with_food() {
+        let mut world = WorldTouches::default();
+        settle(&mut world, WorldTarget::Block);
+        let (start, _) = down(&mut world, [0.0; 2], 400, WorldTarget::Block);
+        assert_eq!(start.pressed, [touch::ATTACK]);
+        let mut held = [finger([0.01, 0.0])];
+        let frame = world.apply(
+            &mut held,
+            &mut Vec::new(),
+            ms(416),
+            SIZE,
+            WorldTarget::Block,
+            Some(FOOD),
+        );
+        assert!(frame.food_hold.is_none() && frame.pressed.is_empty());
+        assert_eq!(held[0].hit_id, Some(touch::ATTACK));
+        assert_eq!(held[0].delta, [0.01, 0.0]);
+    }
+
+    #[test]
+    fn changing_food_ends_eating_until_release() {
+        for changed in [
+            TouchFood { slot: 3, ..FOOD },
+            TouchFood { item: 48, ..FOOD },
+        ] {
+            let mut world = WorldTouches::default();
+            settle(&mut world, WorldTarget::Block);
+            for (at, food) in [(400, FOOD), (416, changed), (432, FOOD)] {
+                let mut held = [finger([0.0; 2])];
+                let frame = world.apply(
+                    &mut held,
+                    &mut Vec::new(),
+                    ms(at),
+                    SIZE,
+                    WorldTarget::Block,
+                    Some(food),
+                );
+                assert_eq!(frame.food_hold, (at == 400).then_some(FOOD));
+                if at > 400 {
+                    assert!(frame.pressed.is_empty());
+                    assert_eq!(held[0].hit_id, Some(touch::LOOK_SURFACE));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn food_waits_for_the_finger_pick_and_interacts_with_an_animal_even_when_full() {
+        for (initial, settled) in [(true, true), (false, false), (true, false), (false, true)] {
+            let mut world = WorldTouches::default();
+            down(&mut world, [0.0; 2], 0, WorldTarget::Block);
+            let mut sample = finger([0.0; 2]);
+            sample.position = [0.61, 0.4];
+            for at in [400, 416, 432, 448] {
+                let mut held = [sample.clone()];
+                let food = (if at < 432 { initial } else { settled }).then_some(FOOD);
+                let target = if at < 432 {
+                    WorldTarget::Block
+                } else {
+                    WorldTarget::Actor
+                };
+                let frame = world.apply(&mut held, &mut Vec::new(), ms(at), SIZE, target, food);
+                assert_eq!(frame.point, Some(sample.position));
+                assert!(frame.food_hold.is_none());
+                assert_eq!(
+                    frame.pressed,
+                    if at == 432 { vec![touch::USE] } else { vec![] }
+                );
+                assert_eq!(
+                    held[0].hit_id,
+                    Some(if at < 432 {
+                        touch::LOOK_SURFACE
+                    } else {
+                        touch::USE
+                    })
+                );
+            }
+        }
     }
 
     #[test]
@@ -465,7 +619,14 @@ mod tests {
         settle(&mut world, WorldTarget::Block);
         let end = [0.62, 0.4];
         let mut lifted = vec![moved(end)];
-        let frame = world.apply(&mut [], &mut lifted, ms(100), SIZE, WorldTarget::Block);
+        let frame = world.apply(
+            &mut [],
+            &mut lifted,
+            ms(100),
+            SIZE,
+            WorldTarget::Block,
+            None,
+        );
         assert!(frame.pulses.is_empty(), "the old ray's target must not act");
         assert_eq!(frame.point, Some(end));
         idle(&mut world, 116, WorldTarget::Block);
@@ -488,6 +649,7 @@ mod tests {
             ms(400),
             SIZE,
             WorldTarget::Block,
+            None,
         );
         assert!(
             frame.pressed.is_empty(),
@@ -501,6 +663,7 @@ mod tests {
             ms(416),
             SIZE,
             WorldTarget::Block,
+            None,
         );
         assert!(frame.pressed.is_empty());
         assert_eq!(
@@ -515,6 +678,7 @@ mod tests {
             ms(433),
             SIZE,
             WorldTarget::Actor,
+            None,
         );
         assert_eq!(frame.pressed, [touch::USE]);
         assert_eq!(held[0].hit_id, Some(touch::USE));
@@ -525,6 +689,7 @@ mod tests {
             ms(450),
             SIZE,
             WorldTarget::Actor,
+            None,
         );
         assert_eq!(
             frame.point,
@@ -585,7 +750,14 @@ mod tests {
             delta: [0.01, 0.0],
             ..moved([0.61, 0.4])
         }];
-        let end = world.apply(&mut [], &mut lifted, ms(450), SIZE, WorldTarget::Block);
+        let end = world.apply(
+            &mut [],
+            &mut lifted,
+            ms(450),
+            SIZE,
+            WorldTarget::Block,
+            None,
+        );
         assert_eq!(end, WorldFrame::default());
         assert_eq!(lifted.len(), 1);
         assert_eq!(lifted[0].hit_id, Some(touch::LOOK_SURFACE));

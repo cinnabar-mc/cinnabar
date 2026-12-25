@@ -524,7 +524,10 @@ impl ActorSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlayerProfile {
+    /// The spawned entity ID when the player's actor is known, otherwise the listed one.
     pub unique_id: i64,
+    /// The entity ID the player list sent, which player locations are cleared by.
+    pub listed_unique_id: i64,
     pub username: std::sync::Arc<str>,
     pub verified: bool,
     /// Decimal Xbox user ID, empty when the server sent none.
@@ -871,7 +874,6 @@ pub use dropped::{DroppedItemView, MAX_DROPPED_ITEM_COPIES, dropped_item_copy_co
 pub use entities::{
     BlockEntityCandidate, BlockEntityKind, BlockEntityView, RopeKind, RopeView, tnt_presentation,
 };
-pub use fire::FIRE_FADE_TICKS;
 pub use hitbox::ActorHitBoxes;
 pub use hurt::{
     ActorDamageState, ActorPickup, ActorStatus, ActorStatusNotice, DEATH_DURATION_TICKS,

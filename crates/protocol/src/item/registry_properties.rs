@@ -153,7 +153,7 @@ fn read_component_tags(
     }
 }
 
-/// Retains bounded namespaced strings, applying the entry limit across both encodings.
+/// Preserves tag spelling with or without a namespace under a shared entry limit.
 fn read_tag_list(reader: &mut Reader<'_>, tags: &mut Vec<std::sync::Arc<str>>) -> Result<(), ()> {
     if reader.read_u8()? != 8 {
         return Err(());
@@ -164,7 +164,7 @@ fn read_tag_list(reader: &mut Reader<'_>, tags: &mut Vec<std::sync::Arc<str>>) -
     }
     for _ in 0..length {
         let tag = std::str::from_utf8(reader.read_string()?).map_err(|_| ())?;
-        if tag.len() > MAX_TAG_BYTES || !tag.contains(':') {
+        if tag.is_empty() || tag.len() > MAX_TAG_BYTES {
             return Err(());
         }
         tags.push(std::sync::Arc::from(tag));
@@ -421,9 +421,11 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
+    /// Writes a network-NBT string, including lengths that span multiple bytes.
     fn string(out: &mut Vec<u8>, value: &str) {
-        out.push(value.len() as u8);
-        out.extend_from_slice(value.as_bytes());
+        let mut writer = bedrock_protocol_1_26_70::wire::Writer::new(out);
+        writer.write_len_var_u32(value.len()).unwrap();
+        writer.write_all(value.as_bytes()).unwrap();
     }
 
     /// Writes a nonnegative list length through the production network-NBT codec.
@@ -460,7 +462,7 @@ mod tests {
             tags.iter().map(|tag| &**tag).collect::<Vec<_>>(),
             ["minecraft:planks", "custom:wood"]
         );
-        assert!(declared_item_tags(&component_data(&["no_namespace"])).is_empty());
+        assert!(declared_item_tags(&component_data(&["custom:wood", ""])).is_empty());
         assert!(declared_item_tags(CANONICAL_EMPTY_COMPONENT_DATA).is_empty());
         let mut truncated = component_data(&["minecraft:planks"]);
         truncated.truncate(truncated.len() - 3);
@@ -485,6 +487,39 @@ mod tests {
     }
 
     #[test]
+    fn item_registry_preserves_mixed_tag_names_in_both_encodings() {
+        let names = [
+            "minecraft:is_spear",
+            "no_namespace",
+            "tool.custom",
+            "example:tool",
+        ];
+        for split in 0..=names.len() {
+            let (legacy, authored) = names.split_at(split);
+            let registry = crate::test_support::items::component_item_registry_payload(
+                "example:tool",
+                10_001,
+                both_encodings(legacy, authored),
+            );
+            let tags = &registry.entries[0].item_tags;
+            assert_eq!(tags.iter().map(AsRef::as_ref).collect::<Vec<_>>(), names);
+        }
+    }
+
+    #[test]
+    fn unqualified_tags_respect_byte_and_combined_entry_limits() {
+        let legacy = ["example:tool"; MAX_DECLARED_TAGS - 1];
+        let prefix = "a".repeat(MAX_TAG_BYTES - 1);
+        let name = format!("{prefix}e");
+        let tags = declared_item_tags(&both_encodings(&legacy, &[&name]));
+        assert_eq!(tags.len(), MAX_DECLARED_TAGS);
+        assert_eq!(tags.last().map(AsRef::as_ref), Some(name.as_str()));
+
+        let oversized = format!("{prefix}é");
+        assert!(declared_item_tags(&both_encodings(&legacy, &[&oversized])).is_empty());
+    }
+
+    #[test]
     fn both_component_tag_encodings_share_admission_and_entry_bounds() {
         let bytes = both_encodings(&["minecraft:is_sword"], &["minecraft:is_spear"]);
         assert_eq!(
@@ -494,7 +529,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["minecraft:is_sword", "minecraft:is_spear"]
         );
-        assert!(declared_item_tags(&both_encodings(&[], &["no_namespace"])).is_empty());
+        assert!(declared_item_tags(&both_encodings(&["minecraft:is_sword"], &[""])).is_empty());
         assert!(
             declared_item_tags(&both_encodings(
                 &["minecraft:is_sword"; MAX_DECLARED_TAGS],

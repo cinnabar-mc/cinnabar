@@ -145,7 +145,11 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
     repeating[10] = 4097; // First UV word: u past one tile.
     let mut patched = geometry.clone();
     patched[1] = PackedModelDrawRef::new(1, 0)
-        .with_surface_tile(4, 16)
+        .with_surface_patch(meshing::surface::Patch {
+            start: [1, 1],
+            size: [1, 1],
+            border: 16,
+        })
         .words()[1];
     let mut cases = vec![
         ("visible", geometry.clone(), template.clone(), 0, 1 | 4),
@@ -160,7 +164,12 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
         (
             "tile overflow",
             1,
-            (meshing::surface::TILE_COUNT << meshing::surface::TILE_SHIFT) | border,
+            (9 << meshing::surface::TILE_SHIFT) | border,
+        ),
+        (
+            "span overflow",
+            1,
+            (1 << meshing::surface::TILE_SHIFT) | border | (2 << meshing::surface::SPAN_SHIFT),
         ),
         (
             "draw word overflow",
@@ -343,11 +352,15 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
     };
     let storage = wgpu::BufferUsages::STORAGE;
     let uniform = wgpu::BufferUsages::UNIFORM;
-    let border = 16;
+    let border = 16_u8;
     let mut geometry = PackedModelDrawRef::new(1, 0).words().to_vec();
     geometry.extend(
         PackedModelDrawRef::new(1, 0)
-            .with_surface_tile(4, border)
+            .with_surface_patch(meshing::surface::Patch {
+                start: [1, 1],
+                size: [1, 1],
+                border: u32::from(border),
+            })
             .words(),
     );
     geometry.extend(PackedModelRef::new(0, 0, 4, 1).words());

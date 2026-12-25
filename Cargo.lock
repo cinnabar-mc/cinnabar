@@ -404,7 +404,6 @@ dependencies = [
 name = "architecture"
 version = "0.4.1"
 dependencies = [
- "assets",
  "cfg-expr",
  "clap",
  "proc-macro2",
@@ -2848,6 +2847,7 @@ dependencies = [
  "player-state",
  "rich-presence",
  "semantic-input",
+ "session-scope",
  "ui",
 ]
 

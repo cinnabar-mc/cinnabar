@@ -153,6 +153,14 @@ impl ActorStore {
         roster
     }
 
+    /// The entity ID the player list sent for `uuid`, even if its actor spawned with another.
+    pub(crate) fn listed_unique_id(&self, uuid: &[u8; 16]) -> Option<i64> {
+        self.roster
+            .players
+            .get(uuid)
+            .map(|profile| profile.listed_unique_id)
+    }
+
     /// Borrows the retained skin of a listed UUID, whether or not its actor has spawned.
     pub(crate) fn player_list_skin(&self, uuid: &[u8; 16]) -> Option<&PlayerSkin> {
         self.roster.players.get(uuid).map(|profile| &profile.skin)
@@ -436,6 +444,9 @@ impl ActorStore {
         &self,
     ) -> impl Iterator<Item = actor_animation::ActorParticleController<'_>> {
         self.animation.particle_controllers()
+    }
+    pub(crate) fn take_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.animation.take_clip_effects()
     }
     pub(crate) const fn animation_stats(&self) -> ActorAnimationStats {
         self.animation.stats()

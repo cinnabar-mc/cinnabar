@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
@@ -450,8 +451,9 @@ type preparedConnections struct {
 	connectPrepared             func(context.Context, dialerDownstream) (*preparedConnection, error)
 	resolveTarget               func(context.Context) (*resolvedUpstreamTarget, error)
 	httpClient                  *http.Client          // nil keeps the native pack downloader
-	addressNetwork              minecraft.Network     // nil keeps native transfer probing
-	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed NetherNet servers
+	addressNetwork              minecraft.Network     // joins transfer hops; nil uses remoteServerNetwork
+	serverTrust                 minecraft.ServerTrust // decides transfer hops to addressed servers
+	loopbackAccountWait         time.Duration
 	dialTarget                  func(context.Context, *resolvedUpstreamTarget, minecraft.Dialer) (upstreamSession, error)
 	captureResourcePackStack    func(upstreamSession, func(*resource.Pack) bool) (*selectedResourcePackStack, error)
 	resourcePackCache           minecraft.ResourcePackCache
@@ -486,14 +488,18 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 	connections.resolveTarget = func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return resolveUpstreamTarget(ctx, upstreamAddress, account, logger, nil, nil)
 	}
+	connections.loopbackAccountWait = loopbackAccountWait
 	connections.dialTarget = func(ctx context.Context, target *resolvedUpstreamTarget, dialer minecraft.Dialer) (upstreamSession, error) {
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
 			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.account)), logger)
-			dial := attempt.DialContextNetwork
+			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
+				return dialLogin(ctx, attempt, network, address)
+			}
+			dial := login
 			if attempt.TokenSource != nil {
 				dial = func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, attempt.DialContextNetwork)
+					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, login)
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
@@ -504,6 +510,9 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 					err = &localBDSLoginError{err: err, beforeTransport: !observed.started.Load()}
 				}
 				return upstream, err
+			}
+			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
 		})
@@ -672,8 +681,8 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 			err = errors.Join(err, cleanupErr)
 			break
 		}
-		// This is the launcher-owned offline server, not an external server refusing
-		// authentication. Keep account-backed player data whenever it can validate it.
+		// The server runs on this device, so no external server is refusing authentication.
+		// Keep account-backed player data whenever it can validate it.
 		reason := "server_verification_keys_unavailable"
 		if localFailure.beforeTransport {
 			reason = "account_services_unavailable"

@@ -232,13 +232,13 @@ fn model_quad(instance_index: u32, metadata_index: u32) -> ModelQuad {
     return model_quad_at(model_ref_index, quad_index, metadata_index);
 }
 
-/// Admits a bare template quad index, or one carrying a partition tile and a non-zero border
-/// inside the draw word, as `PackedModelDrawRef::valid_surface_tile` does on upload.
+/// Admits a bare template quad index, or one carrying a partition rectangle and a non-zero
+/// border inside the draw word, as `PackedModelDrawRef::valid_surface_patch` does on upload.
 fn surface_draw_word_valid(encoded_quad: u32) -> bool {
     return encoded_quad <= SURFACE_QUAD_INDEX_MASK
         || (encoded_quad <= SURFACE_DRAW_WORD_MASK
-            && (encoded_quad >> SURFACE_BORDER_SHIFT) != 0u
-            && ((encoded_quad >> SURFACE_TILE_SHIFT) & SURFACE_TILE_MASK) < SURFACE_TILE_COUNT);
+            && ((encoded_quad >> SURFACE_BORDER_SHIFT) & SURFACE_BORDER_MASK) != 0u
+            && all(surface_patch_tiles(encoded_quad).zw <= vec2<u32>(3u)));
 }
 
 /// Decodes a stable model-ref address and template quad in an origin slot, validating all reads.
@@ -282,7 +282,7 @@ fn model_quad_at(model_ref_index: u32, encoded_quad: u32, metadata_index: u32) -
     quad.valid = 1u;
     quad.template_quad_base = template_quad_words + (quad_start + quad_index) * 12u;
     quad.quad_index = quad_index;
-    quad.surface_patch = encoded_quad >> SURFACE_TILE_SHIFT;
+    quad.surface_patch = encoded_quad & ~SURFACE_QUAD_INDEX_MASK;
     quad.packed_transform = packed_transform;
     quad.lighting_base_index = lighting_base_index;
     quad.block_position = vec3<f32>(
@@ -344,15 +344,22 @@ fn surface_axes(quad: ModelQuad, position: vec3<f32>) -> vec2<f32> {
     return position.xy;
 }
 
+/// First tile (xy) and end tile (zw) of a draw word's rectangle in the face partition.
+fn surface_patch_tiles(encoded_quad: u32) -> vec4<u32> {
+    let tile = (encoded_quad >> SURFACE_TILE_SHIFT) & SURFACE_TILE_MASK;
+    let span = encoded_quad >> SURFACE_SPAN_SHIFT;
+    let start = vec2<u32>(tile % 3u, tile / 3u);
+    return vec4<u32>(start, start + vec2<u32>(span & 3u, (span >> 2u) & 3u) + vec2<u32>(1u));
+}
+
 /// Cropped position of an original corner within the block face.
 fn patch_coordinate(quad: ModelQuad, corner: u32) -> vec2<f32> {
-    let tile = quad.surface_patch & SURFACE_TILE_MASK;
-    let border = f32(quad.surface_patch >> SURFACE_BORDER_REL_SHIFT) / 256.0;
+    let tiles = surface_patch_tiles(quad.surface_patch);
+    let border = f32((quad.surface_patch >> SURFACE_BORDER_SHIFT) & SURFACE_BORDER_MASK) / 256.0;
     let edges = array(0.0, border, 1.0 - border, 1.0);
-    let cell = vec2<u32>(tile % 3u, tile / 3u);
     let original = surface_axes(quad, raw_model_position(quad, corner));
-    return mix(vec2(edges[cell.x], edges[cell.y]),
-        vec2(edges[cell.x + 1u], edges[cell.y + 1u]), original);
+    return mix(vec2(edges[tiles.x], edges[tiles.y]),
+        vec2(edges[tiles.z], edges[tiles.w]), original);
 }
 
 /// Bilinear weights preserve the pack's UV mapping when a face is cropped.
