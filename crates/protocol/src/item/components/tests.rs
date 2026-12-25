@@ -299,6 +299,15 @@ fn a_repairable_component_is_reported_as_declared() {
     assert!(facts(&[compound("minecraft:repairable", &[])]).repairable_declared);
 }
 
+#[test]
+fn a_throwable_component_is_reported_as_declared() {
+    let facts = |components: &[Vec<u8>]| {
+        parse_components(&compound("", &[compound("components", components)])).unwrap()
+    };
+    assert!(!facts(&[]).throwable);
+    assert!(facts(&[compound("minecraft:throwable", &[])]).throwable);
+}
+
 // Dragonfly's custom-item layout: properties nested under item_properties.
 #[test]
 fn fuel_duration_distinguishes_zero_missing_and_malformed_data() {

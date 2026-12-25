@@ -306,7 +306,10 @@ fn minecart_spawn_and_stationary_network_moves_keep_the_same_height() {
             );
             assert_eq!(actor.native_position()[1], 64.0);
             for alpha in [0.0, 0.5, 1.0] {
-                assert_eq!(actor.interpolated_position(alpha).unwrap()[1], expected_y);
+                assert_eq!(
+                    actor.interpolated_position(alpha).unwrap().into_inner()[1],
+                    expected_y
+                );
             }
         }
     }
@@ -1101,6 +1104,7 @@ fn brightness_sample_uses_interpolated_feet_and_body_height() {
     }
 }
 
+mod action_admission;
 mod bounds;
 mod local_server_swings;
 mod player_list;

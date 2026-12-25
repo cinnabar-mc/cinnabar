@@ -11,8 +11,16 @@ use field_editor::FieldEditor;
 pub(in crate::ui_runtime) use field_editor::{FieldKind, FieldLimit};
 
 use super::inventory_drag::InventoryPointer;
-use super::presentation::screens::{GRID_CELLS, GRID_COLUMNS};
 use ui_screens::container_actions::{InventoryCellHit, SEARCH_TAB};
+
+/// Recipes on one page of [`ScreenState::book_page`].
+pub const BOOK_CELLS: usize = 20;
+/// Columns and cells on one page of the creative grid [`ScreenState::creative_row`] scrolls.
+pub const GRID_COLUMNS: usize = 9;
+pub const GRID_CELLS: usize = GRID_COLUMNS * 5;
+/// Columns and cells on one page of the loom pattern grid [`ScreenState::loom_row`] scrolls.
+pub const LOOM_COLUMNS: usize = 4;
+pub const LOOM_CELLS: usize = 16;
 
 #[derive(Clone, Debug, Default)]
 pub struct ScreenState {
@@ -282,11 +290,8 @@ impl ScreenState {
     /// Scrolls the loom pattern grid by whole rows.
     pub fn scroll_loom(&mut self, rows: isize, total: usize) {
         let max_row = total
-            .div_ceil(super::presentation::screens::LOOM_COLUMNS)
-            .saturating_sub(
-                super::presentation::screens::LOOM_CELLS
-                    / super::presentation::screens::LOOM_COLUMNS,
-            );
+            .div_ceil(LOOM_COLUMNS)
+            .saturating_sub(LOOM_CELLS / LOOM_COLUMNS);
         self.loom_row = self.loom_row.saturating_add_signed(rows).min(max_row);
     }
 

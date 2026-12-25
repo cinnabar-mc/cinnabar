@@ -24,7 +24,7 @@ pub(super) fn paint(presentation: &mut UiPresentationRuntime, view: &MenuView, s
         ui::DpiScale::new(1.0).unwrap(),
         Some(2),
     );
-    presentation.menu_hit_targets = presentation
+    presentation.menu.menu_hit_targets = presentation
         .append_oreui_screen(view, &mut nodes, &mut next, metrics, size, None, &|_| None)
         .unwrap()
         .unwrap();
@@ -200,7 +200,7 @@ fn slider_focus_uses_its_inset_track_anchor_while_pointer_steps_keep_distinct_ac
         matches!(target.action, MenuAction::SettingsOption(index, _) if index == option)
     }).collect();
     assert_eq!(targets.len(), 1);
-    let steps: Vec<_> = presentation.menu_hit_targets.iter().filter(|(action, _)| {
+    let steps: Vec<_> = presentation.menu.menu_hit_targets.iter().filter(|(action, _)| {
         matches!(action, MenuAction::SettingsOption(index, _) if *index == option)
     }).collect();
     assert!(steps.len() > 1);

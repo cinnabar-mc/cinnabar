@@ -8,7 +8,7 @@ const CAMERA: [f32; 3] = [24.0, 8.0, 24.0];
 /// Commits a resident section and marks it changed, as an arriving section is.
 fn arrive(stream: &mut WorldStream, key: SubChunkKey, section: SubChunk) {
     stream.authority.commit_sub_chunk(key, section).unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_changed(key, Instant::now());
 }
 
@@ -114,7 +114,7 @@ fn assert_light_matches_single_load(
     let mut keys = Vec::new();
     for (key, section) in sections {
         loaded.authority.commit_sub_chunk(key, section).unwrap();
-        loaded.resident.insert(key);
+        loaded.residency.resident.insert(key);
         keys.push(key);
     }
     loaded.mark_changed_sources(keys.iter().copied(), Instant::now());

@@ -24,7 +24,13 @@ pub(crate) fn press(
     // use is active, but keeps a held Use repeating once the use ends, as vanilla's held build
     // action does.
     let vetoed = pressed
-        && item_use.vetoes_build_action(&player, &context.ui, context.client_world.stream.as_ref());
+        && item_use.vetoes_build_action(
+            &player,
+            context
+                .client_world
+                .stream()
+                .map(|stream| stream.authority()),
+        );
     let resolved = (|| {
         if (runtime.stopping() || runtime.last_success_destination().is_some())
             && !stop_block_use(&mut runtime, &context, pressed && !vetoed)

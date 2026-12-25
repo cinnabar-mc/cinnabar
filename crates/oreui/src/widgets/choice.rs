@@ -8,6 +8,14 @@ use ui_engine::engine::screen::PaintError;
 
 const CHOICE_PADDING: f32 = 1.2;
 
+/// The narrowest cell that keeps `label` on one line.
+pub(in super::super) fn choice_min_width(
+    canvas: &mut Canvas<'_>,
+    label: &str,
+) -> Result<f32, PaintError> {
+    Ok(canvas.measure(label, BODY)? + canvas.r(CHOICE_PADDING) * 2.0)
+}
+
 pub(in super::super) fn choice_height(
     canvas: &mut Canvas<'_>,
     label: &str,

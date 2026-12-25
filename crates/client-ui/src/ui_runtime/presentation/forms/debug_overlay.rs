@@ -14,7 +14,7 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         content: [f32; 2],
     ) -> Result<(), UiPresentationError> {
-        let (Some(lines), Some(engine)) = (self.debug_lines.as_ref(), self.engine.as_deref())
+        let (Some(lines), Some(engine)) = (self.debug.debug_lines.as_ref(), self.engine.as_deref())
         else {
             return Ok(());
         };
@@ -25,14 +25,14 @@ impl UiPresentationRuntime {
         let _span = tracing::info_span!("ui.f3.paint").entered();
         let metrics = debug_overlay::visible::fitted_metrics(metrics, content[1]);
         let scale = metrics.scale.get();
-        self.debug_overlay.retain_font(&self.font);
-        let cache = &mut self.debug_overlay;
+        self.debug.debug_overlay.retain_font(&self.text.font);
+        let cache = &mut self.debug.debug_overlay;
         let key = debug_overlay::paint::PaintKey {
             content,
             scale: [scale, metrics.dpi_scale.get()],
             gui_scale: metrics.gui_scale,
             line: [metrics.line_height_64, metrics.baseline_64],
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
         };
         if cache.matches_lines(lines)
@@ -54,10 +54,10 @@ impl UiPresentationRuntime {
         painted.nodes.clear();
         let mut paint_next = 1;
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &|_| None,

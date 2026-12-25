@@ -85,11 +85,16 @@ pub(crate) struct ConnectivityGrid {
     /// Derived alongside overflow insertion/removal; orders candidates by home cell.
     overflow_homes: BTreeSet<(usize, SubChunkKey)>,
     len: usize,
+    /// Overflow size when growth last had no room; it is reconsidered at twice that.
+    refused_overflow: usize,
     identity: u64,
     epoch: u64,
     journal: ChangeJournal,
     #[cfg(test)]
     promotion_visits: usize,
+    /// Overflow keys inspected by growth decisions.
+    #[cfg(test)]
+    growth_visits: usize,
 }
 
 impl Default for ConnectivityGrid {
@@ -103,11 +108,14 @@ impl Default for ConnectivityGrid {
             overflow: HashMap::new(),
             overflow_homes: BTreeSet::new(),
             len: 0,
+            refused_overflow: 0,
             identity: NEXT_GRID_ID.fetch_add(1, Ordering::Relaxed),
             epoch: 0,
             journal: ChangeJournal::default(),
             #[cfg(test)]
             promotion_visits: 0,
+            #[cfg(test)]
+            growth_visits: 0,
         }
     }
 }
@@ -230,8 +238,9 @@ impl ConnectivityGrid {
         match previous {
             None => {
                 self.len += 1;
-                if self.overflow.len() > 64.max(self.len / 16) {
-                    self.grow();
+                let crowded = 64.max(self.len / 16).max(2 * self.refused_overflow);
+                if self.overflow.len() > crowded && !self.grow() {
+                    self.refused_overflow = self.overflow.len();
                 }
                 self.journal.record(GraphChange::Opened(key));
             }
@@ -386,10 +395,14 @@ impl ConnectivityGrid {
         std::mem::take(&mut self.promotion_visits)
     }
 
-    /// Doubles the axis most overflow keys collide on, while the cell budget allows.
-    fn grow(&mut self) {
+    /// Doubles the axis most overflow keys collide on; false when the cell budget has no room.
+    fn grow(&mut self) -> bool {
         if 2 * self.xz_bits + self.y_bits >= MAX_CELL_BITS {
-            return;
+            return false;
+        }
+        #[cfg(test)]
+        {
+            self.growth_visits += self.overflow.len();
         }
         let (mut horizontal, mut vertical) = (0, 0);
         for key in self.overflow.keys() {
@@ -405,12 +418,13 @@ impl ConnectivityGrid {
         } else if vertical > 0 {
             (self.xz_bits, self.y_bits + 1)
         } else {
-            return;
+            return false;
         };
         if 2 * xz_bits + y_bits > MAX_CELL_BITS {
-            return;
+            return false;
         }
         self.relayout(xz_bits, y_bits);
+        true
     }
 
     /// Re-places every key under a new slot layout, which retires incremental readers.
@@ -435,6 +449,7 @@ impl ConnectivityGrid {
         self.cells = vec![EMPTY; 1 << (2 * xz_bits + y_bits)];
         self.overflow.clear();
         self.overflow_homes.clear();
+        self.refused_overflow = 0;
     }
 }
 
@@ -499,5 +514,58 @@ mod tests {
         }
         assert_home_index(&grid);
         assert_eq!(grid.len(), 0);
+    }
+
+    /// A view wider than the cell budget weighs growth once per overflow doubling, not once per
+    /// arriving section.
+    #[test]
+    fn filling_a_view_past_the_cell_budget_does_not_rescan_overflow() {
+        let radius = 96_i32;
+        let mut columns: Vec<_> = (-radius..=radius)
+            .flat_map(|x| (-radius..=radius).map(move |z| (x, z)))
+            .filter(|(x, z)| x * x + z * z <= radius * radius)
+            .collect();
+        columns.sort_by_key(|(x, z)| x * x + z * z);
+        let mut grid = ConnectivityGrid::default();
+        grid.reserve_view(radius.unsigned_abs(), 24);
+        let value =
+            |key: SubChunkKey| FaceConnectivity::from_bits((key.x ^ key.y ^ key.z) as u64 & 63);
+        let keys: Vec<_> = columns
+            .into_iter()
+            .flat_map(|(x, z)| (-4..20).map(move |y| SubChunkKey::new(0, x, y, z)))
+            .collect();
+        for key in &keys {
+            assert_eq!(grid.insert(*key, value(*key)), None);
+            assert!(grid.growth_visits <= 2 * grid.overflow.len());
+        }
+
+        assert_eq!(grid.dims(), (7, 5));
+        assert!(grid.overflow.len() > grid.len() / 16);
+        assert!(grid.growth_visits > 0);
+        assert_eq!(grid.len(), keys.len());
+        assert!(keys.iter().all(|key| grid.get(key) == Some(value(*key))));
+    }
+
+    /// Having no room to widen does not stop a later taller graph from growing upward.
+    #[test]
+    fn growth_refused_for_width_still_follows_height() {
+        let mut grid = ConnectivityGrid::default();
+        grid.reserve_view(64, 32);
+        let wide = (0..200).map(|x| SubChunkKey::new(0, x, 0, 0));
+        let layer = |y| (0..300).map(move |cell| SubChunkKey::new(0, cell % 3, y, cell / 3 + 1));
+        let mut keys = BTreeSet::new();
+        for key in wide.chain(layer(0)) {
+            grid.insert(key, FaceConnectivity::all());
+            keys.insert(key);
+        }
+        assert!(grid.refused_overflow > 0);
+        assert_eq!(grid.dims(), (7, 5));
+        for key in layer(32) {
+            grid.insert(key, FaceConnectivity::none());
+            keys.insert(key);
+        }
+        assert_eq!(grid.dims(), (7, 6));
+        assert_home_index(&grid);
+        assert_eq!(grid.keys().collect::<BTreeSet<_>>(), keys);
     }
 }

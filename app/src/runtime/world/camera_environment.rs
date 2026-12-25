@@ -9,8 +9,8 @@ use client_presentation::{
 };
 use meshing::CameraMedium;
 
-use super::ClientWorld;
 use crate::environment;
+use session_world::ClientWorld;
 
 /// The camera's biome samples and medium, re-read only when the camera or its terrain changes.
 #[derive(Default)]
@@ -24,6 +24,7 @@ pub(crate) struct CameraSamples {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update_camera_medium(
     client_world: Res<ClientWorld>,
+    #[cfg(not(target_arch = "wasm32"))] far_terrain: Option<Res<crate::far_terrain::FarTerrain>>,
     camera: Query<&Transform, With<FlyCamera>>,
     mut medium: ResMut<environment::CameraMediumState>,
     mut context: ResMut<EnvironmentContext>,
@@ -32,7 +33,7 @@ pub(crate) fn update_camera_medium(
     mut arena_hint: ResMut<render_scene::chunk::capacity::ChunkArenaCapacityHint>,
     mut samples: Local<CameraSamples>,
 ) {
-    let Some((stream, camera)) = client_world.stream.as_ref().zip(camera.single().ok()) else {
+    let Some((stream, camera)) = client_world.stream().zip(camera.single().ok()) else {
         arena_hint.set_if_neq(render_scene::chunk::capacity::ChunkArenaCapacityHint::default());
         medium.0 = CameraMedium::Air;
         *context = EnvironmentContext::default();
@@ -78,5 +79,9 @@ pub(crate) fn update_camera_medium(
         camera_biome_identifier: fog_bindings.identifier(raw_id),
         camera_biome_temperature: camera_biome.map(|biome| biome.temperature),
         render_distance_blocks: Some(stream.render_distance_blocks()),
+        #[cfg(not(target_arch = "wasm32"))]
+        far_horizon_blocks: far_terrain.and_then(|far| far.horizon_blocks()),
+        #[cfg(target_arch = "wasm32")]
+        far_horizon_blocks: None,
     };
 }

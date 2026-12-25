@@ -112,9 +112,9 @@ impl BlobCacheResolver {
             .evictions
             .saturating_add(u64::try_from(evictions).unwrap_or(u64::MAX));
         for (hash, _) in &unique {
-            self.resolve_hash(*hash)?;
+            self.resolve_hash(*hash);
         }
-        self.refresh_pending_accounting()
+        self.drain_ready()
     }
 }
 

@@ -903,6 +903,9 @@ pub const SPRINT_SPEED_MODIFIER_ID: &str = "d208fc00-42aa-4aad-9276-d5446530de43
 /// Identity of the Speed effect's movement modifier.
 pub const SPEED_EFFECT_MODIFIER_ID: &str = "91aeaa56-376b-4498-935b-2f7f68070635";
 
+/// Identity of the Slowness effect's movement modifier.
+pub const SLOWNESS_EFFECT_MODIFIER_ID: &str = "7107de5e-7ce8-4030-940e-514c1f160890";
+
 /// Sequential air identity derived from the active block registry.
 pub const SEQUENTIAL_AIR_NETWORK_ID: u32 = 19888;
 /// Hashed air identity derived from the active block registry.

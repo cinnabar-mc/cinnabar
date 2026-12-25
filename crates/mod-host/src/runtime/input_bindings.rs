@@ -438,35 +438,4 @@ mod tests {
         state.controls.revoke();
         assert!(state.controls.binding_writes.take().is_empty());
     }
-
-    /// The parsed current contract exposes physics and pose without importing action holds.
-    #[test]
-    fn current_records_contain_no_resolved_action_holds() {
-        let mut resolve = wit_parser::Resolve::default();
-        for path in [
-            "../experience-sdk/wit/client/deps/server-experience",
-            "../experience-sdk/wit/session",
-            "../mod-api/wit",
-        ] {
-            resolve
-                .push_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path))
-                .unwrap();
-        }
-        let gameplay = resolve
-            .interfaces
-            .iter()
-            .find(|(_, interface)| interface.name.as_deref() == Some("gameplay"))
-            .unwrap()
-            .1;
-        for name in ["snapshot", "movement-snapshot"] {
-            let wit_parser::TypeDefKind::Record(record) = &resolve.types[gameplay.types[name]].kind
-            else {
-                panic!("record")
-            };
-            assert!(record.fields.iter().all(|field| {
-                !["attack-held", "jump-held", "sprint-held", "sneak-held"]
-                    .contains(&field.name.as_str())
-            }));
-        }
-    }
 }

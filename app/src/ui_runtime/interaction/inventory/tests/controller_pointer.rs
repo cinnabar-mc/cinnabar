@@ -3,7 +3,6 @@ use super::*;
 use bevy::ecs::system::RunSystemOnce;
 use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton};
 use client_shell::menu::{MenuRuntime, test_support::remap_control};
-use client_ui::ui_runtime::presentation::screens;
 use inventory::inventory_ledger::InventoryTarget;
 use launcher::menu::settings_options::{BindingId, SettingId};
 use protocol::{ContainerIdentity, InventoryContentEvent, InventoryEvent, NetworkItemStack};
@@ -56,7 +55,10 @@ impl Harness {
         }
         runtime.drain_pending_inventory(&mut player);
         assert!(runtime.inventory_open());
-        Self::new(ordered::inventory_app(player, runtime))
+        let mut view = client_ui::test_support::undrawn_container();
+        redraw(&mut view, &player, &runtime);
+        let at = ordered::player_slot_point(&view, 0);
+        Self::new(ordered::inventory_app(player, runtime, view, at))
     }
 
     /// The creative inventory drawn with its five item tabs and a catalog that shows its first entry.
@@ -104,9 +106,7 @@ impl Harness {
         }});
         let extra: Vec<_> = tabs.chain([catalog]).collect();
         let view = presentation_with_controls(&player, &runtime, &extra);
-        let (mut app, window) = ordered::inventory_app(player, runtime);
-        app.insert_resource(UiPresentationResource(view));
-        Self::new((app, window))
+        Self::new(ordered::inventory_app(player, runtime, view, Vec2::ONE))
     }
 
     /// Puts the controller's cursor on the engine-drawn control for `hit`.
@@ -153,15 +153,13 @@ impl Harness {
 
     /// A GUI point inside the cell for `hit`.
     fn cell(&self, hit: InventoryCellHit) -> [f32; 2] {
-        let presentation = &self.app.world().resource::<UiPresentationResource>().0;
-        let screen = InventoryScreen::of_runtime(self.player(), self.runtime());
-        let origin =
-            screens::panel_origin(screen, presentation.inventory_gui_size(SIZE, 1.0).unwrap());
-        let slot = screens::screen_slots(screen)
+        let view = &self.app.world().resource::<UiPresentationResource>().0;
+        let (_, at) = view
+            .inventory_screen_cells()
             .into_iter()
-            .find(|slot| slot.hit == hit)
-            .unwrap_or_else(|| panic!("{screen:?} has no {hit:?}"));
-        [origin[0] + slot.pos[0] + 1.0, origin[1] + slot.pos[1] + 1.0]
+            .find(|(cell, _)| *cell == hit)
+            .unwrap_or_else(|| panic!("{hit:?} is not drawn"));
+        at
     }
 
     /// Puts the controller's cursor inside the cell for `hit`.
@@ -467,7 +465,7 @@ fn an_ordered_click_wins_over_a_pushed_stick() {
                     &mut player,
                     &mut runtime,
                     &window,
-                    Some(&view.0),
+                    Some(&*view.0),
                     None,
                     None,
                     &Time::default(),
@@ -593,7 +591,7 @@ fn the_close_button_answers_a_but_not_x_or_y() {
         let player = app.world().resource::<client_state::PlayerRuntime>();
         presentation(player, app.world().resource::<UiRuntimeResource>())
     };
-    app.insert_resource(UiPresentationResource(view));
+    app.insert_resource(UiPresentationResource(Box::new(view)));
     let mut inventory = Harness::new((app, window));
     inventory.aim_control(InventoryCellHit::Widget(Widget::Close));
     inventory.tap(GamepadButton::West);
@@ -619,19 +617,17 @@ fn finishing_a_book_with_a_does_not_drop_the_held_item() {
         String::new(),
     ));
     let view = presentation(&player, &runtime);
-    let (mut app, window) = ordered::inventory_app(player, runtime);
+    let (mut app, window) = ordered::inventory_app(player, runtime, view, Vec2::ONE);
     let mut menu = MenuRuntime::new(false, 2, "Controller".into());
     assert!(remap_control(
         &mut menu,
         BindingId::Drop.row(true).unwrap(),
         PhysicalControl::GamepadButton(0)
     ));
-    app.insert_resource(UiPresentationResource(view))
-        .insert_resource(menu)
-        .add_systems(
-            Update,
-            drive_world_inventory_keys.after(drive_inventory_ui_actions),
-        );
+    app.insert_resource(menu).add_systems(
+        Update,
+        drive_world_inventory_keys.after(drive_inventory_ui_actions),
+    );
     let mut book = Harness::new((app, window));
     let hotbar = |harness: &Harness| {
         let stack = harness.player().inventory.ledger().displayed_stack(0);

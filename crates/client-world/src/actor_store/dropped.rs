@@ -105,8 +105,8 @@ impl ActorStore {
         let Some(collector) = self.actors.get(&collector_runtime_id) else {
             return;
         };
-        if self.pickup_visuals.len() < self.max_actors {
-            self.pickup_visuals.push(PickupVisual {
+        if self.notices.pickup_visuals.len() < self.max_actors {
+            self.notices.pickup_visuals.push(PickupVisual {
                 view,
                 collector_runtime_id,
                 collector_spawn_revision: collector.spawn_revision,
@@ -116,7 +116,7 @@ impl ActorStore {
     }
 
     pub(super) fn advance_pickup_visuals(&mut self) {
-        self.pickup_visuals.retain_mut(|pickup| {
+        self.notices.pickup_visuals.retain_mut(|pickup| {
             pickup.ticks = pickup.ticks.saturating_add(1);
             pickup.ticks < super::PICKUP_DURATION_TICKS
         });
@@ -149,12 +149,12 @@ impl ActorStore {
                 .filter(|actor| actor.status.pickup.is_none())
                 .filter_map(|actor| self.dropped_item_view(actor, alpha)),
         );
-        views.extend(self.pickup_visuals.iter().filter_map(|pickup| {
+        views.extend(self.notices.pickup_visuals.iter().filter_map(|pickup| {
             let collector = self
                 .actors
                 .get(&pickup.collector_runtime_id)
                 .filter(|actor| actor.spawn_revision == pickup.collector_spawn_revision)?;
-            let mut target = collector.interpolated_position(alpha)?;
+            let mut target = collector.interpolated_position(alpha)?.into_inner();
             target[1] += collector.network_position_offset() + COLLECTOR_Y_OFFSET;
             let progress =
                 (f32::from(pickup.ticks) + alpha) / f32::from(super::PICKUP_DURATION_TICKS);
@@ -189,7 +189,7 @@ impl ActorStore {
             return None;
         }
         let ticks = actor.status.age_ticks as f32 + alpha;
-        let mut position = actor.interpolated_position(alpha)?;
+        let mut position = actor.interpolated_position(alpha)?.into_inner();
         // Vanilla renders actors from their network position,
         // whereas our actor store retains collision feet for boxes and brightness.
         position[1] += ITEM_ACTOR_NETWORK_OFFSET;

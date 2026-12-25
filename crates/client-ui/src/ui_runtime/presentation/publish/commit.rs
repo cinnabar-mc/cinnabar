@@ -1,5 +1,10 @@
 //! Pure UI rasterization, layout and publication after input enqueue.
-use {super::*, ui::IconRef};
+use {
+    super::reuse::{CapturedInputs, FrameReuse, Reuse},
+    super::*,
+    render_model::{UiPublication, UiRebuildCause, UiRebuildCauses},
+    ui::IconRef,
+};
 
 pub struct PreviewCapture {
     pub skin: Option<Arc<[u8]>>,
@@ -21,33 +26,71 @@ pub struct PendingUiPublication {
 }
 
 /// Renders the captured UI without observing this frame's post-capture inventory changes, or
-/// returns `None` when the last frame repeats unchanged. `inputs_unchanged` is the caller's word
-/// that neither `runtime`, `player_runtime` nor any presentation input written outside
-/// publication changed since the last call.
+/// returns `None` when the last frame repeats unchanged. A frame where only the HUD's paper doll
+/// moved publishes the last one with new model poses. `changed` is the caller's word on which of
+/// `runtime`, `player_runtime` and the presentation inputs written outside publication changed
+/// since the last call; empty when none did.
 pub fn render_prepared_ui(
     player_runtime: &player_state::PlayerState,
     runtime: &mut UiRuntime,
     presentation: &mut UiPresentationRuntime,
     prepared: PendingUiPublication,
-    inputs_unchanged: bool,
+    changed: UiRebuildCauses,
 ) -> Result<Option<UiRenderInput>, UiPresentationError> {
     // Name tags draw outside the frame and animate whether or not it is built.
     presentation
+        .nametags
         .nametag_atlas
         .set_animation_seed(prepared.now_millis);
-    let inputs = super::reuse::CapturedInputs::of(&prepared);
-    let repeats = presentation.frame_reuse != super::reuse::FrameReuse::Off
-        && inputs_unchanged
-        && presentation.repeats_frame(&inputs, prepared.now_millis);
+    presentation.publication.last_publication = None;
+    let inputs = CapturedInputs::of(&prepared);
+    let reuse = if !changed.is_empty() {
+        Reuse::Build(changed)
+    } else if presentation.publication.frame_reuse == FrameReuse::Off {
+        Reuse::Build(UiRebuildCause::ReuseCheck.into())
+    } else {
+        presentation.reuse_for(&inputs, prepared.now_millis)
+    };
+    let reposed = if reuse == Reuse::Repose {
+        sync_preview(presentation, &prepared.preview, prepared.now_millis);
+        presentation.repose_last_frame()
+    } else {
+        None
+    };
+    let reuses = (reuse == Reuse::Repeat || reposed.is_some())
+        && presentation.animations_hold_for_repeat(prepared.now_millis);
     #[cfg(debug_assertions)]
-    let check = repeats && presentation.checks_repeat();
+    let check = reuses && presentation.checks_repeat();
     #[cfg(not(debug_assertions))]
     let check = false;
-    if repeats && !check && presentation.repeat_built_frame(prepared.now_millis) {
-        return Ok(None);
+    if reuses && !check {
+        presentation.repeat_built_frame(prepared.now_millis);
+        let published = reposed.and_then(|reposed| {
+            presentation.remember_reposed(inputs);
+            presentation.publish_reposed(reposed)
+        });
+        presentation.publication.last_publication = Some(match published {
+            Some(_) => UiPublication::PoseOnly,
+            None => UiPublication::Repeated,
+        });
+        return Ok(published);
     }
+    let causes = match reuse {
+        Reuse::Build(causes) => causes,
+        _ if check => UiRebuildCause::ReuseCheck.into(),
+        Reuse::Repose if reposed.is_none() => UiRebuildCause::PlayerPreview.into(),
+        // A HUD paint's animation would draw differently after all.
+        Reuse::Repeat | Reuse::Repose => presentation.moved_animation().into(),
+    };
     #[cfg(debug_assertions)]
-    let repeated = check.then(|| presentation.last_input.clone()).flatten();
+    let repeated = check
+        .then(|| {
+            if let Some(reposed) = reposed {
+                presentation.publish_reposed(reposed);
+            }
+            presentation.publication.last_input.clone()
+        })
+        .flatten();
     match build_prepared_ui(player_runtime, runtime, presentation, prepared) {
         Ok(input) => {
             #[cfg(debug_assertions)]
@@ -55,13 +98,31 @@ pub fn render_prepared_ui(
                 presentation.check_repeat(repeated.as_ref(), &input);
             }
             presentation.remember_built(inputs);
-            presentation.frames_built += 1;
+            presentation.publication.frames_built += 1;
+            presentation.publication.last_publication = Some(UiPublication::Built(causes));
             Ok(Some(input))
         }
         Err(error) => {
             presentation.forget_built_frame();
             Err(error)
         }
+    }
+}
+
+/// Poses the player model as captured, once its skin is ready.
+fn sync_preview(
+    presentation: &mut UiPresentationRuntime,
+    preview: &PreviewCapture,
+    now_millis: u64,
+) {
+    if preview.ready {
+        presentation.sync_player_preview(
+            preview.skin.as_deref(),
+            preview.pose,
+            preview.shown,
+            preview.hands,
+            now_millis as f64 / 1000.0,
+        );
     }
 }
 
@@ -73,23 +134,15 @@ fn build_prepared_ui(
     prepared: PendingUiPublication,
 ) -> Result<UiRenderInput, UiPresentationError> {
     let preview = prepared.preview;
-    if preview.ready {
-        presentation.sync_player_preview(
-            preview.skin.as_deref(),
-            preview.pose,
-            preview.shown,
-            preview.hands,
-            prepared.now_millis as f64 / 1000.0,
-        );
-    }
-    // A shown preview sways with the time.
-    let preview_sways = preview.ready && preview.shown;
+    sync_preview(presentation, &preview, prepared.now_millis);
+    // A shown raster sways with the time; model geometry is reposed without a build instead.
+    let raster_sways = preview.ready && preview.shown && !presentation.gui_models.enabled;
     let icon = presentation.player_preview_icon();
     let (left, right) = presentation.player_hand_icons();
-    presentation.hud_frame.player_preview = icon;
-    presentation.hud_frame.left_hand = left.filter(|_| preview.hands);
-    presentation.hud_frame.right_hand = right.filter(|_| preview.hands);
-    if let Some(menu) = presentation.menu_view.as_mut()
+    presentation.hud.hud_frame.player_preview = icon;
+    presentation.hud.hud_frame.left_hand = left.filter(|_| preview.hands);
+    presentation.hud.hud_frame.right_hand = right.filter(|_| preview.hands);
+    if let Some(menu) = presentation.menu.menu_view.as_mut()
         && menu.profile_icon != icon
     {
         Arc::make_mut(menu).profile_icon = icon;
@@ -110,8 +163,8 @@ fn build_prepared_ui(
             },
         )
         .inspect(|_| {
-            if preview_sways {
-                presentation.clock.changes_every_frame();
+            if raster_sways {
+                presentation.time.clock.changes_every_frame();
             }
         })
 }
@@ -121,15 +174,15 @@ fn publish_item_viewmodels(
     presentation: &mut UiPresentationRuntime,
     (held, offhand): (Option<IconRef>, Option<IconRef>),
 ) {
-    if presentation.hud_frame.hand_rig_active || !presentation.hud_frame.first_person {
-        presentation.hud_frame.held_item_icon = None;
-        presentation.hud_frame.offhand_viewmodel_icon = None;
+    if !presentation.hud.hud_frame.owns_viewmodel() {
+        presentation.hud.hud_frame.held_item_icon = None;
+        presentation.hud.hud_frame.offhand_viewmodel_icon = None;
         return;
     }
     presentation.set_item_viewmodels(held, offhand);
     let (held, offhand) = presentation.item_viewmodel_icons();
-    presentation.hud_frame.held_item_icon = held;
-    presentation.hud_frame.offhand_viewmodel_icon = offhand;
+    presentation.hud.hud_frame.held_item_icon = held;
+    presentation.hud.hud_frame.offhand_viewmodel_icon = offhand;
 }
 
 /// Runs both HUD phases together for offline witnesses.
@@ -152,10 +205,10 @@ pub fn refresh_hud_frame(
         ItemIconFrames::default(),
     )
     .icons;
-    presentation.hud_frame.player_preview = presentation.player_preview_icon();
+    presentation.hud.hud_frame.player_preview = presentation.player_preview_icon();
     (
-        presentation.hud_frame.left_hand,
-        presentation.hud_frame.right_hand,
+        presentation.hud.hud_frame.left_hand,
+        presentation.hud.hud_frame.right_hand,
     ) = presentation.player_hand_icons();
     publish_item_viewmodels(presentation, icons);
 }
@@ -167,7 +220,7 @@ impl UiPresentationRuntime {
         &mut self,
         mut input: UiRenderInput,
     ) -> UiRenderInput {
-        if let Some(previous) = &self.last_input {
+        if let Some(previous) = &self.publication.last_input {
             input.revision = previous.revision;
             if *previous == input {
                 return previous.clone();
@@ -181,9 +234,9 @@ impl UiPresentationRuntime {
         &mut self,
         mut input: UiRenderInput,
     ) -> UiRenderInput {
-        self.revision = self.revision.saturating_add(1);
-        input.revision = self.revision;
-        self.last_input = Some(input.clone());
+        self.publication.revision = self.publication.revision.saturating_add(1);
+        input.revision = self.publication.revision;
+        self.publication.last_input = Some(input.clone());
         input
     }
 }
@@ -196,9 +249,9 @@ mod tests {
     fn switching_hotbar_icons_does_not_rasterize_or_replace_textures_under_the_hand_rig() {
         let mut presentation =
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
-        presentation.hud_frame.first_person = true;
-        presentation.hud_frame.hand_rig_active = true;
-        let textures = Arc::clone(&presentation.textures);
+        presentation.hud.hud_frame.first_person = true;
+        presentation.hud.hud_frame.hand_rig_active = true;
+        let textures = Arc::clone(&presentation.images.textures);
         for slot in 0..9 {
             publish_item_viewmodels(
                 &mut presentation,
@@ -213,11 +266,11 @@ mod tests {
                 ),
             );
         }
-        assert!(Arc::ptr_eq(&textures, &presentation.textures));
-        assert!(presentation.held_viewmodel_source.is_none());
-        assert!(presentation.hud_frame.held_item_icon.is_none());
+        assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
+        assert!(presentation.hands.held_viewmodel_source.is_none());
+        assert!(presentation.hud.hud_frame.held_item_icon.is_none());
 
-        presentation.hud_frame.hand_rig_active = false;
+        presentation.hud.hud_frame.hand_rig_active = false;
         publish_item_viewmodels(
             &mut presentation,
             (
@@ -230,6 +283,6 @@ mod tests {
                 None,
             ),
         );
-        assert!(presentation.held_viewmodel_source.is_some());
+        assert!(presentation.hands.held_viewmodel_source.is_some());
     }
 }

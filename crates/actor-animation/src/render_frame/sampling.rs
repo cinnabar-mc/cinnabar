@@ -23,7 +23,7 @@ pub(super) fn render_output_expressions(assets: &RuntimeEntityAssets, binding: u
     assets
         .render_layers(binding)
         .iter()
-        .flat_map(|layer| render_layer_expressions(assets, layer).expressions)
+        .flat_map(|layer| assets.render_data().layer_expressions(layer).expressions)
         .chain(
             assets
                 .rig_bindings()
@@ -31,73 +31,6 @@ pub(super) fn render_output_expressions(assets: &RuntimeEntityAssets, binding: u
                 .and_then(|rig| rig.hide_held_items),
         )
         .collect()
-}
-
-/// Separate selection gates preserve dependencies of conditionally executed assignments.
-pub(crate) struct RenderExpressions {
-    pub expressions: Vec<u32>,
-    pub gates: Vec<u32>,
-}
-
-/// Layer conditions and choices control which following scripts execute.
-pub(crate) fn render_layer_expressions(
-    assets: &RuntimeEntityAssets,
-    layer: &assets::EntityRenderLayer,
-) -> RenderExpressions {
-    let data = assets.render_data();
-    let mut expressions = Vec::new();
-    let mut gates = Vec::new();
-
-    expressions.extend(layer.condition);
-    gates.extend(layer.condition);
-    let material_expressions: Vec<_> = data
-        .material_nodes(layer)
-        .filter_map(|node| node.expression())
-        .collect();
-    expressions.extend(material_expressions.iter().copied());
-    gates.extend(material_expressions);
-    expressions.extend(layer.light_color_multiplier);
-    for channels in [
-        layer.color,
-        layer.overlay_color,
-        layer.hurt_color,
-        layer.on_fire_color,
-        layer.uv_anim,
-    ]
-    .into_iter()
-    .flatten()
-    {
-        expressions.extend(channels);
-    }
-    let first = layer.first_geometry as usize;
-    if let Some(choices) = data
-        .geometries
-        .get(first..first + usize::from(layer.geometry_count))
-    {
-        expressions.extend(choices.iter().filter_map(|choice| choice.condition));
-        gates.extend(choices.iter().filter_map(|choice| choice.condition));
-    }
-    let first = layer.first_visibility as usize;
-    if let Some(rules) = data
-        .visibility
-        .get(first..first + usize::from(layer.visibility_count))
-    {
-        expressions.extend(rules.iter().map(|rule| rule.condition));
-    }
-    let first = layer.first_slot as usize;
-    if let Some(slots) = data.slots.get(first..first + usize::from(layer.slot_count)) {
-        for slot in slots {
-            let first = slot.first_candidate as usize;
-            if let Some(choices) = data
-                .candidates
-                .get(first..first + usize::from(slot.candidate_count))
-            {
-                expressions.extend(choices.iter().filter_map(|choice| choice.condition));
-                gates.extend(choices.iter().filter_map(|choice| choice.condition));
-            }
-        }
-    }
-    RenderExpressions { expressions, gates }
 }
 
 /// Frame-time queries require fresh rendered-layer evaluation between simulation ticks, as does a
@@ -294,11 +227,50 @@ pub(super) fn topology_expressions(
     (expressions, clips)
 }
 
+/// Inputs that differ from the previous sample whenever the frame fraction does.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Moving {
+    /// Unset where the endpoint freezes its clock queries at the tick.
+    pub time: bool,
+    pub walk: bool,
+    pub rotation: bool,
+    pub swing: bool,
+}
+
+impl Moving {
+    /// Whether a script with these reads runs on new inputs every frame.
+    fn reaches(self, reads: evaluation::PresentationReads) -> bool {
+        (self.time && reads.time)
+            || (self.walk && reads.walk)
+            || (self.rotation && reads.rotation)
+            || (self.swing && reads.swing)
+    }
+}
+
+/// Runs the rig's setup script. A script that `moving` inputs reach cannot repeat its last
+/// result, so it runs without recording its reads and writes for a replay.
+pub(super) fn run_setup(
+    evaluator: &Evaluator<'_>,
+    script: usize,
+    moving: Moving,
+    variables: &mut MolangVariables,
+    budget: &mut EvalBudget<'_>,
+) -> Result<(), EvalError> {
+    if moving.reaches(evaluator.layout.expression_inputs(script)) {
+        variables.without_expression_cache(|variables| {
+            evaluator.run(script, variables, 0.0, budget).map(drop)
+        })
+    } else {
+        evaluator.run(script, variables, 0.0, budget).map(drop)
+    }
+}
+
 /// Replays the frame's shared variable setup before controller selection or pose sampling.
 pub(super) fn prepare_variables(
     evaluator: &Evaluator<'_>,
     state: &ActorRigState,
     swing: Option<f32>,
+    moving: Moving,
     variables: &mut MolangVariables,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Option<f32>, EvalError> {
@@ -309,7 +281,7 @@ pub(super) fn prepare_variables(
     let rig = &evaluator.assets.rig_bindings()[state.rig_binding];
     let held_item_scale = tick::scale::evaluate_held_item(evaluator, rig, variables, budget)?;
     if let Some(script) = rig.pre_animation {
-        evaluator.run(script as usize, variables, 0.0, budget)?;
+        run_setup(evaluator, script as usize, moving, variables, budget)?;
     }
     apply_spear_variables(evaluator, state, swing, variables);
     tick::set_item_rotation_factor(engine, variables);

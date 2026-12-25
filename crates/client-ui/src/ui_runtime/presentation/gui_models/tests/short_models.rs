@@ -175,12 +175,14 @@ fn icons(
         })
         .collect();
     assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sprites,
             original.entries(),
             original.block_sheets(),
             &models,
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -196,7 +198,11 @@ fn normalized_opaque_and_cutout_sheets_keep_the_shortened_gui_model() {
         255,
     ] {
         let (base, entities) = cubes::catalog_for(assets::END_PORTAL_FRAME_IDENTIFIER, 255, 255);
-        let icons = icons(&entities, base.icon_catalog.as_deref().unwrap(), alpha);
+        let icons = icons(
+            &entities,
+            base.images.icon_catalog.as_deref().unwrap(),
+            alpha,
+        );
         let mut presentation = UiPresentationRuntime::with_hud_and_icons(
             ui_engine::test_support::fixture_font(),
             crate::test_support::fixture_hud(),
@@ -211,7 +217,7 @@ fn normalized_opaque_and_cutout_sheets_keep_the_shortened_gui_model() {
             .item_icon(assets::END_PORTAL_FRAME_IDENTIFIER, 0)
             .unwrap();
         let actual = &presentation.gui_models.sources.models[&icon_key(icon)];
-        let first = (presentation.textures.dynamic_start() + MODEL_PAGE) as u16;
+        let first = (presentation.images.textures.dynamic_start() + MODEL_PAGE) as u16;
         let expected = block_models::mesh(
             &source_world,
             assets::BlockVisualId(1),

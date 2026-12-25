@@ -29,7 +29,26 @@ pub fn frame_rate_label(value: i32, translate: &dyn Fn(&str) -> String) -> Strin
     }
 }
 
+/// Formats the automatic full-detail radius or a localized chunk distance.
+pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
+    if value == render_api::far_terrain::FULL_DETAIL_AUTO as i32 {
+        "Auto".to_owned()
+    } else {
+        chunks(value)
+    }
+}
+
 impl SettingsOptions {
+    /// Before schema 4 the fixed caps ended at 240, so any higher saved value meant Unlimited.
+    pub(super) fn keep_unlimited_frame_rate(&mut self) {
+        const OLD_MAX_FIXED_FRAME_RATE: i32 = 240;
+        if let Some(value) = self.values.get_mut(SettingId::MaxFramerate.name())
+            && *value > OLD_MAX_FIXED_FRAME_RATE
+        {
+            *value = FRAME_RATE_UNLIMITED;
+        }
+    }
+
     /// Builds the existing subsystem settings from the controller's saved values.
     pub fn user_settings(&self) -> ui::UserSettings {
         let mut settings = ui::UserSettings {
@@ -40,7 +59,7 @@ impl SettingsOptions {
         settings.video.brightness = self.value(SettingId::Gamma) as f32 / 100.0;
         settings.video.distortion_scale = self.value(SettingId::ScreenDistortion) as f32 / 100.0;
         settings.controls.gamepad_look_sensitivity =
-            (self.value(SettingId::ControllerSensitivity) as f32 / 50.0).max(0.01);
+            self.value(SettingId::ControllerSensitivity) as f32 / 100.0;
         settings.controls.touch_look_sensitivity = (self.value(SettingId::TouchSensitivity) as f32
             / SettingId::TouchSensitivity.definition().default as f32)
             .max(0.01);
@@ -54,14 +73,28 @@ impl SettingsOptions {
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
         settings.video.render_scale_sharpen = self.value(SettingId::RenderScaleSharpen) != 0;
+        settings.video.dynamic_resolution = self.value(SettingId::DynamicResolution) != 0;
         settings.video.motion_blur =
             ui::MotionBlurQuality::from_index(self.value(MOTION_BLUR_OPTION.id));
         settings.video.smaa_mode = ui::SmaaMode::from_value(self.value(SMAA_OPTION.id));
         settings.video.render_distance_chunks = self.value(SettingId::RenderDistance) as u8;
+        settings.video.far_terrain =
+            render_api::far_terrain::FarTerrainMode::from_index(self.value(SettingId::FarTerrain));
+        settings.video.full_detail_distance_chunks =
+            self.value(SettingId::FullDetailDistance) as u32;
         settings.video.chunk_occlusion_culling = self.value(SettingId::ChunkOcclusionCulling) != 0;
+        settings.video.entity_distance =
+            render_api::EntityDistance::from_percent(self.value(SettingId::EntityDistance));
         settings.video.view_bobbing =
             ui::ViewBobbing::from_value(self.value(SettingId::ViewBobbing));
-        settings.video.java_animations = self.value(ANIMATIONS_OPTION.id) == 0;
+        // The Animations choices are Java 1.7, Bedrock 1.12, then Latest Bedrock.
+        let animations = self.value(ANIMATIONS_OPTION.id);
+        settings.video.java_animations = animations == 0;
+        settings.video.combat_visuals = if animations == 2 {
+            render_api::CombatVisuals::Modern
+        } else {
+            render_api::CombatVisuals::Legacy112
+        };
         // The Graphics Mode choices are Simple, then Fancy.
         settings.video.fancy_graphics = self.value(SettingId::GraphicsMode) != 0;
         settings.video.show_custom_item_models = self.value(SettingId::ShowCustomItemModels) != 0;
@@ -118,12 +151,56 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_resolution_defaults_off_and_survives_save_presets_and_reset() {
+        let enabled = |options: &SettingsOptions| options.user_settings().video.dynamic_resolution;
+        let mut options = SettingsOptions::default();
+        assert!(!enabled(&options));
+        assert!(options.set(SettingId::DynamicResolution.index(), 1));
+        let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert!(enabled(&restored));
+        for preset in super::super::video_presets::VideoPreset::ALL {
+            restored.apply_video_preset(preset);
+            assert!(enabled(&restored), "{preset:?}");
+        }
+        restored.reset_group(super::super::SettingsGroup::Video);
+        assert!(!enabled(&restored));
+    }
+
+    #[test]
+    fn entity_distance_defaults_full_and_survives_save_presets_and_reset() {
+        use render_api::EntityDistance;
+        let mut options = SettingsOptions::default();
+        let distance = |options: &SettingsOptions| options.user_settings().video.entity_distance;
+        assert_eq!(distance(&options), EntityDistance::FULL);
+        assert!(options.set(SettingId::EntityDistance.index(), 50));
+        let mut restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
+        assert_eq!(distance(&restored), EntityDistance::from_percent(50));
+        for preset in super::super::video_presets::VideoPreset::ALL {
+            restored.apply_video_preset(preset);
+            assert_eq!(distance(&restored), EntityDistance::from_percent(50));
+        }
+        restored.reset_group(super::super::SettingsGroup::Video);
+        assert_eq!(distance(&restored), EntityDistance::FULL);
+    }
+
+    #[test]
     fn fancy_graphics_defaults_on_and_follows_the_graphics_mode() {
         let mut options = SettingsOptions::default();
         assert!(options.user_settings().video.fancy_graphics);
         assert!(options.set(SettingId::GraphicsMode.index(), 0));
         let restored = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
         assert!(!restored.user_settings().video.fancy_graphics);
+    }
+
+    /// The controller slider covers vanilla's whole option range and starts at its default.
+    #[test]
+    fn controller_sensitivity_slider_sets_the_unit_option() {
+        let mut options = SettingsOptions::default();
+        for (percent, option) in [(50, 0.5), (0, 0.0), (75, 0.75), (100, 1.0)] {
+            options.set(SettingId::ControllerSensitivity.index(), percent);
+            let controls = options.user_settings().controls;
+            assert_eq!(controls.gamepad_look_sensitivity, option);
+        }
     }
 
     /// Touch sensitivity survives a save and changes only the touch look multiplier.

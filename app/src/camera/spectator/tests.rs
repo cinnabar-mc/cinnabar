@@ -30,7 +30,7 @@ fn fixture(mode: protocol::PlayerGameMode) -> (World, Entity, SemanticInputRunti
 
 fn commit(world: &mut World, event: ActorEvent) {
     let mut client = world.resource_mut::<ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream.submit(sequence, WorldEvent::Actor(event)).unwrap();
     test_time::eventually("spectator test actor event", || {
@@ -192,8 +192,7 @@ fn a_sleeping_player_is_watched_along_their_bed() {
     let heading = 90.0;
     world
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .set_actor_bed_rotations(&[(TARGET, heading)]);
     frame(&mut world, &mut router, false, false);
@@ -214,17 +213,21 @@ fn physics_tick(
     gameplay::movement::UnsentSampleView,
 ) {
     let held = crate::block_use::published_tests::hold(world, router, keys, vec![]);
+    (held, run_physics(world))
+}
+
+/// Runs one physics tick on the current input.
+fn run_physics(world: &mut World) -> gameplay::movement::UnsentSampleView {
     world
         .resource_mut::<Time<bevy::time::Real>>()
         .advance_by(std::time::Duration::from_millis(50));
     world
         .run_system_cached(crate::movement::advance_local_physics)
         .unwrap();
-    let sample = world
+    world
         .resource::<client_interaction::movement::MovementTicker>()
         .newest_unsent_sample()
-        .unwrap();
-    (held, sample)
+        .unwrap()
 }
 
 #[test]
@@ -267,6 +270,45 @@ fn watching_holds_the_body_against_movement_keys_and_flight_momentum() {
             watching,
             "{released:?}"
         );
+    }
+}
+
+/// A camera that takes the movement controls also takes the slow flight buttons.
+#[test]
+fn a_camera_that_captures_movement_holds_slow_flight() {
+    use semantic_input::{Action, ActionPhase};
+    for (action, direction) in [(Action::FlyUpSlow, 1.0), (Action::FlyDownSlow, -1.0)] {
+        for captured in [false, true] {
+            let (mut world, _packets) =
+                crate::block_use::published_tests::floor_fixture([4.5, 5.0, 8.5], Quat::IDENTITY);
+            world
+                .resource_mut::<PlayerRuntime>()
+                .facts
+                .publish_player_game_mode(Spectator);
+            let mut router = SemanticInputRuntime::default();
+            physics_tick(&mut world, &mut router, vec![]);
+            let mut camera = CameraSettingsAuthority::default();
+            camera.set_presented_view(Some(client_presentation::camera::PresentedView {
+                position: EYE,
+                rotation: Quat::IDENTITY,
+                capture_look: true,
+                capture_movement: captured,
+            }));
+            world.insert_resource(camera);
+            let mut snapshot =
+                crate::block_use::published_tests::hold(&mut world, &mut router, vec![], vec![]);
+            snapshot.phases[action as usize] = ActionPhase {
+                pressed: true,
+                held: true,
+                released: false,
+            };
+            world.insert_resource(client_state::SemanticInputSnapshot(
+                semantic_input::finalized::FinalizedInput::from_finalized(snapshot),
+            ));
+            let sample = run_physics(&mut world);
+            let rise = sample.delta[1] * direction;
+            assert_eq!(rise > 0.0, !captured, "{action:?}: {sample:?}");
+        }
     }
 }
 

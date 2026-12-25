@@ -111,6 +111,14 @@ pub(crate) fn merged_touch_movement(frame: &DeviceFrame) -> [f32; 2] {
     clamp_movement_vector(movement)
 }
 
+pub(crate) fn touch_dpad_direction(frame: &DeviceFrame) -> Option<[f32; 2]> {
+    frame
+        .touches
+        .iter()
+        .find(|contact| contact.hit_id == Some(crate::touch::DPAD))
+        .map(|contact| contact.delta)
+}
+
 pub(crate) fn synthesize_directions(
     strengths: &mut [f32; Action::COUNT],
     value: [f32; 2],

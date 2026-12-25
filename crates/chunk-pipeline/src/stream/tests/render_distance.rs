@@ -125,7 +125,7 @@ fn requested_radius_sets_render_distance_whatever_the_server_grants() {
 fn retention_keeps_the_wider_of_the_requested_and_granted_radius() {
     let mut stream = stream();
     let column = ChunkKey::new(0, 6, 0);
-    stream.loaded_columns.insert(column);
+    stream.residency.loaded_columns.insert(column);
     stream.set_requested_radius(8);
     stream
         .submit(1, WorldEvent::ChunkRadiusUpdated(2))

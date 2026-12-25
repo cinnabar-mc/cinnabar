@@ -102,6 +102,45 @@ fn the_presented_damage_shake_is_the_full_strength_native_shake() {
     }
 }
 
+/// A live profile switch mid-shake swaps bob and shake on the next frame and leaves no 1.12
+/// effect on the hand.
+#[test]
+fn a_live_profile_switch_swaps_the_camera_effect_without_a_stale_hand_effect() {
+    use crate::camera::ViewEffect;
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    let mut app = camera_app();
+    for index in 0..4 {
+        tick(&mut app, index);
+    }
+    let mut bob = WalkBobState::default();
+    bob.advance(Vec3::ZERO, true, true, 0.05);
+    bob.advance(Vec3::new(0.2, 0.0, 0.0), true, true, 0.05);
+    app.insert_resource(bob)
+        .insert_resource(LocalViewPose::new(Vec3::new(0.4, 0.0, 0.0), Quat::IDENTITY));
+    event(
+        &mut app.world_mut().resource_mut::<TestWorld>().0,
+        2,
+        ActorStatusKind::Hurt,
+    );
+    advance(&mut app, 4);
+    let camera = app.world_mut().spawn((FlyCamera::default(), base())).id();
+    let mut views = Vec::new();
+    let mut user = ui::UserSettings::default();
+    for (generation, visuals) in [Legacy112, Modern, Legacy112].into_iter().enumerate() {
+        user.video.combat_visuals = visuals;
+        configure(&mut app, generation as u64 + 1, &user);
+        app.world_mut().run_system_cached(sample).unwrap();
+        let (shake, view, hand_effect) = present_frame(&mut app, camera, None);
+        assert!(shake.is_some(), "{visuals:?} publishes the shake");
+        assert_eq!(hand_effect.is_some(), visuals == Legacy112);
+        let hand = app.world().resource::<FirstPersonHandMotion>();
+        assert_eq!(hand.bob == ViewEffect::NONE, visuals == Legacy112);
+        views.push(view);
+    }
+    assert!(!views[0].abs_diff_eq(views[1], 1e-4));
+    assert!(views[0].abs_diff_eq(views[2], 1e-6));
+}
+
 /// At the player's full setting, a tilt of the presented shake that suppresses the native shake
 /// presents the native camera and hand, view bob included, for both hurt kinds.
 #[test]

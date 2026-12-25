@@ -53,11 +53,11 @@ pub(super) fn drive(
     }
     if let Some(layout) = presentation.take_touch_editor_result() {
         if let Some(layout) = layout {
-            Arc::make_mut(&mut menu.settings_options).set_touch_layout(layout);
-            menu.settings_dirty = true;
-            menu.settings_apply = true;
+            Arc::make_mut(&mut menu.preferences.settings_options).set_touch_layout(layout);
+            menu.preferences.settings_dirty = true;
+            menu.preferences.settings_apply = true;
         }
-        menu.touch_editor_open = false;
+        menu.nav.touch_editor_open = false;
         capture.editor_touch = None;
         capture.left_held = false;
     }
@@ -74,7 +74,7 @@ pub(super) struct Capture {
 }
 impl Capture {
     /// Starts continuous dragging immediately; toolbar actions wait for a matching release.
-    fn begin(p: &mut UiPresentationRuntime, id: u64, start: [f32; 2]) -> Self {
+    pub(super) fn begin(p: &mut UiPresentationRuntime, id: u64, start: [f32; 2]) -> Self {
         let action = p.touch_editor_action_at(start);
         let tap = action.as_deref().is_some_and(|action| {
             !action.starts_with("hud.card:") && !action.starts_with("hud.resize:")
@@ -116,11 +116,11 @@ impl Capture {
 impl MenuRuntime {
     /// A draft owns input only while its settings surface remains unobstructed.
     pub(in crate::menu) fn touch_editor_active(&self) -> bool {
-        self.touch_editor_open
-            && self.visible
-            && self.screen == launcher::menu::MenuScreen::Settings
-            && self.dialog.is_none()
-            && self.disconnect_message.is_none()
+        self.nav.touch_editor_open
+            && self.nav.visible
+            && self.nav.screen == launcher::menu::MenuScreen::Settings
+            && self.nav.dialog.is_none()
+            && self.play.disconnect_message.is_none()
             && !self.is_connecting()
     }
 }

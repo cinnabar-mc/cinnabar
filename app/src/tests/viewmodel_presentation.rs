@@ -344,11 +344,12 @@ fn menu_input_leak_real_producer_to_hand_adapter_keeps_cpu_until_completion_and_
     use render_api::StandardSkin;
     use std::sync::Arc;
     use {
-        crate::{presentation::viewmodel::ViewmodelPublish, runtime::world::ClientWorld},
+        crate::presentation::viewmodel::ViewmodelPublish,
         client_presentation::{
             camera::FlyCamera,
             presentation::viewmodel::{HandAdapter, HandFallback},
         },
+        session_world::ClientWorld,
     };
     let (_pack, geometry, entities) = hand_fixture();
     let assets = Arc::new(assets::RuntimeAssets::diagnostic());
@@ -417,7 +418,7 @@ fn menu_input_leak_real_producer_to_hand_adapter_keeps_cpu_until_completion_and_
     stream.prepare_actor_appearance_fixture();
     stream.advance_actor_interpolation_ticks(1);
     let mut world = ClientWorld::new_with_entity_assets(assets, entities);
-    world.stream = Some(stream);
+    world.set_stream(stream);
     let mut runtime = UiRuntime::new(1);
     runtime
         .publish_local_runtime_id(&mut player_runtime, 1, 1)
@@ -622,8 +623,9 @@ fn menu_input_leak_real_producer_to_hand_adapter_keeps_cpu_until_completion_and_
 
 #[test]
 fn ui_only_headless_hand_adapter_keeps_the_cpu_path_without_gpu_resources() {
-    use crate::{presentation::viewmodel::ViewmodelPublish, runtime::world::ClientWorld};
+    use crate::presentation::viewmodel::ViewmodelPublish;
     use bevy::{ecs::system::RunSystemOnce, prelude::*};
+    use session_world::ClientWorld;
     let (_pack, _geometry, entities) = hand_fixture();
     let mut app = App::new();
     app.insert_resource(UiRuntimeResource(UiRuntime::new(1)))

@@ -204,7 +204,7 @@ pub(crate) fn drive_container(
     // X and Y act on stacks only, so they never press a button or tab under the cursor.
     let on_control = screen == InventoryScreen::Book
         || at
-            .and_then(|gui| presentation.inventory_cell_hit(gui, physical_size, dpi_scale, screen))
+            .and_then(|gui| presentation.engine_container_hit(gui))
             .is_some_and(|hit| !hit.is_item_cell());
     let quick_move = input.quick_move && !on_control && !input.take_all.held;
     PointerEdges {

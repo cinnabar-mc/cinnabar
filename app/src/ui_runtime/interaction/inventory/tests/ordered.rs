@@ -7,7 +7,9 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
     let (mut player, mut runtime) = stone_session(count);
     runtime.toggle_inventory(&mut player, None);
     admit_personal(&mut player, &mut runtime);
-    inventory_app(player, runtime)
+    let presentation = client_ui::test_support::drawn_container(None, SIZE);
+    let at = player_slot_point(&presentation, 0);
+    inventory_app(player, runtime, presentation, at)
 }
 
 /// Has the server answer the personal inventory the player opened.
@@ -54,20 +56,16 @@ pub(super) fn stone_session(count: u16) -> (client_state::PlayerRuntime, UiRunti
     (player, runtime)
 }
 
-/// Runs the inventory adapters over `runtime` with the fallback renderer's geometry.
+/// Runs the inventory adapters over the container `presentation` drew, with the mouse at `at`.
 pub(super) fn inventory_app(
     player: client_state::PlayerRuntime,
     runtime: UiRuntime,
+    presentation: UiPresentationRuntime,
+    at: Vec2,
 ) -> (App, Entity) {
     use super::super::super::{drive_chat_keyboard_input, drive_inventory_ui_actions};
     use bevy::input::{keyboard::KeyboardInput, mouse::MouseButtonInput};
 
-    let presentation = UiPresentationRuntime::with_hud(
-        ui_engine::test_support::fixture_font(),
-        client_ui::test_support::fixture_hud(),
-    )
-    .unwrap();
-    let at = player_slot_point(&presentation, 0);
     let mut app = App::new();
     app.add_message::<KeyboardInput>()
         .add_message::<WindowEvent>()
@@ -78,7 +76,7 @@ pub(super) fn inventory_app(
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -90,25 +88,10 @@ pub(super) fn inventory_app(
     (app, window)
 }
 
-/// Resolves a fallback player slot to the center of its window-space hitbox.
-fn player_slot_point(presentation: &UiPresentationRuntime, index: u8) -> Vec2 {
-    use client_ui::ui_runtime::presentation::screens;
-    let gui_size = presentation
-        .inventory_gui_point(
-            UiPoint::new(SIZE[0] as f32, SIZE[1] as f32).unwrap(),
-            SIZE,
-            1.0,
-        )
-        .unwrap();
-    let origin = screens::panel_origin(InventoryScreen::Personal, gui_size);
-    let slot = screens::screen_slots(InventoryScreen::Personal)
-        .into_iter()
-        .find(|slot| slot.hit == InventoryCellHit::Player(index))
-        .unwrap();
-    window_point(
-        presentation,
-        [origin[0] + slot.pos[0] + 1.0, origin[1] + slot.pos[1] + 1.0],
-    )
+/// Finds where a press reaches a player slot in window coordinates.
+pub(super) fn player_slot_point(presentation: &UiPresentationRuntime, index: u8) -> Vec2 {
+    client_ui::test_support::container_cell_point(presentation, InventoryCellHit::Player(index))
+        .into()
 }
 
 /// Publishes a physical edge to the ordered window stream and inventory release reader.

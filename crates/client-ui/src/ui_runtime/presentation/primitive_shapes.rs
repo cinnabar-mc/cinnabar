@@ -26,13 +26,18 @@ impl UiPresentationRuntime {
     /// Rasterizes changed debug strings with the current session font and text resolver.
     pub fn prepare_primitive_text(&mut self, store: &mut PrimitiveShapeStore, runtime: &UiRuntime) {
         let palette = self.formatting_palette().copied().unwrap_or_default();
-        let (font, glyphs) = (&self.font, &self.session_glyphs);
-        let dynamic_start = self.textures.dynamic_start();
-        self.primitive_text.invalidate(store, font, palette);
-        self.primitive_text
-            .prepare(store, font, &mut self.layouts, runtime, &|page| {
-                font_page(font, page).or_else(|| glyphs.page(dynamic_start, page))
-            });
+        let (font, glyphs) = (&self.text.font, &self.images.session_glyphs);
+        let dynamic_start = self.images.textures.dynamic_start();
+        self.nametags
+            .primitive_text
+            .invalidate(store, font, palette);
+        self.nametags.primitive_text.prepare(
+            store,
+            font,
+            &mut self.text.layouts,
+            runtime,
+            &|page| font_page(font, page).or_else(|| glyphs.page(dynamic_start, page)),
+        );
     }
 }
 

@@ -5,11 +5,12 @@ use std::sync::Arc;
 /// Immutable inputs captured by the host before opening one session.
 #[derive(Clone)]
 pub(crate) struct Preparation {
-    pub(crate) registry_base: super::super::session_registries::RegistryBase,
+    pub(crate) registry_base: client_packs::session_registries::RegistryBase,
     pub(crate) session_generation: simulation_clock::identity::SessionGeneration,
     pub(crate) actor_artwork: Option<render_model::ActorArtworkPages>,
     pub(crate) ui_catalog: Option<Arc<json_ui::Catalog>>,
     pub(crate) globals: Option<Arc<resource_pack::ValidatedPackStack>>,
+    pub(crate) entity_context: pack_runtime::entity_pack::CompileContext,
     pub(crate) physical_memory_bytes: u64,
 }
 
@@ -32,11 +33,12 @@ impl Preparation {
             return None;
         }
         let compilation = profile.stage("pack_compilation");
-        let prepared = super::super::resource_packs::prepare_join(
+        let prepared = client_packs::resource_packs::join::prepare_join(
             &preparation,
             game_data,
+            &self.entity_context,
             cancelled,
-            super::super::resource_packs::JoinBases {
+            client_packs::resource_packs::join::JoinBases {
                 actor_artwork: self.actor_artwork.as_ref(),
                 ui_catalog: self.ui_catalog.as_ref(),
                 globals: self.globals.as_deref(),

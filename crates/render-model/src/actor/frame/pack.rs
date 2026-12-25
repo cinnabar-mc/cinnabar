@@ -89,6 +89,46 @@ impl ActorRigFrameBuilder {
         Ok(())
     }
 
+    /// Registers `geometries` in place of whatever their ids held. If the batch is refused, each
+    /// is tried alone and a refused id is left empty, so it never draws a superseded mesh.
+    pub fn replace_geometries(&mut self, geometries: Vec<ActorRigGeometry>) {
+        if self.insert_geometries(geometries.clone()).is_ok() {
+            return;
+        }
+        // Every superseded page is released first, so the order of the batch loses no room.
+        self.remove_geometries(&geometries.iter().map(|geometry| geometry.id).collect());
+        for geometry in geometries {
+            let id = geometry.id;
+            if self.insert_geometry(geometry).is_err() {
+                // An earlier mesh of this batch may hold the same id.
+                self.remove_geometries(&BTreeSet::from([id]));
+            }
+        }
+    }
+
+    /// Vacates the pages of `ids`, resident or staged; the diagnostic rig always stays.
+    fn remove_geometries(&mut self, ids: &BTreeSet<EntityRigId>) {
+        self.staged.geometries.retain(|id, _| !ids.contains(id));
+        self.staged.last_drawn.retain(|id, _| !ids.contains(id));
+        self.staged.denied = None;
+        let resident: BTreeSet<_> = ids
+            .iter()
+            .filter(|id| **id != DIAGNOSTIC_RIG_ID && self.contains_geometry(**id))
+            .copied()
+            .collect();
+        if resident.is_empty() {
+            return;
+        }
+        // Appends mix in a vertex count, so a removal never repeats an append's revision.
+        let revision = resident.iter().fold(self.catalog.revision, |revision, id| {
+            revision.rotate_left(5).wrapping_add(u64::from(id.0) << 24)
+        });
+        let removed =
+            self.catalog
+                .append_evicting(Vec::new(), |id| resident.contains(id), revision.max(1));
+        debug_assert!(removed.is_ok(), "removing geometry only frees capacity");
+    }
+
     /// Replaces both pack namespaces at once; `Err` only for geometry that fails validation,
     /// leaving the catalog unchanged.
     pub fn replace_session_pack_geometries(
@@ -129,6 +169,16 @@ impl ActorRigFrameBuilder {
         }
         replace_range(&mut pack, in_range, geometries);
         self.publish_session_pack(pack)
+    }
+
+    /// Lets the catalog grow to the budget of vanilla memory tier `memory_tier`, within one
+    /// storage binding of `binding_bytes` and never below the baseline.
+    pub fn set_geometry_budget(&mut self, memory_tier: u32, binding_bytes: u64) {
+        let bytes = usize::try_from(binding_bytes)
+            .unwrap_or(usize::MAX)
+            .min(crate::actor_catalog_budget_bytes(memory_tier))
+            .max(crate::MAX_ACTOR_CATALOG_VERTEX_BYTES);
+        self.set_vertex_budget(bytes / std::mem::size_of::<ActorRigVertex>());
     }
 
     /// Sets the catalog's vertex budget and republishes the session pack under it.

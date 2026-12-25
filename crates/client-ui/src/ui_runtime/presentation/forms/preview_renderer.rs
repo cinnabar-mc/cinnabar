@@ -1,11 +1,18 @@
 //! The player preview raster, posed and framed as each vanilla player renderer asks.
 
-use std::cell::Cell;
+use std::{cell::Cell, collections::HashSet, sync::Arc};
 
+use json_ui::{
+    Catalog, ControlRef, RawControl,
+    vanilla::{Binding, Reference, Renderer},
+};
 use serde_json::Value;
 use ui::{IconRef, UiVisual};
 
-use super::super::player_preview::{PreviewView, controller::PreviewControl};
+use super::super::{
+    UiPresentationRuntime,
+    player_preview::{PreviewView, controller::PreviewControl},
+};
 use ui_engine::engine::{
     Canvas,
     screen::{CustomDraw, CustomRenderer, PaintError},
@@ -83,3 +90,119 @@ impl PreviewRenderer<'_> {
         ))
     }
 }
+
+impl UiPresentationRuntime {
+    /// Whether the next frame's HUD may draw the player model while the paper doll is hidden: the
+    /// last frame drew the model, or a pack's HUD has one of its own that may show at any time.
+    pub fn hud_may_draw_player_model(&mut self) -> bool {
+        self.player_model_drawn() || self.hud_has_player_model()
+    }
+
+    /// [`has_player_model`] for the live catalog, searched once per catalog.
+    fn hud_has_player_model(&mut self) -> bool {
+        let Some(engine) = self.engine.as_deref() else {
+            return false;
+        };
+        let catalog = engine.catalog();
+        if let Some((searched, found)) = &self.screens.hud_player_model
+            && Arc::ptr_eq(searched, catalog)
+        {
+            return *found;
+        }
+        let found = has_player_model(catalog);
+        self.screens.hud_player_model = Some((Arc::clone(catalog), found));
+        found
+    }
+}
+
+/// Whether the HUD screens of `catalog` hold a player renderer besides vanilla's paper doll, whose
+/// visibility is known before the HUD paints. Follows every control the screens name anywhere, as
+/// a factory or variable may create any of them.
+fn has_player_model(catalog: &Catalog) -> bool {
+    let mut pending = Vec::new();
+    for screen in [
+        Reference::HudHudScreen,
+        Reference::HudCrosshairHudCrosshairScreen,
+    ] {
+        let screen = ControlRef::parse(screen.as_str(), "");
+        let Some(screen) = catalog.lookup(&screen.namespace, &screen.name) else {
+            continue;
+        };
+        pending.push(screen);
+        for (_, value) in catalog.globals() {
+            visit_names(value, &mut |name| {
+                pending.extend(named(catalog, screen, name))
+            });
+        }
+    }
+    let mut seen = HashSet::new();
+    while let Some(control) = pending.pop() {
+        if !seen.insert(std::ptr::from_ref(control)) {
+            continue;
+        }
+        let mut found = false;
+        for (property, value) in &control.props {
+            visit_names(value, &mut |name| {
+                if PreviewRenderer::handles(name) {
+                    found |= property != "renderer" || !is_paper_doll(control);
+                } else {
+                    pending.extend(named(catalog, control, name));
+                }
+            });
+        }
+        if found {
+            return true;
+        }
+        if let Some(base) = &control.base {
+            pending.extend(named(catalog, control, base));
+        }
+        pending.extend(&control.children);
+    }
+    false
+}
+
+/// Whether `control` is vanilla's HUD paper doll, shown by its visibility binding alone.
+fn is_paper_doll(control: &RawControl) -> bool {
+    control.props.get("renderer").and_then(Value::as_str)
+        == Some(Renderer::HudPlayerRenderer.as_str())
+        && matches!(
+            control.props.get("bindings").and_then(Value::as_array).map(Vec::as_slice),
+            Some([binding])
+                if binding["binding_name"] == Binding::PaperDollVisible.as_str()
+                    && binding["binding_name_override"] == Binding::Visible.as_str()
+        )
+}
+
+/// The definition `name` refers to from `control`, when it names one.
+fn named<'a>(catalog: &'a Catalog, control: &RawControl, name: &str) -> Option<&'a RawControl> {
+    let reference = ControlRef::parse(name, &control.owner_ns);
+    let reference = match &control.definition_scope {
+        Some(scope) => scope.reference(&reference),
+        None => reference,
+    };
+    catalog.lookup(&reference.namespace, &reference.name)
+}
+
+/// Visits every text in `value`, and every key that states a base control.
+fn visit_names(value: &Value, visit: &mut dyn FnMut(&str)) {
+    match value {
+        Value::String(text) => visit(text),
+        Value::Array(items) => {
+            for item in items {
+                visit_names(item, visit);
+            }
+        }
+        Value::Object(members) => {
+            for (key, item) in members {
+                if key.contains('@') {
+                    visit(key);
+                }
+                visit_names(item, visit);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests;

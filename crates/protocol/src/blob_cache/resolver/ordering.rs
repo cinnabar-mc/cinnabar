@@ -11,30 +11,42 @@ pub(super) fn pending_packet_columns(packet: &PendingPacket) -> Vec<ColumnKey> {
             if !packet.cache_enabled {
                 return Vec::new();
             }
-            stable_unique_columns(packet.sub_chunk_data.iter().map(|entry| {
-                pending_sub_chunk_column(
-                    packet,
-                    entry.sub_chunk_pos_offset.subchunk_offset_x.0,
-                    entry.sub_chunk_pos_offset.subchunk_offset_z.0,
-                )
-            }))
+            stable_unique_columns(
+                packet
+                    .sub_chunk_data
+                    .iter()
+                    .map(|entry| sub_chunk_column(packet, entry)),
+            )
         }
     }
 }
 
-fn pending_sub_chunk_column(packet: &SubChunk, dx: i8, dz: i8) -> ColumnKey {
-    ColumnKey {
-        dimension: dimension_id(&packet.dimension_type),
-        x: packet
-            .center_pos
+/// The absolute X/Y/Z sub-chunk slot one reply entry names.
+pub(super) fn sub_chunk_position(packet: &SubChunk, entry: &SubChunkData) -> [i32; 3] {
+    let center = &packet.center_pos;
+    let offset = &entry.sub_chunk_pos_offset;
+    [
+        center
             .subchunk_position_x
             .0
-            .saturating_add(i32::from(dx)),
-        z: packet
-            .center_pos
+            .saturating_add(i32::from(offset.subchunk_offset_x.0)),
+        center
+            .subchunk_position_y
+            .0
+            .saturating_add(i32::from(offset.subchunk_offset_y.0)),
+        center
             .subchunk_position_z
             .0
-            .saturating_add(i32::from(dz)),
+            .saturating_add(i32::from(offset.subchunk_offset_z.0)),
+    ]
+}
+
+pub(super) fn sub_chunk_column(packet: &SubChunk, entry: &SubChunkData) -> ColumnKey {
+    let [x, _, z] = sub_chunk_position(packet, entry);
+    ColumnKey {
+        dimension: dimension_id(&packet.dimension_type),
+        x,
+        z,
     }
 }
 

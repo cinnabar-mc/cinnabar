@@ -520,7 +520,7 @@ fn movement_authority_retains_effective_current_and_identifies_only_native_sprin
         assert_eq!(stream.local_movement_speed(), Some(f64::from(current)));
         assert!(matches!(stream.take_committed_controls().as_slice(), [
                 CommittedControlEvent::LocalMovementSpeed { movement: Some(value), .. }
-            ] if value.current == f64::from(current) && value.sprint_modifier == expected_modifier));
+            ] if value.current == f64::from(current) && value.sprint_modifier() == expected_modifier));
     };
     let factor = Some(1.0 + modifier.amount);
     submit(Arc::from([modifier.clone()]), 0.13, factor);
@@ -622,10 +622,10 @@ fn local_movement_authority_commits_in_fifo_order_and_accepts_zero_updates() {
                 movement_received: true,
                 underwater: None,
                 lava: None,
-                air_drag_modifier: None,
+                modifiers: client_world::MovementModifiers { air_drag: None, .. },
                 tick: 2,
             }
-        ] if value.current == 0.0 && value.sprint_modifier.is_none()
+        ] if value.current == 0.0 && value.sprint_modifier().is_none()
     ));
 }
 

@@ -22,10 +22,8 @@ mod menu_keyboard;
 #[cfg(feature = "test-support")]
 mod npc_dialogue;
 mod panorama;
-mod saturation_overlap;
 #[cfg(feature = "test-support")]
 mod settings_draft;
-mod sprite_outline;
 mod tiled_image;
 #[cfg(feature = "test-support")]
 mod touch_editor;
@@ -143,15 +141,6 @@ fn png_fixture(
     if let Fixture::CrosshairCoverage { fixed } = &fixture {
         return crosshair_coverage::png(state.size, *fixed, resource_pack);
     }
-    if let Fixture::MaskRegression = &fixture {
-        return saturation_overlap::regression_png(state.size);
-    }
-    if let Fixture::SpriteOutline { outline } = &fixture {
-        return sprite_outline::png(state.size, *outline);
-    }
-    if let Fixture::SaturationOverlap { crop, source_alpha } = &fixture {
-        return saturation_overlap::png(state.size, *crop, *source_alpha);
-    }
     if let Fixture::TiledImage { scale } = &fixture {
         return tiled_image::png(state.size, *scale);
     }
@@ -215,9 +204,6 @@ fn png_fixture(
         | Fixture::EditSelection
         | Fixture::ReplayEditor(_)
         | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::SpriteOutline { .. }
         | Fixture::Toast { .. }
         | Fixture::BackupFont
         | Fixture::CreativeCatalogDelete
@@ -282,11 +268,7 @@ fn png_fixture(
             let engine = json_engine(&carriers)?;
             backup_font::paint(&engine, &mut frame)?;
         }
-        Fixture::SpriteOutline { .. }
-        | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::TiledImage { .. } => {
+        Fixture::CrosshairCoverage { .. } | Fixture::TiledImage { .. } => {
             unreachable!("asset-free capture returned above")
         }
         #[cfg(feature = "test-support")]
@@ -854,37 +836,34 @@ fn collect_textures(value: &serde_json::Value, paths: &mut std::collections::BTr
 
 /// Appends the server atlas pages after painting; page order comes from the atlas.
 fn add_server_pages(engine: &mut FormEngine, pages: &mut Vec<Page>) {
+    if engine.take_server_pages().is_none() {
+        return;
+    }
     let first = pages.len();
-    if let Some(server) = engine.take_server_pages() {
-        let server = server
-            .iter()
-            .map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            })
-            .collect::<Vec<_>>();
-        pages.resize_with(first + ui_engine::pages::SERVER_UI_PAGE, Page::white);
-        pages.extend(server);
-        if !engine.server_sheet_pages.is_empty() {
-            pages.resize_with(
-                first + render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
-                Page::white,
-            );
-            pages.extend(engine.server_sheet_pages.iter().map(|page| {
-                let [width, height] = page.dimensions();
-                Page {
-                    repeat_content: page.repeat_content(),
-                    width,
-                    height,
-                    rgba: page.pixels().into(),
-                }
-            }));
+    for (offset, server) in [
+        (ui_engine::pages::SERVER_UI_PAGE, &engine.server_pages),
+        (
+            render_model::UI_NATIVE_SHEET_PAGE_OFFSET,
+            &engine.server_sheet_pages,
+        ),
+        (
+            render_model::UI_SERVER_IMAGE_PAGE_OFFSET,
+            &engine.server_slot_pages,
+        ),
+    ] {
+        if server.is_empty() {
+            continue;
         }
+        pages.resize_with(first + offset, Page::white);
+        pages.extend(server.iter().map(|page| {
+            let [width, height] = page.dimensions();
+            Page {
+                repeat_content: page.repeat_content(),
+                width,
+                height,
+                rgba: page.pixels().into(),
+            }
+        }));
     }
 }
 

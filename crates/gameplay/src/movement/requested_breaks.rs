@@ -23,7 +23,7 @@ impl MovementTicker {
         {
             return false;
         }
-        let Some(sample) = self.outbox.back_mut() else {
+        let Some(sample) = self.queues.outbox.back_mut() else {
             return false;
         };
         if sample
@@ -105,7 +105,14 @@ mod tests {
         let ordinary = crate::survival_mining::SurvivalTickPayload::default();
         assert!(ticker.attach_survival_mining(101, ordinary));
         assert!(ticker.attach_requested_breaks(&[request(1), request(2)], true, None));
-        let mining = ticker.outbox.back().unwrap().mining.as_ref().unwrap();
+        let mining = ticker
+            .queues
+            .outbox
+            .back()
+            .unwrap()
+            .mining
+            .as_ref()
+            .unwrap();
         let actions: Vec<_> = mining.interactions.block_actions.iter().collect();
         assert_eq!(actions.len(), 6);
         assert_eq!(actions[1].kind, BlockActionKind::PredictDestroy);
@@ -119,7 +126,14 @@ mod tests {
     fn client_batch_and_creative_actions_keep_each_block_and_replay_position() {
         let mut ticker = ticker_with_ticks(1);
         assert!(ticker.attach_requested_breaks(&[request(1), request(2)], false, Some(42)));
-        let mining = ticker.outbox.back_mut().unwrap().mining.as_mut().unwrap();
+        let mining = ticker
+            .queues
+            .outbox
+            .back_mut()
+            .unwrap()
+            .mining
+            .as_mut()
+            .unwrap();
         assert_eq!(mining.requested_destroys.len(), 2);
         assert_eq!(mining.requested_creative_destroys.len(), 2);
         assert!(mining.interactions.block_actions.is_empty());
@@ -139,6 +153,6 @@ mod tests {
         let mut invalid = request(2);
         invalid.face = 255;
         assert!(!ticker.attach_requested_breaks(&[request(1), invalid], true, None));
-        assert!(ticker.outbox.back().unwrap().mining.is_none());
+        assert!(ticker.queues.outbox.back().unwrap().mining.is_none());
     }
 }

@@ -12,7 +12,7 @@ use bevy::{
         mouse::AccumulatedMouseMotion,
         touch::Touches,
     },
-    prelude::{App, IntoScheduleConfigs, MouseButton, ResMut, Resource, Update},
+    prelude::{App, IntoScheduleConfigs, MouseButton, Mut, ResMut, Resource, Update},
     time::{Real, Time},
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, Window},
 };
@@ -22,7 +22,6 @@ use protocol::{
 };
 use semantic_input::Action;
 
-use ui::UiPoint;
 use ui_screens::container_actions::InventoryCellHit;
 use {
     crate::{
@@ -42,7 +41,10 @@ use {
     ui_engine::test_support::fixture_font,
 };
 use {
-    client_ui::ui_runtime::{UiRuntime, flush_inventory_send, presentation::UiPresentationRuntime},
+    client_ui::{
+        test_support::{container_cell_point, drawn_container, undrawn_container},
+        ui_runtime::{UiRuntime, flush_inventory_send, presentation::UiPresentationRuntime},
+    },
     inventory::inventory_ledger::InventoryPendingState,
 };
 
@@ -153,9 +155,9 @@ fn supported_open_suppresses_gameplay_before_content_and_escape_closes_before_me
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .insert_resource(SameFrameIngress(Some(InventoryEvent::Open(
             ContainerOpenEvent {
@@ -233,18 +235,8 @@ fn keyboard_open_does_not_replay_its_click_and_next_fresh_click_is_inventory_own
         .inventory_ledger_mut(&mut player_runtime)
         .apply(&content(current.clone()));
 
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_slot_hit(gui, physical_size, 1.0) == Some(0))
-                    .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("slot zero has a physical hit point");
+    let presentation = drawn_container(None, [1280, 720]);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
@@ -269,7 +261,7 @@ fn keyboard_open_does_not_replay_its_click_and_next_fresh_click_is_inventory_own
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .add_systems(Update, collect_raw_input.in_set(ClientFrameSet::RawInput))
         .add_systems(
@@ -493,9 +485,9 @@ fn closing_inventory_with_a_click_cannot_publish_attack_after_semantic_finalizat
             .add_message::<KeyboardInput>()
             .insert_resource(UiRuntimeResource(runtime))
             .insert_resource(player_runtime.clone())
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(fixture_font()).unwrap(),
-            ))
+            )))
             .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
             .add_systems(Update, collect_raw_input.in_set(ClientFrameSet::RawInput))
             .add_systems(
@@ -600,9 +592,9 @@ fn focus_loss_preserves_inventory_without_routing_pointer_actions() {
             .add_message::<KeyboardInput>()
             .insert_resource(UiRuntimeResource(runtime))
             .insert_resource(player_runtime.clone())
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(fixture_font()).unwrap(),
-            ))
+            )))
             .insert_resource(MenuRuntime::new(menu_visible, 2, "Tester".to_owned()))
             .add_systems(
                 Update,
@@ -682,9 +674,9 @@ fn pause_opening_escape_is_not_replayed_as_back_on_the_next_frame() {
         .init_resource::<Touches>()
         .init_resource::<MenuClipboard>()
         .add_message::<KeyboardInput>()
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -715,47 +707,28 @@ fn pause_opening_escape_is_not_replayed_as_back_on_the_next_frame() {
     assert!(app.world().resource::<MenuRuntime>().is_visible());
 }
 
+/// A chest opened from gameplay takes no press until its first draw. The next press then acts on
+/// content that arrived in its own frame.
 #[test]
-fn same_frame_storage_open_and_content_drive_real_button_input_before_network_send() {
+fn an_opened_chest_takes_presses_from_its_first_draw_with_same_frame_content() {
+    const SIZE: [u32; 2] = [1280, 720];
+    const CELL: InventoryCellHit = InventoryCellHit::Storage(2);
     let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
 
-    let current = stack(6, 3, 91);
+    let current = stack(6, 5, 92);
     let mut runtime = UiRuntime::new(1);
     runtime.publish_inventory_authority(&mut player_runtime, InventoryAuthority::Server);
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_cell_hit(
-                    gui,
-                    physical_size,
-                    1.0,
-                    client_ui::ui_runtime::presentation::inventory_pointer::InventoryScreen::Storage(
-                        27,
-                    ),
-                ) == Some(InventoryCellHit::Storage(2)))
-                .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("storage slot two has a physical hit point");
+    // Where the cell will be; the app's own presentation has drawn nothing yet.
+    let point = container_cell_point(&drawn_container(Some(27), SIZE), CELL);
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
         ..Default::default()
     };
-    window.set_cursor_position(Some(pointer));
-    let mut slots = vec![NetworkItemStack::default(); 27];
-    slots[2] = current.clone();
-    let ingress = vec![
-        InventoryEvent::Open(ContainerOpenEvent {
-            container: ContainerIdentity::window(1),
-            window_type: 0,
-            position: [0, 64, 0],
-            runtime_entity_id: -1,
-        }),
+    window.set_cursor_position(Some(point.into()));
+    let chest_content = |item: NetworkItemStack| {
+        let mut slots = vec![NetworkItemStack::default(); 27];
+        slots[2] = item;
         InventoryEvent::Content(InventoryContentEvent {
             container: ContainerIdentity {
                 window_id: Some(1),
@@ -764,7 +737,16 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
             },
             slots: Arc::from(slots),
             storage_item: NetworkItemStack::default(),
+        })
+    };
+    let ingress = vec![
+        InventoryEvent::Open(ContainerOpenEvent {
+            container: ContainerIdentity::window(1),
+            window_type: 0,
+            position: [0, 64, 0],
+            runtime_entity_id: -1,
         }),
+        chest_content(stack(6, 3, 91)),
     ];
 
     let mut app = App::new();
@@ -778,9 +760,12 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(undrawn_container())))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
-        .insert_resource(SameFrameStorageIngress(ingress))
+        .insert_resource(SameFrameStorageIngress {
+            sequence: 0,
+            events: ingress,
+        })
         .init_resource::<AdmissionObserved>()
         .add_systems(
             Update,
@@ -805,9 +790,41 @@ fn same_frame_storage_open_and_content_drive_real_button_input_before_network_se
         .press(MouseButton::Left);
     app.update();
 
+    assert!(app.world().resource::<UiRuntimeResource>().inventory_open());
+    assert!(!app.world().resource::<AdmissionObserved>().0);
+    let ledger = app.world().resource::<PlayerRuntime>().inventory.ledger();
+    assert_eq!(ledger.pending_state(), None);
+    assert_eq!(ledger.cursor_stack(), None);
+    assert!(
+        !app.world()
+            .resource::<ButtonInput<MouseButton>>()
+            .just_pressed(MouseButton::Left),
+        "a press on an undrawn chest cannot leak past UI authority"
+    );
+
+    app.world_mut()
+        .resource_scope(|world, mut presentation: Mut<UiPresentationResource>| {
+            presentation
+                .build(
+                    world.resource::<PlayerRuntime>(),
+                    world.resource::<UiRuntimeResource>(),
+                    0,
+                    SIZE,
+                    ui::DpiScale::new(1.0).unwrap(),
+                )
+                .unwrap();
+            assert_eq!(container_cell_point(&presentation, CELL), point);
+        });
+    app.world_mut()
+        .resource_mut::<SameFrameStorageIngress>()
+        .events
+        .push(chest_content(current.clone()));
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(MouseButton::Left);
+    app.update();
+
     assert!(app.world().resource::<AdmissionObserved>().0);
-    let runtime = app.world().resource::<UiRuntimeResource>();
-    assert!(runtime.inventory_open());
     let mut predicted = current.clone();
     predicted.stack_network_id = app
         .world()
@@ -847,18 +864,8 @@ fn same_frame_registry_and_inventory_authority_precede_occupied_merge_input() {
     let mut runtime = UiRuntime::new(1);
     runtime.publish_inventory_authority(&mut player_runtime, InventoryAuthority::Server);
     open_personal_inventory(&mut player_runtime, &mut runtime);
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_slot_hit(gui, physical_size, 1.0) == Some(0))
-                    .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("slot zero has a physical hit point");
+    let presentation = drawn_container(None, [1280, 720]);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
@@ -886,7 +893,7 @@ fn same_frame_registry_and_inventory_authority_precede_occupied_merge_input() {
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .insert_resource(ingress)
         .init_resource::<AdmissionObserved>()
@@ -932,18 +939,8 @@ fn run_scheduled_ingress_click(player_runtime: &mut PlayerRuntime, complete: boo
         .apply(&content(stale));
     open_personal_inventory(player_runtime, &mut runtime);
 
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let physical_size = [1280, 720];
-    let pointer = (0..physical_size[1])
-        .find_map(|y| {
-            (0..physical_size[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, physical_size, 1.0)?;
-                (presentation.inventory_slot_hit(gui, physical_size, 1.0) == Some(0))
-                    .then_some(bevy::math::Vec2::new(x as f32, y as f32))
-            })
-        })
-        .expect("slot zero has a physical hit point");
+    let presentation = drawn_container(None, [1280, 720]);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let mut window = Window {
         focused: true,
         resolution: bevy::window::WindowResolution::new(1280, 720),
@@ -962,7 +959,7 @@ fn run_scheduled_ingress_click(player_runtime: &mut PlayerRuntime, complete: boo
         .add_message::<bevy::input::keyboard::KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .insert_resource(SameFrameIngress(Some(if complete {
             content(current.clone())
@@ -1031,7 +1028,10 @@ fn run_scheduled_ingress_click(player_runtime: &mut PlayerRuntime, complete: boo
 struct SameFrameIngress(Option<InventoryEvent>);
 
 #[derive(Resource)]
-struct SameFrameStorageIngress(Vec<InventoryEvent>);
+struct SameFrameStorageIngress {
+    sequence: u64,
+    events: Vec<InventoryEvent>,
+}
 
 #[derive(Resource)]
 struct SameFrameMergeIngress {
@@ -1070,9 +1070,10 @@ fn route_same_frame_storage_ingress(
     mut ingress: ResMut<SameFrameStorageIngress>,
     mut runtime: ResMut<UiRuntimeResource>,
 ) {
-    for (index, event) in ingress.0.drain(..).enumerate() {
+    for event in std::mem::take(&mut ingress.events) {
+        ingress.sequence += 1;
         runtime
-            .enqueue_inventory_event(&mut player_runtime, 1, index as u64 + 1, event)
+            .enqueue_inventory_event(&mut player_runtime, 1, ingress.sequence, event)
             .unwrap();
     }
 }

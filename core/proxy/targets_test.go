@@ -240,7 +240,7 @@ func TestNetherNetTargetsNameTheirSignaling(t *testing.T) {
 			t.Fatalf("%s parsed", address)
 		}
 	}
-	if _, err := resolveUpstreamTarget(context.Background(), id, authcache.NewAccount(context.Background(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil), nil, nil); err == nil || !strings.Contains(err.Error(), "nethernet/jsonrpc/<id>") {
+	if _, err := resolveUpstreamTarget(context.Background(), id, authcache.NewAccount(context.Background(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil), nil, nil, nil); err == nil || !strings.Contains(err.Error(), "nethernet/jsonrpc/<id>") {
 		t.Fatalf("bare ID error = %v", err)
 	}
 }
@@ -272,7 +272,7 @@ func TestAddressedRakNetProbesFitTheCappedPath(t *testing.T) {
 	}
 	defer server.Close()
 	address := server.LocalAddr().String()
-	addressed, err := resolveUpstreamTarget(context.Background(), address, nil, slog.Default(), nil)
+	addressed, err := resolveUpstreamTarget(context.Background(), address, nil, slog.Default(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestSignedOutAddressedNetherNetDialPresentsAnIdentity(t *testing.T) {
 	server := httptest.NewServer(signaling)
 	t.Cleanup(server.Close)
 
-	target, err := resolveUpstreamTarget(t.Context(), server.Listener.Addr().String(), nil, slog.New(slog.DiscardHandler), nil)
+	target, err := resolveUpstreamTarget(t.Context(), server.Listener.Addr().String(), nil, slog.New(slog.DiscardHandler), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,19 +399,19 @@ func TestExperienceTargetsKeepTheirTransport(t *testing.T) {
 	t.Cleanup(func() { _ = server.Close() })
 	address := server.Addr().String()
 
-	rakNet, err := resolveUpstreamTarget(t.Context(), "RakNet/"+address, nil, logger, nil)
+	rakNet, err := resolveUpstreamTarget(t.Context(), "RakNet/"+address, nil, logger, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := rakNet.network.(minecraft.RakNet); !ok || rakNet.address != address {
 		t.Fatalf("raknet target = %T at %q, want RakNet at %q", rakNet.network, rakNet.address, address)
 	}
-	if _, err := resolveUpstreamTarget(t.Context(), "raknet/host", nil, logger, nil); err == nil {
+	if _, err := resolveUpstreamTarget(t.Context(), "raknet/host", nil, logger, nil, nil); err == nil {
 		t.Fatal("a RakNet target without a port resolved")
 	}
 
 	account := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
-	netherNet, err := resolveUpstreamTarget(t.Context(), "nethernet/http/"+address, account, logger, nil)
+	netherNet, err := resolveUpstreamTarget(t.Context(), "nethernet/http/"+address, account, logger, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

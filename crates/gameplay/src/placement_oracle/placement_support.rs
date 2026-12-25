@@ -197,7 +197,7 @@ pub(crate) fn support_requirement(
             None => SupportRequirement::Unsupported,
         };
     }
-    if identifier == "minecraft:frog_spawn" {
+    if matches!(identifier, "minecraft:frog_spawn" | "minecraft:waterlily") {
         return SupportRequirement::Face(0);
     }
     if let Some((_, face)) = nether_vine(identifier) {
@@ -259,7 +259,7 @@ pub(crate) fn support_acceptance(
             _ => None,
         };
     }
-    if identifier == "minecraft:frog_spawn" {
+    if matches!(identifier, "minecraft:frog_spawn" | "minecraft:waterlily") {
         return match support_identifier {
             "minecraft:water" | "minecraft:flowing_water" => Some(support_liquid_depth == Some(0)),
             "minecraft:air" => Some(false),

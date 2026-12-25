@@ -98,8 +98,8 @@ fn starting() -> (Starting, SharedChild, Arc<AtomicBool>, u32) {
 fn assert_reaped(child: &SharedChild, pid: u32) {
     assert!(lock_child(child).is_none(), "a child wait owner remains");
     let mut status = 0;
-    // SAFETY: pid identifies only this test's child, and status is writable for the call.
     assert_eq!(
+        // SAFETY: pid identifies only this test's child, and status is writable for the call.
         unsafe { libc::waitpid(pid as i32, &mut status, libc::WNOHANG) },
         -1
     );

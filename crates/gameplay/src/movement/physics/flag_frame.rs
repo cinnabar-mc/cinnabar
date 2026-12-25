@@ -45,7 +45,6 @@ impl FrameFlags {
         modes: &mut ModeTracker,
         state: &mut PlayerState,
         restore: bool,
-        spun: bool,
         pending: climber_authority::ClimberWrite,
         climber: &mut Option<ClimberFlags>,
     ) {
@@ -57,7 +56,7 @@ impl FrameFlags {
                 state.spin_attack_ticks.is_some(),
                 self.pose_entry.using_item(),
             );
-            let dormant = server_flags::dormant_spin(spun, state);
+            let dormant = state.stopped_spin_ticks();
             self.counters = server_flags::EntryCounters::capture(modes, state, dormant);
             dormant
         };

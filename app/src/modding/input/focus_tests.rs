@@ -7,7 +7,8 @@ mod capture_tests;
 mod native_fields;
 mod touch_tests;
 
-fn fixture() -> String {
+/// Builds a controls component showing one slider in its panel, closed until the host opens it.
+pub(in crate::modding) fn fixture() -> String {
     fixture_with_capture(false)
 }
 
@@ -117,7 +118,7 @@ fn unfocused_stop_and_toggle_keys_preserve_editor_and_do_not_replay_on_regain() 
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(ModRuntime::new(
             host,
             super::super::registration::HostMetadata::environment(0),
@@ -340,7 +341,10 @@ fn native_text_clipboard_shortcuts_do_not_insert_command_letters() {
         let writer = clipboard.clone();
         app.insert_resource(client_shell::menu::MenuClipboard::with_access(
             move |_| Some(reader.lock().unwrap().clone()),
-            move |text| *writer.lock().unwrap() = text,
+            move |text| {
+                *writer.lock().unwrap() = text;
+                true
+            },
         ));
         open_rendered_field(&mut app);
         for (key_code, text) in [
@@ -424,7 +428,7 @@ fn personal_panel_app_with_fixture(component: &str) -> (App, Entity) {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(ModRuntime::new(
             host,
             super::super::registration::HostMetadata::environment(0),
@@ -498,7 +502,7 @@ fn panel_pointer_reports_hud_gui_units_for_a_scaled_reference_panel() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(ModRuntime::new(
             host,
             super::super::registration::HostMetadata::environment(0),
