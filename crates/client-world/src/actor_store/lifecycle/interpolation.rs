@@ -189,6 +189,7 @@ impl ActorStore {
                 self.advance_dragon_animation();
                 self.advance_dragon_beams();
                 self.advance_dragon_particles();
+                self.advance_mob_effect_particles();
                 self.advance_synchronized_audio();
             }
             let (session_id, dimension) = (self.session_id, self.dimension);

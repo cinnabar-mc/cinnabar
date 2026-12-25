@@ -714,6 +714,9 @@ Particles and actor events:
 - Open: matched redstone-ring/trail and white-cloud [particle
   material](docs/reference/particle-materials.md) frames, and matched native captures of animal-feed
   crumbs and remote drinking.
+- Potion swirls follow the synced visible effects of mobs and players. Open: matched retail frames
+  and emission rates, the older effect colours of worlds pinned to a pre-1.20 base version, and
+  ordinary non-mob actors such as balloons, which would also emit if a server gave them effects.
 - Actor event 60 after a baby is fed draws the crop-growth effect. This is provisional and
   incomplete: the native effect, origin, count and any repetition need a version-matched vanilla
   capture. BDS sends no event 76 when a fed or event-driven baby grows up, so that event draws
