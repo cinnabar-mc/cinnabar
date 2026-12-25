@@ -402,7 +402,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "client-state"
 path = "crates/client-state"
-allowed_dependencies = ["rich-presence", "player-state", "semantic-input", "ui"]
+allowed_dependencies = ["rich-presence", "player-state", "semantic-input", "session-scope", "ui"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "client-presentation", "client-audio", "client-runtime", "client-interaction", "client-shell", "client-extensions", "acceptance", "client-session", "gameplay", "launcher-host", "render", "pack-runtime", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 max_rust_lines = 4000
 contract_only = true

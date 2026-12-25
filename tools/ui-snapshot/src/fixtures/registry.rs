@@ -214,7 +214,14 @@ pub(super) const STATES: &[State] = &[
         name: "inventory-cursor-durability",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: || Fixture::CursorDurability,
+        fixture: || Fixture::CursorDurability { controller: false },
+    },
+    #[cfg(feature = "test-support")]
+    State {
+        name: "inventory-controller-cursor",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::CursorDurability { controller: true },
     },
     #[cfg(feature = "test-support")]
     State {

@@ -38,7 +38,7 @@ mod pack_fallback_tests;
 mod preparation;
 pub mod presses;
 mod storage_radio;
-use held_stack::held_stack;
+use held_stack::{controller_cursor, held_stack};
 
 /// Which screen the engine drew, for mapping its cells back to ledger targets.
 #[derive(Clone, Copy, Debug)]
@@ -173,6 +173,8 @@ pub struct ContainerInput<'a> {
     pub previous: Option<&'a EngineFrame>,
     /// The pointer in GUI px.
     pub pointer: Option<[f32; 2]>,
+    /// Whether a controller moves the pointer, which the screen then draws itself.
+    pub controller: bool,
     /// The hovered item's full tooltip (name, enchantments, lore), which replaces its bound name.
     pub tooltip: Option<&'a str>,
     /// The scene's animation clocks.
@@ -198,6 +200,7 @@ impl ContainerScreen {
             title,
             previous,
             pointer,
+            controller,
             tooltip,
             clocks,
             id_aux,
@@ -274,13 +277,14 @@ impl ContainerScreen {
             self.start_preparing(engine, context, data, view, frame, resources);
             return Ok(None);
         }
-        let overlay = held_stack(
+        let mut overlay = held_stack(
             source.player().inventory.ledger().cursor_stack(),
             items.cursor_icon,
             items.cursor_durability,
             pointer,
             &mut icons,
         );
+        overlay.extend(pointer.filter(|_| controller).map(controller_cursor));
         // A selection in the search box, anvil name box or book field draws highlighted.
         let edit = screen
             .search_caret

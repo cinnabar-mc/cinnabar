@@ -134,9 +134,11 @@ pub enum Fixture {
     /// Retained Add Server focus after a simulated keyboard reduces the visible height.
     #[cfg(feature = "test-support")]
     MenuKeyboard,
-    /// A damaged stack picked up from the survival inventory.
+    /// A damaged stack picked up from the survival inventory by the mouse or a controller.
     #[cfg(feature = "test-support")]
-    CursorDurability,
+    CursorDurability {
+        controller: bool,
+    },
     /// Survival recipe-book inputs admitted by the inventory session and wire decoder.
     #[cfg(feature = "test-support")]
     CraftOverlap {

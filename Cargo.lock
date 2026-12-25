@@ -2847,6 +2847,7 @@ dependencies = [
  "player-state",
  "rich-presence",
  "semantic-input",
+ "session-scope",
  "ui",
 ]
 

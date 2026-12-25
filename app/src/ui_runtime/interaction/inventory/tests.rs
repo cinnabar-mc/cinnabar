@@ -14,6 +14,7 @@ use ui_screens::container_actions::ReaderButton;
 const SIZE: [u32; 2] = [800, 600];
 
 mod controller;
+mod controller_pointer;
 mod ordered;
 mod scrollbar;
 mod sign_over;
@@ -371,7 +372,10 @@ fn pointer_edge(
         presentation,
         None,
         &mut buttons,
-        (released, false),
+        PointerEdges {
+            primary_released: released,
+            ..Default::default()
+        },
         (Vec::new(), false, false),
         &[],
         None,
@@ -429,6 +433,34 @@ fn book_exit_retains_written_pages_before_closing() {
     assert!(runtime.take_client_packet().is_none());
 }
 
+/// Gives `presentation` a mod view that fills the screen, or takes it away; the next redraw shows
+/// the change.
+fn set_mod_view(presentation: &mut UiPresentationRuntime, shown: bool) {
+    if !shown {
+        presentation.set_mod_screens(None);
+        return;
+    }
+    let view = "ui/view.json".to_owned();
+    let files = Arc::new(server_experience::screen::Files {
+        namespace: "pointer_test".into(),
+        templates: [(
+            view.clone(),
+            br#"{"namespace":"pointer_test","view":{"type":"panel","size":["100%","100%"]}}"#
+                .to_vec(),
+        )]
+        .into(),
+        textures: Vec::new(),
+    });
+    presentation.set_mod_screens(Some(mod_ui::mod_screens::ModScreensInput {
+        id: "pointer_test",
+        files: &files,
+        overlay: None,
+        view: Some(&view),
+        focus: None,
+        data: &server_experience::screen::Modal::default(),
+    }));
+}
+
 #[test]
 fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
     let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));
@@ -449,25 +481,7 @@ fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
                 false,
             );
         }
-        let view = "ui/view.json".to_owned();
-        let files = Arc::new(server_experience::screen::Files {
-            namespace: "pointer_test".into(),
-            templates: [(
-                view.clone(),
-                br#"{"namespace":"pointer_test","view":{"type":"panel","size":["100%","100%"]}}"#
-                    .to_vec(),
-            )]
-            .into(),
-            textures: Vec::new(),
-        });
-        presentation.set_mod_screens(Some(mod_ui::mod_screens::ModScreensInput {
-            id: "pointer_test",
-            files: &files,
-            overlay: None,
-            view: Some(&view),
-            focus: None,
-            data: &server_experience::screen::Modal::default(),
-        }));
+        set_mod_view(&mut presentation, true);
         redraw(&mut presentation, &player, &runtime);
         assert!(presentation.engine_container_frame().is_some());
         assert!(presentation.mod_ui().mod_screens_own(at.to_array()));
@@ -488,7 +502,7 @@ fn hidden_inventory_close_control_does_not_take_a_mod_views_pointer() {
             true,
         );
         assert!(runtime.inventory_open());
-        presentation.set_mod_screens(None);
+        set_mod_view(&mut presentation, false);
         redraw(&mut presentation, &player, &runtime);
         pointer_edge(
             &mut player,
