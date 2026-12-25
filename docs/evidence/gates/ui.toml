@@ -529,9 +529,17 @@ closes_when = "Each matches the current client."
 id = "ui-managed-chat"
 kind = "defect"
 gate = "P5.3-CHAT"
-paths = ["crates/protocol/src/ui/text.rs"]
-summary = "Managed Chat lacks signature checks, room visibility, matched filtering, outbound signing and dropping legacy text; the client still sends plain Text."
+paths = ["crates/protocol/src/ui/text.rs", "core/proxy/managed_chat.go"]
+summary = "Managed Chat lacks signature verification, room visibility, matched filtering and suppression of legacy Text when signing fails."
 closes_when = "A managed session matches retail."
+
+[[gap]]
+id = "ui-managed-chat-signing"
+kind = "unverified"
+gate = "P5.3-CHAT"
+paths = ["core/proxy/managed_chat.go"]
+summary = "Outbound signing and the bounded queue's fallback to legacy Text lack a version-matched retail comparison of packet bodies, order and timing."
+closes_when = "Matched captures confirm the signed chat packets and their timing."
 
 [[gap]]
 id = "ui-chat-scrolling"
