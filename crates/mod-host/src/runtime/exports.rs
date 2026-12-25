@@ -5,9 +5,10 @@ use super::{State, player_mod};
 use crate::{DataSource, ModEvent};
 use anyhow::{Context, Result, bail};
 use wasmtime::{
-    Store,
+    Engine, Store,
     component::{
-        ComponentNamedList, Instance, InstancePre, Lift, Lower, TypedFunc, types::ComponentItem,
+        Component, ComponentNamedList, Instance, InstancePre, Lift, Lower, TypedFunc,
+        types::ComponentItem,
     },
 };
 
@@ -17,6 +18,16 @@ type Row = Option<(String, u32)>;
 type KeyParams = (String, Option<player_mod::GuestStack>, Row);
 const INIT: &str = "init";
 const FRAME: &str = "frame";
+
+/// Whether `component` exports `init` and `frame` with the signatures every ordinary mod has, read
+/// from its types without linking it.
+pub(crate) fn has_required(engine: &Engine, component: &Component) -> bool {
+    let exports = component.component_type();
+    [INIT, FRAME].iter().all(|name| {
+        matches!(exports.get_export(engine, name), Some(ComponentItem::ComponentFunc(func))
+            if func.params().next().is_none() && func.results().next().is_none())
+    })
+}
 
 /// Defines the optional callback signatures once for admission and live instances.
 macro_rules! event_callbacks {

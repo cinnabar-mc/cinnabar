@@ -86,6 +86,7 @@ impl State {
             hud,
             presentation,
             facts,
+            files,
             pending,
             writes,
             grants: _,
@@ -118,6 +119,7 @@ impl State {
             events: _,
             clock: _,
             touch,
+            packet_link,
         } = self;
         *pending = None;
         *pending_screens = None;
@@ -129,10 +131,12 @@ impl State {
         hud.rollback();
         presentation.begin();
         facts.begin();
+        files.begin();
         controls.rollback();
         environment.rollback();
         inventory.begin();
         touch.begin_callback();
+        packet_link.rollback();
     }
 }
 

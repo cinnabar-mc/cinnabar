@@ -53,6 +53,7 @@ mod settings_values;
 mod shader_pack_status;
 #[cfg(feature = "developer-control")]
 mod sign_in_fixture;
+mod touch_layout;
 pub mod video_settings;
 mod view;
 mod worlds_tab;
@@ -176,6 +177,7 @@ struct MenuPreferences {
     session_overrides: Vec<launcher::menu::settings_options::OptionPreference>,
     /// A developer controller is driving: hotkey toggles stay in memory.
     transient_toggles: bool,
+    touch_layout: touch_layout::TouchLayoutMenu,
     language_choices: std::sync::Arc<[(String, String)]>,
     language_pending: bool,
     language_asset_path: PathBuf,
@@ -757,6 +759,7 @@ impl MenuRuntime {
             | MenuAction::SettingsMacroCommand(_)
             | MenuAction::SettingsResetChat
             | MenuAction::SettingsAdvancedGraphics
+            | MenuAction::TouchLayout(_)
             | MenuAction::EditTouchControls) => self.activate_settings(action),
             MenuAction::Respawn => {
                 if self.death_controls_ready() {

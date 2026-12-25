@@ -1,5 +1,7 @@
 //! Several local mods in one frame. Load order resolves every conflict.
 
+mod handlers;
+
 use std::path::{Path, PathBuf};
 
 use super::packet_relay::PacketModSelection;
@@ -13,8 +15,6 @@ use {
         ModHost, PlayerStateSnapshot,
     },
 };
-
-mod handlers;
 
 /// Loaded personal components and their merged labels, in load order.
 pub struct ModHosts {
@@ -153,11 +153,17 @@ pub fn packet_mod_entry(mods: &[(ModSource, ModGrants)]) -> Option<PacketModSele
     selected
 }
 
+/// Whether an entry has no ordinary callbacks to load.
+fn packet_only(source: &ModSource) -> bool {
+    matches!(source, ModSource::Component(path)
+        if mod_host::read_source(path).is_ok_and(|bytes| mod_host::is_packet_source(&bytes)))
+}
+
 /// Loads valid entries in order and reports failures without discarding the other entries.
-/// Packet mods are left to the session's relay.
+/// Components with only packet callbacks are left to the session's relay.
 pub fn load_entries(mods: Vec<(ModSource, ModGrants)>) -> Vec<ModHost> {
     mods.into_iter()
-        .filter(|(_, grants)| !grants.packets)
+        .filter(|(source, grants)| !(grants.packets && packet_only(source)))
         .filter_map(|(source, grants)| {
             source
                 .load(grants)
@@ -808,6 +814,8 @@ pub struct Merged {
     pub delta: Option<CameraDelta>,
     pub time_override: Option<u32>,
     pub weather_override: Option<[f32; 2]>,
+    /// Every mod's fog requests combined; any mod skipping a medium's fog skips it.
+    pub fog_suppression: mod_render::FogSuppression,
     pub attack_reach: Option<f32>,
     pub attack_pulse: bool,
     /// Any active mod requesting an ordinary crosshair mining hold.
@@ -870,6 +878,7 @@ impl Merged {
         self.view_tilt = self.view_tilt.or(host.camera_view_tilt());
         self.time_override = self.time_override.or(host.time_override());
         self.weather_override = self.weather_override.or(host.weather_override());
+        self.fog_suppression = self.fog_suppression.union(host.fog_suppression());
         self.commands.extend(host.take_commands());
         self.cues.extend(host.take_cues());
     }

@@ -1,4 +1,4 @@
-//! Optional event handlers across every loaded mod, in load order.
+//! Event handlers of every loaded mod: sounds, teleports, and sent and received chat.
 
 use super::ModHosts;
 use mod_host::ModHost;
@@ -48,8 +48,9 @@ impl ModHosts {
     }
 
     /// Offers one submitted chat line to every chat-send handler within the line's own shared
-    /// allowance and returns whether it is still sent.
-    pub fn handle_chat_send(&mut self, text: &str) -> bool {
+    /// allowance and returns whether it is still sent. Only a line the player wrote can name an
+    /// output folder.
+    pub fn handle_chat_send(&mut self, text: &str, player_authored: bool) -> bool {
         let line = mod_host::ChatSendContext {
             text: text.to_owned(),
             cancelled: false,
@@ -61,7 +62,7 @@ impl ModHosts {
             mod_api::HANDLER_CALL_FUEL,
             line,
             ModHost::has_chat_send_handler,
-            ModHost::handle_chat_send,
+            |host, line| host.handle_chat_send(line, player_authored),
         );
         !handled.cancelled
     }
@@ -104,7 +105,7 @@ fn run_handlers<C: Clone>(
     call_fuel: u64,
     mut ctx: C,
     accepts: fn(&ModHost) -> bool,
-    handle: fn(&mut ModHost, C) -> anyhow::Result<C>,
+    handle: impl Fn(&mut ModHost, C) -> anyhow::Result<C>,
 ) -> C {
     for host in hosts {
         if *fuel < call_fuel {

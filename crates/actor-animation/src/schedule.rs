@@ -729,6 +729,12 @@ fn evaluate_job(
         None,
     );
     if catalogs.exempt == Some(actor.runtime_id()) {
+        // A refresh replays UI inputs that already hold this tick's world writes.
+        let world = result
+            .as_ref()
+            .ok()
+            .filter(|_| !job.refresh_view)
+            .map(|world| &world.variables);
         let ui_context = ActorTickContext {
             is_local_first_person: false,
             is_in_ui: true,
@@ -738,6 +744,7 @@ fn evaluate_job(
             assets,
             layout,
             state,
+            world,
             actor,
             &ui_context,
             catalogs.tick,
@@ -755,6 +762,7 @@ fn evaluate_job(
             assets,
             layout,
             state,
+            world,
             actor,
             &paper_doll_context,
             catalogs.tick,

@@ -60,6 +60,12 @@ impl MenuRuntime {
             return;
         }
         if self.nav.screen == launcher::menu::MenuScreen::Settings
+            && !self.is_connecting()
+            && self.preferences.touch_layout.close_preview()
+        {
+            return;
+        }
+        if self.nav.screen == launcher::menu::MenuScreen::Settings
             && (!self.text.settings_query.as_str().is_empty()
                 || self.preferences.settings.filter != Default::default())
             && self.preferences.settings.slider_selected.is_none()

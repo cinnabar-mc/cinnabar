@@ -90,6 +90,7 @@ Experimental developer contract; no WASI or ambient operating-system access.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -153,6 +154,7 @@ Existing player-mod components remain supported and do not claim filter ownershi
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -356,6 +358,7 @@ UI callbacks. A component needing fewer composes its own world from `player-mod`
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)
@@ -588,6 +591,73 @@ instead of the shared limits.
 Types: [`chat-message-context`](chat-handling.md#type-chat-message-context).
 
 
+<a id="packet-handler"></a>
+
+## packet-handler
+
+`packet-mod` for a component that also has ordinary callbacks. Export this world beside
+`extension` or `player-mod`; the host then runs the packet callbacks in their own instance
+for each session while the player grants `packets`, and the ordinary callbacks either way.
+Ordinary imports trap in the packet instance; only `packet-link` and `packet-clock` work there.
+
+### Imports
+
+- [cinnabar:extension/packet-link@0.1.0](packet-link.md)
+- [cinnabar:extension/packet-clock@0.1.0](packet-clock.md)
+- [cinnabar:extension/packet-relay@0.1.0](packet-relay.md)
+
+### Exports
+
+<a id="packet-handler-start"></a>
+
+### `start`
+
+```wit
+start: func(identity: session-identity, client-data: string, startup: list<u8>) -> result<list<session-pack>, string>;
+```
+
+Begins a session: the upstream identity, the login client data as the session's Connect sent
+it (JSON), and the server's startup packets through StartGame as one batch body. Returns the
+resource packs the mod adds.
+
+Types: [`session-identity`](packet-relay.md#type-session-identity), [`session-pack`](packet-relay.md#type-session-pack).
+
+<a id="packet-handler-on-batch"></a>
+
+### `on-batch`
+
+```wit
+on-batch: func(direction: direction, batch: list<u8>) -> result<option<list<u8>>, string>;
+```
+
+Handles one relayed batch: none forwards it unchanged; some replaces it, and an empty body
+drops it.
+
+Types: [`direction`](packet-relay.md#type-direction).
+
+<a id="packet-handler-tick"></a>
+
+### `tick`
+
+```wit
+tick: func() -> result<outbound, string>;
+```
+
+Runs timed work about once per client tick (50 ms) and returns packets to send now.
+
+Types: [`outbound`](packet-relay.md#type-outbound).
+
+<a id="packet-handler-stop"></a>
+
+### `stop`
+
+```wit
+stop: func();
+```
+
+Ends the session.
+
+
 <a id="packet-mod"></a>
 
 ## packet-mod
@@ -688,6 +758,7 @@ a built component keeps working. `init` and `frame` stay required.
 - [cinnabar:extension/environment@0.1.0](environment.md)
 - [cinnabar:extension/events@0.1.0](events.md)
 - [cinnabar:extension/settings@0.1.0](settings.md)
+- [cinnabar:extension/files@0.1.0](files.md)
 - [cinnabar:extension/budget@0.1.0](budget.md)
 - [cinnabar:extension/permissions@0.1.0](permissions.md)
 - [cinnabar:extension/server-policy@0.1.0](server-policy.md)

@@ -6,7 +6,7 @@ use super::*;
 #[derive(SystemParam)]
 pub(super) struct ModObservation<'w, 's> {
     pointer: ResMut<'w, super::pointer::Pending>,
-    weather: Option<ResMut<'w, crate::environment::VisualWeatherOverride>>,
+    environment: Option<ResMut<'w, crate::environment::ModEnvironment>>,
     action_filter: Local<'s, semantic_input::action_filter::ActionFilterState>,
     action_scope: Local<'s, Option<(u64, i32)>>,
     packets: Option<Res<'w, packets::PacketMods>>,
@@ -57,7 +57,7 @@ pub(super) fn drive_mod(
 ) {
     let ModObservation {
         mut pointer,
-        mut weather,
+        mut environment,
         mut action_filter,
         mut action_scope,
         packets,
@@ -82,8 +82,8 @@ pub(super) fn drive_mod(
         interaction.block_mining = false;
         interaction.block_mining_target = None;
     }
-    if let Some(weather) = weather.as_deref_mut() {
-        weather.0 = None;
+    if let Some(environment) = environment.as_deref_mut() {
+        *environment = Default::default();
     }
     if let Some(policy) = item_use.as_deref_mut() {
         policy.pulse = false;
@@ -235,6 +235,9 @@ pub(super) fn drive_mod(
     });
     for (owner, id) in taps {
         extension.hosts.queue_touch_press(owner, &id);
+    }
+    if let Some(packets) = packets.as_ref() {
+        packets.link_guests(&mut extension);
     }
     drawing_policy::bind(&mut extension.hosts, &gameplay);
     anchors::reconcile(&mut extension.hosts, &gameplay);
@@ -653,8 +656,9 @@ pub(super) fn drive_mod(
         );
     }
     time_override.0 = merged.time_override;
-    if let Some(weather) = weather.as_deref_mut() {
-        weather.0 = merged.weather_override;
+    if let Some(environment) = environment.as_deref_mut() {
+        environment.weather = merged.weather_override;
+        environment.fog = merged.fog_suppression;
     }
     *action_scope = world_observation
         .as_ref()

@@ -112,7 +112,7 @@ impl Storage {
 }
 
 /// Visits set bits in slot order without allocating an index list.
-fn indices(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn indices(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
     words.iter().enumerate().flat_map(|(word, &bits)| {
         let mut bits = bits;
         std::iter::from_fn(move || {

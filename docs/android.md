@@ -157,6 +157,12 @@ outside the inventory. Swipe Settings content or drag its scrollbar to scroll. T
 still activates it; a swipe does not. Settings > Touch adjusts look sensitivity and explains
 the on-screen controls. A hardware keyboard and mouse also drive gameplay.
 
+In **Settings > Touch**, choose Survival, PvP or Bridging for the two-, three- or
+four-finger starting layouts. **Edit layout** saves your changes to the active slot.
+**Share** shows the controls and code together for a device screenshot, and **Copy code**
+copies just the code. Enter a friend's code or use **Paste & preview**, check the placement,
+then tap **Apply**. **Restore** brings back the preceding setup, even after a restart.
+
 Menus account for display cutouts on Android 9 and newer and rounded corners on Android 12
 and newer. The game world still fills the screen.
 

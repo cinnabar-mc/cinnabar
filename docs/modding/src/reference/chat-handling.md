@@ -4,7 +4,7 @@
 
 `cinnabar:extension/chat-handling@0.1.0`
 
-The player's own chat messages and slash commands before they are sent, for
+Chat messages and slash commands the player submits, before they are sent, for
 `handle-chat-send`, and received chat before it is shown, for `handle-chat-message`.
 
 **Grants:** `chat` to run either handler; this interface only defines handler types.
@@ -16,8 +16,9 @@ The player's own chat messages and slash commands before they are sent, for
 ### `chat-send-context`
 
 One line the player submitted, such as typed chat, a slash command, a command macro or a
-clicked chat command. Mods' own `gameplay.request-command` requests are not offered. Only
-`cancelled` is changeable.
+clicked chat command. Server UI may have supplied its words, which the line does not show.
+Mods' own `gameplay.request-command` requests are not offered. Only `cancelled` is
+changeable.
 
 ```wit
 record chat-send-context {

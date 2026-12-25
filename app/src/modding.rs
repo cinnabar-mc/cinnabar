@@ -57,6 +57,7 @@ pub(crate) mod server_policy;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
+mod terrain_columns;
 
 /// Every loaded mod's presentation cues committed this frame, in load order.
 #[derive(Resource, Default)]
@@ -459,9 +460,10 @@ fn install(app: &mut App, mut hosts: Vec<ModHost>) {
     };
     app.init_resource::<client_presentation::actor_publication::ActorPresentationStyle>();
     app.insert_resource(VisualTimeOverride(host.time_override()));
-    app.insert_resource(crate::environment::VisualWeatherOverride(
-        host.weather_override(),
-    ));
+    app.insert_resource(crate::environment::ModEnvironment {
+        weather: host.weather_override(),
+        fog: host.fog_suppression(),
+    });
     let mut runtime = ModRuntime::new(host, metadata);
     for (host, metadata) in hosts {
         runtime.push_host(host, metadata);
@@ -545,6 +547,8 @@ fn begin_mod_frame(
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
+    // Kept here because removing the last mod also removes `ModRuntime`.
+    file_lane: Local<mod_host::FileLane>,
 ) {
     if drawing.needs_targets() {
         drawing.targets(
@@ -575,11 +579,9 @@ fn begin_mod_frame(
             .filter(|_| needs_targets)
             .map(render_scene::mod_scene::mask_targets)
             .unwrap_or_default();
-        for index in 0..extension.hosts.host_count() {
-            extension
-                .hosts
-                .host_mut(index)
-                .publish_mask_targets(&targets);
+        for host in extension.hosts.iter_mut() {
+            host.publish_mask_targets(&targets);
+            host.set_file_lane(&file_lane);
         }
         extension.hosts.begin_frame();
     }

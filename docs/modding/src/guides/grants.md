@@ -10,7 +10,7 @@ The flow is the player's, not the mod's:
 2. A component may declare what it wants in a top-level `cinnabar:grants` custom section containing a `ModGrants` JSON object. The declaration requests; it grants nothing by itself. A personal component with no declaration has no declared requests.
 3. The player can revoke individual grants, or all of them, at any time in Settings. Permission changes reload that mod, so it restarts under the new grants.
 
-Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input, or read what the player sends: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `keys` and `inventory`. Expect players to read those twice.
+Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input, read what the player sends, or write files outside the client: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `files`, `keys` and `inventory`. Expect players to read those twice.
 
 Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. A server can stop a mod on its connection through its [policy](how-mods-run.md#server-policy), but it can never add, remove or change a grant. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
 
@@ -28,7 +28,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | --- | --- | --- |
 | `player_state` | Player status | `player-state` reads other than the actor and actor-life reads; also the `facts` interface |
 | `clock` | Clock | `clock.read-local-time` |
-| `environment` | Environment | Visual time and weather overrides, local menu branding |
+| `environment` | Environment | Visual time and weather overrides, local fog suppression, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
 | `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
@@ -42,6 +42,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
 | `chat` | Chat | [Chat handlers](presentation.md#outgoing-chat): read and stop the messages and commands the player sends, and read, rewrite and hide [received chat](presentation.md#incoming-chat), including whispers and command output |
 | `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
+| `files` | Output folders | Writing files in new folders the player names with the listed commands; the list is part of the grant. See [Settings and storage](settings-and-storage.md#output-folders) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |
 | `world_draw` | World drawing | Retained world geometry |
@@ -50,14 +51,14 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_through_walls` | Through walls | Elevated drawing and protected world observations |
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |
-| `terrain` | Terrain | `terrain.read-region` and `terrain.find-blocks`; `gameplay.read-frame` and `gameplay.read-camera` |
+| `terrain` | Terrain | All loaded terrain: `terrain.read-region` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame` and `gameplay.read-camera` |
 | `screen` | Screens | A `player-mod` package's overlay and view beside container screens |
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |
 | `keys` | Keys | Delivering a package's declared keys |
 | `inventory` | Inventory requests | Offhand exchanges, creative takes and recipe fills |
 | `block_highlights` | Block highlights | A packet mod's full-block highlights in its render frame |
-| `packets` | Session packets | A packet mod relaying every session packet |
+| `packets` | Session packets | Reading, changing and dropping every session packet, in a packet mod or an ordinary mod's packet callbacks |
 | `wasi` | WASI runtime | WASI clocks, randomness and captured output for a packet mod; never files or network |
 
 The [facts](../reference/facts.md), [player-state](../reference/player-state.md) and other reference pages name the grant each function checks.

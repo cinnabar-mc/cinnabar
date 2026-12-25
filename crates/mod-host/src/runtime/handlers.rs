@@ -103,8 +103,13 @@ impl Instance {
     }
 
     /// Returns the incoming line with only `cancelled` taken from the handler; once
-    /// cancelled, a line stays cancelled.
-    pub(crate) fn handle_chat_send(&mut self, ctx: ChatSendContext) -> Result<ChatSendContext> {
+    /// cancelled, a line stays cancelled. The component that cancels a line the player wrote
+    /// may open the folder it names.
+    pub(crate) fn handle_chat_send(
+        &mut self,
+        ctx: ChatSendContext,
+        player_authored: bool,
+    ) -> Result<ChatSendContext> {
         self.last_fuel = 0;
         anyhow::ensure!(
             self.has_chat_send_handler(),
@@ -113,6 +118,15 @@ impl Instance {
         let returned = self.run_handler(EVENT_LIMITS, |exports, store| {
             exports.handle_chat_send(store, ctx.clone())
         })?;
+        if returned.cancelled && !ctx.cancelled {
+            let state = self.store.data_mut();
+            let commands = if player_authored {
+                &state.grants.files[..]
+            } else {
+                &[]
+            };
+            state.files.name_folder(&ctx.text, commands);
+        }
         Ok(ChatSendContext {
             cancelled: ctx.cancelled || returned.cancelled,
             ..ctx

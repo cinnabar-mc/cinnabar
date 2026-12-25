@@ -140,9 +140,10 @@ own command can be refused right after a burst of messages. Each admitted line i
 once, even if its send is retried, and a cancelled line no longer counts toward the limit.
 
 To add a command, match `/mymod` and its arguments, cancel the line, keep the text in
-guest memory and act on it in the next `frame`, answering with `hud.local-message`. Each
-line has its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Leave lines you do not recognise
-unchanged.
+guest memory and act on it in the next `frame`, answering with `hud.local-message`, which
+also needs the `hud` grant. Each line has its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Leave
+lines you do not recognise unchanged; server UI may have supplied a line's words, and the
+handler cannot tell.
 
 In Rust, `mod_api::chat_send_handler` binds only this handler. Implement its `Guest` and call
 `mod_api::chat_send_handler::export_chat_send_handler!(MyMod with_types_in mod_api::chat_send_handler)`
