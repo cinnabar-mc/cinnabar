@@ -294,6 +294,42 @@ mod tests {
         assert_eq!(restored.atlas().placement(path).unwrap().width, 16);
     }
 
+    /// The drawn factors need the lower pack's source and the higher pack's destination.
+    #[test]
+    fn a_higher_packs_particle_material_merges_over_a_lower_packs() {
+        use assets::entity::material::EntityMaterialBlendFactor as Factor;
+
+        let path = ::particles::PARTICLE_MATERIAL_PATH;
+        let effect = br#"{"particle_effect":{"description":{"identifier":"test:tint","basic_render_parameters":{"material":"tint","texture":"textures/none"}},"components":{"minecraft:emitter_lifetime_once":{"active_time":1},"minecraft:emitter_rate_instant":{"num_particles":1},"minecraft:emitter_shape_point":{},"minecraft:particle_lifetime_expression":{"max_lifetime":1},"minecraft:particle_appearance_billboard":{"size":[1,1]}}}}"#;
+        let lower = br#"{"materials":{"version":"1.0.0","tint:particles_blend":{"blendSrc":"DestColor","blendDst":"Zero"}}}"#;
+        let higher = br#"{"materials":{"version":"1.0.0","tint:particles_blend":{"blendDst":"SourceColor"}}}"#;
+        let packs = super::super::tests::stack(&[
+            &[("particles/tint.json", effect), (path, lower)],
+            &[(path, higher)],
+        ]);
+        let mut system = prepare_particles(&packs, None);
+        let spawned = system.spawn(&::particles::SpawnRequest {
+            effect: "test:tint".into(),
+            position: [0.0, 0.0, -5.0],
+            ..Default::default()
+        });
+        assert!(spawned.is_some());
+        system.tick(0.02, &::particles::EmptyWorld);
+        let view = ::particles::ParticleView {
+            position: [0.0; 3],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, -1.0],
+            half_diagonal: 1.0,
+        };
+        let lists = system.build_draw(&view, &::particles::EmptyWorld);
+        let merged = ::particles::ParticleBlend {
+            source: Factor::DestColor,
+            destination: Factor::SourceColor,
+        };
+        assert_eq!(lists.custom_blends, [(merged, 1)]);
+    }
+
     #[test]
     fn actor_controller_particles_survive_pack_preparation() {
         let Some(view) = crate::local_pack::local_pack_view("CINNABAR_SERVER_PACK") else {
