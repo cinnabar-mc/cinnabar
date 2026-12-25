@@ -153,23 +153,39 @@ impl PackState {
             .collect()
     }
 
-    /// Takes the worker's answer to a pack request; other worlds' answers are ignored.
-    pub(super) fn apply(&mut self, event: Event) {
+    /// Takes the worker's answer to a pack request, unless it is for a world or Create form that is
+    /// no longer open. Returns whether it was taken: an ignored answer ends no request's wait.
+    pub(super) fn apply(&mut self, event: Event) -> bool {
+        let current = match &event {
+            Event::Packs { id, .. } | Event::PackFailed { id, .. } => {
+                self.world.as_ref() == Some(id)
+            }
+            Event::PackStaged(form, _) | Event::PackStageFailed(form, _) => {
+                self.creating && *form == self.form
+            }
+            _ => false,
+        };
+        if !current {
+            return false;
+        }
         match event {
-            Event::Packs { id, packs } => self.loaded(&id, packs),
-            Event::PackFailed { id, message } => self.failed(&id, message),
-            Event::PackStaged(form, staged) => self.staged(form, staged),
-            Event::PackStageFailed(form, message) => self.stage_failed(form, message),
+            Event::Packs { packs, .. } => {
+                self.packs = Some(packs);
+                self.error = None;
+            }
+            // The last known lists stay.
+            Event::PackFailed { message, .. } | Event::PackStageFailed(_, message) => {
+                self.error = Some(message);
+            }
+            Event::PackStaged(_, Some(staged)) => self.stage(staged),
+            // A cancelled dialog changes nothing.
             _ => {}
         }
+        true
     }
 
-    /// Takes the archive the worker read for the form `form`, replacing a staged pack with the
-    /// same id; `None` is a cancelled dialog. An answer for another form is ignored.
-    fn staged(&mut self, form: u64, staged: Option<StagedPack>) {
-        let Some(staged) = staged.filter(|_| self.creating && form == self.form) else {
-            return;
-        };
+    /// Puts the archive the worker read first, replacing a staged pack with the same id.
+    fn stage(&mut self, staged: StagedPack) {
         self.staged
             .retain(|held| held.file.kind != staged.file.kind || held.pack.id != staged.pack.id);
         self.staged.insert(0, staged);
@@ -294,26 +310,5 @@ impl PackState {
         };
         self.error = None;
         Some(effect)
-    }
-
-    /// Takes the packs the worker read or changed; other worlds' answers are ignored.
-    fn loaded(&mut self, id: &str, packs: WorldPacks) {
-        if self.world.as_deref() == Some(id) {
-            self.packs = Some(packs);
-        }
-    }
-
-    /// Records why a pack request failed, keeping the last known lists.
-    fn failed(&mut self, id: &str, message: String) {
-        if self.world.as_deref() == Some(id) {
-            self.error = Some(message);
-        }
-    }
-
-    /// Records why choosing a pack for the new world failed.
-    fn stage_failed(&mut self, form: u64, message: String) {
-        if self.creating && form == self.form {
-            self.error = Some(message);
-        }
     }
 }

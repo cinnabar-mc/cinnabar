@@ -1096,7 +1096,9 @@ this does not establish full vanilla world-generation parity.
   parity, and live acceptance of every option on supported platforms.
 - World packs install, reorder and come off from Create World and Edit world. Incomplete: a notice
   for a dependency the file lacks, and picks made while creating a world on Android. The size and
-  entry limits on pack files are guards of ours, not known vanilla limits.
+  entry limits on pack files are guards of ours, not known vanilla limits. Unverified: delivery of
+  a world's resource packs to the local client, and retail's handling of nested add-on archives,
+  pack dependencies and list order, which needs a version-matched comparison.
 - The offline Android join report still lacks a reproduced failure or session log.
 - Confirmed gap: without a non-loopback network interface native BDS offers no NetherNet route, so
   offline play fails with an explanation instead of connecting. The Android translated runtime

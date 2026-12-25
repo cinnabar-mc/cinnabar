@@ -11,6 +11,8 @@ use crate::local_worlds::{
 
 const A: &str = "11111111-1111-4111-8111-111111111111";
 const B: &str = "22222222-2222-4222-8222-222222222222";
+const C: &str = "33333333-3333-4333-8333-333333333333";
+const D: &str = "44444444-4444-4444-8444-444444444444";
 
 fn manifest(id: &str, version: [u32; 3], module: &str, name: &str) -> String {
     json!({
@@ -21,11 +23,14 @@ fn manifest(id: &str, version: [u32; 3], module: &str, name: &str) -> String {
     .to_string()
 }
 
-/// [`manifest`] that also depends on the pack `needs`.
-fn dependent(id: &str, module: &str, needs: &str) -> String {
+/// [`manifest`] that also depends on the packs `needs`.
+fn dependent(id: &str, module: &str, needs: &[&str]) -> String {
     let mut manifest: Value =
         serde_json::from_str(&manifest(id, [1, 0, 0], module, "Dependent")).unwrap();
-    manifest["dependencies"] = json!([{ "uuid": needs, "version": [1, 0, 0] }]);
+    manifest["dependencies"] = needs
+        .iter()
+        .map(|id| json!({ "uuid": id, "version": [1, 0, 0] }))
+        .collect();
     manifest.to_string()
 }
 
@@ -53,6 +58,19 @@ impl Fixture {
         fs::write(&source, build_zip(files)).unwrap();
         let staging = self.store.staging().expect("staging");
         add(&self.level(), kind, &source, &staging, &|| false)
+    }
+
+    /// Adds an archive of one folder per manifest, named so that they are found in this order.
+    fn add_folders(&self, kind: PackKind, manifests: &[&str]) -> Result<(), WorldError> {
+        let paths: Vec<_> = (0..manifests.len())
+            .map(|n| format!("{n}/manifest.json"))
+            .collect();
+        let files: Vec<(&str, &[u8])> = paths
+            .iter()
+            .zip(manifests)
+            .map(|(path, manifest)| (path.as_str(), manifest.as_bytes()))
+            .collect();
+        self.add(kind, &files)
     }
 
     fn preview(&self, kind: PackKind, files: &[(&str, &[u8])]) -> Result<WorldPack, WorldError> {
@@ -408,40 +426,138 @@ fn a_removal_that_cannot_delete_the_pack_leaves_it_listed_and_retryable() {
     assert!(!level.join("resource_packs").join(A).exists());
 }
 
-/// Whichever pack of the bundle installs first, the list names exactly the folders that exist.
+/// One pack of a bundle that cannot be installed takes back the ones installed before it.
 #[test]
-fn a_bundle_that_fails_midway_leaves_the_list_and_folders_agreeing() {
+fn a_bundle_that_fails_midway_leaves_the_world_as_it_was() {
     let fixture = Fixture::new();
     let level = fixture.level();
-    let folder = level.join("resource_packs");
-    fs::create_dir_all(&folder).unwrap();
     // A folder that is not empty and not a pack where the second pack must go makes only that
     // install fail, on every platform.
-    fs::create_dir_all(folder.join(B).join("in the way")).unwrap();
-    fs::write(folder.join(B).join("in the way").join("file"), b"x").unwrap();
+    let in_the_way = level.join("resource_packs").join(B).join("in the way");
+    fs::create_dir_all(&in_the_way).unwrap();
     let (first, second) = (
         manifest(A, [1, 0, 0], "resources", "First"),
         manifest(B, [1, 0, 0], "resources", "Second"),
     );
-    let result = fixture.add(
-        PackKind::Resource,
-        &[
-            ("First/manifest.json", first.as_bytes()),
-            ("Second/manifest.json", second.as_bytes()),
-        ],
+    assert!(
+        fixture
+            .add_folders(PackKind::Resource, &[&first, &second])
+            .is_err()
     );
-    assert!(result.is_err());
-    let listed = list(&level, PackKind::Resource).unwrap();
-    assert!(listed.iter().all(|pack| !pack.external), "{listed:?}");
-    let mut held: Vec<_> = installed(&level, PackKind::Resource)
-        .unwrap()
-        .iter()
-        .map(|pack| pack.summary.id.to_string())
-        .collect();
-    let mut named: Vec<_> = listed.into_iter().map(|pack| pack.id).collect();
-    held.sort();
-    named.sort();
-    assert_eq!(held, named);
+    assert!(installed(&level, PackKind::Resource).unwrap().is_empty());
+    assert!(!level.join("world_resource_packs.json").exists());
+    assert!(in_the_way.is_dir());
+}
+
+/// The old copy is the world's only one, so it goes only once the new one is in place.
+#[test]
+fn a_replacement_that_cannot_land_keeps_the_old_copy() {
+    let fixture = Fixture::new();
+    let level = fixture.level();
+    let old = manifest(A, [1, 0, 0], "resources", "Old");
+    game_pack(&level, "resource_packs", "Friendly", &old);
+    let list_file = level.join("world_resource_packs.json");
+    let listed = json!([{ "pack_id": A, "version": [1, 0, 0] }]).to_string();
+    fs::write(&list_file, &listed).unwrap();
+    let folder = level.join("resource_packs");
+    fs::create_dir_all(folder.join(A).join("in the way")).unwrap();
+
+    let newer = manifest(A, [2, 0, 0], "resources", "Newer");
+    assert!(fixture.add_folders(PackKind::Resource, &[&newer]).is_err());
+    assert_eq!(
+        fs::read_to_string(folder.join("Friendly/scripts/main.js")).unwrap(),
+        "Friendly"
+    );
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+    assert!(folder.join(A).join("in the way").is_dir());
+    assert_eq!(fs::read_to_string(&list_file).unwrap(), listed);
+}
+
+#[test]
+fn a_list_that_cannot_be_saved_puts_folders_and_the_other_list_back() {
+    let fixture = Fixture::new();
+    let level = fixture.level();
+    let old = manifest(B, [1, 0, 0], "resources", "Old");
+    fixture.add_folders(PackKind::Resource, &[&old]).unwrap();
+    // The chosen kind's list is saved last, through this file.
+    fs::create_dir(level.join("world_behavior_packs.json.cinnabar")).unwrap();
+
+    let rules = dependent(A, "data", &[B]);
+    let newer = manifest(B, [2, 0, 0], "resources", "Newer");
+    assert!(
+        fixture
+            .add_folders(PackKind::Behaviour, &[&rules, &newer])
+            .is_err()
+    );
+    let resources = list(&level, PackKind::Resource).unwrap();
+    assert_eq!(resources.len(), 1);
+    assert_eq!(
+        (resources[0].name.as_str(), resources[0].version),
+        ("Old", [1, 0, 0])
+    );
+    let folder = level.join("resource_packs");
+    assert_eq!(pack_dirs(&folder).unwrap(), [folder.join(B)]);
+    assert!(installed(&level, PackKind::Behaviour).unwrap().is_empty());
+    assert!(!level.join("world_behavior_packs.json").exists());
+}
+
+/// The launcher can die after moving the old copy aside and before the new one lands.
+#[test]
+fn a_copy_left_aside_still_counts_and_goes_with_the_next_change() {
+    let fixture = Fixture::new();
+    let level = fixture.level();
+    let old = manifest(A, [1, 0, 0], "resources", "Old");
+    fixture.add_folders(PackKind::Resource, &[&old]).unwrap();
+    let folder = level.join("resource_packs");
+    fs::rename(folder.join(A), folder.join(format!("{A}.old0"))).unwrap();
+    assert!(!list(&level, PackKind::Resource).unwrap()[0].external);
+
+    let newer = manifest(A, [2, 0, 0], "resources", "Newer");
+    fixture.add_folders(PackKind::Resource, &[&newer]).unwrap();
+    assert_eq!(pack_dirs(&folder).unwrap(), [folder.join(A)]);
+    assert_eq!(
+        list(&level, PackKind::Resource).unwrap()[0].version,
+        [2, 0, 0]
+    );
+}
+
+#[test]
+fn a_pack_the_list_has_no_room_for_is_not_installed() {
+    let fixture = Fixture::new();
+    let level = fixture.level();
+    let path = level.join("world_resource_packs.json");
+    // Short enough to read, but not to save again with another entry.
+    let subpack = "x".repeat(MAX_MANIFEST_BYTES - 160);
+    let full = json!([{ "pack_id": A, "version": [1, 0, 0], "subpack": subpack }]).to_string();
+    fs::write(&path, &full).unwrap();
+    let pack = manifest(B, [1, 0, 0], "resources", "Pack");
+    assert!(matches!(
+        fixture.add_folders(PackKind::Resource, &[&pack]),
+        Err(WorldError::Rejected(_))
+    ));
+    assert_eq!(fs::read_to_string(&path).unwrap(), full);
+    assert!(!level.join("resource_packs").exists());
+}
+
+#[test]
+fn adding_a_pack_a_hand_edited_list_repeats_leaves_one_entry() {
+    let fixture = Fixture::new();
+    let level = fixture.level();
+    let listed = json!([
+        { "pack_id": B, "version": [1, 0, 0] },
+        { "pack_id": A, "version": [1, 0, 0], "subpack": "high" },
+        { "pack_id": A, "version": [1, 0, 1] },
+    ]);
+    fs::write(level.join("world_resource_packs.json"), listed.to_string()).unwrap();
+    let newer = manifest(A, [2, 0, 0], "resources", "Newer");
+    fixture.add_folders(PackKind::Resource, &[&newer]).unwrap();
+    assert_eq!(
+        entries(&level, "world_resource_packs.json"),
+        vec![
+            json!({ "pack_id": A, "version": [2, 0, 0], "subpack": "high" }),
+            json!({ "pack_id": B, "version": [1, 0, 0] }),
+        ]
+    );
 }
 
 #[test]
@@ -488,8 +604,8 @@ fn a_bundle_over_the_pack_limit_is_refused_whole() {
 #[test]
 fn an_add_on_installs_its_linked_packs_from_nested_folders() {
     const EXTRA: &str = "33333333-3333-4333-8333-333333333333";
-    let behaviour = dependent(A, "data", B);
-    let resources = dependent(B, "resources", A);
+    let behaviour = dependent(A, "data", &[B]);
+    let resources = dependent(B, "resources", &[A]);
     let interface = manifest(EXTRA, [1, 0, 0], "resources", "Interface");
     let add_on: &[(&str, &[u8])] = &[
         (
@@ -525,7 +641,7 @@ fn an_add_on_installs_its_linked_packs_from_nested_folders() {
 
 #[test]
 fn an_mcaddon_of_mcpacks_installs_each_linked_pack() {
-    let behaviour = build_zip(&[("manifest.json", dependent(A, "data", B).as_bytes())]);
+    let behaviour = build_zip(&[("manifest.json", dependent(A, "data", &[B]).as_bytes())]);
     let resources = manifest(B, [1, 0, 0], "resources", "Art");
     let resources = build_zip(&[("Art/manifest.json", resources.as_bytes())]);
     let fixture = Fixture::new();
@@ -537,4 +653,127 @@ fn an_mcaddon_of_mcpacks_installs_each_linked_pack() {
         .unwrap();
     assert_eq!(fixture.ids(PackKind::Behaviour), [A]);
     assert_eq!(fixture.ids(PackKind::Resource), [B]);
+}
+
+/// Finder adds a `__MACOSX` folder whose `._` files are named like the real ones and are not
+/// archives.
+#[test]
+fn a_finder_zipped_add_on_installs_despite_its_metadata() {
+    const METADATA: &[u8] = b"\0\x05\x16\x07";
+    let art = manifest(A, [1, 0, 0], "resources", "Art");
+    let art = build_zip(&[
+        ("__MACOSX/._manifest.json", METADATA),
+        ("manifest.json", art.as_bytes()),
+    ]);
+    let fixture = Fixture::new();
+    fixture
+        .add(
+            PackKind::Resource,
+            &[
+                ("Add-on/art.mcpack", &art),
+                ("__MACOSX/._foo.mcpack", METADATA),
+                ("__MACOSX/Add-on/._art.mcpack", METADATA),
+            ],
+        )
+        .unwrap();
+    assert_eq!(fixture.ids(PackKind::Resource), [A]);
+}
+
+/// A linked pack was not the user's pick: their order stays, and so does a newer copy.
+#[test]
+fn a_linked_pack_already_listed_keeps_its_place_and_is_never_downgraded() {
+    for (held, kept) in [([1, 0, 0], [1, 5, 0]), ([2, 0, 0], [2, 0, 0])] {
+        let fixture = Fixture::new();
+        for (id, version) in [(B, held), (C, [1, 0, 0])] {
+            let pack = manifest(id, version, "resources", "Held");
+            fixture.add_folders(PackKind::Resource, &[&pack]).unwrap();
+        }
+        let rules = dependent(A, "data", &[B]);
+        let art = manifest(B, [1, 5, 0], "resources", "Linked");
+        fixture
+            .add_folders(PackKind::Behaviour, &[&rules, &art])
+            .unwrap();
+        assert_eq!(fixture.ids(PackKind::Behaviour), [A]);
+        let resources = list(&fixture.level(), PackKind::Resource).unwrap();
+        let found: Vec<_> = resources
+            .iter()
+            .map(|pack| (pack.id.as_str(), pack.version, pack.external))
+            .collect();
+        assert_eq!(found, [(C, [1, 0, 0], false), (B, kept, false)]);
+    }
+}
+
+/// An update can bring a pack the listed one did not need before.
+#[test]
+fn a_new_dependency_of_a_listed_linked_pack_goes_below_it() {
+    let fixture = Fixture::new();
+    for id in [C, A] {
+        let pack = manifest(id, [1, 0, 0], "resources", "Held");
+        fixture.add_folders(PackKind::Resource, &[&pack]).unwrap();
+    }
+    let rules = dependent(D, "data", &[A]);
+    let addon = dependent(A, "resources", &[B]);
+    let core = manifest(B, [1, 0, 0], "resources", "Core");
+    fixture
+        .add_folders(PackKind::Behaviour, &[&rules, &addon, &core])
+        .unwrap();
+    assert_eq!(fixture.ids(PackKind::Resource), [A, B, C]);
+}
+
+#[test]
+fn each_pack_lists_above_the_packs_it_depends_on() {
+    use PackKind::{Behaviour, Resource};
+    let chain = [
+        dependent(A, "resources", &[B]),
+        dependent(B, "resources", &[C]),
+        dependent(C, "resources", &[]),
+    ];
+    for order in [[0, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+        let fixture = Fixture::new();
+        fixture
+            .add_folders(Resource, &order.map(|at| chain[at].as_str()))
+            .unwrap();
+        assert_eq!(fixture.ids(Resource), [A, B, C], "{order:?}");
+    }
+
+    // A behaviour pack needs both resource packs, one of which needs the other. The packs of an
+    // add-on often name the behaviour pack in return, which says nothing about their own order.
+    let core_needs: [&[&str]; 2] = [&[], &[D]];
+    for needs in core_needs {
+        let diamond = [
+            dependent(A, "resources", &[B, D]),
+            dependent(B, "resources", needs),
+            dependent(D, "data", &[A, B]),
+        ];
+        for order in [[0, 1, 2], [2, 1, 0]] {
+            for kind in [Resource, Behaviour] {
+                let fixture = Fixture::new();
+                fixture
+                    .add_folders(kind, &order.map(|at| diamond[at].as_str()))
+                    .unwrap();
+                assert_eq!(
+                    fixture.ids(Resource),
+                    [A, B],
+                    "{needs:?} {order:?} {kind:?}"
+                );
+                assert_eq!(fixture.ids(Behaviour), [D]);
+            }
+        }
+    }
+}
+
+/// Packs that need each other keep the file's order, the last on top, below any pack that needs
+/// them.
+#[test]
+fn packs_that_depend_on_each_other_list_in_a_fixed_order() {
+    let ring = [
+        dependent(C, "resources", &[A]),
+        dependent(A, "resources", &[B]),
+        dependent(B, "resources", &[A]),
+    ];
+    let fixture = Fixture::new();
+    fixture
+        .add_folders(PackKind::Resource, &ring.each_ref().map(String::as_str))
+        .unwrap();
+    assert_eq!(fixture.ids(PackKind::Resource), [C, B, A]);
 }

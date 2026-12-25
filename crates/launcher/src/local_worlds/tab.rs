@@ -29,8 +29,7 @@ world_tabs! {
 }
 
 impl Tab {
-    /// The pack list this tab edits, if it is a pack tab. Packs live in a saved world's folder,
-    /// so these tabs are available only while editing an existing world.
+    /// The pack list this tab edits, if it is a pack tab.
     pub const fn pack_kind(self) -> Option<super::packs::PackKind> {
         match self {
             Self::ResourcePacks => Some(super::packs::PackKind::Resource),

@@ -20,7 +20,7 @@ pub struct WorldsView {
     pub edited: Option<World>,
     pub form_error: Option<&'static str>,
     pub option_text: std::collections::BTreeMap<super::options::WorldOption, String>,
-    /// The edited world's packs once read.
+    /// The packs a new world will be created with, or the edited world's once read.
     pub packs: Option<WorldPacks>,
     pub pack_error: Option<String>,
     pub error: Option<String>,

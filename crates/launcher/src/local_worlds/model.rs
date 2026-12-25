@@ -784,6 +784,7 @@ impl WorldsMenu {
                 self.pending = None;
                 self.eula_for = None;
                 self.edit = None;
+                self.packs.clear();
                 self.play_after_update = false;
                 self.busy = self.mutation_pending;
                 self.screen = Screen::List;
@@ -867,8 +868,9 @@ impl WorldsMenu {
             | Event::PackFailed { .. }
             | Event::PackStaged(..)
             | Event::PackStageFailed(..) => {
-                self.busy = self.mutation_pending;
-                self.packs.apply(event);
+                if self.packs.apply(event) {
+                    self.busy = self.mutation_pending;
+                }
                 Vec::new()
             }
             Event::Status(status) => {

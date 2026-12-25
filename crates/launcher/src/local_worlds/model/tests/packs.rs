@@ -272,6 +272,61 @@ fn a_pack_read_for_an_earlier_create_form_does_not_reach_the_next_one() {
     assert_eq!(ids(&menu, Resource), ["a"]);
 }
 
+/// Ending the wait early would let the world be created without the pack still being read.
+#[test]
+fn an_earlier_forms_answer_does_not_end_the_wait_of_the_form_open_now() {
+    use PackKind::Resource;
+    let mut menu = loaded(&["a"]);
+    menu.update(Input::BeginCreate);
+    menu.update(Input::AddPack(Resource));
+    let earlier = menu.packs.form();
+    let stale = || {
+        [
+            Event::PackStaged(earlier, None),
+            Event::PackStaged(earlier, Some(staged(Resource, "old.mcpack", "a"))),
+            Event::PackStageFailed(earlier, "Not a pack".to_owned()),
+        ]
+    };
+    menu.update(Input::Back);
+    menu.update(Input::Refresh);
+    for event in stale() {
+        menu.apply(event);
+        assert!(menu.busy(), "the list is still being read");
+    }
+    menu.apply(Event::Listed(vec![world("id0", "Home")]));
+
+    menu.update(Input::BeginCreate);
+    menu.update(Input::AddPack(Resource));
+    for event in stale() {
+        menu.apply(event);
+        assert!(menu.busy(), "the second file is still being read");
+        assert!(menu.update(Input::SubmitCreate).is_empty());
+    }
+    menu.apply(Event::PackStaged(
+        menu.packs.form(),
+        Some(staged(Resource, "new.mcpack", "b")),
+    ));
+    assert!(!menu.busy());
+    assert_eq!(ids(&menu, Resource), ["b"]);
+}
+
+/// Reopening a world asks for its packs again, so an earlier read's failure can be answered by a
+/// success.
+#[test]
+fn a_successful_read_clears_an_earlier_failure() {
+    let mut menu = editing_packs();
+    menu.apply(Event::PackFailed {
+        id: "id0".to_owned(),
+        message: "Could not read".to_owned(),
+    });
+    assert!(menu.view().pack_error.is_some());
+    menu.apply(Event::Packs {
+        id: "id0".to_owned(),
+        packs: WorldPacks::default(),
+    });
+    assert_eq!(menu.view().pack_error, None);
+}
+
 #[test]
 fn only_a_pack_the_world_lacks_can_be_found_in_the_game_folders() {
     let mut menu = editing_packs();

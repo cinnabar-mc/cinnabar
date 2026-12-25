@@ -14,6 +14,7 @@ use resource_pack::{MAX_MANIFEST_BYTES, MAX_PACKS, PackSummary, summarize_manife
 use serde_json::{Value, json};
 
 use super::{
+    import::MAC_METADATA_DIR,
     store::Staging,
     unpack::{UnpackLimits, extract_archive},
     world::{WorldError, failed},
@@ -57,7 +58,8 @@ fn files(kind: PackKind) -> Files {
     }
 }
 
-/// A pack the world folder holds a copy of.
+/// A pack folder and what its manifest declares.
+#[derive(Clone)]
 struct Installed {
     dir: PathBuf,
     summary: PackSummary,
@@ -67,6 +69,26 @@ impl Installed {
     /// Whether this pack's manifest names `other` as a dependency.
     fn needs(&self, other: &Self) -> bool {
         self.summary.dependencies.contains(&other.summary.id)
+    }
+
+    /// Whether the pack has a module of `kind`.
+    fn is(&self, kind: PackKind) -> bool {
+        match kind {
+            PackKind::Resource => self.summary.resources,
+            PackKind::Behaviour => self.summary.behaviour,
+        }
+    }
+
+    /// Whether a world lists this pack and `other` together.
+    fn shares_list_with(&self, other: &Self) -> bool {
+        PackKind::ALL
+            .into_iter()
+            .any(|kind| self.is(kind) && other.is(kind))
+    }
+
+    /// Whether the list entry `entry` names this pack, at any version.
+    fn is_named_by(&self, entry: &Value) -> bool {
+        identity(entry).is_some_and(|(id, _)| id == self.summary.id.to_string())
     }
 }
 
@@ -144,9 +166,8 @@ fn counted(count: usize, kind: PackKind) -> String {
 
 /// Adds the packs of `kind` found in the archive at `source` to the front of the world's list,
 /// replacing any pack with the same id and keeping the other fields of its old entry. Packs of the
-/// other kind in the archive that an added pack depends on join their own list. A refused file
-/// changes nothing. If one pack of a bundle fails to install, the packs installed before it are
-/// still listed, so the lists never name a version whose folder was replaced.
+/// other kind in the archive that an added pack depends on join their own list, where one already
+/// listed keeps its place. A failure leaves the world as it was.
 pub(super) fn add(
     level: &Path,
     kind: PackKind,
@@ -155,59 +176,177 @@ pub(super) fn add(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), WorldError> {
     let bundle = unpack(kind, source, staging, cancelled)?;
-    let entries = read_entries(level, kind)?;
-    let linked_entries = read_entries(level, kind.other())?;
-    add_listed(level, kind.other(), bundle.linked, linked_entries)?;
-    add_listed(level, kind, bundle.matching, entries)
+    let linked = Change::plan(level, kind.other(), bundle.linked, true)?;
+    let matching = Change::plan(level, kind, bundle.matching, false)?;
+    apply(level, &[linked, matching])
 }
 
-/// Installs `packs` in turn, each ahead of the last in `entries`, and saves that list.
-fn add_listed(
-    level: &Path,
+/// The packs to install for one of the world's lists, and that list before and after.
+struct Change {
     kind: PackKind,
     packs: Vec<Installed>,
-    mut entries: Vec<Value>,
-) -> Result<(), WorldError> {
-    let mut ids = Vec::new();
-    let mut outcome = Ok(());
-    for pack in packs {
-        if ids.contains(&pack.summary.id) {
-            continue;
-        }
-        let id = pack.summary.id.to_string();
-        if let Err(error) = install(level, kind, &pack) {
-            outcome = Err(error);
-            break;
-        }
-        ids.push(pack.summary.id);
-        let mut entry = entries
-            .iter()
-            .position(|entry| identity(entry).is_some_and(|(held, _)| held == id))
-            .map_or_else(|| json!({}), |at| entries.remove(at));
-        entry["pack_id"] = json!(id);
-        entry["version"] = json!(pack.summary.version);
-        entries.insert(0, entry);
-    }
-    if !ids.is_empty() {
-        write_entries(level, kind, &entries)?;
-    }
-    outcome
+    before: Vec<Value>,
+    after: Vec<Value>,
 }
 
-/// Moves the unpacked `pack` into the world's folder for `kind`, named by its id and replacing any
-/// copy of the same id.
-fn install(level: &Path, kind: PackKind, pack: &Installed) -> Result<(), WorldError> {
-    let folder = level.join(files(kind).folder);
-    fs::create_dir_all(&folder).map_err(|error| failed(format!("create pack folder: {error}")))?;
-    // A same-id copy under any folder name would load twice.
-    for old in installed(level, kind)?
-        .into_iter()
-        .filter(|old| old.summary.id == pack.summary.id)
-    {
-        remove_dir(&old.dir)?;
+impl Change {
+    /// Plans adding `packs`, given in install order, changing nothing yet. A `linked` pack came
+    /// along with one the user chose, so it keeps its place in the list and never replaces a newer
+    /// copy the world holds.
+    fn plan(
+        level: &Path,
+        kind: PackKind,
+        mut packs: Vec<Installed>,
+        linked: bool,
+    ) -> Result<Self, WorldError> {
+        let mut seen = HashSet::new();
+        packs.retain(|pack| seen.insert(pack.summary.id));
+        let before = read_entries(level, kind)?;
+        if linked {
+            let held = installed(level, kind)?;
+            for pack in &mut packs {
+                let newest = held
+                    .iter()
+                    .filter(|held| held.summary.id == pack.summary.id)
+                    .max_by_key(|held| held.summary.version);
+                if let Some(newer) =
+                    newest.filter(|held| held.summary.version > pack.summary.version)
+                {
+                    *pack = newer.clone();
+                }
+            }
+        }
+        let after = list_packs(before.clone(), &packs, linked);
+        packs.retain(|pack| !pack.dir.starts_with(level));
+        Ok(Self {
+            kind,
+            packs,
+            before,
+            after,
+        })
     }
-    fs::rename(&pack.dir, folder.join(pack.summary.id.to_string()))
-        .map_err(|error| failed(format!("install pack: {error}")))
+}
+
+/// Lists `packs`, given in install order, at the front of `entries` with the last on top. With
+/// `keep_place`, a pack already listed stays where it is and a new one goes below any listed pack
+/// that needs it.
+fn list_packs(mut entries: Vec<Value>, packs: &[Installed], keep_place: bool) -> Vec<Value> {
+    let mut top = 0;
+    for pack in packs.iter().rev() {
+        let listed = entries.iter().position(|entry| pack.is_named_by(entry));
+        let mut entry = listed.map_or_else(|| json!({}), |at| entries.remove(at));
+        entry["pack_id"] = json!(pack.summary.id.to_string());
+        entry["version"] = json!(pack.summary.version);
+        // A hand-edited list may name the pack more than once.
+        entries.retain(|other| !pack.is_named_by(other));
+        let at = match listed {
+            Some(at) if keep_place => at,
+            _ => {
+                let needs_it = |entry: &Value| {
+                    packs
+                        .iter()
+                        .any(|by| by.needs(pack) && by.is_named_by(entry))
+                };
+                let below = entries
+                    .iter()
+                    .rposition(|entry| keep_place && needs_it(entry))
+                    .map_or(top, |at| top.max(at + 1));
+                top += usize::from(below == top);
+                below
+            }
+        };
+        entries.insert(at, entry);
+    }
+    entries
+}
+
+/// Installs the packs of `changes` and saves their lists. A failure puts everything back.
+fn apply(level: &Path, changes: &[Change]) -> Result<(), WorldError> {
+    for change in changes {
+        list_bytes(&change.after)?;
+    }
+    let mut moves = Moves::default();
+    for change in changes {
+        for pack in &change.packs {
+            moves.install(level, change.kind, pack)?;
+        }
+    }
+    for (at, change) in changes.iter().enumerate() {
+        if change.after == change.before {
+            continue;
+        }
+        if let Err(error) = write_entries(level, change.kind, &change.after) {
+            for saved in &changes[..at] {
+                // Best effort: the error already reported is the one that matters.
+                let _ = write_entries(level, saved.kind, &saved.before);
+            }
+            return Err(error);
+        }
+    }
+    moves.keep();
+    Ok(())
+}
+
+/// The folder renames of a pack change, reversed when dropped unless kept.
+#[derive(Default)]
+struct Moves {
+    done: Vec<(PathBuf, PathBuf)>,
+    /// Where the copies being replaced wait.
+    replaced: Vec<PathBuf>,
+}
+
+impl Moves {
+    /// Renames `from` to `to`, to be reversed unless the change is kept.
+    fn rename(&mut self, from: PathBuf, to: PathBuf) -> Result<(), WorldError> {
+        fs::rename(&from, &to).map_err(|error| failed(format!("install pack: {error}")))?;
+        self.done.push((from, to));
+        Ok(())
+    }
+
+    /// Moves the unpacked `pack` into the world's folder for `kind`, named by its id. Copies of the
+    /// same id, under any folder name, first move aside within that folder, where they still count
+    /// as the world's copy if the launcher dies before the new one is in place.
+    fn install(
+        &mut self,
+        level: &Path,
+        kind: PackKind,
+        pack: &Installed,
+    ) -> Result<(), WorldError> {
+        let folder = level.join(files(kind).folder);
+        fs::create_dir_all(&folder)
+            .map_err(|error| failed(format!("create pack folder: {error}")))?;
+        let id = pack.summary.id.to_string();
+        let old = installed(level, kind)?
+            .into_iter()
+            .filter(|old| old.summary.id == pack.summary.id);
+        let free = (0u32..)
+            .map(|n| folder.join(format!("{id}.old{n}")))
+            .filter(|path| !path.exists());
+        for (old, aside) in old.zip(free) {
+            self.rename(old.dir, aside.clone())?;
+            self.replaced.push(aside);
+        }
+        self.rename(pack.dir.clone(), folder.join(&id))
+    }
+
+    /// Makes the change final and deletes the copies it replaced.
+    fn keep(mut self) {
+        self.done.clear();
+        for old in &self.replaced {
+            // The pack's next change or removal takes a leftover with it.
+            if let Err(error) = remove_dir(old) {
+                tracing::warn!(%error, "could not delete a replaced pack");
+            }
+        }
+    }
+}
+
+impl Drop for Moves {
+    fn drop(&mut self) {
+        for (from, to) in self.done.drain(..).rev() {
+            let _ = fs::rename(to, from);
+        }
+    }
 }
 
 /// Copies pack `id` of `kind` from a Bedrock game folder under `roots` into the world, for a list
@@ -220,14 +359,11 @@ pub(super) fn find(
     roots: &[PathBuf],
     staging: &Staging,
 ) -> Result<(), WorldError> {
-    let mut entries = read_entries(level, kind)?;
-    let (at, wanted) = entries
+    let before = read_entries(level, kind)?;
+    let wanted = before
         .iter()
-        .enumerate()
-        .find_map(|(at, entry)| {
-            let (held, version) = identity(entry)?;
-            (held == id).then_some((at, version))
-        })
+        .find_map(|entry| identity(entry).filter(|(held, _)| held == id))
+        .map(|(_, version)| version)
         .ok_or(WorldError::NotFound)?;
     let mut copies = game_packs(roots, kind, id);
     copies.sort_by_key(|pack| (pack.summary.version == wanted, pack.summary.version));
@@ -242,9 +378,17 @@ pub(super) fn find(
         summary: found.summary,
     };
     copy_tree(&found.dir, &copy.dir)?;
-    install(level, kind, &copy)?;
-    entries[at]["version"] = json!(copy.summary.version);
-    write_entries(level, kind, &entries)
+    let packs = vec![copy];
+    let after = list_packs(before.clone(), &packs, true);
+    apply(
+        level,
+        &[Change {
+            kind,
+            packs,
+            before,
+            after,
+        }],
+    )
 }
 
 /// The packs of `kind` with id `id` in the user-installed and development pack folders of the
@@ -262,12 +406,9 @@ fn game_packs(roots: &[PathBuf], kind: PackKind, id: &str) -> Vec<Installed> {
         .flat_map(|folder| pack_dirs(&folder).unwrap_or_default())
         .filter_map(|dir| {
             let summary = read_summary(&dir)?;
-            let wanted = match kind {
-                PackKind::Resource => summary.resources,
-                PackKind::Behaviour => summary.behaviour,
-            };
-            (wanted && summary.id.to_string() == id).then_some(Installed { dir, summary })
+            Some(Installed { dir, summary })
         })
+        .filter(|pack| pack.is(kind) && pack.summary.id.to_string() == id)
         .collect()
 }
 
@@ -315,7 +456,7 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), WorldError> {
     Ok(())
 }
 
-/// The packs an archive contributes when it is added as one kind.
+/// The packs an archive contributes when it is added as one kind, each list in install order.
 struct Bundle {
     /// The packs of the kind being added.
     matching: Vec<Installed>,
@@ -342,36 +483,72 @@ fn unpack(
     let mut candidates = pack_candidates(&unpacked)?;
     unpack_nested(&unpacked, written, &mut candidates, cancelled)?;
     let found = find_packs(candidates.dirs)?;
-    let (matching, other): (Vec<_>, Vec<_>) = found.into_iter().partition(|pack| match kind {
-        PackKind::Resource => pack.summary.resources,
-        PackKind::Behaviour => pack.summary.behaviour,
-    });
+    let mut needed = vec![false; found.len()];
+    for from in (0..found.len()).filter(|&at| found[at].is(kind)) {
+        for (needed, reached) in needed.iter_mut().zip(reach(&found, from, Installed::needs)) {
+            *needed |= reached;
+        }
+    }
+    let (matching, other): (Vec<_>, Vec<_>) = found
+        .into_iter()
+        .zip(needed)
+        .partition(|(pack, _)| pack.is(kind));
     if matching.is_empty() {
-        let opposite = match kind {
-            PackKind::Resource => PackKind::Behaviour,
-            PackKind::Behaviour => PackKind::Resource,
-        };
         return Err(WorldError::Rejected(if other.is_empty() {
             format!("the file holds no {}", kind.noun())
         } else {
-            format!(
-                "the file holds a {}; add it on the {}s tab",
-                opposite.noun(),
-                opposite.noun()
-            )
+            let opposite = kind.other().noun();
+            format!("the file holds a {opposite}; add it on the {opposite}s tab")
         }));
     }
-    let (mut linked, mut rest) = (Vec::new(), other);
-    loop {
-        let (needed, left): (Vec<_>, Vec<_>) = rest
+    Ok(Bundle {
+        matching: matching.into_iter().map(|(pack, _)| pack).collect(),
+        linked: other
             .into_iter()
-            .partition(|pack| matching.iter().chain(&linked).any(|by| by.needs(pack)));
-        rest = left;
-        if needed.is_empty() {
-            return Ok(Bundle { matching, linked });
+            .filter_map(|(pack, needed)| needed.then_some(pack))
+            .collect(),
+    })
+}
+
+/// Marks the pack at `from` and every pack of `found` that `follow` leads to from it, directly or
+/// through others.
+fn reach(
+    found: &[Installed],
+    from: usize,
+    follow: impl Fn(&Installed, &Installed) -> bool,
+) -> Vec<bool> {
+    let mut reached = vec![false; found.len()];
+    let mut pending = vec![from];
+    while let Some(at) = pending.pop() {
+        if !std::mem::replace(&mut reached[at], true) {
+            pending.extend((0..found.len()).filter(|&other| follow(&found[at], &found[other])));
         }
-        linked.extend(needed);
     }
+    reached
+}
+
+/// Puts `found` in install order: each pack after those of its kind it depends on, then the packs
+/// nothing depends on, so an add-on's optional extras end up above the pack they change. Packs
+/// that depend on each other, or not on one another at all, keep their given order.
+fn in_install_order(found: Vec<Installed>) -> Vec<Installed> {
+    let rank = |at: usize| {
+        let needed = (0..found.len()).any(|by| by != at && found[by].needs(&found[at]));
+        // A pack reaches all that its dependencies reach and itself, so it ranks after them.
+        if needed {
+            reach(&found, at, |by, other| {
+                by.needs(other) && by.shares_list_with(other)
+            })
+            .into_iter()
+            .filter(|reached| *reached)
+            .count()
+        } else {
+            usize::MAX
+        }
+    };
+    let ranks: Vec<_> = (0..found.len()).map(rank).collect();
+    let mut ranked: Vec<_> = ranks.into_iter().zip(found).collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, pack)| pack).collect()
 }
 
 fn is_pack_archive(path: &Path) -> bool {
@@ -454,17 +631,23 @@ fn read_entries(level: &Path, kind: PackKind) -> Result<Vec<Value>, WorldError> 
     }
 }
 
-fn write_entries(level: &Path, kind: PackKind, entries: &[Value]) -> Result<(), WorldError> {
-    let path = level.join(files(kind).list);
-    let temporary = path.with_extension("json.cinnabar");
+/// The list file's bytes for `entries`, refusing a list [`read_entries`] would refuse: once saved,
+/// every later read would fail.
+fn list_bytes(entries: &[Value]) -> Result<Vec<u8>, WorldError> {
     let bytes = serde_json::to_vec_pretty(entries)
         .map_err(|error| failed(format!("write pack list: {error}")))?;
-    // A list `read_entries` would refuse must never be published: every later read would fail.
     if bytes.len() > MAX_MANIFEST_BYTES {
         return Err(WorldError::Rejected(
             "the world's pack list is too long to save".to_owned(),
         ));
     }
+    Ok(bytes)
+}
+
+fn write_entries(level: &Path, kind: PackKind, entries: &[Value]) -> Result<(), WorldError> {
+    let path = level.join(files(kind).list);
+    let temporary = path.with_extension("json.cinnabar");
+    let bytes = list_bytes(entries)?;
     write_private(&temporary, &bytes)
         .and_then(|()| fs::rename(&temporary, &path))
         .map_err(|error| failed(format!("write pack list: {error}")))
@@ -492,12 +675,9 @@ fn installed(level: &Path, kind: PackKind) -> Result<Vec<Installed>, WorldError>
         .into_iter()
         .filter_map(|dir| {
             let summary = read_summary(&dir)?;
-            let wanted = match kind {
-                PackKind::Resource => summary.resources,
-                PackKind::Behaviour => summary.behaviour,
-            };
-            wanted.then_some(Installed { dir, summary })
+            Some(Installed { dir, summary })
         })
+        .filter(|pack| pack.is(kind))
         .collect())
 }
 
@@ -540,7 +720,8 @@ struct Candidates {
     archives: Vec<PathBuf>,
 }
 
-/// Looks for packs in `root` and the folders wrapped around them, in name order.
+/// Looks for packs in `root` and the folders wrapped around them, in name order. Finder's metadata
+/// folder is skipped: it holds a `._` file named like each real one.
 fn pack_candidates(root: &Path) -> Result<Candidates, WorldError> {
     const MAX_WRAPPERS: usize = 4;
     let unreadable = |error| failed(format!("read pack file: {error}"));
@@ -553,7 +734,9 @@ fn pack_candidates(root: &Path) -> Result<Candidates, WorldError> {
                 found.dirs.push(dir);
                 continue;
             }
-            next.extend(pack_dirs(&dir).map_err(unreadable)?);
+            let mut inner = pack_dirs(&dir).map_err(unreadable)?;
+            inner.retain(|dir| dir.file_name().is_none_or(|name| name != MAC_METADATA_DIR));
+            next.append(&mut inner);
             for entry in fs::read_dir(&dir).map_err(unreadable)? {
                 let entry = entry.map_err(unreadable)?;
                 if entry.file_type().map_err(unreadable)?.is_file()
@@ -597,8 +780,7 @@ fn too_many_packs() -> WorldError {
     WorldError::Rejected(format!("the file holds more than {MAX_PACKS} packs"))
 }
 
-/// Reads the packs in `candidates`. Packs that others in the file depend on come first, so an
-/// add-on's optional extras end up above the pack they change.
+/// Reads the packs in `candidates`, in install order.
 fn find_packs(candidates: Vec<PathBuf>) -> Result<Vec<Installed>, WorldError> {
     if candidates.len() > MAX_PACKS * 4 {
         return Err(too_many_packs());
@@ -621,15 +803,7 @@ fn find_packs(candidates: Vec<PathBuf>) -> Result<Vec<Installed>, WorldError> {
     // Extraction cannot create the same folder twice, so one id repeats only across folders.
     let mut seen = HashSet::new();
     found.retain(|pack| seen.insert((pack.summary.id, pack.summary.version)));
-    let (needed, extras): (Vec<_>, Vec<_>) = {
-        let needed: Vec<_> = found
-            .iter()
-            .map(|pack| found.iter().any(|by| by.needs(pack)))
-            .collect();
-        let mut needed = needed.into_iter();
-        found.into_iter().partition(|_| needed.next() == Some(true))
-    };
-    Ok(needed.into_iter().chain(extras).collect())
+    Ok(in_install_order(found))
 }
 
 fn remove_dir(dir: &Path) -> Result<(), WorldError> {

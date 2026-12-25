@@ -86,8 +86,10 @@ the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest
 - Add accepts a `.mcpack`, `.mcaddon` or `.zip` file. Its packs may sit up to four folders deep or in
   `.mcpack` files of their own. An add-on bundle contributes the packs that belong to the tab, plus
   the packs of the other kind they depend on; the refusal names the other tab when none belong. A
-  pack goes to the front, replacing any copy with the same id. Within one file, packs that others
-  depend on go below the rest.
+  pack goes to the front, replacing any copy with the same id. A pack that only came along with one
+  chosen keeps its place if the world lists it, and never replaces a newer copy. Within one file,
+  each pack goes above those it depends on, and packs others depend on go below the rest.
+- A change that fails puts the old copies and lists back.
 - Up, Down and Remove reorder or delete a pack and its copy. Entries a world lists without holding a
   copy, such as packs a server supplies itself, are shown as not stored in the world and can be removed.
 - A world exported from the Bedrock game lists its packs without holding them. Find in Minecraft on
