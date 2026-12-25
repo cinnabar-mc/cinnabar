@@ -671,6 +671,14 @@ summary = "Pickup sound and copied-item flight across immediate server removal l
 closes_when = "The comparison passes."
 
 [[gap]]
+id = "actors-merged-drops"
+kind = "unverified"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-world/src/item.rs", "docs/reference/dropped-items.md"]
+summary = "Dropped stacks that merge gain copies from the server's stack-size event without a version-matched rendered comparison."
+closes_when = "The comparison passes."
+
+[[gap]]
 id = "actors-framed-items"
 kind = "defect"
 gate = "P4.5-ITEM-ACTIONS"

@@ -323,6 +323,14 @@ impl ActorStore {
             // Entity event 39 (0x27) sets the shake countdown verbatim.
             ActorStatusKind::Shake => actor.status.shake_time = event.data,
             ActorStatusKind::KineticDamageDealt => actor.status.kinetic_hit_ticks = Some(0),
+            ActorStatusKind::UpdateStackSize
+                if actor.entity_fact.native_class == NativeEntityClass::Item =>
+            {
+                if let Some(lifetime) = self.lifetime(event.runtime_id) {
+                    // Bedrock reads only the payload's low byte.
+                    self.items.set_dropped_count(lifetime, event.data as u8);
+                }
+            }
             // Particle-only kinds have no retained actor state.
             _ => {}
         }

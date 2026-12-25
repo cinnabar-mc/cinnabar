@@ -381,6 +381,27 @@ impl ItemStateStore {
         }
     }
 
+    /// Sets a dropped stack's count, capped at the item's stack limit when known. Zero discards the
+    /// stack, so a later count cannot bring it back.
+    pub(crate) fn set_dropped_count(&mut self, lifetime: ActorLifetimeId, count: u8) {
+        let key = (lifetime, ActorHandedness::Right);
+        let Some(identity) = self
+            .get_in_hand(lifetime, ActorHandedness::Right)
+            .map(|equipment| equipment.item.identity)
+            .filter(|identity| !identity.is_empty())
+        else {
+            return;
+        };
+        let limit = self.animation_fact(identity.network_id).max_stack_size;
+        let count = limit.map_or(count, |limit| count.min(limit));
+        if count == 0 {
+            self.equipment.remove(&key);
+            self.pending.retain(|pending| *pending != key);
+        } else if let Some(equipment) = self.equipment.get_mut(&key) {
+            equipment.item.identity.count = u16::from(count);
+        }
+    }
+
     pub(crate) fn apply_equipment(
         &mut self,
         lifetime: ActorLifetimeId,
