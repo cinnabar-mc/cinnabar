@@ -342,7 +342,14 @@ impl cinnabar::extension::gameplay::Host for State {
     fn read_movement(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::MovementSnapshot>, String>> {
-        Ok(read_movement(self)?.map(|value| value.map(Into::into)))
+        self.gameplay_reads += 1;
+        if self.gameplay_reads > MAX_IMPORT_WRITES {
+            bail!("gameplay read budget exhausted");
+        }
+        if !self.grants.movement {
+            return Ok(Err("movement capability denied".into()));
+        }
+        Ok(Ok(self.motion.snapshot.map(Into::into)))
     }
 
     fn cancel_jump(&mut self) -> Result<Result<(), String>> {
@@ -610,20 +617,6 @@ impl cinnabar::extension::gameplay::Host for State {
         self.pending_camera = Some(next);
         Ok(Ok(()))
     }
-}
-
-/// Reads walking facts with the same authority and allowance for every guest generation.
-pub(super) fn read_movement(
-    state: &mut State,
-) -> Result<Result<Option<GameplayMovementSnapshot>, String>> {
-    state.gameplay_reads += 1;
-    if state.gameplay_reads > MAX_IMPORT_WRITES {
-        bail!("gameplay read budget exhausted");
-    }
-    if !state.grants.movement {
-        return Ok(Err("movement capability denied".into()));
-    }
-    Ok(Ok(state.motion.snapshot))
 }
 
 #[cfg(test)]

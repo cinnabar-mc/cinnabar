@@ -170,7 +170,8 @@ func TestRegistryFoundationCommandExitContract(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", binary, "./cmd/foundationcheck")
+	// A race-enabled program sleeps for a second as it exits, in every case below.
+	build := exec.Command("go", "build", "-race=false", "-o", binary, "./cmd/foundationcheck")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build foundationcheck: %v\n%s", err, output)
 	}

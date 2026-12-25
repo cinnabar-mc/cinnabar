@@ -1,10 +1,8 @@
-//! Artwork for the open container and its recipe pages.
+//! Artwork for the open container's recipe lists and station previews.
 
 use super::item_icons::ItemResolver;
 use crate::ui_runtime::presentation::{
-    self,
-    hud_layout::{WindowIcons, WindowText},
-    inventory_pointer::InventoryScreen,
+    self, hud_layout::WindowIcons, inventory_pointer::InventoryScreen,
 };
 use std::borrow::Cow;
 
@@ -59,42 +57,6 @@ pub(super) fn recipe_entries(
         }
     }
     false
-}
-
-/// Captures the visible creative cells and tab artwork.
-pub(super) fn creative_page(
-    player_runtime: &player_state::PlayerState,
-    items: &ItemResolver<'_>,
-    inventory_screen: InventoryScreen,
-    window_icons: &mut WindowIcons,
-) {
-    let runtime = items.runtime;
-    let presentation = items.presentation;
-    if inventory_screen == InventoryScreen::Creative {
-        let entries =
-            crate::ui_runtime::inventory_actions::visible_creative_entries(player_runtime, runtime);
-        let first = runtime.screen_state().creative_row * presentation::screens::GRID_COLUMNS;
-        for (cell, item) in entries
-            .iter()
-            .skip(first)
-            .take(presentation::screens::GRID_CELLS)
-            .enumerate()
-        {
-            window_icons.creative[cell] = items.icon(&item.stack, None);
-        }
-        for (tab, id) in [
-            assets::facts::UiItemIcon::Construction.identifier(),
-            assets::facts::UiItemIcon::Nature.identifier(),
-            assets::facts::UiItemIcon::Equipment.identifier(),
-            assets::facts::UiItemIcon::Items.identifier(),
-            assets::facts::UiItemIcon::Search.identifier(),
-        ]
-        .iter()
-        .enumerate()
-        {
-            window_icons.creative_tabs[tab] = presentation.item_icon(id, 0);
-        }
-    }
 }
 
 /// The stack sources shared by atlas preparation and container preview rendering.
@@ -206,41 +168,5 @@ pub(super) fn screen_outputs(
             durability: items.durability(&stack, None),
             stack: stack.into_owned(),
         });
-    }
-}
-
-/// Captures the personal recipe page and its next-page indicator.
-pub(super) fn book_page(
-    player_runtime: &player_state::PlayerState,
-    items: &ItemResolver<'_>,
-    inventory_screen: InventoryScreen,
-    window_text: &mut WindowText,
-    window_icons: &mut WindowIcons,
-) {
-    let runtime = items.runtime;
-    let presentation = items.presentation;
-    if matches!(
-        inventory_screen,
-        InventoryScreen::Personal | InventoryScreen::Workbench
-    ) {
-        window_icons.book_button =
-            presentation.item_icon(assets::facts::UiItemIcon::Book.identifier(), 0);
-        window_text.book_title = runtime
-            .translation("recipe.book.title")
-            .map(|text| text.to_string());
-        if crate::ui_runtime::presentation::forms::recipe_book_shown(player_runtime, runtime) {
-            let first = runtime.screen_state().book_page * presentation::screens::BOOK_CELLS;
-            let page =
-                runtime.book_recipes(player_runtime, first, presentation::screens::BOOK_CELLS + 1);
-            window_icons.book_more = page.len() > presentation::screens::BOOK_CELLS;
-            for (cell, recipe) in page
-                .iter()
-                .take(presentation::screens::BOOK_CELLS)
-                .enumerate()
-            {
-                let stack = recipe.recipe.output().stack();
-                window_icons.book[cell] = items.icon(&stack, None);
-            }
-        }
     }
 }

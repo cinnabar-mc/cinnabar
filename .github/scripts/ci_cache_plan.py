@@ -5,7 +5,7 @@ import os
 import subprocess
 
 # Steps of ci-cache.yml that must all have succeeded before a commit counts as warmed.
-WARM_STEPS = {"Build Rust tests", "Save Rust build cache", "Save Go build cache"}
+WARM_STEPS = {"Build the libraries Rust tests link", "Save Rust build cache", "Save Go build cache"}
 
 # Inputs to the Windows and macOS cache keys, which only full ci.yml runs save.
 PLATFORM_INPUTS = [
@@ -25,7 +25,7 @@ def api(path):
 
 
 def warmed(jobs):
-    """Whether a run finished its build and saved both caches, whatever its tests did afterwards."""
+    """Whether a run finished its build and saved both caches."""
     done = {step["name"] for job in jobs for step in job.get("steps") or []
             if step["conclusion"] == "success"}
     return WARM_STEPS <= done

@@ -39,14 +39,8 @@ use world::{
     SubChunk, SubChunkKey, SubChunkLight, chunk_in_view,
 };
 
-#[cfg(test)]
-use world::solve_light;
-
 use client_world::LocalPlayerFeed;
 use client_world::ResolvedServerPosition;
-use client_world::{
-    BackingBlockIdentity, BlockEntityVisualDiagnostics, adjudicate_block_entity_visual,
-};
 
 mod actor_block_sync;
 pub use actor_block_sync::ActorBlockSyncFence;
@@ -489,7 +483,6 @@ pub struct WorldStream {
     light_diagnostics: light_diagnostics::LightingDiagnostics,
     order: client_world::ingestion::OrderedCommitState,
     block_cracks: block_cracks::BlockCracks,
-    block_entity_visuals: BlockEntityVisualDiagnostics,
     mesh_inputs: MeshInputs,
     // Field order closes the decode, mesh and light result queues in turn on drop.
     decode: DecodeQueue,
