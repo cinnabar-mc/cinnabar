@@ -12,6 +12,7 @@ fn running() -> (World, mpsc::Sender<LoadResult>) {
     world.init_resource::<ShaderPackFrameInputs>();
     world.init_resource::<ShaderPackSettledRevision>();
     world.init_resource::<ShaderPackWarnings>();
+    world.init_resource::<ShaderPackFarTerrain>();
     world.init_resource::<LoadedShaderPack>();
     world.insert_resource(ShaderPackStatus::Loading(PACK.into()));
     let mut progress = ShaderPackLoadProgress::default();
@@ -180,6 +181,7 @@ fn returning_to_a_loaded_shader_dimension_reuses_its_gpu_pack() {
     let nether = replace_job_receiver(&mut world);
     let mut gpu = install_fixture_gpu(&mut World::new());
     gpu.warnings = "nether warning".into();
+    gpu.far_terrain = true;
     assert!(
         nether
             .send(Ok(BuiltPack {
@@ -198,6 +200,10 @@ fn returning_to_a_loaded_shader_dimension_reuses_its_gpu_pack() {
         assert!(world.resource::<Loader>().job.is_none());
         assert!(Arc::ptr_eq(shown(&world), expected));
         assert_eq!(world.resource::<ShaderPackWarnings>().0, expected.warnings);
+        assert_eq!(
+            world.resource::<ShaderPackFarTerrain>().0,
+            expected.far_terrain
+        );
         assert_eq!(
             world.resource::<ShaderPackLoadProgress>().revision(),
             revision
@@ -299,4 +305,27 @@ fn shader_dimension_aliases_cannot_restore_a_rejected_gpu_pack() {
     switch_dimension(&mut world, 2);
     assert!(world.resource::<LoadedShaderPack>().0.is_none());
     assert!(world.resource::<Loader>().job.is_some());
+}
+
+/// A finished load says whether its pack opted in, replacing what the pack before it said.
+#[test]
+fn a_finished_load_publishes_its_far_terrain_opt_in() {
+    let opt_in = format!("{}=true", shaderpack::FAR_TERRAIN_PROPERTY);
+    for (properties, opted_in) in [(opt_in.as_str(), true), ("", false)] {
+        let pack = {
+            let mut built = super::super::plugin::native_tests::ready_world_with(properties);
+            built.remove_resource::<LoadedShaderPack>().unwrap().0
+        };
+        let gpu = pack.and_then(Arc::into_inner).expect("the only owner");
+        let (mut world, send) = running();
+        world.insert_resource(ShaderPackFarTerrain(!opted_in));
+        let dimensions = [true, false, false];
+        assert!(send.send(Ok(BuiltPack { gpu, dimensions })).is_ok());
+        drive(&mut world);
+        assert!(world.resource::<ShaderPackStatus>().is_ready());
+        assert_eq!(
+            *world.resource::<ShaderPackFarTerrain>(),
+            ShaderPackFarTerrain(opted_in)
+        );
+    }
 }

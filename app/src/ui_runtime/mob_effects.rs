@@ -28,8 +28,8 @@ use ui::UiPoint;
 
 use super::interaction::input_capture::ordered_pointer_presses;
 use super::interaction::{chat_modifiers, command_macros};
-use crate::runtime::world::ClientWorld;
 use client_state::PlayerRuntime;
+use session_world::ClientWorld;
 
 #[derive(SystemParam)]
 pub(crate) struct MobEffectInput<'w, 's> {
@@ -67,10 +67,7 @@ pub(crate) fn drive_mob_effect_screen_input(mut input: MobEffectInput) {
         Vec::new()
     };
     let runtime_id = input.runtime.local_runtime_id(&input.player);
-    let stream = input
-        .world
-        .as_deref()
-        .and_then(|world| world.stream.as_ref());
+    let stream = input.world.as_deref().and_then(|world| world.stream());
     let actor_unavailable = runtime_id.is_none()
         || (input.world.is_some() && stream.is_none())
         || runtime_id
@@ -88,7 +85,9 @@ pub(crate) fn drive_mob_effect_screen_input(mut input: MobEffectInput) {
     let keyboard: Vec<_> = input.keyboard.read().cloned().collect();
     if blocked {
         input.modifiers.reset_all();
-        input.runtime.close_mob_effect_screen();
+        if input.runtime.mob_effect_screen().is_open() {
+            input.runtime.close_mob_effect_screen();
+        }
         return;
     }
     // Focus lost and regained in one batch leaves the window focused but the batch rejected.

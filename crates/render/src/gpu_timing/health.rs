@@ -90,7 +90,7 @@ impl HealthInterval {
 
 /// Whether bounded GPU-query health and work diagnostics were explicitly requested.
 pub(crate) fn requested() -> bool {
-    env_compat::var("CINNABAR_GPU_QUERY_HEALTH").as_deref() == Ok("1")
+    std::env::var("CINNABAR_GPU_QUERY_HEALTH").as_deref() == Ok("1")
 }
 
 pub(super) struct QueryHealth {

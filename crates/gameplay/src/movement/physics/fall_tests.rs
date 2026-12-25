@@ -37,7 +37,7 @@ fn correction_preserves_live_fall_distance_while_refreshing_history() {
     let mut physics = falling_controller();
     let before = physics.state().unwrap().clone();
     let tick = before.tick - 2;
-    let anchor = physics.history.state_at(tick).unwrap();
+    let anchor = physics.retained.history.state_at(tick).unwrap();
     let network_position = [
         anchor.position.x as f32,
         anchor.position.y as f32 + PLAYER_NETWORK_OFFSET,
@@ -60,6 +60,7 @@ fn correction_preserves_live_fall_distance_while_refreshing_history() {
     assert!(physics.state().unwrap().position.y > before.position.y);
     assert_eq!(
         physics
+            .retained
             .history
             .state_at(before.tick)
             .unwrap()
@@ -101,6 +102,7 @@ fn a_preserved_live_fall_replays_the_same_powder_snow_landing() {
     let mut physics = falling_controller();
     let current = physics.state().unwrap().tick;
     let anchor = physics
+        .retained
         .sample_history
         .iter()
         .find(|sample| sample.tick == current - 2)
@@ -120,7 +122,12 @@ fn a_preserved_live_fall_replays_the_same_powder_snow_landing() {
         .unwrap();
     assert!(physics.state().unwrap().fall_distance() > 2.5);
     assert_eq!(
-        physics.history.state_at(current).unwrap().fall_distance(),
+        physics
+            .retained
+            .history
+            .state_at(current)
+            .unwrap()
+            .fall_distance(),
         0.0
     );
     let snow_y = physics.state().unwrap().position.y.floor() as i32 - 1;
@@ -178,9 +185,8 @@ fn flight_actions_clear_fall_distance_before_movement() {
     let physics = falling_controller();
     let original = physics.state().unwrap().clone();
     let mut state = original.clone();
-    let mut frame = physics.controller_history.back().unwrap().clone();
+    let mut frame = physics.retained.controller_history.back().unwrap().clone();
     let mut modes = ModeTracker::default();
-    let mut anchor = AnchorProbeState::new();
     let mut input = frame.input;
     frame.intent = ModeIntent {
         can_fly: true,
@@ -195,10 +201,10 @@ fn flight_actions_clear_fall_distance_before_movement() {
             frame
                 .prepare(
                     &mut modes,
-                    &mut anchor,
                     sim::MovementEnvironment::default(),
                     &mut state,
                     &mut input,
+                    &mut None,
                     &Air,
                 )
                 .unwrap();

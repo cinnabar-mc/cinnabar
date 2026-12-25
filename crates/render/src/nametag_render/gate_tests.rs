@@ -24,12 +24,15 @@ fn empty_scenes_skip_label_preparation_after_clearing_the_last_records() {
     let mut schedule = bevy::ecs::schedule::Schedule::default();
     schedule.add_systems(prepare_nametags.run_if(nametags_due));
 
-    world.resource_mut::<NametagSceneResource>().records = vec![NametagRecord::default()];
+    world.insert_resource(NametagSceneResource::from(render_model::NametagScene {
+        records: vec![NametagRecord::default()],
+        ..default()
+    }));
     schedule.run(&mut world);
     assert_eq!(world.resource::<NametagGpu>().total, 1);
     assert!(world.run_system_once(nametags_uploaded).unwrap());
 
-    world.resource_mut::<NametagSceneResource>().records.clear();
+    world.insert_resource(NametagSceneResource::default());
     assert!(
         world.run_system_once(nametags_due).unwrap(),
         "the clearing pass still runs"

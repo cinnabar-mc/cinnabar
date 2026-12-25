@@ -1,10 +1,13 @@
 name: CI cache
 
-# Saves dev's Linux Rust and Go caches, the base every pull request restores from, and tests dev on
-# Linux so direct pushes that break it are flagged on the commit that did it. Windows and macOS
-# caches come from ci.yml's full runs on dev; this dispatches one when their inputs change.
-# Runs at most hourly, and only when dev has changed since the last run.
+# Saves main's Linux Rust and Go caches, the base every pull request restores from. ci.yml tests
+# every push to main, so this only builds what the caches keep. Windows and macOS caches come from ci.yml's full runs on main; this dispatches one when their inputs have
+# changed since the last. Runs at most hourly, and only while a commit's caches are unsaved or expired.
 on:
+  # Every merge refreshes the caches; pushes during a run share the next one. GitHub starts few of
+  # the scheduled runs, so those only retry.
+  push:
+    branches: [main]
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
@@ -28,13 +31,14 @@ permissions:
 
 jobs:
   changed:
-    name: Check for new dev commits
+    name: Check for new main commits
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       run: ${{ steps.check.outputs.run }}
-      deps: ${{ steps.check.outputs.deps }}
+      full: ${{ steps.check.outputs.full }}
     steps:
+      - uses: actions/checkout@v6
       - id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,73 +46,36 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.sha }}
+          REF: ${{ github.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          last=$(gh api "repos/$REPO/actions/workflows/ci-cache.yml/runs?branch=$DEFAULT_BRANCH&status=success&per_page=20" \
-            --jq "[.workflow_runs[] | select(.id != $RUN_ID)][0].head_sha // \"\"")
-          run=false deps=false
-          if [ "$EVENT" = workflow_dispatch ] || [ "$last" != "$SHA" ]; then run=true; fi
-          # Inputs to the Windows and macOS cache keys: lockfiles, toolchain and these workflows.
-          # An unknown or unreachable last commit counts as changed.
-          if [ "$run" = true ]; then
-            files=Cargo.lock
-            if [ -n "$last" ]; then
-              files=$(gh api --paginate "repos/$REPO/compare/$last...$SHA?per_page=100" --jq '.files[].filename') || files=Cargo.lock
-            fi
-            if grep -qE '^(Cargo\.lock|rust-toolchain\.toml|(.*/)?go\.(sum|work\.sum)|\.github/workflows/ci(-cache)?\.yml|\.github/actions/.*)$' <<<"$files"; then
-              deps=true
-            fi
-          fi
-          { echo "run=$run"; echo "deps=$deps"; } >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/ci_cache_plan.py
 
   full:
-    name: Dispatch full CI on dev
+    name: Dispatch full CI on main
     needs: changed
-    if: needs.changed.outputs.deps == 'true'
+    if: needs.changed.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
-      contents: read
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           REF: ${{ github.ref_name }}
-        run: |
-          # Dispatch uses the branch's current tip, which may have advanced since this warmer began.
-          sha=$(gh api "repos/$REPO/commits/$REF" --jq '.sha')
-          covered=$(gh api --paginate "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$sha&branch=$REF&per_page=100" \
-            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")
-              | select(.conclusion == "success" or .status == "queued" or .status == "in_progress"
-                or .status == "requested" or .status == "waiting" or .status == "pending")] | length' \
-            | awk '{ total += $1 } END { print total + 0 }')
-          if [ "$covered" -eq 0 ]; then
-            gh workflow run ci.yml --repo "$REPO" --ref "$REF"
-          else
-            echo "Full CI already passed or is pending on $sha; skipping dispatch."
-          fi
+        run: gh workflow run ci.yml --repo "$REPO" --ref "$REF"
 
-  linux:
+  go:
     permissions:
       contents: read
       actions: write
     needs: changed
     if: needs.changed.outputs.run == 'true'
-    name: Warm and test Linux
+    name: Warm Linux Go
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@1.99.0
-        with:
-          components: rustfmt, clippy
-      - name: Restore Rust build cache
-        id: rust-cache
-        uses: ./.github/actions/build-cache
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
       - uses: actions/setup-go@v6
         with:
           go-version: 'stable'
@@ -121,11 +88,98 @@ jobs:
       - name: Warm Go caches
         run: |
           go build -trimpath -ldflags "$(bash packaging/common/core-ldflags.sh)" -o "$RUNNER_TEMP/bedrock-core" ./core/cmd/bedrock-core
-          go test -run '^$' ./core/...
-          go -C tools/registrygen test -run '^$' ./...
-          for module in chunkfix localserver bedsimtrace; do
-            GOWORK=off go -C "tools/$module" test -run '^$' ./...
-          done
+          warm() {
+            go test "$@" -run '^$' ./core/...
+            go -C tools/registrygen test "$@" -run '^$' ./...
+            for module in chunkfix localserver bedsimtrace; do
+              GOWORK=off go -C "tools/$module" test "$@" -run '^$' ./...
+            done
+          }
+          warm
+          # ci.yml's Linux tests use the race detector.
+          warm -race
+          # ci.yml's staticcheck step installs the same version.
+          GOBIN="$RUNNER_TEMP" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+      - name: Save Go build cache
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        uses: ./.github/actions/build-cache
+        with:
+          phase: save
+          language: go
+          key: ${{ steps.go-cache.outputs.key }}
+          bucket: ${{ steps.go-cache.outputs.bucket }}
+          paths: ${{ steps.go-cache.outputs.paths }}
+
+  # Small jobs restore only what they build, not the whole workspace's cache.
+  lanes:
+    permissions:
+      contents: read
+      actions: write
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    name: Warm Linux ${{ matrix.lane }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # What ci.yml's preflight job runs.
+          - lane: preflight-ci
+            builds: |
+              -p devtool
+              -p architecture
+          # What ci.yml's Go tests run.
+          - lane: go-fixtures-ci
+            builds: |
+              -p asset-compiler --bin registryc
+              -p cinnabar-cxb
+              -p experience-runtime
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: ./.github/actions/build-cache
+        with:
+          lane: ${{ matrix.lane }}
+      # Built one at a time, as ci.yml does: together they would unify features differently.
+      - name: Build
+        env:
+          BUILDS: ${{ matrix.builds }}
+        run: |
+          while read -r -a selection; do
+            cargo build "${selection[@]}" --locked --message-format json-render-diagnostics
+          done <<< "${BUILDS%$'\n'}" >> "$RUNNER_TEMP/cargo-units.jsonl"
+      - name: Save ${{ matrix.lane }} build cache
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: ./.github/actions/build-cache
+        with:
+          phase: save
+          lane: ${{ matrix.lane }}
+          key: ${{ steps.rust-cache.outputs.key }}
+          bucket: ${{ steps.rust-cache.outputs.bucket }}
+          paths: ${{ steps.rust-cache.outputs.paths }}
+          cargo-messages: ${{ format('{0}/cargo-units.jsonl', runner.temp) }}
+
+  linux:
+    permissions:
+      contents: read
+      actions: write
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    name: Warm Linux Rust
+    runs-on: ubuntu-latest
+    # A build without a cache can take more than an hour on a slower runner.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          components: rustfmt, clippy
+      - name: Restore Rust build cache
+        id: rust-cache
+        uses: ./.github/actions/build-cache
       - name: Install Linux desktop development libraries
         run: |
           sudo apt-get update
@@ -142,40 +196,29 @@ jobs:
       - continue-on-error: true
         run: |
           {
-            cargo clippy -p render --features enhanced --all-targets --locked --message-format json-render-diagnostics -- -D warnings
-            cargo clippy -p cinnabar --features enhanced,developer-control,tracy --locked --message-format json-render-diagnostics -- -D warnings
+            cargo clippy -p cinnabar --no-default-features --locked --message-format json-render-diagnostics -- -D warnings
+            cargo clippy -p cinnabar --features developer-control,tracy --locked --message-format json-render-diagnostics -- -D warnings
             cargo clippy -p cinnabar --features reports --tests --locked --message-format json-render-diagnostics -- -D warnings
           } >> "$RUNNER_TEMP/cargo-units.jsonl"
+      # The cache leaves out linked test binaries, so build only the libraries tests link. A doc test
+      # build selects the same features as a test build, dev-dependencies included. `--list` runs none
+      # of the examples, which could write beside tracked sources and make the save refuse the build.
       - continue-on-error: true
         run: >-
-          cargo test -p cinnabar --features developer-control --lib --locked --no-run
-          --message-format json-render-diagnostics >> "$RUNNER_TEMP/cargo-units.jsonl"
-      - name: Build Rust tests
-        id: build-tests
+          cargo test -p cinnabar --features developer-control --doc --locked
+          --message-format json-render-diagnostics -- --list >> "$RUNNER_TEMP/cargo-units.jsonl"
+      - name: Build the libraries Rust tests link
+        id: build-libraries
         run: >-
-          cargo nextest run --workspace --locked --no-run
-          --cargo-message-format json-render-diagnostics >> "$RUNNER_TEMP/cargo-units.jsonl"
-      - name: Test Rust workspace
-        run: cargo nextest run --workspace --locked --no-fail-fast
-      - name: Test Rust doc examples
-        run: cargo test --doc --workspace --locked
+          cargo test --doc --workspace --locked
+          --message-format json-render-diagnostics -- --list >> "$RUNNER_TEMP/cargo-units.jsonl"
+      # A failed save fails the job, which is how the check above knows to warm this commit again.
       - name: Save Rust build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-        continue-on-error: true
         uses: ./.github/actions/build-cache
         with:
           phase: save
           key: ${{ steps.rust-cache.outputs.key }}
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
-          cargo-messages: ${{ steps.build-tests.outcome == 'success' && format('{0}/cargo-units.jsonl', runner.temp) || '' }}
-      - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-        continue-on-error: true
-        uses: ./.github/actions/build-cache
-        with:
-          phase: save
-          language: go
-          key: ${{ steps.go-cache.outputs.key }}
-          bucket: ${{ steps.go-cache.outputs.bucket }}
-          paths: ${{ steps.go-cache.outputs.paths }}
+          cargo-messages: ${{ steps.build-libraries.outcome == 'success' && format('{0}/cargo-units.jsonl', runner.temp) || '' }}

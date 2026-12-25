@@ -29,7 +29,10 @@ fn settings_fixture() -> (App, Entity, MenuAction, Vec2, CapturedMenuSounds) {
             .definition()
             .index,
     ));
-    let value = menu.settings_options.value(SettingId::CameraShake);
+    let value = menu
+        .preferences
+        .settings_options
+        .value(SettingId::CameraShake);
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let sounds = presentation.capture_menu_press_sounds();
@@ -46,7 +49,7 @@ fn settings_fixture() -> (App, Entity, MenuAction, Vec2, CapturedMenuSounds) {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -129,6 +132,7 @@ fn touch(app: &mut App, window: Entity, position: Vec2, phase: TouchPhase) {
 fn camera_shake(app: &App) -> i32 {
     app.world()
         .resource::<MenuRuntime>()
+        .preferences
         .settings_options
         .value(SettingId::CameraShake)
 }

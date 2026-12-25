@@ -375,6 +375,28 @@ mod tests {
         assert_eq!(items.components.len(), 1);
     }
 
+    /// Icon compilation keeps the last key per identifier, so a guess must not follow the icon.
+    #[test]
+    fn an_iconless_alias_does_not_replace_the_declared_icon_of_its_identifier() {
+        let declared = component_item("custom_blade");
+        let iconless = ItemData {
+            item_id: wire::I16LE(6),
+            item_component_data: wire::NetworkNbt(bytes::Bytes::from_static(&[10, 0, 0])),
+            ..declared.clone()
+        };
+        for item_data in [
+            vec![declared.clone(), iconless.clone()],
+            vec![iconless, declared],
+        ] {
+            let items = StartupItems::from_wire(&ItemRegistry { item_data });
+            assert_eq!(items.registry.as_ref().unwrap().entries.len(), 2);
+            assert_eq!(
+                items.icon_keys.as_ref(),
+                &[(Arc::from("test:sword"), Arc::from("custom_blade"))]
+            );
+        }
+    }
+
     #[test]
     fn a_reused_registry_id_belongs_to_the_later_item() {
         let items =

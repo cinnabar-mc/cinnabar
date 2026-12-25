@@ -109,8 +109,10 @@ the original offer, experiments, encryption and download timing are not reproduc
 Other pre-StartGame packets and all packets from StartGame onward are retained.
 Cache-enabled LevelChunk and SubChunk packets are rejected before the listener opens:
 the capture does not include the original client's pre-existing blob store. Terrain
-packets whose cache mode cannot be decoded are also rejected. Use an uncached session
-for terrain replay.
+packets whose cache mode cannot be decoded are also rejected. The client turns its chunk
+blob cache off for every session it captures, so those captures hold complete chunks.
+`CINNABAR_DISABLE_CHUNK_CACHE=1` turns it off without a capture; use it when something else
+records the session.
 
 Exactly one StartGame is required. This exercises archive handoff and session
 setup, but does not prove fidelity of the original server's login handshake.

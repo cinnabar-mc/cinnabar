@@ -50,7 +50,7 @@ fn selected_food() -> (client_state::PlayerRuntime, WorldStream, UiRuntime) {
 #[test]
 fn consumption_animation_survives_pending_backing_transport() {
     let (mut player, stream, _) = selected_food();
-    let duration = super::super::selection::consume_ticks(&player, &stream);
+    let duration = super::super::selection::consume_ticks(&player, stream.authority());
     assert_eq!(duration, Some(CONSUMPTION_TICKS));
     player
         .inventory
@@ -58,9 +58,9 @@ fn consumption_animation_survives_pending_backing_transport() {
         .begin_world_drop(2, Some(1))
         .unwrap();
     assert_eq!(player.selected_stack().unwrap().count, 1);
-    assert!(selected_air_use(&player, &stream).is_none());
+    assert!(selected_air_use(&player, stream.authority()).is_none());
     assert_eq!(
-        super::super::selection::consume_ticks(&player, &stream),
+        super::super::selection::consume_ticks(&player, stream.authority()),
         duration
     );
 }
@@ -71,9 +71,9 @@ fn consumption_animation_classifies_the_presented_stack() {
     open_screen(&mut player, &mut ui);
     ui.inventory_ledger_mut(&mut player).begin_click(2).unwrap();
     assert!(player.selected_stack().is_none());
-    assert!(selected_air_use(&player, &stream).is_some());
+    assert!(selected_air_use(&player, stream.authority()).is_some());
     assert_eq!(
-        super::super::selection::consume_ticks(&player, &stream),
+        super::super::selection::consume_ticks(&player, stream.authority()),
         None
     );
 }
@@ -133,14 +133,13 @@ fn world_backing_ammunition_ignores_screen_only_arrow_changes() {
         assert_eq!(
             super::super::selection::needs_met(
                 &player,
-                &stream,
-                &ui,
+                stream.authority(),
                 assets::item_use::ItemUseRequirement::Arrow
             ),
             backing_arrow
         );
         assert_eq!(
-            loading_projectile(&player, &stream, &ui, false),
+            loading_projectile(&player, stream.authority(), false),
             backing_arrow.then_some(assets::item_use::ItemProjectileRole::Arrow)
         );
     }
@@ -253,7 +252,8 @@ fn world_backing_riptide_damage_does_not_follow_a_replacement_overlay() {
             Some(cursor_damage)
         );
         let selected =
-            super::super::selection::selected_riptide_use(&player, &stream, true).unwrap();
+            super::super::selection::selected_riptide_use(&player, stream.authority(), true)
+                .unwrap();
         assert_eq!(selected.level, 1);
         assert_eq!(selected.usable, !backing_broken);
     }
@@ -294,7 +294,7 @@ fn world_backing_riptide_uses_signed_damage_values_from_integer_tags() {
             trident(201, damage),
         );
         assert_eq!(
-            super::super::selection::selected_riptide_use(&player, &stream, true)
+            super::super::selection::selected_riptide_use(&player, stream.authority(), true)
                 .unwrap()
                 .usable,
             usable,
@@ -336,10 +336,7 @@ fn world_backing_charge_does_not_replace_presented_crossbow_identity() {
     write_cell(ledger, protocol::UI_INVENTORY_WINDOW_ID, 0, shown);
     ledger.begin_click(2).unwrap();
     assert!(
-        runtime
-            .selected_projectile(&player, &ui)
-            .flatten()
-            .is_some(),
+        runtime.selected_projectile(&player).flatten().is_some(),
         "backing charge remains owned"
     );
     let input = runtime.render_input(&player, &stream, &ui, 37, 0.0);

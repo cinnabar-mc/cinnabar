@@ -8,7 +8,7 @@ use std::{
 };
 
 use assets::RuntimeFontCatalog;
-use json_ui::{AsepriteFrame, LayoutEnv, TextureMeta, TextureSource};
+use json_ui::{AsepriteSheet, LayoutEnv, TextureMeta, TextureSource};
 use ui::{FONT_DESIGN_PIXEL_TEXELS, TextLayoutCache};
 
 use super::{FormEngine, text_paint::Measure};
@@ -17,7 +17,7 @@ use crate::{text_metrics::TextMetrics, textures::Textures};
 /// A detached translation lookup that can be read by the layout worker.
 pub type Translate = dyn Fn(&str) -> Option<Arc<str>> + Send + Sync;
 
-type Frames = Option<Arc<[AsepriteFrame]>>;
+type Frames = Option<Arc<AsepriteSheet>>;
 
 /// Immutable text resources for a layout that must not borrow live presentation state.
 pub struct LayoutResources {
@@ -69,7 +69,7 @@ impl<T> TextureSource for WorkerTextures<T> {
     }
 
     /// Retains immutable animation sidecars without sharing the engine's atlas lock.
-    fn aseprite_frames(&self, path: &str) -> Option<Arc<[AsepriteFrame]>> {
+    fn aseprite_sheet(&self, path: &str) -> Option<Arc<AsepriteSheet>> {
         if let Some(value) = self.frames.borrow().get(path) {
             return value.clone();
         }
@@ -175,7 +175,7 @@ impl<T: Send + 'static> LayoutTask<T> {
                 let _ = reply.send(view.texture(&path));
             }
             Event::Frames(path, reply) => {
-                let _ = reply.send(view.aseprite_frames(&path));
+                let _ = reply.send(view.aseprite_sheet(&path));
             }
             Event::Done(_) => unreachable!(),
         }

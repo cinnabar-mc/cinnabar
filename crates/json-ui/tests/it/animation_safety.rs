@@ -32,7 +32,9 @@ fn program(graph: AnimGraph) -> Arc<ControlAnims> {
         disable_fast_forward: false,
         reset_name: Some("reset".into()),
         has_sprite: true,
-        layout_authoritative: true,
+        render_texture: None,
+        size_motion: Default::default(),
+        offset_motion: Default::default(),
     })
 }
 

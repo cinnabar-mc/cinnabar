@@ -324,7 +324,7 @@ fn assert_model(
         actual.vertices == expected.vertices,
         "wrong selected mesh for {name}"
     );
-    let page = &ui.textures.pages()[actual.source.page as usize];
+    let page = &ui.images.textures.pages()[actual.source.page as usize];
     let offset = (actual.source.uv[1] as usize * page.dimensions()[0] as usize
         + actual.source.uv[0] as usize)
         * 4;
@@ -556,7 +556,7 @@ fn shield_stack_patterns_select_distinct_inventory_artwork() {
         restored, decorated,
         "selecting a plain shield must restore its base sheet"
     );
-    let page = &ui.textures.pages()[restored.page as usize];
+    let page = &ui.images.textures.pages()[restored.page as usize];
     let at =
         (restored.uv[1] as usize * page.dimensions()[0] as usize + restored.uv[0] as usize) * 4;
     assert_eq!(&page.pixels()[at..at + 4], &[210, 70, 40, 255]);

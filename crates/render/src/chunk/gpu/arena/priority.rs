@@ -2,32 +2,82 @@ use super::*;
 use crate::chunk::queue::{RetainedUploadPriorities, upload_distance_key};
 use std::cmp::Reverse;
 
-type UploadOrder = (Reverse<bool>, i128, Reverse<bool>, u32, SubChunkKey);
+type UploadOrder = (Reverse<bool>, i128, u32, SubChunkKey);
 
-/// Keeps distance buckets across frames while aging only changes scheduling tiers.
-#[derive(Default)]
-pub(super) struct GpuUpdatePriorities {
-    camera: Option<[u32; 3]>,
-    order: RetainedUploadPriorities<Entity, UploadOrder>,
-    #[cfg(test)]
-    distance_evaluations: usize,
+/// The camera that orders terrain uploads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::chunk) struct UploadView {
+    position: Vec3,
+    forward: Option<Vec3>, // `None` orders by distance alone
 }
 
-/// Returns the original total order, retaining unchanged buckets and camera distances.
+impl UploadView {
+    /// Directions per axis unit; small turns between them keep every retained rank.
+    const DIRECTION_STEPS: f32 = 8.0;
+
+    /// Orders uploads for a camera looking along `forward`.
+    pub(in crate::chunk) fn new(position: Vec3, forward: Vec3) -> Self {
+        Self {
+            position,
+            forward: Some(
+                (forward * Self::DIRECTION_STEPS)
+                    .round()
+                    .normalize_or_zero(),
+            ),
+        }
+    }
+
+    /// Squared distance, doubled more than 60 degrees off the view axis and quadrupled behind the
+    /// camera. Terrain at the player's feet still precedes the horizon, whichever way they face.
+    fn rank(self, key: SubChunkKey) -> f32 {
+        let distance = ChunkUploadPriority::from_camera(key, self.position).distance_squared();
+        let Some(forward) = self.forward else {
+            return distance;
+        };
+        let center = Vec3::from_array(chunk_origin(key).map(|axis| axis as f32 + 8.0));
+        let along = (center - self.position).dot(forward);
+        if along < -8.0 {
+            distance * 4.0
+        } else if along < 0.5 * distance.sqrt() {
+            distance * 2.0
+        } else {
+            distance
+        }
+    }
+}
+
+impl From<Vec3> for UploadView {
+    fn from(position: Vec3) -> Self {
+        Self {
+            position,
+            forward: None,
+        }
+    }
+}
+
+/// Keeps rank buckets across frames while aging only changes scheduling tiers.
+#[derive(Default)]
+pub(super) struct GpuUpdatePriorities {
+    view: Option<UploadView>,
+    order: RetainedUploadPriorities<Entity, UploadOrder>,
+    #[cfg(test)]
+    rank_evaluations: usize,
+}
+
+/// Orders urgent, then starved, then best-ranked updates, retaining unchanged buckets and ranks.
 pub(super) fn plan_updates(
     candidates: Vec<GpuUpdateCandidate>,
     allocations: &HashMap<Entity, ArenaAllocation>,
-    camera_position: Vec3,
+    view: UploadView,
     active_tint_identity: ChunkBiomeTintIdentity,
     fairness: &GpuUpdateFairness,
 ) -> Vec<Entity> {
     let mut priorities = fairness.priorities.lock().unwrap();
-    let camera = camera_position.to_array().map(f32::to_bits);
-    let camera_unchanged = priorities.camera == Some(camera);
-    priorities.camera = Some(camera);
+    let view_unchanged = priorities.view == Some(view);
+    priorities.view = Some(view);
     #[cfg(test)]
     {
-        priorities.distance_evaluations = 0;
+        priorities.rank_evaluations = 0;
     }
     priorities.order.begin();
     for candidate in candidates {
@@ -44,17 +94,15 @@ pub(super) fn plan_updates(
         let cached = priorities
             .order
             .priority(candidate.entity)
-            .filter(|order| camera_unchanged && order.4 == candidate.key);
-        let distance = if let Some(order) = cached {
-            order.3
+            .filter(|order| view_unchanged && order.3 == candidate.key);
+        let rank = if let Some(order) = cached {
+            order.2
         } else {
             #[cfg(test)]
             {
-                priorities.distance_evaluations += 1;
+                priorities.rank_evaluations += 1;
             }
-            upload_distance_key(
-                ChunkUploadPriority::from_camera(candidate.key, camera_position).distance_squared(),
-            )
+            upload_distance_key(view.rank(candidate.key))
         };
         let age = fairness.wait_age(candidate.entity);
         // Birth frames retain oldest-first order without rekeying every starved waiter each frame.
@@ -71,8 +119,7 @@ pub(super) fn plan_updates(
             (
                 Reverse(candidate.priority.is_urgent() || fairness.is_urgent(candidate.entity)),
                 birth,
-                Reverse(age >= GPU_UPDATE_OVERDUE_FRAMES),
-                distance,
+                rank,
                 candidate.key,
             ),
         );

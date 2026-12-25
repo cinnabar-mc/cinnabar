@@ -17,6 +17,7 @@ ui = { path = "../../crates/ui" }
 wit-parser.workspace = true
 
 [dev-dependencies]
+semantic-input = { path = "../../crates/input" }
 tempfile = "=3.27.0"
 
 [lints]

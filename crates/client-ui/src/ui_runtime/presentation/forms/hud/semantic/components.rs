@@ -97,8 +97,6 @@ pub(super) fn sidebar_model(scoreboard: &PresentedScoreboard) -> Sidebar {
                 (bounded_visible_text(&row.label).to_owned(), score)
             })
             .collect(),
-        background_opacity: super::super::SIDEBAR_OPACITY,
-        title_background_opacity: super::super::SIDEBAR_TITLE_OPACITY,
     }
 }
 

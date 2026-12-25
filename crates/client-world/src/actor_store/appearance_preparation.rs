@@ -41,9 +41,9 @@ impl ActorStore {
             return;
         }
         self.animation.begin_skin_preparation();
-        let ready = &mut self.ready_appearances;
+        let ready = &mut self.roster.ready_appearances;
         ready.profiles.retain(|uuid, profile| {
-            let present = self.players.get(uuid).or_else(|| self.unlisted_players.get(uuid))
+            let present = self.roster.players.get(uuid).or_else(|| self.roster.unlisted_players.get(uuid))
                 .is_some_and(|current| current.unique_id == profile.unique_id)
                 && self.unique_to_runtime.get(&profile.unique_id)
                     .and_then(|runtime| self.actors.get(runtime))
@@ -71,9 +71,10 @@ impl ActorStore {
                 continue;
             };
             let Some(profile) = self
+                .roster
                 .players
                 .get(uuid)
-                .or_else(|| self.unlisted_players.get(uuid))
+                .or_else(|| self.roster.unlisted_players.get(uuid))
                 .filter(|profile| profile.unique_id == actor.unique_id)
             else {
                 continue;
@@ -100,7 +101,7 @@ impl ActorStore {
                 .bytes
                 .saturating_sub(previous.map_or(0, |p| retained_skin_bytes(&p.skin)))
                 .saturating_add(retained_skin_bytes(&profile.skin));
-            if bytes > self.max_player_skin_bytes {
+            if bytes > self.roster.max_player_skin_bytes {
                 continue;
             }
             ready.bytes = bytes;
@@ -124,11 +125,11 @@ impl ActorStore {
 
     /// Newly pending appearances have no drawable body or hand until the matching model is ready.
     pub(super) fn appearance_ready(&self, actor: &super::ActorSnapshot) -> bool {
-        self.ready_appearances.admits(
+        self.roster.ready_appearances.admits(
             actor,
             self.animation.has_skin_preparation(),
-            &self.players,
-            &self.unlisted_players,
+            &self.roster.players,
+            &self.roster.unlisted_players,
         )
     }
 }
@@ -145,6 +146,7 @@ fn geometry_source(profile: &PlayerProfile) -> Option<&Arc<render_api::SkinGeome
 fn same_profile_allocation(a: &PlayerProfile, b: &PlayerProfile) -> bool {
     let PlayerProfile {
         unique_id: a_id,
+        listed_unique_id: _,
         username: a_name,
         verified: a_verified,
         xuid: _,
@@ -152,6 +154,7 @@ fn same_profile_allocation(a: &PlayerProfile, b: &PlayerProfile) -> bool {
     } = a;
     let PlayerProfile {
         unique_id: b_id,
+        listed_unique_id: _,
         username: b_name,
         verified: b_verified,
         xuid: _,

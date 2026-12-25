@@ -6,7 +6,7 @@ use crate::movement::speed_authority::{EffectiveMovementSpeed, LocalMovementSpee
 impl LocalPhysicsController {
     /// Returns the modifier state after the latest completed tick.
     pub(in crate::movement) fn latest_movement_speed(&self) -> Option<EffectiveMovementSpeed> {
-        Some(self.controller_history.back()?.speed)
+        Some(self.retained.controller_history.back()?.speed)
     }
 
     /// Publishes replay and pending speed edits before overlaying newer live sprint metadata.

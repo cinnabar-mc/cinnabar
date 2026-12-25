@@ -23,11 +23,6 @@ pub(crate) struct NametagOverlay;
 #[derive(Resource)]
 pub(super) struct Installed;
 
-/// Graded and pack views keep labels outside every world colour effect.
-pub(crate) fn enabled(enhanced: bool, pack: bool) -> bool {
-    (render_model::enhanced_rendering_enabled() && enhanced) || (pack)
-}
-
 /// Installs the label overlay before the HUD, after world post-processing and hands.
 pub(super) fn install_graph(world: &mut World) {
     if world.contains_resource::<Installed>() {
@@ -47,7 +42,6 @@ pub(super) fn install_graph(world: &mut World) {
                 .after(crate::mod_render::ModPassLabel)
                 .after(crate::mod_render::composition::ModCompositionLabel)
                 .before(crate::ui_render::UiOverlayLabel)
-                .before(crate::ui_render::overlay::UiOverlayPostLabel)
                 .before(bevy::core_pipeline::upscaling::upscaling),
             );
         })
@@ -78,32 +72,29 @@ type OverlayView = (
     &'static ViewTarget,
     &'static ViewDepthStencilTexture,
     &'static Msaa,
-    Has<render_scene::EnhancedRendering>,
     Has<render_scene::shaderpack::ShaderPackRendering>,
     Option<&'static Overlay>,
 );
 
-/// Releases the layer of views that left Enhanced rendering and shader packs. Runs every frame,
-/// apart from label preparation, so a layer is released while no label is drawn.
+/// Releases the layer of views that left shader packs. Runs every frame, apart from label
+/// preparation, so a layer is released while no label is drawn.
 pub(super) fn release_disabled(
     mut commands: Commands,
     views: Query<
+        Entity,
         (
-            Entity,
-            Has<render_scene::EnhancedRendering>,
-            Has<render_scene::shaderpack::ShaderPackRendering>,
+            With<Overlay>,
+            Without<render_scene::shaderpack::ShaderPackRendering>,
         ),
-        With<Overlay>,
     >,
 ) {
-    for (entity, enhanced, pack) in &views {
-        if !enabled(enhanced, pack) {
-            commands.entity(entity).remove::<Overlay>();
-        }
+    for entity in &views {
+        commands.entity(entity).remove::<Overlay>();
     }
 }
 
-/// Prepares each opted-in view before its first label, retaining unchanged GPU resources.
+/// Prepares each shader-pack view before its first label, retaining unchanged GPU resources. Pack
+/// views keep labels outside every world colour effect.
 pub(super) fn prepare(
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -111,8 +102,8 @@ pub(super) fn prepare(
     mut failed: Local<crate::gpu_allocation::FailedRequests<(Extent3d, TextureFormat, u32)>>,
 ) {
     failed.retain(|view| views.contains(view));
-    for (entity, target, depth, msaa, enhanced, pack, overlay) in &views {
-        if !enabled(enhanced, pack) {
+    for (entity, target, depth, msaa, pack, overlay) in &views {
+        if !pack {
             continue;
         }
         if overlay.is_some_and(|overlay| {
@@ -205,7 +196,6 @@ type OverlayQuery = (
     &'static ViewTarget,
     &'static Overlay,
     &'static ViewDepthStencilTexture,
-    Has<render_scene::EnhancedRendering>,
     Has<render_scene::shaderpack::ShaderPackRendering>,
 );
 
@@ -216,8 +206,8 @@ fn draw(
     mut context: RenderContext,
 ) -> Result {
     let entity = query.entity();
-    let (camera, resolution, view, target, overlay, depth, enhanced, pack) = query.into_inner();
-    if !enabled(enhanced, pack) {
+    let (camera, resolution, view, target, overlay, depth, pack) = query.into_inner();
+    if !pack {
         return Ok(());
     }
     let Some(draw) = super::draw_function(world) else {

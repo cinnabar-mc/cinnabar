@@ -1,18 +1,48 @@
 use super::*;
 
-/// Per-view pipeline, frustum-culled draws and bind group, rebuilt only when inputs change.
+/// Frustum-culled draws sharing one pipeline.
+pub(in crate::far_terrain) struct FarBatch {
+    pub(in crate::far_terrain) pipeline: CachedRenderPipelineId,
+    pub(in crate::far_terrain) draws: Vec<FarDraw>,
+}
+
+impl FarBatch {
+    pub(super) const fn new(pipeline: CachedRenderPipelineId) -> Self {
+        Self {
+            pipeline,
+            draws: Vec::new(),
+        }
+    }
+}
+
+/// Per-view draws by pipeline and their bind group, rebuilt only when inputs change.
 #[derive(Component)]
 pub(crate) struct FarTerrainView {
-    pub(in crate::far_terrain) pipeline: CachedRenderPipelineId,
-    pub(in crate::far_terrain) visible: Vec<FarDraw>,
+    pub(in crate::far_terrain) steady: FarBatch,
+    /// Tiles whose depth rank needs fragment depth.
+    pub(in crate::far_terrain) handoff: FarBatch,
+    /// Water, ice and glass of the tiles above, farthest first.
+    pub(in crate::far_terrain) translucent: FarBatch,
+    /// Whether `translucent` blends encoded colour.
+    pub(in crate::far_terrain) gamma: bool,
     pub(in crate::far_terrain) bind_group: Option<(BindGroupKey, BindGroup)>,
 }
 
 impl FarTerrainView {
     /// Drops the draws and the bind group, which would otherwise keep released storage alive.
     pub(in crate::far_terrain) fn release(&mut self) {
-        self.visible.clear();
+        self.clear_draws();
         self.bind_group = None;
+    }
+
+    fn clear_draws(&mut self) {
+        self.steady.draws.clear();
+        self.handoff.draws.clear();
+        self.translucent.draws.clear();
+    }
+
+    pub(in crate::far_terrain) fn is_empty(&self) -> bool {
+        self.steady.draws.is_empty() && self.handoff.draws.is_empty()
     }
 }
 
@@ -38,9 +68,9 @@ type FarViews<'w, 's> = Query<
     With<Camera3d>,
 >;
 
-/// Culls tiles to each view's frustum and keeps its pipeline and bind group current. Shader
-/// pack cameras whose pack draws terrain get no tiles: the pack shows its own sky and fog
-/// beyond its terrain.
+/// Culls tiles to each view's frustum and keeps its pipelines and bind group current. Cameras
+/// of a shader pack that did not opt in get no tiles: the pack shows its own sky and fog beyond
+/// its terrain.
 pub(crate) fn prepare_far_terrain_views(
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -73,38 +103,54 @@ pub(crate) fn prepare_far_terrain_views(
         mask: gpu.mask.id(),
     };
     for (entity, view, msaa, scene, state) in &mut views {
-        let pipeline = gpu.pipeline(&cache, scene.format(), msaa.samples());
+        let gamma = FarPass::blends_gamma(scene.format(), *msaa);
+        let [steady, handoff, translucent] = [
+            FarPass::Steady,
+            FarPass::Fading,
+            FarPass::Translucent { gamma },
+        ]
+        .map(|pass| gpu.pipeline(&cache, scene.format(), msaa.samples(), pass));
         let mut state = match state {
             Some(state) => state,
             None => {
                 commands.entity(entity).insert(FarTerrainView {
-                    pipeline,
-                    visible: Vec::new(),
+                    steady: FarBatch::new(steady),
+                    handoff: FarBatch::new(handoff),
+                    translucent: FarBatch::new(translucent),
+                    gamma,
                     bind_group: None,
                 });
                 continue;
             }
         };
-        state.pipeline = pipeline;
+        let state = &mut *state;
+        state.steady.pipeline = steady;
+        state.handoff.pipeline = handoff;
+        state.translucent.pipeline = translucent;
+        state.gamma = gamma;
         let clip_from_world = view
             .clip_from_world
             .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
         let frustum = Frustum(bevy::shape::ViewFrustum::from_clip_from_world(
             &clip_from_world,
         ));
-        state.visible.clear();
-        if pack.replaces(entity, |drawn| drawn.terrain) {
+        state.clear_draws();
+        if pack.replaces(entity, |drawn| drawn.far_terrain) {
             continue;
         }
-        state.visible.extend(
-            gpu.draws
-                .iter()
-                .filter(|draw| {
-                    frustum.intersects_obb(&draw.bounds, &Affine3A::IDENTITY, true, false)
-                })
-                .cloned(),
+        // An uncompiled transition variant must never drop a tile: steady still covers.
+        let compiled = cache.get_render_pipeline(handoff).is_some();
+        gpu.batch_draws(
+            |draw| frustum.intersects_obb(&draw.bounds, &Affine3A::IDENTITY, true, false),
+            &mut state.steady.draws,
+            compiled.then_some(&mut state.handoff.draws),
         );
-        if state.visible.is_empty()
+        FarTerrainGpu::batch_translucent(
+            state.steady.draws.iter().chain(&state.handoff.draws),
+            view.world_from_view.translation(),
+            &mut state.translucent.draws,
+        );
+        if state.is_empty()
             || state
                 .bind_group
                 .as_ref()

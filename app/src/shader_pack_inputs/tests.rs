@@ -82,7 +82,9 @@ fn failed_packs_track_only_the_dimension() {
             block_network_ids_are_hashes: false,
         })
     };
-    app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream(SkyKind::Nether));
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream(SkyKind::Nether));
     app.update();
     let inputs = app.world().resource::<ShaderPackFrameInputs>();
     assert_eq!(inputs.frame_time_counter, None, "no full sampling");
@@ -92,7 +94,7 @@ fn failed_packs_track_only_the_dimension() {
         "dimension tracked"
     );
 
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    drop(app.world_mut().resource_mut::<ClientWorld>().end_session());
     app.insert_resource(AtmosphereFrame::default());
     for status in [
         ShaderPackStatus::Failed {
@@ -108,7 +110,9 @@ fn failed_packs_track_only_the_dimension() {
             SkyKind::Nether as i32,
         );
     }
-    app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream(SkyKind::End));
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream(SkyKind::End));
     app.update();
     assert_eq!(
         app.world().resource::<ShaderPackFrameInputs>().dimension,
@@ -148,13 +152,10 @@ fn java_meshing_toggle_discards_old_uploads_and_preserves_removals() {
         block_network_ids_are_hashes: false,
     });
     let mut app = App::new();
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    })
-    .init_resource::<ChunkRenderQueue>()
-    .insert_resource(ShaderPackStatus::Ready("test".into()))
-    .add_systems(Update, mesh_like_java_for_shader_packs);
+    app.insert_resource(ClientWorld::with_stream(stream))
+        .init_resource::<ChunkRenderQueue>()
+        .insert_resource(ShaderPackStatus::Ready("test".into()))
+        .add_systems(Update, mesh_like_java_for_shader_packs);
     let upload = world::SubChunkKey::new(0, 0, 0, 0);
     let removal = world::SubChunkKey { x: 1, ..upload };
     for status in [
@@ -350,6 +351,7 @@ fn eye_medium_uses_iris_codes() {
     assert_eq!(eye_medium(CameraMedium::Air), 0);
     assert_eq!(eye_medium(CameraMedium::Water), 1);
     assert_eq!(eye_medium(CameraMedium::Lava), 2);
+    assert_eq!(eye_medium(CameraMedium::PowderSnow), 3);
 }
 
 #[test]

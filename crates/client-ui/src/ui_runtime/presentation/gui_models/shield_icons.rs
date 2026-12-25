@@ -196,7 +196,7 @@ impl UiPresentationRuntime {
         base: Option<&assets::EquipmentTexture>,
     ) -> Option<Image> {
         let source = self.gui_models.sources.shield.as_ref()?;
-        let startup = self.equipment_catalog.as_deref()?;
+        let startup = self.preview.equipment_catalog.as_deref()?;
         let active = self.gui_models.pack_equipment.source.as_deref();
         let base = base.unwrap_or_else(|| {
             active
@@ -213,7 +213,7 @@ impl UiPresentationRuntime {
             appearance.clone(),
             source,
             base,
-            (self.textures.dynamic_start() + render_model::UI_SHIELD_PAGE_OFFSET) as u16,
+            (self.images.textures.dynamic_start() + render_model::UI_SHIELD_PAGE_OFFSET) as u16,
             |path| {
                 active
                     .and_then(|catalog| catalog.texture(path))
@@ -284,7 +284,7 @@ impl UiPresentationRuntime {
         let Some(source) = self.gui_models.sources.shield.as_ref() else {
             return;
         };
-        let Some(startup) = self.equipment_catalog.as_deref() else {
+        let Some(startup) = self.preview.equipment_catalog.as_deref() else {
             return;
         };
         let active = self.gui_models.pack_equipment.source.as_deref();
@@ -298,7 +298,7 @@ impl UiPresentationRuntime {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if cache.wanted != appearances || !cache.hands.keys().eq(hands.keys()) {
-            if let Some(inventory_cache) = self.inventory_cache.as_mut() {
+            if let Some(inventory_cache) = self.hud.inventory_cache.as_mut() {
                 inventory_cache.invalidate_icons();
             }
             let mut limit = render_model::UI_MODEL_ATLAS_SIDE;
@@ -320,7 +320,7 @@ impl UiPresentationRuntime {
                                 appearance.clone(),
                                 source,
                                 base,
-                                (self.textures.dynamic_start()
+                                (self.images.textures.dynamic_start()
                                     + render_model::UI_SHIELD_PAGE_OFFSET)
                                     as u16,
                                 |path| {

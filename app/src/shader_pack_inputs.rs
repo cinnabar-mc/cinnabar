@@ -28,13 +28,11 @@ use render_scene::{
     },
 };
 
-use crate::{
-    environment::{
-        CameraMediumState, ClientPartEnvironment, FixedTime, VisualTimeOverride, rendered_clock,
-        update_atmosphere_frame,
-    },
-    runtime::world::ClientWorld,
+use crate::environment::{
+    CameraMediumState, ClientPartEnvironment, FixedTime, VisualTimeOverride, rendered_clock,
+    update_atmosphere_frame,
 };
+use session_world::ClientWorld;
 
 #[cfg(test)]
 mod time_override_tests;
@@ -72,11 +70,11 @@ impl Plugin for ShaderPackInputsPlugin {
                 Update,
                 (
                     publish_frame_inputs
-                        .after(update_atmosphere_frame)
+                        .after_ignore_deferred(update_atmosphere_frame)
                         .after(LocalPlayerFrameSet::Interaction)
                         .run_if(shader_work_pending.and_then(shader_inputs_sampled)),
                     publish_dimension
-                        .after(update_atmosphere_frame)
+                        .after_ignore_deferred(update_atmosphere_frame)
                         .run_if(shader_work_pending.and_then(requested_pack_failed)),
                     publish_actor_ids.run_if(shader_work_pending.and_then(actor_ids_published)),
                     mesh_like_java_for_shader_packs
@@ -128,7 +126,7 @@ fn requested_pack_failed(
 
 /// Publishes the active dimension so the loader can select a cached result or start a build.
 fn publish_dimension(client_world: Res<ClientWorld>, mut inputs: ResMut<ShaderPackFrameInputs>) {
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(stream) = client_world.stream() else {
         return;
     };
     let dimension = SkyKind::from_dimension(stream.current_dimension()) as i32;
@@ -169,7 +167,7 @@ fn mesh_like_java_for_shader_packs(
     queue: Option<ResMut<ChunkRenderQueue>>,
 ) {
     let ready = status.as_deref().is_some_and(ShaderPackStatus::is_ready);
-    let Some(stream) = client_world.stream.as_ref() else {
+    let Some(stream) = client_world.stream() else {
         return;
     };
     let wanted = ready.then(|| {
@@ -197,7 +195,7 @@ fn mesh_like_java_for_shader_packs(
     });
     // Borrowed mutably only on a change, so the world is not marked changed every frame.
     if stream.java_meshing() != wanted.as_deref()
-        && let Some(stream) = client_world.stream.as_mut()
+        && let Some(stream) = client_world.stream_mut()
     {
         stream.set_java_meshing(wanted, web_time::Instant::now());
         if let Some(mut queue) = queue {
@@ -310,7 +308,7 @@ fn publish_frame_inputs(
     next.sneaking = sneaking;
     next.sprinting = sprinting;
 
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         next.dimension = SkyKind::from_dimension(stream.current_dimension()) as i32;
         let camera = cameras.single().ok().copied();
         let camera_position = camera.map(|transform| transform.translation.to_array());
@@ -456,7 +454,7 @@ fn publish_actor_ids(
     mut actor_ids: ResMut<ShaderPackActorIds>,
 ) {
     let mut next = ShaderPackActorIds::default();
-    if let (true, Some(stream)) = (ids.is_loaded(), client_world.stream.as_ref()) {
+    if let (true, Some(stream)) = (ids.is_loaded(), client_world.stream()) {
         for entry in frame.rig.manifest.iter() {
             let runtime_id = entry.identity.runtime_id;
             let Some(actor) = stream.authority().actor(runtime_id) else {
@@ -542,12 +540,13 @@ fn eye_brightness((block, sky): (u8, u8)) -> [i32; 2] {
     [block, sky].map(|level| i32::from(level.min(MAX_LIGHT_LEVEL)) * EYE_BRIGHTNESS_PER_LEVEL)
 }
 
-/// Iris `isEyeInWater`: 0 air, 1 water, 2 lava.
+/// Iris `isEyeInWater`: 0 air, 1 water, 2 lava, 3 powder snow.
 fn eye_medium(medium: CameraMedium) -> i32 {
     match medium {
         CameraMedium::Air => 0,
         CameraMedium::Water => 1,
         CameraMedium::Lava => 2,
+        CameraMedium::PowderSnow => 3,
     }
 }
 

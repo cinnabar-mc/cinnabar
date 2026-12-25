@@ -113,6 +113,27 @@ mod tests {
         assert!(hunger_shakes(true, 0, 7));
     }
 
+    /// A frame may repeat a hunger row only at updates that draw the same cells.
+    #[test]
+    fn hunger_rows_reported_alike_draw_the_same_cells() {
+        let row = |saturation_empty| super::super::HungerPaint {
+            current: 7,
+            saturation_empty,
+            sprites: Some(["background", "full", "half"]),
+        };
+        let period = 7 * 3 + 1;
+        for updates in 1..period * 3 {
+            for row in [row(false), row(true)] {
+                if row.draws_alike(updates, updates + 1) {
+                    assert!(row.cells(updates).eq(row.cells(updates + 1)), "{updates}");
+                }
+            }
+            assert!(row(false).draws_alike(updates, updates + 1));
+            let moves = [0, period - 1].contains(&(updates % period));
+            assert_eq!(row(true).draws_alike(updates, updates + 1), !moves);
+        }
+    }
+
     #[test]
     fn hunger_shake_offset_is_neutral_or_upward() {
         let offsets: Vec<_> = (0..64)

@@ -353,7 +353,7 @@ fn newest_tick_non_finite_correction_is_rejected_transactionally() {
 }
 
 #[test]
-fn newest_tick_oversized_sweep_correction_is_rejected_transactionally() {
+fn newest_tick_out_of_range_correction_is_rejected_transactionally() {
     let simulator = Simulator::default();
     let mut state = initial_state();
     let mut history = PredictionHistory::new(2).unwrap();
@@ -363,12 +363,12 @@ fn newest_tick_oversized_sweep_correction_is_rejected_transactionally() {
     let before_state = state.clone();
     let before_history = history.clone();
     let mut corrected = state.clone();
-    corrected.velocity.x = 1_000_000.0;
+    corrected.position.x = f64::from(i32::MAX);
 
     assert_eq!(
         history.rewind_and_replay(&mut state, corrected, &simulator, &Floor),
         Err(PredictionError::Simulation(sim::SimulationError::World(
-            WorldQueryError::QueryExtentExceeded,
+            WorldQueryError::CoordinateOutOfRange,
         )))
     );
     assert_eq!(state, before_state);

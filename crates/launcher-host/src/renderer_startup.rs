@@ -13,12 +13,14 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use crate::lifecycle::crash::state as crash_state;
 use launcher::graphics_backend::{Adapter, Backend};
 
+mod exit;
 pub mod fullscreen;
 mod owner;
 mod recovery;
 mod runtime;
 pub(crate) mod termination;
 
+use exit::Exit;
 use owner::Owner;
 
 #[derive(Serialize, Deserialize)]
@@ -41,7 +43,7 @@ pub enum Stage {
     Ready,
 }
 
-/// A pending attempt remains on disk until a presented frame finishes its GPU work.
+/// A pending attempt remains on disk until the caller reports it [`StartupGuard::presented`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Attempt {
     pub backend: Backend,
@@ -62,6 +64,9 @@ pub struct Recovery {
     /// An explicit API that failed; a saved Video choice of it falls back until changed.
     #[serde(default)]
     crashed_choice: Option<Backend>,
+    /// The API whose latest startup ended without a known cause; a second such end excludes it.
+    #[serde(default)]
+    unexplained: Option<Backend>,
 }
 
 /// Owns the two local files used to diagnose an interrupted renderer startup.
@@ -77,6 +82,11 @@ pub struct StartupGuard {
     environment_override: bool,
 }
 
+/// Whether a client has started its renderer with this data root before.
+pub fn has_started(root: &Path) -> bool {
+    root.join(CHOICE_FILE).exists()
+}
+
 impl StartupGuard {
     /// Leases recovery state before consuming a sentinel left by an exited startup.
     pub fn open(root: &Path) -> Result<Self> {
@@ -85,6 +95,15 @@ impl StartupGuard {
 
     /// Starts a recovery cycle for this client version, discarding older crash exclusions.
     fn open_version(root: &Path, version: &str) -> Result<Self> {
+        Self::open_after(root, version, exit::previous)
+    }
+
+    /// Opens the guard, asking `previous` how the process that left a sentinel ended.
+    fn open_after(
+        root: &Path,
+        version: &str,
+        previous: impl FnOnce(&Path, Option<&Owner>) -> Exit,
+    ) -> Result<Self> {
         let mut active = termination::active()?;
         fs::create_dir_all(root)?;
         let lock = lease(root)?;
@@ -97,7 +116,11 @@ impl StartupGuard {
             interrupted = None;
         }
         if let Some(sentinel) = &interrupted {
-            recovery.recover_attempt(&sentinel.attempt, sentinel.environment_override);
+            let exit = previous(&root.join(SENTINEL_FILE), sentinel.owner.as_ref());
+            recovery.interrupted(&sentinel.attempt, sentinel.environment_override, exit);
+            if exit == Exit::Closed {
+                interrupted = None;
+            }
         }
         save(&root.join(CHOICE_FILE), &recovery)?;
         if root.join(SENTINEL_FILE).exists() {
@@ -193,7 +216,7 @@ impl StartupGuard {
         Ok(())
     }
 
-    /// Saves the successful choice before removing the first-frame sentinel.
+    /// Saves the successful choice before removing the startup sentinel.
     pub fn presented(&mut self) -> Result<()> {
         let _active = termination::active()?;
         let Some(attempt) = self.pending.clone() else {

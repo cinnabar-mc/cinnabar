@@ -186,7 +186,7 @@ pub(crate) fn support_requirement(
             _ => None,
         },
         R::Lantern => state_bit(states, P::Hanging.name()).map(u8::from),
-        R::FrogSpawn => Some(0),
+        R::WaterSurface => Some(0),
         R::WeepingVines | R::TwistingVines => nether_vine(fact.placement).map(|(_, face)| face),
         _ => {
             return match fact.survival {
@@ -247,7 +247,7 @@ pub(crate) fn support_acceptance(
             None
         };
     }
-    if fact.placement == R::FrogSpawn {
+    if fact.placement == R::WaterSurface {
         return match support.support {
             SupportKind::WaterSource => Some(true),
             SupportKind::Air | SupportKind::Water => Some(false),

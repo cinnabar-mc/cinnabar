@@ -4,8 +4,7 @@ use super::*;
 fn submit(app: &mut App, sequence: u64, event: WorldEvent) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(sequence, event)
         .unwrap();
@@ -117,11 +116,11 @@ fn readiness_retires_the_route_while_completion_waits_for_queue_capacity() {
     ready(&mut app, 2);
     app.update();
     assert!(!app.world().resource::<MenuRuntime>().is_visible());
-    assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
     assert_eq!(packets.drain(), [blocker]);
     app.update();
     assert_eq!(packets.drain(), [protocol::respawn_ready_packet(42)]);
-    assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     app.update();
     assert!(packets.drain().is_empty());
 }
@@ -147,7 +146,7 @@ fn respawn_readiness_holds_input_behind_an_older_latency_control() {
     app.update();
     assert!(!app.world().resource::<MenuRuntime>().is_visible());
     assert!(
-        app.world().resource::<ClientWorld>().respawn.input_held(),
+        app.world().resource::<ClientWorld>().respawn_holds_input(),
         "committed readiness must withhold gameplay before its control can be consumed"
     );
     let mut observed = packets.drain();
@@ -163,7 +162,7 @@ fn respawn_readiness_holds_input_behind_an_older_latency_control() {
             protocol::respawn_ready_packet(42)
         ]
     );
-    assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
 }
 
 #[test]
@@ -244,7 +243,7 @@ fn status_only_death_opens_respawn_controls_while_input_is_held() {
         })),
     );
     app.update();
-    assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
     assert_eq!(
         app.world()
             .resource::<UiRuntimeResource>()
@@ -259,7 +258,7 @@ fn status_only_death_opens_respawn_controls_while_input_is_held() {
     );
     ready(&mut app, 3);
     app.update();
-    assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     assert!(!app.world().resource::<MenuRuntime>().is_visible());
 }
 
@@ -287,7 +286,7 @@ fn positive_set_health_after_an_invalid_range_keeps_both_consumers_alive() {
     );
     health(&mut app, 2, 20);
     app.update();
-    assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     assert_eq!(
         app.world()
             .resource::<UiRuntimeResource>()
@@ -310,7 +309,7 @@ fn repeated_health_entries_reopen_both_respawn_consumers_after_readiness() {
     app.update();
     ready(&mut app, 2);
     app.update();
-    assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
     let attributes = [20.0, 0.0, 20.0, 0.0].map(|current| protocol::ActorAttribute {
         name: protocol_ids::Attribute::Health.wire_name().into(),
         min: 0.0,
@@ -332,7 +331,7 @@ fn repeated_health_entries_reopen_both_respawn_consumers_after_readiness() {
         )),
     );
     app.update();
-    assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
     assert_eq!(
         app.world()
             .resource::<UiRuntimeResource>()
@@ -403,7 +402,7 @@ fn spawn_health_and_mount_commit_once_and_rearm_death_after_recovery() {
         submit(&mut app, 1, health_spawn(0.0, Some(90), player_packet));
         app.update();
         assert!(app.world().resource::<FatalError>().0.is_none());
-        assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
         assert_eq!(
             app.world()
                 .resource::<UiRuntimeResource>()
@@ -423,7 +422,7 @@ fn spawn_health_and_mount_commit_once_and_rearm_death_after_recovery() {
         submit(&mut app, 3, health_spawn(7.0, None, player_packet));
         app.update();
         assert!(app.world().resource::<FatalError>().0.is_none());
-        assert!(!app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(!app.world().resource::<ClientWorld>().respawn_holds_input());
         assert_eq!(
             app.world()
                 .resource::<UiRuntimeResource>()
@@ -440,7 +439,7 @@ fn spawn_health_and_mount_commit_once_and_rearm_death_after_recovery() {
         submit(&mut app, 4, health_spawn(0.0, Some(91), player_packet));
         app.update();
         assert!(app.world().resource::<FatalError>().0.is_none());
-        assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+        assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
         assert!(app.world().resource::<MenuRuntime>().is_visible());
         assert_eq!(
             app.world()
@@ -495,6 +494,6 @@ fn spawn_alive_with_retained_positive_health_rearms_a_later_status_death() {
         })),
     );
     app.update();
-    assert!(app.world().resource::<ClientWorld>().respawn.input_held());
+    assert!(app.world().resource::<ClientWorld>().respawn_holds_input());
     assert!(app.world().resource::<MenuRuntime>().is_visible());
 }

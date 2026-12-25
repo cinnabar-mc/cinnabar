@@ -110,6 +110,7 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
+        CACHE_WORKSPACE: ${{ inputs.workspace }}
         CACHE_PATHS: ${{ inputs.paths }}
         CACHE_CARGO_MESSAGES: ${{ inputs.cargo-messages }}
       run: python3 "$GITHUB_ACTION_PATH/cache.py" drop-linked-outputs
@@ -144,6 +145,7 @@ runs:
       env:
         CACHE_BUCKET: ${{ inputs.bucket }}
         CACHE_PREFIX: ${{ steps.storage.outputs.prefix }}
+        CACHE_WORKSPACE: ${{ inputs.workspace }}
         CACHE_PATHS: ${{ inputs.paths }}
         CACHE_CARGO_MESSAGES: ${{ inputs.cargo-messages }}
       run: python3 "$GITHUB_ACTION_PATH/cache.py" pack-artifact
@@ -154,7 +156,7 @@ runs:
         name: ${{ steps.archive.outputs.name }}
         path: ${{ steps.archive.outputs.archive }}
         compression-level: 0
-        retention-days: ${{ inputs.lane == 'ci' && 7 || 3 }}
+        retention-days: ${{ endsWith(inputs.lane, 'ci') && 7 || 3 }}
         # Each attempt has its own name, so a failed rerun cannot remove its predecessor.
         overwrite: false
         if-no-files-found: error

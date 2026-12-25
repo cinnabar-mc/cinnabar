@@ -33,6 +33,39 @@ fn changing_one_line_in_a_full_atlas_rasterizes_only_that_line() {
     }
 }
 
+/// Scenes compare atlases by revision, so every cell change must advance it and nothing else may.
+#[test]
+fn the_revision_advances_only_when_cells_change() {
+    let font = tests::stem_font();
+    let pages = |page| font_page(&font, page);
+    let mut layouts = TextLayoutCache::new(8, 1 << 20);
+    let mut atlas = NametagAtlas::default();
+    let mut last = 0;
+    let mut advances = |atlas: &mut NametagAtlas, text: &str| {
+        let texts: [Arc<str>; 1] = [Arc::from(text)];
+        atlas.prepare_frame(&texts, false, &font, &mut layouts, &pages);
+        let (cells, revision) = atlas.publish();
+        assert!(revision > last, "{text}: {revision} after {last}");
+        last = revision;
+        for _ in 0..3 {
+            atlas.prepare_frame(&texts, false, &font, &mut layouts, &pages);
+            let (steady, repeated) = atlas.publish();
+            assert!(Arc::ptr_eq(&steady, &cells));
+            assert_eq!(repeated, revision);
+        }
+    };
+    advances(&mut atlas, "A");
+    advances(&mut atlas, "B");
+    atlas.repack();
+    advances(&mut atlas, "B");
+    atlas.set_palette(ui::FormattingPalette::from_globals(|_| {
+        Some([0.0, 1.0, 0.0])
+    }));
+    advances(&mut atlas, "B");
+    atlas.reset();
+    advances(&mut atlas, "B");
+}
+
 #[test]
 fn repacked_pixels_retire_when_the_font_or_palette_changes() {
     let font = tests::stem_font();

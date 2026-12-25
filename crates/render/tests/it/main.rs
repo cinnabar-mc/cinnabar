@@ -43,8 +43,6 @@ mod actor_rig;
 mod actor_sidedness;
 mod actor_skin_classes;
 mod atmosphere;
-#[cfg(feature = "enhanced-diagnostics")]
-mod bamboo_enhanced_scene;
 mod bamboo_overlay_depth;
 mod bamboo_shader;
 mod bamboo_texture_filtering;
@@ -62,6 +60,7 @@ mod dragon_death_rays;
 mod end_rod_snapshot;
 mod end_sky;
 mod entity_shadow;
+mod far_terrain_quads;
 mod gpu_culling;
 mod hand_lighting;
 mod hollow_container_snapshot;

@@ -34,6 +34,7 @@ impl TerrainDraws for OverlappingTerrain {
         pass: &mut bevy::render::render_phase::TrackedRenderPass<'w>,
         category: GeometryCategory,
         shadow: bool,
+        _reads_draw_indices: bool,
     ) -> u32 {
         if shadow || category == GeometryCategory::Translucent {
             return 0;

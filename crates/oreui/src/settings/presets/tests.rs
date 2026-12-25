@@ -5,13 +5,40 @@ use std::{collections::HashMap, sync::Arc};
 use ui::UiVisual;
 
 use launcher::menu::settings_options::SettingId;
+
+/// Every painted text with its spaces removed, and its bounds.
+fn texts(nodes: &[ui::UiNode]) -> Vec<(String, ui::UiRect)> {
+    nodes
+        .iter()
+        .filter_map(|node| match node.visual() {
+            UiVisual::Text { layout, .. } => Some((
+                layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .filter(|codepoint| *codepoint != ' ')
+                    .collect(),
+                node.bounds(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Names must stay on one line inside their cells, wrapping to more rows on narrow panels.
 #[test]
 fn preset_choices_precede_video_controls_and_fit_narrow_and_wide_panels() {
-    for width in [300.0, 800.0] {
+    // Conversion to layout units may round each edge.
+    const ROUNDING: f32 = 0.1;
+    for (width, single_row) in [(300.0, false), (500.0, false), (900.0, true)] {
         let view = MenuView::new(true, "Player".into());
+        let mut widest = 0.0_f32;
         let (_, hits, _) =
             paint(HashMap::new(), |canvas| {
                 canvas.capture_focus = true;
+                for preset in VideoPreset::ALL {
+                    widest = widest.max(widgets::choice_min_width(canvas, preset.label()).unwrap());
+                }
                 let mut content = Content {
                     canvas,
                     view: &view,
@@ -38,25 +65,79 @@ fn preset_choices_precede_video_controls_and_fit_narrow_and_wide_panels() {
                 matches!(action, MenuAction::SettingsOption(..)).then_some(*bounds)
             })
             .unwrap();
-        let mut previous_right = None;
-        for preset in VideoPreset::ALL {
+        let cells = VideoPreset::ALL.map(|preset| {
             let action = MenuAction::SettingsVideoPreset(preset);
-            let bounds = hits
-                .iter()
-                .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))
-                .unwrap();
+            let mut found = hits.iter().filter(|(candidate, _)| *candidate == action);
+            let bounds = found.next().unwrap().1;
+            assert!(found.next().is_none());
+            bounds
+        });
+        for bounds in cells {
             assert!(bounds.min().x() >= 100.0 && bounds.max().x() <= 100.0 + width);
             assert!(bounds.max().y() < first_option.min().y());
-            assert_eq!(
-                hits.iter()
-                    .filter(|(candidate, _)| *candidate == action)
-                    .count(),
-                1
-            );
-            if let Some(right) = previous_right {
-                assert!(bounds.min().x() <= right && bounds.max().x() > right);
+            assert!(bounds.max().x() - bounds.min().x() + ROUNDING >= widest);
+        }
+        let mut rows = 1;
+        for pair in cells.windows(2) {
+            let [previous, next] = [pair[0], pair[1]];
+            if next.min().y() > previous.min().y() {
+                rows += 1;
+                assert!(next.min().y() + ROUNDING >= previous.max().y());
+                assert_eq!(next.min().x(), cells[0].min().x());
+            } else {
+                assert!(next.min().x() <= previous.max().x());
+                assert!(next.max().x() > previous.max().x());
             }
-            previous_right = Some(bounds.max().x());
+        }
+        assert_eq!(rows == 1, single_row, "{rows} rows at {width}");
+    }
+}
+
+/// The tier always shows; without an adapter name it must not claim detected hardware.
+#[test]
+fn detected_hardware_is_named_below_the_preset_help() {
+    for (tier, adapter, expected) in [
+        (
+            HardwareTier::High,
+            Some("Apple M4 Max"),
+            "Detected hardware: High tier — Apple M4 Max",
+        ),
+        (HardwareTier::Mid, None, "Hardware tier: Mid"),
+        (HardwareTier::Low, None, "Hardware tier: Low"),
+    ] {
+        let mut view = MenuView::new(true, "Player".into());
+        Arc::make_mut(&mut view.settings_options).set_detected_hardware(DetectedHardware {
+            tier,
+            adapter: adapter.map(str::to_owned),
+        });
+        for width in [300.0, 900.0] {
+            let mut row_bottom = 0.0;
+            let (_, _, nodes) = paint(HashMap::new(), |canvas| {
+                let mut content = Content {
+                    canvas,
+                    view: &view,
+                    span: [100.0, 100.0 + width],
+                    column_width: width,
+                    y: 100.0,
+                    translate: &|_| None,
+                    nested: false,
+                };
+                draw(&mut content).unwrap();
+                row_bottom = content.y;
+            });
+            let texts = texts(&nodes);
+            let find = |start: &str| {
+                texts
+                    .iter()
+                    .find(|(text, _)| text.starts_with(start))
+                    .unwrap_or_else(|| panic!("missing {start} in {texts:?}"))
+            };
+            let expected = expected.replace(' ', "");
+            let (caption, bounds) = find(&expected);
+            assert_eq!(*caption, expected);
+            let help = find("Chooseagraphicspreset.").1;
+            assert!(bounds.min().y() >= help.max().y());
+            assert!(bounds.max().y() <= row_bottom);
         }
     }
 }
@@ -70,7 +151,7 @@ fn selection_caption_is_derived_and_description_stays_below_the_choices() {
         if selected.is_none() {
             let index = SETTINGS_OPTIONS
                 .iter()
-                .position(|option| option.id == SettingId::MaxFramerate)
+                .position(|option| option.id == SettingId::SmoothLighting)
                 .unwrap();
             settings.set(index, SETTINGS_OPTIONS[index].min);
         }
@@ -86,27 +167,15 @@ fn selection_caption_is_derived_and_description_stays_below_the_choices() {
             };
             draw(&mut content).unwrap();
         });
-        let labels: String = nodes
-            .iter()
-            .filter_map(|node| match node.visual() {
-                UiVisual::Text { layout, .. } => Some(
-                    layout
-                        .glyphs()
-                        .iter()
-                        .map(|glyph| glyph.codepoint)
-                        .collect::<String>(),
-                ),
-                _ => None,
-            })
-            .collect::<String>()
-            .replace(' ', "");
+        let texts = texts(&nodes);
+        let labels: String = texts.iter().map(|(text, _)| text.as_str()).collect();
         let caption = format!(
             "Video preset: {}",
             selected.map_or("Custom", VideoPreset::label)
         )
         .replace(' ', "");
         assert!(labels.contains(&caption));
-        assert!(labels.contains("Balancedisthedefault."));
+        assert!(labels.contains("Balancedisthedefault.ChangestopresetsettingsshowCustom."));
         for preset in VideoPreset::ALL {
             assert!(labels.contains(&preset.label().replace(' ', "")));
         }
@@ -114,19 +183,10 @@ fn selection_caption_is_derived_and_description_stays_below_the_choices() {
             .iter()
             .map(|(_, bounds)| bounds.max().y())
             .fold(0.0_f32, f32::max);
-        let description = nodes
+        let (_, description) = texts
             .iter()
-            .find(|node| match node.visual() {
-                UiVisual::Text { layout, .. } => layout
-                    .glyphs()
-                    .iter()
-                    .map(|glyph| glyph.codepoint)
-                    .collect::<String>()
-                    .replace(' ', "")
-                    .starts_with("Chooseagraphicspreset."),
-                _ => false,
-            })
+            .find(|(text, _)| text.starts_with("Chooseagraphicspreset."))
             .expect("the preset control explains Custom");
-        assert!(description.bounds().min().y() >= bottom);
+        assert!(description.min().y() >= bottom);
     }
 }

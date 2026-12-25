@@ -1,11 +1,28 @@
 //! Conservative rejection after model admission and before per-copy publication and lighting.
 
 use super::{ModelCache, ModelKey};
+use bevy::{
+    ecs::system::SystemParam,
+    prelude::{Query, Res, With},
+};
 use client_world::{DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use render_model::{
-    ActorCullView, DroppedItemInstance, DroppedItemShape, DroppedItemSpawnPose,
+    ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DroppedItemSpawnPose,
     dropped_item::DroppedItemFrustum, native_dropped_item_transform,
 };
+
+/// Sampled frame inputs shared by dropped-item and rope publication.
+#[derive(Default)]
+pub(crate) struct DroppedItemFrame<'a> {
+    pub(crate) partial_tick: f32,
+    pub(crate) entity_distance: render_api::EntityDistance,
+    pub(crate) fishing_line_anchors:
+        &'a [crate::actor_publication::fishing_line::FishingLineAnchor],
+    /// Blocks actors carry this frame, drawn with the world's block models.
+    pub(crate) carried_blocks: &'a [crate::actor_publication::carried_blocks::CarriedBlock],
+    pub(crate) prepared_blocks:
+        Option<&'a std::sync::Arc<crate::presentation::equipment::PreparedBlockItems>>,
+}
 
 /// A shared draw list may reject against one view only when it has exactly one 3D camera.
 pub(super) fn publication_frustum(
@@ -26,6 +43,53 @@ pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemVie
     cache
         .spawn_poses
         .retain(|lifetime, _| live.contains(lifetime));
+}
+
+/// Drops items past the Entity Distance setting from this frame. Run after
+/// [`retain_lifetimes`], so a hidden item keeps its captured spawn pose.
+pub(super) fn retain_near(
+    dropped: &mut Vec<DroppedItemView>,
+    view: Option<ActorCullView>,
+    distance: render_api::EntityDistance,
+) {
+    if let Some(view) = view.filter(|_| !distance.is_full()) {
+        let camera = view.camera_position.to_array();
+        dropped.retain(|item| {
+            crate::presentation::actors::within_entity_distance(item.position, camera, distance)
+        });
+    }
+}
+
+/// Placed items whose holder the block-entity scene culled. That scene updates after item
+/// publication, so its result belongs to the previous frame's camera.
+#[derive(SystemParam)]
+pub(super) struct HolderCulling<'w, 's> {
+    culled: Option<Res<'w, render_scene::CulledItemPlacementsResource>>,
+    pack_cameras: Query<'w, 's, (), With<render_scene::shaderpack::ShaderPackRendering>>,
+}
+
+impl HolderCulling<'_, '_> {
+    /// Whether the holder of the placement at `index` is hidden from this frame's `view`. A
+    /// shader pack's shadow map draws unseen items, so nothing is hidden while one renders.
+    pub(super) fn hides(&self, index: usize, view: Option<ActorCullView>) -> bool {
+        self.culled
+            .as_ref()
+            .is_some_and(|culled| culled.hides(index, view.map(|view| view.clip_from_world)))
+            && self.pack_cameras.is_empty()
+    }
+}
+
+impl ModelCache {
+    /// Whether `model` stays within the reach its holder's cull box assumed.
+    pub(super) fn stays_in_holder(&mut self, model: u32) -> bool {
+        // Static sprites and cubes are centred and span one unit.
+        matches!(
+            self.models[model as usize],
+            DroppedItemModel::Sprite(_) | DroppedItemModel::Cube(_)
+        ) || self
+            .bounds(model)
+            .is_some_and(|bounds| bounds.within(render_model::PLACED_ITEM_REACH))
+    }
 }
 
 /// One item's current interpolation and its lifetime's original first-render inputs.
@@ -65,10 +129,9 @@ impl DropPreparation<'_> {
                 copies: 0,
             });
         }
-        let pose = *cache
-            .spawn_poses
-            .entry((self.view.runtime_id, self.view.spawn_revision))
-            .or_insert_with(|| DroppedItemSpawnPose::new(self.native_origin, self.camera));
+        let pose = cache.spawn_pose((self.view.runtime_id, self.view.spawn_revision), || {
+            DroppedItemSpawnPose::new(self.native_origin, self.camera)
+        });
         let mut position = self.view.position;
         position[1] +=
             pose.bob(self.view.age_ticks, self.view.bob_phase, shape) * self.view.bob_multiplier;

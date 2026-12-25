@@ -1,6 +1,8 @@
 //! Stable geometry slots; visibility changes only the ordered references to them.
 
-use super::sources::SectionUnits;
+use bevy::ecs::entity::EntityHashMap;
+
+use super::sources::{SectionUnits, UnitSources, advance};
 use crate::chunk::*;
 use render_model::terrain_units::{TerrainUnit, VisibleTerrainUnit};
 
@@ -12,56 +14,68 @@ struct SectionSlots {
 /// Slots are reused after a section leaves; live sections never move for another section's edit.
 #[derive(Default)]
 pub(super) struct Descriptors {
-    sections: HashMap<Entity, SectionSlots>,
+    /// The sources `sections` was last brought up to.
+    synced: Option<Arc<UnitSources>>,
+    sections: EntityHashMap<SectionSlots>,
     pub(super) records: Vec<VisibleTerrainUnit>,
     free: Vec<u32>,
     pub(super) dirty: Vec<u32>,
 }
 
 impl Descriptors {
-    /// Updates changed sections within a single binding; oversized streams use ordered paging.
+    /// Updates the sections that differ from the last synchronized sources, within a single
+    /// binding; oversized streams use ordered paging.
     pub(super) fn synchronize(
         &mut self,
-        sources: &[Arc<SectionUnits>],
-        lookup: &HashMap<Entity, usize>,
+        sources: &Arc<UnitSources>,
+        stream: usize,
         capacity: usize,
     ) -> bool {
         self.dirty.clear();
-        let count = sources
+        let sections = &sources.streams[stream];
+        let count = sections
             .iter()
-            .map(|source| source.units.len())
+            .map(|section| section.units.len())
             .sum::<usize>();
         if count > capacity || count == 0 {
             *self = Self::default();
             return count == 0;
         }
-        self.sections.retain(|entity, section| {
-            if lookup.contains_key(entity) {
-                return true;
+        let previous = self.synced.replace(Arc::clone(sources));
+        let mut previous = previous
+            .as_ref()
+            .map_or(&[][..], |old| &old.streams[stream]);
+        let mut changed = Vec::new();
+        let mut release = |old: &Arc<SectionUnits>| {
+            if let Some(section) = self.sections.remove(&old.entity) {
+                self.free.extend(section.slots);
             }
-            self.free.extend(section.slots.iter().copied());
-            false
-        });
+        };
+        for source in sections {
+            match advance(&mut previous, source.main, &mut release) {
+                Some(old) if Arc::ptr_eq(old, source) => continue,
+                Some(old) if old.entity != source.entity => release(old),
+                _ => {}
+            }
+            changed.push(source);
+        }
+        previous.iter().for_each(release);
         // Return every shrinking section's excess before growing any other section.
-        for source in sources {
+        for source in &changed {
             if let Some(section) = self.sections.get_mut(&source.entity)
                 && section.slots.len() > source.units.len()
             {
                 self.free.extend(section.slots.drain(source.units.len()..));
             }
         }
-        for source in sources {
-            let mut section =
-                self.sections
-                    .remove(&source.entity)
-                    .unwrap_or_else(|| SectionSlots {
-                        source: Arc::clone(source),
-                        slots: Vec::new(),
-                    });
-            if section.slots.len() == source.units.len() && Arc::ptr_eq(&section.source, source) {
-                self.sections.insert(source.entity, section);
-                continue;
-            }
+        for source in changed {
+            let section = self
+                .sections
+                .entry(source.entity)
+                .or_insert_with(|| SectionSlots {
+                    source: Arc::clone(source),
+                    slots: Vec::new(),
+                });
             for (index, unit) in source.units.iter().enumerate() {
                 let record = unit.descriptor();
                 if index == section.slots.len() {
@@ -84,7 +98,6 @@ impl Descriptors {
                 }
             }
             section.source = Arc::clone(source);
-            self.sections.insert(source.entity, section);
         }
         self.dirty.sort_unstable();
         self.dirty.dedup();

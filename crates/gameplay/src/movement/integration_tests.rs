@@ -24,7 +24,10 @@ mod transport_tests;
 #[path = "integration_tests/crouch_camera.rs"]
 mod crouch_camera;
 mod frame_sprint_speed;
+mod geyser;
+mod held_correction;
 mod input_lock_sources;
+mod refused_sprint;
 mod replay_live_speed;
 mod riptide;
 mod server_flags;
@@ -93,7 +96,7 @@ fn replay_with_admitted_future_ticks(
 ) -> (
     MovementTicker,
     LocalPhysicsController,
-    Vec<super::PhysicsSendIdentity>,
+    Vec<protocol::PhysicsSendIdentity>,
 ) {
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position([0.0, 2.620_01, 0.0], 100, true);

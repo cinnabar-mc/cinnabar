@@ -49,6 +49,9 @@ fn french_settings_text_preserves_accents_and_punctuation() {
     let cases = [
         ("options.framerateLimit.max", "Illimité"),
         ("options.fullscreen", "Plein écran"),
+        ("Java 1.7", "Java 1.7"),
+        ("Bedrock 1.12", "Bedrock 1.12"),
+        ("Latest Bedrock", "Dernière version de Bedrock"),
         ("options.cinnabar.advanced", "Avancé"),
         ("menu.accessibility.tab.tts.title", "Synthèse vocale"),
         (

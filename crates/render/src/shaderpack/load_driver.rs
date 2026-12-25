@@ -11,8 +11,8 @@ use bevy::{
     render::renderer::{RenderAdapter, RenderDevice, RenderQueue},
 };
 use render_scene::shaderpack::{
-    LoadProgress, ShaderPackFrameInputs, ShaderPackLoadProgress, ShaderPackRequest,
-    ShaderPackSettledRevision, ShaderPackStatus, ShaderPackWarnings,
+    LoadProgress, ShaderPackFarTerrain, ShaderPackFrameInputs, ShaderPackLoadProgress,
+    ShaderPackRequest, ShaderPackSettledRevision, ShaderPackStatus, ShaderPackWarnings,
 };
 use std::{
     path::{Path, PathBuf},
@@ -116,6 +116,7 @@ pub(super) fn drive_loader(
     inputs: Res<ShaderPackFrameInputs>,
     mut status: ResMut<ShaderPackStatus>,
     mut warnings: Option<ResMut<ShaderPackWarnings>>,
+    mut far_terrain: Option<ResMut<ShaderPackFarTerrain>>,
     mut settled: ResMut<ShaderPackSettledRevision>,
     mut loaded: ResMut<LoadedShaderPack>,
     mut progress: ResMut<ShaderPackLoadProgress>,
@@ -236,6 +237,9 @@ pub(super) fn drive_loader(
             {
                 if let Some(warnings) = warnings.as_deref_mut() {
                     warnings.0.clone_from(&pack.warnings);
+                }
+                if let Some(far_terrain) = far_terrain.as_deref_mut() {
+                    far_terrain.0 = pack.far_terrain;
                 }
                 loaded.0 = Some(pack);
             }

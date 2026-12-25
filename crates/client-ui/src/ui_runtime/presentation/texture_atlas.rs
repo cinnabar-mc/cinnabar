@@ -4,7 +4,7 @@
 
 use assets::{HudTextureRole, RuntimeFontCatalog, RuntimeHudCatalog, RuntimeIconCatalog};
 use render_model::{
-    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, UiRenderTextureArray, UiTextureFormat,
+    MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_TEXTURE_PAGES, UiRenderTextureArray, UiTextureFormat,
     UiTexturePage, UiTexturePlan,
 };
 use sha2::{Digest, Sha256};
@@ -15,23 +15,17 @@ use super::UiPresentationError;
 use render_model::UI_DYNAMIC_PAGE_SIDE as VANILLA_HUD_ATLAS_SIDE;
 const HUD_ATLAS_GUTTER: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct HudSprite {
-    pub(super) uv: [u16; 4],
-    pub(super) size: [u16; 2],
-}
-
 use ui::IconRef;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HudTexturePages {
     pub(super) page: u16,
-    pub(super) sprites: [HudSprite; HudTextureRole::ALL.len()],
+    uvs: [[u16; 4]; HudTextureRole::ALL.len()],
 }
 
 impl HudTexturePages {
-    pub(super) fn sprite(&self, role: HudTextureRole) -> HudSprite {
-        self.sprites[role as usize]
+    pub(super) fn uv(&self, role: HudTextureRole) -> [u16; 4] {
+        self.uvs[role as usize]
     }
 }
 
@@ -125,7 +119,7 @@ pub(super) fn font_texture_array_with_hud_and_icons(
     let height = VANILLA_HUD_ATLAS_SIDE;
     let font_layers =
         u32::try_from(font.pages().len()).map_err(|_| UiPresentationError::InvalidFontTexture)?;
-    if font_layers >= MAX_UI_TEXTURE_LAYERS {
+    if font_layers >= MAX_UI_TEXTURE_PAGES {
         return Err(UiPresentationError::InvalidFontTexture);
     }
     let solid_texture_page =
@@ -173,7 +167,7 @@ pub(super) fn font_texture_array_with_hud_and_icons(
         .checked_add(1)
         .and_then(|layers| layers.checked_add(hud_layers))
         .and_then(|layers| layers.checked_add(icon_layers))
-        .filter(|layers| *layers <= MAX_UI_TEXTURE_LAYERS)
+        .filter(|layers| *layers <= MAX_UI_TEXTURE_PAGES)
         .ok_or(UiPresentationError::InvalidFontTexture)?;
     let layer_bytes = usize::try_from(width)
         .ok()
@@ -213,6 +207,11 @@ pub(super) fn font_texture_array_with_hud_and_icons(
         ),
         render_model::MAX_UI_NATIVE_SHEET_PAGES,
     ));
+    let blank_slot = UiTexturePage::empty_server_image();
+    planned.extend(std::iter::repeat_n(
+        (blank_slot.dimensions(), blank_slot.format()),
+        render_model::UI_SERVER_IMAGE_PAGES,
+    ));
     let plan = UiTexturePlan::with_formats(&planned)
         .map_err(|_| UiPresentationError::InvalidFontTexture)?;
     if plan.bytes() > MAX_UI_FIXED_TEXTURE_BYTES {
@@ -229,7 +228,7 @@ pub(super) fn font_texture_array_with_hud_and_icons(
         let layer_start = (usize::from(page) - font_layers as usize) * layer_bytes;
         let mut cursor = [0u32, 0u32];
         let mut row_height = 0u32;
-        let mut sprites = [HudSprite::default(); HudTextureRole::ALL.len()];
+        let mut uvs = [[0; 4]; HudTextureRole::ALL.len()];
         for texture in hud.textures() {
             let gutter_span = HUD_ATLAS_GUTTER
                 .checked_mul(2)
@@ -291,24 +290,16 @@ pub(super) fn font_texture_array_with_hud_and_icons(
                         .copy_from_slice(&texture.rgba8[source_start..source_start + 4]);
                 }
             }
-            sprites[texture.role as usize] = HudSprite {
-                uv: [
-                    u16::try_from(left).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(top).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(right).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(bottom).map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                ],
-                size: [
-                    u16::try_from(texture.width)
-                        .map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                    u16::try_from(texture.height)
-                        .map_err(|_| UiPresentationError::InvalidFontTexture)?,
-                ],
-            };
+            uvs[texture.role as usize] = [
+                u16::try_from(left).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+                u16::try_from(top).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+                u16::try_from(right).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+                u16::try_from(bottom).map_err(|_| UiPresentationError::InvalidFontTexture)?,
+            ];
             cursor[0] = padded_right;
             row_height = row_height.max(padded_height);
         }
-        Some(HudTexturePages { page, sprites })
+        Some(HudTexturePages { page, uvs })
     } else {
         None
     };
@@ -392,6 +383,10 @@ pub(super) fn font_texture_array_with_hud_and_icons(
     pages.extend(std::iter::repeat_n(
         blank,
         render_model::MAX_UI_NATIVE_SHEET_PAGES,
+    ));
+    pages.extend(std::iter::repeat_n(
+        blank_slot,
+        render_model::UI_SERVER_IMAGE_PAGES,
     ));
     let mut source = Sha256::new();
     source.update(b"ui-source-catalog-v1");

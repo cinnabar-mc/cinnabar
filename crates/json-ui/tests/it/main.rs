@@ -24,6 +24,8 @@ mod layout;
 mod layout_parity;
 mod normalized_position;
 mod pack_inheritance;
+mod pack_merging;
+mod pack_reload;
 mod paint_transform;
 mod partial_documents;
 mod render;

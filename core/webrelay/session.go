@@ -103,6 +103,7 @@ func (session *webSession) newHandler(account *authcache.Account) (*proxy.Sessio
 		Account:         account,
 		Logger:          session.relay.logger,
 		Dialer:          session.relay.dialer,
+		AllowPeer:       publicUpstream,
 		SelectTarget:    selectTarget,
 		Device:          session.device,
 		ConnectProgress: session.setConnect,
@@ -318,9 +319,9 @@ func (session *webSession) close() {
 	}
 }
 
-// selectTarget admits only a host:port RakNet target; the dialer decides whether it is reachable.
+// selectTarget admits only a host:port server; the egress policy decides whether it is reachable.
 func selectTarget(_ context.Context, kind, value string) (string, error) {
-	if kind != control.TargetRakNet {
+	if kind != control.TargetServer {
 		return "", control.ErrInvalidTarget
 	}
 	value = strings.TrimSpace(value)

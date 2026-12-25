@@ -59,7 +59,7 @@ fn authored_panels_opt_into_gameplay_hud_but_never_crosshair() {
     .unwrap();
     p.enable_json_ui(crate::test_support::mini_carrier())
         .unwrap();
-    p.hud_frame.first_person = true;
+    p.hud.hud_frame.first_person = true;
     let files = [
         (
             "ui/hud_test.json",
@@ -120,9 +120,9 @@ fn authored_panels_opt_into_gameplay_hud_but_never_crosshair() {
         assert_eq!(paint(&mut p, false), if visible { base } else { 0 });
         assert_eq!(paint(&mut p, true), 0, "focused panels hide crosshair");
     }
-    p.hud_frame.death_screen = true;
+    p.hud.hud_frame.death_screen = true;
     assert_eq!(paint(&mut p, false), 0);
-    p.hud_frame.death_screen = false;
+    p.hud.hud_frame.death_screen = false;
     let mut options = launcher::menu::settings_options::SettingsOptions::default();
     let index = launcher::menu::settings_options::SETTINGS_OPTIONS
         .iter()
