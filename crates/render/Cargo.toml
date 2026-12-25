@@ -21,16 +21,9 @@ reads = [
 alloc-stats = ["render-scene/alloc-stats"]
 tracy = ["bevy/trace", "dep:tracy-client", "render-scene/tracy"]
 publication-test-support = []
-# Builds the interpolation GPU backend; presentation integration is not enabled yet.
-frame-generation = []
-# Compiles the hard-disabled Enhanced renderer.
-enhanced = []
-# Enables bounded development captures while the production switch stays disabled.
-enhanced-diagnostics = ["enhanced", "render-model/enhanced-diagnostics", "render-scene/enhanced-diagnostics"]
 
 [dependencies]
 web-time.workspace = true
-env-compat = { path = "../env-compat" }
 render-scene = { path = "../render-scene" }
 block-transform = { path = "../block-transform" }
 tracy-client = { version = "=0.19.0", default-features = false, features = ["enable", "only-localhost", "ondemand"], optional = true }
@@ -70,7 +63,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = ["st
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLCommandBuffer", "objc2-core-foundation"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Performance", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-metal = { version = "0.3", default-features = false, features = ["MTLDevice", "MTLBuffer", "MTLBlitCommandEncoder", "MTLCommandEncoder", "MTLResource"] }
@@ -81,7 +74,7 @@ test-alloc = { path = "../test-alloc" }
 render-model = { path = "../render-model", features = ["test-support"] }
 render-scene = { path = "../render-scene", features = ["publication-test-support"] }
 test-time = { path = "../test-time" }
-wgpu = { workspace = true, features = ["counters"] }
+wgpu = { workspace = true, features = ["counters", "custom"] }
 pack-compiler = { path = "../pack-compiler" }
 image.workspace = true
 naga = { workspace = true, features = ["wgsl-out", "spv-out"] }
@@ -91,6 +84,11 @@ spirv = "0.4"
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "chunk_visibility"
+harness = false
+required-features = ["publication-test-support"]
 
 [[bench]]
 name = "actor_artwork"

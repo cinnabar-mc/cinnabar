@@ -1,5 +1,4 @@
 use super::*;
-use ui_engine::textures::TITLE_KEY;
 
 #[test]
 fn server_details_art_fits_alongside_all_catalog_logos_without_home_promotions() {
@@ -252,9 +251,7 @@ fn superseded_artwork_batches_keep_the_decode_cache_bounded() {
     for revision in 0..2000_u32 {
         let color = [revision as u8, (revision >> 8) as u8, 20, 255];
         let set = ArtworkSet {
-            oversized: [("changing".into(), png(8, 8, color).into())]
-                .into_iter()
-                .collect(),
+            images: vec![("changing".into(), png(8, 8, color).into())],
             ..Default::default()
         };
         let missing = cache.missing(&set);
@@ -447,15 +444,13 @@ fn replacing_pack_bytes_invalidates_decoded_artwork() {
     let mut cache = DecodeCache::default();
     for color in [[200, 30, 40, 255], [20, 220, 30, 255]] {
         let set = ArtworkSet {
-            oversized: [(TITLE_KEY.to_owned(), png(900, 300, color).into())]
-                .into_iter()
-                .collect(),
+            images: vec![("pack-icon".to_owned(), png(900, 300, color).into())],
             ..Default::default()
         };
         let missing = cache.missing(&set);
         cache.decode(&missing);
         let atlas = pack(&set, &cache, 0, true);
-        let art = atlas.refs[&format!("{SERVER_ART_PREFIX}{TITLE_KEY}")];
+        let art = atlas.refs["pack-icon"];
         let page = &atlas.pages[usize::from(art.page)];
         let at = (u32::from(art.uv[1]) * page.dimensions()[0] + u32::from(art.uv[0])) as usize * 4;
         assert_eq!(&page.pixels()[at..at + 4], &color);
@@ -471,25 +466,15 @@ fn a_superseded_prepared_atlas_cannot_be_installed() {
     assert!(loader.take().is_none());
 }
 
-// A large server texture (Zeqa's 1992x669 title) keeps a whole art page of
-// detail under its own key, not the 256px server-page downscale.
+/// A hung worker must fail the test instead of leaving it to check stale artwork.
 #[test]
-fn oversized_server_textures_keep_full_resolution() {
-    let bytes: std::sync::Arc<[u8]> = png(1992, 669, [200, 30, 40, 255]).into();
-    let set = ArtworkSet {
-        paths: Vec::new(),
-        oversized: [(TITLE_KEY.to_owned(), bytes)].into_iter().collect(),
-        ..Default::default()
-    };
-    let mut cache = DecodeCache::default();
-    let missing = cache.missing(&set);
-    cache.decode(&missing);
-    let atlas = pack(&set, &cache, 0, true);
-    let art = atlas.refs[&format!("{SERVER_ART_PREFIX}{TITLE_KEY}")];
-    let [u0, v0, u1, v1] = art.uv;
-    assert_eq!([u1 - u0, v1 - v0], [1022, 343]);
-    // Cinnabar's logo keeps the plain title key.
-    assert_ne!(atlas.refs[TITLE_KEY].uv, art.uv);
+#[should_panic(expected = "menu artwork request 1 never finished")]
+fn waiting_for_a_hung_worker_panics() {
+    let mut loader = ArtworkLoader::default();
+    let (_hung, results) = crossbeam_channel::unbounded();
+    loader.results = results;
+    loader.request(ArtworkSet::default());
+    loader.wait_within(std::time::Duration::ZERO);
 }
 
 // Artwork stays straight alpha, as the UI shader samples it.
@@ -519,7 +504,7 @@ fn grayscale_conversion_obeys_the_decode_memory_budget() {
 fn oversized_source_sets_cannot_defeat_the_decode_cache_bound() {
     let bytes: Arc<[u8]> = png(2, 2, [255; 4]).into();
     let set = ArtworkSet {
-        oversized: (0..MAX_ARTWORKS + 1)
+        images: (0..MAX_ARTWORKS + 1)
             .map(|i| (format!("texture-{i}"), bytes.clone()))
             .collect(),
         ..Default::default()

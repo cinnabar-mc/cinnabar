@@ -51,13 +51,13 @@ pub(super) fn drive(
 ) -> Option<(UiPoint, MenuField)> {
     #[cfg(target_os = "ios")]
     if let Some(id) = capture.menu_touch
-        && menu.field.is_some()
+        && menu.text.field.is_some()
         && released_outside_field(
             &mut capture.outside_field_tap,
             touches,
             touch_events,
             id,
-            menu.field_activation,
+            menu.text.field_activation,
             !server_list_owns_pointer && capture.preview_touch != Some(id) && scrolled != Some(id),
             |p| {
                 UiPoint::new(p.x, p.y).ok().is_some_and(|point| {
@@ -69,7 +69,7 @@ pub(super) fn drive(
             },
         )
     {
-        menu.field = None;
+        menu.text.field = None;
     }
     let mut caret_press = None;
     let press = |menu: &mut MenuRuntime, action, sound: bool| {
@@ -84,8 +84,8 @@ pub(super) fn drive(
         menu.activate_from_input(action);
     };
     if touches.any_just_pressed() {
-        menu.touch_available = true;
-        menu.input_mode = MenuInputMode::Touch;
+        menu.nav.touch_available = true;
+        menu.nav.input_mode = MenuInputMode::Touch;
     }
     for touch in touches
         .iter_just_pressed()
@@ -105,13 +105,13 @@ pub(super) fn drive(
                 .map(|row| settings_pointer::slider_thumb_action(menu, row))
                 .or_else(|| presentation.hit_test_menu(position))
         {
-            menu.input_mode = MenuInputMode::Touch;
+            menu.nav.input_mode = MenuInputMode::Touch;
             {
                 if is_captured_slider(presentation, action, position) {
                     focus_touch(menu, presentation, action, position, native_settings);
                     capture.gui_scale_track = presentation.gui_scale_slider_track();
                 }
-                menu.pressed = Some(action);
+                menu.nav.pressed = Some(action);
                 if let launcher::menu::MenuAction::SettingsOption(index, _) = action
                     && launcher::menu::settings_options::SETTINGS_OPTIONS
                         .get(usize::from(index))
@@ -141,21 +141,21 @@ pub(super) fn drive(
                 && let Some(action @ launcher::menu::MenuAction::SettingsOption(_, value)) =
                     presentation.settings_slider_drag_action(index, point)
             {
-                menu.input_mode = MenuInputMode::Touch;
+                menu.nav.input_mode = MenuInputMode::Touch;
                 menu.set_option(index, value);
-                menu.settings.slider_pointer = presentation
+                menu.preferences.settings.slider_pointer = presentation
                     .settings_slider_drag_fraction(index, point)
                     .map(|fraction| launcher::menu::view::SettingsSliderPointer {
                         option: index,
                         fraction,
                         mouse_input: false,
                     });
-                menu.pressed = Some(action);
+                menu.nav.pressed = Some(action);
             }
         }
         if touches.get_pressed(id).is_none() {
             capture.touch_slider = None;
-            menu.settings.slider_pointer = None;
+            menu.preferences.settings.slider_pointer = None;
         }
     }
     if let Some((id, action, start)) = capture.touch_press
@@ -165,7 +165,7 @@ pub(super) fn drive(
         && (point.x() - start.x()).hypot(point.y() - start.y()) > ui::TOUCH_DRAG_DISTANCE
     {
         capture.touch_press = None;
-        menu.pressed = None;
+        menu.nav.pressed = None;
     }
     if let Some((id, mut action, start)) = capture.touch_press {
         let hit = |point| {
@@ -233,7 +233,7 @@ pub(super) fn drive(
             if shader_dragged {
                 capture.touch_press = Some((id, action, start));
             } else if native_release_action(action, hovered).is_some() {
-                menu.pressed = Some(action);
+                menu.nav.pressed = Some(action);
             }
         } else {
             capture.touch_press = None;
@@ -290,7 +290,7 @@ fn slider_drag(
                 menu.activate_from_input(action);
             }
             *captured = action;
-            menu.pressed = Some(action);
+            menu.nav.pressed = Some(action);
             true
         } else {
             false

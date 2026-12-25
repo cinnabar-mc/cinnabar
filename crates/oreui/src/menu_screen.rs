@@ -310,8 +310,7 @@ impl Screen for OreUiScreen {
                     canvas.capture_focus = true;
                     let rollback = (canvas.nodes.len(), *canvas.next);
                     for attempt in 0..2 {
-                        character_preview =
-                            home::draw(&mut canvas, view, size, portrait, translate)?;
+                        character_preview = home::draw(&mut canvas, view, size, portrait)?;
                         if !scroll_focus::reveal(&mut canvas, scrolls, view) || attempt == 1 {
                             break;
                         }

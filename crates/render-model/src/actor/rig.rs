@@ -224,6 +224,19 @@ impl ActorRigGeometry {
         bounds.get(bone).copied().flatten()
     }
 
+    /// How far each bone's vertices sit from its pivot at most, in blocks; zero draws nothing.
+    #[must_use]
+    pub fn bone_reaches(&self) -> Vec<f32> {
+        let mut reaches = vec![0.0_f32; self.bone_pivots.len()];
+        for vertex in self.vertices.iter() {
+            let bone = vertex.bone_index as usize;
+            let offset = glam::Vec3::from_array(vertex.position)
+                - glam::Vec3::from_array(self.bone_pivots[bone]);
+            reaches[bone] = reaches[bone].max(offset.length());
+        }
+        reaches
+    }
+
     /// Reuses the exact prepared vertex allocation; changed public data has no trusted fingerprint.
     #[must_use]
     pub fn vertex_fingerprint(&self) -> Option<u64> {

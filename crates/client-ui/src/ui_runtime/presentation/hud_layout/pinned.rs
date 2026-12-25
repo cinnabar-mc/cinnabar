@@ -3,15 +3,13 @@
 
 use assets::HudTextureRole;
 
-use crate::ui_runtime::gameplay_hud::{HeartVariant, HudEffect};
+use crate::ui_runtime::gameplay_hud::{EFFECT_BLINK_TICKS, HeartVariant, HudEffect};
 
 /// Vanilla survival hotbar width in GUI px (start cap + nine slots + end cap).
 pub(super) const HOTBAR_WIDTH: f32 = 182.0;
 /// Fixed height of the bottom-anchored HUD stack in GUI px, measured from the
 /// selected-item label zone top down to the hotbar's bottom edge.
 pub(super) const BOTTOM_STACK_HEIGHT: f32 = 59.0;
-/// Effects blink through their final 10 s (200 ticks).
-pub(super) const EFFECT_BLINK_TICKS: u64 = 200;
 /// Row cap for pathological health maxima: six stacked rows (60 hearts).
 pub(super) const MAX_HEART_ROWS: u16 = 6;
 /// The reference caps mount hearts at 30.
@@ -100,24 +98,6 @@ pub(super) fn effect_blink_alpha(effect: &HudEffect, now_tick: Option<u64>) -> u
     }
     let wave = (remaining as f32 * std::f32::consts::PI / 5.0).cos();
     ((wave * 0.25 + 0.5) * 255.0) as u8
-}
-
-/// Durability hue: green at full durability sweeping to red, matching the
-/// reference's HSV ramp (hue = fraction / 3, full saturation and value).
-pub(super) fn hsv_to_rgb(hue: f32) -> [u8; 4] {
-    let hue = hue.clamp(0.0, 1.0) * 6.0;
-    let sector = hue.floor() as u32 % 6;
-    let fraction = hue - hue.floor();
-    let ascending = (fraction * 255.0) as u8;
-    let descending = 255 - ascending;
-    match sector {
-        0 => [255, ascending, 0, 255],
-        1 => [descending, 255, 0, 255],
-        2 => [0, 255, ascending, 255],
-        3 => [0, descending, 255, 255],
-        4 => [ascending, 0, 255, 255],
-        _ => [255, 0, descending, 255],
-    }
 }
 
 #[cfg(test)]

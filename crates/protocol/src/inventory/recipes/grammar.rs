@@ -129,6 +129,8 @@ pub(super) fn identifier(value: &str) -> bool {
         && !path.contains(':')
 }
 
+/// Reads one ingredient. Without a descriptor the cell is empty, whatever metadata and count
+/// the server writes beside it.
 fn ingredient<'a>(reader: &mut Reader<'a>) -> ReadResult<Ingredient<'a>> {
     let pairs = reader.count(8)?;
     let mut name = "";
@@ -149,6 +151,12 @@ fn ingredient<'a>(reader: &mut Reader<'a>) -> ReadResult<Ingredient<'a>> {
     }
     let mut aux = reader.int()?;
     let count = reader.int()?;
+    if pairs == 0 {
+        return Ok(Ingredient {
+            valid: true,
+            ..Ingredient::default()
+        });
+    }
     if !tag {
         if let Some((identifier, resolved)) = item_id(name, aux) {
             name = identifier;
@@ -158,9 +166,6 @@ fn ingredient<'a>(reader: &mut Reader<'a>) -> ReadResult<Ingredient<'a>> {
         }
     }
     valid &= (0..=u16::MAX as i32).contains(&aux) && (1..=255).contains(&count);
-    if pairs == 0 && count == 0 {
-        valid = true;
-    }
     Ok(Ingredient {
         name,
         tag,

@@ -18,11 +18,28 @@ pub const AIR_IDENTIFIER: &str = "minecraft:air";
 pub const ALLOW_BLOCK_IDENTIFIER: &str = "minecraft:allow";
 /// The block that stops non-builders editing the column above it.
 pub const DENY_BLOCK_IDENTIFIER: &str = "minecraft:deny";
+/// The poured liquids' source blocks.
+pub const WATER_IDENTIFIER: &str = "minecraft:water";
+pub const LAVA_IDENTIFIER: &str = "minecraft:lava";
+/// The block a powder snow bucket holds.
+pub const POWDER_SNOW_IDENTIFIER: &str = "minecraft:powder_snow";
+/// Water whose bucket pickup also clears the main layer.
+pub const BUBBLE_COLUMN_IDENTIFIER: &str = "minecraft:bubble_column";
+/// The block a water bottle leaves on wetted dirt.
+pub const MUD_IDENTIFIER: &str = "minecraft:mud";
 /// The piston whose head wears the sticky art when its actor data does not say.
 pub const STICKY_PISTON_IDENTIFIER: &str = "minecraft:sticky_piston";
 
 /// Placeholder identity for a block state the client has not admitted.
 pub const RESERVED_BLOCK_NAME: &str = "cinnabar:reserved";
+
+/// Whether a water bottle turns this block into mud.
+pub fn becomes_mud(identifier: &str) -> bool {
+    matches!(
+        identifier,
+        "minecraft:dirt" | "minecraft:coarse_dirt" | "minecraft:dirt_with_roots"
+    )
+}
 
 impl ToolKind {
     /// The native block tag the generated table's effective-tool column records for this family.

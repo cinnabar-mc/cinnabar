@@ -155,7 +155,8 @@ jobs:
         run: |
           bin="$PWD/target/$CARGO_BUILD_TARGET/release"
           # Older source branches still build this helper; keep its cross-build output in bin.
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings DIST_CORE="$bin/bedrock-core" LOCAL_SERVER_OUT="$bin/bedrock-local-server"
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            DIST_CORE="$bin/bedrock-core" LOCAL_SERVER_OUT="$bin/bedrock-local-server" > "$RUNNER_TEMP/cargo-units.jsonl"
           # The runtime table packaging stages from, plus the prep-kit compiler.
           while read -r binary; do
             lipo "$bin/$binary" -verify_arch "${{ matrix.arch }}"
@@ -234,6 +235,8 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
@@ -263,6 +266,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-macos-${{ matrix.arch }}
@@ -330,7 +335,9 @@ jobs:
           Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.dotnet\tools"
           Add-Content $env:GITHUB_PATH "$env:ProgramData\chocolatey\bin"
       - name: Build the binaries
-        run: make package-binaries PACKAGE_CARGO_FLAGS=--timings
+        run: |
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            > "$RUNNER_TEMP/cargo-units.jsonl"
       - name: Package and sign
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
@@ -388,6 +395,8 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
@@ -420,6 +429,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-windows-x64
@@ -517,7 +528,8 @@ jobs:
           echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime" >> "$GITHUB_ENV"
       - name: Package
         run: |
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            > "$RUNNER_TEMP/cargo-units.jsonl"
           # The AppImage stages the stripped copies; their .debug files go only to the symbol archive.
           shipped="$RUNNER_TEMP/release-binaries"
           python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-symbols.py" split target/release "$shipped"
@@ -548,6 +560,8 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
         if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
@@ -577,6 +591,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-linux-${{ matrix.arch }}

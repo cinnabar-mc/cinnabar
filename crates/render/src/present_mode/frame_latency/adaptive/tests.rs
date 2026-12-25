@@ -112,6 +112,30 @@ fn acquisition_and_surface_recreation_do_not_become_render_work() {
     assert!(adaptive.cpu[2].is_none());
 }
 
+/// Only a frame that reconfigures a surface loses its evidence, in either depth direction.
+#[test]
+fn a_frame_is_discarded_only_while_configured_and_requested_latency_differ() {
+    for (configured, requested, discarded) in
+        [(2, 1, true), (1, 2, true), (1, 1, false), (2, 2, false)]
+    {
+        let mut adaptive = AdaptiveFrameLatency::default();
+        let epoch = adaptive.epoch;
+        let requested = std::num::NonZeroU32::new(requested);
+        adaptive.frame = 2;
+        adaptive.started = Some(epoch);
+        adaptive.last_acquired = Some((epoch, requested));
+        adaptive.cpu[1] = Some(FrameWorkSample {
+            frame: 1,
+            ..Default::default()
+        });
+        adaptive.discard_if_reconfiguring([(configured, requested)]);
+        adaptive.finish(epoch + Duration::from_secs(1));
+        assert_eq!(adaptive.last_acquired.is_none(), discarded);
+        assert_eq!(adaptive.cpu[1].is_none(), discarded);
+        assert_eq!(adaptive.cpu[2].is_none(), discarded);
+    }
+}
+
 #[test]
 fn resize_and_focus_changes_discard_old_context_and_pending_readbacks() {
     let (mut app, window) = fixture();
@@ -254,5 +278,64 @@ fn latency_cadence_counts_only_the_depth_the_surface_has_adopted() {
             policy.frame_latency.latency.load(Ordering::Acquire),
             if index == 8 { 2 } else { 1 }
         );
+    }
+}
+
+/// The late wait is neither render work nor hidden from the depth policy, and the early system
+/// must not end the cadence on frames that acquire later.
+#[test]
+fn an_acquisition_is_measured_once_wherever_it_waits() {
+    use crate::swap_chain::tests::surface;
+    /// Prepares for ten milliseconds, once the early system can no longer end the cadence.
+    fn prepare(clock: Res<WorkClock>, adaptive: ResMut<AdaptiveFrameLatency>) {
+        assert!(adaptive.last_acquired.is_some());
+        clock.0.fetch_add(10, Ordering::Relaxed);
+    }
+    /// Encodes for five milliseconds.
+    fn encode(clock: Res<WorkClock>) {
+        clock.0.fetch_add(5, Ordering::Relaxed);
+    }
+    for (late, acquired_at) in [(true, 30), (false, 20)] {
+        let clock = WorkClock::default();
+        let waited = clock.clone();
+        let mut app = surface::render_app(move || {
+            waited.0.fetch_add(20, Ordering::Relaxed);
+        });
+        if !late {
+            surface::capture_window(app.world_mut());
+        }
+        let mut adaptive = AdaptiveFrameLatency::default();
+        let epoch = adaptive.epoch;
+        adaptive.frame = 1;
+        adaptive.started = Some(epoch);
+        adaptive.last_acquired = Some((epoch, None));
+        let timer = clock.clone();
+        let now = move || epoch + Duration::from_millis(timer.0.load(Ordering::Relaxed));
+        crate::swap_chain::install(&mut app);
+        app.insert_resource(clock)
+            .insert_resource(adaptive)
+            .insert_resource(PresentModePolicy::default())
+            .add_systems(Render, measure_late_acquisition(now.clone()))
+            .add_systems(
+                Render,
+                (
+                    prepare
+                        .in_set(RenderSystems::PrepareBindGroups)
+                        .after(prepare_windows),
+                    encode.in_set(RenderSystems::Render),
+                ),
+            );
+        measure_window_preparation(app.world_mut(), now.clone());
+        app.world_mut().run_schedule(Render);
+
+        let mut adaptive = app.world_mut().resource_mut::<AdaptiveFrameLatency>();
+        assert_eq!(adaptive.surface_elapsed, Duration::from_millis(20));
+        assert_eq!(
+            adaptive.last_acquired,
+            Some((epoch + Duration::from_millis(acquired_at), None)),
+            "late {late}"
+        );
+        adaptive.finish(now());
+        assert_eq!(adaptive.cpu[1].unwrap().render, Duration::from_millis(15));
     }
 }

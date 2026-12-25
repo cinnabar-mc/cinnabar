@@ -6,41 +6,43 @@ use std::{path::PathBuf, sync::Arc};
 impl MenuRuntime {
     /// Uses the selected carrier path and gives a CLI locale priority over the saved choice.
     pub fn with_language_assets(mut self, path: PathBuf, requested: Option<&str>) -> Self {
-        self.language_asset_path = path;
+        self.preferences.language_asset_path = path;
         let code = assets::carriers::startup::active_language(
-            requested.or(self.settings_options.language()),
+            requested.or(self.preferences.settings_options.language()),
         );
-        Arc::make_mut(&mut self.settings_options).set_language(&code);
-        self.language_pending = true;
+        Arc::make_mut(&mut self.preferences.settings_options).set_language(&code);
+        self.preferences.language_pending = true;
         self
     }
 
     /// Changes the language selected by the vanilla radio collection.
     pub(in crate::menu) fn set_language(&mut self, index: u16) {
-        let Some((code, _)) = self.language_choices.get(usize::from(index)) else {
+        let Some((code, _)) = self.preferences.language_choices.get(usize::from(index)) else {
             return;
         };
-        if Arc::make_mut(&mut self.settings_options).set_language(code) {
-            self.settings_dirty = true;
-            self.language_pending = true;
+        if Arc::make_mut(&mut self.preferences.settings_options).set_language(code) {
+            self.preferences.settings_dirty = true;
+            self.preferences.language_pending = true;
         }
     }
 
     /// Whether a language change waits for [`Self::sync_language`].
     pub const fn language_pending(&self) -> bool {
-        self.language_pending
+        self.preferences.language_pending
     }
 
     /// Installs a selected carrier once; missing optional translations fall back to English.
     pub fn sync_language(&mut self, runtime: &mut UiRuntime) {
-        if !self.language_pending {
+        if !self.preferences.language_pending {
             return;
         }
-        self.language_pending = false;
-        let language = assets::carriers::startup::active_language(self.settings_options.language());
+        self.preferences.language_pending = false;
+        let language = assets::carriers::startup::active_language(
+            self.preferences.settings_options.language(),
+        );
         pack_runtime::pack_language::set_active_language(&language);
         let catalog = assets::carriers::startup::load_optional_language(
-            &self.language_asset_path,
+            &self.preferences.language_asset_path,
             &language,
             assets::carriers::startup::vanilla_source_manifest_json(),
         );
@@ -67,7 +69,7 @@ mod tests {
         std::fs::write(directory.join("lang/de_DE.mcbelang"), bytes).unwrap();
         let mut menu = MenuRuntime::new(true, 2, "Steve".into())
             .with_language_assets(directory.join("world.mcbea"), Some("en_US"));
-        menu.language_choices = Arc::from([
+        menu.preferences.language_choices = Arc::from([
             ("en_US".to_owned(), "English".to_owned()),
             ("de_DE".to_owned(), "Deutsch".to_owned()),
         ]);

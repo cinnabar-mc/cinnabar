@@ -1,0 +1,34 @@
+[package]
+name = "render-mode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+bevy.workspace = true
+client-presentation = { path = "../client-presentation" }
+client-shell = { path = "../client-shell" }
+client-state = { path = "../client-state" }
+crossbeam-channel = "0.5"
+launcher = { path = "../launcher" }
+launcher-host = { path = "../launcher-host" }
+render = { path = "../render" }
+render-scene = { path = "../render-scene" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shaderpack = { path = "../shaderpack" }
+ui = { path = "../ui" }
+
+[dev-dependencies]
+client-shell = { path = "../client-shell", features = ["test-support"] }
+client-ui = { path = "../client-ui" }
+player-state = { path = "../player-state" }
+tempfile = "3"
+test-alloc = { path = "../test-alloc" }
+test-time = { path = "../test-time" }
+zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints]
+workspace = true

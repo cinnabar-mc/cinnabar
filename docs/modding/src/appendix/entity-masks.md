@@ -22,6 +22,8 @@ Coverage is the union of admitted body/equipment draws, preserving alpha cutouts
 and blended-material alpha. Shared edges have no internal boundary. Missing
 pipelines, artwork or geometry fail closed. No unadmitted attachment is enumerated.
 Exceeding the aggregate attachment budget disables masks for that frame.
+While an active mod holds `entity_highlight`, the player's Entity Distance setting
+limits only dropped items, so actors stay drawn and selectable at the full distance.
 
 Style colours are sRGB `[0, 1]`, including alpha; radii are physical pixels.
 Alpha zero disables a layer; `none` removes style. One mask gives intersecting

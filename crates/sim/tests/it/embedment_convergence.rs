@@ -1,40 +1,30 @@
-//! Embedment-convergence witnesses for the bounded spawn-anchor probe.
-//!
-//! Live third-party evidence (2026-08-22/25): spawn anchors installed inside
-//! solids turn depenetration minimal-translation vectors into genuine
-//! oscillating position AND velocity under zero input, which server
-//! anti-cheats reject as "movement cheats". These tests pin what the pinned
-//! bedsim-order resolution actually does from embedded starts:
-//!
-//! - a single overlapping block ejects within one tick (baseline pin), while
-//! - an opposed-wall pocket must either exit overlap-free or keep its total
-//!   zero-input displacement inside the same bounded budget the app-side
-//!   anchor probe enforces before transmitting (`1.5` blocks; see the app's
-//!   `anchor_probe` module for the provisional bound).
-//!
-//! Neither witness claims vanilla parity: they characterize the deterministic
-//! recovery envelope that the provisional anchor probe relies on.
+//! Third-party servers have rejected endless zero-input ejection as a movement cheat, so a player
+//! sealed inside blocks must come to rest.
 
 use sim::{
-    Aabb, CollisionQuery, CollisionWorld, MovementInput, PlayerState, Simulator, Vec3,
-    WorldQueryError,
+    Aabb, CollisionQuery, CollisionWorld, MovementInput, PlayerState, ProvenancedCollider,
+    Simulator, Vec3, WorldQueryError,
 };
-
-/// The app-side anchor-probe displacement budget this file pins against
-/// (kept in literal sync with the app's provisional constant).
-const PROBE_MAX_DISPLACEMENT_BLOCKS: f64 = 1.5;
 
 struct BoxWorld {
     colliders: Vec<Aabb>,
+    actor_ejection_limit: [f32; 3],
 }
 
 impl BoxWorld {
     fn new(colliders: Vec<Aabb>) -> Self {
-        Self { colliders }
+        Self {
+            colliders,
+            actor_ejection_limit: [0.0; 3],
+        }
     }
 }
 
 impl CollisionWorld for BoxWorld {
+    fn actor_ejection_limit(&self, _mover: sim::ActorMover, _body: Aabb) -> [f32; 3] {
+        self.actor_ejection_limit
+    }
+
     fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         Ok(CollisionQuery::synthetic(
             self.colliders
@@ -77,133 +67,202 @@ fn single_block_embedment_exits_in_one_tick() {
     );
 }
 
-#[test]
-fn embedment_wall_pocket_reports_no_horizontal_drift() {
-    // Floor plus two opposed walls whose gap is narrower than the standing
-    // player: every horizontal escape direction collides. Per-axis resolution
-    // reduces intended motion toward zero on each axis and never turns a
-    // depenetration minimal-translation into reported horizontal motion, so a
-    // zero-input pocket start transmits no horizontal displacement (the
-    // "movement cheats" signature a positional push-out must not produce). The
-    // bounded positional push-out is the app-side probe's job, not the tick's.
-    let world = BoxWorld::new(vec![
-        Aabb::new(Vec3::new(-64.0, -2.0, -64.0), Vec3::new(64.0, 0.0, 64.0)),
-        Aabb::new(Vec3::new(-64.0, 0.0, -64.0), Vec3::new(0.30, 3.0, 64.0)),
-        Aabb::new(Vec3::new(0.36, 0.0, -64.0), Vec3::new(64.0, 3.0, 64.0)),
-    ]);
-    let start = Vec3::new(0.33, 0.0, 0.0);
-    assert!(
-        !overlap_free(&world, start),
-        "the pocket fixture must start embedded"
-    );
-    let mut state = PlayerState::new(start);
+fn grounded(position: Vec3) -> PlayerState {
+    let mut state = PlayerState::new(position);
     state.on_ground = true;
-    let simulator = Simulator::default();
+    state
+}
 
-    for _ in 0..64 {
-        let result = simulator
-            .tick(&mut state, MovementInput::default(), &world)
-            .expect("pocket ticks complete against loaded collision data");
-        assert_eq!(
-            (result.movement.x, result.movement.z),
-            (0.0, 0.0),
-            "zero-input embedment must report no horizontal movement",
+fn walled_floor(walls: &[(Vec3, Vec3)]) -> BoxWorld {
+    let mut shapes = vec![Aabb::new(
+        Vec3::new(-8.0, -1.0, -8.0),
+        Vec3::new(8.0, 0.0, 8.0),
+    )];
+    shapes.extend(walls.iter().map(|(min, max)| Aabb::new(*min, *max)));
+    BoxWorld::new(shapes)
+}
+
+const EAST_BLOCK: (Vec3, Vec3) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 1.0));
+
+fn ticks(world: &BoxWorld, start: Vec3, input: MovementInput, count: usize) -> Vec<PlayerState> {
+    let mut state = grounded(start);
+    (0..count)
+        .map(|_| {
+            Simulator::default().tick(&mut state, input, world).unwrap();
+            state.clone()
+        })
+        .collect()
+}
+
+#[test]
+fn a_horizontal_overlap_is_ejected_without_leaving_velocity() {
+    let world = walled_floor(&[EAST_BLOCK]);
+    let after = &ticks(
+        &world,
+        Vec3::new(-0.1, 0.0, 0.5),
+        MovementInput::default(),
+        1,
+    )[0];
+    assert_eq!(after.position.x as f32, -0.3);
+    assert_eq!(after.position.z, 0.5);
+    assert_eq!((after.velocity.x, after.velocity.z), (0.0, 0.0));
+    assert!(overlap_free(&world, after.position));
+}
+
+#[test]
+fn a_nearby_solid_actor_keeps_ejecting_a_stuck_player() {
+    let mut world = walled_floor(&[
+        (Vec3::new(-2.0, 0.0, -2.0), Vec3::new(0.0, 3.0, 2.0)),
+        (Vec3::new(0.52, 0.0, -2.0), Vec3::new(2.0, 3.0, 2.0)),
+    ]);
+    for (limit, moves) in [(0.0, false), (0.1, true)] {
+        world.actor_ejection_limit = [limit; 3];
+        let states = ticks(
+            &world,
+            Vec3::new(0.26, 0.0, 0.0),
+            MovementInput::default(),
+            6,
         );
-        assert_eq!(
-            (result.velocity.x, result.velocity.z),
-            (0.0, 0.0),
-            "zero-input embedment must report no horizontal velocity",
-        );
+        for state in &states[2..] {
+            assert_eq!(state.movement.x != 0.0, moves, "limit {limit}");
+        }
+    }
+}
+
+#[test]
+fn ejection_stops_after_two_ticks_without_escaping() {
+    let world = walled_floor(&[
+        (Vec3::new(-2.0, 0.0, -2.0), Vec3::new(0.30, 3.0, 2.0)),
+        (Vec3::new(0.36, 0.0, -2.0), Vec3::new(2.0, 3.0, 2.0)),
+    ]);
+    let states = ticks(
+        &world,
+        Vec3::new(0.33, 0.0, 0.0),
+        MovementInput::default(),
+        6,
+    );
+    assert_ne!(states[0].movement.x, 0.0);
+    for state in &states[2..] {
+        assert_eq!((state.movement.x, state.movement.z), (0.0, 0.0));
+        assert_eq!(state.position.y, 0.0);
+    }
+}
+
+fn pushed() -> MovementInput {
+    MovementInput {
+        push_towards_closest_space: true,
+        ..MovementInput::default()
+    }
+}
+
+#[test]
+fn the_closest_space_flag_replaces_ejection_with_a_gentle_push() {
+    let world = walled_floor(&[EAST_BLOCK]);
+    let states = ticks(&world, Vec3::new(-0.1, 0.0, 0.5), pushed(), 1);
+    assert!(overlap_free(&world, states[0].position));
+
+    let mut state = grounded(Vec3::new(5.0, 0.0, 5.0));
+    Simulator::default()
+        .tick(&mut state, pushed(), &world)
+        .unwrap();
+    state.set_position(Vec3::new(-0.1, 0.0, 0.5));
+    Simulator::default()
+        .tick(&mut state, pushed(), &world)
+        .unwrap();
+    assert_eq!(state.movement.x, 0.0);
+    assert_eq!(state.velocity.x as f32, -0.1);
+    assert_eq!(state.velocity.z, 0.0);
+    for _ in 0..12 {
+        Simulator::default()
+            .tick(&mut state, pushed(), &world)
+            .unwrap();
+    }
+    assert!(overlap_free(&world, state.position), "{state:?}");
+}
+
+#[test]
+fn the_closest_space_push_turns_away_from_an_occupied_neighbour() {
+    let world = walled_floor(&[
+        EAST_BLOCK,
+        (Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 2.0, 1.0)),
+    ]);
+    let mut state = grounded(Vec3::new(5.0, 0.0, 5.0));
+    Simulator::default()
+        .tick(&mut state, pushed(), &world)
+        .unwrap();
+    state.set_position(Vec3::new(0.4, 0.0, 0.5));
+    Simulator::default()
+        .tick(&mut state, pushed(), &world)
+        .unwrap();
+    assert_eq!(state.velocity.x as f32, 0.1);
+}
+
+#[test]
+fn no_clip_is_never_pushed() {
+    let world = walled_floor(&[EAST_BLOCK]);
+    let input = MovementInput {
+        no_clip: true,
+        ..pushed()
+    };
+    let states = ticks(&world, Vec3::new(0.4, 0.0, 0.5), input, 4);
+    assert!(states.iter().all(|state| state.velocity.x == 0.0));
+}
+
+/// A closed trapdoor in the cell at the origin, which `one_way` may exempt from pushing.
+struct TrapdoorWorld {
+    one_way: bool,
+}
+
+const TRAPDOOR: u64 = 9;
+
+impl CollisionWorld for TrapdoorWorld {
+    fn is_one_way(&self, runtime_id: u64) -> bool {
+        self.one_way && runtime_id == TRAPDOOR
     }
 
-    // Move finalization recomputes the centre of the f32 AABB.
-    assert!((state.position.x - start.x).abs() <= f64::from(f32::EPSILON));
-    assert_eq!(state.position.z, start.z);
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        let colliders = self.collision_boxes_with_provenance(query)?;
+        Ok(CollisionQuery::synthetic(
+            colliders.value.iter().map(|entry| entry.aabb).collect(),
+        ))
+    }
+
+    fn collision_boxes_with_provenance(
+        &self,
+        query: Aabb,
+    ) -> Result<CollisionQuery<Vec<ProvenancedCollider>>, WorldQueryError> {
+        let floor = Aabb::new(Vec3::new(-8.0, -1.0, -8.0), Vec3::new(8.0, 0.0, 8.0));
+        let trapdoor = Aabb::new(Vec3::new(0.0, 0.8125, 0.0), Vec3::new(1.0, 1.0, 1.0));
+        let colliders = [(floor, [0, -1, 0], 1), (trapdoor, [0, 0, 0], TRAPDOOR)];
+        Ok(CollisionQuery::synthetic(
+            colliders
+                .into_iter()
+                .filter(|(aabb, ..)| aabb.intersects(query))
+                .map(|(aabb, block, runtime_id)| ProvenancedCollider {
+                    aabb,
+                    block: Some(block),
+                    runtime_id: Some(runtime_id),
+                    cell_has_scaffolding: Some(false),
+                })
+                .collect(),
+        ))
+    }
 }
 
 #[test]
-fn embedded_horizontal_start_reports_zero_horizontal_motion() {
-    // A grounded player whose box overlaps a wall on its smallest-penetration
-    // (horizontal) axis. Before the per-axis fix, motion resolution ejected the
-    // embedded box along that axis and wrote the ejection into both the reported
-    // movement (PosDelta) and velocity, fabricating inputless horizontal motion.
-    // Vanilla per-axis resolution only shortens intended motion, so a zero-input
-    // embedded tick must report exactly zero horizontal movement and velocity.
-    let world = BoxWorld::new(vec![
-        Aabb::new(Vec3::new(-8.0, -1.0, -8.0), Vec3::new(8.0, 0.0, 8.0)),
-        Aabb::new(Vec3::new(0.5, 0.0, -1.0), Vec3::new(1.5, 3.0, 1.0)),
-    ]);
-    let start = Vec3::new(0.4, 0.0, 0.0);
-    assert!(
-        !overlap_free(&world, start),
-        "the fixture must start embedded in the wall"
-    );
-    let mut state = PlayerState::new(start);
-    state.on_ground = true;
-    let simulator = Simulator::default();
-
-    let result = simulator
-        .tick(&mut state, MovementInput::default(), &world)
-        .expect("embedded horizontal tick completes");
-
-    assert_eq!(result.movement.x, 0.0, "no fabricated horizontal PosDelta");
-    assert_eq!(result.movement.z, 0.0, "no fabricated horizontal PosDelta");
-    assert_eq!(result.velocity.x, 0.0, "no fabricated horizontal velocity");
-    assert_eq!(result.velocity.z, 0.0, "no fabricated horizontal velocity");
-    assert!((state.position.x - start.x).abs() <= f64::from(f32::EPSILON));
-    assert_eq!(state.position.z, start.z, "no horizontal drift");
-}
-
-#[test]
-fn depenetrate_resolves_a_single_overlapping_block() {
-    let block = Aabb::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 1.0));
-    let cleared = sim::depenetrate_player(
-        Vec3::new(0.5, 0.5, 0.5),
-        sim::PLAYER_HEIGHT,
-        &[block],
-        8,
-        PROBE_MAX_DISPLACEMENT_BLOCKS,
-    )
-    .expect("a single-block embedment resolves inside the bounds");
-    assert!(!Aabb::player_at(cleared).intersects(block));
-    // The minimal axis is vertical here; the fix must not wander sideways.
-    assert_eq!(cleared.x, 0.5);
-    assert_eq!(cleared.z, 0.5);
-}
-
-#[test]
-fn depenetrate_refuses_displacement_beyond_the_bound() {
-    // Deeply embedded in one huge box: every minimal translation alone
-    // exceeds the provisional bound, so the probe must fail closed instead
-    // of inventing a large teleport.
-    let huge = Aabb::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
-    assert_eq!(
-        sim::depenetrate_player(
-            Vec3::ZERO,
-            sim::PLAYER_HEIGHT,
-            &[huge],
-            8,
-            PROBE_MAX_DISPLACEMENT_BLOCKS,
-        ),
-        None,
-    );
-}
-
-#[test]
-fn depenetrate_reports_clear_when_no_collider_overlaps() {
-    let elsewhere = Aabb::new(Vec3::new(50.0, 50.0, 50.0), Vec3::new(51.0, 51.0, 51.0));
-    assert_eq!(
-        sim::depenetrate_player(
-            Vec3::ONE,
-            sim::PLAYER_HEIGHT,
-            &[elsewhere],
-            8,
-            PROBE_MAX_DISPLACEMENT_BLOCKS,
-        ),
-        Some(Vec3::ONE),
-    );
-    assert_eq!(
-        sim::depenetrate_player(Vec3::ONE, sim::PLAYER_HEIGHT, &[], 8, 1.5),
-        Some(Vec3::ONE)
-    );
+fn a_trapdoor_closing_on_the_player_does_not_push_it() {
+    for (one_way, pushed_away) in [(true, false), (false, true)] {
+        let world = TrapdoorWorld { one_way };
+        let mut state = grounded(Vec3::new(5.0, 0.0, 5.0));
+        Simulator::default()
+            .tick(&mut state, pushed(), &world)
+            .unwrap();
+        state.set_position(Vec3::new(0.7, 0.0, 0.5));
+        for _ in 0..4 {
+            Simulator::default()
+                .tick(&mut state, pushed(), &world)
+                .unwrap();
+        }
+        assert_eq!(state.position.x != f64::from(0.7_f32), pushed_away);
+    }
 }

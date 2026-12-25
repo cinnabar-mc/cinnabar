@@ -76,7 +76,7 @@ impl ActorStore {
                 "{{\"variable.cloud_lifetime\":{lifetime},\"variable.cloud_radius\":{radius},\"variable.particle_multiplier\":{emission_ticks}{color}}}"
             );
             super::dragon_particles::push_effect(
-                &mut self.particle_effects,
+                &mut self.notices.particle_effects,
                 self.latest_sequence,
                 self.dimension,
                 SpawnParticleEffectEvent {

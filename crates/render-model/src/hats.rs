@@ -34,6 +34,7 @@ pub struct HatRig {
     emitters: Box<[emitters::CosmeticEmitter]>,
     cloth: Option<cloth::ClothRig>,
     companion: Option<companion::Rig>,
+    reach: f32,
 }
 
 static RIGS: RwLock<Vec<(Item, &'static HatRig)>> = RwLock::new(Vec::new());
@@ -118,6 +119,13 @@ pub fn install(prepared: PreparedHat) -> Option<Item> {
 }
 
 impl HatRig {
+    /// How far the item draws from its attachment bone at most, in blocks. Infinite for items that
+    /// leave the wearer or move freely: companions, fabric, particles and authored playback.
+    #[must_use]
+    pub fn reach(&self) -> f32 {
+        self.reach
+    }
+
     /// Ground-following controller declared by this catalog item, if present.
     pub fn companion(&self) -> Option<&companion::Rig> {
         self.companion.as_ref()

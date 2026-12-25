@@ -8,6 +8,18 @@ mod tests;
 
 /// Intel's PCI vendor identifier, used to decode its Windows Vulkan driver versions.
 pub const INTEL_PCI_VENDOR: u32 = 0x8086;
+/// NVIDIA's PCI vendor identifier, used to decode its Windows Vulkan driver versions.
+pub const NVIDIA_PCI_VENDOR: u32 = 0x10de;
+
+/// Decodes the vendor-specific driver version a Windows Vulkan driver reports. Vendors without a
+/// known layout keep the raw number, which no version rule matches.
+pub fn windows_vulkan_driver_version(vendor: u32, packed: u32) -> String {
+    match vendor {
+        INTEL_PCI_VENDOR => format!("{}.{}", packed >> 14, packed & 0x3fff),
+        NVIDIA_PCI_VENDOR => format!("{}.{:02}", packed >> 22, (packed >> 14) & 0xff),
+        _ => packed.to_string(),
+    }
+}
 
 /// Explains why a previously failed saved API is skipped until its setting changes.
 pub const PREVIOUS_FAILURE_REASON: &str = "it failed during an earlier launch";

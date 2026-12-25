@@ -59,6 +59,7 @@ fn tiles(count: usize) -> Vec<Arc<TileMesh>> {
                 },
                 revision: index as u64 + 1,
                 quads: vec![[index as u32, 64]; 1].into_boxed_slice(),
+                translucent: 0,
                 colours: vec![index as u8; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
@@ -390,6 +391,7 @@ fn growth_preserves_gpu_bytes_and_orders_replacement_writes_after_copies() {
         key: first.key,
         revision: first.revision + 100,
         quads: vec![[99, 88]; 3].into_boxed_slice(),
+        translucent: 0,
         colours: vec![77; first.colours.len()].into_boxed_slice(),
         min_y: 0,
         max_y: 88,
@@ -458,7 +460,10 @@ fn assert_gpu_bytes(gpu: &FarTerrainGpu, device: &RenderDevice, queue: &RenderQu
             bytemuck::cast_slice::<_, u8>(&record)
         );
         let offset = (colours_offset + u64::from(resident.slot) * colour_bytes) as usize;
-        assert_eq!(&data[offset..offset + mesh.colours.len()], &*mesh.colours);
+        assert_eq!(
+            &data[offset..offset + mesh.colours.len()],
+            &handoff::colours(mesh, &resident.presentation)
+        );
     }
     drop(data);
     readback.unmap();
@@ -478,15 +483,17 @@ fn releasing_a_drawn_view_drops_its_bind_group() {
         mask: gpu.mask.id(),
     };
     let mut view = FarTerrainView {
-        pipeline: CachedRenderPipelineId::INVALID,
-        visible: Vec::new(),
+        steady: FarBatch::new(CachedRenderPipelineId::INVALID),
+        handoff: FarBatch::new(CachedRenderPipelineId::INVALID),
+        translucent: FarBatch::new(CachedRenderPipelineId::INVALID),
+        gamma: true,
         bind_group: Some((
             key,
             device.create_bind_group("far terrain test", &layout, &[]),
         )),
     };
     view.release();
-    assert!(view.bind_group.is_none() && view.visible.is_empty());
+    assert!(view.bind_group.is_none() && view.is_empty());
 }
 
 /// Quad, slot and mask growth that runs out of memory keeps the old storage and retries.
@@ -525,6 +532,7 @@ fn tile_with_quads(x: i32, quads: usize) -> Arc<TileMesh> {
         key: TileKey { level: 0, x, z: 0 },
         revision: 1,
         quads: vec![[0, 64]; quads].into_boxed_slice(),
+        translucent: 0,
         colours: vec![0; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
         min_y: 0,
         max_y: 64,
@@ -620,6 +628,57 @@ fn a_mask_without_memory_is_not_acknowledged() {
     assert!(gpu.applied_mask.is_some());
 }
 
+/// Translucent quads share their tile's allocation, so the tier's ceiling covers both layers,
+/// and each layer draws only its own.
+#[test]
+fn both_layers_of_a_tile_share_its_allocation() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    let mut wet = tile_with_quads(0, 5);
+    Arc::get_mut(&mut wet).unwrap().translucent = 2;
+    let scene = [wet, tile_with_quads(1, 3)];
+    populate(&mut gpu, &device, &queue, &scene);
+    assert_eq!(gpu.ranges.end(), 8);
+    for (draw, mesh) in gpu.draws.iter().zip(&scene) {
+        let resident = &gpu.resident[&mesh.key];
+        assert_eq!(resident.quads.len(), mesh.quads.len());
+        assert_eq!(draw.quads.start, resident.quads.start);
+        assert_eq!(draw.quads.end, draw.translucent.start);
+        assert_eq!(draw.translucent.end, resident.quads.end);
+        assert_eq!(draw.translucent.len(), mesh.translucent as usize);
+    }
+}
+
+/// Only tiles with water, ice or glass reach the translucent pass, farthest first, so a dry view
+/// has no such pass.
+#[test]
+fn translucent_tiles_draw_farthest_first() {
+    let (device, queue) = device();
+    let mut gpu = FarTerrainGpu::new(&device);
+    let scene: Vec<_> = (0..4)
+        .map(|x| {
+            let mut mesh = tile_with_quads(x, 2);
+            Arc::get_mut(&mut mesh).unwrap().translucent = u32::from(x != 1);
+            mesh
+        })
+        .collect();
+    populate(&mut gpu, &device, &queue, &scene);
+    for (camera, expected) in [(-500.0, [3, 2, 0]), (500.0, [0, 2, 3])] {
+        let mut translucent = Vec::new();
+        FarTerrainGpu::batch_translucent(
+            gpu.draws.iter(),
+            Vec3::new(camera, 80.0, 32.0),
+            &mut translucent,
+        );
+        let order: Vec<_> = translucent.iter().map(|draw| draw.key.x).collect();
+        assert_eq!(order, expected);
+    }
+    let dry = gpu.draws.iter().filter(|draw| draw.key.x == 1);
+    let mut translucent = Vec::new();
+    FarTerrainGpu::batch_translucent(dry, Vec3::ZERO, &mut translucent);
+    assert!(translucent.is_empty());
+}
+
 /// A fine retained fallback, listed after the selected tiles, still outranks coarse ones.
 #[test]
 fn finer_tiles_rank_first_wherever_they_are_listed() {
@@ -671,7 +730,7 @@ fn repeated_apply_tiles_protect_coverage_and_eviction_reuse_scratch_buffers() {
     // Clear protection so every coarse tile enters `allocate_tile`'s candidate list, then
     // warm up and verify repeated failed eviction retries allocate nothing.
     gpu.protect_coverage(std::iter::empty());
-    let oversized = tile_with_quads(-1, max_quads(&device) as usize + 1);
+    let oversized = tile_with_quads(-1, gpu.ceiling(&device).quads as usize + 1);
     let mut with_oversized = coarse.clone();
     with_oversized.push(Arc::clone(&oversized));
     gpu.apply_tiles(&device, &queue, &with_oversized);
@@ -685,4 +744,68 @@ fn repeated_apply_tiles_protect_coverage_and_eviction_reuse_scratch_buffers() {
         test_alloc::count(|| gpu.allocate_tile(&device, &queue, &fine, &with_oversized, (0, 0)));
     assert!(evicted.is_some());
     assert_eq!(evict_allocs, 0);
+}
+
+/// GPU bytes of the tile storage currently held.
+fn storage_bytes(gpu: &FarTerrainGpu) -> u64 {
+    gpu.quads.size()
+        + gpu.records.size()
+        + u64::from(gpu.colours.depth_or_array_layers()) * TILE_LAYER_BYTES
+}
+
+/// However much the scene asks for, storage stops at the tier's ceiling with the finest tiles
+/// kept, and moving to a lower tier drops what no longer fits.
+#[test]
+fn storage_never_passes_the_tier_ceiling() {
+    use bevy::{ecs::system::RunSystemOnce, prelude::World};
+    let (device, queue) = device();
+    let mut world = World::new();
+    world.insert_resource(FarTerrainGpu::new(&device));
+    world.insert_resource(device);
+    world.insert_resource(queue);
+    let mut scene = tiles(48);
+    for mesh in &mut scene[16..] {
+        Arc::get_mut(mesh).unwrap().key.level = 2;
+    }
+    let scene: Arc<[Arc<TileMesh>]> = scene.into();
+    let residency = FarTerrainResidency::default();
+    for capacity in [
+        FarTerrainCapacity {
+            slots: 32,
+            quads: 1024,
+        },
+        FarTerrainCapacity {
+            slots: 1024,
+            quads: 24,
+        },
+        FarTerrainCapacity {
+            slots: 16,
+            quads: 16,
+        },
+    ] {
+        let ceiling = u64::from(capacity.slots) * (TILE_RECORD_BYTES + TILE_LAYER_BYTES)
+            + u64::from(capacity.quads) * QUAD_BYTES;
+        world.insert_resource(FarTerrainScene {
+            tiles: scene.clone(),
+            capacity,
+            residency: residency.clone(),
+            ..Default::default()
+        });
+        for _ in 0..scene.len() {
+            world.run_system_once(prepare_far_terrain).unwrap();
+            let gpu = world.resource::<FarTerrainGpu>();
+            assert!(storage_bytes(gpu) <= ceiling, "{capacity:?} was passed");
+        }
+        let gpu = world.resource::<FarTerrainGpu>();
+        assert_eq!(
+            gpu.resident.len() as u32,
+            capacity.slots.min(capacity.quads)
+        );
+        assert!(
+            scene[..16]
+                .iter()
+                .all(|mesh| gpu.resident[&mesh.key].visible),
+            "the finest tiles stay drawn"
+        );
+    }
 }

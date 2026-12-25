@@ -6,8 +6,7 @@ use super::*;
 fn change_dimension(app: &mut App, sequence: u64, dimension: i32) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             sequence,
@@ -60,7 +59,7 @@ fn a_form_after_a_command_block_request_is_answered_busy() {
     schedule.add_systems(drain_committed_ui_before_authority);
     schedule.run(app.world_mut());
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
-    let stream = world.stream.as_mut().unwrap();
+    let stream = world.stream_mut().unwrap();
     stream
         .submit(
             1,
@@ -102,8 +101,7 @@ fn a_committed_dimension_change_drops_a_waiting_command_block_request() {
     schedule.run(app.world_mut());
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             1,

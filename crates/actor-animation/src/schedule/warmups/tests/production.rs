@@ -230,7 +230,6 @@ fn admission_is_frozen_and_non_candidates_are_untouched() {
             match index % 4 {
                 0 => job.step = Step::Hold,
                 1 => job.step = Step::GeometryOnly,
-                2 => job.step = Step::Culled,
                 _ => {}
             }
         }

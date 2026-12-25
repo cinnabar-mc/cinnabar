@@ -25,8 +25,8 @@ impl WorldStream {
     /// Marks a fixture column complete; its sections still need real upload acknowledgements.
     #[doc(hidden)]
     pub fn load_publication_fixture_column(&mut self, column: ChunkKey) {
-        assert!(self.resident.column(column).next().is_some());
-        self.loaded_columns.insert(column);
+        assert!(self.residency.resident.column(column).next().is_some());
+        self.residency.loaded_columns.insert(column);
         self.note_near_drawn(column);
     }
 
@@ -50,22 +50,16 @@ impl WorldStream {
         let block_generation = self.lighting.next_block_generation;
         let light_revision = block_generation.wrapping_add(10_000);
         self.lighting
-            .block_generations
-            .insert(key, block_generation);
+            .sections
+            .set_block_generation(key, block_generation);
         self.lighting.store.insert_resident(
             key,
             SubChunkLight::uniform(0, 15, light_revision)
                 .expect("fixture light channels are bounded"),
         );
-        self.lighting.ownership.insert(
+        self.lighting.sections.record_solve(
             key,
-            LightOwnership {
-                block_generation,
-                light_revision,
-            },
-        );
-        self.lighting.direct_sky.insert(
-            key,
+            block_generation,
             StoredDirectSky {
                 light_revision,
                 mask: Arc::new(DirectSkyMask::Uniform(true)),
@@ -93,14 +87,14 @@ impl WorldStream {
             let source = SubChunk::decode(
                 &[8, 1, 1, 2],
                 &world::RawBlockIds {
-                    air: self.classifier.air_network_id(),
+                    air: self.mesh_inputs.classifier.air_network_id(),
                 },
             );
             self.authority
                 .commit_sub_chunk(*key, source)
                 .expect("commit publication fixture source");
-            self.resident.insert(*key);
-            self.known_air.remove(key);
+            self.residency.resident.insert(*key);
+            self.residency.known_air.remove(key);
             self.install_publication_fixture_light(*key);
         }
 
@@ -109,8 +103,11 @@ impl WorldStream {
             .map(|(key, mesh, biome)| {
                 let dirty_since = Instant::now();
                 let generation = self.mark_dirty_exact(key, dirty_since);
-                self.mesh_jobs.remove_pending(&key);
-                self.mesh_jobs.in_flight.insert(key, generation);
+                self.mesh.mesh_jobs.remove_pending(&key);
+                self.mesh
+                    .mesh_jobs
+                    .in_flight
+                    .insert(key, MeshJob::new(generation, false));
                 let source = self
                     .authority
                     .terrain()
@@ -135,7 +132,8 @@ impl WorldStream {
                     duration: Duration::ZERO,
                     urgent: false,
                 };
-                self.mesh_tx
+                self.mesh
+                    .mesh_tx
                     .try_send(completion)
                     .expect("publication fixture respects the production result capacity");
                 PublicationFixtureIdentity {
@@ -152,8 +150,8 @@ impl WorldStream {
     /// measures publication frames, while real CPU deadlines have separate coverage.
     #[doc(hidden)]
     pub fn service_publication_fixture_completions(&mut self) {
-        while self.mesh_changes.len() < MAX_PENDING_MESH_CHANGES {
-            let Ok(completion) = self.mesh_rx.try_recv() else {
+        while self.mesh.mesh_changes.len() < MAX_PENDING_MESH_CHANGES {
+            let Ok(completion) = self.mesh.mesh_rx.try_recv() else {
                 break;
             };
             self.accept_mesh_completion(completion);
@@ -171,8 +169,8 @@ impl WorldStream {
             self.authority.terrain().sub_chunk(key).is_none(),
             "known-air fixture key must not have resident block storage"
         );
-        self.resident.insert(key);
-        self.known_air.insert(key);
+        self.residency.resident.insert(key);
+        self.residency.known_air.insert(key);
         let dirty_since = Instant::now();
         let generation = self.mark_dirty_exact(key, dirty_since);
         PublicationFixtureIdentity {
@@ -186,10 +184,10 @@ impl WorldStream {
     #[must_use]
     pub fn publication_fixture_snapshot(&self) -> PublicationFixtureSnapshot {
         PublicationFixtureSnapshot {
-            pending_mesh_jobs: self.mesh_jobs.pending.len(),
-            in_flight_mesh_jobs: self.mesh_jobs.in_flight.len(),
-            pending_mesh_changes: self.mesh_changes.len(),
-            unacknowledged_meshes: self.revisions.entries.len(),
+            pending_mesh_jobs: self.mesh.mesh_jobs.pending.len(),
+            in_flight_mesh_jobs: self.mesh.mesh_jobs.in_flight.len(),
+            pending_mesh_changes: self.mesh.mesh_changes.len(),
+            unacknowledged_meshes: self.mesh.revisions.entries.len(),
         }
     }
 }

@@ -36,16 +36,13 @@ pub const MAX_DEFERRED_WORLD_EVENTS: usize = MAX_ADMITTED_HEAVY_EVENTS;
 #[cfg(test)]
 mod tests;
 
-// Wire records accepted by the world ingress adapter. Decoding remains in this crate.
+// Wire records for crates that may not depend on `protocol`. Decoding remains in this crate.
 pub use protocol::{
-    ActorAttribute, ActorBlockSyncMessage, ActorEvent, ActorHandedness, AudioEvent,
-    BiomeDefinitionEvent, BiomeDefinitionsEvent, BlockCrackAction, BlockCrackEvent,
-    BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent, ChangeDimensionEvent,
-    DaylightCycleUpdateEvent, DimensionHeightDiagnostic, DimensionRange, GameModeUpdate,
-    HeightmapDiagnostic, ItemRegistryEvent, LevelChunkEvent, LevelChunkMode, MAP_IMAGE_SIDE,
-    MapDataEvent, MovePlayerEvent, NetworkItemStack, OpenSignEvent, PLAYER_NETWORK_OFFSET, Packet,
-    ParticleEvent, PlayerMovementCorrectionEvent, RespawnEvent, SetTimeEvent, SubChunkBatchEvent,
-    SubChunkDiagnostic, SubChunkReplyAdmissionEvent, SubChunkResult, SubChunkUnavailable,
-    SyncedBlockUpdateEvent, UiEvent, WeatherUpdateEvent, WorldBootstrap, WorldEvent,
-    request_sub_chunk_column, vanilla_dimension_range,
+    ActorBlockSyncMessage, BiomeDefinitionEvent, BiomeDefinitionsEvent, BlockCrackAction,
+    BlockCrackEvent, BlockEventEvent, BlockUpdateEvent, DimensionHeightDiagnostic, DimensionRange,
+    GameModeUpdate, HeightmapDiagnostic, ItemCooldownEvent, ItemRegistryEvent, LevelChunkEvent,
+    LevelChunkMode, MapDataEvent, NetworkItemStack, OpenSignEvent, PLAYER_NETWORK_OFFSET,
+    ParticleEvent, SubChunkBatchEvent, SubChunkDiagnostic, SubChunkReplyAdmissionEvent,
+    SubChunkUnavailable, SyncedBlockUpdateEvent, WorldBootstrap, WorldEvent,
+    vanilla_dimension_range,
 };

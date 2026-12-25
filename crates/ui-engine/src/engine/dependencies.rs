@@ -154,6 +154,17 @@ impl<'a> Collected<'a> {
             if art.omits(node) {
                 continue;
             }
+            // A sampled control may emit no sprite itself, yet its animation waits for its image.
+            let sampled = node.anim.iter().flat_map(|anim| {
+                anim.own
+                    .iter()
+                    .chain(&anim.alpha)
+                    .chain(&anim.movers)
+                    .chain(&anim.clip_movers)
+            });
+            result
+                .paths
+                .extend(sampled.filter_map(|control| control.render_texture.as_deref()));
             match &node.draw {
                 Draw::Sprite { texture, .. } => {
                     result.paths.insert(texture);

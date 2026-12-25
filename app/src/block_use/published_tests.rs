@@ -1,10 +1,10 @@
 //! Published-tick block admission through the production producer and bounded session queue.
 #[cfg(not(feature = "acceptance"))]
 use crate::acceptance::AcceptanceRun;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::prelude::*;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_ui::ui_runtime::UiRuntime;
 use protocol::{ContainerIdentity, InventoryEvent, InventorySlotEvent, SlotIdentity};
@@ -282,11 +282,8 @@ fn fixture_with_entity_assets(
         2,
         "block fixture".into(),
     ));
-    world.insert_resource(crate::runtime::world::ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    });
-    world.init_resource::<crate::runtime::shutdown::FatalError>();
+    world.insert_resource(session_world::ClientWorld::with_stream(stream));
+    world.init_resource::<session_world::FatalError>();
     world.insert_resource(collisions);
     world.init_resource::<LocalMovementEffectTimeline>();
     world.init_resource::<MeleeRuntime>();
@@ -393,8 +390,8 @@ fn a_block_press_reports_the_last_completed_position() {
 
 /// Publishes one frame's eye ray for the fixture session.
 fn frame_origin(world: &World, eye: Vec3, rotation: Quat) -> InteractionOriginSnapshot {
-    let stream = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = stream.stream.as_ref().unwrap();
+    let stream = world.resource::<session_world::ClientWorld>();
+    let stream = stream.stream().unwrap();
     let mut carrier = client_presentation::local_player::LocalPlayerFrameCarrier::default();
     carrier
         .publish(client_presentation::local_player::LocalPlayerFrameSample {
@@ -514,11 +511,10 @@ fn a_press_after_a_correction_does_not_reuse_the_earlier_pick() {
 fn a_press_waiting_for_a_pick_is_not_resolved_as_item_use() {
     let (mut world, mut captured) = fixture();
     let snowball = 300;
-    let mut stream = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut stream = world.resource_mut::<session_world::ClientWorld>();
     assert!(
         stream
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .seed_item_registry(protocol::ItemRegistryEvent {
                 entries: [protocol::ItemRegistryEntry {
@@ -604,8 +600,8 @@ pub(crate) fn floor_fixture(
         .unwrap()
         .sequential_id;
     {
-        let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client_world.stream.as_mut().unwrap();
+        let mut client_world = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client_world.stream_mut().unwrap();
         let floor = (3..=5)
             .flat_map(|x| (6..=9).map(move |z| [x, 0, z]))
             .map(|position| protocol::BlockUpdateEvent {
@@ -663,7 +659,7 @@ pub(crate) fn floor_fixture(
     ));
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<AcceptanceRun>();
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();
@@ -691,8 +687,8 @@ fn set_blocks(world: &mut World, eye: [f32; 3], blocks: &[([i32; 3], &str)]) {
                 .unwrap(),
         })
         .collect();
-    let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client_world.stream.as_mut().unwrap();
+    let mut client_world = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client_world.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
         .submit(sequence, protocol::WorldEvent::BlockUpdates(updates))

@@ -712,9 +712,9 @@ fn a_set_after_a_replay_clear_resumes_the_spin_counter() {
     assert_eq!(physics.state().unwrap().spin_attack_ticks, counter);
 }
 
-/// A spin a side collision ends keeps a counter of one until the next tick
-/// processes the clear, as vanilla's post-spin step counts the stopping tick,
-/// so a server set before that tick resumes from it.
+/// A spin a side collision ends the tick after the contact keeps a counter of
+/// one until the next tick processes the clear, as vanilla's post-spin step
+/// counts the stopping tick, so a server set before that tick resumes from it.
 #[test]
 fn a_set_after_a_collision_stop_resumes_the_counted_stop() {
     let origin = [0.5, 2.620_01, -1.0];
@@ -735,14 +735,16 @@ fn a_set_after_a_collision_stop_resumes_the_counted_stop() {
     physics.queue_server_motion([0.0, 0.0, -0.6], 0);
     assert_eq!(advance(&mut physics).samples.len(), 1);
     let state = physics.state().unwrap();
-    assert!(state.collisions.z);
+    assert!(state.collisions.z && state.spin_attack_ticks.is_some());
+    assert_eq!(advance(&mut physics).samples.len(), 1);
+    let state = physics.state().unwrap();
     assert_eq!(state.spin_attack_ticks, None);
     physics.apply_server_movement_flags(0, write(true));
     assert_eq!(physics.state().unwrap().spin_attack_ticks, Some(1));
 }
 
 /// A Riptide launch that hits a side wall on its own tick also keeps the
-/// counted stop, though the tick started without a spin.
+/// counted stop when the next tick ends its spin.
 #[test]
 fn a_launch_into_a_wall_keeps_the_counted_stop() {
     let origin = [0.5, 2.620_01, -2.5];
@@ -760,8 +762,9 @@ fn a_launch_into_a_wall_keeps_the_counted_stop() {
     assert_eq!(advance(&mut physics).samples.len(), 1);
     assert!(physics.request_riptide(3, [0.0; 2]));
     assert_eq!(advance(&mut physics).samples.len(), 1);
+    assert!(physics.state().unwrap().collisions.z);
+    assert_eq!(advance(&mut physics).samples.len(), 1);
     let state = physics.state().unwrap();
-    assert!(state.collisions.z);
     assert_eq!(state.spin_attack_ticks, None);
     let spin = flags(|flags| flags.spinning = Some(true));
     physics.apply_server_movement_flags(0, spin);
@@ -822,6 +825,7 @@ fn replay_resumes_a_spin_set_after_a_collision_stop_from_its_counted_stop() {
     physics.queue_server_motion([0.0, 0.0, -0.6], 0);
     step(&mut physics, &mut ticker);
     assert!(physics.state().unwrap().collisions.z);
+    step(&mut physics, &mut ticker);
     assert_eq!(physics.state().unwrap().spin_attack_ticks, None);
     let stopped = physics.state().unwrap().tick;
     physics.apply_server_movement_flags(stopped, spin(true));
@@ -887,6 +891,7 @@ fn a_positional_correction_keeps_the_counted_spin_stop() {
     let spin = |value| flags(|flags| flags.spinning = Some(value));
     physics.apply_server_movement_flags(0, spin(true));
     physics.queue_server_motion([0.0, 0.0, -0.6], 0);
+    step(&mut physics, &mut ticker);
     step(&mut physics, &mut ticker);
     let stopped = physics.state().unwrap().tick;
     physics.apply_server_movement_flags(stopped, spin(true));

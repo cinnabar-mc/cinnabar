@@ -16,6 +16,8 @@ struct PreparedOwner {
 pub(super) struct SelectionCache {
     entries: BTreeMap<SelectionKey, (ObservedInputs, bool)>,
     weight: usize,
+    /// Answers every player shares, by conditions that read only the owner's type.
+    players: BTreeMap<u32, bool>,
 }
 
 impl SelectionCache {
@@ -53,10 +55,9 @@ impl AttachablesRuntime {
         operations_left: &mut usize,
         drawable: impl Fn(&assets::EquipmentBinding) -> bool,
     ) -> Option<usize> {
-        let start = catalog
-            .bindings()
-            .partition_point(|binding| binding.identifier.as_ref() < identifier);
-        let candidates = catalog.bindings_for(identifier).iter().enumerate().rev();
+        let range = catalog.binding_range(identifier);
+        let start = range.start;
+        let candidates = catalog.bindings()[range].iter().enumerate().rev();
         let mut prepared = None;
         candidates
             .clone()
@@ -83,6 +84,14 @@ impl AttachablesRuntime {
         self.assets
             .attachable_rig_binding(identifier)
             .is_some_and(|binding| self.assets.rig_bindings()[binding].item_condition.is_some())
+    }
+
+    /// Whether every player answers `identifier`'s owner condition alike, whatever its state.
+    pub fn players_answer_alike(&self, identifier: &str) -> bool {
+        self.assets
+            .attachable_rig_binding(identifier)
+            .and_then(|binding| self.assets.rig_bindings()[binding].item_condition)
+            .is_none_or(|condition| reads_only_owner_type(&self.assets, condition))
     }
 
     /// Tests an owner condition within the caller's shared operation budget; absent rigs stay unresolved.
@@ -114,6 +123,11 @@ impl AttachablesRuntime {
         };
         if *operations_left == 0 {
             return Some(false);
+        }
+        let player = matches!(owner.kind(), ActorKind::Player { .. });
+        if player && let Some(&result) = self.selections.players.get(&condition) {
+            *operations_left -= 1;
+            return Some(result);
         }
         let prepared = prepared.get_or_insert_with(|| self.prepare_owner(owner, rig, input));
         let evaluator = Evaluator {
@@ -169,7 +183,6 @@ impl AttachablesRuntime {
             actor_left: *operations_left,
             world_left: operations_left,
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-            transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
             used: 0,
             stack: OperandStack(std::mem::take(&mut self.selection_stack)),
             static_draw: None,
@@ -185,6 +198,9 @@ impl AttachablesRuntime {
         reads.restore(&mut self.selection_variables);
         let matches = result.as_ref().is_ok_and(|value| value.truthy());
         if result.is_ok() {
+            if player && reads_only_owner_type(&self.assets, condition) {
+                self.selections.players.insert(condition, matches);
+            }
             self.selections.insert(key, reads, matches);
         }
         Some(matches)
@@ -236,6 +252,33 @@ impl AttachablesRuntime {
             frame_alpha,
         }
     }
+}
+
+/// Whether a condition reads nothing but the owner's type, as stock player armour does.
+fn reads_only_owner_type(assets: &RuntimeEntityAssets, condition: u32) -> bool {
+    static_draw::expression_ops(assets, condition as usize).is_some_and(|ops| {
+        ops.iter().all(|op| match *op {
+            MolangOp::LoadQuery(symbol) => {
+                assets
+                    .molang_symbols()
+                    .get(symbol as usize)
+                    .and_then(|symbol| assets::MolangQuery::from_name(&symbol.identifier))
+                    == Some(assets::MolangQuery::OwnerIdentifier)
+            }
+            MolangOp::Push(_)
+            | MolangOp::PushString(_)
+            | MolangOp::Pop
+            | MolangOp::Not
+            | MolangOp::Truthy
+            | MolangOp::Equal
+            | MolangOp::NotEqual
+            | MolangOp::Jump(_)
+            | MolangOp::JumpIfFalse(_)
+            | MolangOp::JumpIfTrue(_)
+            | MolangOp::Return => true,
+            _ => false,
+        })
+    })
 }
 
 /// Builds the equipment owner's complete query context for selection and animation.

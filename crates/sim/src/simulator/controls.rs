@@ -19,7 +19,6 @@ pub struct ControlledTickResult {
 
 /// Processes both raw and already-scaled controls entirely in wire precision.
 pub(super) fn process(input: MovementInput) -> ProcessedControls {
-    let slowed = input.sneaking || input.mode == MovementMode::Crawling;
     let item = input.item_use_movement_modifier.map_or(
         if input.using_consumable {
             super::CONSUMABLE_INPUT_MULTIPLIER as f32
@@ -28,11 +27,13 @@ pub(super) fn process(input: MovementInput) -> ProcessedControls {
         },
         |value| value as f32,
     );
-    let pose = if slowed {
-        sneak_factor(input.swift_sneak)
-    } else {
-        1.0
-    };
+    let pose = input.pose_speed_factor.unwrap_or_else(|| {
+        if input.sneaking || input.travel() == MovementMode::Crawling {
+            sneak_factor(input.swift_sneak)
+        } else {
+            1.0
+        }
+    });
     let process_axis = |axis: f64| {
         let axis = axis as f32;
         f64::from(if input.move_vector_is_raw {
@@ -48,6 +49,6 @@ pub(super) fn process(input: MovementInput) -> ProcessedControls {
 }
 
 /// Swift Sneak increases crouch and crawl input up to ordinary walking input.
-fn sneak_factor(level: u8) -> f32 {
+pub fn sneak_factor(level: u8) -> f32 {
     (f32::from(level) * 0.15_f32 + super::SNEAK_INPUT_MULTIPLIER as f32).min(1.0)
 }

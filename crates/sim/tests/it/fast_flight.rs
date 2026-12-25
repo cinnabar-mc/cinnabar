@@ -72,8 +72,9 @@ fn cancelling_fast_diagonal_flight_completes_the_first_walking_tick() {
         .tick(&mut state, MovementInput::default(), &world)
         .unwrap();
     assert_eq!(walking.tick, flying.tick + 1);
-    assert!(walking.position.x > flying.position.x + 16.0);
-    assert!(walking.position.z > flying.position.z + 16.0);
+    assert!(walking.position.x > flying.position.x + 11.0);
+    assert!(walking.position.z > flying.position.z + 11.0);
+    assert!(walking.velocity.x > 14.0 && walking.velocity.z > 14.0);
     assert!(walking.velocity.y < 0.0);
     assert!(world.block_reads.get() <= sim::MAX_BLOCK_SAMPLES_PER_TICK);
 }
@@ -261,6 +262,7 @@ fn fast_server_motion_checks_the_full_solid_collision_path() {
         // Actor motion is expressed in blocks per tick: 500 blocks/s at 20 Hz.
         state.velocity.y = 25.0;
         state.velocity.z = 25.0;
+        let shortened = f64::from(25.0_f32 / 1250.0_f32.sqrt() * 16.0);
         let result = Simulator::default()
             .tick(
                 &mut state,
@@ -275,14 +277,14 @@ fn fast_server_motion_checks_the_full_solid_collision_path() {
                 &world,
             )
             .unwrap();
-        assert_eq!(result.movement.y, 25.0);
+        assert_eq!(result.movement.y, shortened);
         if wall.is_some() {
             assert!(result.collisions.z);
             assert!(result.position.z < 10.0);
             assert_eq!(result.velocity.z, 0.0);
         } else {
-            assert_eq!(result.movement.z, 25.0);
-            assert_eq!(result.position.z, 25.5);
+            assert_eq!(result.movement.z, shortened);
+            assert!(result.velocity.z > 16.0);
         }
         assert!(world.block_reads.get() <= sim::MAX_BLOCK_SAMPLES_PER_TICK);
     }

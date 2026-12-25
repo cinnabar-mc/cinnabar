@@ -1,24 +1,46 @@
 use super::*;
 
+/// The shipping default leaves indirect validation off on every backend, including DX12.
 #[test]
-fn release_indirect_validation_follows_the_selected_backend() {
+fn only_debug_builds_validate_indirect_calls_by_default() {
     let configured = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL
         | wgpu::InstanceFlags::DEBUG
         | wgpu::InstanceFlags::GPU_BASED_VALIDATION;
-    for backend in [Backend::Metal, Backend::Vulkan, Backend::Gl] {
-        assert_eq!(
-            backend_instance_flags(backend, configured, false),
-            configured - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL
-        );
-        assert_eq!(
-            backend_instance_flags(backend, configured, true),
-            configured
+    assert_eq!(
+        default_instance_flags(configured, false),
+        configured - wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL
+    );
+    assert_eq!(default_instance_flags(configured, true), configured);
+}
+
+/// `WGPU_VALIDATION_INDIRECT_CALL` wins over both build defaults, read by a child process so no
+/// other test sees the variable.
+#[test]
+fn the_environment_overrides_indirect_validation() {
+    const CHILD: &str = "CINNABAR_TEST_INDIRECT_VALIDATION_CHILD";
+    let validation = wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL;
+    if let Ok(expected) = std::env::var(CHILD) {
+        for debug in [false, true] {
+            let flags = instance_flags(validation, debug);
+            assert_eq!(flags.contains(validation), expected == "1");
+        }
+        return;
+    }
+    let module = module_path!().split_once("::").unwrap().1;
+    let test = format!("{module}::the_environment_overrides_indirect_validation");
+    for value in ["0", "1"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test])
+            .env(CHILD, value)
+            .env("WGPU_VALIDATION_INDIRECT_CALL", value)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{value}: {stdout}"
         );
     }
-    assert_eq!(
-        backend_instance_flags(Backend::Dx12, configured, false),
-        configured
-    );
 }
 
 #[test]

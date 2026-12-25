@@ -45,7 +45,7 @@ fn peek_opens_and_closes_by_native_steps_toward_the_synced_target() {
     let mut peek = 0.0;
     let mut opened = Vec::new();
     for _ in 0..8 {
-        advance_peek(&mut peek, &actor);
+        advance_shulker_peek(&mut peek, &actor);
         opened.push(peek);
     }
     let expected = [0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.3, 0.3];
@@ -54,10 +54,10 @@ fn peek_opens_and_closes_by_native_steps_toward_the_synced_target() {
     }
     actor.metadata.insert(PEEK_KEY, ActorMetadataValue::Int(0));
     for _ in 0..5 {
-        advance_peek(&mut peek, &actor);
+        advance_shulker_peek(&mut peek, &actor);
     }
     assert!((peek - 0.05).abs() < 1e-6);
-    advance_peek(&mut peek, &actor);
+    advance_shulker_peek(&mut peek, &actor);
     assert_eq!(peek, 0.0);
 }
 
@@ -65,13 +65,13 @@ fn peek_opens_and_closes_by_native_steps_toward_the_synced_target() {
 fn peek_ignores_other_data_types_and_other_actors() {
     let mut peek = 0.5;
     let actor = shulker(HashMap::from([(PEEK_KEY, ActorMetadataValue::Byte(100))]));
-    advance_peek(&mut peek, &actor);
+    advance_shulker_peek(&mut peek, &actor);
     assert!((peek - 0.45).abs() < 1e-6);
     let mut other = actor_with_metadata(HashMap::from([(PEEK_KEY, ActorMetadataValue::Int(100))]));
     other.kind = ActorKind::Entity {
         identifier: "minecraft:pig".into(),
     };
-    advance_peek(&mut peek, &other);
+    advance_shulker_peek(&mut peek, &other);
     assert!((peek - 0.45).abs() < 1e-6);
 }
 
@@ -79,7 +79,7 @@ fn peek_ignores_other_data_types_and_other_actors() {
 fn peek_above_one_snaps_to_the_closing_bound() {
     let mut peek = 2.0;
     let actor = shulker(HashMap::from([(PEEK_KEY, ActorMetadataValue::Int(0))]));
-    advance_peek(&mut peek, &actor);
+    advance_shulker_peek(&mut peek, &actor);
     assert_eq!(peek, 1.0);
 }
 

@@ -19,6 +19,7 @@ use {
     ui_engine::test_support::fixture_font,
 };
 
+mod idle_tests;
 mod modifier_tests;
 mod mouse_back_tests;
 mod npc_dismissal_tests;
@@ -174,7 +175,7 @@ fn app_for_event(
         .init_resource::<MenuClipboard>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(menu)
         .add_systems(
             Update,
@@ -497,7 +498,7 @@ fn clicking_an_engine_drawn_button_answers_its_index() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_server_form_input);
     let mut window = Window {
         focused: true,
@@ -587,7 +588,7 @@ fn a_click_on_a_screen_over_the_form_does_not_replay_on_the_form() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_server_form_input);
     let mut window = Window {
         focused: true,
@@ -661,7 +662,7 @@ fn held_keys_auto_repeating_into_an_open_form_do_not_answer_it() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_server_form_input);
     let mut window = Window {
         focused: true,
@@ -736,7 +737,7 @@ fn a_release_after_the_next_page_arrives_does_not_click_it() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_server_form_input);
     let mut window = Window {
         focused: true,
@@ -874,7 +875,7 @@ fn a_click_without_a_form_reaches_gameplay() {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_server_form_input);
     let entity = app
         .world_mut()
@@ -982,7 +983,7 @@ fn custom_form_app(configure: impl FnOnce(&mut App)) -> Option<CustomFormApp> {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(presentation));
+        .insert_resource(UiPresentationResource(Box::new(presentation)));
     configure(&mut app);
     let mut window = Window {
         focused: true,

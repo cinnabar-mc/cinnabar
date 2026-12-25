@@ -25,6 +25,10 @@ fn active_hand_rig_keeps_pack_categories_drawn() {
     ));
     world.remove_resource::<ActorSkinPipelines>();
     super::native_tests::assert_replacement(&mut world);
+    world
+        .resource_mut::<HandRigScene>()
+        .set_model_layers(Some(1.0));
+    super::native_tests::assert_replacement(&mut world);
     world.resource_mut::<HandRigScene>().clear();
     super::native_tests::assert_replacement(&mut world);
 }

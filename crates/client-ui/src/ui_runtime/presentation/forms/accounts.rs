@@ -47,7 +47,7 @@ mod tests {
             .expect("decoded cached gamerpic");
         draw_menu_actions(&player_state::PlayerState::new(1), &mut presentation, &view);
         assert!(menu_nodes(&presentation).iter().any(|node| matches!(node.visual(), ui::UiVisual::Sprite { texture_page, uv, .. } if *texture_page == icon.page && *uv == icon.uv)), "account picture must sample its decoded artwork");
-        let input = presentation.last_input.as_ref().unwrap();
+        let input = presentation.publication.last_input.as_ref().unwrap();
         super::super::snapshot::write(input, "account-picker-pixels");
         if std::env::var_os("CINNABAR_GAMERPIC_FIXTURE").is_none() {
             let pixels = super::super::snapshot::rasterize(input);
@@ -148,7 +148,7 @@ mod tests {
         };
         draw_menu_actions(&player, &mut presentation, &view);
         super::super::snapshot::write(
-            presentation.last_input.as_ref().unwrap(),
+            presentation.publication.last_input.as_ref().unwrap(),
             "xbox-signup-before",
         );
         view.auth_state = AuthState::AwaitingXboxSignup {
@@ -180,7 +180,10 @@ mod tests {
             );
             assert!(actions.contains(&MenuAction::OpenSignInLink));
             assert!(actions.contains(&MenuAction::CancelSignIn));
-            super::super::snapshot::write(presentation.last_input.as_ref().unwrap(), name);
+            super::super::snapshot::write(
+                presentation.publication.last_input.as_ref().unwrap(),
+                name,
+            );
         }
     }
 }

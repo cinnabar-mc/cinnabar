@@ -326,8 +326,8 @@ impl EquipmentRuntime {
                         || self
                             .icons
                             .lookup_index(identifier, 0)
-                            .and_then(|index| self.placements.get(index).copied().flatten())
-                            .and_then(|placement| self.atlas_locations.get(placement.layer))
+                            .and_then(|index| self.artwork.placements.get(index).copied().flatten())
+                            .and_then(|placement| self.artwork.atlas_locations.get(placement.layer))
                             .is_some_and(Option::is_some))
             })
     }
@@ -357,7 +357,7 @@ impl EquipmentRuntime {
         let frame = kind.frame(item, input);
         if let Some((texture, location)) = self.native_texture(item, kind.alias(frame)) {
             let key = (location.page(), location.layer());
-            let mesh = if let Some(mesh) = self.native_meshes.get(&key) {
+            let mesh = if let Some(mesh) = self.rigs.native.get(&key) {
                 *mesh
             } else {
                 let vertices = held_sprite_vertices(
@@ -369,7 +369,7 @@ impl EquipmentRuntime {
                 let mesh = self.build_item_mesh(|id| {
                     ActorRigGeometry::new(id, vertices, vec![[0.0; 3]]).ok()
                 })?;
-                self.native_meshes.insert(key, mesh);
+                self.rigs.native.insert(key, mesh);
                 mesh
             };
             return Some((mesh, location, false, [1.0; 2]));
@@ -377,8 +377,9 @@ impl EquipmentRuntime {
         // Missing stages use startup icons; a session's default icon must not hide that stage.
         let (identifier, metadata) = kind.icon_key(item, frame);
         let index = self.icons.lookup_index(identifier, metadata)?;
-        let placement = self.placements.get(index).copied().flatten()?;
+        let placement = self.artwork.placements.get(index).copied().flatten()?;
         let location = self
+            .artwork
             .atlas_locations
             .get(placement.layer)
             .copied()
@@ -423,7 +424,7 @@ impl EquipmentRuntime {
                     .catalog
                     .as_ref()
                     .and_then(|catalog| catalog.texture(&identifier))
-                && let Some(location) = self.texture_locations.get(&identifier)
+                && let Some(location) = self.artwork.texture_locations.get(&identifier)
             {
                 return Some((texture.clone(), location.location));
             }
@@ -529,7 +530,10 @@ impl EquipmentRuntime {
         ) else {
             return;
         };
-        let poses = self.poses.share(body, layer, [&[previous], &[current]]);
+        let poses = self
+            .poses
+            .memo
+            .share(body, layer, [&[previous], &[current]]);
         layers.push(push::held_glint(
             layer_presentation(body, layer, mesh, poses, location, 0),
             item,

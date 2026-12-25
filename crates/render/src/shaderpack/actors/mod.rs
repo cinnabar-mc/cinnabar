@@ -44,6 +44,8 @@ mod compose;
 mod frame;
 #[cfg(test)]
 mod gpu_tests;
+#[cfg(test)]
+mod layer_depth_tests;
 pub(super) mod layout;
 mod pages;
 mod skin;

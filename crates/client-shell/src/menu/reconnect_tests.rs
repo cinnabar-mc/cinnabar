@@ -159,11 +159,13 @@ fn a_new_join_from_a_failure_still_accepts_loading_cancel() {
         menu.request_connect("127.0.0.1:19133".into());
         assert!(menu.view().disconnect_message.is_none());
         if late_failure {
-            menu.disconnect_message = Some("network session failed: late account event".into());
+            menu.play.disconnect_message =
+                Some("network session failed: late account event".into());
         }
-        menu.feeds.join =
+        menu.catalog.feeds.join =
             launcher::menu::view::JoinProgress::new(launcher::menu::view::JoinKind::External);
-        menu.feeds
+        menu.catalog
+            .feeds
             .join
             .observe(Some(launcher::menu::view::JoinStage::Packs {
                 done: 0,
@@ -185,7 +187,7 @@ fn local_worlds_and_changed_accounts_cannot_retry_a_remote_destination() {
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu.request_connect("127.0.0.1:19132".into());
     menu.take_join_intent().unwrap();
-    menu.feeds.account_active_id = Some("replacement-account".into());
+    menu.catalog.feeds.account_active_id = Some("replacement-account".into());
     menu.absorb_session_failure("network session failed: closed");
     assert!(!menu.view().can_reconnect);
     menu.activate(MenuAction::Reconnect);
@@ -257,7 +259,7 @@ fn remote_failure_projects_an_oreui_reason_and_keeps_navigation_actions() {
             [MenuAction::Reconnect, MenuAction::DismissDialog]
         );
         if gamepad {
-            menu.input_mode = super::input::mode::MenuInputMode::Gamepad;
+            menu.nav.input_mode = super::input::mode::MenuInputMode::Gamepad;
         }
         menu.activate_focused();
         assert_eq!(menu.take_join_intent().unwrap().address, "example.invalid");

@@ -39,7 +39,7 @@ fn fixture() -> (App, Entity) {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -248,7 +248,7 @@ fn cosmetic_swipe_does_not_jump_to_the_pressed_tile() {
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
         menu.set_named_option(SettingId::ScreenAnimations, 0);
-        std::sync::Arc::make_mut(&mut menu.dressing_room).busy = false;
+        std::sync::Arc::make_mut(&mut menu.skins.dressing_room).busy = false;
         menu.activate(MenuAction::DressingRoom(Action::SetSection(
             DressingRoomSection::Cosmetics,
         )));
@@ -304,7 +304,13 @@ fn cosmetic_swipe_does_not_jump_to_the_pressed_tile() {
             .all(Option::is_none),
         "the swipe must not equip its starting tile"
     );
-    assert!(!app.world().resource::<MenuRuntime>().dressing_room.busy);
+    assert!(
+        !app.world()
+            .resource::<MenuRuntime>()
+            .skins
+            .dressing_room
+            .busy
+    );
     frame(&mut app);
     let target = items
         .iter()
@@ -320,7 +326,11 @@ fn cosmetic_swipe_does_not_jump_to_the_pressed_tile() {
     frame(&mut app);
     touch(&mut app, window, TouchPhase::Ended, centre(target));
     assert!(
-        app.world().resource::<MenuRuntime>().dressing_room.busy,
+        app.world()
+            .resource::<MenuRuntime>()
+            .skins
+            .dressing_room
+            .busy,
         "a completed tap still requests equipping the cosmetic"
     );
 }

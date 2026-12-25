@@ -1,7 +1,6 @@
 //! Inventory input routing for world shortcuts, open screens and pointer gestures.
 use super::dispatch_bound_inventory_hotbar;
 use super::drop_swing::DropSwing;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::input::gamepad::Gamepad;
 use bevy::prelude::{KeyCode, Query, Res, ResMut, Single, With};
 use bevy::window::PrimaryWindow;
@@ -11,6 +10,7 @@ use bevy::{
     time::Real,
     window::Window,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::menu::settings_options::control_bindings::binding_keyboard_key;
 use client_shell::menu::settings_options::control_bindings::{binding_gamepad, binding_pressed};
@@ -22,9 +22,7 @@ use ui_screens::container_actions::{InventoryCellHit, Widget};
 use {
     client_ui::ui_runtime::{
         UiRuntime,
-        presentation::{
-            UiPresentationRuntime, forms::recipe_book_shown, inventory_pointer::InventoryScreen,
-        },
+        presentation::{UiPresentationRuntime, inventory_pointer::InventoryScreen},
     },
     inventory::inventory_ledger::{DropSource, InventoryTarget},
 };
@@ -97,7 +95,7 @@ pub(crate) fn drive_world_inventory_keys(
             &player_runtime,
             Some(&runtime),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref().map(|presentation| &*presentation.0),
         )
         || !(drop || use_book)
         || player_runtime
@@ -216,10 +214,7 @@ pub(super) fn apply_inventory_pointer(
     mouse_buttons.reset_all();
     runtime.observe_inventory_window(player_runtime);
     let screen = InventoryScreen::of_runtime(player_runtime, runtime);
-    runtime.observe_inventory_search_focus(
-        player_runtime,
-        presentation.engine_container_frame().is_some(),
-    );
+    runtime.observe_inventory_search_focus(player_runtime);
     let Some(position) = window.cursor_position() else {
         // A cancelled touch withdraws the pointer, so its release closes nothing.
         runtime.set_inventory_pointer_gui(None);
@@ -252,12 +247,12 @@ pub(super) fn apply_inventory_pointer(
     if mod_owned || screen == InventoryScreen::Book {
         runtime.screen_state_mut().container_close_armed = false;
     }
-    // The screen's close button closes it on a release over the button it was pressed on.
-    // A mod's view hides the container, so the hidden close button must not arm.
-    let on_close = gui
+    // A mod's view hides the container, so its cells and close button take no press.
+    let hit = gui
         .filter(|_| !mod_owned)
-        .and_then(|gui| presentation.engine_container_hit(gui))
-        == Some(InventoryCellHit::Widget(Widget::Close));
+        .and_then(|gui| presentation.engine_container_hit(gui));
+    // The screen's close button closes it on a release over the button it was pressed on.
+    let on_close = hit == Some(InventoryCellHit::Widget(Widget::Close));
     if primary_pressed {
         runtime.screen_state_mut().container_scroll_drag = None;
         runtime.screen_state_mut().container_close_armed = on_close;
@@ -281,43 +276,16 @@ pub(super) fn apply_inventory_pointer(
         }
         return;
     }
-    let book_open = recipe_book_shown(player_runtime, runtime);
-    let reader_mode = runtime
-        .screen_state()
-        .book
-        .as_ref()
-        .map(|book| (book.editable, book.signing));
-    let hit = gui.filter(|_| !mod_owned).and_then(|gui| {
-        if let Some((editable, signing)) = reader_mode {
-            return presentation.inventory_reader_hit(
-                gui,
-                physical_size,
-                window.scale_factor(),
-                editable,
-                signing,
-            );
-        }
-        presentation
-            .inventory_book_hit(gui, physical_size, window.scale_factor(), screen, book_open)
-            .or_else(|| {
-                presentation.inventory_cell_hit(gui, physical_size, window.scale_factor(), screen)
-            })
-    });
     runtime.screen_state_mut().hover = hit;
     if primary_pressed || primary_released {
         // The book title, for example, is an edit box without a slot or button action.
         let book_field = !mod_owned
-            && gui
-                .zip(reader_mode)
-                .is_some_and(|(gui, (editable, signing))| {
-                    editable
-                        && presentation.inventory_reader_text_hit(
-                            gui,
-                            physical_size,
-                            window.scale_factor(),
-                            signing,
-                        )
-                });
+            && runtime
+                .screen_state()
+                .book
+                .as_ref()
+                .is_some_and(|book| book.editable)
+            && gui.is_some_and(|gui| presentation.inventory_text_hit(gui));
         let on_field = book_field
             || matches!(
                 hit,
@@ -424,14 +392,7 @@ pub(super) fn apply_inventory_pointer(
         // A held stack clicked off the screen's panels is dropped: all of it
         // on a primary click, one item on a secondary click. A primary click on
         // the item grid's empty background deletes it in creative.
-        let press = gui.and_then(|gui| {
-            presentation.inventory_held_stack_press(
-                gui,
-                physical_size,
-                window.scale_factor(),
-                screen,
-            )
-        });
+        let press = gui.and_then(|gui| presentation.inventory_held_stack_press(gui));
         match press {
             Some(HeldStackPress::Drop) if primary_pressed || secondary_pressed => {
                 let amount = (!primary_pressed).then_some(1);
