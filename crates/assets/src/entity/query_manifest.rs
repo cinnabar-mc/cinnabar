@@ -244,7 +244,8 @@ query_manifest! {
     IsEmerging => ("query.is_emerging", MolangQueryHandler::Flag(ActorFlag::Emerging.wire_value()), 0, 0, Number, Implemented, Tick),
     IsEmoting => ("query.is_emoting", MolangQueryHandler::Flag(ActorFlag::Emoting.wire_value()), 0, 0, Number, Implemented, Tick),
     IsEnchanted => ("query.is_enchanted", MolangQueryHandler::Flag(ActorFlag::Enchanted.wire_value()), 0, 0, Number, Implemented, Tick),
-    IsFeelingHappy => ("query.is_feeling_happy", MolangQueryHandler::Flag(ActorFlag::FeelingHappy.wire_value()), 0, 0, Number, Implemented, Tick),
+    // Bedrock tests flag 116 here, the same flag as `is_rising`.
+    IsFeelingHappy => ("query.is_feeling_happy", MolangQueryHandler::Flag(ActorFlag::TimerFlag2.wire_value()), 0, 0, Number, Implemented, Tick),
     IsFireImmune => ("query.is_fire_immune", MolangQueryHandler::Flag(ActorFlag::FireImmune.wire_value()), 0, 0, Number, Implemented, Tick),
     IsFirstPerson => ("query.is_first_person", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     IsGhost => ("query.is_ghost", MolangQueryHandler::Unimplemented, 0, 0, Number, Unimplemented, Tick),
@@ -289,12 +290,12 @@ query_manifest! {
     IsResting => ("query.is_resting", MolangQueryHandler::Flag(ActorFlag::Resting.wire_value()), 0, 0, Number, Implemented, Tick),
     IsRiding => ("query.is_riding", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     IsRidingAnyEntityOfType => ("query.is_riding_any_entity_of_type", MolangQueryHandler::Evaluator, 1, MAX_MOLANG_QUERY_ARGUMENTS, Number, Implemented, Tick),
-    IsRising => ("query.is_rising", MolangQueryHandler::Flag(ActorFlag::Rising.wire_value()), 0, 0, Number, Implemented, Tick),
+    IsRising => ("query.is_rising", MolangQueryHandler::Flag(ActorFlag::TimerFlag2.wire_value()), 0, 0, Number, Implemented, Tick),
     IsRoaring => ("query.is_roaring", MolangQueryHandler::Flag(ActorFlag::Roaring.wire_value()), 0, 0, Number, Implemented, Tick),
     IsRolling => ("query.is_rolling", MolangQueryHandler::Flag(ActorFlag::Rolling.wire_value()), 0, 0, Number, Implemented, Tick),
     IsSaddled => ("query.is_saddled", MolangQueryHandler::Flag(ActorFlag::Saddled.wire_value()), 0, 0, Number, Implemented, Tick),
     IsScared => ("query.is_scared", MolangQueryHandler::Flag(ActorFlag::Scared.wire_value()), 0, 0, Number, Implemented, Tick),
-    IsScenting => ("query.is_scenting", MolangQueryHandler::Flag(ActorFlag::Scenting.wire_value()), 0, 0, Number, Implemented, Tick),
+    IsScenting => ("query.is_scenting", MolangQueryHandler::Flag(ActorFlag::TimerFlag1.wire_value()), 0, 0, Number, Implemented, Tick),
     IsSearching => ("query.is_searching", MolangQueryHandler::Flag(ActorFlag::Searching.wire_value()), 0, 0, Number, Implemented, Tick),
     IsSelectedItem => ("query.is_selected_item", MolangQueryHandler::Unimplemented, 0, 0, Number, Unimplemented, Tick),
     IsShaking => ("query.is_shaking", MolangQueryHandler::Flag(ActorFlag::Shaking.wire_value()), 0, 0, Number, Implemented, Tick),
@@ -456,6 +457,24 @@ mod tests {
             MolangQuery::IsEating.descriptor().handler,
             MolangQuery::IsGrazing.descriptor().handler
         );
+    }
+
+    /// These queries read the timer flags, not the actor flags that share their names.
+    #[test]
+    fn scenting_rising_and_feeling_happy_read_the_timer_flags() {
+        for (query, flag) in [
+            (MolangQuery::IsScenting, 115),
+            (MolangQuery::IsRising, 116),
+            (MolangQuery::IsFeelingHappy, 116),
+        ] {
+            let descriptor = query.descriptor();
+            assert_eq!(
+                descriptor.handler,
+                MolangQueryHandler::Flag(flag),
+                "{}",
+                descriptor.name
+            );
+        }
     }
 
     #[test]
