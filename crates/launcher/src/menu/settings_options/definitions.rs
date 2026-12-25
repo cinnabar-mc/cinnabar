@@ -377,7 +377,7 @@ const fn host(id: SettingId, label: &'static str) -> SettingDefinition {
     }
 }
 
-// Defaults remain provisional where documented in plan.md.
+// Defaults are provisional until confirmed (`docs/evidence/gates/ui.toml`).
 macro_rules! settings {
     ($($id:ident => $name:literal, $kind:ident($($arg:expr),*),
         [$($placement:expr),*], [$($reset:expr),*], $volume:expr, $label:expr;)+) => {

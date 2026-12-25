@@ -181,7 +181,7 @@ pub struct PhysicsMovementSample {
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub jump_repeated: bool,
-    /// Processed movement states this tick (VPA-011): what the simulator
+    /// Processed movement states this tick: what the simulator
     /// acted on, as opposed to which buttons are held. The outbound
     /// `PlayerAuthInput` processed flag families derive from this snapshot.
     pub processed: ProcessedMovementState,

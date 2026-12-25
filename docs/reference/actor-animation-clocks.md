@@ -12,7 +12,7 @@ on fixed simulation ticks and interpolate completed bone poses. Vanilla instead
 samples interpolated motion queries while applying the animation at render time.
 These procedures differ for nonlinear bone expressions, including the cosine used
 by walking legs. Loop delays, independent instances of a shared clip, and
-specialized motion multipliers also remain incomplete; see [plan.md](../../plan.md).
+specialized motion multipliers also remain incomplete; see [the actor ledger](../evidence/gates/actors.toml).
 
 ## Vanilla rules
 

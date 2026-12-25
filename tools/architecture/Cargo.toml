@@ -20,7 +20,7 @@ reads = [
     "crates/diagnostics/src/console/native/raw_stderr.rs",
     "docs/evidence",
     "docs/architecture/workspace.md",
-    "plan.md",
+    "docs/roadmap.md",
 ]
 
 [dependencies]

@@ -2,7 +2,8 @@
 
 Single-player worlds run on a local server behind the same core and session endpoint as online play.
 The launcher (`crates/launcher-host/src/local_worlds`) owns the world store, the BDS download and the
-server processes; the core only routes sessions to the open world. Full scope: `plan.md` Phase 7.
+server processes; the core only routes sessions to the open world. Remaining
+work: [the platform ledger](evidence/gates/platform.toml).
 
 ## Local server
 

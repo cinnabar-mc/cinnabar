@@ -83,7 +83,7 @@ expected, and this run establishes neither server acceptance nor visual or
 performance parity. Its complete replay report ended on the local client's exit.
 
 Persistent legacy-state upgrades, default-state reconciliation and unknown
-property handling remain incomplete in `plan.md`. This work does not close the
+property handling remain incomplete in [the world ledger](gates/world.toml). This work does not close the
 broader terrain or server-pack visual parity gates. The local readiness delay
 currently uses a later app frame; the vanilla readiness updater's exact scheduling
 clock remains unverified.
@@ -134,7 +134,8 @@ The client now preserves finite scale zero and suppresses body/equipment draws
 without removing their independent name tags. Its spawn/update regression passes.
 This inspection session ended after about nine minutes with another opaque
 server kick and zero decode errors. Reconnection is not session acceptance.
-Full visual acceptance and the unresolved disconnect remain open in `plan.md`.
+Full visual acceptance and the unresolved disconnect remain open in the [actor](gates/actors.toml) and
+[networking](gates/networking.toml) ledgers.
 
 The next local inspection build joined Hive on macOS/Metal with ordinary rendering
 at a 1280×752 logical window and 2× display scaling. A fresh frame shows the gold

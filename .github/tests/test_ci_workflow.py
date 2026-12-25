@@ -132,6 +132,31 @@ class GuardrailTests(unittest.TestCase):
                 self.assertIn("        continue-on-error: true\n", lines, path.name)
 
 
+class ClassifyTests(unittest.TestCase):
+    def runtime(self, *names):
+        """Run the documentation classifier on a pull request changing `names`; return its `runtime`."""
+        script = step("changes", "id: classify\n").split("        run: |\n")[1]
+        # The step's text runs on into the comment above the next job.
+        script = textwrap.dedent(re.match(r"(?: {10}.*\n|\n)+", script).group())
+        with tempfile.TemporaryDirectory() as directory:
+            gh, output = Path(directory, "gh"), Path(directory, "output")
+            files = json.dumps({"files": [{"filename": name} for name in names]})
+            gh.write_text(f"#!/bin/sh\necho '{files}'\n")
+            gh.chmod(0o755)
+            output.touch()
+            env = {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
+                   "RUNNER_TEMP": directory, "REPO": "o/r", "BASE_SHA": "a", "HEAD_SHA": "b",
+                   "CHANGED_FILES": str(len(names))}
+            subprocess.run(["bash", "-e", "-c", script], env=env, check=True)
+            return dict(line.split("=", 1) for line in output.read_text().splitlines())["runtime"]
+
+    def test_validated_documents_keep_every_check(self):
+        """Skipping them would leave the architecture crate's tests unrun on its own inputs."""
+        self.assertEqual(self.runtime("README.md", "docs/android.md"), "false")
+        for name in ("docs/roadmap.md", "docs/evidence/gates/world.toml"):
+            self.assertEqual(self.runtime("docs/android.md", name), "true", name)
+
+
 class ScheduleTests(unittest.TestCase):
     def plan(self, event, conclusions):
         """Run the plan step with these earlier full runs on the commit; return its exit code and `run`."""
