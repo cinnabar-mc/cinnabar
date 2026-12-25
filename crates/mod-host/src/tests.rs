@@ -44,6 +44,7 @@ use super::*;
 mod drawing_policy;
 mod embedded_assets;
 mod files;
+mod fog;
 mod fuel_recovery;
 mod fullbright;
 mod gameplay;

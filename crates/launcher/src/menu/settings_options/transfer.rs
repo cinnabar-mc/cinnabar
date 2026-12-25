@@ -80,6 +80,7 @@ impl SettingsOptions {
             emote_slots: _,
             server_list: _,
             touch_layout: _,
+            touch_profiles: _,
             detected_hardware,
         } = current;
         self.retain_favorites_from(current);
@@ -207,6 +208,16 @@ mod tests {
             SettingsOptions::decode_transfer(&value).unwrap(),
             customized()
         );
+    }
+
+    #[test]
+    fn touch_layout_slots_travel_with_the_active_layout() {
+        use crate::menu::settings_options::touch_layout::TouchProfile;
+
+        let mut options = SettingsOptions::default();
+        assert!(options.switch_touch_profile(TouchProfile::Bridging));
+        let value = options.encode_transfer().unwrap();
+        assert_eq!(SettingsOptions::decode_transfer(&value).unwrap(), options);
     }
 
     #[test]

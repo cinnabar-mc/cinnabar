@@ -256,6 +256,23 @@ fn touch_editor_keeps_the_fitted_dpad_position() {
     );
 }
 
+/// A size saved on another screen opens at the size gameplay shows here, inside the edges.
+#[test]
+fn touch_editor_opens_an_oversized_saved_control_at_its_fitted_size() {
+    let size = [1280, 720];
+    let Some((mut p, runtime, mut view)) = setup_mode(size, TouchControlMode::Classic) else {
+        return;
+    };
+    p.close_touch_editor();
+    let mut layout = TouchLayout::default();
+    layout.set_scaled("dpad", [0.5, 0.5], 3.);
+    Arc::make_mut(&mut view.settings_options).set_touch_layout(layout);
+    p.set_menu_view(Some(view));
+    paint(&mut p, &runtime, size);
+    let [_, y, _, h] = p.touch_editor_bounds("dpad").unwrap();
+    assert!(y.abs() < 0.1 && (h - 720.).abs() < 0.1, "{y} {h}");
+}
+
 /// Every editable control must move its actual artwork and hit area, including packed utilities.
 #[test]
 fn touch_editor_saved_positions_move_every_control_hit_area() {

@@ -72,7 +72,7 @@ impl Backend for AppBackend {
     /// Keeps declarations opaque to the service and uses the canonical parser.
     fn declarations(path: &Path) -> Self::Declarations {
         let bytes = mod_host::read_source(path).ok();
-        let packet = bytes.as_deref().is_some_and(mod_host::is_packet_source);
+        let packet = bytes.as_deref().is_some_and(mod_host::handles_packets);
         match bytes.as_deref().map(mod_host::declarations_snapshot) {
             Some(Ok(declared)) => (declared.requested.ok().flatten(), declared.metadata, packet),
             _ => (None, Default::default(), packet),
@@ -92,7 +92,7 @@ impl Backend for AppBackend {
             .marketplace()
             .then(|| requested.clone().unwrap_or_default());
         let grants = current.map(|current| {
-            let mut grants = current.entry.grants.clone();
+            let mut grants = current.entry.applicable_grants();
             if let Some(ceiling) = &ceiling {
                 grants.cap(ceiling);
             }

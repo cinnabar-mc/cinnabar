@@ -574,7 +574,7 @@ impl UiPresentationRuntime {
             .map_err(UiPresentationError::Geometry)
     }
 
-    fn window_hits(
+    pub(super) fn window_hits(
         &self,
         hits: Vec<(MenuAction, UiRect)>,
     ) -> Result<Vec<(MenuAction, UiRect)>, UiPresentationError> {
@@ -609,7 +609,7 @@ impl UiPresentationRuntime {
             .collect()
     }
 
-    fn window_focus_targets(
+    pub(super) fn window_focus_targets(
         &self,
         targets: Vec<launcher::menu::view::SettingsFocusTarget>,
     ) -> Result<Vec<launcher::menu::view::SettingsFocusTarget>, UiPresentationError> {

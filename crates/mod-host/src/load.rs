@@ -322,6 +322,12 @@ impl ModHost {
         Ok(true)
     }
 
+    /// Joins this component's exchange with its packet instance, which only a `packets` grant
+    /// opens. A replaced guest leaves it, so callers offer the link again before each frame.
+    pub fn set_packet_link(&mut self, link: Option<Arc<crate::packet_mod::PacketLink>>) {
+        self.instance.set_packet_link(link);
+    }
+
     pub fn settings_path(&self) -> Option<&Path> {
         self.settings_writer
             .as_ref()

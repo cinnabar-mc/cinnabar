@@ -9,9 +9,12 @@ pub const MAX_BLOCK_BREAK_DISTANCE: f32 = 16.;
 mod terrain_limits;
 pub mod terrain_surface;
 pub use terrain_limits::{
-    MAX_TERRAIN_BOXES, MAX_TERRAIN_CELLS, MAX_TERRAIN_DISTANCE, MAX_TERRAIN_EXTENT,
-    MAX_TERRAIN_FRAME_CELLS, MAX_TERRAIN_METADATA_BYTES, MAX_TERRAIN_QUERIES,
-    MAX_TERRAIN_RESPONSE_BYTES,
+    MAX_BLOCK_IDENTIFIER_BYTES, MAX_FOUND_BLOCK_IDENTIFIERS, MAX_FOUND_BLOCKS,
+    MAX_TERRAIN_BLOCK_ENTITY_BYTES, MAX_TERRAIN_BOXES, MAX_TERRAIN_CELLS, MAX_TERRAIN_COLUMN_BYTES,
+    MAX_TERRAIN_COLUMN_EXTENT, MAX_TERRAIN_DISTANCE, MAX_TERRAIN_EXTENT, MAX_TERRAIN_FRAME_CELLS,
+    MAX_TERRAIN_FRAME_COLUMN_LISTS, MAX_TERRAIN_FRAME_COLUMNS, MAX_TERRAIN_METADATA_BYTES,
+    MAX_TERRAIN_QUERIES, MAX_TERRAIN_RESPONSE_BYTES, MAX_TERRAIN_RETAINED_COLUMN_BYTES,
+    MAX_TERRAIN_STATE_BYTES,
 };
 
 mod guest;
@@ -66,6 +69,8 @@ pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
 /// Bounded serialized personal settings.
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
+/// State one publication through `packet-link` may carry.
+pub const MAX_PACKET_LINK_BYTES: usize = 64 * 1024;
 /// Inventory requests one player-mod callback may make.
 pub const MAX_INVENTORY_REQUESTS: usize = 4;
 /// Optional top-level component data containing one existing personal panel bundle.
@@ -169,13 +174,6 @@ pub use render_limits::{
 
 /// Most full-block highlights one native render scene draws.
 pub const MAX_BLOCK_HIGHLIGHTS: usize = 1024;
-/// Most positions one `terrain.find-blocks` call returns, nearest first; it matches the
-/// highlight capacity so one search can fill a scene.
-pub const MAX_FOUND_BLOCKS: usize = MAX_BLOCK_HIGHLIGHTS;
-/// Most block identifiers one `terrain.find-blocks` search matches.
-pub const MAX_FOUND_BLOCK_IDENTIFIERS: usize = 8;
-/// Longest namespaced block identifier a block search accepts.
-pub const MAX_BLOCK_IDENTIFIER_BYTES: usize = 128;
 
 /// The `extension` world: HUD label, input, visual time, gameplay, panel, settings, events and
 /// render. The package also defines `player-mod`, whose types and links reach other packages.
@@ -213,18 +211,15 @@ pub mod chat_send_handler;
     clippy::too_many_arguments,
     reason = "wit-bindgen flattens the start identity into canonical ABI parameters"
 )]
-pub mod packet_mod {
-    wit_bindgen::generate!({
-        path: [
-            "../experience-sdk/wit/client/deps/server-experience",
-            "../experience-sdk/wit/session",
-            "wit",
-        ],
-        world: "cinnabar:extension/packet-mod@0.1.0",
-        pub_export_macro: true,
-        export_macro_name: "export_packet_mod",
-    });
-}
+pub mod packet_mod;
+
+/// The `packet-handler` world: the packet callbacks of a component that also exports an ordinary
+/// world. Export both from one guest.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "wit-bindgen flattens the start identity into canonical ABI parameters"
+)]
+pub mod packet_handler;
 
 mod observations;
 pub use observations::{

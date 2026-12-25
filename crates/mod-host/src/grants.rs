@@ -128,7 +128,7 @@ macro_rules! grants {
 }
 
 grants! {
-    /// Allows bounded read-only regions and resolved block properties.
+    /// Allows reading loaded blocks, biomes and block entities at any distance from the player.
     #[permission("Terrain", false)]
     pub terrain: bool,
     /// Allows read-only current-session local inventory and status effect snapshots.
@@ -137,7 +137,7 @@ grants! {
     /// Allows reading the local wall-clock time and UTC offset.
     #[permission("Clock", false)]
     pub clock: bool,
-    /// Allows this instance to replace visual time and local menu branding.
+    /// Allows this instance to replace visual time, weather, fog and local menu branding.
     #[permission("Environment", false)]
     pub environment: bool,
     /// Allows current-frame remote player and camera pose reads with independent user consent.
@@ -224,7 +224,7 @@ grants! {
     /// Allows observing and cancelling local sounds and requesting one-shot playback.
     #[permission("Sound", false)]
     pub audio: bool,
-    /// Lets a trusted packet mod see and change every session packet, and add resource packs.
+    /// Lets a trusted mod see and change every session packet, and add resource packs.
     #[permission("Session packets", true, true)]
     pub packets: bool,
     /// Links WASI clocks, randomness and captured output into a packet mod, never files or network.

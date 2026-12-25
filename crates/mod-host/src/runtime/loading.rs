@@ -8,6 +8,14 @@ use wasmtime::{
 #[cfg(test)]
 mod tests;
 
+/// Links every ordinary import, and those shared with a component's packet instance.
+fn linker(engine: &Engine) -> Result<Linker<State>> {
+    let mut linker = Linker::new(engine);
+    HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+    crate::packet_mod::link_imports(&mut linker)?;
+    Ok(linker)
+}
+
 impl Instance {
     /// Clears world-scoped observations and output while preserving guest memory and HUD.
     pub(crate) fn clear_drawing_world(&mut self) {
@@ -71,8 +79,7 @@ impl Instance {
     /// Compiles a component and checks its imports and callbacks without running guest code.
     pub(crate) fn check(engine: &Engine, bytes: &[u8]) -> Result<()> {
         let component = Component::new(engine, bytes)?;
-        let mut linker = Linker::new(engine);
-        HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+        let mut linker = linker(engine)?;
         super::legacy_input::link(engine, &component, &mut linker)?;
         exports::Exports::check(&linker.instantiate_pre(&component)?)
     }
@@ -115,8 +122,7 @@ impl Instance {
             || grants.clone(),
             |session| grants.for_drawing_session(session),
         );
-        let mut linker = Linker::new(engine);
-        HandledPlayerMod::add_to_linker::<_, HasSelf<_>>(&mut linker, |state: &mut State| state)?;
+        let mut linker = linker(engine)?;
         let mut state = State::new(grants, settings, declared);
         state.drawing_policy = policy;
         if let Some(mut session) = policy {
@@ -175,6 +181,7 @@ impl Instance {
         state.controls.press = None;
         state.touch.restart_guest();
         store.limiter(|state| &mut state.limits);
+        store.data_mut().packet_link.restart_guest();
         store.data_mut().begin_callback();
         let initial = FRAME_FUEL;
         crate::execution::arm(store, initial, true)?;

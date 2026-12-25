@@ -119,6 +119,7 @@ impl State {
             events: _,
             clock: _,
             touch,
+            packet_link,
         } = self;
         *pending = None;
         *pending_screens = None;
@@ -135,6 +136,7 @@ impl State {
         environment.rollback();
         inventory.begin();
         touch.begin_callback();
+        packet_link.rollback();
     }
 }
 

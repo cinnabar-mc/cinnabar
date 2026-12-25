@@ -60,6 +60,7 @@ impl State {
             },
             touch: self.touch.transaction(),
             clock: self.clock,
+            packet_link: self.packet_link.clone(),
         }
     }
 
@@ -142,6 +143,7 @@ impl State {
             events: _,
             touch,
             clock: _,
+            packet_link,
         } = transaction;
         self.exclusive.refused = self
             .exclusive
@@ -152,6 +154,7 @@ impl State {
         self.presentation.accept(presentation);
         self.controls.accept(controls, current_frame, same_ui);
         self.touch.accept(touch);
+        self.packet_link.accept(packet_link);
         self.terrain.accept(terrain);
         self.world
             .accept(world, current_frame, self.exclusive.camera);
@@ -236,6 +239,7 @@ fn commit_event_outputs(state: &mut State, drawing_committed: bool) {
     state.controls.commit();
     state.touch.commit();
     state.files.commit();
+    state.packet_link.commit();
     state.inventory.commit();
     state.environment.commit();
     if let Some(text) = state.pending.take() {

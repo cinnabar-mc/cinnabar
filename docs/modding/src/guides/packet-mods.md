@@ -1,8 +1,8 @@
 # Packet mods
 
-A packet mod is the one kind of mod with raw packet access. It is a trusted component that relays every session packet: each batch, in both directions, passes through it before reaching the server or the client. That trust is the point and the risk, so packet mods sit outside the personal-mod model — a player installs one deliberately, under the `packets` grant, knowing it can see and change everything the session sends.
+Raw packet access needs the `packets` grant. With it, every session packet passes through the mod in both directions before reaching the server or the client. That trust is the point and the risk: the player allows it deliberately, knowing the mod can see and change everything the session sends. A packet mod does only this; [an ordinary mod can also handle packets](#handling-packets-in-an-ordinary-mod).
 
-One packet mod relays a session. There is no merging of several.
+One mod relays a session: the first enabled one in the list that handles packets under the `packets` grant. There is no merging of several.
 
 ## The contract
 
@@ -18,6 +18,28 @@ A packet mod targets the `packet-mod` world and exports four functions:
 A batch body is the session contract's framing: each packet as a varuint32 byte length followed by the encoded packet, header included, in the session's protocol. The mod works on whole batches under that framing; decoding individual packets is its own business.
 
 Resource packs returned from `start` are zip archives whose manifest identity must not repeat another pack in the stack, and each declares whether it applies above the server's packs or below them.
+
+## Handling packets in an ordinary mod
+
+An ordinary mod can handle packets from the same file, keeping its panel, settings, HUD, drawing and gameplay calls. Export the `packet-handler` world beside `extension` or `player-mod`, and list `packets` among the grants the mod asks for:
+
+```rust
+mod_api::bindings::export!(MyMod with_types_in mod_api::bindings);
+mod_api::packet_handler::export_packet_handler!(MyMod with_types_in mod_api::packet_handler);
+```
+
+The ordinary callbacks always run. The four packet callbacks run only while the player grants `packets`; without it, the mod sees no packets. A file handles packets only if it exports all four with the signatures above.
+
+**The two kinds of callbacks run in separate instances with separate memory.** A `static` set in `frame` is never visible in `on_batch`. They run on different threads under different limits, so a slow frame cannot hold up the session's packets. Share state through `packet_link`:
+
+- `publish` replaces the bytes the other instance reads, up to 64 KiB. It returns false when it did not take them. In `frame`, that means there are too many or another mod is selected to handle packets, so publish again later.
+- `read` returns the other instance's bytes if they changed since the last read.
+
+What `frame` publishes appears once its callback succeeds, and stays for the next session, so `start` can already read settings. What the packet callbacks publish ends with the session: `frame` then reads an empty list once. Joining a server starts a fresh ordinary instance, which reads the running session's state again. It must publish its own state again too. If the same file is loaded twice, only the selected copy shares state with the packet callbacks.
+
+For timed work in `tick`, `packet_clock::elapsed_ms` counts milliseconds since the instance started. In an ordinary callback it stays the same until the callback returns, like `screen::elapsed_seconds`. Only `packet_link` and `packet_clock` work in the packet callbacks. Any other ordinary import, such as `hud` or `gameplay`, traps there and ends packet handling for that session, while the ordinary callbacks continue. An ordinary mod cannot import WASI, and keeps the ordinary component size limit.
+
+Granting `packets` or replacing the file during a session takes effect at the next join. After a replacement, the new ordinary callbacks start at once, while the session's packets keep going to the old file's packet callbacks. The two share no state. Withdrawing the grant, disabling or removing the mod stops packet handling at once. Changing any other permission of the mod also stops it, until the next join, because the packet callbacks run only under the exact permissions they started with.
 
 ## Building one
 

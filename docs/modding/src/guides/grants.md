@@ -28,7 +28,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | --- | --- | --- |
 | `player_state` | Player status | `player-state` reads other than the actor and actor-life reads; also the `facts` interface |
 | `clock` | Clock | `clock.read-local-time` |
-| `environment` | Environment | Visual time and weather overrides, local menu branding |
+| `environment` | Environment | Visual time and weather overrides, local fog suppression, local menu branding |
 | `fullbright` | Fullbright | `environment.set-fullbright`, separately from `environment` |
 | `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
@@ -51,14 +51,14 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `render_through_walls` | Through walls | Elevated drawing and protected world observations |
 | `render_material` | Drawing materials | Procedural drawing materials |
 | `render_post` | Post effects | Scene post effects over retained drawing and masks |
-| `terrain` | Terrain | `terrain.read-region` and `terrain.find-blocks`; `gameplay.read-frame` and `gameplay.read-camera` |
+| `terrain` | Terrain | All loaded terrain: `terrain.read-region` and `terrain.find-blocks` near the player, `terrain.list-columns` and `terrain.read-column` at any distance with biomes and block entities; `gameplay.read-frame` and `gameplay.read-camera` |
 | `screen` | Screens | A `player-mod` package's overlay and view beside container screens |
 | `items` | Items | Reading the session's items (`player-mod` packages) |
 | `recipes` | Recipes | Reading the session's recipes (`player-mod` packages) |
 | `keys` | Keys | Delivering a package's declared keys |
 | `inventory` | Inventory requests | Offhand exchanges, creative takes and recipe fills |
 | `block_highlights` | Block highlights | A packet mod's full-block highlights in its render frame |
-| `packets` | Session packets | A packet mod relaying every session packet |
+| `packets` | Session packets | Reading, changing and dropping every session packet, in a packet mod or an ordinary mod's packet callbacks |
 | `wasi` | WASI runtime | WASI clocks, randomness and captured output for a packet mod; never files or network |
 
 The [facts](../reference/facts.md), [player-state](../reference/player-state.md) and other reference pages name the grant each function checks.

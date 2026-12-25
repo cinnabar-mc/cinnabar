@@ -36,6 +36,8 @@
 - [Input](reference/input.md)
 - [Inventory](reference/inventory.md)
 - [Item use](reference/item-use.md)
+- [Packet clock](reference/packet-clock.md)
+- [Packet link](reference/packet-link.md)
 - [Packet relay](reference/packet-relay.md)
 - [Panel](reference/panel.md)
 - [Permissions](reference/permissions.md)
