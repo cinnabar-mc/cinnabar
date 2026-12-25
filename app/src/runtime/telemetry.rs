@@ -1,11 +1,5 @@
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
-#[cfg(feature = "acceptance")]
-use acceptance::publication_evidence::{
-    CombinedPublicationSnapshot, PlayerColumnPresentationEvidence, build_profile_identity,
-    generation_manifest_identity, graphics_identity_sha256, key_manifest_identity,
-    present_mode_identity, publication_line_if_changed, sha256_identity_from_hex_or_text,
-};
 use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use web_time::Instant;
@@ -15,10 +9,6 @@ use attribution::DiagnosticAttributionLogState;
 pub(crate) use attribution::refresh_diagnostic_attribution;
 use held_equipment::HeldEquipmentSchedule;
 
-#[cfg(feature = "acceptance")]
-use bevy::prelude::{Transform, With};
-#[cfg(feature = "acceptance")]
-use meshing::biome_lattice::{BIOME_BLEND_RADIUS, BLEND_SAMPLE_COUNT};
 use std::{fmt::Write as _, time::Duration};
 
 use bevy::{
@@ -28,25 +18,15 @@ use bevy::{
     prelude::{Local, Query, Res, ResMut, Time, Vec3},
     time::Real,
 };
-#[cfg(feature = "acceptance")]
-use chunk_pipeline::PresentationSnapshot;
-#[cfg(feature = "acceptance")]
-use meshing::{BiomeBlendSample, ChunkBiomeTintIdentity, PackedBiomeRecord};
 use render_scene::{
     ChunkRenderInstance, ChunkRenderQueue, ModelWorkloadMetrics, RuntimeStage,
     RuntimeStageProfiler, TransparentSortMetrics, VisibilityDiagnostics,
     VisibilityDiagnosticsInput,
 };
-#[cfg(feature = "acceptance")]
-use render_scene::{ModelWitnessEvidence, RenderViewCohort, TransparentWitnessEvidence};
-#[cfg(feature = "acceptance")]
-use world::SubChunkKey;
 
 mod movement_trace;
 mod visibility_snapshot;
 
-#[cfg(feature = "acceptance")]
-use client_presentation::camera::FlyCamera;
 use diagnostics::metrics::{
     GpuPassMeasurement, ModelWorkloadMetricsSnapshot, PipelineMetricsSnapshot,
     TransparentSortMetricsSnapshot, pair_gpu_pass_sample,
@@ -67,7 +47,7 @@ use {
         markers::{
             ERROR_COUNTERS, STAGE_PROFILE, VISIBILITY_SNAPSHOT, acceptance_runtime_metadata_marker,
             cumulative_counter_delta, visibility_delta_marker_fields,
-            visibility_digest_marker_fields, world_publication_snapshot_marker,
+            visibility_digest_marker_fields,
         },
         write_stdout_marker,
     },
@@ -92,8 +72,6 @@ pub(crate) struct TelemetryRenderMetrics<'w> {
     model_workload: Res<'w, ModelWorkloadMetrics>,
     diagnostics: Res<'w, DiagnosticsStore>,
     publication: ResMut<'w, PublicationController>,
-    #[cfg(feature = "acceptance")]
-    local_player: Res<'w, LocalPlayerFrameCarrier>,
     frame_poll: Res<'w, WorldStreamFramePoll>,
     profiler: Option<Res<'w, RuntimeStageProfiler>>,
     visibility_input: Res<'w, VisibilityDiagnosticsInput>,
@@ -103,15 +81,6 @@ pub(crate) fn local_subject_column(dimension: i32, position: Vec3) -> Option<wor
     position
         .is_finite()
         .then(|| camera_sub_chunk_key(dimension, position).chunk())
-}
-
-/// Reads the published subject eye, rejecting absent or nonfinite frame evidence.
-#[cfg(feature = "acceptance")]
-pub(crate) fn publication_subject_column(
-    dimension: i32,
-    carrier: &LocalPlayerFrameCarrier,
-) -> Option<world::ChunkKey> {
-    local_subject_column(dimension, carrier.snapshot()?.eye())
 }
 
 #[derive(Default)]
@@ -125,10 +94,6 @@ pub(crate) struct MetricsSamplingState {
     /// Network and stream decode errors already added to the metrics, kept here so the
     /// sampler reads the world without borrowing it mutably.
     reported_decode_errors: u64,
-    #[cfg(feature = "acceptance")]
-    pub(crate) last_biome_blend_identity: Option<CommittedBiomeBlendIdentity>,
-    #[cfg(feature = "acceptance")]
-    pub(crate) last_publication_snapshot: Option<CombinedPublicationSnapshot>,
 }
 
 /// Build identity recorded alongside runtime measurements.
@@ -138,104 +103,8 @@ pub(crate) struct AcceptanceRuntimeConfig {
 }
 
 #[cfg(feature = "acceptance")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CommittedBiomeBlendIdentity {
-    key: SubChunkKey,
-    generation: u64,
-    tint_identity: ChunkBiomeTintIdentity,
-    record_hash: u64,
-    local: [i32; 3],
-}
-
-#[cfg(feature = "acceptance")]
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct CommittedBiomeBlendSnapshot {
-    identity: CommittedBiomeBlendIdentity,
-    samples: [BiomeBlendSample; BLEND_SAMPLE_COUNT],
-}
-
-#[cfg(feature = "acceptance")]
-impl CommittedBiomeBlendSnapshot {
-    pub(crate) fn from_record(
-        key: SubChunkKey,
-        generation: u64,
-        tint_identity: ChunkBiomeTintIdentity,
-        local: [i32; 3],
-        record: &PackedBiomeRecord,
-    ) -> Option<Self> {
-        if local
-            .into_iter()
-            .any(|coordinate| !(0..16).contains(&coordinate))
-        {
-            return None;
-        }
-        Some(Self {
-            identity: CommittedBiomeBlendIdentity {
-                key,
-                generation,
-                tint_identity,
-                record_hash: packed_biome_record_hash(record),
-                local,
-            },
-            samples: record.blend_samples(local)?,
-        })
-    }
-}
-
-#[cfg(feature = "acceptance")]
-pub(crate) fn biome_blend_diagnostics_enabled(acceptance: &AcceptanceRun) -> bool {
-    acceptance.enabled()
-}
-
-#[cfg(feature = "acceptance")]
 pub(crate) fn publication_diagnostics_enabled(acceptance: &AcceptanceRun) -> bool {
     acceptance.enabled() || acceptance.metrics_out.is_some()
-}
-
-#[cfg(feature = "acceptance")]
-pub(crate) fn biome_blend_diagnostic_marker_if_changed(
-    last_emitted: &mut Option<CommittedBiomeBlendIdentity>,
-    snapshot: CommittedBiomeBlendSnapshot,
-) -> Option<String> {
-    if last_emitted.as_ref() == Some(&snapshot.identity) {
-        return None;
-    }
-    *last_emitted = Some(snapshot.identity);
-    let identity = snapshot.identity;
-    let mut marker = format!(
-        "BIOME_BLEND_COMMITTED stage=app_committed key={},{},{},{} generation={} tint_stream={} tint_revision={} record_hash={:016x} local={},{},{} radius={} samples=",
-        identity.key.dimension,
-        identity.key.x,
-        identity.key.y,
-        identity.key.z,
-        identity.generation,
-        identity.tint_identity.stream(),
-        identity.tint_identity.revision(),
-        identity.record_hash,
-        identity.local[0],
-        identity.local[1],
-        identity.local[2],
-        BIOME_BLEND_RADIUS,
-    );
-    for (index, sample) in snapshot.samples.into_iter().enumerate() {
-        if index != 0 {
-            marker.push(';');
-        }
-        write!(marker, "{}:{:.8}", sample.tint_index, sample.weight,)
-            .expect("writing to String cannot fail");
-    }
-    Some(marker)
-}
-
-#[cfg(feature = "acceptance")]
-fn packed_biome_record_hash(record: &PackedBiomeRecord) -> u64 {
-    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    record.words().iter().fold(FNV_OFFSET, |hash, word| {
-        word.to_le_bytes().into_iter().fold(hash, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
-        })
-    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -480,12 +349,8 @@ pub(crate) fn record_metrics(
     diagnostic_quads: Res<DiagnosticQuads>,
     render_queue: Res<ChunkRenderQueue>,
     mut render_metrics: TelemetryRenderMetrics,
-    #[cfg(feature = "acceptance")] transparent_witness: Res<TransparentWitnessEvidence>,
-    #[cfg(feature = "acceptance")] model_witness: Res<ModelWitnessEvidence>,
     visibility_diagnostics: Res<VisibilityDiagnostics>,
     runtime_config: Res<AcceptanceRuntimeConfig>,
-    #[cfg(feature = "acceptance")] chunks: Query<&ChunkRenderInstance>,
-    #[cfg(feature = "acceptance")] camera: Query<&Transform, With<FlyCamera>>,
     mut sampling: Local<MetricsSamplingState>,
 ) {
     let _timer = render_metrics
@@ -536,148 +401,6 @@ pub(crate) fn record_metrics(
         &render_metrics.visibility_input,
         visibility_diagnostics.snapshot(),
     );
-    // Full-cohort manifests and their JSON/timing markers are acceptance
-    // evidence, not gameplay work. Gate the collection as well as the output.
-    #[cfg(feature = "acceptance")]
-    if publication_diagnostics_enabled(&acceptance)
-        && let (Some(stream), Some(graphics)) = (
-            client_world.stream(),
-            visibility_diagnostics.graphics_adapter(),
-        )
-        && let Some(player_column) =
-            publication_subject_column(stream.current_dimension(), &render_metrics.local_player)
-    {
-        let publication = stream.publication_snapshot(player_column);
-        let session_generation = publication.session_generation;
-        let publisher_epoch = publication.publisher_epoch;
-        let required_cohort_count = publication.required_columns;
-        let required_cohort_hash = publication.required_cohort_hash;
-        let stage_generation = visibility_snapshot.frame_generation;
-        let render_cohort = stream
-            .committed_view_cohort()
-            .map(|cohort| RenderViewCohort::new(cohort.dimension, cohort.center, cohort.radius));
-        let required_columns = stream.required_columns();
-        let allocation_manifest = chunks
-            .iter()
-            .filter(|instance| required_columns.contains(&instance.key().chunk()))
-            .map(|instance| (instance.key(), instance.generation()))
-            .collect::<Vec<_>>();
-        let allocation = generation_manifest_identity(
-            session_generation,
-            publisher_epoch,
-            required_cohort_count,
-            required_cohort_hash,
-            &allocation_manifest,
-        );
-        let publisher_manifest = render_cohort.map_or_else(Vec::new, |cohort| {
-            render_queue
-                .freeze_target_expectation_for_columns(
-                    cohort,
-                    None,
-                    required_columns.iter().copied(),
-                    stage_generation,
-                    now,
-                )
-                .map_or_else(Vec::new, |expectation| expectation.manifest.to_vec())
-        });
-        let publisher_disk = generation_manifest_identity(
-            session_generation,
-            publisher_epoch,
-            required_cohort_count,
-            required_cohort_hash,
-            &publisher_manifest,
-        );
-        let presentation = PresentationSnapshot {
-            build_profile: build_profile_identity(runtime_config.build_profile),
-            graphics_identity_sha256: graphics_identity_sha256(&graphics),
-            requested_present_mode: present_mode_identity(&graphics.requested_present_mode),
-            effective_present_mode: present_mode_identity(&graphics.effective_present_mode),
-            assets_manifest_sha256: sha256_identity_from_hex_or_text(
-                &metrics.0.asset_metrics().blob_sha256,
-            ),
-            visible_subset_of_resident: visibility_snapshot
-                .resident_to_frustum
-                .is_some_and(|delta| delta.extra.count == 0),
-            publisher_disk,
-            resident: key_manifest_identity(
-                session_generation,
-                publisher_epoch,
-                required_cohort_count,
-                required_cohort_hash,
-                visibility_snapshot.resident_mesh,
-            ),
-            allocation,
-            visible: key_manifest_identity(
-                session_generation,
-                publisher_epoch,
-                required_cohort_count,
-                required_cohort_hash,
-                visibility_snapshot.frustum_visible_opaque,
-            ),
-            submitted: key_manifest_identity(
-                session_generation,
-                publisher_epoch,
-                required_cohort_count,
-                required_cohort_hash,
-                visibility_snapshot.submitted_opaque,
-            ),
-            gpu_presented: key_manifest_identity(
-                session_generation,
-                publisher_epoch,
-                required_cohort_count,
-                required_cohort_hash,
-                visibility_snapshot.gpu_completed_opaque,
-            ),
-        };
-        let exact_visibility_witness = visibility_snapshot.witness_column == Some(player_column);
-        let player_column_presentation = PlayerColumnPresentationEvidence {
-            column: player_column,
-            resident_subchunks: exact_visibility_witness
-                .then_some(visibility_snapshot.resident_witness_subchunks)
-                .flatten(),
-            allocated_subchunks: u32::try_from(
-                chunks
-                    .iter()
-                    .filter(|instance| instance.key().chunk() == player_column)
-                    .count(),
-            )
-            .unwrap_or(u32::MAX),
-            visible_subchunks: exact_visibility_witness
-                .then_some(visibility_snapshot.frustum_witness_subchunks)
-                .flatten(),
-            submitted_subchunks: exact_visibility_witness
-                .then_some(visibility_snapshot.submitted_witness_subchunks)
-                .flatten(),
-            gpu_presented_subchunks: exact_visibility_witness
-                .then_some(visibility_snapshot.gpu_completed_witness_subchunks)
-                .flatten(),
-        };
-        if let Some(marker) = publication_line_if_changed(
-            &mut sampling.last_publication_snapshot,
-            CombinedPublicationSnapshot {
-                publication,
-                presentation,
-                player_column_presentation,
-                present_mode_proven: graphics.present_mode_proven,
-                client_blob_cache_enabled: client_world.connection.blob_cache_enabled,
-                client_blob_cache: client_world.connection.blob_cache,
-            },
-        ) {
-            let mut stdout = diagnostics::console::stdout();
-            write_stdout_marker(&mut stdout, &marker);
-            let observed_unix_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
-                .unwrap_or(0);
-            write_stdout_marker(
-                &mut stdout,
-                &acceptance::publication_evidence::publication_timing_line(
-                    &marker,
-                    observed_unix_ms,
-                ),
-            );
-        }
-    }
     if client_world.session.is_some() && visibility_snapshot.frame_generation != 0 {
         let cohort = render_metrics.frame_poll.cohort_progress;
         let count = |digest: Option<render_model::VisibilityKeyDigest>| {
@@ -703,35 +426,6 @@ pub(crate) fn record_metrics(
     if sampling.visibility_elapsed >= VISIBILITY_DIAGNOSTIC_INTERVAL {
         sampling.visibility_elapsed = Duration::ZERO;
         let snapshot = visibility_snapshot;
-        #[cfg(feature = "acceptance")]
-        if biome_blend_diagnostics_enabled(&acceptance)
-            && let (Some(stream), Ok(camera)) = (client_world.stream(), camera.single())
-            && camera.translation.is_finite()
-        {
-            let key = camera_sub_chunk_key(stream.current_dimension(), camera.translation);
-            let block = camera.translation.floor().as_ivec3();
-            let local = [
-                block.x.rem_euclid(16),
-                block.y.rem_euclid(16),
-                block.z.rem_euclid(16),
-            ];
-            if let Some(instance) = chunks.iter().find(|instance| instance.key() == key)
-                && let Some(snapshot) = CommittedBiomeBlendSnapshot::from_record(
-                    key,
-                    instance.generation(),
-                    instance.tint_identity(),
-                    local,
-                    instance.biome_record(),
-                )
-                && let Some(marker) = biome_blend_diagnostic_marker_if_changed(
-                    &mut sampling.last_biome_blend_identity,
-                    snapshot,
-                )
-            {
-                let mut stdout = diagnostics::console::stdout();
-                write_stdout_marker(&mut stdout, &marker);
-            }
-        }
         if snapshot.frame_generation != 0 {
             let marker = format!(
                 "{VISIBILITY_SNAPSHOT} frame_generation={} camera={} pose_hash={:016x} camera_frustum_hash={:016x} pose_generation={} view_generation={} draw_mode={:?} {} {} {} {} {} {} {} {} {} {} resident_overflowed={} cave_overflowed={} frustum_overflowed={} submitted_overflowed={}",
@@ -770,22 +464,6 @@ pub(crate) fn record_metrics(
                 &adaptive_publication_diagnostic_line(render_metrics.publication.diagnostics()),
             );
         }
-        if let (Some(stream), Some(graphics)) = (
-            client_world.stream(),
-            visibility_diagnostics.graphics_adapter(),
-        ) {
-            let marker = world_publication_snapshot_marker(
-                stream.stats(),
-                render_queue.retained_len(),
-                render_queue.pending_bytes(),
-                render_queue.gpu_upload_bytes(),
-                snapshot,
-                runtime_config.build_profile,
-                &graphics,
-            );
-            let mut stdout = diagnostics::console::stdout();
-            write_stdout_marker(&mut stdout, &marker);
-        }
     }
     let transparent_sort_snapshot =
         TransparentSortMetricsSnapshot::from(render_metrics.transparent_sort.snapshot());
@@ -800,13 +478,6 @@ pub(crate) fn record_metrics(
         sampling.last_marked_transparent_sort_generation =
             transparent_sort_snapshot.presented_generation;
     }
-    #[cfg(feature = "acceptance")]
-    acceptance::witness_markers::emit_witness_observations(
-        &transparent_witness,
-        &model_witness,
-        |key| chunks.iter().any(|instance| instance.key() == key),
-        |key| cache.visible.contains(&key),
-    );
     let stream_errors = client_world.stream().map_or(0, |stream| {
         let stats = stream.stats();
         metrics.0.record_pipeline_snapshot(PipelineMetricsSnapshot {
@@ -958,8 +629,8 @@ pub(crate) fn gpu_pass_measurement(
 
 use diagnostics::transparent_sort_committed_marker;
 
-/// Releases acknowledged tick records when the optional evidence consumer is absent.
-#[cfg(not(feature = "acceptance"))]
+/// Releases acknowledged tick records every frame: a full bounded evidence queue, 32 sent
+/// movement packets, stops physics.
 pub(crate) fn discard_completed_movement_evidence(mut movement: ResMut<MovementTicker>) {
     let _ = movement.take_tick_evidence();
 }

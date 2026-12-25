@@ -87,7 +87,7 @@ schemas document every argument. Agents drive the client only through this endpo
 ```
 
 Keep default features enabled for client MCP builds so acceptance evidence remains available.
-`make package-binaries` excludes the acceptance harness and developer control.
+`make package-binaries` excludes acceptance runs and developer control.
 
 ## Join timing logs
 

@@ -38,6 +38,8 @@ pub trait AccountControl {
     fn realms(&mut self) -> Option<Vec<MenuRealmCard>>;
     /// `friends_list.v1`: friend worlds, or `None` while unavailable.
     fn friends(&mut self) -> Option<Vec<MenuFriendCard>>;
+    /// Whether a menu that can show the realm and friend lists is open, which keeps them fresh.
+    fn set_catalogs_shown(&mut self, _shown: bool) {}
     /// `sign_out.v1`; `true` once the core accepted it.
     fn sign_out(&mut self) -> bool;
     /// The next pending account event, if any.

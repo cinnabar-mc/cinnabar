@@ -1,7 +1,8 @@
 //! [`AccountControl`] over the core's launcher control endpoint. Workers poll
 //! auth/events often, catalogs and Home/public feeds rarely. Profile has an
 //! independent worker woken by opening, retry and account changes, so it never
-//! waits on unrelated feeds. Sign-out requests queue to the events worker.
+//! waits on unrelated feeds. Server pings have their own worker too, since a dead
+//! server takes seconds. Sign-out requests queue to the events worker.
 
 use std::{
     collections::HashSet,
@@ -21,24 +22,22 @@ use super::account_control::{
     AccountControl, AccountEvent, RealmLeaveResponse, RealmMembershipResponse,
 };
 use launcher::menu::view::{
-    ButtonArt, InboxItem, JoinStage, LiveEventCard, MenuGameCard, MenuHome, MenuProfile, PingInfo,
-    ServerDetails, ServerTrustPrompt,
+    ButtonArt, InboxItem, JoinStage, MenuGameCard, MenuHome, MenuProfile, PingInfo, ServerDetails,
+    ServerTrustPrompt,
 };
 use launcher::menu::{
     auth::AuthState,
     view::{MenuFriendCard, MenuRealmCard, MenuServerCard},
 };
 
-#[cfg(test)]
-mod home_promo;
-
 mod artwork;
 mod cinnabar_players;
 mod feeds;
 mod shared_players;
-use feeds::{CoreFeeds, catalog_round};
+use feeds::{CatalogSchedule, CoreFeeds, catalog_round};
 mod invites;
 mod message_reports;
+mod pings;
 pub mod profile_worker;
 mod realm_leave;
 mod realm_membership;
@@ -52,7 +51,7 @@ mod profile_polling_tests;
 const EVENT_INTERVAL: Duration = Duration::from_secs(1);
 /// How often events refresh while a join is under way, so its progress bar moves smoothly.
 const JOIN_EVENT_INTERVAL: Duration = Duration::from_millis(250);
-/// How often the catalog lists refresh (they can take tens of seconds).
+/// How often the catalog lists refresh while a menu is open (they can take tens of seconds).
 const CATALOG_INTERVAL: Duration = Duration::from_secs(30);
 /// How often the screen feeds are read; the core answers from its catalog cache
 /// and refreshes upstream on its own schedule, so this only picks up fresh data.
@@ -61,14 +60,11 @@ const FEED_INTERVAL: Duration = Duration::from_secs(30);
 const FEED_RETRY: Duration = Duration::from_secs(15);
 /// The longest one feed waits for its artwork downloads, as the core bounded a refresh.
 pub const ARTWORK_BUDGET: Duration = Duration::from_secs(40);
-/// How often shown server rows are pinged.
-const PING_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 struct Snapshot {
     auth_generation: u64,
-    /// Wakes the catalog worker when its account identity changes.
-    catalog_wake: Option<Sender<()>>,
+    catalogs: CatalogSchedule,
     /// Wakes featured details when their count subscription changes.
     feed_wake: Option<Sender<()>>,
     /// Wakes Home independently when its account identity changes.
@@ -122,10 +118,7 @@ impl Snapshot {
         self.realm_membership = None;
         self.realm_leave = None;
         self.home = None;
-        if let Some(wake) = &self.catalog_wake {
-            // A queued wake already covers the newest snapshot; never block a frame.
-            let _ = wake.try_send(());
-        }
+        self.catalogs.wake();
         if let Some(wake) = &self.profile_wake {
             let _ = wake.try_send(());
         }
@@ -175,7 +168,7 @@ impl LauncherAccount {
         let (home_wake, home_changes) = bounded(1);
         let (profile_refresh, profile_requests) = bounded(1);
         let snapshot = Arc::new(Mutex::new(Snapshot {
-            catalog_wake: Some(catalog_wake),
+            catalogs: CatalogSchedule::new(catalog_wake),
             feed_wake: Some(feed_wake.clone()),
             home_wake: Some(home_wake.clone()),
             profile_wake: Some(profile_refresh.clone()),
@@ -196,6 +189,8 @@ impl LauncherAccount {
         let shared = Arc::clone(&snapshot);
         let dir = socket_dir.clone();
         thread::spawn(move || poll_events(&dir, &shared, &requests));
+        let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
+        thread::spawn(move || pings::poll(&dir, &shared, &until));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         thread::spawn(move || poll_catalog(&dir, &shared, &until, &catalog_changes));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
@@ -352,8 +347,6 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
     let mut presence_failed = false;
     let mut sent_cinnabar = None;
     let mut seen_release = None;
-    let mut ping_due = Instant::now();
-    let mut pinged: Arc<[String]> = Arc::default();
     loop {
         let joining = shared
             .lock()
@@ -437,26 +430,6 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 snapshot.set_account(events.auth);
             });
         }
-        let targets = shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .ping_targets
-            .clone();
-        // The feeds worker publishes first, so rows it adds are new targets here
-        // and are pinged on the next tick instead of a round later.
-        if targets != pinged {
-            ping_due = Instant::now();
-        }
-        if !targets.is_empty() && Instant::now() >= ping_due {
-            ping_due = Instant::now() + PING_INTERVAL;
-            pinged = targets.clone();
-            let pongs = runtime.block_on(bridge::ping_servers(socket_dir, &targets));
-            let pings = round_results(
-                &targets,
-                settle("ping", pongs, &mut false).unwrap_or_default(),
-            );
-            publish(shared, |snapshot| snapshot.pings = Some(pings));
-        }
     }
 }
 
@@ -486,12 +459,13 @@ fn poll_catalog(
         // Adopt all changes already present before starting this account's requests.
         while changes.try_recv().is_ok() {}
         let generation = {
-            let snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            snapshot
+            let mut snapshot = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+            let signed_in = snapshot
                 .account
                 .as_ref()
-                .filter(|account| account.state == CoreAuth::SignedIn)
-                .map(|_| snapshot.auth_generation)
+                .is_some_and(|account| account.state == CoreAuth::SignedIn);
+            (signed_in && snapshot.catalogs.begin(Instant::now()))
+                .then_some(snapshot.auth_generation)
         };
         if let Some(generation) = generation {
             let feeds = CoreFeeds {
@@ -504,24 +478,6 @@ fn poll_catalog(
             return;
         }
     }
-}
-
-/// One result per pinged address: a server that sent no pong reads offline, as
-/// vanilla's red offline icon shows it, never as still loading.
-fn round_results(targets: &[String], pongs: Vec<ServerPing>) -> Vec<ServerPing> {
-    let pongs: std::collections::HashMap<String, ServerPing> = pongs
-        .into_iter()
-        .map(|pong| (pong.address.clone(), pong))
-        .collect();
-    targets
-        .iter()
-        .map(|address| {
-            pongs.get(address).cloned().unwrap_or_else(|| ServerPing {
-                address: address.clone(),
-                ..ServerPing::default()
-            })
-        })
-        .collect()
 }
 
 /// A feed's value, or `None` after logging which feed failed; the core logs the
@@ -567,30 +523,13 @@ fn report_impressions(
 }
 
 /// The start screen's view of the core's home feed.
-pub fn menu_home(home: &Home, now_unix: i64) -> MenuHome {
+pub fn menu_home(home: &Home) -> MenuHome {
     let art = |surface: &str| {
         home.messages
             .iter()
             .find(|message| message.surface == surface)
             .map(button_art)
     };
-    let live_event = home
-        .live_events
-        .iter()
-        .find(|event| event.end_unix == 0 || now_unix < event.end_unix)
-        .map(|event| LiveEventCard {
-            button_text: if event.button_text.is_empty() {
-                "gathering.button.liveEventFallback".to_owned()
-            } else {
-                event.button_text.clone()
-            },
-            caption: event.caption_text.clone(),
-            countdown: event.caption_countdown,
-            start_unix: event.start_unix,
-            badge_path: event.badge.path.clone(),
-            address: event.address.clone(),
-            route_to_servers: event.route_to_servers,
-        });
     MenuHome {
         play_art: art(bridge::contract::MESSAGE_SURFACE_PLAY_BUTTON),
         inbox_unread: home
@@ -613,7 +552,6 @@ pub fn menu_home(home: &Home, now_unix: i64) -> MenuHome {
             })
             .collect(),
         realm_invites: home.realm_invites,
-        live_event,
         persona_head: home.persona_head.path.clone(),
         inbox: home
             .messages
@@ -805,11 +743,12 @@ impl AccountControl for LauncherAccount {
     }
 
     fn home(&mut self) -> Option<MenuHome> {
-        let home = self.with(|snapshot| snapshot.home.take())?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() as i64);
-        Some(menu_home(&home, now))
+        self.with(|snapshot| snapshot.home.take())
+            .map(|home| menu_home(&home))
+    }
+
+    fn set_catalogs_shown(&mut self, shown: bool) {
+        self.with(|snapshot| snapshot.catalogs.show(shown, Instant::now()));
     }
 
     fn set_ping_targets(&mut self, targets: Arc<[String]>) {

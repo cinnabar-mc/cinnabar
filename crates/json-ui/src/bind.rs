@@ -24,6 +24,7 @@ mod apply;
 mod bag;
 mod data;
 mod declarations;
+mod derive;
 pub(crate) mod feed;
 mod grid;
 mod native;
@@ -38,6 +39,7 @@ mod state;
 mod view;
 
 pub use data::{CollectionItem, DataSource, scoped_key};
+pub use derive::derives_from;
 pub use feed::FactoryItem;
 pub use state::BindState;
 pub(crate) use state::{KEY_ROOT, KeyMap, key_hash};
@@ -425,15 +427,16 @@ impl<'a> Binder<'a> {
     }
 
     /// Create `src` at `key` under `scope`, continuing from `previous`: its bag, its bindings
-    /// for this refresh, and its subtree unless it is hidden.
-    fn create(
+    /// for this refresh, and the scope its subtree builds under unless it is hidden.
+    #[inline(never)]
+    fn create_own(
         &mut self,
         key: u64,
         src: Src,
         scope: &Scope,
         repeat: usize,
         previous: Option<Node>,
-    ) -> Node {
+    ) -> (Node, Option<Scope>) {
         let (retained, prior) = self.resume(previous, key, &src, scope);
         self.created += 1;
         self.state.built.push(key);
@@ -577,11 +580,9 @@ impl<'a> Binder<'a> {
         // View-selected collection roles and grid counts wait for settled views.
         if !builds || awaits_views {
             node.deferred = Some(child_scope);
-        } else {
-            node.children = self.children_of(&node, &child_scope);
-            node.update_collection_size();
+            return (node, None);
         }
-        node
+        (node, Some(child_scope))
     }
 
     /// A stable key for retained state and unchanged bound properties.
@@ -641,6 +642,7 @@ impl<'a> Binder<'a> {
         candidate
     }
 
+    /// Recurses once per tree level, so the expansions stay out of line to keep its frame small.
     fn children_of(&mut self, node: &Node, scope: &Scope) -> Vec<Node> {
         if !self.can_create() {
             return Vec::new();

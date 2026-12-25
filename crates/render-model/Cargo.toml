@@ -13,7 +13,6 @@ reads = [
 
 [features]
 test-support = []
-enhanced-diagnostics = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

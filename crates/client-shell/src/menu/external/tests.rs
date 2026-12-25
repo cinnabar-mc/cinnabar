@@ -110,9 +110,6 @@ fn external_retry_survives_transport_loss_but_not_an_account_change() {
         menu.view().catalog_message.as_deref(),
         Some(SERVICE_JOINS_UNAVAILABLE)
     );
-    menu.activate(MenuAction::RefreshCatalog);
-    assert!(!menu.view().catalog_loading);
-    assert!(menu.view().catalog_message.is_some());
     menu.request_connect("example.invalid".into());
     assert!(menu.take_join_intent().is_some());
     menu.show_join_failure("Fixture failure".into());

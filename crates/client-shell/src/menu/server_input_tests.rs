@@ -243,7 +243,7 @@ impl Harness {
             .init_resource::<ButtonInput<MouseButton>>()
             .init_resource::<Touches>()
             .insert_resource(player_runtime)
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(menu)
             .insert_resource(Frame(frame))
             .insert_resource(UiRuntimeResource(

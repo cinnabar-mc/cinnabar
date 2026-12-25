@@ -4,8 +4,8 @@
 use crossbeam_channel::Select;
 use crossbeam_channel::unbounded;
 use far_terrain::{
-    ColumnSnapshot, EncodedSummary, SummaryBudget, SurfaceColours, SurfaceContext, SurfacePalette,
-    TerrainForm,
+    ColumnSnapshot, EncodedSummary, FarTiles, SummaryBudget, SurfaceColours, SurfaceContext,
+    SurfacePalette, TerrainForm, TileBuild,
 };
 
 use super::*;
@@ -30,6 +30,23 @@ pub const fn far_terrain_form(dimension: i32) -> Option<TerrainForm> {
         world::END_DIMENSION_ID => Some(TerrainForm::Islands),
         _ => None,
     }
+}
+
+/// Far tiles that build on the world pool's summary lane, behind all near-terrain work. Their
+/// builds leave one background worker free, as light runs on no others and cannot interrupt one.
+#[must_use]
+pub fn far_tiles() -> FarTiles {
+    FarTiles::new(workers::pool_size().background - 1, |build| {
+        spawn_tile_build(&workers::WORKERS, build);
+    })
+}
+
+/// Queues a far tile's mesh on `pool`.
+pub(super) fn spawn_tile_build(pool: &workers::WorldPool, build: TileBuild) {
+    pool.spawn(workers::Lane::Summary, move || {
+        let (results, tile) = build.run();
+        workers::send_result(&results, tile);
+    });
 }
 
 /// Sources captured and copied jobs admitted per owner poll or inbox drain.

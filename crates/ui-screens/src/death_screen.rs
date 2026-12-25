@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use ui_engine::engine::screen::ScreenRegistry;
 
-pub(super) const REASON_BINDING: &str = "#death_reason_text";
+const REASON_BINDING: &str = "#death_reason_text";
 
 /// Keeps resolved reason labels literal in every engine screen and factory-created control.
 pub fn register(registry: &mut ScreenRegistry) {

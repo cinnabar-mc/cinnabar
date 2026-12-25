@@ -76,6 +76,22 @@ fn default_off_runs_no_far_terrain_work_until_opted_in() {
     assert!(root.exists());
 }
 
+/// Far terrain's main-thread share is its own stage, not unnamed world publication time.
+#[test]
+fn updates_are_timed_as_the_far_terrain_stage() {
+    let profiler = RuntimeStageProfiler::new(true);
+    let mut app = far_terrain_app(64);
+    app.insert_resource(profiler.clone());
+    app.update();
+    app.update();
+    let snapshot = profiler
+        .take_snapshot_if_due(Duration::ZERO)
+        .expect("enabled profiler");
+    let sample = snapshot.samples[RuntimeStage::FarTerrain as usize];
+    assert_eq!(sample.count, 2);
+    assert!(!sample.total.is_zero());
+}
+
 /// A new world rebuilds coverage even when its position, radius and revision coincide.
 #[test]
 fn world_switch_drops_the_previous_visibility_mask() {
@@ -566,7 +582,7 @@ fn disabling_mid_join_keeps_far_terrain_out_of_the_old_radius() {
     }
     let (centre, full_detail, loaded, horizon) = ([0, 0], 8, 16, 32);
     let mut radius = NearRadius::default();
-    let mut tiles = FarTiles::default();
+    let mut tiles = far_tiles();
     let mut drawn = Vec::new();
     let now = Instant::now();
     for frame in 0..40 {

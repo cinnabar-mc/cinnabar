@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"github.com/hashimthearab/rust-mcbe/tools/registrygen/internal/targetpin"
@@ -41,62 +39,6 @@ var v2259PhysicsReservedCount = sync.OnceValue(func() int {
 	}
 	return count
 })
-
-// writeV2259PhysicsProjection binds shared physics facts to the selected block carrier.
-func writeV2259PhysicsProjectionOracle(bregPath, outputPath, shaOutputPath, manifestPath string) error {
-	if bregPath == "" || outputPath == "" {
-		return errors.New("v2259 physics projection requires a binding BREG and an output path")
-	}
-	data, err := os.ReadFile(bregPath)
-	if err != nil {
-		return fmt.Errorf("read v2259 physics-binding BREG: %w", err)
-	}
-	if len(data) > 128<<20 {
-		return errors.New("v2259 physics-binding BREG exceeds 128 MiB")
-	}
-	blockHash, err := targetpin.BlockHash()
-	if err != nil {
-		return err
-	}
-	if actual := fmt.Sprintf("%x", sha256.Sum256(data)); actual != blockHash {
-		return fmt.Errorf("pinned protocol-2259 block registry SHA-256 %s does not match %s", actual, blockHash)
-	}
-	_, records, err := decodeBREGRecords(data, v2259BlockProtocol)
-	if err != nil {
-		return err
-	}
-	physics, err := projectV2259PhysicsRecords(records)
-	if err != nil {
-		return err
-	}
-	if manifestPath != "" {
-		payload, err := os.ReadFile(manifestPath)
-		if err != nil {
-			return fmt.Errorf("read v2259 physics projection manifest: %w", err)
-		}
-		if err := crossCheckV2259PhysicsManifest(payload); err != nil {
-			return err
-		}
-	}
-	encoded, err := encodePhysicsRegistryForProtocol(data, physics, v2259BlockStateCount, v2259BlockProtocol)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
-		return fmt.Errorf("create v2259 physics output directory: %w", err)
-	}
-	if err := os.WriteFile(outputPath, encoded, 0o644); err != nil {
-		return fmt.Errorf("write v2259 physics output: %w", err)
-	}
-	if shaOutputPath == "" {
-		shaOutputPath = strings.TrimSuffix(outputPath, filepath.Ext(outputPath)) + ".sha256"
-	}
-	digest := sha256.Sum256(encoded)
-	if err := os.WriteFile(shaOutputPath, []byte(fmt.Sprintf("%x\n", digest)), 0o644); err != nil {
-		return fmt.Errorf("write v2259 physics checksum: %w", err)
-	}
-	return nil
-}
 
 // projectV2259PhysicsRecords uses exact shared state friction and collisions, with local movement behavior.
 func projectV2259PhysicsRecords(records []Record) ([]PhysicsRecord, error) {

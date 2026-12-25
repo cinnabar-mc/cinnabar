@@ -92,7 +92,7 @@ pub const PACK_RIG_ID_BASE: u32 = 0x4000_0000;
 /// First equipment geometry index that names a server-pack catalog geometry.
 pub const PACK_EQUIPMENT_INDEX_BASE: u32 = 0x1000_0000;
 pub const MAX_ENTITY_ASSET_SOURCES: usize = 8_192;
-pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 16_384;
+pub const MAX_ENTITY_ASSET_SYMBOLS: usize = 65_536;
 /// Add-ons that draw every weapon from the player name more than a thousand clips and textures.
 pub const MAX_ENTITY_DEPENDENCIES: usize = 8_192;
 /// Most transitions one controller follows in a tick.

@@ -656,7 +656,7 @@ impl ItemUseRuntime {
             || (!pressed
                 && (frame.target_takes_use
                     || !self.repeat_armed
-                    || air_use.is_some_and(|air_use| !air_use.repeats_while_held())))
+                    || !air_use.is_some_and(AirUse::repeats_while_held)))
         {
             return;
         }
