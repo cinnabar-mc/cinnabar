@@ -6,7 +6,7 @@ use semantic_input::{
 };
 
 /// Publishes the touch Use button through the same router as physical contacts.
-fn touch_use(world: &mut World, held: bool) -> semantic_input::ActionSnapshot {
+pub(super) fn touch_use(world: &mut World, held: bool) -> semantic_input::ActionSnapshot {
     let snapshot = world
         .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
         .route_and_finalize(DeviceFrame {

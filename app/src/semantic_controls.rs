@@ -291,6 +291,13 @@ pub struct SemanticTouchTargets {
     pub(crate) food_hold: Option<TouchFood>,
 }
 
+/// The reserved food is one session's item; the next frame samples held fingers again.
+impl session_scope::SessionScoped for SemanticTouchTargets {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
+}
+
 impl SemanticTouchTargets {
     pub fn set(&mut self, contact_id: u64, hit_id: u16) {
         self.held

@@ -125,6 +125,8 @@ pub(crate) fn drive_world_inventory_keys(
         .is_some_and(|movement| press_target.block_takes_press(movement));
     if (use_book
         && !block_takes_use
+        // A touch eating hold keeps its press from a book that replaced the food this frame.
+        && press_target.allows_item_use(&player_runtime)
         && runtime.open_held_book(
             &mut player_runtime,
             movement
