@@ -525,6 +525,14 @@ summary = "Endermen's carried blocks and snow-golem pumpkins are unverified for 
 closes_when = "A retail capture settles each."
 
 [[gap]]
+id = "actors-falling-block-tint"
+kind = "unverified"
+gate = "P4.3-RIGS"
+paths = ["crates/client-presentation/src/dropped_items.rs"]
+summary = "Falling blocks tint grass, foliage and water with fixed colours that have no retail comparison."
+closes_when = "A retail capture of a falling grass block confirms or replaces them."
+
+[[gap]]
 id = "actors-minecart-blocks"
 kind = "provisional"
 gate = "P4.3-RIGS"
