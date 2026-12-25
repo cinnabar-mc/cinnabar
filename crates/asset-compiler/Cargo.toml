@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [package.metadata.cinnabar]
-platform-specific = ["windows"]
+platform-specific = ["macos", "windows"]
 reads = [
     "Cargo.lock",
     "assets/bedrock-target.json",
@@ -52,6 +52,13 @@ zip = { version = "7", default-features = false, features = ["deflate-flate2-zli
 
 [build-dependencies]
 sha2.workspace = true
+
+# Hardware SHA-256 keeps identical digests; the build script matches so Cargo sees one feature set.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { workspace = true, features = ["asm"] }
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.build-dependencies]
+sha2 = { workspace = true, features = ["asm"] }
 
 [dev-dependencies]
 image.workspace = true
