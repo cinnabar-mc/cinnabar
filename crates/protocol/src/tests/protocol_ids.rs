@@ -37,11 +37,14 @@ fn generated_groups_cover_every_fixture_value_and_preserve_wire_ids() {
 
 #[test]
 fn enchantments_cover_the_vendored_codec_including_sentinels() {
-    use bedrock_protocol_1_26_60::enums::EnchantType;
+    use bedrock_protocol_1_26_70::enums::EnchantmentType;
     for raw in u8::MIN..=u8::MAX {
-        let vendor = EnchantType::from(raw);
+        let vendor = EnchantmentType::from(raw);
         let named = Enchantment::from_wire(raw);
-        assert_eq!(named.is_some(), !matches!(vendor, EnchantType::Unknown(_)));
+        assert_eq!(
+            named.is_some(),
+            !matches!(vendor, EnchantmentType::Unknown(_))
+        );
         if let Some(named) = named {
             assert_eq!(named.wire_value(), vendor.to_raw());
         }

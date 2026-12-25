@@ -1,4 +1,5 @@
-use super::{BatchSendError, NetworkCommand, NetworkHandle};
+use super::{NetworkCommand, NetworkHandle};
+use protocol::BatchSendError;
 
 impl<P> NetworkHandle<P> {
     /// Whether a committed echo still awaits command FIFO capacity.

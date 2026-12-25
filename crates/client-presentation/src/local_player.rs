@@ -4,16 +4,19 @@ use simulation_clock::PhysicsTick;
 use simulation_clock::identity::SessionGeneration;
 
 use bevy::prelude::{
-    Entity, EulerRot, Quat, Res, ResMut, Resource, Single, SystemSet, Transform, Vec3, With,
+    EulerRot, Quat, Res, ResMut, Resource, Single, SystemSet, Transform, Vec3, With,
 };
 use semantic_input::PerspectiveMode;
 use sim::WorldCollisionIdentity;
 
+mod rounded_position;
 mod sleeping;
 
+use rounded_position::RoundedPosition;
+
 use crate::camera::{
-    CameraSettingsAuthority, FlyCamera, collision_safe_perspective_pose, collision_safe_rig_pose,
-    perspective_pose, unavailable_world_perspective_pose,
+    CameraBoom, CameraSettingsAuthority, FlyCamera, PlacedCamera, perspective_pose,
+    unavailable_world_perspective_pose,
 };
 
 pub const LOCAL_AVATAR_EYE_HEIGHT_BLOCKS: f32 = protocol::STANDING_PLAYER_EYE_HEIGHT;
@@ -39,6 +42,17 @@ pub enum LocalPlayerFrameError {
     NonFiniteFeet,
     InvalidRotation,
     PoseGenerationExhausted,
+}
+
+/// The ray picks follow: the look vector of the angles the client reports, not the exact
+/// camera orientation.
+fn aim_direction(rotation: Quat) -> Vec3 {
+    let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+    let direction = sim::view_direction(
+        -pitch.to_degrees(),
+        sim::wrap_degrees(180.0 - yaw.to_degrees()),
+    );
+    Vec3::new(direction.x as f32, direction.y as f32, direction.z as f32)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,7 +191,7 @@ impl LocalPlayerFrameCarrier {
             eye: sample.eye,
             feet: sample.feet,
             rotation,
-            direction: (rotation * Vec3::NEG_Z).normalize_or_zero(),
+            direction: aim_direction(rotation),
         };
         self.pose_generation = pose_generation;
         self.snapshot = Some(snapshot);
@@ -200,15 +214,19 @@ impl LocalPlayerFrameCarrier {
 /// Presentation getters can read the bed pose without changing physics or gameplay aim.
 #[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct LocalViewPose {
-    eye_translation: Vec3,
-    feet_translation: Vec3,
+    eye: RoundedPosition,
+    feet: RoundedPosition,
     rotation: ViewRotation,
     freelook_rotation: Option<ViewRotation>,
     camera_reanchor_epoch: u64,
+    ride_offset: Vec3, // From the ticked seat to a streamed mount's eased one.
     sleeping: Option<sleeping::SleepingPose>,
     sleeping_camera: bool,
     sleeping_changed: bool,
 }
+
+/// It outlives a session to seed the next one, and each published pose drops its ride offset.
+impl session_scope::ProcessScoped for LocalViewPose {}
 
 /// Keeps complete yaw turns that a quaternion alone cannot represent.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -246,14 +264,15 @@ impl ViewRotation {
 impl Default for LocalViewPose {
     fn default() -> Self {
         Self {
-            eye_translation: Vec3::new(0.0, 80.0, 0.0),
-            feet_translation: Vec3::new(0.0, 80.0 - protocol::PLAYER_NETWORK_OFFSET, 0.0),
+            eye: RoundedPosition::new(Vec3::new(0.0, 80.0, 0.0)),
+            feet: RoundedPosition::new(Vec3::new(0.0, 80.0 - protocol::PLAYER_NETWORK_OFFSET, 0.0)),
             rotation: ViewRotation {
                 rotation: Quat::IDENTITY,
                 yaw: 0.0,
             },
             freelook_rotation: None,
             camera_reanchor_epoch: 0,
+            ride_offset: Vec3::ZERO,
             sleeping: None,
             sleeping_camera: false,
             sleeping_changed: false,
@@ -270,19 +289,21 @@ impl LocalViewPose {
         pose
     }
 
+    /// The one eye the camera, picks and observations share. On a streamed mount it follows the
+    /// mount's eased seat, so it is never a position to send.
     #[must_use]
-    pub const fn eye_translation(self) -> Vec3 {
+    pub fn eye_translation(self) -> Vec3 {
         match self.sleeping {
             Some(pose) => pose.eye,
-            None => self.eye_translation,
+            None => self.eye.rounded + self.ride_offset,
         }
     }
 
     #[must_use]
-    pub const fn feet_translation(self) -> Vec3 {
+    pub fn feet_translation(self) -> Vec3 {
         match self.sleeping {
             Some(pose) => pose.feet,
-            None => self.feet_translation,
+            None => self.feet.rounded + self.ride_offset,
         }
     }
 
@@ -379,17 +400,29 @@ impl LocalViewPose {
 
     pub fn set_eye_translation(&mut self, translation: Vec3) {
         if translation.is_finite() {
-            self.feet_translation += translation - self.eye_translation;
-            self.eye_translation = translation;
+            self.feet = RoundedPosition::new(self.feet.rounded + (translation - self.eye.rounded));
+            self.eye = RoundedPosition::new(translation);
+            self.ride_offset = Vec3::ZERO;
         }
     }
 
     /// Physics publishes both origins together: visual eye lowering never moves actor feet.
     pub fn set_subject_position(&mut self, eye: Vec3, feet: Vec3) {
         if eye.is_finite() && feet.is_finite() {
-            self.eye_translation = eye;
-            self.feet_translation = feet;
+            self.eye = RoundedPosition::new(eye);
+            self.feet = RoundedPosition::new(feet);
+            self.ride_offset = Vec3::ZERO;
         }
+    }
+
+    /// Moves the subject `offset` off its ticked seat, onto a streamed mount's eased one, until
+    /// the next published pose. A non-finite offset clears it.
+    pub fn set_ride_offset(&mut self, offset: Vec3) {
+        self.ride_offset = if offset.is_finite() {
+            offset
+        } else {
+            Vec3::ZERO
+        };
     }
 
     pub fn set_rotation(&mut self, rotation: Quat) {
@@ -438,6 +471,7 @@ pub struct FrozenInteractionOrigin {
     world_collision_identity: WorldCollisionIdentity,
     origin: Vec3,
     direction: Vec3,
+    freeform: bool,
 }
 
 impl FrozenInteractionOrigin {
@@ -485,6 +519,12 @@ impl FrozenInteractionOrigin {
     pub const fn direction(&self) -> Vec3 {
         self.direction
     }
+
+    /// Whether a finger aims this ray instead of the crosshair.
+    #[must_use]
+    pub const fn freeform(&self) -> bool {
+        self.freeform
+    }
 }
 
 /// Frame-frozen interaction/outbound ray. Absence is authoritative after a
@@ -504,6 +544,14 @@ impl InteractionOriginSnapshot {
         }
     }
 
+    /// Aims the frozen interaction along a finger instead of the crosshair.
+    pub fn aim_freeform(&mut self, direction: Vec3) {
+        self.assist_direction(direction);
+        if let Some(ray) = self.0.as_mut() {
+            ray.freeform = true;
+        }
+    }
+
     pub fn publish_from_local_player_frame(&mut self, carrier: &LocalPlayerFrameCarrier) {
         self.0 = carrier.snapshot().map(|frame| FrozenInteractionOrigin {
             session_generation: frame.session_generation(),
@@ -515,6 +563,7 @@ impl InteractionOriginSnapshot {
             world_collision_identity: frame.world_collision_identity().clone(),
             origin: frame.eye(),
             direction: frame.direction(),
+            freeform: false,
         });
     }
 
@@ -785,7 +834,7 @@ pub fn resolve_camera_pose(
     view: Res<LocalViewPose>,
     mut published: ResMut<CameraPose>,
     publication: CameraPublicationContext,
-    mut camera_transform: Single<(Entity, &mut Transform), With<FlyCamera>>,
+    mut camera: Single<PlacedCamera, With<FlyCamera>>,
 ) {
     let CameraPublicationContext {
         clock,
@@ -796,7 +845,10 @@ pub fn resolve_camera_pose(
     let rotation = settings
         .death_rotation()
         .unwrap_or_else(|| view.player_camera_rotation());
+    let eye = view.eye_translation();
+    let (mut exact, mut drawn_rotation) = (view.exact_eye_translation(), None);
     let mut transform = if let Some(presented) = settings.presented_view() {
+        exact = presented.position.as_dvec3();
         Transform::from_translation(presented.position).with_rotation(presented.rotation)
     } else if let Some(stream) = client_world.stream.as_ref() {
         let collision_world = sim::PaletteWorld::new(
@@ -805,25 +857,21 @@ pub fn resolve_camera_pose(
             stream.current_dimension(),
             Default::default(),
         );
-        match settings.rig() {
-            Some(rig) => collision_safe_rig_pose(
-                view.eye_translation(),
-                view.player_camera_rotation(),
-                rig,
-                &collision_world,
-            ),
-            None => collision_safe_perspective_pose(
-                view.eye_translation(),
-                rotation,
-                perspective,
-                &collision_world,
-            ),
+        let boom = match settings.rig() {
+            Some(rig) => CameraBoom::rig(view.player_camera_rotation(), rig),
+            None => CameraBoom::perspective(eye, rotation, perspective),
         }
+        .clipped(eye, &collision_world);
+        exact += boom.offset.as_dvec3();
+        drawn_rotation = Some(boom.drawn_rotation);
+        boom.pose(eye)
     } else {
-        unavailable_world_perspective_pose(view.eye_translation(), rotation, perspective)
+        unavailable_world_perspective_pose(eye, rotation, perspective)
     };
+    let drawn_rotation = drawn_rotation.unwrap_or(transform.rotation);
     transform.rotation = settings.offset_view_rotation(transform.rotation);
-    *camera_transform.1 = transform;
+    let drawn_rotation = settings.offset_view_rotation(drawn_rotation);
+    camera.place(transform, exact, drawn_rotation);
     *published = CameraPose::new(transform);
     if let Some(stream) = client_world.stream.as_ref()
         && let (Some(state), Some(world)) = (physics.state(), physics.last_world_identity())
@@ -833,7 +881,7 @@ pub fn resolve_camera_pose(
                 stream,
                 clock.session_generation(),
             ),
-            camera_transform.0,
+            camera.entity,
             transform,
             perspective,
             PhysicsTick::new(state.tick),
@@ -919,3 +967,6 @@ mod sleeping_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod aim_tests;

@@ -46,20 +46,24 @@ fn moving_arms_revise_their_column_each_tick_until_they_settle() {
     let mut revision = store.collision_revision(key.chunk());
     for tick in [11, 12] {
         let snapshot = store.collision_snapshot();
+        let generation = store.collision_generation();
         store.set_simulation_tick(tick).unwrap();
         assert_ne!(
             store.collision_revision(key.chunk()),
             revision,
             "tick {tick}"
         );
+        assert_ne!(store.collision_generation(), generation, "tick {tick}");
         assert!(!std::sync::Arc::ptr_eq(
             &snapshot,
             &store.collision_snapshot()
         ));
         revision = store.collision_revision(key.chunk());
     }
+    let generation = store.collision_generation();
     store.set_simulation_tick(13).unwrap();
     assert_eq!(store.collision_revision(key.chunk()), revision);
+    assert_eq!(store.collision_generation(), generation);
     assert!(store.moving_pistons.is_empty());
 }
 
@@ -91,4 +95,36 @@ fn piston_actors_are_found_by_position_across_columns() {
         .map(|(key, _)| [key.x, key.z])
         .collect();
     assert_eq!(found, [[15, 0], [16, 0]]);
+}
+
+#[test]
+fn attached_blocks_last_through_the_motion_they_were_reported_for() {
+    let carrying = |state: i8, attached: &[i32]| {
+        let mut root = NbtCompound::default();
+        root.insert("id", NbtValue::String("PistonArm".into()));
+        root.insert("State", NbtValue::Byte(state));
+        root.insert(
+            "AttachedBlocks",
+            NbtValue::List(attached.iter().copied().map(NbtValue::Int).collect()),
+        );
+        BlockEntityNbt::decode_prefix(&root.encode_root().unwrap())
+            .unwrap()
+            .0
+    };
+    let mut store = ChunkStore::new();
+    let key = BlockEntityKey::new(0, 1, 2, 3);
+    store.mark_sub_chunk_loaded(key.sub_chunk()).unwrap();
+    let attached = |store: &ChunkStore| store.block_entity(key).unwrap().piston_attached().to_vec();
+    store
+        .commit_block_entity_update(key, carrying(1, &[2, 2, 3, 4, 5]))
+        .unwrap();
+    assert_eq!(attached(&store), [[2, 2, 3]]);
+    store
+        .commit_block_entity_update(key, carrying(2, &[]))
+        .unwrap();
+    assert_eq!(attached(&store), [[2, 2, 3]]);
+    store
+        .commit_block_entity_update(key, carrying(3, &[3, 2, 3]))
+        .unwrap();
+    assert_eq!(attached(&store), [[3, 2, 3]]);
 }

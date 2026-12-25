@@ -190,10 +190,14 @@ fn render_emission(packed: bool, cpu_indices: bool) {
         kind,
         program: 0,
         pipeline: raster.clone(),
+        strict: None,
+        reads_draw_indices: true,
         emulation: Some(pipelines),
         outputs: vec![Some(0)],
         layout: None,
         alpha_test: None,
+        prepass: None,
+        behind_terrain: None,
     }];
     let mut scratch = Scratch::new(&gpu.device, &draws).unwrap();
     let origin = super::geometry::draw_origin([0; 3], [0; 3]);

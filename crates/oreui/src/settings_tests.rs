@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::test_support::{centre, option_index, settings_view};
+use launcher::menu::settings_options::layout::VideoTab;
 use launcher::menu::settings_options::{SETTINGS_OPTIONS, SettingKind};
 use launcher::menu::{MenuAction, MenuView};
 use std::collections::HashMap;
@@ -43,6 +44,7 @@ fn hit(hits: &[(MenuAction, UiRect)], point: UiPoint) -> Option<MenuAction> {
 fn native_video_settings_exposes_smaa_and_supported_msaa_stops_together() {
     use launcher::menu::settings_options::SMAA_OPTION;
     let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Graphics;
     Arc::make_mut(&mut view.settings_options)
         .set_anti_aliasing_support(ui::AntiAliasingSupport::from_counts([1, 4]));
     let index = |name| {
@@ -237,7 +239,8 @@ fn window_bounds(nodes: &[ui::UiNode], node: &ui::UiNode) -> UiRect {
 
 #[test]
 fn settings_wrapped_inline_choice_labels_fit_their_selectable_controls() {
-    let view = settings_view("video_forced_index");
+    let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Camera;
     let index = option_index("third_person");
     let SettingKind::Dropdown(choices) = SETTINGS_OPTIONS[index].kind else {
         panic!("camera perspective choices");
@@ -326,6 +329,7 @@ fn settings_wrapped_inline_choice_labels_fit_their_selectable_controls() {
 #[test]
 fn settings_long_choice_picker_owns_pointer_input_and_scroll_views() {
     let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Graphics;
     let index = option_index("graphics_mode");
     let SettingKind::Dropdown(choices) = SETTINGS_OPTIONS[index].kind else {
         panic!("graphics mode choices");
@@ -498,7 +502,9 @@ fn settings_scrolling_never_publishes_offscreen_or_cross_panel_hits() {
                     assert!(contains(window, *bounds), "{size:?}: {action:?}");
                     match action {
                         MenuAction::SettingsSection(_) => assert!(contains(side.viewport, *bounds)),
-                        MenuAction::SearchSettings | MenuAction::ClearSettingsSearch => {
+                        MenuAction::SearchSettings
+                        | MenuAction::ClearSettingsSearch
+                        | MenuAction::SettingsFilter(_) => {
                             assert!(bounds.max().y() <= side.viewport.min().y());
                             assert!(bounds.max().y() <= content.viewport.min().y());
                         }
@@ -562,12 +568,16 @@ fn settings_choice_rows_select_their_own_values() {
     for (section, name) in [
         ("video_forced_index", "graphics_mode"),
         ("video_forced_index", "third_person"),
+        ("video_forced_index", "render_scale_sharpen"),
         ("accessibility_forced_index", "toast_notification_duration"),
         ("cinnabar_chat_index", "chat_message_duration"),
         ("keyboard_and_mouse_forced_index", "macro_modifier"),
     ] {
         let mut view = settings_view(section);
         let index = option_index(name);
+        if let Some(tab) = SETTINGS_OPTIONS[index].section[0].0.video_tab() {
+            view.settings.video_tab = tab;
+        }
         let SettingKind::Dropdown(choices) = SETTINGS_OPTIONS[index].kind else {
             panic!("dropdown option");
         };
@@ -592,6 +602,7 @@ fn native_video_settings_exposes_motion_blur_and_edits_all_presets() {
 
     for size in [[640.0, 720.0], [1280.0, 720.0]] {
         let mut view = settings_view("video_forced_index");
+        view.settings.video_tab = VideoTab::Camera;
         let index = option_index(MOTION_BLUR_OPTION.name);
         assert_eq!(
             view.settings_options.user_settings().video.motion_blur,
@@ -638,7 +649,9 @@ fn settings_sliders_reach_both_limits_and_choose_the_nearest_stop() {
     for (section, name) in [
         ("video_forced_index", "render_distance"),
         ("video_forced_index", "gamma"),
+        ("video_forced_index", "nametag_background_opacity"),
         ("video_forced_index", "field_of_view"),
+        ("video_forced_index", "max_framerate"),
         (
             "keyboard_and_mouse_forced_index",
             "keyboard_mouse_sensitivity",
@@ -652,6 +665,9 @@ fn settings_sliders_reach_both_limits_and_choose_the_nearest_stop() {
     ] {
         let mut view = settings_view(section);
         view.settings.advanced_graphics = section == "video_forced_index";
+        if name == "nametag_background_opacity" {
+            view.settings.video_tab = VideoTab::Hud;
+        }
         let index = option_index(name);
         let option = &SETTINGS_OPTIONS[index];
         assert!(matches!(option.kind, SettingKind::Slider));
@@ -730,7 +746,8 @@ fn settings_language_scroll_reveals_the_last_language() {
 #[test]
 fn native_video_settings_exposes_all_vrr_choices() {
     use launcher::menu::settings_options::VRR_OPTION;
-    let view = settings_view("video_forced_index");
+    let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Display;
     let index = SETTINGS_OPTIONS
         .iter()
         .position(|option| option.name == VRR_OPTION.name)
@@ -836,33 +853,46 @@ fn settings_native_font_keeps_css_line_boxes_and_pointer_caret_in_sync() {
 #[test]
 fn settings_header_reads_the_active_pack_language() {
     let view = settings_view("accessibility_forced_index");
-    let title = "EINSTELLUNGEN";
-    let translate =
-        |key: &str| (key == "menu.settings.caps").then(|| std::sync::Arc::<str>::from(title));
-    let (_, _, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
-        settings::draw(
-            canvas,
-            &view,
-            [1280.0, 720.0],
-            &translate,
-            None,
-            &mut Default::default(),
-        )
-        .unwrap();
-    });
-    assert!(
-        nodes.iter().any(
-            |node| matches!(node.visual(), ui::UiVisual::Text { layout, .. }
-            if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == title)
-        ),
-        "the native title uses the installed language when the OreUI string is absent"
-    );
+    let translate = |key: &str| match key {
+        "menu.settings.caps" => Some(std::sync::Arc::<str>::from("Einstellungen")),
+        "menu.accessibility.tab.title" => Some("Barrierefreiheit".into()),
+        _ => None,
+    };
+    for (width, expected) in [
+        (1280.0, "EINSTELLUNGEN  /  BARRIEREFREIHEIT"),
+        (400.0, "EINSTELLUNGEN"),
+    ] {
+        let (_, _, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
+            settings::draw(
+                canvas,
+                &view,
+                [width, 720.0],
+                &translate,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+        });
+        let title = nodes.iter().find_map(|node| match node.visual() {
+            ui::UiVisual::Text { layout, .. } => Some(
+                layout
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.codepoint)
+                    .collect::<String>(),
+            ),
+            _ => None,
+        });
+        assert_eq!(title.as_deref(), Some(expected), "width {width}");
+    }
 }
 
 #[test]
 fn graphics_api_shows_only_platform_backends_and_explains_restart() {
     use launcher::{graphics_backend::Platform, menu::settings_options::graphics_api};
-    let view = settings_view("video_forced_index");
+    let mut view = settings_view("video_forced_index");
+    view.settings.video_tab = VideoTab::Display;
+    view.settings.advanced_graphics = true;
     let index = option_index(graphics_api::OPTION.name) as u16;
     let (_, hits, nodes) = super::review_tests::paint(HashMap::new(), |canvas| {
         settings::draw(
@@ -950,6 +980,7 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
     let index = SettingId::RenderResolution.index();
     for size in [[640.0, 720.0], [1280.0, 720.0]] {
         let mut view = settings_view("video_forced_index");
+        view.settings.video_tab = VideoTab::Performance;
         assert_eq!(
             view.settings_options
                 .user_settings()
@@ -1008,16 +1039,36 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
     }
 }
 
+/// The caption beside the frame-rate slider names its highest cap, then Unlimited.
 #[test]
-fn enhanced_video_keeps_render_resolution_editable() {
-    use launcher::menu::settings_options::SettingId;
+fn max_framerate_slider_captions_the_top_cap_and_unlimited() {
+    use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SettingId};
+    let index = SettingId::MaxFramerate.index();
     let size = [1280.0, 720.0];
     let mut view = settings_view("video_forced_index");
-    let index = SettingId::RenderResolution.index();
-    view.render_mode = ui::RenderMode::Enhanced;
     let offsets = centered_option(&view, index, size);
-    let frame = paint(&view, size, offsets);
-    assert!(frame.hits.iter().any(|(action, _)| matches!(action,
-        MenuAction::SettingsOption(at, _) if usize::from(*at) == index
-    )));
+    for (value, caption) in [
+        (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
+        (FRAME_RATE_UNLIMITED, "Unlimited".to_owned()),
+    ] {
+        Arc::make_mut(&mut view.settings_options).set(index, value);
+        let (_, _, nodes) = super::review_tests::paint(offsets.clone(), |canvas| {
+            settings::draw(
+                canvas,
+                &view,
+                size,
+                &|_| None,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+        });
+        assert!(
+            nodes.iter().any(|node| matches!(node.visual(),
+                ui::UiVisual::Text { layout, .. }
+                    if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == caption
+            )),
+            "{caption}"
+        );
+    }
 }

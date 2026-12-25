@@ -5,6 +5,7 @@ use super::{
     settings_options::SettingsGroup,
     settings_storage::StorageAction,
     settings_support::{SupportAction, SupportDialog, SupportLink},
+    settings_transfer::SettingsTransferAction,
 };
 use std::sync::Arc;
 
@@ -61,6 +62,16 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
         MenuDialog::SettingsResetGroup(group) => {
             return reset_group(group, translate);
         }
+        MenuDialog::SettingsImport => (
+            "Import settings?".into(),
+            format!(
+                "Replace your settings and key bindings with those in {}? This cannot be undone.",
+                short_file_name(&view.settings_transfer.file_name)
+            ),
+            "Import".into(),
+            translated(translate, "gui.cancel", "Cancel"),
+            MenuAction::SettingsTransfer(SettingsTransferAction::ConfirmImport),
+        ),
         MenuDialog::SettingsResetBindings(gamepad) => (
             translated(
                 translate,
@@ -121,6 +132,19 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
             translated(translate, "gui.cancel", "Cancel"),
             MenuAction::ConfirmRemoveShaderPack(index, revision),
         ),
+        MenuDialog::RemoveLicenseAccount => (
+            "Remove ownership account?".into(),
+            // Only builds with an account source show this, so the platform's store is the one to name.
+            match crate::ownership::LOCAL_STORE {
+                Some(crate::ownership::Store::Microsoft) => "Cinnabar uses this Microsoft account only to confirm that you own Minecraft. Without it, Cinnabar needs Minecraft installed from the Microsoft Store or the Xbox app, or a new sign-in, the next time it starts.",
+                Some(crate::ownership::Store::Android) => "Cinnabar uses this Microsoft account only to confirm that you own Minecraft. Without it, Cinnabar needs Minecraft installed from Google Play, or a new sign-in, the next time it starts.",
+                None => "Cinnabar uses this Microsoft account only to confirm that you own Minecraft. Without it, Cinnabar asks you to sign in again the next time it starts.",
+            }
+            .into(),
+            "Remove".into(),
+            translated(translate, "gui.cancel", "Cancel"),
+            MenuAction::ConfirmRemoveLicenseAccount,
+        ),
         MenuDialog::LeaveRealm(id) => (
             translated(translate, "playscreen.confirmLeaveTitle", "Confirm Leave"),
             translated(
@@ -155,6 +179,20 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
             translated(translate, "gui.cancel", "Cancel"),
             MenuAction::ConfirmRemoveSaved(index),
         ),
+        MenuDialog::RemoveReplay(index) => (
+            "Delete replay?".into(),
+            view.replays
+                .clips
+                .get(index)
+                .map(|clip| format!(
+                        "{} · {}\n\nThis deletes the replay from this device for good.",
+                        clip.title, clip.caption
+                    ))
+                .unwrap_or_default(),
+            "Delete".into(),
+            translated(translate, "gui.cancel", "Cancel"),
+            MenuAction::Replays(crate::replays::Action::ConfirmDelete(index)),
+        ),
     };
     Popup {
         title,
@@ -164,6 +202,25 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
         confirm,
         dismiss: MenuAction::DismissDialog,
     }
+}
+
+/// Most characters of a file name shown in a question.
+const FILE_NAME_CHARS: usize = 48;
+
+/// Keeps both ends of a long file name so its extension stays readable.
+fn short_file_name(name: &str) -> String {
+    let characters: Vec<char> = name.chars().filter(|value| !value.is_control()).collect();
+    if characters.len() <= FILE_NAME_CHARS {
+        return characters.into_iter().collect();
+    }
+    let kept = FILE_NAME_CHARS - 3;
+    let head = kept / 2;
+    let tail = characters.len() - (kept - head);
+    characters[..head]
+        .iter()
+        .chain(&['.'; 3])
+        .chain(&characters[tail..])
+        .collect()
 }
 
 /// Builds the trust question in the active language.
@@ -324,6 +381,35 @@ mod tests {
         ] {
             assert_eq!(realm("R", &target, true).leave_id(), None, "{target}");
         }
+    }
+
+    #[test]
+    fn removing_the_ownership_account_asks_first() {
+        let view = MenuView::new(true, "Steve".to_owned());
+        let popup = dialog(&view, MenuDialog::RemoveLicenseAccount, &|_| None);
+        assert_eq!(popup.confirm, MenuAction::ConfirmRemoveLicenseAccount);
+        assert_eq!(popup.dismiss, MenuAction::DismissDialog);
+    }
+
+    #[test]
+    fn importing_settings_names_the_file_and_asks_first() {
+        let mut view = MenuView::new(true, "Steve".to_owned());
+        view.settings_transfer.file_name = "cinnabar-settings.json".into();
+        let popup = dialog(&view, MenuDialog::SettingsImport, &|_| None);
+        assert!(popup.body.contains("cinnabar-settings.json"));
+        assert_eq!(
+            popup.confirm,
+            MenuAction::SettingsTransfer(SettingsTransferAction::ConfirmImport)
+        );
+        assert_eq!(popup.dismiss, MenuAction::DismissDialog);
+    }
+
+    #[test]
+    fn a_long_import_file_name_keeps_both_ends() {
+        let short = short_file_name(&format!("début\n{}.json", "é".repeat(250)));
+        assert_eq!(short.chars().count(), FILE_NAME_CHARS);
+        assert!(short.starts_with("début"), "{short}");
+        assert!(short.contains("...") && short.ends_with(".json"), "{short}");
     }
 
     #[test]

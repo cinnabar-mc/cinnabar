@@ -2,7 +2,9 @@
 
 use super::{
     BindingId, SettingsOptions,
-    bindings::{EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, KEY_BINDINGS, LATE_DEFAULTS},
+    bindings::{
+        BINDINGS, EXTRA_GAMEPAD, EXTRA_KEYS, GAMEPAD_BINDINGS, KEY_BINDINGS, LATE_DEFAULTS,
+    },
     control_bindings::{
         GAMEPAD_OFFSET, UNBOUND_CONTROL, decode_control, encode_control, is_gamepad,
     },
@@ -10,6 +12,9 @@ use super::{
 use semantic_input::{
     Action, ActionBinding, ControlSettings, InputChord, InputContext, PhysicalControl,
 };
+
+/// Marks a saved gamepad row; the rest of its name is the binding's own.
+const GAMEPAD_KEY_PREFIX: &str = "gamepad:";
 
 pub const DEBUG_OVERLAY_KEY: &str = BindingId::DebugOverlay.name();
 pub const PLAYER_LIST_KEY: &str = BindingId::PlayerList.name();
@@ -22,7 +27,55 @@ pub fn custom_key_label(name: &str) -> Option<&'static str> {
     BindingId::from_name(name)?.definition().label
 }
 
+/// Whether the row saved as `name` may hold `control`. Menus act on Menu Cancel before they
+/// hit-test a press, so on the left button it would leave nothing clickable.
+pub(super) fn row_accepts(name: &str, control: PhysicalControl) -> bool {
+    name != BindingId::MenuCancel.name() || control != PhysicalControl::MouseButton(1)
+}
+
+/// An edit to one action's keyboard and mouse row, as the Controls settings make it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyBindingChange {
+    Assign(PhysicalControl),
+    Unbind,
+    Reset,
+}
+
+/// Why a keyboard and mouse row edit was refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeyBindingRejected {
+    /// The action has no remappable keyboard and mouse row.
+    NoKeyboardRow,
+    /// The Controls settings refuse this edit, such as a gamepad control or an invalid set.
+    Refused,
+}
+
 impl SettingsOptions {
+    /// Applies a keyboard and mouse row edit for a remappable action through the same rules
+    /// as the Controls settings. Returns whether the saved bindings changed, so repeating an
+    /// applied edit is a no-op; a refused edit leaves the bindings unchanged.
+    pub fn change_action_key(
+        &mut self,
+        action: Action,
+        change: KeyBindingChange,
+    ) -> Result<bool, KeyBindingRejected> {
+        let index = BindingId::from_action(action)
+            .and_then(|id| id.row(false))
+            .ok_or(KeyBindingRejected::NoKeyboardRow)?;
+        let before = self.keys.clone();
+        // Assignment always replaces the row, as a Controls remap does, so default alternatives
+        // such as a second modifier key are dropped; repeating it leaves the keys unchanged.
+        let accepted = match change {
+            KeyBindingChange::Assign(control) => self.remap(index, control),
+            KeyBindingChange::Unbind => self.unbind_key(index),
+            KeyBindingChange::Reset => self.reset_key(index),
+        };
+        if !accepted {
+            return Err(KeyBindingRejected::Refused);
+        }
+        Ok(self.keys != before)
+    }
+
     /// Captures active yielding defaults before a remap can change their conflicts.
     fn active_late_defaults(&self) -> [(Action, Option<PhysicalControl>); LATE_DEFAULTS.len()] {
         LATE_DEFAULTS.map(|action| {
@@ -72,17 +125,21 @@ impl SettingsOptions {
             .bindings()
             .iter()
             .find(|binding| binding.action == action)
-            .is_some_and(|binding| self.saved_keyboard_control(binding.chord.control))
+            .is_some_and(|binding| self.saved_rows_on(binding.chord.control).next().is_some())
     }
 
-    /// Whether a saved keyboard and mouse row, other than a command macro, holds `control`.
-    fn saved_keyboard_control(&self, control: PhysicalControl) -> bool {
-        self.keys.iter().any(|(name, code)| {
-            !name.starts_with("gamepad:")
-                && !name.starts_with(super::command_macros::MACRO_KEY_PREFIX)
-                && decode_control(*code) == Some(control)
-        })
+    /// The saved rows, other than command macros, holding `control` on its own device.
+    fn saved_rows_on(&self, control: PhysicalControl) -> impl Iterator<Item = (&String, u16)> {
+        self.keys
+            .iter()
+            .filter(move |(name, code)| {
+                name.starts_with(GAMEPAD_KEY_PREFIX) == is_gamepad(control)
+                    && !name.starts_with(super::command_macros::MACRO_KEY_PREFIX)
+                    && decode_control(**code) == Some(control)
+            })
+            .map(|(name, code)| (name, *code))
     }
+
     /// Validates stored controls with the same device rules as interactive remapping.
     pub fn stored_bindings_valid(&self) -> bool {
         self.controls().is_ok()
@@ -133,6 +190,19 @@ impl SettingsOptions {
 
     /// Reads the persisted device binding, falling back to the gameplay router's defaults.
     pub fn key_control(&self, index: usize) -> Option<PhysicalControl> {
+        let control = self.row_control(index)?;
+        let gamepad = index >= GAMEPAD_OFFSET;
+        // Imported layouts can bypass remapping. Never drop an item on a swap press.
+        if BindingId::Drop.row(gamepad) == Some(index)
+            && self.row_control(BindingId::SwapOffhand.row(gamepad)?) == Some(control)
+        {
+            return None;
+        }
+        Some(control)
+    }
+
+    /// Resolves one row before checking for a shared Drop and Swap control.
+    fn row_control(&self, index: usize) -> Option<PhysicalControl> {
         let (name, action, fallback) = self.binding(index)?;
         if self.keys.get(name) == Some(&UNBOUND_CONTROL) {
             return None;
@@ -140,10 +210,10 @@ impl SettingsOptions {
         if action.is_some_and(|action| self.default_yields(action)) {
             return None;
         }
-        // Layouts saved before Menu Cancel existed can hold its default on another action.
-        if name == BindingId::MenuCancel.name()
+        // Layouts saved before a yielding row existed can hold its default on another action.
+        if row_id(name).is_some_and(|id| id.definition().yields_control())
             && !self.keys.contains_key(name)
-            && fallback.is_some_and(|default| self.saved_keyboard_control(default))
+            && fallback.is_some_and(|default| self.saved_rows_on(default).next().is_some())
         {
             return None;
         }
@@ -152,19 +222,22 @@ impl SettingsOptions {
             .and_then(|code| decode_control(*code))
             .filter(|control| is_gamepad(*control) == (index >= GAMEPAD_OFFSET))
             .or(fallback)
-            .or_else(|| {
-                ControlSettings::builtin()
-                    .bindings()
-                    .iter()
-                    .find(|binding| {
-                        binding.context == InputContext::Gameplay
-                            && Some(binding.action) == action
-                            && is_gamepad(binding.chord.control) == (index >= GAMEPAD_OFFSET)
-                            && !matches!(binding.chord.control, PhysicalControl::MouseAxis(_))
-                    })
-                    .map(|binding| binding.chord.control)
-            })
+            .or_else(|| default_controls(index, action).next())
             .map(|control| self.swap_gamepad_control(control))
+    }
+
+    /// Compares the whole device row before applying global button swaps.
+    pub fn key_modified(&self, index: usize) -> bool {
+        let Some((name, action, fallback)) = self.binding(index) else {
+            return false;
+        };
+        let mut defaults = default_controls(index, action);
+        let primary = fallback.or_else(|| defaults.next());
+        self.key_control(index) != primary.map(|control| self.swap_gamepad_control(control))
+            || self.keys.contains_key(name)
+                && (BindingId::from_name(name)
+                    .is_some_and(|id| id.definition().secondary.is_some())
+                    || defaults.any(|control| Some(control) != primary))
     }
 
     /// Reads a registered UI action through the settings grid's remapping table.
@@ -190,24 +263,32 @@ impl SettingsOptions {
     /// while the gamepad reset keeps them.
     pub fn reset_bindings(&mut self, gamepad: bool) {
         self.keys
-            .retain(|name, _| name.starts_with("gamepad:") != gamepad);
+            .retain(|name, _| name.starts_with(GAMEPAD_KEY_PREFIX) != gamepad);
     }
 
     /// Saves a mapping only if the complete gameplay binding set remains valid. A control taken
-    /// from Menu Cancel leaves that row unassigned, so a screen no longer cancels on it.
+    /// from a yielding row, such as Menu Cancel, leaves that row unassigned.
     pub fn remap(&mut self, index: usize, control: PhysicalControl) -> bool {
         let Some((name, _, _)) = self.binding(index) else {
             return false;
         };
-        if is_gamepad(control) != (index >= GAMEPAD_OFFSET) {
+        if is_gamepad(control) != (index >= GAMEPAD_OFFSET) || !row_accepts(name, control) {
             return false;
         }
         let Some(code) = encode_control(self.swap_gamepad_control(control)) else {
             return false;
         };
-        let takes_menu_cancel = name != BindingId::MenuCancel.name()
-            && index < GAMEPAD_OFFSET
-            && self.named_key_control(BindingId::MenuCancel) == Some(control);
+        let gamepad = index >= GAMEPAD_OFFSET;
+        let assigning_swap = BindingId::SwapOffhand.row(gamepad) == Some(index);
+        let taken: Vec<_> = BINDINGS
+            .iter()
+            .filter(|definition| {
+                definition.yields_control() || assigning_swap && definition.id == BindingId::Drop
+            })
+            .filter_map(|definition| definition.id.row(gamepad))
+            .filter(|row| *row != index && self.row_control(*row) == Some(control))
+            .filter_map(|row| Some(self.binding(row)?.0))
+            .collect();
         let active_defaults = self.active_late_defaults();
         let previous = self.keys.insert(name.to_owned(), code);
         let inserted_defaults = self.preserve_late_defaults(active_defaults);
@@ -225,9 +306,8 @@ impl SettingsOptions {
             }
             return false;
         }
-        if takes_menu_cancel {
-            self.keys
-                .insert(BindingId::MenuCancel.name().to_owned(), UNBOUND_CONTROL);
+        for name in taken {
+            self.keys.insert(name.to_owned(), UNBOUND_CONTROL);
         }
         true
     }
@@ -269,11 +349,9 @@ impl SettingsOptions {
             *control = Self::default().key_control(index);
         }
         let previous = self.keys.remove(name);
-        let displaced = if name == BindingId::MenuCancel.name() {
-            self.unassign_saved_keyboard_control(fallback)
-        } else {
-            Vec::new()
-        };
+        let displaced = fallback
+            .map(|default| self.unassign_saved_rows_on(name, default))
+            .unwrap_or_default();
         let inserted_defaults = self.preserve_late_defaults(active_defaults);
         if self.controls().is_err() {
             for name in inserted_defaults.into_iter().flatten() {
@@ -288,22 +366,22 @@ impl SettingsOptions {
         true
     }
 
-    /// Unassigns the saved rows holding `control`, as vanilla's row reset does for its restored
-    /// key, and returns their previous entries.
-    fn unassign_saved_keyboard_control(
+    /// Returns the displaced entries so a refused reset can restore them.
+    fn unassign_saved_rows_on(
         &mut self,
-        control: Option<PhysicalControl>,
+        name: &str,
+        control: PhysicalControl,
     ) -> Vec<(String, u16)> {
+        let reset = row_id(name);
+        let take_all = reset.is_some_and(|id| id.definition().yields_control());
         let displaced: Vec<_> = self
-            .keys
-            .iter()
-            .filter(|(name, code)| {
-                !name.starts_with("gamepad:")
-                    && !name.starts_with(super::command_macros::MACRO_KEY_PREFIX)
-                    && control.is_some()
-                    && decode_control(**code) == control
+            .saved_rows_on(control)
+            .filter(|(other, _)| {
+                take_all
+                    || reset == Some(BindingId::Drop)
+                        && row_id(other) == Some(BindingId::SwapOffhand)
             })
-            .map(|(name, code)| (name.clone(), *code))
+            .map(|(name, code)| (name.clone(), code))
             .collect();
         for (name, _) in &displaced {
             self.keys.insert(name.clone(), UNBOUND_CONTROL);
@@ -335,14 +413,7 @@ impl SettingsOptions {
             }
             let mut replaced = false;
             bindings.retain_mut(|binding| {
-                if binding.action != action
-                    || binding.context != InputContext::Gameplay
-                    || is_gamepad(binding.chord.control) != (index >= GAMEPAD_OFFSET)
-                    || matches!(
-                        binding.chord.control,
-                        PhysicalControl::MouseAxis(_) | PhysicalControl::TouchControl(_)
-                    )
-                {
+                if !belongs_to_row(binding, index, Some(action)) {
                     return true;
                 }
                 let Some(control) = control else {
@@ -382,14 +453,39 @@ impl SettingsOptions {
     }
 }
 
-/// Persisted names of the gamepad rows, `gamepad:` before each row's name, in row order.
+/// Matches only the gameplay bindings replaced by an edit of this device row.
+fn belongs_to_row(binding: &ActionBinding, index: usize, action: Option<Action>) -> bool {
+    binding.context == InputContext::Gameplay
+        && Some(binding.action) == action
+        && is_gamepad(binding.chord.control) == (index >= GAMEPAD_OFFSET)
+        && !matches!(
+            binding.chord.control,
+            PhysicalControl::MouseAxis(_) | PhysicalControl::TouchControl(_)
+        )
+}
+
+/// Yields the primary and alternate controls supplied by the input router.
+fn default_controls(index: usize, action: Option<Action>) -> impl Iterator<Item = PhysicalControl> {
+    ControlSettings::builtin()
+        .bindings()
+        .iter()
+        .filter(move |binding| belongs_to_row(binding, index, action))
+        .map(|binding| binding.chord.control)
+}
+
+/// Returns the common binding ID for either device's saved name.
+fn row_id(name: &str) -> Option<BindingId> {
+    BindingId::from_name(name.strip_prefix(GAMEPAD_KEY_PREFIX).unwrap_or(name))
+}
+
+/// Persisted names of the gamepad rows, [`GAMEPAD_KEY_PREFIX`] before each row's name, in row order.
 fn gamepad_row_names() -> &'static [String] {
     static NAMES: std::sync::LazyLock<Box<[String]>> = std::sync::LazyLock::new(|| {
         GAMEPAD_BINDINGS
             .iter()
             .map(|(_, name)| *name)
             .chain(EXTRA_GAMEPAD.iter().map(|(name, _)| *name))
-            .map(|name| format!("gamepad:{name}"))
+            .map(|name| format!("{GAMEPAD_KEY_PREFIX}{name}"))
             .collect()
     });
     &NAMES
@@ -593,6 +689,108 @@ mod tests {
         assert_eq!(loaded.named_key_control(BindingId::MenuCancel), Some(back));
         assert_eq!(loaded.key_control(hotbar), None);
         assert!(loaded.stored_bindings_valid());
+    }
+
+    /// The off-hand swap takes vanilla's F and controller X without colliding with another row.
+    #[test]
+    fn offhand_swap_defaults_to_unshared_controls() {
+        let settings = SettingsOptions::default();
+        for (gamepad, control) in [
+            (false, PhysicalControl::KeyboardUsage(0x09)),
+            (true, PhysicalControl::GamepadButton(3)),
+        ] {
+            let swap = BindingId::SwapOffhand.row(gamepad).unwrap();
+            assert_eq!(settings.key_control(swap), Some(control));
+            let holders: Vec<_> = BINDINGS
+                .iter()
+                .filter_map(|binding| binding.id.row(gamepad))
+                .filter(|row| settings.key_control(*row) == Some(control))
+                .collect();
+            assert_eq!(holders, [swap]);
+        }
+    }
+
+    /// A saved action keeps the swap's control on its own device only.
+    #[test]
+    fn saved_action_on_the_offhand_swaps_default_keeps_the_control() {
+        for gamepad in [false, true] {
+            let swap = BindingId::SwapOffhand.row(gamepad).unwrap();
+            let other = BindingId::SwapOffhand.row(!gamepad).unwrap();
+            let inventory = BindingId::Inventory.row(gamepad).unwrap();
+            let defaults = SettingsOptions::default();
+            let control = defaults.key_control(swap).unwrap();
+            let mut settings = SettingsOptions::default();
+            assert!(settings.remap(inventory, control));
+            let name = BindingId::SwapOffhand.name();
+            settings.keys.remove(name);
+            settings.keys.remove(&format!("{GAMEPAD_KEY_PREFIX}{name}"));
+            let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(loaded.key_control(inventory), Some(control));
+            assert_eq!(loaded.key_control(swap), None);
+            assert_eq!(loaded.key_control(other), defaults.key_control(other));
+        }
+    }
+
+    /// Remapping onto the swap's control unassigns it, and its reset takes the control back.
+    #[test]
+    fn remap_and_reset_move_the_offhand_swaps_control_on_each_device() {
+        for gamepad in [false, true] {
+            let mut settings = SettingsOptions::default();
+            let swap = BindingId::SwapOffhand.row(gamepad).unwrap();
+            let inventory = BindingId::Inventory.row(gamepad).unwrap();
+            let control = settings.key_control(swap).unwrap();
+            assert!(settings.remap(inventory, control));
+            assert_eq!(settings.key_control(swap), None);
+            assert!(settings.reset_key(swap));
+            let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(loaded.key_control(swap), Some(control));
+            assert_eq!(loaded.key_control(inventory), None);
+            assert!(loaded.stored_bindings_valid());
+        }
+    }
+
+    #[test]
+    fn swap_displaces_drop_until_drop_takes_its_control_back() {
+        for gamepad in [false, true] {
+            let swap = BindingId::SwapOffhand.row(gamepad).unwrap();
+            let drop = BindingId::Drop.row(gamepad).unwrap();
+            let other = BindingId::Drop.row(!gamepad).unwrap();
+            let mut settings = SettingsOptions::default();
+            let control = settings.key_control(drop).unwrap();
+            let untouched = settings.key_control(other);
+            assert!(settings.remap(swap, control));
+            let mut loaded =
+                SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+            assert_eq!(loaded.key_control(swap), Some(control));
+            assert_eq!(loaded.key_control(drop), None);
+            assert_eq!(loaded.key_control(other), untouched);
+            assert!(loaded.reset_key(swap));
+            assert_eq!(loaded.key_control(drop), None);
+            assert!(loaded.remap(swap, control));
+            assert!(loaded.reset_key(drop));
+            assert_eq!(loaded.key_control(drop), Some(control));
+            assert_eq!(loaded.key_control(swap), None);
+        }
+    }
+
+    #[test]
+    fn saved_duplicate_drop_and_swap_bindings_only_swap() {
+        let mut settings = SettingsOptions::default();
+        let mouse = PhysicalControl::MouseButton(5);
+        for id in [BindingId::Drop, BindingId::SwapOffhand] {
+            settings
+                .keys
+                .insert(id.name().into(), encode_control(mouse).unwrap());
+        }
+        let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        assert_eq!(
+            loaded.named_key_control(BindingId::SwapOffhand),
+            Some(mouse)
+        );
+        assert_eq!(loaded.named_key_control(BindingId::Drop), None);
+        assert!(loaded.remap(BindingId::Drop.row(false).unwrap(), mouse));
+        assert_eq!(loaded.named_key_control(BindingId::Drop), Some(mouse));
+        assert_eq!(loaded.named_key_control(BindingId::SwapOffhand), None);
     }
 
     /// Resetting another action leaves a Menu Cancel the player already gave up unassigned.

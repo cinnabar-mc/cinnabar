@@ -53,7 +53,7 @@ fn missing_preferences_default_and_saved_values_reload() {
     let menu = root.menu();
     assert!(menu.view().fullscreen);
     assert_eq!(menu.gui_scale_offset(), expected.gui_scale_offset);
-    assert!(menu.fullscreen_change.unwrap());
+    assert!(menu.display.fullscreen_change.unwrap());
     assert!(
         !root
             .0
@@ -124,7 +124,7 @@ fn extra_large_ui_actions_persist_without_changing_ordinary_gui_preferences() {
         menu.sync_user_settings(None);
         menu.flush_user_settings().unwrap();
         assert!(
-            !menu.settings_dirty,
+            !menu.preferences.settings_dirty,
             "the real action must save successfully"
         );
         assert_eq!(menu.view().settings_options.extra_large_ui(), enabled);
@@ -268,10 +268,10 @@ fn wait_for_save(app: &mut App) {
         app.update();
         let menu = app.world().resource::<MenuRuntime>();
         let current = SavedVideoSettings {
-            fullscreen: menu.fullscreen,
-            gui_scale_offset: menu.gui_scale_offset,
+            fullscreen: menu.display.fullscreen,
+            gui_scale_offset: menu.display.gui_scale_offset,
         };
-        if menu.last_saved_video_settings == current {
+        if menu.display.last_saved_video_settings == current {
             return;
         }
         assert!(
@@ -283,16 +283,58 @@ fn wait_for_save(app: &mut App) {
 }
 
 #[test]
+fn a_failed_video_tuple_retries_without_another_edit() {
+    let root = ConfigRoot::new();
+    let mut menu = root.menu();
+    menu.display.gui_scale_offset = 1;
+    let settings = menu.video_preferences();
+    let mut first = true;
+    menu.display.video_settings_writer = Some(
+        writer::Writer::new(move |_| {
+            if std::mem::take(&mut first) {
+                Err("storage unavailable".to_owned())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap(),
+    );
+    let mut app = App::new();
+    app.insert_resource(menu)
+        .add_systems(Update, persist_video_settings);
+    test_time::eventually("video save failed", || {
+        app.update();
+        app.world()
+            .resource::<MenuRuntime>()
+            .display
+            .failed_video_settings_save
+            .is_some()
+    });
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .display
+        .failed_video_settings_save = Some((settings, Instant::now()));
+    test_time::eventually("video save retried", || {
+        app.update();
+        app.world()
+            .resource::<MenuRuntime>()
+            .display
+            .last_saved_video_settings
+            == settings
+    });
+}
+
+#[test]
 fn a_pending_video_write_can_return_to_the_last_saved_value() {
     use std::{sync::mpsc, time::Duration};
 
     let root = ConfigRoot::new();
     let mut menu = root.menu();
-    let original = menu.last_saved_video_settings;
+    let original = menu.display.last_saved_video_settings;
     let (saved_tx, saved_rx) = mpsc::channel();
     let (release_tx, release_rx) = mpsc::channel();
     let mut first = true;
-    menu.video_settings_writer = Some(
+    menu.display.video_settings_writer = Some(
         writer::Writer::new(move |settings| {
             saved_tx.send(settings).unwrap();
             if first {
@@ -303,7 +345,7 @@ fn a_pending_video_write_can_return_to_the_last_saved_value() {
         })
         .unwrap(),
     );
-    menu.gui_scale_offset = original.gui_scale_offset + 1;
+    menu.display.gui_scale_offset = original.gui_scale_offset + 1;
     let mut app = App::new();
     app.insert_resource(menu)
         .add_systems(Update, persist_video_settings);
@@ -311,6 +353,7 @@ fn a_pending_video_write_can_return_to_the_last_saved_value() {
     let first = saved_rx.recv_timeout(Duration::from_secs(2)).unwrap();
     app.world_mut()
         .resource_mut::<MenuRuntime>()
+        .display
         .gui_scale_offset = original.gui_scale_offset;
     app.update();
     release_tx.send(()).unwrap();

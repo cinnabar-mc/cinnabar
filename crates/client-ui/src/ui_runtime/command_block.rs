@@ -225,6 +225,11 @@ impl CommandBlockEditor {
         self.requested.is_some()
     }
 
+    /// Whether a request waits for [`Self::take_request`].
+    pub const fn has_request(&self) -> bool {
+        self.requested.is_some()
+    }
+
     /// Takes the position a waiting request names.
     pub const fn take_request(&mut self) -> Option<[i32; 3]> {
         self.requested.take()
@@ -258,6 +263,11 @@ impl CommandBlockEditor {
         self.engine = FormEngineState::default();
     }
 
+    /// Whether [`Self::synchronize_epoch`] with `dimension_epoch` would change nothing.
+    pub fn epoch_synchronized(&self, dimension_epoch: u64) -> bool {
+        self.watched_epoch == Some(dimension_epoch)
+    }
+
     /// Closes an editor left open across a dimension transition without reporting: its block
     /// belongs to the dimension just left, and the same coordinates name another block here.
     pub fn synchronize_epoch(&mut self, dimension_epoch: u64) {
@@ -271,9 +281,10 @@ impl CommandBlockEditor {
         self.watched_epoch = Some(dimension_epoch);
     }
 
-    /// Drops pointer input in progress, for a frame the editor can't read input.
-    pub fn cancel_pointer_input(&mut self) {
-        self.engine.cancel_pointer_input();
+    /// Drops pointer input in progress, for a frame the editor can't read input. Whether any was
+    /// held.
+    pub fn cancel_pointer_input(&mut self) -> bool {
+        self.engine.cancel_pointer_input()
     }
 
     /// Routes one frame of input to the screen drawn as `frame`.

@@ -210,7 +210,7 @@ fn ao_exponents_preserve_carried_cube_face_pixels() {
             BLOCK_ITEM_FACE_SIDE.into(),
         );
         let expected = overlay_sheet(&source, 0, None).unwrap();
-        source.materials[1].flags |= 80 << assets::MATERIAL_LEAF_AO_EXPONENT_SHIFT;
+        source.materials[1].ao_exponent = 0.8_f32.to_bits();
         let actual = overlay_sheet(&source, 0, None)
             .expect("world lighting metadata preserves carried face admission");
         assert_eq!(actual, expected);
@@ -433,6 +433,7 @@ fn barrel_entities(
             rig_bindings: Box::new([]),
             rig_geometries: Box::new([]),
             rig_animations: Box::new([]),
+            clip_schedules: Box::new([]),
             rig_controllers: Box::new([]),
             item_visual_aliases: Box::new([]),
             interaction_traits: Box::new([]),
@@ -546,7 +547,7 @@ fn barrel_equipment_prefers_matching_authored_carried_faces() {
             [8; 32]
         };
         let icons = assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 source,
                 std::slice::from_ref(&sprite),
                 &[],
@@ -554,6 +555,9 @@ fn barrel_equipment_prefers_matching_authored_carried_faces() {
                     visual: block_visual,
                     sprite: 0,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )
@@ -811,12 +815,14 @@ fn held_non_cube_admission_uses_the_inventory_state_and_preserves_its_height() {
             .into_iter()
             .collect::<Vec<_>>();
         let icons = assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_blocks(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 world.provenance().source_manifest_sha256,
                 std::slice::from_ref(&sprite),
                 std::slice::from_ref(&entry),
                 &[],
                 &bindings,
+                &[],
+                &[],
             )
             .unwrap(),
         )

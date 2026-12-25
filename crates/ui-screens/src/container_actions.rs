@@ -1,5 +1,5 @@
-//! What a press on a container screen addresses, shared by the engine-drawn screens, the
-//! Java-styled fallback and the client's inventory input.
+//! What a press on a container screen addresses, shared by the engine-drawn screens and the
+//! client's inventory input.
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum InventoryCellHit {
@@ -24,7 +24,10 @@ pub enum InventoryCellHit {
 impl InventoryCellHit {
     /// Whether the hit is a cell holding an item (not a control or tab).
     pub const fn is_item_cell(self) -> bool {
-        if matches!(self, Self::Widget(Widget::TradeOffer { item: Some(_), .. })) {
+        if matches!(
+            self,
+            Self::Widget(Widget::TradeOffer { item: Some(_), .. } | Widget::StonecutterRecipe(_))
+        ) {
             return true;
         }
         !matches!(

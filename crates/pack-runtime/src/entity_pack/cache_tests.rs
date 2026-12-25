@@ -7,9 +7,11 @@ fn empty_view() -> resource_pack::LayeredPackView {
 fn inputs(vanilla: Option<assets::VanillaEntityRefs>) -> super::EntityInputs {
     super::EntityInputs {
         stack: Vec::new(),
-        vanilla: vanilla.map(std::sync::Arc::new),
-        vanilla_pack_dir: None,
-        equipment: None,
+        context: super::super::CompileContext {
+            vanilla_refs: vanilla.map(std::sync::Arc::new),
+            ..Default::default()
+        },
+        fancy_graphics: true,
     }
 }
 
@@ -36,7 +38,7 @@ fn entity_cache_keys_on_vanilla_refs() {
             &view,
             None,
             &|| false,
-            |_, _, _, _, _, _| {
+            |_, _, _, _, _, _, _| {
                 compiles.set(compiles.get() + 1);
                 Some((None, None))
             },
@@ -60,7 +62,7 @@ fn join_and_global_reload_entities_do_not_evict_each_other() {
             &view,
             None,
             &|| false,
-            |_, _, _, _, _, _| {
+            |_, _, _, _, _, _, _| {
                 compiles.set(compiles.get() + 1);
                 Some((None, None))
             },
@@ -75,8 +77,8 @@ fn entity_cache_recompiles_when_the_installed_vanilla_layer_changes() {
     let compiles = std::cell::Cell::new(0);
     for directory in ["first", "first", "second"] {
         let mut input = inputs(None);
-        input.vanilla_pack_dir = Some(directory.into());
-        cache.get_or_compile(input, &view, None, &|| false, |_, _, _, _, _, _| {
+        input.context.vanilla_pack_dir = Some(directory.into());
+        cache.get_or_compile(input, &view, None, &|| false, |_, _, _, _, _, _, _| {
             compiles.set(compiles.get() + 1);
             Some((None, None))
         });
@@ -87,18 +89,16 @@ fn entity_cache_recompiles_when_the_installed_vanilla_layer_changes() {
 #[test]
 fn entity_cache_compiles_without_holding_its_lock() {
     let (view, cache) = (empty_view(), super::EntityCache::default());
-    cache.get_or_compile(inputs(None), &view, None, &|| false, |_, _, _, _, _, _| {
-        assert!(cache.last.try_lock().is_ok());
-        Some((None, None))
-    });
-}
-
-#[test]
-fn later_vanilla_refs_replace_earlier_ones() {
-    let later = refs_with_animation();
-    super::super::set_vanilla_refs(assets::VanillaEntityRefs::new());
-    super::super::set_vanilla_refs(later.clone());
-    assert_eq!(super::super::vanilla_refs().as_deref(), Some(&later));
+    cache.get_or_compile(
+        inputs(None),
+        &view,
+        None,
+        &|| false,
+        |_, _, _, _, _, _, _| {
+            assert!(cache.last.try_lock().is_ok());
+            Some((None, None))
+        },
+    );
 }
 
 const FIXTURE_MATERIAL_PATH: &str = "materials/fixture.material";
@@ -145,9 +145,11 @@ fn the_cache_reuses_owned_entities_without_keeping_them_alive() {
                 &view,
                 None,
                 &|| false,
-                |view, refs, dir, equipment, encode, cancelled| {
+                |view, refs, dir, equipment, fancy, encode, cancelled| {
                     compiles.set(compiles.get() + 1);
-                    super::super::compile_encoded(view, refs, dir, equipment, encode, cancelled)
+                    super::super::compile_encoded(
+                        view, refs, dir, equipment, fancy, encode, cancelled,
+                    )
                 },
             )
             .unwrap()
@@ -192,13 +194,14 @@ fn a_disk_hit_skips_compilation_and_a_corrupt_entry_recompiles() {
             &view,
             Some(&disk),
             &|| false,
-            |view, vanilla, vanilla_pack_dir, equipment, encode, cancelled| {
+            |view, vanilla, vanilla_pack_dir, equipment, fancy, encode, cancelled| {
                 compiles.set(compiles.get() + 1);
                 super::super::compile_encoded(
                     view,
                     vanilla,
                     vanilla_pack_dir,
                     equipment,
+                    fancy,
                     encode,
                     cancelled,
                 )
@@ -276,7 +279,7 @@ fn a_fresh_compile_returns_before_its_disk_entry_is_written() {
         &resource_pack::LayeredPackView::tracked(stack),
         Some(&disk),
         &|| false,
-        |_, _, _, _, _, _| panic!("the deferred write stored the compile"),
+        |_, _, _, _, _, _, _| panic!("the deferred write stored the compile"),
     );
     assert_eq!(
         relaunched
@@ -344,13 +347,14 @@ fn a_cancelled_compile_stops_between_steps_and_keeps_nothing() {
         &resource_pack::LayeredPackView::tracked(stack),
         Some(&disk),
         &|| false,
-        |view, vanilla, vanilla_pack_dir, equipment, encode, cancelled| {
+        |view, vanilla, vanilla_pack_dir, equipment, fancy, encode, cancelled| {
             compiles.set(compiles.get() + 1);
             super::super::compile_encoded(
                 view,
                 vanilla,
                 vanilla_pack_dir,
                 equipment,
+                fancy,
                 encode,
                 cancelled,
             )
@@ -386,13 +390,114 @@ fn changing_startup_artwork_paths_recompiles_the_same_stack() {
     );
     for equipment in [None, None, Some(first), Some(same_paths), Some(second)] {
         let mut input = inputs(None);
-        input.equipment = equipment;
-        cache.get_or_compile(input, &view, None, &|| false, |_, _, _, _, _, _| {
+        input.context.base_equipment = equipment;
+        cache.get_or_compile(input, &view, None, &|| false, |_, _, _, _, _, _, _| {
             compiles.set(compiles.get() + 1);
             Some((None, None))
         });
     }
     assert_eq!(compiles.get(), 3);
+}
+
+/// An installed vanilla layer whose fixture geometry and raster are told apart by `mark`.
+fn vanilla_install(mark: u8) -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let geometry = serde_json::json!({"format_version": "1.12.0", "minecraft:geometry": [{
+        "description": {
+            "identifier": "geometry.fixture", "texture_width": 1, "texture_height": 1
+        },
+        "bones": [{"name": "root", "cubes": [
+            {"origin": [0, 0, 0], "size": [mark, mark, mark], "uv": [0, 0]}
+        ]}]
+    }]});
+    for directory in ["models/entity", "textures/entity"] {
+        std::fs::create_dir_all(root.path().join(directory)).unwrap();
+    }
+    std::fs::write(
+        root.path().join("models/entity/fixture.json"),
+        geometry.to_string(),
+    )
+    .unwrap();
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([mark, mark, mark, 255]))
+        .save(root.path().join("textures/entity/fixture.png"))
+        .unwrap();
+    root
+}
+
+// Interleaved sessions over one stack each resolve only what their own context supplies.
+#[test]
+fn compiles_with_different_contexts_are_isolated() {
+    use super::super::{CompileContext, compile_session_entities};
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([37, 59, 83, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    // The stack leaves its geometry and raster to the vanilla layer.
+    let stack = crate::test_support::stack(&[
+        ("entity/fixture.json", br#"{"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":"fixture:actor","geometry":{"default":"geometry.fixture"},"materials":{"default":"fixture_alpha"},"textures":{"default":"textures/entity/fixture"},"render_controllers":["controller.render.fixture"]}}}"#),
+        (FIXTURE_MATERIAL_PATH, br#"{"materials":{"version":"1.0.0","fixture_alpha:entity_alphatest":{}}}"#),
+        ("render_controllers/fixture.json", br#"{"format_version":"1.8.0","render_controllers":{"controller.render.fixture":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}}"#),
+        ("textures/items/isolated_1.png", png.get_ref()),
+        ("textures/items/isolated_2.png", png.get_ref()),
+    ]);
+    let compile = |context: &CompileContext| {
+        compile_session_entities(
+            stack.fingerprint(),
+            &resource_pack::LayeredPackView::tracked(stack.clone()),
+            context,
+            &|| false,
+        )
+        .expect("an uncancellable compile completes")
+    };
+    let sessions = [1_u8, 2].map(|mark| {
+        let install = vanilla_install(mark);
+        let equipment = format!("textures/items/isolated_{mark}");
+        let context = CompileContext {
+            vanilla_refs: Some(std::sync::Arc::new(
+                pack_entity_compiler::compile_vanilla_entity_refs(install.path()).unwrap(),
+            )),
+            vanilla_pack_dir: Some(install.path().into()),
+            base_equipment: Some(equipment_with_texture_path(&equipment)),
+        };
+        (mark, equipment, context, install)
+    });
+    let mut owned = Vec::new();
+    for (mark, equipment, context, _install) in sessions.iter().chain(&sessions) {
+        let pack = compile(context).expect("the context completes the entity");
+        let geometry = pack
+            .assets
+            .geometries()
+            .iter()
+            .find(|geometry| geometry.identifier.as_ref() == "geometry.fixture")
+            .expect("the vanilla definitions supply the geometry");
+        assert_eq!(
+            geometry.bones[0].cubes[0].size.map(|value| value.get()),
+            [f32::from(*mark); 3]
+        );
+        assert_eq!(&pack.textures[0].rgba8[..4], &[*mark, *mark, *mark, 255]);
+        let artwork = pack.equipment.as_ref().expect("the stack overrides a path");
+        assert_eq!(
+            artwork
+                .textures()
+                .iter()
+                .map(|texture| texture.identifier.as_ref())
+                .collect::<Vec<_>>(),
+            [equipment.as_str()]
+        );
+        owned.push(pack);
+    }
+    let bare = compile(&CompileContext::default());
+    assert!(
+        bare.is_none_or(|pack| {
+            pack.equipment.is_none()
+                && pack
+                    .assets
+                    .geometries()
+                    .iter()
+                    .all(|geometry| geometry.identifier.as_ref() != "geometry.fixture")
+        }),
+        "an empty context inherits nothing from earlier compiles"
+    );
 }
 
 #[test]
@@ -418,20 +523,21 @@ fn different_loaded_texture_paths_under_one_pin_do_not_share_disk_entries() {
     for catalog in [first.clone(), first, second.clone(), second] {
         let mut input = inputs(None);
         input.stack = crate::stack_fingerprint(&stack);
-        input.equipment = Some(catalog.clone());
+        input.context.base_equipment = Some(catalog.clone());
         let pack = super::EntityCache::default()
             .get_or_compile(
                 input,
                 &resource_pack::LayeredPackView::tracked(stack.clone()),
                 Some(&disk),
                 &|| false,
-                |view, vanilla, vanilla_pack_dir, equipment, encode, cancelled| {
+                |view, vanilla, vanilla_pack_dir, equipment, fancy, encode, cancelled| {
                     compiles.set(compiles.get() + 1);
                     super::super::compile_encoded(
                         view,
                         vanilla,
                         vanilla_pack_dir,
                         equipment,
+                        fancy,
                         encode,
                         cancelled,
                     )
@@ -458,7 +564,7 @@ fn compressed_entity_entry_roundtrip_preserves_every_encoded_byte() {
     let disk = crate::compile_cache::CompileCache::new(dir.path().into(), 1 << 20);
     let view = resource_pack::LayeredPackView::tracked(entity_stack());
     let (pack, blob) =
-        super::super::compile_encoded(&view, None, None, None, true, &|| false).unwrap();
+        super::super::compile_encoded(&view, None, None, None, true, true, &|| false).unwrap();
     let pack = pack.unwrap();
     let files = view.dependencies().unwrap().snapshot();
     super::store_entry(&disk, &[8; 32], &files, Some(&pack), blob.as_deref());
@@ -511,6 +617,7 @@ fn disk_entries_stream_large_artwork_without_staging_copies() {
         None,
         None,
         true,
+        true,
         &|| false,
     )
     .unwrap();
@@ -529,7 +636,7 @@ fn disk_entries_stream_large_artwork_without_staging_copies() {
             &resource_pack::LayeredPackView::tracked(stack.clone()),
             Some(&disk),
             &|| false,
-            |_, _, _, _, _, _| Some((Some(Arc::clone(&large)), blob.clone())),
+            |_, _, _, _, _, _, _| Some((Some(Arc::clone(&large)), blob.clone())),
         )
     });
     assert!(stored.flatten().is_some());
@@ -544,7 +651,7 @@ fn disk_entries_stream_large_artwork_without_staging_copies() {
             &resource_pack::LayeredPackView::tracked(stack.clone()),
             Some(&disk),
             &|| false,
-            |_, _, _, _, _, _| panic!("the stored entry is read back"),
+            |_, _, _, _, _, _, _| panic!("the stored entry is read back"),
         )
     });
     let loaded = loaded.flatten().expect("the stored pack");
@@ -621,6 +728,7 @@ fn a_catalog_past_the_startup_counts_is_a_disk_hit_after_a_restart() {
         None,
         None,
         true,
+        true,
         &|| false,
     )
     .unwrap();
@@ -641,7 +749,7 @@ fn a_catalog_past_the_startup_counts_is_a_disk_hit_after_a_restart() {
                 &resource_pack::LayeredPackView::tracked(stack.clone()),
                 Some(&disk),
                 &|| false,
-                |_, _, _, _, _, _| {
+                |_, _, _, _, _, _, _| {
                     compiles.set(compiles.get() + 1);
                     Some((Some(Arc::clone(&expanded)), blob.clone()))
                 },
@@ -682,6 +790,7 @@ fn disk_entries_stream_large_equipment_rasters_without_staging_copies() {
         None,
         None,
         true,
+        true,
         &|| false,
     )
     .unwrap();
@@ -697,7 +806,7 @@ fn disk_entries_stream_large_equipment_rasters_without_staging_copies() {
             &resource_pack::LayeredPackView::tracked(stack.clone()),
             Some(&disk),
             &|| false,
-            |_, _, _, _, _, _| Some((Some(Arc::clone(&large)), blob.clone())),
+            |_, _, _, _, _, _, _| Some((Some(Arc::clone(&large)), blob.clone())),
         )
     });
     assert!(stored.flatten().is_some());
@@ -712,7 +821,7 @@ fn disk_entries_stream_large_equipment_rasters_without_staging_copies() {
             &resource_pack::LayeredPackView::tracked(stack.clone()),
             Some(&disk),
             &|| false,
-            |_, _, _, _, _, _| panic!("the stored entry is read back"),
+            |_, _, _, _, _, _, _| panic!("the stored entry is read back"),
         )
     });
     assert!(loaded.flatten().is_some());

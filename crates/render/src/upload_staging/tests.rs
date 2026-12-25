@@ -7,7 +7,7 @@ use std::sync::{
 /// Every byte the 64-byte test slots hold.
 const CAPACITY: usize = FRAME.slots * 64;
 /// Larger than the whole test pool, so its tail always takes the queue path.
-const OVERSIZED: usize = 600;
+const OVERSIZED: usize = CAPACITY + 88;
 
 /// Uses NOOP's real buffer copies to check final bytes without driver scheduling assumptions.
 fn setup() -> (RenderDevice, RenderQueue, Staging, wgpu::Buffer) {
@@ -25,7 +25,7 @@ fn setup_shape(shape: Shape) -> (RenderDevice, RenderQueue, Staging, wgpu::Buffe
     let staging = Staging::new(&device, shape);
     let target = device.wgpu_device().create_buffer(&wgpu::BufferDescriptor {
         label: Some("upload ordering destination"),
-        size: (shape.slots as u64 * shape.slot_bytes).max(1024),
+        size: (shape.slots as u64 * shape.slot_bytes).max(2 * OVERSIZED as u64),
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
@@ -130,6 +130,55 @@ fn overlapping_fallback_preserves_pooled_fallback_and_later_pooled_bytes() {
         assert_eq!(&bytes[20..24], &[2; 4]);
         assert!(bytes[24..capacity].iter().all(|byte| *byte == 1));
     }
+}
+
+/// Bytes a destroyed slot refuses land after older staged bytes and before later ones.
+#[test]
+fn destroyed_slots_fall_back_in_write_order() {
+    let (device, queue, staging, target) = setup();
+    staging.lock().destroy_slot(1);
+    // The first slot takes the head, so only the tail is queued.
+    staging.write_batch(&device, &queue, &[(&target, 0, &[1; 96])]);
+    assert_eq!(staging.stats().staged_bytes, 64);
+    assert_eq!(staging.stats().fallback_bytes, 32);
+    assert_eq!(staging.stats().overflow_submissions, 0);
+    staging.lock().destroy_slot(2);
+    staging.write_batch(&device, &queue, &[(&target, 8, &[2; 16])]);
+    assert_eq!(staging.stats().fallback_bytes, 48);
+    assert_eq!(staging.stats().overflow_submissions, 1);
+    staging.write_batch(&device, &queue, &[(&target, 16, &[3; 4])]);
+    assert_eq!(staging.stats().fallback_bytes, 48);
+    let bytes = finish(&device, &queue, &staging, &target);
+    assert_eq!(&bytes[..8], &[1; 8]);
+    assert_eq!(&bytes[8..16], &[2; 8]);
+    assert_eq!(&bytes[16..20], &[3; 4]);
+    assert_eq!(&bytes[20..24], &[2; 4]);
+    assert!(bytes[24..96].iter().all(|byte| *byte == 1));
+}
+
+/// An ordering flush drops other destroyed slots instead of unmapping them, which is an error.
+#[test]
+fn destroyed_active_slots_do_not_fail_the_ordering_flush() {
+    let (device, queue, staging, target) = setup();
+    staging.write_batch(
+        &device,
+        &queue,
+        &[(&target, 0, &[1; 64]), (&target, 128, &[2; 16])],
+    );
+    staging.lock().destroy_slot(0);
+    staging.lock().destroy_slot(1);
+    // The first write extends the second slot; the next overlaps the first slot's copy.
+    staging.write_batch(
+        &device,
+        &queue,
+        &[(&target, 144, &[3; 16]), (&target, 8, &[4; 8])],
+    );
+    assert_eq!(staging.stats().overflow_submissions, 1);
+    assert_eq!(staging.stats().encoded_copies, 0);
+    assert_eq!(staging.lock().diagnostic_counts().0[3], 2);
+    let bytes = finish(&device, &queue, &staging, &target);
+    assert_eq!(&bytes[144..160], &[3; 16]);
+    assert_eq!(&bytes[8..16], &[4; 8]);
 }
 
 #[test]

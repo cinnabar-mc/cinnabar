@@ -2,29 +2,37 @@
 
 Single-player worlds run on a local server behind the same core and session endpoint as online play.
 The launcher (`crates/launcher-host/src/local_worlds`) owns the world store, the BDS download and the
-server processes; the core only routes sessions to the open world. Full scope: `plan.md` Phase 7.
+server processes; the core only routes sessions to the open world. Remaining
+work: [the platform ledger](evidence/gates/platform.toml).
 
-## Backends
+## Local server
 
-Each world records the backend that created it (`world.json`) and always reopens on it; switching is never silent.
+Every new or imported world uses Minecraft's official Bedrock Dedicated Server (BDS).
+Infinite and Flat terrain use the same host. Creation waits for runtime detection and refuses
+unsupported hosts. Accepting the Minecraft EULA is required before downloading or opening BDS.
 
-| Backend | Where | Notes |
-| --- | --- | --- |
-| `bds` native | Windows and Linux x86-64 | Official Bedrock Dedicated Server: vanilla terrain and mobs. |
-| `bds` container | Desktop hosts without a native build, with a Docker-compatible runtime | Linux BDS in the manifest's pinned `itzg/minecraft-bedrock-server` image, `--platform linux/amd64`. |
-| `bds` translated | Android ARM64 with the bundled runtime | Linux BDS; device and performance acceptance remain incomplete. |
-| `dragonfly` | built-in local server on every supported host | Flat terrain through Dragonfly's built-in generators; mob behavior has parity gaps. |
+| Runtime | Where |
+| --- | --- |
+| Native BDS | Windows and Linux x86-64 |
+| Container BDS | Desktop hosts with a Docker-compatible runtime |
+| Translated BDS | Android ARM64 with the bundled runtime; device acceptance remains incomplete |
 
-New worlds use BDS and offer Infinite or Flat terrain. If BDS is unavailable, creation shows
-its runtime warning and the Docker setup prompt. Existing Dragonfly worlds keep their backend.
-Each Worlds-tab row tags its server (Dragonfly or BDS) after its game mode and generator.
-`docker_missing` / `docker_not_running` are reported as `backend_unavailable_reason` in status.
-Android bundles Dragonfly and a translated BDS runtime, with BDS the default for new worlds.
-The BDS runtime starts, saves and reopens worlds in an Android 15 test-app sandbox, including
-production protocol login and spawn with every external interface down. BDS acquires the Linux server archive and pinned guest
-runtime on first use. Android does not probe for Docker or offer a container installer. Full client,
-physical-device, offline, lifecycle and performance acceptance remain incomplete; see
-[Android](android.md).
+The exact server version and container image come from `assets/bedrock-target.json`.
+`docker_missing` and `docker_not_running` are reported in world status. Android acquires the
+Linux server and pinned guest runtime on first use and does not offer Docker installation.
+See [Android](android.md) for the remaining device and lifecycle acceptance work.
+
+### Saved Dragonfly worlds
+
+Worlds tagged `dragonfly`, including older records with no backend field, remain in the list
+with a **Conversion required** label. Opening one reports that BDS cannot open it yet and leaves
+its files unchanged. Renaming and deleting remain available. There is no conversion or fallback
+server in this version. On desktop, use Settings → Storage to open the local-worlds folder and
+copy a backup before using an external conversion tool. Android keeps these saves in the app's
+private storage; in-app export and conversion are unavailable. A desktop export copies their
+`resources/` packs without activating them. Compatibility of converted chunks,
+actors and player data is unverified.
+Existing BDS worlds continue to open normally.
 
 ## World options
 
@@ -66,9 +74,48 @@ Default game mode and default player permission apply on the next start. If a co
 the Game section explains that the saved change applies on the next start. Rules applied live stay
 pending until the server exits successfully. A crash or forced shutdown keeps them pending.
 
-Resource packs, behaviour packs and experiments remain unavailable. Xbox Live, Realms and
+Experiments remain unavailable. Xbox Live, Realms and
 friends-broadcast settings are not exposed on the local BDS multiplayer page. Hardcore remains
 unavailable, as do custom flat presets and Education Edition. Runtime acceptance of every option across supported BDS platforms remains open.
+
+## World packs
+
+Edit world offers Resource packs and Behaviour packs for BDS worlds. A world keeps its packs in its
+own server folder: pack folders under `resource_packs/` and `behavior_packs/`, named by pack id, and
+the ordered `world_resource_packs.json` and `world_behavior_packs.json`, highest priority first. BDS
+1.26.60.6 loads a behaviour pack and accepts a configured resource pack from this layout at startup.
+
+- Add accepts a `.mcpack`, `.mcaddon` or `.zip` file. Its packs may sit up to four folders deep or in
+  `.mcpack` files of their own. An add-on bundle contributes the packs that belong to the tab, plus
+  the packs of the other kind they depend on; the refusal names the other tab when none belong. A
+  pack goes to the front, replacing any copy with the same id. A pack that only came along with one
+  chosen keeps its place if the world lists it, and never replaces a newer copy. Within one file,
+  each pack goes above those it depends on, and packs others depend on go below the rest.
+- A change that fails puts the old copies and lists back.
+- Up, Down and Remove reorder or delete a pack and its copy. Entries a world lists without holding a
+  copy, such as packs a server supplies itself, are shown as not stored in the world and can be removed.
+- A world exported from the Bedrock game lists its packs without holding them. Find in Minecraft on
+  such a row copies the pack from the game's `resource_packs`, `behavior_packs` and
+  `development_*_packs` folders (the exact listed version, else the newest) into the world and points
+  the entry at that version. It reads those folders only when pressed, never follows links, and
+  stays within the archive limits.
+- Changes are refused while the world is open or saving. A list file that does not parse is never
+  overwritten; extra fields on entries the launcher did not write are kept.
+- Worlds imported from `.mcworld` files show the packs they brought.
+- Create World offers the same tabs for BDS worlds. Each chosen file is checked when picked and kept
+  as a path until Create installs it with the new world; a file that has since gone makes Create fail
+  and keeps no world. Android lists no create-time picks because its picked copy is removed first.
+- A dependency the file does not hold is not reported. Legacy Dragonfly worlds are not managed.
+
+## World export
+
+On desktop, Edit world saves a closed world to a `.mcworld` file. Unsaved edits are saved first. The
+archive takes its name, game mode, difficulty and options from the saved settings, and leaves the
+world's own files alone. A `level.dat` larger than 1 MiB is copied unpatched, so it can hold older
+settings and only `levelname.txt` carries the current name. A world that is open or saving is
+refused, and nothing opens or changes it until the export ends. The file is replaced whole or not at
+all; a file that cannot be read fails the export. Importing the result into retail Minecraft is
+unverified.
 
 ## BDS acquisition
 
@@ -91,22 +138,11 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
 
 - **Storage:** `<worlds>/<id>/world.json` plus `db/` (a Bedrock world folder: `level.dat` + LevelDB) and `players/`.
   BDS sees `db/` through a directory link at `worlds/<id>` (junction on Windows) or a bind mount, so one world
-  runs at a time. Worlds move between backends only where formats allow; dragonfly-written `level.dat` files may
-  not satisfy BDS and vice versa, so do not share one folder across backends.
+  runs at a time. Legacy Dragonfly folders are preserved and never opened by BDS.
 - **server.properties / env:** name, gamemode, difficulty, seed, level type, `online-mode=false`,
   the multiplayer player limit, `view-distance` at the client's largest render distance (each
   RequestChunkRadius picks the radius), independent simulation distance (4–12), `transport=nethernet`
   and `enable-lan-visibility=false`. Seed and level type apply at creation only.
-- **Dragonfly terrain:** only Flat is supported. Use BDS for natural terrain. Existing Dragonfly
-  Normal saves remain on disk, but cannot be opened with the built-in server. Existing chunks
-  are never silently extended with a different generator. Seeds are retained in world metadata
-  for BDS; Dragonfly's flat terrain does not use them. Natural-terrain imports are rejected before
-  saving if the selected backend is Dragonfly; retry with BDS available.
-- **Dragonfly chunk streaming:** each player gets up to 32 chunk requests per tick while fewer than 64
-  sub-chunk blob cache transactions await the client's acknowledgement (Dragonfly defaults: 4 and 8).
-  Unacknowledged blobs stay capped at 4,096 per session.
-- **Dragonfly animals:** Passive animal simulation and natural population are unsupported. Previously saved
-  unsupported actors retain their stored data when their chunks are saved, but are not loaded as live entities.
 - **Downloads** name the agent `Cinnabar-local-worlds`; minecraft.net resets unnamed downloaders.
 - **Exposure:** native BDS listens on a random port with offline authentication and the configured player limit.
   The container publishes its transport and enabled discovery ports on `127.0.0.1` only.
@@ -115,29 +151,20 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
   own way (`stop`, or `docker stop`), cancels a start in progress, and gives the server its 30 s save
   budget before the exit sweep escalates to SIGTERM and kill.
 - **World lifetime:** saved worlds start only on an explicit open. Leaving requests a save and
-  stop immediately on every backend, including translated BDS. Reopening waits for the previous
+  stop immediately on every runtime, including translated BDS. Reopening waits for the previous
   server's save and backend cleanup before starting another server. Android setup prepares
   reusable startup code in a temporary world; attaching the launcher never starts a saved world.
-- **Pause:** on focus loss or while the pause menu is open, dragonfly suspends its tick loop (`World.SetPaused`, the fork's equivalent of the
-  integrated server's sim-time pause): entities, block ticks, time and weather stop; connections stay up and resume
-  continues from the same state. BDS does not register `/globalpause` and has no other true pause, so BDS worlds
-  keep running and status reports `pause_supported: false`.
-- **Test commands:** dragonfly worlds give every player `/speed [multiplier|reset]` (vanilla fly speed and movement
-  attribute ×0.1–100, sent as UpdateAbilities and UpdateAttributes), `/fly` and `/tp <x> <y> <z>`.
-  `/flyspeed <blocks/s>` sets direct motion flight for chunk-streaming tests, for example `/flyspeed 500`.
-  Use `/fly` if the current game mode does not allow flight, then double-tap jump to start flying.
-  Movement follows yaw and raw forward/strafe input; jump and sneak move vertically, and releasing input stops motion.
-  `/flyspeed off` restores the previous flight abilities; `/speed` also switches back to ability flight.
-  Direct flight has no speed multiplier cap, but motion must fit the protocol's floating-point values.
-  Cinnabar's existing collision-query extent also limits accepted motion; acceptance beyond that bound remains incomplete.
-  `/time set <ticks|sunrise|day|noon|sunset|night|midnight>` sets the world's time of day and stops its
-  daylight cycle so captures see the same sky; `/time cycle` resumes it. The local server's
-  `-time <ticks|name>` flag opens every world at that time, frozen.
+- **Pause:** BDS worlds keep running while a menu is open or focus is lost;
+  status reports `pause_supported: false`.
 - **Login:** signed in, the core presents the account's identity. Signed out, it presents a self-signed NetherNet
   identity (BDS refuses anonymous HTTP offers) and an offline login from the client's identity, both admitted
   because `online-mode=false`. The launcher's own loopback BDS retries once with local identity if account
   services fail before the transport opens or the server reports missing account verification keys.
-  Other server rejections and transferred or external servers never trigger this retry.
+  A server the player adds at `localhost` or a loopback IP shares this retry; there, account authentication
+  that outlasts `loopbackAccountWait` in `core/proxy/local_auth.go` also counts as failed.
+  A LAN world on the Worlds tab that accepts both online and self-signed login gets the same retry and wait.
+  Other server rejections, LAN worlds that accept only online login, servers added at any other address,
+  and transfers before login never trigger it.
   The local retry has no account XUID or operator grant; player-data continuity between account-backed
   and local identities still needs acceptance. Player-data persistence needs a stable client identity.
 - **Offline:** the client includes loopback ICE candidates for both local HTTP and LAN joins, so
@@ -154,7 +181,7 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
 
 The launcher reports the open world to the core with `local_world.v1`: `state` (`idle`, `starting`,
 `running`, `stopping`, `failed`), `world` (`id`, `name`, `game_mode`, `backend`), `target` while running
-(`address`, `transport` = `raknet` | `nethernet` | `nethernet-lan`, `lan_address`, `level_name`) and a path-free
+(`address`, `transport` = `nethernet` | `nethernet-lan`, `lan_address`, `level_name`) and a path-free
 `error` while failed. The menu treats a world as ready only once the core has acknowledged the running server's exact route. A session waits while the world starts, fails while it stops or has failed, and falls
 through to other routes only when idle. A world that begins opening clears any `connect.v1` selection and
 pending transfer. When multiplayer is enabled, the core hosts a running BDS world to Xbox friends
@@ -168,12 +195,18 @@ manager. Play and the OreUI create/edit screens bind to it.
 
 The Edit world screen saves changes before Play starts the server and when Back or Escape leaves
 the screen. Invalid names stay in the form for correction; failed saves keep the edits for retry.
-The selected game mode sets the world's default for new players and the local Dragonfly host's
-mode on each join, while keeping the host's other saved data. BDS launches use `force-gamemode=true`
+The selected game mode applies to new and returning players. BDS launches use `force-gamemode=true`
 (including `FORCE_GAMEMODE` in containers), so existing worlds use the selected mode too.
 
 ## v1 limits
 
-Natural terrain requires BDS. Dragonfly's mob AI and other parity gaps remain open. Docker-mounted LevelDB on macOS
+Full local-world parity and platform acceptance remain open. Docker-mounted LevelDB on macOS
 can be slow. A killed client can leave a container running; the next start of that world removes it
 before reserving ports.
+
+## Developer servers
+
+`tools/localserver` and its `cinnabarext` library remain available to server operators and mod
+authors. They are never shipped or selected by the launcher. Run `make local-server` in a source
+checkout to build the development server and Experience tools. `cinnabar-cxb mod run` builds its
+own checkout server under `target/mod-tools`; paired-mod testing does not require a player package.

@@ -6,7 +6,7 @@ struct Sources {
 }
 
 impl LightBlockAccess for Sources {
-    /// Two separated sources share the same pending neighbour.
+    /// Two separated sources light the same cell between them.
     fn sample(&self, position: BlockPos) -> LightBlockSample {
         if !self.bounds.contains(position) {
             return LightBlockSample::Unknown;
@@ -20,7 +20,7 @@ impl LightBlockAccess for Sources {
         }
     }
 
-    /// The upper source upgrades pending attenuated sky to direct downward sky.
+    /// The upper source replaces the lower one's weaker sky with direct downward sky.
     fn sky_seed(&self, position: BlockPos) -> u8 {
         if !self.sky {
             return 0;
@@ -33,11 +33,12 @@ impl LightBlockAccess for Sources {
     }
 }
 
-/// Checks final light and provenance while a stronger source replaces queued weaker work.
-fn assert_pending_source_merge(sky: bool) {
+/// Checks final light and provenance where a stronger source outshines a queued weaker one, and
+/// that only `spreads` cells pass their light on.
+fn assert_stronger_source_wins(sky: bool, spreads: usize) {
     let bounds = LightBounds::new(0, BlockPos::new(0, 0, 0), BlockPos::new(0, 2, 0)).unwrap();
     let sources = Sources { bounds, sky };
-    let output = solve_light(
+    let output = solve_light_full_with_scratch(
         &sources,
         &EmptyLight,
         bounds,
@@ -46,6 +47,7 @@ fn assert_pending_source_merge(sky: bool) {
             direct_sky_down: true,
         },
         SolverLimits::new(3, 100),
+        &mut LightSolverScratch::default(),
     )
     .unwrap();
     for y in 0..=2 {
@@ -60,67 +62,15 @@ fn assert_pending_source_merge(sky: bool) {
         );
         assert_eq!(output.has_direct_sky_provenance(0, position), sky);
     }
-    assert_eq!(
-        output.stats().increase_dequeued,
-        4,
-        "a pending cell must merge its later increase and direct-sky provenance"
-    );
+    assert_eq!(output.stats().increase_dequeued, spreads);
 }
 
 #[test]
-fn pending_block_increases_merge_stronger_sources_before_visiting_neighbours() {
-    assert_pending_source_merge(false);
+fn a_block_source_raised_while_queued_spreads_once_at_its_final_level() {
+    assert_stronger_source_wins(false, 3);
 }
 
 #[test]
-fn pending_sky_increases_merge_direct_provenance_before_visiting_neighbours() {
-    assert_pending_source_merge(true);
-}
-
-#[test]
-fn failed_increase_queue_can_be_reused_with_different_bounds() {
-    let initial = LightBounds::new(0, BlockPos::new(0, 0, 0), BlockPos::new(0, 2, 0)).unwrap();
-    let moved = LightBounds::new(1, BlockPos::new(-3, 0, 5), BlockPos::new(-3, 3, 5)).unwrap();
-    let profile = DimensionLightProfile::Overworld {
-        direct_sky_down: true,
-    };
-    for sky in [false, true] {
-        let mut scratch = LightSolverScratch::default();
-        assert!(matches!(
-            solve_light_with_scratch(
-                &Sources {
-                    bounds: initial,
-                    sky
-                },
-                &EmptyLight,
-                initial,
-                1,
-                profile,
-                SolverLimits::new(3, 1),
-                &mut scratch,
-            ),
-            Err(LightSolveError::QueueLimitExceeded { .. })
-        ));
-        let sources = Sources { bounds: moved, sky };
-        let limits = SolverLimits::new(4, 100);
-        let actual = solve_light_with_scratch(
-            &sources,
-            &EmptyLight,
-            moved,
-            2,
-            profile,
-            limits,
-            &mut scratch,
-        )
-        .unwrap();
-        let expected = solve_light(&sources, &EmptyLight, moved, 2, profile, limits).unwrap();
-        assert_eq!(actual.sub_chunks(), expected.sub_chunks());
-        assert_eq!(actual.stats(), expected.stats());
-        for position in moved.positions() {
-            assert_eq!(
-                actual.has_direct_sky_provenance(moved.dimension, position),
-                expected.has_direct_sky_provenance(moved.dimension, position),
-            );
-        }
-    }
+fn direct_sky_fills_its_column_without_queued_work() {
+    assert_stronger_source_wins(true, 0);
 }

@@ -1,12 +1,13 @@
 mod action_filter;
 mod handlers;
-mod input_bindings;
+pub(crate) mod input_bindings;
 pub(super) mod input_host;
 pub(crate) mod legacy_input;
 mod observations;
 mod output_lifecycle;
 mod presentation;
 mod recovery;
+mod server_policy;
 mod suspension;
 mod transaction;
 use transaction::{commit, commit_event, commit_frame_outputs};
@@ -15,11 +16,11 @@ mod world_entry;
 mod world_entry_tests;
 mod world_lifecycle;
 use crate::{
-    CallbackOutcome, CameraDelta, FRAME_FUEL, GameplayCameraRig, GameplayMob,
-    GameplayMovementSnapshot, GameplaySnapshot, MEMORY_BYTES, ModCue, ModEvent, ModGrants,
-    ModScreens, PlayerStateSnapshot,
+    CallbackOutcome, CameraDelta, FRAME_FUEL, GameplayCameraRig, GameplayMovementSnapshot,
+    GameplaySnapshot, MAX_LABEL_BYTES, MEMORY_BYTES, ModCue, ModEvent, ModGrants, ModScreens,
+    PlayerStateSnapshot,
 };
-use anyhow::Result;
+use anyhow::{Result, bail};
 use server_experience::{
     runtime::{CALLBACK_FUEL, LOAD_FUEL},
     screen::ScreenLayout as HostLayout,
@@ -66,7 +67,6 @@ mod inventory;
 #[path = "item_use.rs"]
 mod item_use;
 mod loading;
-mod local_terrain_host;
 #[path = "masks.rs"]
 mod masks;
 mod permissions;
@@ -93,7 +93,6 @@ pub(crate) struct Declared {
 pub(crate) struct State {
     exclusive: crate::exclusive::Exclusive,
     terrain: crate::terrain::TerrainState,
-    local_terrain: Option<Arc<dyn mod_api::local_terrain::Source>>,
     limits: StoreLimits,
     pressed: bool,
     label: Option<String>,
@@ -110,9 +109,6 @@ pub(crate) struct State {
     camera_writes: u32,
     pending_camera: Option<CameraDelta>,
     camera_delta: Option<CameraDelta>,
-    packet_delay_ms: u32,
-    pending_packet_delay: Option<u32>,
-    packet_delay_writes: u32,
     /// Client facts delivered before this frame's callback and dropped after it.
     gameplay_facts: crate::GameplayFacts,
     controls: controls::ControlState,
@@ -125,6 +121,7 @@ pub(crate) struct State {
     presentation_epoch: Option<u64>,
     pub(crate) asset_files: std::collections::BTreeMap<String, Vec<u8>>,
     declared: Declared,
+    server_policy: Arc<crate::ServerPolicy>,
     layout: Option<HostLayout>,
     session: Arc<SessionData>,
     screens: ModScreens,
@@ -151,7 +148,6 @@ impl State {
                 .trap_on_grow_failure(true)
                 .build(),
             terrain: Default::default(),
-            local_terrain: None,
             pressed: false,
             label: None,
             exclusive: Default::default(),
@@ -168,9 +164,6 @@ impl State {
             camera_writes: 0,
             pending_camera: None,
             camera_delta: None,
-            packet_delay_ms: 0,
-            pending_packet_delay: None,
-            packet_delay_writes: 0,
             gameplay_facts: Default::default(),
             controls: controls::ControlState::new(settings),
             world: gameplay::WorldState::default(),
@@ -182,6 +175,7 @@ impl State {
             presentation_epoch: None,
             asset_files: Default::default(),
             declared,
+            server_policy: Arc::default(),
             layout: None,
             session: Arc::default(),
             screens: ModScreens::default(),
@@ -193,6 +187,59 @@ impl State {
             touch: Default::default(),
             clock: None,
         }
+    }
+}
+
+impl cinnabar::extension::hud::Host for State {
+    fn local_message(&mut self, text: String) -> Result<Result<(), String>> {
+        hud::local_message(self, text)
+    }
+    /// Stages the mod's retained surface; it publishes when the callback succeeds.
+    fn set_surface(&mut self, json: String) -> Result<Result<(), String>> {
+        hud::surface::set(self, json)
+    }
+
+    /// Patches the staged or committed surface's bindings and collection order.
+    fn update_surface(&mut self, json: String) -> Result<Result<(), String>> {
+        hud::surface::update(self, json)
+    }
+
+    fn read_viewport(&mut self) -> Result<Option<cinnabar::extension::hud::Viewport>> {
+        Ok(hud::surface::viewport(self))
+    }
+
+    fn measure_text(
+        &mut self,
+        text: String,
+        font: cinnabar::extension::hud::Font,
+    ) -> Result<Result<f32, String>> {
+        Ok(hud::surface::measure(self, &text, font))
+    }
+
+    fn set_hidden_elements(
+        &mut self,
+        elements: Vec<cinnabar::extension::hud::VanillaElement>,
+    ) -> Result<Result<(), String>> {
+        hud::surface::set_hidden(self, elements)
+    }
+
+    fn read_elements(
+        &mut self,
+    ) -> Result<Result<Vec<cinnabar::extension::hud::ElementState>, String>> {
+        Ok(hud::surface::elements(self))
+    }
+
+    /// Stages bounded plain text; nothing is published until the guest returns.
+    fn set_label(&mut self, text: String) -> Result<Result<(), String>> {
+        self.writes += 1;
+        if self.writes > MAX_IMPORT_WRITES {
+            bail!("HUD import budget exhausted");
+        }
+        if text.len() > MAX_LABEL_BYTES || text.chars().any(|c| c.is_control() || c == '§') {
+            return Ok(Err("label must be short plain text".into()));
+        }
+        self.pending = Some(text);
+        Ok(Ok(()))
     }
 }
 
@@ -263,6 +310,8 @@ enum InstanceStatus {
     Recovering,
     Cancelled,
     Revoked,
+    /// Stopped by the connected server's policy; the only stop that a later policy reverses.
+    ServerDisabled,
     Quarantined,
 }
 
@@ -296,8 +345,6 @@ impl Instance {
         state.motion.begin_frame();
         state.pending_camera = None;
         state.camera_delta = None;
-        state.pending_packet_delay = None;
-        state.packet_delay_writes = 0;
         state.environment.begin_frame();
         state.controls.begin_frame();
         state.render.begin_frame();
@@ -332,7 +379,6 @@ impl Instance {
         state.player_state.begin_frame();
         state.player_state.clear_presentation();
         state.motion.finish_frame();
-        state.world.mobs.clear();
         state.world.incoming.clear();
         state.controls.frame = crate::empty_controls();
         state.controls.scroll = crate::empty_scroll();
@@ -346,7 +392,6 @@ impl Instance {
         &mut self,
         pressed: bool,
         snapshot: Option<GameplaySnapshot>,
-        mobs: Vec<GameplayMob>,
         player_state: Option<PlayerStateSnapshot>,
         movement: Option<GameplayMovementSnapshot>,
         controls: crate::ControlFrame,
@@ -360,7 +405,6 @@ impl Instance {
             return Ok(());
         }
         let validation = gameplay::validate_snapshot(snapshot.as_ref())
-            .and_then(|()| gameplay::validate_mobs(snapshot.as_ref(), &mobs))
             .and_then(|()| gameplay::validate_movement(snapshot.as_ref(), movement.as_ref()))
             .and_then(|()| player_state::validate(player_state.as_ref()))
             .and_then(|()| controls::validate_frame(&controls));
@@ -382,7 +426,6 @@ impl Instance {
         state.snapshot = snapshot;
         state.motion.snapshot = movement;
         state.world.advance_command_window(snapshot_seconds);
-        state.world.mobs = mobs;
         state.player_state.set_snapshot(player_state)?;
         state.controls.frame = controls;
         state.controls.native_editing = std::mem::take(&mut state.controls.native_editing_next);
@@ -591,7 +634,7 @@ impl Instance {
 
     /// Revokes a running guest without reclassifying an existing trap as recoverable.
     pub(super) fn revoke(&mut self) {
-        if self.is_active() {
+        if self.is_active() || self.is_server_disabled() {
             self.quarantine();
             self.status = InstanceStatus::Revoked;
         }
@@ -622,8 +665,6 @@ impl Instance {
         state.world = gameplay::WorldState::default();
         state.camera_policy = camera::CameraPolicy::default();
         state.item_use_policy = item_use::ItemUsePolicy::default();
-        state.packet_delay_ms = 0;
-        state.pending_packet_delay = None;
         state.gameplay_facts = Default::default();
         state.pending_screens = None;
         state.screens = ModScreens::default();
@@ -723,9 +764,6 @@ impl Instance {
             .filter(|_| !blocked)
     }
 
-    pub(super) fn packet_delay_ms(&self) -> u32 {
-        self.store.data().packet_delay_ms
-    }
     pub(super) fn fullbright(&self) -> bool {
         self.store.data().environment.fullbright
     }
@@ -758,22 +796,6 @@ impl Instance {
     /// Vanilla elements the committed output hides.
     pub(super) fn hidden_hud_elements(&self) -> ui::mod_hud::HiddenElements {
         self.store.data().hud.hidden
-    }
-
-    /// Records the last laid-out HUD root and vanilla element states for later reads.
-    pub(super) fn observe_hud(
-        &mut self,
-        viewport: Option<ui::mod_hud::HudViewport>,
-        elements: ui::mod_hud::ElementStates,
-    ) {
-        let hud = &mut self.store.data_mut().hud;
-        hud.viewport = viewport.filter(|viewport| viewport.valid());
-        hud.elements = elements.map(ui::mod_hud::ElementState::sanitized);
-    }
-
-    /// Records where the host last laid out this mod's open panel, for `panel.read-layout`.
-    pub(super) fn observe_panel_layout(&mut self, layout: Option<ui::mod_hud::PanelLayout>) {
-        self.store.data_mut().controls.layout = layout.filter(|layout| layout.valid());
     }
 
     /// Installs the label metrics `measure-text` reads.
@@ -895,8 +917,8 @@ impl Instance {
         self.last_fuel
     }
 
-    /// Returns the granted complete movement input from the last callback completed in its frame.
-    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Returns the granted movement override from the last callback completed in its frame.
+    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.store
             .data()
             .world
@@ -933,6 +955,12 @@ impl Instance {
     /// report.
     pub(super) fn set_food_catalog(&mut self, food: Option<Arc<assets::RuntimeEquipmentCatalog>>) {
         self.store.data_mut().facts.set_food(food);
+    }
+
+    /// Installs the effects `facts.read-invisible-effects` reports. A suspended callback keeps the
+    /// list it started with, and the next one reads the new list.
+    pub(super) fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.store.data_mut().facts.set_invisible_effects(effects);
     }
 
     /// The installation's food table, which a replacement instance inherits.

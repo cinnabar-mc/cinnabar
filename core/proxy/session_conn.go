@@ -31,6 +31,7 @@ type sessionConn struct {
 	runtimeID  atomic.Uint64 // the player's runtime ID from the upstream StartGame
 
 	terminalDelivered atomic.Bool // a complete terminal frame reached the local transport
+	transferWritten   func()      // when set, runs once a Transfer message reached the local transport
 
 	writeMu sync.Mutex
 	pending []byte // the Batch frame being formed, kind byte included
@@ -146,9 +147,13 @@ func (session *sessionConn) WritePacketRaw(data []byte) error {
 		case packet.IDTransfer:
 			if transfer, ok := decodeSessionPacket(session.serverPool, data, 0, false).(*packet.Transfer); ok {
 				if _, err := transferAddress(transfer.Address, transfer.Port); err == nil {
-					return session.endLocked(bridgecontract.SessionKindTransfer, sessionTransfer{
+					err := session.endLocked(bridgecontract.SessionKindTransfer, sessionTransfer{
 						Address: transfer.Address, Port: transfer.Port, ReloadWorld: transfer.ReloadWorld,
 					})
+					if err == errSessionEnded && session.transferWritten != nil {
+						session.transferWritten()
+					}
+					return err
 				}
 			}
 		}

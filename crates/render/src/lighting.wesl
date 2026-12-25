@@ -35,11 +35,34 @@ fn cutout_mip_coverage(alpha: f32, threshold: f32) -> f32 {
 // Minification keeps mip coverage; magnification filters only the binary alpha contour.
 fn cutout_alpha_array(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32) -> CutoutSample {
     let limit = vec2<i32>(textureDimensions(image, 0)) - vec2(1);
-    return cutout_alpha_array_region(image, uv, layer, dx, dy, sampled, repeat_uv, threshold, vec4(vec2(0), limit));
+    return cutout_contour_array(image, uv, layer, dx, dy, sampled, repeat_uv, threshold, vec4(vec2(0), limit));
+}
+
+// Clearance from a texel's edge that covers nearest samplers snapping to 1/256 texel.
+const CUTOUT_SNAP_TEXELS: f32 = 1.0 / 128.0;
+
+// Whether the texel at `position` alone decides a pixel: both contour weights are then 0 or 1.
+fn cutout_inside_texel(position: vec2<f32>, footprint: vec2<f32>, bounds: vec4<i32>) -> bool {
+    let clearance = vec2(0.5) - abs(fract(position) - vec2(0.5));
+    let texel = vec2<i32>(floor(position));
+    return all(clearance >= footprint * 0.5 + vec2(CUTOUT_SNAP_TEXELS)) && all(texel >= bounds.xy) && all(texel <= bounds.zw);
+}
+
+// Equals `cutout_contour_array` without its reads inside a texel. `sampled` must be the nearest
+// level-zero texel of `image` at `uv`, which blended animation frames are not.
+fn cutout_alpha_array_region(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32, region: vec4<i32>) -> CutoutSample {
+    let size = vec2<f32>(textureDimensions(image, 0));
+    let texel_dx = dx * size;
+    let texel_dy = dy * size;
+    let bounds = select(region, vec4(vec2(0), vec2<i32>(size) - vec2(1)), repeat_uv);
+    if (max(length(texel_dx), length(texel_dy)) < 1.0 && cutout_inside_texel(uv * size, abs(texel_dx) + abs(texel_dy), bounds)) {
+        return CutoutSample(select(0.0, 1.0, sampled.a >= threshold), sampled);
+    }
+    return cutout_contour_array(image, uv, layer, dx, dy, sampled, repeat_uv, threshold, region);
 }
 
 // An authored face chart repeats its border texels, preserving contours inside that chart.
-fn cutout_alpha_array_region(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32, region: vec4<i32>) -> CutoutSample {
+fn cutout_contour_array(image: texture_2d_array<f32>, uv: vec2<f32>, layer: i32, dx: vec2<f32>, dy: vec2<f32>, sampled: vec4<f32>, repeat_uv: bool, threshold: f32, region: vec4<i32>) -> CutoutSample {
     let size = vec2<f32>(textureDimensions(image, 0));
     let texel_dx = dx * size;
     let texel_dy = dy * size;
@@ -107,6 +130,33 @@ struct LightmapUniform {
 }
 @group(1) @binding(0) var<uniform> world_lightmap: LightmapUniform;
 
+struct PointLightUniform {
+    enabled: vec4<f32>,
+    color: vec4<f32>,
+    sources: array<vec4<f32>, 8>,
+    strengths: array<vec4<f32>, 2>,
+}
+@group(1) @binding(2) var<uniform> world_point_light: PointLightUniform;
+
+// Returns the brightest smooth block-light level contributed by any source.
+fn point_light_block_level(position: vec3<f32>) -> f32 {
+    if (world_point_light.enabled.x < 0.5) { return 0.0; }
+    var result = 0.0;
+    for (var source_index = 0u; source_index < 8u; source_index += 1u) {
+        let source = world_point_light.sources[source_index];
+        let radius = source.w;
+        let intensity = world_point_light.strengths[source_index / 4u][source_index % 4u];
+        if (radius <= 0.0 || intensity <= 0.0) { continue; }
+        let to_light = source.xyz - position;
+        let distance_squared = dot(to_light, to_light);
+        if (distance_squared >= radius * radius) { continue; }
+        let distance_to_light = sqrt(max(distance_squared, 0.0));
+        let falloff = clamp(1.0 - distance_to_light / radius, 0.0, 1.0);
+        result = max(result, intensity * falloff * 15.0);
+    }
+    return result;
+}
+
 // Both nibbles address the same environment table in every ordinary world pass.
 fn light_colour(sample: u32) -> vec3<f32> {
     return world_lightmap.raw[sample & 255u].rgb;
@@ -140,6 +190,56 @@ fn terrain_light_colour(levels: vec2<f32>) -> vec3<f32> {
     );
 }
 
+fn point_light_tinted_extra(base: vec3<f32>, dynamic: vec3<f32>) -> vec3<f32> {
+    let extra = max(dynamic - base, vec3(0.0));
+    let tint_gamma = tint_to_gamma(vec4(world_point_light.color.rgb, 1.0)).rgb;
+    return clamp(base + extra * tint_gamma, vec3(0.0), vec3(1.0));
+}
+
+// Adds dynamic block light through the vanilla lightmap response. Existing sky
+// light and authored surface colors are preserved rather than directionally shaded.
+fn point_lit_terrain_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
+    let block_level = max(levels.x, point_light_block_level(position));
+    if (block_level <= levels.x) { return terrain_light_colour(levels); }
+    let base = terrain_light_colour(levels);
+    let dynamic = terrain_light_colour(vec2(block_level, levels.y));
+    return point_light_tinted_extra(base, dynamic);
+}
+
+// The first-person hand uses the raw table; interpolate only its new block-light range.
+fn point_lit_raw_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
+    let block_level = max(levels.x, point_light_block_level(position));
+    let block = u32(levels.x);
+    let sky = u32(levels.y);
+    let base = light_colour(block | (sky << 4u));
+    if (block_level <= levels.x) { return base; }
+    let lower = u32(floor(block_level));
+    let upper = min(lower + 1u, 15u);
+    let dynamic = mix(
+        light_colour(lower | (sky << 4u)),
+        light_colour(upper | (sky << 4u)),
+        fract(block_level),
+    );
+    return point_light_tinted_extra(base, dynamic);
+}
+
+// The Java-style hand path uses the byte-quantized table at integer light levels.
+fn point_lit_native_light_colour(levels: vec2<f32>, position: vec3<f32>) -> vec3<f32> {
+    let block_level = max(levels.x, point_light_block_level(position));
+    let block = u32(levels.x);
+    let sky = u32(levels.y);
+    let base = native_light_texel(block | (sky << 4u));
+    if (block_level <= levels.x) { return base; }
+    let lower = u32(floor(block_level));
+    let upper = min(lower + 1u, 15u);
+    let dynamic = mix(
+        native_light_texel(lower | (sky << 4u)),
+        native_light_texel(upper | (sky << 4u)),
+        fract(block_level),
+    );
+    return point_light_tinted_extra(base, dynamic);
+}
+
 // Actor constants use (sky, block)/16, without a half-texel bias.
 // Vanilla clamps 16*uv-.5 then interpolates the byte table in gamma.
 // Our shared table is transposed: block in the low nibble, sky in the high.
@@ -153,6 +253,35 @@ fn actor_light_colour(sample: u32) -> vec3<f32> {
         mix(native_light_texel(previous_block | (sky << 4u)), native_light_texel(block | (sky << 4u)), 0.5),
         0.5,
     );
+}
+
+// Dropped items keep actor-table sampling while gaining a fractional dynamic block level.
+fn point_lit_actor_light_colour(sample: u32, position: vec3<f32>) -> vec3<f32> {
+    let base = actor_light_colour(sample);
+    let block_level = point_light_block_level(position);
+    if (block_level <= f32(sample & 15u)) { return base; }
+    return actor_light_at_block_level(base, sample, block_level);
+}
+
+// Scale from vertex-lit to point-lit actor light; one, without table reads, where no light adds any.
+fn point_light_actor_gain(sample: u32, position: vec3<f32>) -> vec3<f32> {
+    let block_level = point_light_block_level(position);
+    if (block_level <= f32(sample & 15u)) { return vec3(1.0); }
+    let base = actor_light_colour(sample);
+    return actor_light_at_block_level(base, sample, block_level) / max(base, vec3(0.0001));
+}
+
+// Raises a sample's actor light, `base`, to a brighter fractional block level.
+fn actor_light_at_block_level(base: vec3<f32>, sample: u32, block_level: f32) -> vec3<f32> {
+    let sky = (sample >> 4u) & 15u;
+    let lower = u32(floor(block_level));
+    let upper = min(lower + 1u, 15u);
+    let dynamic = mix(
+        actor_light_colour(lower | (sky << 4u)),
+        actor_light_colour(upper | (sky << 4u)),
+        fract(block_level),
+    );
+    return point_light_tinted_extra(base, dynamic);
 }
 
 // Ordinary Fancy Actor/Entity materials shade posed world normals in the
@@ -190,8 +319,15 @@ fn material_ambient_occlusion(ao: f32, flags: u32) -> f32 {
     return select(ao, 1.0, (flags & MATERIAL_DISABLE_AO_FLAG) != 0u);
 }
 
+// Vanilla coefficient of a component block's face, whose normal may leave the block axes.
+fn normal_shade(normal: vec3<f32>) -> f32 {
+    return length(normal * vec3(0.6, select(0.5, 1.0, normal.y > 0.0), 0.8));
+}
+
 fn material_face_shade(normal: vec3<f32>, emitting: bool, flags: u32) -> f32 {
-    return select(face_shade(normal, emitting), 1.0, (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u);
+    if (flags & MATERIAL_DISABLE_FACE_DIMMING_FLAG) != 0u { return 1.0; }
+    if (flags & MATERIAL_NORMAL_DIMMING_FLAG) != 0u { return normal_shade(normal); }
+    return face_shade(normal, emitting);
 }
 
 struct WorldAtmosphere {
@@ -199,6 +335,7 @@ struct WorldAtmosphere {
     sky_zenith_rain: vec4<f32>, sky_horizon_thunder: vec4<f32>,
     fog_color_start: vec4<f32>, fog_end_time: vec4<f32>,
     sunrise_band: vec4<f32>, sky_extra: vec4<f32>,
+    liquid_distance: vec4<f32>, fog_gamma: vec4<f32>,
 }
 @group(1) @binding(1) var<uniform> world_atmosphere: WorldAtmosphere;
 
@@ -213,7 +350,7 @@ fn world_distance_fog(colour: vec3<f32>, position: vec3<f32>, camera: vec3<f32>)
     return mix(colour, world_atmosphere.fog_color_start.rgb, world_fog_amount(position, camera));
 }
 
+// Fogs gamma RGB with the colour encoded once per atmosphere upload.
 fn actor_distance_fog(colour_gamma: vec3<f32>, position: vec3<f32>, camera: vec3<f32>) -> vec3<f32> {
-    let fog_gamma = tint_to_gamma(vec4(world_atmosphere.fog_color_start.rgb, 1.0)).rgb;
-    return mix(colour_gamma, fog_gamma, world_fog_amount(position, camera));
+    return mix(colour_gamma, world_atmosphere.fog_gamma.rgb, world_fog_amount(position, camera));
 }

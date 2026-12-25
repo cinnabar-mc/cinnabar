@@ -65,7 +65,7 @@ func TestJoinStageInterestsAndCompletionPrefixes(t *testing.T) {
 	for id, stage := range joinPacketStages {
 		t.Run(stage, func(t *testing.T) {
 			var logs bytes.Buffer
-			dialer := withJoinStages(minecraft.Dialer{}, slog.New(slog.NewTextHandler(&logs, nil)))
+			dialer := withJoinStages(t.Context(), minecraft.Dialer{}, slog.New(slog.NewTextHandler(&logs, nil)))
 			if !slices.Contains(dialer.PacketObserver.PacketIDs, id) || dialer.PacketFunc != nil {
 				t.Fatal("stage is missing from selective interests or enables legacy observation")
 			}
@@ -91,7 +91,7 @@ func TestJoinStageInterestsAndCompletionPrefixes(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			dialer := withJoinStages(minecraft.Dialer{}, slog.New(slog.NewTextHandler(&logs, nil)))
+			dialer := withJoinStages(t.Context(), minecraft.Dialer{}, slog.New(slog.NewTextHandler(&logs, nil)))
 			dialer.PacketObserver.Func(packet.Header{PacketID: packet.IDResourcePackClientResponse}, test.payload, nil, nil)
 			if got := strings.Contains(logs.String(), joinPacketStages[packet.IDResourcePackClientResponse]); got != test.logged {
 				t.Fatalf("completed response logged=%t, want %t", got, test.logged)
@@ -111,7 +111,7 @@ func TestSelectiveBudgetObservesRejectedLateMalformedOffers(t *testing.T) {
 			telemetry := newResourcePackAdmissionTelemetry(1, nil)
 			var logs bytes.Buffer
 			dialer := newUpstreamDialerForAdmission(dialerTestDownstream{protocol: minecraft.DefaultProtocol}, nil, nil, telemetry, false)
-			dialer = withJoinStages(withResourcePackAcquisitionBudget(dialer, budget), slog.New(slog.NewTextHandler(&logs, nil)))
+			dialer = withJoinStages(t.Context(), withResourcePackAcquisitionBudget(dialer, budget), slog.New(slog.NewTextHandler(&logs, nil)))
 			var seen atomic.Uint32
 			dialer.PacketFunc = func(h packet.Header, _ []byte, _, _ net.Addr) {
 				if h.PacketID != packet.IDResourcePacksInfo {
@@ -204,7 +204,7 @@ func TestProductionSelectiveObserversSkipStreamingBodies(t *testing.T) {
 					}
 				}
 			}
-			dialer = withJoinStages(withResourcePackAcquisitionBudget(dialer, budget), slog.New(slog.DiscardHandler))
+			dialer = withJoinStages(t.Context(), withResourcePackAcquisitionBudget(dialer, budget), slog.New(slog.DiscardHandler))
 			for _, id := range ids {
 				if slices.Contains(dialer.PacketObserver.PacketIDs, id) {
 					t.Fatalf("unrelated streaming ID %d selected by production observers", id)

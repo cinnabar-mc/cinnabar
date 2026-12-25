@@ -4,8 +4,8 @@
 use crate::queue_writes::ProfiledQueue as _;
 use bevy::render::{
     render_resource::{
-        Buffer, BufferDescriptor, BufferUsages, Origin3d, TexelCopyBufferLayout,
-        TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
+        Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages, Origin3d,
+        TexelCopyBufferLayout, TexelCopyTextureInfo, Texture, TextureAspect, TextureDescriptor,
     },
     renderer::{RenderDevice, RenderQueue},
 };
@@ -102,6 +102,57 @@ pub(crate) fn checked<T>(
     create: impl FnOnce() -> T,
 ) -> Option<T> {
     checked_with_owner(device, label, bytes, false, create)
+}
+
+/// Runs a multi-step build inside out-of-memory and validation error scopes on this thread,
+/// returning `None`, with the build's result dropped, when either captured an error.
+///
+/// A step that runs out of memory hands back an invalid handle, and passing that handle to a
+/// later step raises a validation error there rather than another out-of-memory one. Capturing
+/// both kinds makes the whole build fail as one unit, so no step's failure reaches the device's
+/// uncaptured error handler. Submit the build's command buffers only after this returns them.
+/// WebGPU reports errors asynchronously through Bevy's device error handler instead.
+pub(crate) fn fallible<T>(
+    device: &RenderDevice,
+    label: &str,
+    bytes: u64,
+    build: impl FnOnce() -> T,
+) -> Option<T> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let (validation, memory) = {
+        let gpu = device.wgpu_device();
+        let validation = gpu.push_error_scope(wgpu::ErrorFilter::Validation);
+        (
+            validation,
+            gpu.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
+        )
+    };
+    let result = build();
+    // Scopes pop innermost first.
+    #[cfg(not(target_arch = "wasm32"))]
+    let failed = {
+        let memory = bevy::tasks::block_on(memory.pop());
+        let validation = bevy::tasks::block_on(validation.pop());
+        if let Some(error) = &validation {
+            bevy::log::warn!(label, %error, "GPU build failed validation; skipping it");
+        }
+        memory.is_some() || validation.is_some()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let failed = {
+        let _ = device;
+        false
+    };
+    #[cfg(test)]
+    let failed = failed
+        || FAILURE
+            .with_borrow_mut(|hook| hook.as_mut().is_some_and(|hook| hook(label, bytes, false)));
+    if failed {
+        warn_once(label, bytes);
+        None
+    } else {
+        Some(result)
+    }
 }
 
 /// Whether failed growth makes a draw invalid or only loses spare capacity.
@@ -393,6 +444,37 @@ pub(crate) fn buffer(device: &RenderDevice, descriptor: &BufferDescriptor<'_>) -
         descriptor.size,
         || device.create_buffer(descriptor),
     )
+}
+
+/// Fills a buffer created mapped, then unmaps it; `None` when it has no mapping. A lost device
+/// raises no error on creation, so the missing mapping is its only sign.
+pub(crate) fn initialize(buffer: &Buffer, contents: &[u8]) -> Option<()> {
+    buffer
+        .get_mapped_range_mut(..)
+        .ok()?
+        .slice(..contents.len())
+        .copy_from_slice(contents);
+    buffer.unmap();
+    Some(())
+}
+
+/// Creates a nonempty initialized buffer, or `None` when memory runs out or the device is lost;
+/// `create_buffer_with_data` panics on both.
+pub(crate) fn initialized_buffer(
+    device: &RenderDevice,
+    init: &BufferInitDescriptor<'_>,
+) -> Option<Buffer> {
+    let buffer = buffer(
+        device,
+        &BufferDescriptor {
+            label: init.label,
+            size: (init.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT),
+            usage: init.usage,
+            mapped_at_creation: true,
+        },
+    )?;
+    initialize(&buffer, init.contents)?;
+    Some(buffer)
 }
 
 /// Checks terrain buffer creation before it can be copied, bound, or uploaded.

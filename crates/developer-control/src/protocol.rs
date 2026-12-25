@@ -5,9 +5,11 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{camera::CameraPath, recorder::Codec};
+use crate::camera::CameraPath;
+use video_encode::Codec;
 
-/// Bedrock view angles in degrees: yaw 0 faces +Z (south), pitch 90 looks straight down.
+/// Bedrock view angles in degrees: yaw 0 faces +Z (south), yaw 90 faces -X (west) and positive
+/// pitch looks down. The picture tilt in `state.view_tilt` has the opposite pitch sign.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Look {
     pub yaw: f32,
@@ -18,6 +20,52 @@ pub struct Look {
     /// Frames to turn over; zero snaps.
     #[serde(default)]
     pub frames: u32,
+}
+
+/// A target to aim at, so callers never supply a pitch sign. Exactly one selector is set.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LookAt {
+    /// Unique id of a tracked actor reported by the state snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_id: Option<i64>,
+    /// Absolute world target `[x, y, z]`, used when no actor id is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f32; 3]>,
+    /// Frames to turn over; zero snaps.
+    #[serde(default)]
+    pub frames: u32,
+}
+
+impl<'de> Deserialize<'de> for LookAt {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Wire {
+            #[serde(default)]
+            unique_id: Option<i64>,
+            #[serde(default)]
+            position: Option<[f32; 3]>,
+            #[serde(default)]
+            frames: u32,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        if wire.unique_id.is_some() == wire.position.is_some() {
+            return Err(serde::de::Error::custom(
+                "look_at needs exactly one of unique_id or position",
+            ));
+        }
+        if wire
+            .position
+            .is_some_and(|point| !point.into_iter().all(f32::is_finite))
+        {
+            return Err(serde::de::Error::custom("look_at position must be finite"));
+        }
+        Ok(Self {
+            unique_id: wire.unique_id,
+            position: wire.position,
+            frames: wire.frames,
+        })
+    }
 }
 
 /// Held movement: each axis in -1..=1 holds the bound key for that direction.
@@ -157,6 +205,67 @@ pub enum Condition {
     InventoryReady,
     /// No inventory request is waiting for the server's answer.
     InventorySettled,
+    /// `count` client ticks have run since the wait started.
+    Ticks { count: u32 },
+    /// The player's last simulated tick ended on the ground, or off it when `value` is false.
+    Grounded { value: bool },
+    /// The player's feet are at least `distance` blocks from where the wait started.
+    Moved { distance: f64 },
+    /// The player is in this dimension with no transfer in progress.
+    Dimension { id: i32 },
+    /// The player's health is known and inside the inclusive bounds, in half hearts.
+    Health {
+        #[serde(default)]
+        min: Option<f32>,
+        #[serde(default)]
+        max: Option<f32>,
+    },
+    /// The player's own slots hold at least `count` items whose identifier contains `matches`.
+    Item {
+        matches: String,
+        #[serde(default = "default_item_count")]
+        count: u32,
+    },
+    /// A retained message numbered above `after` contains `matches`; `state.chat_received` is the
+    /// number of the newest one.
+    Chat {
+        matches: String,
+        #[serde(default)]
+        after: u64,
+    },
+    /// The open server form's title or JSON contains `matches`.
+    Form {
+        #[serde(default)]
+        matches: String,
+    },
+}
+
+impl Condition {
+    /// Whether only the renderer-free client evaluates this condition.
+    #[must_use]
+    pub const fn renderer_free_only(&self) -> bool {
+        match self {
+            Self::ChunksLoaded { .. }
+            | Self::Screen { .. }
+            | Self::Entity { .. }
+            | Self::InWorld
+            | Self::CameraFinished
+            | Self::InventoryReady
+            | Self::InventorySettled => false,
+            Self::Ticks { .. }
+            | Self::Grounded { .. }
+            | Self::Moved { .. }
+            | Self::Dimension { .. }
+            | Self::Health { .. }
+            | Self::Item { .. }
+            | Self::Chat { .. }
+            | Self::Form { .. } => true,
+        }
+    }
+}
+
+fn default_item_count() -> u32 {
+    1
 }
 
 /// The cells of an open inventory screen that an [`InventoryClick`] can address.
@@ -201,6 +310,21 @@ pub struct InventoryClick {
     /// Shift-click: moves the stack to the other side of the screen.
     #[serde(default)]
     pub shift: bool,
+}
+
+/// How a [`Command::FormRespond`] answers a server form.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum FormAnswer {
+    /// Clicks a menu button by its zero-based index, counting buttons only.
+    Button { index: u32 },
+    /// Clicks a two-button dialog's first button, or its second when `accept` is false.
+    Confirm { accept: bool },
+    /// Submits a custom form with one entry per element, labels included; null keeps the
+    /// element's own value.
+    Submit { values: Vec<Value> },
+    /// Closes the form unanswered.
+    Close,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -249,6 +373,8 @@ pub enum Command {
     },
     Disconnect,
     Input(InputCommand),
+    /// Aims at an actor id or world coordinate; the client resolves the Bedrock angles.
+    LookAt(LookAt),
     /// Imports a skin image or pack through the same path as the Dressing Room file picker.
     ImportSkin {
         path: PathBuf,
@@ -305,14 +431,31 @@ pub enum Command {
     InventoryClick(InventoryClick),
     /// Reports the client's own view of the cursor, inventory and crafting grid.
     Inventory,
+    /// Answers or closes the open server form. `form_id` must be the one `state.form` reports, so
+    /// an answer meant for an earlier form is refused. Only the renderer-free client takes this;
+    /// the graphical client answers through its own pointer and keyboard input.
+    FormRespond {
+        form_id: u32,
+        answer: FormAnswer,
+    },
     /// Read-only timing and effective-setting observations for a diagnostic benchmark.
     BenchmarkState,
     WaitFor {
         condition: Condition,
         timeout_ms: Option<u64>,
+        /// Gives up after this many client ticks instead; only the renderer-free client counts
+        /// them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_ticks: Option<u32>,
     },
     Screenshot {
         path: PathBuf,
+    },
+    SampleScreen {
+        rect: [u8; 4],
+        min_delta: u8,
+        ticks: u32,
+        input: Option<InputCommand>,
     },
     RecordStart(RecordSettings),
     RecordStop,

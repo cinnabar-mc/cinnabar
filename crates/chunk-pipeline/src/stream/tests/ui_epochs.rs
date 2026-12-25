@@ -96,7 +96,7 @@ fn sixty_four_forms_replace_ui_deltas_without_capacity_fanout() {
 fn sixty_four_link_and_transition_deltas_preserve_local_mount_capacity() {
     let mut stream = form_stream();
     // Exercise capacity across bounded commit slices, independent of host speed.
-    stream.poll_budget = Duration::ZERO;
+    stream.budget.poll_budget = Duration::ZERO;
     let event = |sequence: u64| {
         let dimension = ((sequence - 1) / 2 % 2) as i32;
         if sequence.is_multiple_of(2) {

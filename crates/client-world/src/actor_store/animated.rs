@@ -1,6 +1,8 @@
 //! Supplies each tracked actor's authoritative state to the animation runtime.
+use assets::facts::entity::NativeEntityClass;
+use hashbrown::HashMap;
 use protocol_ids::Attribute;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue, GameModeUpdate};
 
@@ -98,6 +100,13 @@ impl AnimatedActor for ActorSnapshot {
 
     fn is_on_fire(&self) -> bool {
         ActorSnapshot::is_on_fire(self)
+    }
+
+    fn on_fire_time(&self) -> Option<u32> {
+        if self.entity_fact.native_class == NativeEntityClass::ThrownTrident {
+            return None;
+        }
+        self.status.on_fire_time()
     }
 
     fn is_sleeping(&self) -> bool {

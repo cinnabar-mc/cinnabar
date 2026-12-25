@@ -1,6 +1,9 @@
 use super::*;
 use semantic_input::{InputContext, PhysicalControl};
 
+mod far_terrain;
+mod frame_rate;
+
 use super::BindingId;
 use super::SettingId;
 #[test]
@@ -91,7 +94,7 @@ fn perspective_and_hotbar_can_share_a_key_across_remaps_reset_and_reload() {
 }
 
 #[test]
-fn chat_position_defaults_to_bottom_persists_and_resets_only_with_video() {
+fn chat_position_defaults_to_bottom_persists_and_resets_only_with_chat() {
     let mut settings = SettingsOptions::decode(br#"{"values":{}}"#).unwrap();
     assert!(!settings.chat_at_top());
     let index = SETTINGS_OPTIONS
@@ -101,19 +104,19 @@ fn chat_position_defaults_to_bottom_persists_and_resets_only_with_video() {
     settings.set(index, CHAT_POSITION_OPTION.max);
     let mut saved = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
     assert!(saved.chat_at_top());
-    saved.reset_group(SettingsGroup::Accessibility);
-    assert!(saved.chat_at_top());
     saved.reset_group(SettingsGroup::Video);
+    assert!(saved.chat_at_top());
+    saved.reset_group(SettingsGroup::Chat);
     assert!(!saved.chat_at_top());
 }
 
 #[test]
-fn existing_f_binding_survives_freelook_default() {
+fn existing_v_binding_survives_freelook_default() {
     let settings =
-        SettingsOptions::decode(br#"{"keys":{"key.drop":9,"key.inventory":12}}"#).unwrap();
+        SettingsOptions::decode(br#"{"keys":{"key.drop":25,"key.inventory":12}}"#).unwrap();
     assert_eq!(
         settings.named_key_control(BindingId::Drop),
-        Some(PhysicalControl::KeyboardUsage(9))
+        Some(PhysicalControl::KeyboardUsage(0x19))
     );
     assert_eq!(
         settings.named_key_control(BindingId::Inventory),
@@ -130,7 +133,7 @@ fn existing_f_binding_survives_freelook_default() {
 }
 
 #[test]
-fn freelook_defaults_to_f_and_remaps_to_mouse_across_reload() {
+fn freelook_defaults_to_v_and_remaps_to_mouse_across_reload() {
     let mut settings = SettingsOptions::default();
     let row = KEY_BINDINGS
         .iter()
@@ -138,7 +141,7 @@ fn freelook_defaults_to_f_and_remaps_to_mouse_across_reload() {
         .unwrap();
     assert_eq!(
         settings.key_control(row),
-        Some(PhysicalControl::KeyboardUsage(0x09))
+        Some(PhysicalControl::KeyboardUsage(0x19))
     );
     assert!(settings.remap(row, PhysicalControl::MouseButton(4)));
     let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -334,13 +337,13 @@ fn reset_restores_a_shared_default_without_changing_other_actions() {
 #[test]
 fn chat_settings_survive_reload_and_feed_the_chat_renderer() {
     let mut settings = SettingsOptions::default();
-    assert!(!settings.mentions_only_self());
+    assert!(settings.mentions_only_self());
     for (name, value) in [
         ("chat_font_size", 15),
         ("chat_line_spacing", 25),
         ("chat_color", 3),
         ("mentions_color", 2),
-        ("mentions_target", 1),
+        ("mentions_target", 0),
         ("chat_message_duration", 2),
     ] {
         settings.set(index(name), value);
@@ -350,7 +353,7 @@ fn chat_settings_survive_reload_and_feed_the_chat_renderer() {
     assert_eq!(restored.chat_line_padding(), 2.501);
     assert_eq!(restored.chat_color_code(), 'c');
     assert_eq!(restored.mentions_color_code(), 'b');
-    assert!(restored.mentions_only_self());
+    assert!(!restored.mentions_only_self());
     assert_eq!(restored.chat_lifetime(), 30.0);
 }
 
@@ -395,6 +398,38 @@ fn gamepad_remaps_reach_router_and_reset_independently() {
         restored.key_control(jump),
         SettingsOptions::default().key_control(jump)
     );
+}
+
+/// Untouched trigger rows follow the default layout; a saved row keeps the player's choice.
+#[test]
+fn trigger_rows_default_to_right_attack_and_left_use_and_keep_saved_choices() {
+    let trigger = |axis| {
+        Some(PhysicalControl::GamepadAxis {
+            axis,
+            direction: semantic_input::AxisDirection::Positive,
+        })
+    };
+    let (left, right) = (trigger(4), trigger(5));
+    for (saved, attack, use_item) in [
+        (r#"{"keys":{}}"#, right, left),
+        (r#"{"keys":{"gamepad:key.attack":773}}"#, right, left),
+        (
+            r#"{"keys":{"gamepad:key.attack":773,"gamepad:key.use":772}}"#,
+            right,
+            left,
+        ),
+        (
+            r#"{"keys":{"gamepad:key.attack":772,"gamepad:key.use":773}}"#,
+            left,
+            right,
+        ),
+    ] {
+        let settings = SettingsOptions::decode(saved.as_bytes()).unwrap();
+        for (id, expected) in [(BindingId::Attack, attack), (BindingId::Use, use_item)] {
+            let row = id.row(true).unwrap();
+            assert_eq!(settings.key_control(row), expected, "{id:?} in {saved}");
+        }
+    }
 }
 
 #[test]
@@ -503,6 +538,41 @@ fn always_sprint_defaults_off_and_persists_into_runtime_settings() {
     let legacy =
         SettingsOptions::decode(br#"{"values":{"keyboard_mouse_sensitivity":75}}"#).unwrap();
     assert!(!legacy.user_settings().gameplay.always_sprint);
+}
+
+#[test]
+fn touch_controls_opacity_defaults_clamps_persists_and_propagates_to_runtime_settings() {
+    let mut settings = SettingsOptions::default();
+    assert_eq!(
+        settings.user_settings().gameplay.touch_controls_opacity,
+        ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT
+    );
+    let opacity_index = index("touch_controls_opacity");
+    assert!(settings.set(opacity_index, 65));
+    let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(loaded.user_settings().gameplay.touch_controls_opacity, 65);
+    for (raw, expected) in [
+        (0, ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT),
+        (14, ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT),
+        (150, ui::MAX_TOUCH_CONTROLS_OPACITY_PERCENT),
+    ] {
+        let json = format!(r#"{{"values":{{"touch_controls_opacity":{raw}}}}}"#);
+        let bounded = SettingsOptions::decode(json.as_bytes()).unwrap();
+        assert_eq!(
+            bounded.user_settings().gameplay.touch_controls_opacity,
+            expected
+        );
+    }
+    let legacy = SettingsOptions::decode(br#"{"values":{"touch_sensitivity":75}}"#).unwrap();
+    assert_eq!(
+        legacy.user_settings().gameplay.touch_controls_opacity,
+        ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT
+    );
+    assert!(
+        crate::menu::settings_options::layout::SettingPanel::Touch
+            .options()
+            .any(|option| option.id == SettingId::TouchControlsOpacity)
+    );
 }
 
 #[test]
@@ -631,22 +701,34 @@ fn extra_large_ui_persists_and_resets() {
 }
 
 #[test]
-fn animations_default_to_bedrock_and_persist_both_choices() {
+fn animations_default_to_bedrock_112_and_persist_every_choice() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    let resolved = |settings: &SettingsOptions| {
+        let video = settings.user_settings().video;
+        (video.java_animations, video.combat_visuals)
+    };
     let mut settings = SettingsOptions::default();
     let index = index("animations");
     assert_eq!(settings.get(index), 1);
-    assert!(!settings.user_settings().video.java_animations);
-    for choice in [1, 0] {
-        settings.set(index, choice);
+    let default = (false, render_api::DEFAULT_COMBAT_VISUALS);
+    assert_eq!(resolved(&settings), default);
+    let choices = [
+        ("Java 1.7", (true, Legacy112)),
+        ("Bedrock 1.12", (false, Legacy112)),
+        ("Latest Bedrock", (false, Modern)),
+    ];
+    assert_eq!(super::ANIMATION_CHOICES.len(), choices.len());
+    for (choice, (label, expected)) in choices.into_iter().enumerate() {
+        assert_eq!(super::ANIMATION_CHOICES[choice].label, label);
+        settings.set(index, choice as i32);
         let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-        assert_eq!(loaded.get(index), choice);
-        assert_eq!(loaded.user_settings().video.java_animations, choice == 0);
+        assert_eq!(loaded.get(index), choice as i32);
+        assert_eq!(resolved(&loaded), expected, "{label}");
     }
     let untouched = SettingsOptions::decode(br#"{"values":{"gamma":40}}"#).unwrap();
-    assert!(!untouched.user_settings().video.java_animations);
-    settings.set(index, 0);
+    assert_eq!(resolved(&untouched), default);
     settings.reset_group(super::SettingsGroup::Video);
-    assert!(!settings.user_settings().video.java_animations);
+    assert_eq!(resolved(&settings), default);
 }
 
 /// Old toggle values retain their meaning, Minimal persists and Video reset restores Full.
@@ -680,24 +762,6 @@ fn view_bobbing_preserves_toggle_values_and_persists_minimal() {
 }
 
 #[test]
-fn animations_migrate_legacy_toggle_without_overriding_a_saved_selection() {
-    for (toggle, choice) in [(0, 1), (1, 0)] {
-        let legacy = serde_json::json!({ "values": { "java_animations": toggle } });
-        let loaded = SettingsOptions::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert_eq!(loaded.value(SettingId::Animations), choice);
-        assert_eq!(loaded.user_settings().video.java_animations, toggle != 0);
-        let saved = serde_json::to_value(&loaded).unwrap();
-        assert!(saved["values"].get("java_animations").is_none());
-        assert_eq!(saved["values"]["animations"], choice);
-        let selected = serde_json::json!({
-            "values": { "java_animations": toggle, "animations": toggle }
-        });
-        let loaded = SettingsOptions::decode(&serde_json::to_vec(&selected).unwrap()).unwrap();
-        assert_eq!(loaded.value(SettingId::Animations), toggle);
-    }
-}
-
-#[test]
 fn crosshair_preferences_persist_and_reset_without_changing_legacy_defaults() {
     use super::{INVERT_CROSSHAIR_OPTION, SettingsGroup, THIRD_PERSON_CROSSHAIR_OPTION};
     let mut options = SettingsOptions::decode(br#"{"values":{"gamma":40}}"#).unwrap();
@@ -712,93 +776,6 @@ fn crosshair_preferences_persist_and_reset_without_changing_legacy_defaults() {
     loaded.reset_group(SettingsGroup::Video);
     for option in [THIRD_PERSON_CROSSHAIR_OPTION, INVERT_CROSSHAIR_OPTION] {
         assert_eq!(loaded.value(option.id), option.default);
-    }
-}
-
-/// Returns the frame-rate limit applied by the loaded settings.
-fn limit(settings: &SettingsOptions) -> render_api::FrameRateLimit {
-    settings.user_settings().video.frame_rate_limit
-}
-
-/// Missing and unsupported FPS values use the default without becoming a one-FPS cap.
-#[test]
-fn frame_rate_missing_and_invalid_values_are_unlimited() {
-    use render_api::FrameRateLimit::Unlimited;
-
-    assert_eq!(limit(&SettingsOptions::default()), Unlimited);
-    for schema in [None, Some(SETTINGS_SCHEMA)] {
-        for value in [None, Some(0), Some(-1), Some(i32::MIN), Some(i32::MAX)] {
-            let mut saved = serde_json::json!({ "values": {} });
-            if let Some(schema) = schema {
-                saved["schema"] = schema.into();
-            }
-            if let Some(value) = value {
-                saved["values"]["max_framerate"] = value.into();
-            }
-            let settings = SettingsOptions::decode(&serde_json::to_vec(&saved).unwrap()).unwrap();
-            assert_eq!(limit(&settings), Unlimited, "{saved}");
-            assert_eq!(
-                settings.value(SettingId::MaxFramerate),
-                FRAME_RATE_UNLIMITED,
-                "{saved}"
-            );
-            let reloaded =
-                SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-            assert_eq!(limit(&reloaded), Unlimited, "{saved}");
-        }
-    }
-}
-
-#[test]
-fn choosing_unlimited_survives_saves_and_video_reset_restores_unlimited() {
-    use render_api::FrameRateLimit;
-    let mut settings = SettingsOptions::default();
-    assert!(!settings.set(SettingId::MaxFramerate.index(), FRAME_RATE_UNLIMITED));
-    assert!(settings.set(SettingId::MaxFramerate.index(), MIN_FIXED_FRAME_RATE));
-    assert!(settings.set(SettingId::MaxFramerate.index(), FRAME_RATE_UNLIMITED));
-    assert_eq!(limit(&settings), FrameRateLimit::Unlimited);
-    let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-    assert_eq!(limit(&loaded), FrameRateLimit::Unlimited);
-    loaded.set(SettingId::MaxFramerate.index(), MIN_FIXED_FRAME_RATE);
-    loaded.reset_group(SettingsGroup::Video);
-    assert_eq!(limit(&loaded), FrameRateLimit::Unlimited);
-}
-
-#[test]
-fn frame_rate_caption_names_caps_and_unlimited() {
-    let translate = |key: &str| format!("<{key}>");
-    assert_eq!(frame_rate_label(144, &translate), "144");
-    for value in [-1, 0, FRAME_RATE_UNLIMITED, i32::MAX] {
-        assert_eq!(
-            frame_rate_label(value, &translate),
-            "<options.framerateLimit.max>"
-        );
-    }
-}
-
-/// Every slider stop applies the selected limit and survives a settings round trip.
-#[test]
-fn frame_rate_slider_stops_cover_every_cap_and_unlimited() {
-    use render_api::FrameRateLimit::{Fixed, Unlimited};
-
-    let index = index("max_framerate");
-    let option = &SETTINGS_OPTIONS[index];
-    assert_eq!(option.min, MIN_FIXED_FRAME_RATE);
-    assert_eq!(frame_rate_limit(option.default), Unlimited);
-    assert_eq!(frame_rate_limit(option.max), Unlimited);
-    for fps in MIN_FIXED_FRAME_RATE..=FRAME_RATE_UNLIMITED {
-        let expected = if fps <= MAX_FIXED_FRAME_RATE {
-            Fixed(u16::try_from(fps).unwrap().try_into().unwrap())
-        } else {
-            Unlimited
-        };
-        let mut settings = SettingsOptions::default();
-        settings.set(index, fps);
-        assert_eq!(limit(&settings), expected);
-        let reloaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
-        assert_eq!(limit(&reloaded), expected);
-        settings.reset_group(SettingsGroup::Video);
-        assert_eq!(limit(&settings), render_api::FrameRateLimit::default());
     }
 }
 
@@ -903,23 +880,6 @@ fn custom_item_models_default_on_and_persist_both_states() {
         settings.user_settings().video.show_custom_item_models,
         ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS
     );
-}
-
-/// Far terrain stays off whatever an older build saved for it.
-#[test]
-fn saved_far_terrain_settings_do_not_enable_it() {
-    use render_api::far_terrain::FarTerrainMode;
-    for saved in [0, 1, 2] {
-        let bytes = format!(r#"{{"values":{{"far_terrain":{saved},"full_detail_distance":16}}}}"#);
-        let settings = super::SettingsOptions::decode(bytes.as_bytes()).unwrap();
-        let video = settings.user_settings().video;
-        assert_eq!(video.far_terrain, FarTerrainMode::Off);
-        assert!(
-            !video
-                .far_terrain
-                .enabled(64, render_api::far_terrain::DeviceTier::High)
-        );
-    }
 }
 
 #[test]

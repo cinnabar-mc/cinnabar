@@ -75,7 +75,7 @@ impl ModHost {
                 && previous.permissions == session.permissions
         });
         if !same_authority {
-            if self.is_active() || self.needs_drawing_restart() {
+            if self.is_admitted() || self.needs_drawing_restart() {
                 self.drawing_restart = DrawingRestart::Pending;
             }
             self.instance.revoke();
@@ -86,14 +86,21 @@ impl ModHost {
         self.instance.clear_drawing_world();
         self.drawing_session = Some(session);
         self.drawing_world_active = world_active;
-        let mut output_scope = session;
-        if !world_active {
-            output_scope.connection = 0;
-            output_scope.permissions = DrawingPermissions::default();
+        self.bind_output_scope();
+        true
+    }
+
+    /// Installs the output authority of the current fence, which a stopped guest has lost.
+    pub(crate) fn bind_output_scope(&mut self) {
+        let Some(mut scope) = self.drawing_session else {
+            return;
+        };
+        if !self.drawing_world_active {
+            scope.connection = 0;
+            scope.permissions = DrawingPermissions::default();
         }
         self.instance
-            .bind_drawing_policy(self.grants.for_drawing_session(output_scope), output_scope);
-        true
+            .bind_drawing_policy(self.grants.for_drawing_session(scope), scope);
     }
 
     /// Returns the fence used to admit callbacks and prepare an off-frame replacement.

@@ -298,23 +298,3 @@ pub struct ItemIconRef {
     pub texture_page: u16,
     pub uv: [u16; 4],
 }
-
-/// Shared local and remote presentation phase for an item action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ItemActionPhase {
-    Idle,
-    Windup {
-        elapsed_ticks: u16,
-    },
-    Active {
-        elapsed_ticks: u16,
-    },
-    Recover {
-        elapsed_ticks: u16,
-    },
-    UseHeld {
-        elapsed_ticks: u16,
-        duration_ticks: u16,
-    },
-    Cancelled,
-}

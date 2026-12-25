@@ -1,24 +1,21 @@
 use super::{MAX_IMPORT_WRITES, State, cinnabar};
 use crate::{
     CameraDelta, GameplayCameraPose, GameplayCameraRig, GameplayControlModes, GameplayFacts,
-    GameplayMob, GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot,
-    GameplayVector3, ModCue,
+    GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModCue,
 };
 use anyhow::{Result, bail, ensure};
 use mod_api::{
     MAX_CAMERA_DELTA_RADIANS, MAX_COMMAND_BYTES, MAX_COMMANDS_PER_FRAME, MAX_COMMANDS_PER_SECOND,
-    MAX_CUE_NAME_BYTES, MAX_CUE_VALUES, MAX_CUES_PER_FRAME, MAX_GAMEPLAY_MOBS,
-    MAX_GAMEPLAY_PLAYERS, MAX_INCOMING_CUES, MAX_MOB_RANGE_BLOCKS, MAX_MOB_TYPE_BYTES,
-    MAX_RIG_BACK_BLOCKS, MAX_RIG_FOV_DELTA_DEGREES, MAX_RIG_ROLL_RADIANS, MAX_RIG_SIDE_BLOCKS,
-    MAX_RIG_VERTICAL_BLOCKS,
+    MAX_CUE_NAME_BYTES, MAX_CUE_VALUES, MAX_CUES_PER_FRAME, MAX_INCOMING_CUES, MAX_RIG_BACK_BLOCKS,
+    MAX_RIG_FOV_DELTA_DEGREES, MAX_RIG_ROLL_RADIANS, MAX_RIG_SIDE_BLOCKS, MAX_RIG_VERTICAL_BLOCKS,
 };
 
-/// Mob input, the retained rig, and per-frame command and cue output.
+/// Retained movement output and rig, and per-frame command and cue output.
 #[derive(Default)]
 pub(super) struct WorldState {
-    /// Complete movement input from the last frame callback that completed in its frame.
-    pub movement_input: Option<crate::GameplayMovementInput>,
-    pending_movement_input: Option<crate::GameplayMovementInput>,
+    /// Movement override from the last frame callback that completed in its frame.
+    pub movement_input: Option<crate::GameplayMovementOverride>,
+    pending_movement_input: Option<crate::GameplayMovementOverride>,
     /// Sprint and sneak holds, retained like `movement_input`.
     pub movement_intents: Option<GameplayMovementIntents>,
     pending_movement_intents: Option<GameplayMovementIntents>,
@@ -28,7 +25,6 @@ pub(super) struct WorldState {
     /// The next commit cannot renew movement output: its callback started in an earlier frame
     /// or is `init`.
     hold: bool,
-    pub mobs: Vec<GameplayMob>,
     pub rig: Option<GameplayCameraRig>,
     pub commands: Vec<String>,
     pub cues: Vec<ModCue>,
@@ -53,7 +49,6 @@ impl WorldState {
             control_modes: None,
             pending_control_modes: None,
             hold: false,
-            mobs: self.mobs.clone(),
             rig: None,
             commands: Vec::new(),
             cues: Vec::new(),
@@ -91,7 +86,6 @@ impl WorldState {
         self.pending_control_modes = None;
         self.hold = false;
         self.polls = 0;
-        self.mobs.clear();
         self.commands.clear();
         self.cues.clear();
         self.pending_rig = None;
@@ -151,38 +145,6 @@ impl WorldState {
 
 fn finite(point: &GameplayVector3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
-}
-
-/// Mobs need a current snapshot and must lie within the published range of its eye.
-pub(super) fn validate_mobs(
-    snapshot: Option<&GameplaySnapshot>,
-    mobs: &[GameplayMob],
-) -> Result<()> {
-    if mobs.is_empty() {
-        return Ok(());
-    }
-    let Some(frame) = snapshot else {
-        bail!("mobs require a current gameplay frame");
-    };
-    ensure!(mobs.len() <= MAX_GAMEPLAY_MOBS, "too many gameplay mobs");
-    let range = MAX_MOB_RANGE_BLOCKS * MAX_MOB_RANGE_BLOCKS;
-    ensure!(
-        mobs.iter().all(|mob| {
-            let (dx, dy, dz) = (
-                mob.position.x - frame.eye.x,
-                mob.position.y - frame.eye.y,
-                mob.position.z - frame.eye.z,
-            );
-            finite(&mob.position)
-                && dx * dx + dy * dy + dz * dz <= range
-                && !mob.type_id.is_empty()
-                && mob.type_id.len() <= MAX_MOB_TYPE_BYTES
-                && mob.health.is_none_or(f32::is_finite)
-                && mob.max_health.is_none_or(f32::is_finite)
-        }),
-        "invalid gameplay mob"
-    );
-    Ok(())
 }
 
 fn rig_valid(rig: &GameplayCameraRig) -> bool {
@@ -254,19 +216,12 @@ pub(super) fn incoming(cues: Vec<ModCue>) -> Vec<ModCue> {
 /// Rejects malformed host frames before granting a guest any access to them.
 pub(super) fn validate_snapshot(snapshot: Option<&GameplaySnapshot>) -> Result<()> {
     let Some(frame) = snapshot else { return Ok(()) };
-    let finite =
-        |point: &GameplayVector3| point.x.is_finite() && point.y.is_finite() && point.z.is_finite();
-    ensure!(
-        frame.players.len() <= MAX_GAMEPLAY_PLAYERS,
-        "too many gameplay players"
-    );
     ensure!(
         finite(&frame.eye)
             && frame.yaw.is_finite()
             && frame.pitch.is_finite()
             && frame.frame_seconds.is_finite()
-            && (0.0..=1.0).contains(&frame.frame_seconds)
-            && frame.players.iter().all(|player| finite(&player.position)),
+            && (0.0..=1.0).contains(&frame.frame_seconds),
         "invalid gameplay pose or frame duration"
     );
     Ok(())
@@ -275,7 +230,9 @@ pub(super) fn validate_snapshot(snapshot: Option<&GameplaySnapshot>) -> Result<(
 /// Rejects non-finite client facts before any guest can read them.
 pub(super) fn validate_facts(facts: &GameplayFacts) -> Result<()> {
     ensure!(
-        facts.movement_input.is_none_or(valid_movement_input),
+        facts
+            .movement_input
+            .is_none_or(|input| valid_axis(input.right) && valid_axis(input.forward)),
         "invalid movement input axes"
     );
     ensure!(
@@ -284,8 +241,7 @@ pub(super) fn validate_facts(facts: &GameplayFacts) -> Result<()> {
             && camera.pitch.is_finite())
             && facts
                 .damage_shake
-                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite())
-            && facts.relayed_position.as_ref().is_none_or(finite),
+                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite()),
         "invalid gameplay facts"
     );
     Ok(())
@@ -324,10 +280,10 @@ impl cinnabar::extension::gameplay::Host for State {
         Ok(Ok(self.gameplay_facts.movement_input.filter(|_| owned)))
     }
 
-    /// Stages a complete, bounded control vector; omission restores ordinary input.
+    /// Stages bounded axis replacements and button holds; omission restores ordinary input.
     fn set_movement_input(
         &mut self,
-        input: Option<crate::GameplayMovementInput>,
+        input: Option<crate::GameplayMovementOverride>,
     ) -> Result<Result<(), String>> {
         self.motion.write()?;
         if !self.grants.movement {
@@ -340,7 +296,12 @@ impl cinnabar::extension::gameplay::Host for State {
         {
             return Ok(Err("movement input requires focused gameplay".into()));
         }
-        if input.is_some_and(|input| !valid_movement_input(input)) {
+        if input.is_some_and(|input| {
+            ![input.right, input.forward]
+                .into_iter()
+                .flatten()
+                .all(valid_axis)
+        }) {
             return Ok(Err("movement axes must be finite and within -1..1".into()));
         }
         self.world.pending_movement_input = input;
@@ -380,7 +341,14 @@ impl cinnabar::extension::gameplay::Host for State {
     fn read_movement(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::MovementSnapshot>, String>> {
-        Ok(read_movement(self)?.map(|value| value.map(Into::into)))
+        self.gameplay_reads += 1;
+        if self.gameplay_reads > MAX_IMPORT_WRITES {
+            bail!("gameplay read budget exhausted");
+        }
+        if !self.grants.movement {
+            return Ok(Err("movement capability denied".into()));
+        }
+        Ok(Ok(self.motion.snapshot.map(Into::into)))
     }
 
     fn cancel_jump(&mut self) -> Result<Result<(), String>> {
@@ -408,33 +376,6 @@ impl cinnabar::extension::gameplay::Host for State {
             ));
         }
         self.motion.pending_jump = true;
-        Ok(Ok(()))
-    }
-
-    /// The feet position the client last relayed to the server, in a connected world.
-    fn read_relayed_position(&mut self) -> Result<Result<Option<GameplayVector3>, String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        Ok(Ok(self.gameplay_facts.relayed_position))
-    }
-
-    fn set_packet_delay(&mut self, delay_ms: u32) -> Result<Result<(), String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        if delay_ms > mod_api::MAX_PACKET_DELAY_MS {
-            return Ok(Err("packet delay exceeds the capability limit".into()));
-        }
-        self.pending_packet_delay = Some(delay_ms);
         Ok(Ok(()))
     }
 
@@ -556,21 +497,18 @@ impl cinnabar::extension::gameplay::Host for State {
             .filter(|_| self.snapshot.is_some())))
     }
 
+    /// The current input-owned eye pose and frame duration, under players or terrain authority.
     fn read_frame(
         &mut self,
     ) -> Result<Result<Option<cinnabar::extension::gameplay::Snapshot>, String>> {
-        Ok(read_frame(self)?.map(|value| value.map(Into::into)))
-    }
-
-    fn read_mobs(&mut self) -> Result<Result<Vec<GameplayMob>, String>> {
         self.gameplay_reads += 1;
         if self.gameplay_reads > MAX_IMPORT_WRITES {
             bail!("gameplay read budget exhausted");
         }
-        if !self.grants.entities {
-            return Ok(Err("entities capability denied".into()));
+        if !(self.grants.players || self.grants.terrain) {
+            return Ok(Err("local pose capability denied".into()));
         }
-        Ok(Ok(self.world.mobs.clone()))
+        Ok(Ok(self.snapshot.clone().map(Into::into)))
     }
 
     fn set_camera_rig(&mut self, rig: Option<GameplayCameraRig>) -> Result<Result<(), String>> {
@@ -653,45 +591,11 @@ impl cinnabar::extension::gameplay::Host for State {
     }
 }
 
-/// Reads the bounded, grant-filtered host snapshot before selecting a guest record shape.
-pub(super) fn read_frame(state: &mut State) -> Result<Result<Option<GameplaySnapshot>, String>> {
-    state.gameplay_reads += 1;
-    if state.gameplay_reads > MAX_IMPORT_WRITES {
-        bail!("gameplay read budget exhausted");
-    }
-    if !(state.grants.players || state.grants.terrain) {
-        return Ok(Err("local pose capability denied".into()));
-    }
-    let mut snapshot = state.snapshot.clone();
-    if !state.grants.players
-        && let Some(frame) = snapshot.as_mut()
-    {
-        frame.players.clear();
-    }
-    Ok(Ok(snapshot))
-}
-
-/// Reads walking facts with the same authority and allowance for every guest generation.
-pub(super) fn read_movement(
-    state: &mut State,
-) -> Result<Result<Option<GameplayMovementSnapshot>, String>> {
-    state.gameplay_reads += 1;
-    if state.gameplay_reads > MAX_IMPORT_WRITES {
-        bail!("gameplay read budget exhausted");
-    }
-    if !state.grants.movement {
-        return Ok(Err("movement capability denied".into()));
-    }
-    Ok(Ok(state.motion.snapshot))
-}
-
 #[cfg(test)]
 #[path = "gameplay_tests.rs"]
 mod tests;
 
-/// Accepts only bounded finite control lanes, including neutral and diagonal input.
-fn valid_movement_input(input: crate::GameplayMovementInput) -> bool {
-    [input.right, input.forward]
-        .iter()
-        .all(|axis| axis.is_finite() && (-1.0..=1.0).contains(axis))
+/// Accepts only a finite walking axis within -1..1.
+fn valid_axis(axis: f32) -> bool {
+    axis.is_finite() && (-1.0..=1.0).contains(&axis)
 }

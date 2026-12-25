@@ -102,7 +102,7 @@ fn all_worn_slots_keep_dye_and_glint_with_legacy_precedence_over_java() {
                                 }
                             );
                             assert_eq!(layer.submission.material.glint.profile, profile);
-                            assert_eq!(layer.submission.material.color_mask, legacy && leather);
+                            assert_eq!(layer.submission.material.color_mask, leather);
                             assert_eq!(
                                 layer.submission.tint,
                                 if leather {
@@ -113,7 +113,7 @@ fn all_worn_slots_keep_dye_and_glint_with_legacy_precedence_over_java() {
                             );
                             assert_eq!(
                                 layer.submission.material.kind,
-                                if legacy && enchanted {
+                                if enchanted {
                                     assets::EntityRenderMaterial::Glint
                                 } else {
                                     assets::EntityRenderMaterial::Default
@@ -158,7 +158,7 @@ fn controller_pack(suppressed: bool) -> Vec<(Box<str>, Vec<u8>)> {
         controller["overlay_color"] = serde_json::json!({"r":0.2,"g":0.3,"b":0.8,"a":0.7});
     }
     files.push(("render_controllers/fixture.json".into(),serde_json::to_vec(&serde_json::json!({"format_version":"1.8.0","render_controllers":{"controller.render.fixture":controller}})).unwrap()));
-    files.push(("materials/fixture.material".into(),serde_json::to_vec(&serde_json::json!({"materials":{"fixture_hidden:entity_alphatest":{"-defines":["USE_OVERLAY"]}}})).unwrap()));
+    files.push(("materials/fixture.material".into(),serde_json::to_vec(&serde_json::json!({"materials":{"version":"1.0.0","fixture_hidden:entity_alphatest":{"-defines":["USE_OVERLAY"]}}})).unwrap()));
     files
 }
 
@@ -348,26 +348,14 @@ fn worn_dissolve_layers_reject_owner_hurt_after_authored_style_and_combat() {
                             let legacy = profile == CombatVisuals::Legacy112;
                             assert_eq!(
                                 worn.material.kind,
-                                if legacy && enchanted && !authored_state {
+                                if enchanted && !authored_state {
                                     Glint
-                                } else if legacy {
+                                } else {
                                     kind
-                                } else {
-                                    Ordinary
                                 }
                             );
-                            assert_eq!(
-                                worn.material.state,
-                                if legacy {
-                                    selected.material_state
-                                } else {
-                                    None
-                                }
-                            );
-                            assert_eq!(
-                                worn.material.dissolve_multiplier,
-                                if legacy { alpha } else { 1.0 }
-                            );
+                            assert_eq!(worn.material.state, selected.material_state);
+                            assert_eq!(worn.material.dissolve_multiplier, alpha);
                             assert_eq!(worn.material.color_mask, legacy && authored_state);
                             assert_eq!(
                                 worn.tint,
@@ -382,35 +370,24 @@ fn worn_dissolve_layers_reject_owner_hurt_after_authored_style_and_combat() {
                                 worn.material.glint,
                                 render_model::ActorGlint {
                                     profile,
-                                    time_seconds: if legacy {
-                                        (rig.completed_tick as f32 + 0.5)
-                                            * simulation_clock::TICK_DURATION.as_secs_f32()
-                                    } else {
-                                        0.0
-                                    },
+                                    time_seconds: (rig.completed_tick as f32 + 0.5)
+                                        * simulation_clock::TICK_DURATION.as_secs_f32(),
                                     ..Default::default()
                                 }
                             );
-                            let expected_overlay = if legacy {
-                                if kind == Ordinary {
-                                    if inherits_owner_overlay {
-                                        body.overlay_rgba8
-                                    } else {
-                                        render_model::pack_overlay_rgba8(selected.overlay)
-                                    }
-                                } else {
-                                    0
-                                }
-                            } else if java {
+                            let inherits = if legacy { inherits_owner_overlay } else { java };
+                            let expected_overlay = if kind != Ordinary {
+                                0
+                            } else if inherits {
                                 body.overlay_rgba8
                             } else {
-                                0
+                                render_model::pack_overlay_rgba8(selected.overlay)
                             };
                             assert_eq!(
                                 worn.overlay_rgba8, expected_overlay,
                                 "material {material}, authored state {authored_state}, authored overlay {overlay:?}, enchanted {enchanted}, Java {java}, profile {profile:?}"
                             );
-                            let suppressed = legacy && kind != Ordinary;
+                            let suppressed = kind != Ordinary;
                             assert_eq!(worn.material.allows_overlay(), !suppressed);
                             assert_eq!(
                                 worn.material.gpu_word()
@@ -422,9 +399,9 @@ fn worn_dissolve_layers_reject_owner_hurt_after_authored_style_and_combat() {
                                 worn.material.gpu_word()
                                     & assets::EntityRenderMaterialState::AUTHORED
                                     != 0,
-                                legacy && authored_state
+                                authored_state
                             );
-                            if legacy && kind != Ordinary {
+                            if suppressed {
                                 assert_eq!(
                                     render_api::fancy_actor_shade(
                                         [0.0, 1.0, 0.0],
@@ -437,6 +414,65 @@ fn worn_dissolve_layers_reject_owner_hurt_after_authored_style_and_combat() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Leather whose controller names no authored state still masks its dye, or its straps are cut out.
+#[test]
+fn stateless_leather_controllers_keep_the_dye_mask_in_both_profiles() {
+    let (mut runtime, _) = pack_runtime(worn_style_pack("armor_leather", [0.0; 4], false));
+    let mut body = player_body(&mut runtime);
+    body.overlay_rgba8 = render_model::pack_overlay_rgba8(BEDROCK_112.hurt_overlay);
+    let items = session_items(
+        vec![(
+            "test:crown",
+            protocol::ItemComponents {
+                wearable_slot: Some("slot.armor.head".into()),
+                ..Default::default()
+            },
+        )],
+        vec![],
+    );
+    runtime.set_session_items(Some(&items), None, Vec::new());
+    let owner = owner();
+    let names = [Box::<str>::from("head")];
+    let rig = owner_rig(&owner, &names, 7);
+    for enchanted in [false, true] {
+        let helmet = stack("test:crown", true, enchanted);
+        let tint = pack_tint(helmet.dye_rgb.unwrap());
+        let input = ActorEquipmentInput {
+            armor: [Some(helmet), None, None, None],
+            ..Default::default()
+        };
+        for profile in [CombatVisuals::Modern, CombatVisuals::Legacy112] {
+            let layers = runtime
+                .layers_for_profile(
+                    &body,
+                    &input,
+                    profile,
+                    Some(EquipmentAnimation {
+                        owner: &owner,
+                        rig: &rig,
+                        frame_alpha: 0.5,
+                        delta_seconds: 0.025,
+                    }),
+                )
+                .layers;
+            assert_eq!(layers.len(), 1);
+            let worn = &layers[0].submission;
+            assert_eq!(worn.material.state, None);
+            assert!(worn.material.color_mask, "{profile:?}, {enchanted}");
+            assert_eq!(worn.tint, tint);
+            assert_eq!(
+                worn.material.kind == assets::EntityRenderMaterial::Glint,
+                enchanted
+            );
+            assert_eq!(
+                worn.overlay_rgba8 != 0,
+                profile == CombatVisuals::Legacy112,
+                "modern worn leather takes no hurt overlay"
+            );
         }
     }
 }

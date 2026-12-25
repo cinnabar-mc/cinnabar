@@ -58,6 +58,26 @@ const RAW_IDS: RawBlockIds = RawBlockIds {
 };
 const RAW_BIOMES: RawBiomeIds = RawBiomeIds { default_biome: 0 };
 
+/// Solves `bounds` whole with fresh worker buffers.
+fn solve_light(
+    blocks: &impl LightBlockAccess,
+    prior: &impl LightReadAccess,
+    bounds: LightBounds,
+    generation: u64,
+    profile: DimensionLightProfile,
+    limits: SolverLimits,
+) -> Result<LightSolveOutput, LightSolveError> {
+    world::solve_light_full_with_scratch(
+        blocks,
+        prior,
+        bounds,
+        generation,
+        profile,
+        limits,
+        &mut world::LightSolverScratch::default(),
+    )
+}
+
 fn test_decode_ids() -> super::DecodeIds {
     WorldStream::new(WorldBootstrap {
         dimension: 0,
@@ -101,7 +121,7 @@ fn level_chunk_bytes_submit_moves_backing_allocation_into_decode_job() {
     let Some(QueuedDecodeJob {
         job: DecodeJob::InlineLevelChunk { payload, .. },
         ..
-    }) = stream.pending_decode.front()
+    }) = stream.decode.pending_decode.front()
     else {
         panic!("inline LevelChunk must enqueue one decode job")
     };
@@ -438,7 +458,7 @@ fn block_entity_runtime_id(name: &str) -> u32 {
 }
 
 /// Gives synthetic artwork the pinned registry's state and hash identities: cubes, except
-/// model-only block-entity backings, which are models so their admitted geometry matches.
+/// model-only block-entity backings, which are models.
 fn block_entity_visual_assets() -> RuntimeAssets {
     let visual = BlockVisual {
         native_material: assets::native_material::NativeMaterialFacts::Unresolved,
@@ -600,9 +620,9 @@ fn requested_block_entity_sub_chunk_event(
 
 /// Runs one poll's commit pass after its deadline: light work plus its one heavy step.
 fn apply_spent_slice(stream: &mut WorldStream) {
-    stream.poll_deadline = Some(Instant::now());
-    stream.polling = true;
-    stream.poll_heavy_guarantee = true;
+    stream.budget.poll_deadline = Some(Instant::now());
+    stream.budget.polling = true;
+    stream.budget.poll_heavy_guarantee = true;
     stream.apply_ready();
 }
 
@@ -624,8 +644,8 @@ fn worker_block_batch(chunk_x: i32, network_id: u32) -> WorldEvent {
 fn complete_pending_decode_jobs(stream: &mut WorldStream) {
     loop {
         stream.promote_deferred_ingress();
-        let Some(job) = stream.pending_decode.pop_front() else {
-            if !settle_ready_commits(stream) || stream.pending_decode.is_empty() {
+        let Some(job) = stream.decode.pending_decode.pop_front() else {
+            if !settle_ready_commits(stream) || stream.decode.pending_decode.is_empty() {
                 break;
             }
             continue;
@@ -879,6 +899,7 @@ mod column_admission;
 mod entity_occlusion;
 mod environment_admission;
 mod environment_sampling;
+mod eviction_neighbours;
 mod far_summaries;
 mod forced_remesh;
 mod full_detail;

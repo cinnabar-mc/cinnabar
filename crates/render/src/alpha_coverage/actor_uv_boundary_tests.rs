@@ -1,5 +1,6 @@
 use crate::{actor_raster, gpu_snapshot};
 use bevy::math::{Mat4, Vec3, Vec4};
+use wgpu::util::DeviceExt;
 
 const CHART_TEXTURE_SIDE: u32 = 48;
 const CHART_START_X: [u32; 2] = [18, 4];
@@ -26,15 +27,13 @@ fn actor_cutout_does_not_draw_artwork_outside_a_transparent_face_region() {
         return;
     };
     let plane = transparent_region_plane();
-    let material = render_model::ActorMaterial {
-        state: Some(assets::EntityRenderMaterialState {
-            alpha_test: true,
-            cull: false,
-            depth_write: true,
-            ..Default::default()
-        }),
+    let material = crate::actor::test_material::TestMaterial {
+        alpha_test: true,
+        cull: false,
+        depth_write: true,
         ..Default::default()
-    };
+    }
+    .material(assets::EntityRenderMaterial::Default);
     for below in [false, true] {
         let raster = |texels| {
             actor_raster::raster_material_with_state(
@@ -131,15 +130,13 @@ fn raster_chart(
     coverage: bool,
     texels: &[[u8; 4]],
 ) -> Vec<u8> {
-    let material = render_model::ActorMaterial {
-        state: Some(assets::EntityRenderMaterialState {
-            alpha_test: true,
-            cull: true,
-            depth_write: true,
-            ..Default::default()
-        }),
+    let material = crate::actor::test_material::TestMaterial {
+        alpha_test: true,
+        cull: true,
+        depth_write: true,
         ..Default::default()
-    };
+    }
+    .material(assets::EntityRenderMaterial::Default);
     let sign = if below { -1.0 } else { 1.0 };
     let clip = Mat4::from_cols(
         Vec4::new(0.75, 0.16, 0.0, 0.35),
@@ -157,13 +154,12 @@ fn raster_chart(
         plane,
         material,
         actor_raster::RasterScene {
-            clip_from_world: clip,
+            view: &gpu_snapshot::view(clip, Vec3::ZERO),
             world_from_actor: [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
-            camera_position: Vec3::ZERO,
             texture_size: [CHART_TEXTURE_SIDE; 2],
             texels,
         },
@@ -299,4 +295,175 @@ fn actor_coverage_preserves_transparent_side_of_interior_contours() {
             "valid coverage must extend across an interior alpha contour"
         );
     }
+}
+
+/// Without coverage state the raw output shows whether an uncovered texel was still shaded.
+#[test]
+fn actor_zero_coverage_texels_return_before_shading() {
+    let Some(gpu) =
+        gpu_snapshot::Gpu::for_fixture("actor_zero_coverage_texels_return_before_shading")
+    else {
+        return;
+    };
+    let material = crate::actor::test_material::TestMaterial {
+        alpha_test: true,
+        cull: false,
+        depth_write: true,
+        ..Default::default()
+    }
+    .material(assets::EntityRenderMaterial::Default);
+    let center = |alpha| {
+        // A solid white overlay lights every shaded pixel, whatever its texel.
+        let pixels = actor_raster::raster_material_with_state(
+            &gpu,
+            &actor_raster::cube([16, 0, 16], true, false),
+            material,
+            false,
+            [[255, 0, 0, alpha]; 2],
+            false,
+            false,
+            0,
+            u32::MAX,
+            0,
+            &[super::SHADER_DEF],
+            gpu_snapshot::RasterState::default(),
+        );
+        let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+        pixels.as_chunks::<4>().0[side / 2 * side + side / 2]
+    };
+    assert_eq!(center(255), [255; 4], "covered texels are shaded");
+    assert_eq!(center(0), [0; 4], "uncovered texels are not");
+}
+
+const CONTOUR_TEXTURE_SIDE: u32 = 16;
+/// Each cell of the comparison grid draws one magnification and addressing mode.
+const CONTOUR_CELL_SIDE: u32 = gpu_snapshot::SNAPSHOT_SIDE / 4;
+
+/// Compares both coverage paths around a texel corner, from 0.9 to 0.007 texels per pixel.
+/// Red marks a difference, green a pixel decided by one texel and blue partial coverage.
+fn contour_comparison(gpu: &gpu_snapshot::Gpu) -> Vec<[u8; 4]> {
+    let texels: Vec<u8> = (0..CONTOUR_TEXTURE_SIDE * CONTOUR_TEXTURE_SIDE)
+        .flat_map(|index| {
+            let (x, y) = (index % CONTOUR_TEXTURE_SIDE, index / CONTOUR_TEXTURE_SIDE);
+            let alpha = [0, 127, 128, 255][((x * 5 + y * 3 + x * y) % 4) as usize];
+            [x as u8 * 16, y as u8 * 16, 255, alpha]
+        })
+        .collect();
+    let image = gpu
+        .device
+        .create_texture_with_data(
+            &gpu.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("cutout contour comparison"),
+                size: wgpu::Extent3d {
+                    width: CONTOUR_TEXTURE_SIDE,
+                    height: CONTOUR_TEXTURE_SIDE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &texels,
+        )
+        .create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+    let sampler = gpu.device.create_sampler(&Default::default());
+    let mut source = crate::shader_source::standalone(include_str!("../lighting.wesl"), &[]);
+    source.push_str(&format!(
+        r#"
+@group(0) @binding(0) var contour_image: texture_2d_array<f32>;
+@group(0) @binding(1) var contour_sampler: sampler;
+@vertex fn contour_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {{
+    return vec4(vec2(f32((index << 1u) & 2u), f32(index & 2u)) * 2.0 - vec2(1.0), 0.5, 1.0);
+}}
+@fragment fn contour_fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {{
+    let cell = vec2<u32>(position.xy) / {CONTOUR_CELL_SIDE}u;
+    let local = position.xy % f32({CONTOUR_CELL_SIDE}) - vec2(f32({CONTOUR_CELL_SIDE}) * 0.5);
+    let texels_per_pixel = 0.9 / exp2(f32(cell.x * 2u + (cell.y & 1u)));
+    let repeat_uv = cell.y >= 2u;
+    let side = f32({CONTOUR_TEXTURE_SIDE});
+    // A diagonal stretch is minified along dx while spanning under a texel on each axis.
+    let stretched = cell.x == 0u && (cell.y & 1u) == 0u;
+    let dx = select(vec2(0.97, 0.24), vec2(0.97, 0.97), stretched) * texels_per_pixel / side;
+    let dy = select(vec2(-0.24, 0.97), vec2(-0.02, 0.02), stretched) * texels_per_pixel / side;
+    var uv = vec2(5.00137) / side + dx * local.x + dy * local.y;
+    if (repeat_uv) {{ uv = fract(uv); }}
+    let region = vec4<i32>(3, 3, 9, 9);
+    let threshold = {threshold:?};
+    let sampled = textureSampleLevel(contour_image, contour_sampler, uv, 0, 0.0);
+    let direct = cutout_alpha_array_region(contour_image, uv, 0, dx, dy, sampled, repeat_uv, threshold, region);
+    let full = cutout_contour_array(contour_image, uv, 0, dx, dy, sampled, repeat_uv, threshold, region);
+    let recoloured = full.coverage > 0.0 && any(abs(direct.colour - full.colour) > vec4(0.001));
+    let bounds = select(region, vec4<i32>(0, 0, {CONTOUR_TEXTURE_SIDE} - 1, {CONTOUR_TEXTURE_SIDE} - 1), repeat_uv);
+    let inside = cutout_inside_texel(uv * side, (abs(dx) + abs(dy)) * side, bounds);
+    let partial = full.coverage > 0.0 && full.coverage < 1.0;
+    return select(vec4(0.0), vec4(1.0), vec4(direct.coverage != full.coverage || recoloured, inside, partial, true));
+}}
+"#,
+        threshold = assets::ENTITY_ALPHA_TEST_THRESHOLD,
+    ));
+    gpu.render(
+        &source,
+        "contour_vertex",
+        &[gpu_snapshot::Draw {
+            fragment: "contour_fragment",
+            vertices: 0..3,
+            bindings: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&image),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ],
+            blend: None,
+            write_depth: false,
+        }],
+    )
+    .as_chunks::<4>()
+    .0
+    .to_vec()
+}
+
+#[test]
+fn actor_texel_interiors_keep_the_full_contour_result() {
+    let Some(gpu) =
+        gpu_snapshot::Gpu::for_fixture("actor_texel_interiors_keep_the_full_contour_result")
+    else {
+        return;
+    };
+    let pixels = contour_comparison(&gpu);
+    let count = |matches: &dyn Fn(usize, &[u8; 4]) -> bool| {
+        pixels
+            .iter()
+            .enumerate()
+            .filter(|(index, pixel)| matches(*index, pixel))
+            .count()
+    };
+    assert_eq!(
+        count(&|_, pixel| pixel[0] != 0),
+        0,
+        "one-texel coverage or colour differs from the four-texel contour"
+    );
+    assert!(
+        count(&|_, pixel| pixel[2] != 0) > 500,
+        "the grid must cross antialiased contours"
+    );
+    let side = gpu_snapshot::SNAPSHOT_SIDE as usize;
+    let cell = CONTOUR_CELL_SIDE as usize;
+    let magnified = |index: usize| index % side >= 3 * cell;
+    let inside = count(&|index, pixel| magnified(index) && pixel[1] != 0);
+    assert!(
+        inside > cell * side * 4 / 5,
+        "close-up pixels must skip the contour reads: {inside}"
+    );
 }

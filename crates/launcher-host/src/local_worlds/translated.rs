@@ -22,7 +22,6 @@ use super::{
     world::{WorldError, failed},
 };
 
-const LEGACY_SOURCE_ARCHIVE: &str = "source.zip";
 /// Adds write, SIMD and regular barriers for the server's x86 memory ordering.
 const STRONG_MEMORY: &str = "3";
 /// The translator's reusable code cache, beside the versioned guest-library folders.
@@ -36,7 +35,6 @@ pub(super) fn trust_path(runtime_dir: &Path) -> PathBuf {
 /// Executable names and the translated runtime's pinned guest library.
 #[derive(Deserialize)]
 pub(super) struct AndroidRuntime {
-    pub local_server_library: String,
     pub bds_translation: TranslationPin,
 }
 
@@ -141,6 +139,7 @@ pub(crate) struct Translation {
     pin: TranslationPin,
     /// The helper's digest, hashed once per process; `None` when it could not be read.
     helper_digest: OnceLock<Option<String>>,
+    pub(super) available_memory: fn() -> Option<u64>,
 }
 
 impl Translation {
@@ -152,6 +151,7 @@ impl Translation {
             cache,
             pin,
             helper_digest: OnceLock::new(),
+            available_memory: code_cache::available_memory,
         }
     }
 
@@ -232,7 +232,7 @@ impl Translation {
         }
         let used = self.code_cache(server).map_or_else(
             || CodeCache::off(code_cache::Off::Unidentified),
-            |cache| cache.prepare(code_cache::available_bytes),
+            |cache| cache.prepare(code_cache::available_bytes, (self.available_memory)()),
         );
         used.apply(&mut command);
         Ok((command, used))
@@ -317,8 +317,6 @@ impl Translation {
             pin.verify_library(&bytes)?;
             publish(&library, &bytes, cancel)?;
         }
-        // Older installs kept the whole source archive. Drop it only after the library is valid.
-        let _ = fs::remove_file(directory.join(LEGACY_SOURCE_ARCHIVE));
         provisioner.set_op(None, None, 0, 0);
         Ok(())
     }

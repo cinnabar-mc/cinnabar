@@ -25,6 +25,7 @@ fn pack() -> assets::SessionEntityPack {
         textures: compiled.textures.into(),
         bindings: compiled.bindings.into(),
         equipment: None,
+        material_report: None,
     }
 }
 
@@ -59,7 +60,11 @@ fn batch() -> ActorPresentationBatch {
 #[test]
 fn admitted_paintings_publish_both_surfaces_in_all_wall_directions() {
     let pack = pack();
-    let pages = ActorArtworkPages::default().with_pack_artwork(&pack.textures, &pack.bindings);
+    let pages = ActorArtworkPages::default().with_pack_artwork(
+        &pack.textures,
+        &pack.bindings,
+        &Default::default(),
+    );
     let mut routes = PaintingRoutes::default();
     routes.refresh(None, Some(&pack), &pages);
     let mut builder =
@@ -84,7 +89,7 @@ fn admitted_paintings_publish_both_surfaces_in_all_wall_directions() {
             .unwrap();
             world.apply_ordered_event(event, Some(1)).unwrap();
             let mut output = batch();
-            routes.append(&world, 0.5, None, &mut output);
+            routes.append(&world, 0.5, None, Default::default(), &mut output);
             assert_eq!(output.submissions.len(), 2, "{} {direction}", motive.title);
             assert_eq!(output.artwork.len(), 2);
             assert!(
@@ -136,7 +141,7 @@ fn admitted_paintings_publish_both_surfaces_in_all_wall_directions() {
                 &output.submissions[1].input.current_bones
             ));
             let mut again = batch();
-            routes.append(&world, 0.75, None, &mut again);
+            routes.append(&world, 0.75, None, Default::default(), &mut again);
             assert_eq!(output.submissions, again.submissions);
             world
                 .apply_ordered_event(
@@ -148,7 +153,7 @@ fn admitted_paintings_publish_both_surfaces_in_all_wall_directions() {
                 )
                 .unwrap();
             let mut removed = batch();
-            routes.append(&world, 0.5, None, &mut removed);
+            routes.append(&world, 0.5, None, Default::default(), &mut removed);
             assert!(removed.submissions.is_empty());
         }
     }
@@ -157,7 +162,11 @@ fn admitted_paintings_publish_both_surfaces_in_all_wall_directions() {
 #[test]
 fn invisible_paintings_publish_neither_front_nor_border() {
     let pack = pack();
-    let pages = ActorArtworkPages::default().with_pack_artwork(&pack.textures, &pack.bindings);
+    let pages = ActorArtworkPages::default().with_pack_artwork(
+        &pack.textures,
+        &pack.bindings,
+        &Default::default(),
+    );
     let mut routes = PaintingRoutes::default();
     routes.refresh(None, Some(&pack), &pages);
     let mut world = world();
@@ -181,7 +190,7 @@ fn invisible_paintings_publish_neither_front_nor_border() {
         )
         .unwrap();
     let mut output = batch();
-    routes.append(&world, 0.5, None, &mut output);
+    routes.append(&world, 0.5, None, Default::default(), &mut output);
     assert!(
         output.submissions.is_empty(),
         "all surfaces of an invisible painting stay hidden"
@@ -192,7 +201,11 @@ fn invisible_paintings_publish_neither_front_nor_border() {
 fn painting_edges_remain_visible_until_the_rendered_surface_leaves_the_viewport() {
     use bevy::math::{Mat4, Vec3, Vec4};
     let pack = pack();
-    let pages = ActorArtworkPages::default().with_pack_artwork(&pack.textures, &pack.bindings);
+    let pages = ActorArtworkPages::default().with_pack_artwork(
+        &pack.textures,
+        &pack.bindings,
+        &Default::default(),
+    );
     let mut routes = PaintingRoutes::default();
     routes.refresh(None, Some(&pack), &pages);
     for direction in 0..4 {
@@ -225,7 +238,7 @@ fn painting_edges_remain_visible_until_the_rendered_surface_leaves_the_viewport(
                 )
                 .unwrap();
             let mut output = batch();
-            routes.append(&world, 0.5, Some(view), &mut output);
+            routes.append(&world, 0.5, Some(view), Default::default(), &mut output);
             assert_eq!(
                 output.submissions.len(),
                 expected,

@@ -7,11 +7,18 @@ paste, navigate sent history, and complete commands. The owner selected built-in
 chat over server layouts. Its screen, suggestions and HUD history retain their
 geometry and style; other server HUD widgets still use the pack stack.
 
+HUD and focused-history rows are 9 GUI px per line, with 1 px above and below
+7 px capitals, so opening chat leaves its lines in place. At whole font sizes and
+the default line spacing, row edges land on whole physical pixels at every GUI
+scale and display scale, so translucent backgrounds meet without overlapping.
+Fractional font sizes or spacing can still overlap by one pixel, because images
+round their size up.
+
 The focused history ends at the same bottom offset as HUD chat. The input bar
 and history share the pack's chat width. Focused history does not fade or give
 way to autocomplete; suggestions overlay it immediately above the input.
 
-Video settings expose **Chat Position** with **Bottom** (the existing default)
+Chat settings expose **Chat Position** with **Bottom** (the existing default)
 and **Top**. The saved preference moves HUD notifications and focused history.
 Top notifications reserve the native position and days-played label heights.
 The editor, suggestions, server HUD widgets and built-in chat priority retain
@@ -44,6 +51,20 @@ vanilla desktop's height: the pinned pack's hotbar ends 1.5 GUI px above the
 bottom edge. Status rows, XP bar, offhand, item name, HUD chat and focused
 history rise with it, so their Java spacing above the hotbar stays the same.
 Turning it off keeps Java's flush hotbar.
+
+Incoming messages retain their full resolved text in both HUD notifications and
+open history. The compact-label presentation budget must not trim chat: one
+packet can contain a formatted guide with several paragraphs, and a byte prefix
+can remove its later paragraphs even though the receive store retained them.
+Chat color, mention highlighting and server content filters receive the complete
+text. Existing wrapping, scrolling, visibility and message retention still apply.
+
+Original synthetic regressions cover long Cyrillic messages, paragraph breaks,
+formatting, translation parameters and the retained HUD's idle path. Inspected CPU
+snapshots show the complete message in both HUD and open history on Linux at
+1280×720, GUI scale 2 and DPI 1. Contributor gameplay captures show a server guide's
+previously truncated map footer remaining visible in HUD chat. Existing protocol,
+layout and retained-history limits still need native qualification.
 
 ## Vanilla rules
 

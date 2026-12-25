@@ -9,4 +9,5 @@ mod target;
 #[cfg(test)]
 mod tutorial_tests;
 
+pub(super) use runtime::bedrock_rotation;
 pub use runtime::{ActorView, ServerCameraSkips, ServerCameraView, ViewContext};

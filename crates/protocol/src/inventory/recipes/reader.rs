@@ -14,6 +14,8 @@ pub(super) struct Reader<'a> {
     nodes: usize,
     strings: usize,
     opaque: usize,
+    /// Bytes the item data copied from every admitted result read so far allocates.
+    pub(super) copied_item_data: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -27,6 +29,7 @@ impl<'a> Reader<'a> {
             nodes: 0,
             strings: 0,
             opaque: 0,
+            copied_item_data: 0,
         })
     }
     pub(super) fn take(&mut self, count: usize) -> ReadResult<&'a [u8]> {
@@ -72,8 +75,8 @@ impl<'a> Reader<'a> {
         }
         Ok(count)
     }
-    /// Reads exact UTF-8 text, preserving invalid text as an unsupported value.
-    pub(super) fn text(&mut self) -> ReadResult<Option<&'a str>> {
+    /// Reads a string's exact bytes, which need not be UTF-8.
+    pub(super) fn text_bytes(&mut self) -> ReadResult<&'a [u8]> {
         let count = self.uint()? as usize;
         if count > MAX_STRING_BYTES {
             return Err(Refusal::Policy);
@@ -82,7 +85,11 @@ impl<'a> Reader<'a> {
         if self.strings > MAX_STRING_TOTAL_BYTES {
             return Err(Refusal::Policy);
         }
-        Ok(std::str::from_utf8(self.take(count)?).ok())
+        self.take(count)
+    }
+    /// Reads exact UTF-8 text, preserving invalid text as an unsupported value.
+    pub(super) fn text(&mut self) -> ReadResult<Option<&'a str>> {
+        Ok(std::str::from_utf8(self.text_bytes()?).ok())
     }
     /// Reads ingredient text with the existing unsupported-empty fallback.
     pub(super) fn string(&mut self) -> ReadResult<&'a str> {

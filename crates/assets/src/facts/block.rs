@@ -2,6 +2,7 @@
 
 use crate::{
     AssetError,
+    compiled::block_destroy::ToolKind,
     registry::{BlockTraits, ModelFamily, RegistryRecord, SurvivalRule},
 };
 
@@ -13,15 +14,49 @@ pub enum BlockStateIdentity<'a> {
 }
 /// Canonical empty-block identity checked against the pinned air trait.
 pub const AIR_IDENTIFIER: &str = "minecraft:air";
+/// The block that lets non-builders edit the column above it.
+pub const ALLOW_BLOCK_IDENTIFIER: &str = "minecraft:allow";
+/// The block that stops non-builders editing the column above it.
+pub const DENY_BLOCK_IDENTIFIER: &str = "minecraft:deny";
+/// The poured liquids' source blocks.
+pub const WATER_IDENTIFIER: &str = "minecraft:water";
+pub const LAVA_IDENTIFIER: &str = "minecraft:lava";
+/// The block a powder snow bucket holds.
+pub const POWDER_SNOW_IDENTIFIER: &str = "minecraft:powder_snow";
+/// Water whose bucket pickup also clears the main layer.
+pub const BUBBLE_COLUMN_IDENTIFIER: &str = "minecraft:bubble_column";
+/// The block a water bottle leaves on wetted dirt.
+pub const MUD_IDENTIFIER: &str = "minecraft:mud";
 /// The piston whose head wears the sticky art when its actor data does not say.
 pub const STICKY_PISTON_IDENTIFIER: &str = "minecraft:sticky_piston";
 
 /// Placeholder identity for a block state the client has not admitted.
 pub const RESERVED_BLOCK_NAME: &str = "cinnabar:reserved";
 
+/// Whether a water bottle turns this block into mud.
+pub fn becomes_mud(identifier: &str) -> bool {
+    matches!(
+        identifier,
+        "minecraft:dirt" | "minecraft:coarse_dirt" | "minecraft:dirt_with_roots"
+    )
+}
+
+impl ToolKind {
+    /// The native block tag the generated table's effective-tool column records for this family.
+    /// Sword and shears effectiveness also folds in older evidence, so it identifies no tag.
+    pub const fn native_destructible_tag(self) -> Option<&'static str> {
+        match self {
+            Self::Pickaxe => Some("minecraft:is_pickaxe_item_destructible"),
+            Self::Axe => Some("minecraft:is_axe_item_destructible"),
+            Self::Shovel => Some("minecraft:is_shovel_item_destructible"),
+            Self::Hoe => Some("minecraft:is_hoe_item_destructible"),
+            Self::Sword | Self::Shears => None,
+        }
+    }
+}
+
 /// Resolves the ordinary digging tools a custom block's declared tags accelerate.
 pub fn custom_block_effective_tools<'a>(tags: impl IntoIterator<Item = &'a str>) -> u8 {
-    use crate::compiled::block_destroy::ToolKind;
     tags.into_iter().fold(0, |mask, tag| {
         let shared = [ToolKind::Pickaxe, ToolKind::Shovel, ToolKind::Hoe]
             .into_iter()
@@ -141,7 +176,14 @@ impl BlockFacts {
                         super::property_domains_generated::block_domains(&r.name);
                     if let Some(entry) = catalog.get(r.name.as_ref()) {
                         fact.placement = entry.rule;
-                        fact.support = entry.support;
+                        fact.support = if entry.support == super::SupportKind::Water
+                            && r.property(super::BlockProperty::LiquidDepth)
+                                == Some(&super::StateValue::Int(0))
+                        {
+                            super::SupportKind::WaterSource
+                        } else {
+                            entry.support
+                        };
                         fact.alternate = entry
                             .alternate
                             .as_deref()

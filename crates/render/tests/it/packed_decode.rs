@@ -21,6 +21,18 @@ fn source(shader: &str, witness: &str) -> String {
     )
 }
 
+/// Packs one untextured, unanimated, unmasked GPU material record with the given variation range.
+fn unanimated_material(
+    variation_start: u32,
+    variation_count: u32,
+) -> [u32; crate::material_records::MATERIAL_WORDS] {
+    crate::material_records::material_words(assets::Material {
+        variation_start,
+        variation_count,
+        ..assets::Material::unvaried()
+    })
+}
+
 #[test]
 fn packed_decoder_witnesses_validate() {
     for (shader, witness) in [
@@ -64,7 +76,7 @@ fn packed_cube_vertex_preserves_section_biome_and_light_addresses() {
         storage,
     );
     let streams = gpu.words(&[0, 0, 0, 0, 0x0234_0123, 0x0846_0345], storage);
-    let materials = gpu.words(&[0, 0, assets::NO_ANIMATION, 0, 0, 0].repeat(2), storage);
+    let materials = gpu.words(&unanimated_material(0, 0).repeat(2), storage);
     let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
     let empty = gpu.words(&[0; 8], storage);
     let clock = gpu.words(&[0; 4], uniform);
@@ -106,9 +118,9 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
     let origins = gpu.words(&[16, 64, (-16_i32) as u32, 37, 0, 0, 0, 0], storage);
     let materials = gpu.words(
         &[
-            [0, 0, assets::NO_ANIMATION, 0, 0, 0],
-            [0, 0, assets::NO_ANIMATION, 2, 1, 0],
-            [0, 0, assets::NO_ANIMATION, 0, 0, 0],
+            unanimated_material(0, 0),
+            unanimated_material(2, 1),
+            unanimated_material(0, 0),
         ]
         .concat(),
         storage,
@@ -133,7 +145,11 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
     repeating[10] = 4097; // First UV word: u past one tile.
     let mut patched = geometry.clone();
     patched[1] = PackedModelDrawRef::new(1, 0)
-        .with_surface_tile(4, 16)
+        .with_surface_patch(meshing::surface::Patch {
+            start: [1, 1],
+            size: [1, 1],
+            border: 16,
+        })
         .words()[1];
     let mut cases = vec![
         ("visible", geometry.clone(), template.clone(), 0, 1 | 4),
@@ -148,7 +164,12 @@ fn packed_model_rejects_masked_padded_and_invalid_references_before_vertex_use()
         (
             "tile overflow",
             1,
-            (meshing::surface::TILE_COUNT << meshing::surface::TILE_SHIFT) | border,
+            (9 << meshing::surface::TILE_SHIFT) | border,
+        ),
+        (
+            "span overflow",
+            1,
+            (1 << meshing::surface::TILE_SHIFT) | border | (2 << meshing::surface::SPAN_SHIFT),
         ),
         (
             "draw word overflow",
@@ -278,7 +299,7 @@ fn detail_quads_take_the_shade_face_their_light_carries() {
         geometry.extend([sample | (sample << 16); 2]);
     }
     let origins = gpu.words(&[0; 8], storage);
-    let materials = gpu.words(&[0, 0, assets::NO_ANIMATION, 0, 0, 0], storage);
+    let materials = gpu.words(&unanimated_material(0, 0), storage);
     let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
     let empty = gpu.words(&[0; 8], storage);
     let clock = gpu.words(&[0; 4], uniform);
@@ -331,11 +352,15 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
     };
     let storage = wgpu::BufferUsages::STORAGE;
     let uniform = wgpu::BufferUsages::UNIFORM;
-    let border = 16;
+    let border = 16_u8;
     let mut geometry = PackedModelDrawRef::new(1, 0).words().to_vec();
     geometry.extend(
         PackedModelDrawRef::new(1, 0)
-            .with_surface_tile(4, border)
+            .with_surface_patch(meshing::surface::Patch {
+                start: [1, 1],
+                size: [1, 1],
+                border: u32::from(border),
+            })
             .words(),
     );
     geometry.extend(PackedModelRef::new(0, 0, 4, 1).words());
@@ -368,9 +393,17 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
         assets::MATERIAL_FLAG_ALPHA_CUTOUT,
         assets::MATERIAL_FLAG_ALPHA_BLEND,
     ] {
-        for exponent in [0, 80] {
-            let flags = alpha | (exponent << assets::MATERIAL_LEAF_AO_EXPONENT_SHIFT);
-            let materials = gpu.words(&[0, flags, assets::NO_ANIMATION, 0, 0, 0], storage);
+        for exponent in [1.0_f32, 0.8] {
+            let flags = alpha;
+            let materials = gpu.words(
+                &crate::material_records::material_words(assets::Material {
+                    flags,
+                    animation: assets::NO_ANIMATION,
+                    ao_exponent: exponent.to_bits(),
+                    ..assets::Material::unvaried()
+                }),
+                storage,
+            );
             let bindings = [
                 (0, view.as_entire_binding()),
                 (2, origins.as_entire_binding()),
@@ -384,8 +417,7 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
             ]
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
             let values = gpu.compute_readback(&shader, &bindings, OUTPUT_BINDING, 8, 8);
-            let power = if exponent == 0 { 1.0 } else { 0.8 };
-            let source_shades = [1.0_f32, 0.8, 0.4, 0.2].map(|ao| (ao * 0.8).powf(power));
+            let source_shades = [1.0_f32, 0.8, 0.4, 0.2].map(|ao| (ao * 0.8).powf(exponent));
             for (corner, sample) in values[..4].iter().enumerate() {
                 for actual in sample.map(f32::from_bits) {
                     assert!((actual - source_shades[corner]).abs() < 1.0e-5);
@@ -412,6 +444,83 @@ fn cropped_model_faces_interpolate_exponent_shaded_source_corners() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// A component block raises only its occlusion to the material's exponent, so an exponent of 0
+/// leaves its sides dimmed; its samples carry occlusion as a fraction.
+#[test]
+fn component_models_dim_their_sides_apart_from_the_occlusion_exponent() {
+    // Vanilla coefficient of a north face.
+    const NORTH_FACE_SHADE: f32 = 0.8;
+    let Some(gpu) = Gpu::for_fixture("component model shade") else {
+        return;
+    };
+    let storage = wgpu::BufferUsages::STORAGE;
+    let uniform = wgpu::BufferUsages::UNIFORM;
+    // Every bit that flags an emitter or a shade face in other samples is set in one of these.
+    let darkness = [0_u32, 51, 102, 255];
+    let samples = darkness.map(|value| 0x00f0 | (value << meshing::LIGHT_SAMPLE_DARKNESS_SHIFT));
+    let mut geometry = PackedModelDrawRef::new(1, 0).words().to_vec();
+    geometry.extend([0; 2]);
+    geometry.extend(PackedModelRef::new(0, 0, 4, 1).words());
+    geometry.extend([
+        samples[0] | (samples[1] << 16),
+        samples[2] | (samples[3] << 16),
+    ]);
+    let geometry = gpu.words(&geometry, storage);
+    let mut template = vec![1, 0, 1, 0];
+    // A north face, wound so that its corners give an outward normal.
+    let positions = [[0_u32, 0, 0], [0, 256, 0], [256, 256, 0], [256, 0, 0]];
+    let coordinates = positions.into_iter().flatten().collect::<Vec<_>>();
+    template.extend(
+        coordinates
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[low, high]| low | (high << 16)),
+    );
+    template.extend([0; 4]);
+    template.extend([0, assets::BlockFace::North.model_quad_face_id()]);
+    let template = gpu.words(&template, storage);
+    let origins = gpu.words(&[0; 8], storage);
+    let view = gpu.buffer(&gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO), uniform);
+    let empty = gpu.words(&[0; 8], storage);
+    let clock = gpu.words(&[0; 4], uniform);
+    let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
+    let shader = source(MODEL_SHADER, MODEL_PATCH_SHADE_WITNESS);
+    for exponent in [0.0_f32, 1.0, 2.0] {
+        let materials = gpu.words(
+            &crate::material_records::material_words(assets::Material {
+                flags: assets::MATERIAL_FLAG_NORMAL_DIMMING,
+                animation: assets::NO_ANIMATION,
+                ao_exponent: exponent.to_bits(),
+                ..assets::Material::unvaried()
+            }),
+            storage,
+        );
+        let bindings = [
+            (0, view.as_entire_binding()),
+            (2, origins.as_entire_binding()),
+            (3, materials.as_entire_binding()),
+            (9, empty.as_entire_binding()),
+            (10, empty.as_entire_binding()),
+            (11, clock.as_entire_binding()),
+            (12, template.as_entire_binding()),
+            (13, geometry.as_entire_binding()),
+            (LIGHTMAP_BINDING, lightmap.as_entire_binding()),
+        ]
+        .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+        let values = gpu.compute_readback(&shader, &bindings, OUTPUT_BINDING, 4, 4);
+        for (corner, value) in values.iter().enumerate() {
+            let occlusion = 1.0 - darkness[corner] as f32 / 255.0;
+            let expected = NORTH_FACE_SHADE * occlusion.powf(exponent);
+            let actual = f32::from_bits(value[3]);
+            assert!(
+                (actual - expected).abs() < 1.0e-5,
+                "exponent {exponent}, corner {corner}: {actual} != {expected}"
+            );
         }
     }
 }
@@ -477,9 +586,9 @@ fn packed_liquid_vertices_mask_route_flags_and_use_the_records_section_tint() {
     let geometry = gpu.words(&words, storage);
     let materials = gpu.words(
         &[
-            [0, 0, assets::NO_ANIMATION, 0, 0, 0],
-            [0, 0, assets::NO_ANIMATION, 2, 1, 0],
-            [0, 0, assets::NO_ANIMATION, 0, 0, 0],
+            unanimated_material(0, 0),
+            unanimated_material(2, 1),
+            unanimated_material(0, 0),
         ]
         .concat(),
         storage,
@@ -632,7 +741,11 @@ const MODEL_WITNESS: &str = r#"
     }
     for (var corner = 0u; corner < 4u; corner++) {
         let vertex = model_vertex(corner, query.x);
-        if (quad.valid != 0u) { results[3u + corner] = vec4(vertex.visibility, vertex.biome_record, 0u); }
+        if (quad.valid != 0u) {
+            let flags = vertex.visibility.x;
+            let two_sided = select(0u, 1u, (flags & MODEL_TWO_SIDED) != 0u);
+            results[3u + corner] = vec4(flags & ~MODEL_TWO_SIDED, two_sided, vertex.biome_record, 0u);
+        }
         else { results[3u + corner] = bitcast<vec4<u32>>(vertex.clip_position); }
     }
 }

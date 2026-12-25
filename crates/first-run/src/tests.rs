@@ -79,7 +79,17 @@ fn crashed_setup_window_falls_back_to_native_dialogs() {
     ];
     for crash in crashes {
         assert_eq!(
-            after_window(&layout, crash, &fake, false).unwrap(),
+            after_window(
+                &layout,
+                crash,
+                &fake,
+                false,
+                window::Plan {
+                    verify: false,
+                    prepare: true
+                }
+            )
+            .unwrap(),
             Outcome::Quit
         );
     }
@@ -287,6 +297,7 @@ fn a_failing_step_shows_its_underlying_error_in_the_dialog() {
 #[test]
 fn android_game_gate_requires_current_assets_only() {
     use std::os::unix::fs::PermissionsExt;
+    use test_support::write_vanilla_manifest;
 
     let data = Dir::new("android-gate");
     let layout = InstallLayout::android(
@@ -295,18 +306,30 @@ fn android_game_gate_requires_current_assets_only() {
         data.path().join("native/worker.so"),
     )
     .with_prepared_assets();
-    let compiler = assets::carriers::kit_compiler(&layout.prep_kit());
+    let kit = layout.prep_kit();
+    let url = "https://example.invalid/pack.zip";
+    let stamp = format!("{:x}", Sha256::digest(b"original archive"));
+    write_vanilla_manifest(&kit, url, &stamp, "pack.zip");
+    let compiler = assets::carriers::kit_compiler(&kit);
     fs::create_dir_all(compiler.parent().unwrap()).unwrap();
-    for (stale, kept, gated) in [
-        ("[\"world\"]", true, true),
-        ("[]", true, false),
-        ("[]", false, true),
+    let pack = layout.vanilla_pack_dir();
+    let textures = pack.join("textures");
+    let stamp_file = pack.join(download::PACK_STAMP);
+    for (stale, kept, stamped, gated) in [
+        ("[\"world\"]", true, true, true),
+        ("[]", true, false, true),
+        ("[]", false, true, true),
+        ("[]", true, true, false),
     ] {
-        let textures = layout.vanilla_pack_dir().join("textures");
         if kept {
             fs::create_dir_all(&textures).unwrap();
         } else {
             fs::remove_dir_all(&textures).unwrap();
+        }
+        if stamped {
+            fs::write(&stamp_file, &stamp).unwrap();
+        } else {
+            fs::remove_file(&stamp_file).unwrap();
         }
         fs::write(
             &compiler,
@@ -317,9 +340,38 @@ fn android_game_gate_requires_current_assets_only() {
         assert_eq!(
             needs_preparation(&layout),
             gated,
-            "stale carriers: {stale}, kept textures: {kept}"
+            "stale carriers: {stale}, kept textures: {kept}, stamped: {stamped}"
         );
     }
+
+    let archive = test_support::pack_archive(b"replacement texture");
+    let repin = format!("{:x}", Sha256::digest(&archive));
+    write_vanilla_manifest(&kit, url, &repin, "pack.zip");
+    let image = textures.join("block.png");
+    fs::write(&image, b"old texture").unwrap();
+    assert!(needs_preparation(&layout), "the archive changed in place");
+
+    let partial = pack.with_extension("partial");
+    fs::create_dir_all(partial.join("textures")).unwrap();
+    fs::write(partial.join(download::PACK_STAMP), repin).unwrap();
+    assert!(needs_preparation(&layout), "the copy was never published");
+
+    let prepared = layout.prepared_assets_dir();
+    fs::create_dir_all(&prepared).unwrap();
+    for carrier in assets::carriers::required() {
+        fs::write(prepared.join(carrier.output), b"current").unwrap();
+    }
+    let downloads = layout
+        .prepare_workspace()
+        .join(assets::vanilla_pack::DOWNLOAD_DIR);
+    fs::create_dir_all(&downloads).unwrap();
+    fs::write(downloads.join("pack.zip"), archive).unwrap();
+    assert_eq!(
+        ensure_with(&layout, &Recorder::default(), true).unwrap(),
+        Outcome::Prepared
+    );
+    assert_eq!(fs::read(&image).unwrap(), b"replacement texture");
+    assert!(!needs_preparation(&layout));
 }
 
 #[test]

@@ -7,7 +7,7 @@ mod presentation_tests;
 
 pub(super) use countdown::PredictionSyncCountdown;
 
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use protocol::{ActorMetadataValue, MovementPredictionSync, client_movement_prediction_sync};
 
@@ -44,10 +44,33 @@ pub fn send_movement_prediction_sync(
     using_item: Option<bool>,
     send: impl FnOnce(protocol::Packet) -> bool,
 ) {
+    send_movement_prediction_sync_for_actor(
+        physics,
+        || {
+            Some((
+                stream.actor(stream.local_player_runtime_id())?,
+                stream.local_player_unique_id(),
+            ))
+        },
+        air_drag_modifier,
+        movement_speed,
+        using_item,
+        send,
+    )
+}
+
+pub fn send_movement_prediction_sync_for_actor<'a>(
+    physics: &mut LocalPhysicsController,
+    local_actor: impl FnOnce() -> Option<(&'a client_world::ActorSnapshot, i64)>,
+    air_drag_modifier: Option<f32>,
+    movement_speed: Option<f64>,
+    using_item: Option<bool>,
+    send: impl FnOnce(protocol::Packet) -> bool,
+) {
     if !physics.prediction_sync.due() {
         return;
     }
-    let Some(actor) = stream.actor(stream.local_player_runtime_id()) else {
+    let Some((actor, unique_id)) = local_actor() else {
         return;
     };
     let mut attributes = attributes(
@@ -73,7 +96,7 @@ pub fn send_movement_prediction_sync(
             actor_flags,
         ),
         attributes,
-        unique_id: stream.local_player_unique_id(),
+        unique_id,
         flying: physics.prediction_sync_flying(),
     };
     if send(client_movement_prediction_sync(sync)) {
@@ -175,6 +198,11 @@ fn predicted_bounding_box(
         size[2] = size[1];
     }
     size
+}
+
+/// The server's scale of an actor's box, or one while absent or non-finite.
+pub(super) fn box_scale(metadata: &HashMap<u32, ActorMetadataValue>) -> f32 {
+    bounding_box(metadata)[0]
 }
 
 /// Reads the server-supplied model, with defaults for absent or non-finite fields.

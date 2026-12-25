@@ -177,6 +177,7 @@ fn swell_assignments_drive_geometry_texture_and_visibility_selection() {
             compiled.render.visibility = vec![assets::EntityRenderVisibility {
                 pattern: "*".into(),
                 condition: 2,
+                hide_only: false,
             }]
             .into_boxed_slice();
             compiled.render.layers[0].visibility_count = 1;
@@ -444,6 +445,7 @@ fn assert_controller_entry_effects_survive_deactivation(nested: bool) {
             animations.push(assets::EntityControllerAnimation {
                 target: assets::EntityControllerAnimationTarget::Controller(0),
                 weight: Some(6),
+                alias: None,
             });
             compiled.controller_animations = animations.into();
             compiled.rig_controllers[0].controller = 1;

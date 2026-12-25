@@ -30,6 +30,7 @@ pub(super) fn build_candidate_with_settings(
         registration,
         identity,
         component,
+        signed_id,
         drawing,
         font: font_bytes,
         ui,
@@ -38,7 +39,8 @@ pub(super) fn build_candidate_with_settings(
     if mod_host::is_packet_source(&component) {
         let compiled =
             mod_host::packet_mod::CompiledPacketMod::compile(&component, &registration.grants)
-                .map_err(|error| format!("{error:#}"))?;
+                .map_err(|error| format!("{error:#}"))?
+                .with_signed_id(signed_id);
         return Ok(Candidate {
             runtime: Runtime::Packet(Arc::new(compiled)),
             identity,
@@ -48,7 +50,7 @@ pub(super) fn build_candidate_with_settings(
     }
     let mut frame_grants = registration.grants.clone();
     frame_grants.retain_applicable(false);
-    let prepared = crate::modding::admission::prepare(
+    let mut prepared = crate::modding::admission::prepare(
         &registration.component,
         &component,
         frame_grants,
@@ -59,6 +61,7 @@ pub(super) fn build_candidate_with_settings(
             .map(|settings| (settings.path.as_path(), settings.json.as_str())),
         drawing.clone(),
     )?;
+    prepared.host.set_signed_id(signed_id);
     Ok(Candidate {
         runtime: Runtime::Frame(Box::new(prepared)),
         identity,

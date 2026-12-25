@@ -75,6 +75,23 @@ fn graphics_and_pack_setting_queries_are_admitted() {
     assert_eq!(retained_assignments(&entries), entries.len());
 }
 
+/// Add-on movement controllers gate their walk and run transitions on synced actor flags; an
+/// unadmitted flag query drops the transition and leaves the actor idle while it moves.
+#[test]
+fn synced_flag_queries_in_movement_transitions_are_admitted() {
+    for source in [
+        "!v.is_sprinting && !q.is_avoiding_mobs",
+        "!q.is_wall_climbing && q.modified_move_speed > 0.01",
+        "!q.is_in_love",
+        "q.can_fly",
+        "q.is_ignited",
+        "q.is_transforming",
+        "q.out_of_control",
+    ] {
+        assert!(compiles(source), "{source}");
+    }
+}
+
 #[test]
 fn server_pre_animation_retains_visibility_after_optional_item_and_property_branches() {
     let mut compiler = MolangCompiler::default();
@@ -180,7 +197,7 @@ fn complex_expressions_need_terminators_and_end_at_return() {
     let program = ops("v.x = 1;");
     assert_eq!(
         program.last(),
-        Some(&MolangOp::Push(EntityGeometryScalar::new(0.0).unwrap())),
+        Some(&MolangOp::Push(assets::EntityGeometryScalar::ZERO)),
         "a complex expression without return yields zero"
     );
 }
@@ -260,6 +277,17 @@ fn random_calls_are_never_folded() {
     let program = ops("math.random(1, 1)");
     assert!(program.contains(&MolangOp::Call(assets::MolangFunction::Random)));
     assert_eq!(ops("math.clamp(5, 0, 1) + math.abs(-2)").len(), 1);
+}
+
+/// Packs unpack several fields from one synced property in a pre-animation script.
+#[test]
+fn packed_property_constants_keep_the_whole_script() {
+    let entries = [
+        "v.before = q.life_time;",
+        "v.field = math.floor(q.property('example:packed') / 2097152);",
+        "v.after = v.field + 14680064;",
+    ];
+    assert_eq!(retained_assignments(&entries), entries.len());
 }
 
 #[test]
@@ -437,6 +465,27 @@ fn overdeep_scripts_drop_and_count_all_entries_without_retaining_a_program() {
     assert_eq!(MolangCompiler::evaluate_default("20 - 5 - 2"), Some(13.0));
     assert_eq!(MolangCompiler::evaluate_default("24 / 3 / 2"), Some(4.0));
 }
+
+#[test]
+fn conditions_naming_dozens_of_items_compile() {
+    let names = (0..77)
+        .map(|index| format!("'pack:item_{index}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(compiles(&format!(
+        "q.is_item_name_any('slot.weapon.mainhand', 0, {names})"
+    )));
+    let nested = (0..30).fold("0".to_owned(), |rest, index| {
+        format!("(v.item_{index} ? {index}.5 : {rest})")
+    });
+    assert!(compiles(&nested));
+    let chain = (0..60)
+        .map(|index| format!("v.item_{index}"))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    assert!(compiles(&format!("v.ready && ({chain})")));
+}
+
 #[test]
 fn incomplete_tag_membership_remains_unknown_through_negation() {
     let expression = super::ItemTagMolang::parse("!q.any_tag('wood')").unwrap();

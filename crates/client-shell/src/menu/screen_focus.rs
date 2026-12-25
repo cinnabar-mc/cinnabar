@@ -1,6 +1,10 @@
 //! Publishes screen ownership and menu-configured controls to gameplay.
 use bevy::prelude::{ButtonInput, Gamepad, KeyCode, MouseButton, Query, Res, ResMut};
 use client_state::{GameplayScreenControls, PlayerRuntime, ScreenFocus};
+use client_ui::ui_runtime::{
+    presentation::forms::scene_policy::MenuScene,
+    scene_stack::{Scene, SceneHost},
+};
 use semantic_input::InputMode;
 
 use super::{MenuRuntime, settings_options::control_bindings};
@@ -15,6 +19,7 @@ pub fn publish_screen_focus(
     presentation: Option<Res<UiPresentationResource>>,
     mut focus: ResMut<ScreenFocus>,
 ) {
+    let menu_scene = menu.as_deref().map(|menu| menu as &dyn MenuScene);
     *focus = ScreenFocus {
         menu_visible: menu.as_deref().is_some_and(MenuRuntime::is_visible),
         ui_focused: ui.as_deref().is_some_and(|ui| ui.ui_focused(&player)),
@@ -22,15 +27,12 @@ pub fn publish_screen_focus(
             &player,
             ui.as_deref().map(|ui| &ui.0),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref().map(|presentation| &*presentation.0),
         ),
-        steals_mouse: ui.as_deref().map(|ui| {
-            ui.steals_mouse(
-                &player,
-                menu.as_deref().map(|menu| {
-                    menu as &dyn client_ui::ui_runtime::presentation::forms::scene_policy::MenuScene
-                }),
-            )
+        steals_mouse: ui.as_deref().map(|ui| ui.steals_mouse(&player, menu_scene)),
+        draws_cursor: ui.as_deref().is_some_and(|ui| {
+            ui.screen_state().controller.position().is_some()
+                && ui.input_scene(&player, SceneHost::of(menu_scene, ui)) == Scene::Container
         }),
     };
 }
@@ -48,6 +50,9 @@ pub fn publish_gameplay_screen_controls(
     if let (Some(menu), Some(presentation)) = (menu.as_deref(), presentation.as_mut()) {
         sync_touch_controls(menu, effective_mode.map(|mode| mode.0), presentation);
     }
+    let pick_block_with_data = keys
+        .as_ref()
+        .is_some_and(|keys| keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]));
     *controls = GameplayScreenControls {
         pick_block_pressed: menu.is_some()
             && (control_bindings::binding_gamepad(menu.as_deref(), BindingId::PickItem, &pads)
@@ -59,6 +64,7 @@ pub fn publish_gameplay_screen_controls(
                         &mouse,
                     )
                 })),
+        pick_block_with_data,
         spyglass_mouse_damping: menu
             .as_deref()
             .map_or(0.0, |menu| menu.spyglass_damping(InputMode::KeyboardMouse)),
@@ -81,7 +87,7 @@ pub fn sync_touch_controls(
     mode: Option<InputMode>,
     presentation: &mut ResMut<UiPresentationResource>,
 ) {
-    let enabled = if !menu.touch_available {
+    let enabled = if !menu.nav.touch_available {
         Some(false)
     } else {
         mode.map(|mode| mode == InputMode::Touch)
@@ -97,7 +103,7 @@ impl MenuRuntime {
     /// Overrides touch availability for tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_touch_available(&mut self, available: bool) {
-        self.touch_available = available;
+        self.nav.touch_available = available;
     }
 }
 

@@ -373,6 +373,16 @@ impl ScoreboardStore {
             .map(|score| score.score)
     }
 
+    /// Whether a displayed objective already holds `entry`'s score for the same owner.
+    pub fn displays(&self, entry: &ScoreEntry) -> bool {
+        let objective = (self.slots.values())
+            .find(|name| **name == entry.objective_name)
+            .and_then(|name| self.objectives.get(name))
+            .filter(|objective| !matches!(objective.sort_order, ScoreSortOrder::Unsupported(_)));
+        let held = objective.and_then(|objective| objective.scores.get(&entry.scoreboard_id));
+        held.is_some_and(|held| held.score == entry.score && held.owner == entry.owner)
+    }
+
     pub fn projection(&self, slot: DisplaySlot) -> Option<ScoreboardProjection> {
         self.projection_bounded(slot, MAX_SCORES, |_| true)
     }
@@ -774,6 +784,11 @@ pub struct BossBarStore {
 impl BossBarStore {
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Whether every bar's actor passes `has_actor`, so [`Self::retain_actors`] would keep all.
+    pub fn retains_all(&self, mut has_actor: impl FnMut(i64) -> bool) -> bool {
+        self.bars.keys().all(|id| has_actor(*id))
     }
 
     /// Retires local actor lifetimes without advancing the received wire sequence.

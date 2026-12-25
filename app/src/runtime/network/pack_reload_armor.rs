@@ -114,6 +114,7 @@ fn compiled_pack(files: Vec<(Box<str>, Vec<u8>)>) -> Option<assets::SessionEntit
             )
             .unwrap(),
         )),
+        material_report: None,
     })
 }
 
@@ -168,6 +169,7 @@ fn body(runtime: &mut EquipmentRuntime) -> ActorRigSubmission {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: render_model::ActorRigRoute::Compiled,
         tint: 0,
@@ -261,6 +263,7 @@ fn owner_rig<'a>(owner: &ActorSnapshot, names: &'a [Box<str>], tick: u64) -> Act
         java: Default::default(),
         main_hand_equipped: None,
         java_equipped: None,
+        presentation_revision: Default::default(),
     }
 }
 
@@ -553,6 +556,7 @@ fn mixed_texture_and_material_reload_disables_authored_armour_dye() {
         0
     );
     let materials = serde_json::to_vec(&serde_json::json!({"materials": {
+        "version": "1.0.0",
         "armor_leather": {"defines": []}
     }}))
     .unwrap();

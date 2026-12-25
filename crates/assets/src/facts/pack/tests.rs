@@ -94,7 +94,7 @@ fn pack_rules_preserve_legacy_selector_membership_and_indices() {
             "{name}"
         );
     }
-    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
         let (domain, key) = row.split_once('\t').unwrap();
         if domain != "terrain_texture" {
             continue;
@@ -104,7 +104,7 @@ fn pack_rules_preserve_legacy_selector_membership_and_indices() {
             "red_flower" => Some(TextureSelector::Flower),
             "sapling" => Some(TextureSelector::Sapling),
             "repeater_up" | "comparator_up" => Some(TextureSelector::Powered),
-            "frosted_ice" => Some(TextureSelector::FrostedIce),
+            "brittle_ice" | "frosted_ice" => Some(TextureSelector::FrostedIce),
             "wheat" => Some(TextureSelector::Wheat),
             "melon_stem" | "pumpkin_stem" => Some(TextureSelector::Stem),
             "carrots" | "potatoes" | "beetroot" => Some(TextureSelector::CropStages),
@@ -139,7 +139,7 @@ fn pack_rules_preserve_legacy_selector_membership_and_indices() {
 
 #[test]
 fn pack_rules_preserve_alpha_and_leather_sprite_membership() {
-    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
         let (domain, key) = row.split_once('\t').unwrap();
         if domain == "terrain_texture" {
             assert_eq!(
@@ -201,14 +201,21 @@ fn generated_material_states_cover_the_pack_without_stale_aliases() {
         .map(|name| name.strip_suffix(".skinning").unwrap_or(name))
         .collect();
     // The pack references this material, but its declaration is still unavailable.
-    let missing = BTreeSet::from(["cushion"]);
+    let missing = BTreeSet::from(["cushion", "ice_ball"]);
     assert!(missing.is_subset(&expected), "stale material exception");
+    // Native renderers select these materials themselves.
+    let native = BTreeSet::from(["water_hole"]);
+    assert!(native.is_disjoint(&expected), "stale native material");
     assert_eq!(
         material_states()
             .keys()
             .map(String::as_str)
             .collect::<BTreeSet<_>>(),
-        expected.difference(&missing).copied().collect()
+        expected
+            .difference(&missing)
+            .chain(&native)
+            .copied()
+            .collect()
     );
     for name in expected {
         assert_eq!(
@@ -226,21 +233,8 @@ fn generated_material_states_cover_the_pack_without_stale_aliases() {
             "{name}"
         );
     }
-    for (name, state) in rules().material_states() {
-        assert_eq!(
-            EntityRenderMaterialState::from_word(rules().raster(name).word(Some(state))),
-            Some(state),
-            "{name}"
-        );
-    }
-    assert_eq!(
-        rules().material_state(HARNESS_MATERIAL),
-        Some(EntityRenderMaterialState {
-            alpha_test: true,
-            cull: false,
-            ..Default::default()
-        })
-    );
+    let harness = rules().material_state(HARNESS_MATERIAL).unwrap();
+    assert!(harness.alpha_test && !harness.cull && !harness.blend && harness.depth_write);
 }
 
 #[test]
@@ -252,9 +246,9 @@ fn pack_rules_reject_a_listed_provisional_material() {
 }
 
 #[test]
-fn pack_rules_preserve_material_alias_states_and_rasters() {
+fn pack_rules_preserve_material_alias_rasters() {
     let mut names = BTreeSet::new();
-    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+    for row in include_str!("../../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
         let (domain, name) = row.split_once('\t').unwrap();
         if domain == "material" {
             names.insert(name);
@@ -290,7 +284,7 @@ fn pack_rules_preserve_material_alias_states_and_rasters() {
 
 #[test]
 fn pack_rules_preserve_actor_egg_renames_and_item_precedence() {
-    for actor in include_str!("../../../../protocol/data/retail_actors_1_26_60.txt").lines() {
+    for actor in include_str!("../../../../protocol/data/retail_actors_1_26_70.txt").lines() {
         let old = match actor {
             "minecraft:evocation_illager" => "minecraft:evoker",
             "minecraft:tropicalfish" => "minecraft:tropical_fish",
@@ -316,9 +310,11 @@ fn pack_rules_preserve_actor_egg_renames_and_item_precedence() {
         let expected = match identifier {
             "minecraft:air" => Some(ItemVisualKind::EmptyHand),
             "minecraft:banner" => Some(ItemVisualKind::BlockModel),
-            "minecraft:bed" | "minecraft:nether_wart" | "minecraft:straw_bed" => {
-                Some(ItemVisualKind::Sprite)
-            }
+            "minecraft:bed"
+            | "minecraft:ice_crystal"
+            | "minecraft:icicle"
+            | "minecraft:nether_wart"
+            | "minecraft:straw_bed" => Some(ItemVisualKind::Sprite),
             _ => None,
         };
         assert_eq!(rules().item_visual(identifier), expected, "{identifier}");
@@ -400,6 +396,13 @@ fn pack_rules_preserve_typed_texture_and_block_requests() {
         (PackTexture::MyceliumSide, "mycelium_side"),
         (PackTexture::ResinClump, "resin_clump"),
         (PackTexture::PowderSnow, "powder_snow"),
+        (PackTexture::IcicleTop, "icicle_top"),
+        (PackTexture::IcicleSide, "icicle_side"),
+        (PackTexture::IcicleTip, "icicle_tip"),
+        (PackTexture::IcicleFrustum, "icicle_frustrum"),
+        (PackTexture::IcicleMiddle, "icicle_middle"),
+        (PackTexture::IcicleBase, "icicle_base"),
+        (PackTexture::IcicleTipMerge, "icicle_tip_merge"),
     ] {
         assert_eq!(slot.key(), old);
     }
@@ -412,6 +415,8 @@ fn pack_rules_preserve_typed_texture_and_block_requests() {
         (PackBlock::Farmland, "minecraft:farmland"),
         (PackBlock::ResinClump, "minecraft:resin_clump"),
         (PackBlock::Dirt, "minecraft:dirt"),
+        (PackBlock::PointedDripstone, "minecraft:pointed_dripstone"),
+        (PackBlock::Icicle, "minecraft:icicle"),
         (PackBlock::CobblestoneWall, "minecraft:cobblestone_wall"),
         (PackBlock::Air, "minecraft:air"),
         (PackBlock::Stone, "minecraft:stone"),

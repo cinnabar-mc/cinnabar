@@ -2,7 +2,7 @@ use super::*;
 use protocol::{ActorEvent, ActorStatusKind, WorldEvent};
 
 /// A local actor and its observation scope, independent of game assets and input capture.
-fn fixture() -> (client_world::WorldAuthority, WorldObservation) {
+pub(super) fn fixture() -> (client_world::WorldAuthority, WorldObservation) {
     let mut authority = client_world::WorldAuthority::new(
         protocol::WorldBootstrap {
             dimension: 0,
@@ -44,6 +44,7 @@ fn fixture() -> (client_world::WorldAuthority, WorldObservation) {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,

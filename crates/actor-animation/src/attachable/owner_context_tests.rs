@@ -109,6 +109,67 @@ fn cached_attachable_visibility_tracks_changed_offhand_use_duration() {
     }
 }
 
+/// The stock trident raises on its use clock or its owner's native brandish.
+#[test]
+fn a_held_trident_is_evaluated_again_only_when_its_owner_brandishes_it() {
+    let scalar = crate::test_support::scalar;
+    let mut compiled = owner_reference_tests::compiled_fixture(true);
+    compiled.molang_symbols[1].identifier = "query.main_hand_item_use_duration".into();
+    let mut symbols = compiled.molang_symbols.into_vec();
+    symbols.push(MolangSymbol {
+        kind: MolangSymbolKind::Variable,
+        identifier: assets::entity::EngineVariable::IsBrandishingSpear
+            .name()
+            .into(),
+    });
+    compiled.molang_symbols = symbols.into();
+    compiled.molang_ops = [
+        MolangOp::LoadQuery(1),
+        MolangOp::Push(scalar(0.0)),
+        MolangOp::Greater,
+        MolangOp::JumpIfTrue(9),
+        MolangOp::LoadVariable(3),
+        MolangOp::Arrow(7),
+        MolangOp::LoadVariable(4),
+        MolangOp::Truthy,
+        MolangOp::Jump(10),
+        MolangOp::Push(scalar(1.0)),
+    ]
+    .into();
+    compiled.molang_expressions[0].op_count = 10;
+    compiled.molang_expressions[0].max_stack = 2;
+    let assets = Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap());
+    let mut context = ActorTickContext {
+        main_hand: Some("minecraft:trident".into()),
+        ..Default::default()
+    };
+    context.held_item_facts[0]
+        .traits
+        .insert(assets::facts::ItemTraits::TRIDENT);
+    let mut owner = crate::tests::actor_with_metadata(HashMap::new());
+    let mut runtime = AttachablesRuntime::new(Arc::clone(&assets));
+    // Target -1 brandishes without satisfying `query.has_target`, so only the brandish changes.
+    for (target, raised, evaluations) in [
+        (0, 0.0, 1),
+        (0, 0.0, 1),
+        (-1, -16.0, 2),
+        (-1, -16.0, 2),
+        (0, 0.0, 3),
+    ] {
+        owner.metadata.insert(
+            protocol_ids::ActorDataKey::Target.wire_value(),
+            ActorMetadataValue::Long(target),
+        );
+        let store = owner_store(&assets, &owner, &context);
+        let rig = store.snapshots().next().unwrap();
+        let held = runtime
+            .evaluate("minecraft:test_item", &owner, &rig, Default::default())
+            .unwrap();
+        assert_eq!(held.pose[0].translation_scale[0], raised, "target {target}");
+        assert_eq!(runtime.commits, evaluations, "target {target}");
+    }
+}
+
 /// Reads the owning-entity predicate through an actual worn animation weight.
 fn translation(property: bool, context: &ActorTickContext, owner: &TestActor) -> f32 {
     let assets = query_fixture(property);

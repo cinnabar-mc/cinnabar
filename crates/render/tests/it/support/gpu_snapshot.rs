@@ -14,6 +14,8 @@ use std::{
 use wgpu::util::DeviceExt;
 
 pub const SNAPSHOT_SIDE: u32 = 256;
+const POINT_LIGHT_GROUP: u32 = 1;
+const POINT_LIGHT_BINDING: u32 = 2;
 /// Color retained by pixels where a fixture fragment is discarded.
 pub const CLEAR_COLOR: wgpu::Color = wgpu::Color {
     r: 0.12,
@@ -45,8 +47,12 @@ pub struct RasterState {
     pub clear_color: wgpu::Color,
     /// Optional production actor fragment selected by the actor raster fixture.
     pub actor_fragment: Option<&'static str>,
+    /// Optional separate module holding the fragment entry point.
+    pub fragment_source: Option<String>,
     /// Optional dissolve companion, rendered with its independent coverage parameter.
     pub actor_companion: Option<render_model::ActorMaterial>,
+    /// Optional material class words for the actor raster fixture; zeros bind when absent.
+    pub actor_class: Option<Vec<u32>>,
     /// Optional attachment retained for a later pass to sample or probe.
     pub depth_target: Option<wgpu::Texture>,
     pub layout: Option<wgpu::PipelineLayout>,
@@ -79,7 +85,9 @@ impl Default for RasterState {
         Self {
             clear_color: CLEAR_COLOR,
             actor_fragment: None,
+            fragment_source: None,
             actor_companion: None,
+            actor_class: None,
             depth_target: None,
             layout: None,
             primitive: Default::default(),
@@ -120,7 +128,78 @@ fn fixture_adapter<T>(name: &str, result: Result<T, wgpu::RequestAdapterError>) 
     }
 }
 
+/// Finds the point-light buffer size when the selected draw or explicit layout needs it.
+fn point_light_size(source: &str, vertex: &str, fragment: &str, explicit: bool) -> Option<u32> {
+    let module = naga::front::wgsl::parse_str(source).expect("fixture shader parses");
+    let (handle, global) = module.global_variables.iter().find(|(_, global)| {
+        global.name.as_deref() == Some("world_point_light")
+            && global.binding.as_ref().is_some_and(|binding| {
+                binding.group == POINT_LIGHT_GROUP && binding.binding == POINT_LIGHT_BINDING
+            })
+    })?;
+    if !explicit {
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .expect("fixture shader validates");
+        let used = module
+            .entry_points
+            .iter()
+            .enumerate()
+            .any(|(index, entry)| {
+                ((entry.stage == naga::ShaderStage::Vertex && entry.name == vertex)
+                    || (entry.stage == naga::ShaderStage::Fragment && entry.name == fragment))
+                    && !info.get_entry_point(index)[handle].is_empty()
+            });
+        if !used {
+            return None;
+        }
+    }
+    let naga::TypeInner::Struct { span, .. } = module.types[global.ty].inner else {
+        panic!("point-light uniform must be a struct");
+    };
+    Some(span)
+}
+
 impl Gpu {
+    /// Keeps explicit fixture layouts compatible with the shared world point-light group.
+    pub fn point_light_layout(&self) -> wgpu::BindGroupLayout {
+        self.device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("disabled fixture point light"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: POINT_LIGHT_BINDING,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+            })
+    }
+
+    /// A zeroed, and so disabled, world point-light uniform sized for `source`'s declaration,
+    /// for fixtures that remap the point-light binding into their own group.
+    pub fn disabled_point_light(&self, source: &str) -> wgpu::Buffer {
+        let size =
+            point_light_size(source, "", "", true).expect("fixture declares the world point light");
+        self.zeroed_point_light(size)
+    }
+
+    /// Allocates a zero-initialized point-light uniform; zero disables every source.
+    fn zeroed_point_light(&self, size: u32) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("disabled fixture point light"),
+            size: u64::from(size),
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: false,
+        })
+    }
+
     /// Uploads both the raw and byte-truncated tables using the production lightmap layout.
     pub fn lightmap(&self, values: &[f32]) -> wgpu::Buffer {
         let raw: &[[f32; 4]; 256] = bytemuck::cast_slice(values)
@@ -131,6 +210,14 @@ impl Gpu {
             bytemuck::cast_slice(bytemuck::bytes_of(&table)),
             wgpu::BufferUsages::UNIFORM,
         )
+    }
+
+    /// Uploads `frame` with its fog colour appended in encoded RGB, as production does.
+    pub fn atmosphere(&self, frame: render_scene::AtmosphereFrame) -> wgpu::Buffer {
+        let mut words: Vec<f32> = bytemuck::cast_slice(bytemuck::bytes_of(&frame)).to_vec();
+        words.extend(render_model::celestial::rgb_to_gamma(frame.fog_color()));
+        words.push(0.0);
+        self.buffer(&words, wgpu::BufferUsages::UNIFORM)
     }
 
     /// Creates a physical device for explicitly requested snapshot fixtures.
@@ -158,17 +245,26 @@ impl Gpu {
     }
 
     /// Retains format capabilities for fixtures checking all supported coverage patterns.
-    #[allow(
-        clippy::print_stderr,
-        reason = "names the missing GPU fixture when the test skips; test-exempt where render's unit tests include this file"
-    )]
     pub fn for_fixture_with_adapter(
         name: &str,
         features: wgpu::Features,
         limits: wgpu::Limits,
     ) -> Option<(Self, wgpu::Adapter)> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        Self::for_fixture_on(name, &wgpu::Instance::new(descriptor), features, limits)
+    }
+
+    /// As [`Self::for_fixture_with_adapter`], on an instance with the fixture's own flags.
+    #[allow(
+        clippy::print_stderr,
+        reason = "names the missing GPU fixture when the test skips; test-exempt where render's unit tests include this file"
+    )]
+    pub fn for_fixture_on(
+        name: &str,
+        instance: &wgpu::Instance,
+        features: wgpu::Features,
+        limits: wgpu::Limits,
+    ) -> Option<(Self, wgpu::Adapter)> {
         let adapter = fixture_adapter(
             name,
             finish(instance.request_adapter(&wgpu::RequestAdapterOptions::default())),
@@ -523,6 +619,7 @@ impl Gpu {
             let bias = state.depth_biases.get(index).copied().unwrap_or_default();
             let create = || {
                 let shader = module(source);
+                let fragment = state.fragment_source.as_deref().map(module);
                 self.device
                     .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: None,
@@ -543,7 +640,7 @@ impl Gpu {
                         }),
                         multisample: state.multisample,
                         fragment: Some(wgpu::FragmentState {
-                            module: &shader,
+                            module: fragment.as_ref().unwrap_or(&shader),
                             entry_point: Some(draw.fragment),
                             compilation_options: Default::default(),
                             targets: &[Some(wgpu::ColorTargetState {
@@ -556,8 +653,8 @@ impl Gpu {
                         cache: None,
                     })
             };
-            // An explicit layout has no comparable key, so those pipelines aren't cached.
-            let pipeline = if state.layout.is_some() {
+            // The cache key holds neither an explicit layout nor a separate fragment module.
+            let pipeline = if state.layout.is_some() || state.fragment_source.is_some() {
                 create()
             } else {
                 let key = format!(
@@ -575,6 +672,20 @@ impl Gpu {
                     .or_insert_with(create)
                     .clone()
             };
+            let point_light =
+                point_light_size(source, vertex, draw.fragment, state.layout.is_some()).map(
+                    |size| {
+                        let buffer = self.zeroed_point_light(size);
+                        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("disabled fixture point light"),
+                            layout: &pipeline.get_bind_group_layout(POINT_LIGHT_GROUP),
+                            entries: &[wgpu::BindGroupEntry {
+                                binding: POINT_LIGHT_BINDING,
+                                resource: buffer.as_entire_binding(),
+                            }],
+                        })
+                    },
+                );
             let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
                 layout: &pipeline.get_bind_group_layout(0),
@@ -613,6 +724,9 @@ impl Gpu {
             });
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
+            if let Some(point_light) = &point_light {
+                pass.set_bind_group(POINT_LIGHT_GROUP, point_light, &[]);
+            }
             pass.draw(
                 draw.vertices.clone(),
                 state.instance_ranges.get(index).cloned().unwrap_or(0..1),
@@ -673,11 +787,45 @@ pub fn save(name: &str, pixels: &[u8]) {
     }
 }
 
-/// Packs the minimal imported View layout used by standalone shader validation.
+/// Packs the minimal imported View layout used by standalone shader validation. `matrix` projects
+/// world positions for a view whose axes are the world's.
 pub fn view(matrix: bevy::math::Mat4, eye: bevy::math::Vec3) -> Vec<f32> {
-    let mut words = matrix.to_cols_array().to_vec();
-    for _ in 0..5 {
-        words.extend(bevy::math::Mat4::IDENTITY.to_cols_array());
+    let clip_from_view = matrix.as_dmat4() * bevy::math::DMat4::from_translation(eye.as_dvec3());
+    pack_view(matrix, clip_from_view.as_mat4(), eye)
+}
+
+/// As [`view`] for an eye between two 32-bit positions, with the projection offset by what rounding
+/// took from it, as the renderer does. `matrix` projects offsets from the eye.
+pub fn exact_view(matrix: bevy::math::Mat4, eye: bevy::math::DVec3) -> Vec<f32> {
+    let rounded = eye.as_vec3();
+    let from = |origin: bevy::math::DVec3| {
+        (matrix.as_dmat4() * bevy::math::DMat4::from_translation(-origin)).as_mat4()
+    };
+    pack_view(
+        from(rounded.as_dvec3()),
+        from(eye - rounded.as_dvec3()),
+        rounded,
+    )
+}
+
+fn pack_view(
+    clip_from_world: bevy::math::Mat4,
+    clip_from_view: bevy::math::Mat4,
+    eye: bevy::math::Vec3,
+) -> Vec<f32> {
+    use bevy::math::{Mat4, Vec4};
+    // Sky rays cross the view plane one block ahead at their clip position.
+    let view_from_clip = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::W, Vec4::Z);
+    let mut words = Vec::new();
+    for matrix in [
+        clip_from_world,
+        Mat4::IDENTITY,
+        Mat4::IDENTITY,
+        Mat4::IDENTITY,
+        clip_from_view,
+        view_from_clip,
+    ] {
+        words.extend(matrix.to_cols_array());
     }
     words.extend([
         eye.x,

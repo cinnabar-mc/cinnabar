@@ -65,13 +65,28 @@ impl ActorFrameClock {
     /// Advances actor time with its fractional remainder, capping whole ticks at simulation_clock::MAX_TICKS_PER_FRAME.
     /// Discards excess catch-up ticks so the next frame does not replay the stall.
     pub fn advance(&mut self, delta: Duration) -> ActorFrameStep {
-        self.accumulated_nanos = self.accumulated_nanos.saturating_add(delta.as_nanos());
-        let elapsed_ticks = self.accumulated_nanos / ACTOR_TICK_NANOS;
-        self.accumulated_nanos %= ACTOR_TICK_NANOS;
+        let elapsed = self.accumulated_nanos.saturating_add(delta.as_nanos());
+        let ticks = (elapsed / ACTOR_TICK_NANOS).min(simulation_clock::MAX_TICKS_PER_FRAME.into());
+        self.set_step(ticks as u32, elapsed % ACTOR_TICK_NANOS, delta)
+    }
+
+    /// Between ticks, resuming prediction cannot rewind or spend a paused interval twice.
+    pub(crate) fn set_step(
+        &mut self,
+        ticks: u32,
+        remainder_nanos: u128,
+        delta: Duration,
+    ) -> ActorFrameStep {
+        self.accumulated_nanos = if ticks == 0 {
+            remainder_nanos.clamp(
+                self.accumulated_nanos,
+                self.accumulated_nanos + delta.as_nanos(),
+            )
+        } else {
+            remainder_nanos
+        };
         ActorFrameStep {
-            ticks: u32::try_from(elapsed_ticks)
-                .unwrap_or(u32::MAX)
-                .min(simulation_clock::MAX_TICKS_PER_FRAME),
+            ticks,
             partial_tick: self.accumulated_nanos as f32 / ACTOR_TICK_NANOS as f32,
         }
     }
@@ -85,6 +100,29 @@ impl ActorFrameClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resuming_prediction_holds_the_paused_fraction_until_a_tick_advances() {
+        let tick = simulation_clock::TICK_DURATION;
+        let mut clock = ActorFrameClock::default();
+        let paused = clock.advance(tick * 3 / 4);
+        assert_eq!((paused.ticks, paused.partial_tick), (0, 0.75));
+        assert_eq!(clock.set_step(0, (tick / 2).as_nanos(), tick / 4), paused);
+        let next = clock.set_step(1, 0, tick / 2);
+        assert_eq!((next.ticks, next.partial_tick), (1, 0.0));
+    }
+
+    #[test]
+    fn a_second_pause_cannot_reuse_time_consumed_by_the_first() {
+        let tenth = simulation_clock::TICK_DURATION / 10;
+        let mut clock = ActorFrameClock::default();
+        clock.set_step(0, (tenth * 8).as_nanos(), tenth * 8);
+        let first = clock.advance(tenth * 4);
+        let resumed = clock.set_step(0, (tenth * 9).as_nanos(), tenth);
+        let second = clock.advance(tenth);
+        assert_eq!(first.ticks + resumed.ticks + second.ticks, 1);
+        assert_eq!(second.partial_tick, 0.4);
+    }
 
     #[test]
     fn a_stalled_frame_replays_at_most_the_vanilla_tick_cap() {

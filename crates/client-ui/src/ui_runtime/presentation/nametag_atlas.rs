@@ -93,7 +93,9 @@ pub struct NametagAtlas {
     rebuilt_this_frame: bool,
     prepared_texts: Vec<Arc<str>>,
     prepared_badge: bool,
+    /// Cleared by every change to `cells`, so the next publication advances `revision`.
     published: Option<Arc<[NametagAtlasRect]>>,
+    /// Never restarts, even when the cells are reset.
     revision: u64,
     palette: ui::FormattingPalette,
     obfuscation: Option<ui::ObfuscationGlyphs>,

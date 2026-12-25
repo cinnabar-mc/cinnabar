@@ -117,10 +117,34 @@ pub(super) fn draw_ui_layer(
         start += length;
         lifetime.enter(mode.0);
         let needs_depth = mode.1 != 0 || mode.2 != 0;
+        // The rest of a partly replayed layer keeps content its damage may not touch.
+        nonempty |= damage.is_some()
+            && group_draws(
+                group,
+                extent,
+                draw.output_extent,
+                draw.skip,
+                None,
+                draw.viewport,
+            );
         let Some(pipeline) = draw.pipeline(first) else {
             complete = false;
             continue;
         };
+        // The first pass clears the layer or the damage even when it draws nothing. Skipping a
+        // later one leaves its scope's depth uncleared, so the scope's next group clears it.
+        if encoded
+            && !group_draws(
+                group,
+                extent,
+                draw.output_extent,
+                draw.skip,
+                damage,
+                draw.viewport,
+            )
+        {
+            continue;
+        }
         let attachments = [Some(
             bevy::render::render_resource::RenderPassColorAttachment {
                 view: &draw.layer.view,
@@ -164,6 +188,22 @@ pub(super) fn draw_ui_layer(
             }
         }
         pass.set_render_pipeline(pipeline);
+        let profile = draw
+            .world
+            .get_resource::<super::profile::UiProfile>()
+            .map(|profile| {
+                (
+                    profile,
+                    if mode.0.is_some() {
+                        render_scene::RuntimeStage::GpuUiModel
+                    } else {
+                        render_scene::RuntimeStage::GpuUiRaster
+                    },
+                )
+            });
+        if let Some((profile, stage)) = profile {
+            profile.record_pass(stage);
+        }
         nonempty |= draw_batches(
             &mut pass,
             draw.gpu,
@@ -175,18 +215,7 @@ pub(super) fn draw_ui_layer(
             group,
             draw.skip,
             damage,
-            draw.world
-                .get_resource::<super::profile::UiProfile>()
-                .map(|profile| {
-                    (
-                        profile,
-                        if mode.0.is_some() {
-                            render_scene::RuntimeStage::GpuUiModel
-                        } else {
-                            render_scene::RuntimeStage::GpuUiRaster
-                        },
-                    )
-                }),
+            profile,
         );
         if needs_depth {
             lifetime.encoded();
@@ -208,7 +237,9 @@ pub(super) struct LayerDrawn {
     pub(super) complete: bool,
 }
 
-/// Draw `batches` into `pass`, each under its own scissor and page bind group.
+/// Draw `batches` into `pass` in order, sharing a draw between those of equal state.
+///
+/// `profile` counts draws only; the caller that began `pass` counts it.
 #[allow(clippy::too_many_arguments)] // Optional diagnostics accompany the existing draw state.
 pub(super) fn draw_batches<'w>(
     pass: &mut bevy::render::render_phase::TrackedRenderPass<'w>,
@@ -224,9 +255,6 @@ pub(super) fn draw_batches<'w>(
     profile: Option<(&super::profile::UiProfile, render_scene::RuntimeStage)>,
 ) -> bool {
     let mut nonempty = false;
-    if let Some((profile, stage)) = profile {
-        profile.record_pass(stage);
-    }
     if let Some(viewport) = viewport {
         let Some(viewport) = crate::render_bounds::viewport(viewport, extent) else {
             return false;
@@ -235,36 +263,77 @@ pub(super) fn draw_batches<'w>(
     }
     pass.set_vertex_buffer(0, vertices.slice(..));
     pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-    for (_, batch, location) in batches {
-        let mut clipped = **batch;
-        if let Some(output) = output_extent {
-            let Some(scissor) = scaled_scissor(batch.scissor, output, extent) else {
-                continue;
-            };
-            clipped.scissor = scissor;
-        }
-        let Some((scissor, ranges)) = content_commands(&clipped, extent, skip, damage, viewport)
-        else {
-            continue;
-        };
-        let binding = gpu
-            .textures
-            .page_binding(batch.texture_page as usize)
-            .unwrap();
+    let draws = merged_draws(
+        batches,
+        |batch| batch_commands(batch, extent, output_extent, skip, damage, viewport),
+        |batch| gpu.models.palette_base(batch),
+    );
+    for (state, range) in draws {
+        let binding = gpu.textures.bucket_binding(state.bucket).unwrap();
         pass.set_bind_group(0, binding, &[]);
+        let scissor = state.scissor;
         pass.set_scissor_rect(scissor.x, scissor.y, scissor.width, scissor.height);
-        for range in ranges.into_iter().flatten() {
-            if let Some((profile, stage)) = profile {
-                profile.record_draw(stage, range.end - range.start);
-            }
-            if !range.is_empty() {
-                let instance = gpu.models.instance(batch, location.layer);
-                pass.draw_indexed(range, 0, instance..instance + 1);
-                nonempty = true;
-            }
+        if let Some((profile, stage)) = profile {
+            profile.record_draw(stage, range.end - range.start);
         }
+        pass.draw_indexed(range, 0, state.palette_base..state.palette_base + 1);
+        nonempty = true;
     }
     nonempty
+}
+
+/// The draws `batches` need after `commands` clips each and removes hidden ranges. Pages of one
+/// texture array share a draw, so text spread over several font pages costs one.
+fn merged_draws(
+    batches: &[(usize, &UiRenderBatch, render_model::UiTextureLocation)],
+    commands: impl Fn(&UiRenderBatch) -> Option<(UiScissor, [Option<Range<u32>>; 2])>,
+    palette_base: impl Fn(&UiRenderBatch) -> u32,
+) -> impl Iterator<Item = (UiDrawState, Range<u32>)> {
+    let draws = batches.iter().filter_map(move |(_, batch, location)| {
+        let (scissor, ranges) = commands(batch)?;
+        let state = UiDrawState {
+            bucket: location.bucket,
+            scissor,
+            palette_base: palette_base(batch),
+        };
+        let ranges = ranges.into_iter().flatten();
+        Some(
+            ranges
+                .filter(|range| !range.is_empty())
+                .map(move |range| (state, range)),
+        )
+    });
+    merge_draws(draws.flatten())
+}
+
+/// Whether any batch of `group` still has something to draw after clipping and range removal.
+fn group_draws<L>(
+    group: &[(usize, &UiRenderBatch, L)],
+    extent: [u32; 2],
+    output_extent: Option<[u32; 2]>,
+    skip: Option<&Range<u32>>,
+    damage: Option<UiScissor>,
+    viewport: Option<&Viewport>,
+) -> bool {
+    group.iter().any(|(_, batch, _)| {
+        batch_commands(batch, extent, output_extent, skip, damage, viewport).is_some()
+    })
+}
+
+/// [`content_commands`] with the batch's clip first scaled from `output_extent`, if reduced.
+fn batch_commands(
+    batch: &UiRenderBatch,
+    extent: [u32; 2],
+    output_extent: Option<[u32; 2]>,
+    skip: Option<&Range<u32>>,
+    damage: Option<UiScissor>,
+    viewport: Option<&Viewport>,
+) -> Option<(UiScissor, [Option<Range<u32>>; 2])> {
+    let mut clipped = *batch;
+    if let Some(output) = output_extent {
+        clipped.scissor = scaled_scissor(batch.scissor, output, extent)?;
+    }
+    content_commands(&clipped, extent, skip, damage, viewport)
 }
 
 /// Produces content commands only for surviving attachment coverage and index ranges.

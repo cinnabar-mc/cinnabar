@@ -13,8 +13,9 @@ you can rename or delete them. Imported files are copied into your private libra
 so moving or deleting the originals does not change the selected skin.
 
 Imports are bounded by the existing archive, image and geometry resource limits.
-A failed import leaves the previous selection intact. The library retains at most
-256 imports. Restarting restores the selected model and its minimum engine version.
+A failed import leaves the previous selection intact. The library holds
+thousands of imported skins and says so when a pack would not fit. Restarting restores
+the selected model and its minimum engine version.
 Servers receive that model during login and later skin changes; their skin policies
 can affect what other players see.
 

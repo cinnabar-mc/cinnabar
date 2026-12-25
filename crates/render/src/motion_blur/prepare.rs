@@ -65,7 +65,6 @@ type Views<'w, 's> = Query<
         &'static ViewTarget,
         &'static ViewDepthStencilTexture,
         &'static Msaa,
-        Option<&'static render_scene::EnhancedRendering>,
         Option<&'static mut BlurView>,
     ),
 >;
@@ -103,8 +102,7 @@ pub(super) fn prepare_views(
         commands.entity(entity).remove::<BlurView>();
     }
     failed.retain(|view| views.contains(view));
-    for (entity, settings, view, resolution, target, depth, msaa, enhanced, previous) in &mut views
-    {
+    for (entity, settings, view, resolution, target, depth, msaa, previous) in &mut views {
         let pose = view.world_from_view.to_matrix();
         let clip = view.clip_from_world.map_or(view.clip_from_view, |clip| {
             (clip.as_dmat4() * pose.as_dmat4()).as_mat4()
@@ -154,7 +152,6 @@ pub(super) fn prepare_views(
                 &pipeline,
                 &cache,
                 &actors,
-                enhanced.is_some(),
                 &neutral_motion,
             );
             commands.entity(entity).insert(new_view);
@@ -176,7 +173,6 @@ pub(super) fn prepare_views(
             &pipeline,
             &cache,
             &actors,
-            enhanced.is_some(),
             &neutral_motion,
         );
     }
@@ -198,7 +194,6 @@ fn update(
     pipeline: &BlurPipeline,
     cache: &PipelineCache,
     actors: &ActorResources,
-    enhanced: bool,
     neutral_motion: &TextureView,
 ) {
     crate::actor_render::motion::prepare(
@@ -211,7 +206,6 @@ fn update(
         state.history.continuous(history, settings),
         depth,
         target.main_texture_format() == render_scene::SCENE_HDR_FORMAT,
-        enhanced,
         device,
         queue,
         cache,

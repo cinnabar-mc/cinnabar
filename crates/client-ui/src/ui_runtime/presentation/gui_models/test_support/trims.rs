@@ -18,7 +18,7 @@ pub fn trim_gallery(
         )
         .unwrap(),
     );
-    let trim = protocol::ItemTrim {
+    let trim = render_api::ItemTrim {
         material: "gold".into(),
         pattern: "sentry".into(),
     };
@@ -42,10 +42,10 @@ pub fn trim_gallery(
     runtime.finish_trim_art();
     // Install the ordinary armor sheets as the normal source-preparation worker does.
     let mut atlas = atlas::Atlas::new(
-        (runtime.textures.dynamic_start() + MODEL_PAGE) as u16,
+        (runtime.images.textures.dynamic_start() + MODEL_PAGE) as u16,
         MODEL_PAGES,
     );
-    for texture in runtime.player_preview_gear.armor.iter().flatten() {
+    for texture in runtime.preview.player_preview_gear.armor.iter().flatten() {
         let icon = atlas
             .insert([texture.width, texture.height], &texture.rgba)
             .unwrap();
@@ -80,6 +80,7 @@ pub fn trim_gallery(
         )
         .unwrap();
     let pages = runtime
+        .images
         .textures
         .pages()
         .iter()

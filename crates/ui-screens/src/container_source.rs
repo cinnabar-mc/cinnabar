@@ -14,7 +14,7 @@ use ui::IconRef;
 use crate::{furnace_book::Entries, recipe_book::BookEntry};
 
 /// The predicted station result and its resolved item decorations.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StationOutput {
     pub stack: NetworkItemStack,
     pub icon: Option<IconRef>,
@@ -132,6 +132,8 @@ pub struct BookView<'a> {
     pub author: &'a str,
     /// The page whose edit controls the screen shows.
     pub editing: Option<usize>,
+    /// The caret of the page or title typing reaches, while it takes typing.
+    pub caret: Option<launcher::menu::MenuCaret>,
 }
 
 /// This frame's resolved icons, durabilities and names, borrowed from the client's frame.

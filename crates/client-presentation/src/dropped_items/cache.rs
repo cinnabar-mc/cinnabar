@@ -16,6 +16,8 @@ mod shields;
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum ModelKey {
     Shield(client_ui::ui_runtime::presentation::gui_models::WorldShieldArtwork),
+    /// A trimmed armor stack's sprite, which retains the catalogs its trim was composed from.
+    Trim(client_ui::ui_runtime::presentation::gui_models::WorldTrimArtwork),
     PottedBlock {
         id: u32,
     },
@@ -86,6 +88,8 @@ pub(crate) struct ModelCache {
     omitted_items: u64,
     sprite_only: bool,
     planning: bool,
+    /// The running pass draws, but continues as the cube plan at its first missing or refused model.
+    settling: bool,
     costs: HashMap<ModelKey, ItemModelCost>,
     /// Current shield consumers also bound the lifetime of their retained pack sources.
     shield_demand: HashSet<ModelKey>,
@@ -110,6 +114,8 @@ pub(crate) struct ModelCache {
     frame: u64,
     dirty: bool,
     pub(super) spawn_poses: HashMap<(u64, u64), DroppedItemSpawnPose>,
+    /// Lifetimes whose spawn pose was captured since preparation started.
+    captured_poses: Vec<(u64, u64)>,
     #[cfg(test)]
     inspections: usize,
     #[cfg(test)]
@@ -156,21 +162,37 @@ fn pixel_cost(model: &DroppedItemModel) -> usize {
 }
 
 impl ModelCache {
-    /// Measures both complete plans without changing residency, then prepares the fuller one.
+    /// Draws in one pass while every selected model is resident and fits. Otherwise that pass
+    /// becomes the cube plan, and the fuller of it and the sprite-only plan is then prepared.
     /// The callback replaces its frame-local output and skips draws during cost planning.
     pub(super) fn prepare<T>(&mut self, mut prepare: impl FnMut(&mut Self) -> T) -> T {
+        let pressured = self.budget_refusals > 0 || self.cube_plan_downgrades > 0;
         self.sprite_only = false;
-        self.planning = true;
+        self.planning = pressured;
+        self.settling = !pressured;
+        self.captured_poses.clear();
         self.begin_frame();
-        prepare(self);
+        let settled = prepare(self);
+        self.settling = false;
+        if !self.planning {
+            self.selected.clear();
+            self.prune_rejections();
+            self.cube_plan_downgrades = 0;
+            return settled;
+        }
         let cube_items = self.prepared_items;
+        // Sprites are also in the cube plan, so only an item that lost its budget can gain by them.
+        let sprites_may_draw_more = self.budget_refusals > 0 && self.omitted_items > 0;
         std::mem::swap(&mut self.planned, &mut self.selected);
-        self.sprite_only = true;
-        self.begin_frame();
-        prepare(self);
-        let downgrade = self.prepared_items > cube_items;
-        if downgrade {
-            std::mem::swap(&mut self.planned, &mut self.selected);
+        let mut downgrade = false;
+        if sprites_may_draw_more {
+            self.sprite_only = true;
+            self.begin_frame();
+            prepare(self);
+            downgrade = self.prepared_items > cube_items;
+            if downgrade {
+                std::mem::swap(&mut self.planned, &mut self.selected);
+            }
         }
         self.planning = false;
         self.sprite_only = downgrade;
@@ -273,6 +295,18 @@ impl ModelCache {
             .expect("indexed resident")
             .admitted = self.frame;
         true
+    }
+
+    /// Returns the pose `lifetime` was first drawn with, capturing it on that draw.
+    pub(super) fn spawn_pose(
+        &mut self,
+        lifetime: (u64, u64),
+        capture: impl FnOnce() -> DroppedItemSpawnPose,
+    ) -> DroppedItemSpawnPose {
+        *self.spawn_poses.entry(lifetime).or_insert_with(|| {
+            self.captured_poses.push(lifetime);
+            capture()
+        })
     }
 
     /// Derives bounds once per slot occupant, without inspecting geometry for other consumers.
@@ -431,7 +465,7 @@ impl ModelCache {
         build: impl FnOnce() -> Option<DroppedItemModel>,
     ) -> Option<u32> {
         self.observe_shield(&key);
-        if self.planning {
+        if self.planning || (self.settling && !self.index.contains_key(&key)) {
             return self.plan_model(key, cost);
         }
         self.admit(key, cost, build, true)

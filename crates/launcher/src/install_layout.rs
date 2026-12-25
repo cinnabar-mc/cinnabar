@@ -14,7 +14,6 @@ pub fn vanilla_pack_relative() -> String {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[allow(dead_code)]
 pub enum Platform {
     Windows,
     Linux,
@@ -245,6 +244,11 @@ impl InstallLayout {
     }
 
     #[must_use]
+    pub fn settings_exports_dir(&self) -> PathBuf {
+        self.user_data_root.join("settings-exports")
+    }
+
+    #[must_use]
     pub fn crash_dir(&self) -> PathBuf {
         self.user_data_root.join("crashes")
     }
@@ -291,6 +295,21 @@ impl InstallLayout {
         self.auth_cache().with_file_name("device.json")
     }
 
+    /// The token cache of the Microsoft account that proves Minecraft ownership; playing accounts
+    /// never use it.
+    #[must_use]
+    pub fn license_cache(&self) -> PathBuf {
+        self.auth_cache()
+            .with_file_name("license")
+            .join("microsoft-token.json")
+    }
+
+    /// The ownership pass earned by the license account's checks.
+    #[must_use]
+    pub fn ownership_pass_file(&self) -> PathBuf {
+        self.license_cache().with_file_name("ownership.json")
+    }
+
     /// Downloaded launcher artwork, beside the auth cache with the core's persona art.
     #[must_use]
     pub fn launcher_artwork_dir(&self) -> PathBuf {
@@ -302,7 +321,7 @@ impl InstallLayout {
     /// The public keys of NetherNet servers the player trusted.
     #[must_use]
     pub fn server_trust_file(&self) -> PathBuf {
-        self.user_data_root.join("trusted_server_public_keys.json")
+        self.user_data_root.join(bridge::SERVER_TRUST_FILE)
     }
 
     /// The local vanilla resource pack (development checkouts carry it under
@@ -339,6 +358,12 @@ impl InstallLayout {
     #[must_use]
     pub fn pipeline_cache_dir(&self) -> PathBuf {
         self.user_data_root.join("cache/pipelines")
+    }
+
+    /// Bytecode DX12 compiled from shaders, reused across launches; safe to delete.
+    #[must_use]
+    pub fn dx12_shader_cache_dir(&self) -> PathBuf {
+        self.user_data_root.join("cache/dx12-shader-cache")
     }
 
     /// Translated shader-pack programs reused across launches; safe to delete.

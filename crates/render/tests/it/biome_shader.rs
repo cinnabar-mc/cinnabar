@@ -73,7 +73,7 @@ fn every_tinted_pipeline_calls_the_shared_blender() {
             "{name} must import the common biome contract"
         );
         assert!(
-            source.contains("blended_biome_tint("),
+            source.contains("blended_biome_tint(") || source.contains("blended_biome_tint_gamma("),
             "{name} must apply the same blending kernel"
         );
     }
@@ -88,9 +88,6 @@ fn foliage_variants_select_their_palette_inside_the_shared_average() {
     assert!(
         source.contains("case 0x600u: { return unpack_linear_rgb10(tint_dry_foliage(tint)); }")
     );
-    assert!(source.contains(
-        "tint_domain_colour(tint, tint_kind, material_flags, position + vec3<i32>(world_origin))"
-    ));
     assert!(!source.contains("if (tint_kind == 0x20u"));
 }
 

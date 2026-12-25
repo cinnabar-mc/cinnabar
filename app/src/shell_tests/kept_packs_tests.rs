@@ -2,7 +2,7 @@
 use client_shell::menu::test_support as menu_fixture;
 use client_shell::ui_resources::UiRuntimeResource;
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::{PackApplication, reuse::CompiledStacks};
 use client_runtime::network::NetworkHandle;
 use std::path::Path;
 
@@ -14,20 +14,14 @@ use bevy::{
 
 use client_ui::ui_runtime::UiRuntime;
 use {
-    crate::{
-        runtime::{
-            network::CompiledStacks,
-            shutdown::FatalError,
-            world::{ClientWorld, TransferNotice},
-        },
-        session::{
-            SessionController, drive_session, follow_server_transfer, recover_session_failure,
-        },
+    crate::session::{
+        SessionController, drive_session, follow_server_transfer, recover_session_failure,
     },
     client_runtime::{
         blob_cache::ClientBlobCacheOwner, pack_admission::ResourcePackAdmissionState,
     },
     launcher::install_layout::{InstallEnvironment, InstallLayout, Platform},
+    session_world::{ClientWorld, FatalError, TransferNotice},
 };
 use {client_shell::menu::MenuRuntime, launcher::menu::MenuAction};
 
@@ -102,7 +96,7 @@ fn session_app<M>(
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
@@ -122,13 +116,11 @@ fn session_app<M>(
 fn a_failed_transfer_keeps_the_server_packs_for_a_rejoin() {
     let root = tempfile::tempdir().unwrap();
     let kept = kept_stacks();
-    let client_world = ClientWorld {
-        transfer_notice: Some(TransferNotice {
-            host: "transfer.example.net".to_owned(),
-            port: 19132,
-        }),
-        ..ClientWorld::default()
-    };
+    let mut client_world = ClientWorld::default();
+    client_world.connection.transfer_notice = Some(TransferNotice {
+        host: "transfer.example.net".to_owned(),
+        port: 19132,
+    });
     run_session(
         root.path(),
         kept,
@@ -188,7 +180,9 @@ fn leaving_restores_the_startup_actor_artwork() {
         pixel_sha256: [0; 32],
         rgba8: std::sync::Arc::from(vec![9u8; 16]),
     };
-    let session = startup.clone().with_pack_artwork(&[raster], &[]);
+    let session = startup
+        .clone()
+        .with_pack_artwork(&[raster], &[], &Default::default());
     assert_ne!(session.identity(), startup.identity());
     let root = tempfile::tempdir().unwrap();
     let mut app = session_app(

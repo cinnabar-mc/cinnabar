@@ -1,5 +1,5 @@
-//! Block-entity texture atlas: the carrier's packed static pixels, then a map strip, then
-//! pages of runtime-rasterized sign text canvases that grow with the distinct texts in range.
+//! Block-entity texture atlas: packed static pixels followed by append-only pages of
+//! runtime-rasterized maps and sign text, retaining their pixel rects as either pool grows.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -25,6 +25,38 @@ pub const MAP_CELL: [u32; 2] = [128, 128];
 const MAP_COLUMNS: u32 = 8;
 const MAP_ROWS: u32 = 2;
 const MAP_STRIP_HEIGHT: u32 = MAP_CELL[1] * MAP_ROWS;
+
+/// Append-only canvas pages keep previously returned pixel rects stable as either pool grows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DynamicLayout {
+    text: Vec<u32>,
+    maps: Vec<u32>,
+    height: u32,
+}
+
+impl Default for DynamicLayout {
+    fn default() -> Self {
+        Self {
+            maps: vec![0],
+            text: vec![MAP_STRIP_HEIGHT],
+            height: dynamic_height(1),
+        }
+    }
+}
+
+impl DynamicLayout {
+    /// Appends new pool pages without relocating any existing text or map cell.
+    fn extend(&mut self, text_pages: usize, map_pages: usize) {
+        while self.text.len() < text_pages {
+            self.text.push(self.height);
+            self.height += TEXT_PAGE_HEIGHT;
+        }
+        while self.maps.len() < map_pages {
+            self.maps.push(self.height);
+            self.height += MAP_STRIP_HEIGHT;
+        }
+    }
+}
 /// Minimum carrier width that fits every fixed map and text row in a prepared scene.
 pub const MIN_DYNAMIC_ATLAS_WIDTH: u32 = {
     let maps = MAP_COLUMNS * MAP_CELL[0];
@@ -79,7 +111,7 @@ pub struct BlockEntityAtlas {
     static_rgba8: Arc<[u8]>,
     placements: BTreeMap<Box<str>, AtlasRect>,
     identity: [u8; 32],
-    text_pages: u32,
+    layout: DynamicLayout,
 }
 
 impl BlockEntityAtlas {
@@ -106,20 +138,31 @@ impl BlockEntityAtlas {
                 })
                 .collect(),
             identity: assets.identity(),
-            text_pages: 1,
+            layout: DynamicLayout::default(),
         }
     }
 
     /// Text pages the atlas height currently covers.
     #[must_use]
-    pub const fn text_pages(&self) -> u32 {
-        self.text_pages
+    pub fn text_pages(&self) -> u32 {
+        self.layout.text.len() as u32
     }
 
     /// Extends the atlas to cover `pages` text pages; existing cells keep their pixel rects.
     pub fn set_text_pages(&mut self, pages: u32) {
-        self.text_pages = pages;
-        self.size[1] = self.static_height + dynamic_height(pages);
+        self.layout.extend(pages as usize, self.layout.maps.len());
+        self.size[1] = self.static_height + self.layout.height;
+    }
+
+    /// Publishes append-only canvas placement and the texture height covering it.
+    pub(super) fn set_layout(&mut self, layout: &DynamicLayout) {
+        self.layout.clone_from(layout);
+        self.size[1] = self.static_height + self.layout.height;
+    }
+
+    /// Stable pixel placement of the installed canvas pages.
+    pub(super) fn layout(&self) -> &DynamicLayout {
+        &self.layout
     }
 
     /// Full atlas size including the dynamic strip.
@@ -166,12 +209,12 @@ impl BlockEntityAtlas {
     /// The rect of dynamic map cell `slot`.
     #[must_use]
     pub fn map_cell(&self, slot: usize) -> Option<AtlasRect> {
-        let slot = u32::try_from(slot)
-            .ok()
-            .filter(|slot| *slot < MAP_COLUMNS * MAP_ROWS)?;
+        let page_slots = (MAP_COLUMNS * MAP_ROWS) as usize;
+        let offset = *self.layout.maps.get(slot / page_slots)?;
+        let slot = (slot % page_slots) as u32;
         Some(AtlasRect {
             x: ((slot % MAP_COLUMNS) * MAP_CELL[0]) as f32,
-            y: (self.static_height + (slot / MAP_COLUMNS) * MAP_CELL[1]) as f32,
+            y: (self.static_height + offset + (slot / MAP_COLUMNS) * MAP_CELL[1]) as f32,
             width: MAP_CELL[0] as f32,
             height: MAP_CELL[1] as f32,
         })
@@ -205,7 +248,7 @@ impl BlockEntityAtlas {
             self.placements.insert(texture.name.as_str().into(), rect);
         }
         self.static_height = height;
-        self.size[1] = height + dynamic_height(self.text_pages);
+        self.size[1] = height + self.layout.height;
         self.static_rgba8 = Arc::from(pixels);
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
@@ -239,30 +282,38 @@ impl BlockEntityAtlas {
     /// The rect of dynamic text cell `slot`.
     #[must_use]
     pub fn text_cell(&self, slot: usize) -> Option<AtlasRect> {
-        let slot = u32::try_from(slot)
-            .ok()
-            .filter(|slot| *slot < TEXT_COLUMNS * TEXT_PAGE_ROWS * self.text_pages)?;
+        let offset = *self.layout.text.get(slot / TEXT_SLOT_COUNT)?;
+        let slot = (slot % TEXT_SLOT_COUNT) as u32;
         Some(AtlasRect {
             x: ((slot % TEXT_COLUMNS) * TEXT_CELL[0]) as f32,
-            y: (self.static_height + MAP_STRIP_HEIGHT + (slot / TEXT_COLUMNS) * TEXT_CELL[1])
-                as f32,
+            y: (self.static_height + offset + (slot / TEXT_COLUMNS) * TEXT_CELL[1]) as f32,
             width: TEXT_CELL[0] as f32,
             height: TEXT_CELL[1] as f32,
         })
     }
 }
 
-/// Least-recently-used allocation of equally sized RGBA cells in a strip `atlas_width` wide,
-/// growing by whole pages so earlier pages are never reallocated or moved.
+/// Runtime-rasterized pixels of one occupied map or text cell. An unchanged cell keeps its
+/// allocation from frame to frame, so comparing allocations finds the repainted ones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DynamicCanvas {
+    /// Top-left atlas pixel, with rows counted from the end of the static ones.
+    pub origin: [u32; 2],
+    pub size: [u32; 2],
+    pub rgba8: Arc<[u8]>,
+}
+
+/// Least-recently-used allocation of equally sized RGBA cells, growing by whole pages so
+/// earlier slots never move.
 #[derive(Debug)]
 struct CellPool {
-    width: usize,
-    cell: [usize; 2],
-    columns: usize,
-    rows_per_page: usize,
+    cell: [u32; 2],
+    columns: u32,
+    rows_per_page: u32,
     max_pages: usize,
-    pages: Vec<Vec<u8>>,
     keys: Vec<Option<u64>>,
+    /// The pixels of each occupied slot, shared with every frame that shows them.
+    canvases: Vec<Option<Arc<[u8]>>>,
     /// The slot holding each `Some` entry of `keys`, so a hit needs no scan of every slot.
     slots_by_key: HashMap<u64, usize, FixedState>,
     last_used: Vec<u64>,
@@ -276,15 +327,14 @@ struct CellPool {
 }
 
 impl CellPool {
-    fn new(atlas_width: u32, cell: [u32; 2], columns: u32, rows: u32, max_pages: usize) -> Self {
+    fn new(cell: [u32; 2], columns: u32, rows_per_page: u32, max_pages: usize) -> Self {
         let mut pool = Self {
-            width: atlas_width as usize,
-            cell: cell.map(|value| value as usize),
-            columns: columns as usize,
-            rows_per_page: rows as usize,
+            cell,
+            columns,
+            rows_per_page,
             max_pages,
-            pages: Vec::new(),
             keys: Vec::new(),
+            canvases: Vec::new(),
             slots_by_key: HashMap::with_hasher(FixedState::default()),
             last_used: Vec::new(),
             clock: 0,
@@ -294,39 +344,22 @@ impl CellPool {
             capped: false,
         };
         pool.add_page();
+        pool.revision = 0;
         pool
     }
 
     fn page_slots(&self) -> usize {
-        self.columns * self.rows_per_page
+        (self.columns * self.rows_per_page) as usize
+    }
+
+    fn pages(&self) -> usize {
+        self.keys.len() / self.page_slots()
     }
 
     fn add_page(&mut self) {
-        self.pages
-            .push(vec![0; self.width * self.cell[1] * self.rows_per_page * 4]);
         self.keys.resize(self.keys.len() + self.page_slots(), None);
+        self.canvases.resize(self.keys.len(), None);
         self.last_used.resize(self.keys.len(), 0);
-    }
-
-    /// Changes each page's row stride while retaining its slots, pixels and usage history.
-    fn resize_width(&mut self, width: usize) {
-        if self.width == width {
-            return;
-        }
-        let old_stride = self.width * 4;
-        let new_stride = width * 4;
-        let copied = old_stride.min(new_stride);
-        for page in &mut self.pages {
-            let mut resized = vec![0; new_stride * self.cell[1] * self.rows_per_page];
-            for (source, target) in page
-                .chunks_exact(old_stride)
-                .zip(resized.chunks_exact_mut(new_stride))
-            {
-                target[..copied].copy_from_slice(&source[..copied]);
-            }
-            *page = resized;
-        }
-        self.width = width;
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -348,7 +381,7 @@ impl CellPool {
         });
         let slot = match free {
             Some(slot) => slot,
-            None if self.pages.len() < self.max_pages => {
+            None if self.pages() < self.max_pages => {
                 let slot = self.keys.len();
                 self.add_page();
                 slot
@@ -367,20 +400,10 @@ impl CellPool {
         };
         let canvas = make();
         self.made_this_frame += 1;
-        let [cell_width, cell_height] = self.cell;
-        if canvas.len() != cell_width * cell_height * 4 {
+        if canvas.len() != (self.cell[0] * self.cell[1] * 4) as usize {
             return None;
         }
-        let page_slots = self.page_slots();
-        let page_slot = slot % page_slots;
-        let (column, row) = (page_slot % self.columns, page_slot / self.columns);
-        let page = &mut self.pages[slot / page_slots];
-        for line in 0..cell_height {
-            let target = ((row * cell_height + line) * self.width + column * cell_width) * 4;
-            let source = line * cell_width * 4;
-            page[target..target + cell_width * 4]
-                .copy_from_slice(&canvas[source..source + cell_width * 4]);
-        }
+        self.canvases[slot] = Some(canvas.into());
         if let Some(evicted) = self.keys[slot].replace(key) {
             self.slots_by_key.remove(&evicted);
         }
@@ -389,13 +412,35 @@ impl CellPool {
         self.revision = self.revision.wrapping_add(1);
         Some(slot)
     }
+
+    /// Occupied cells with their places in the dynamic rows, given each page's first row.
+    fn placed<'a>(&'a self, page_rows: &'a [u32]) -> impl Iterator<Item = DynamicCanvas> + 'a {
+        let [width, height] = self.cell;
+        self.canvases
+            .chunks(self.page_slots())
+            .zip(page_rows)
+            .flat_map(move |(page, first_row)| {
+                (0..).zip(page).filter_map(move |(slot, canvas)| {
+                    Some(DynamicCanvas {
+                        origin: [
+                            slot % self.columns * width,
+                            first_row + slot / self.columns * height,
+                        ],
+                        size: self.cell,
+                        rgba8: Arc::clone(canvas.as_ref()?),
+                    })
+                })
+            })
+    }
 }
 
-/// The runtime-rasterized strips below the static atlas: sign text canvases, then map images.
+/// Runtime-rasterized map and text pages below the static atlas.
 #[derive(Debug)]
 pub struct DynamicCells {
     text: CellPool,
     maps: CellPool,
+    layout: DynamicLayout,
+    height_limit: u32,
 }
 
 impl DynamicCells {
@@ -411,14 +456,10 @@ impl DynamicCells {
             return None;
         }
         Some(Self {
-            text: CellPool::new(
-                atlas_width,
-                TEXT_CELL,
-                TEXT_COLUMNS,
-                TEXT_PAGE_ROWS,
-                MAX_TEXT_PAGES,
-            ),
-            maps: CellPool::new(atlas_width, MAP_CELL, MAP_COLUMNS, MAP_ROWS, 1),
+            text: CellPool::new(TEXT_CELL, TEXT_COLUMNS, TEXT_PAGE_ROWS, MAX_TEXT_PAGES),
+            maps: CellPool::new(MAP_CELL, MAP_COLUMNS, MAP_ROWS, 1),
+            layout: DynamicLayout::default(),
+            height_limit: MAX_ATLAS_SIDE,
         })
     }
 
@@ -427,17 +468,6 @@ impl DynamicCells {
         let revision = self.revision().wrapping_add(1);
         *self = Self::new(atlas_width)?;
         self.text.revision = revision;
-        Some(())
-    }
-
-    /// Fits retained sign and map pages to a replacement atlas without rasterizing them again.
-    /// Invalid widths leave pixels, slots and revision unchanged.
-    pub fn resize_width(&mut self, atlas_width: u32) -> Option<()> {
-        if !Self::accepts_width(atlas_width) {
-            return None;
-        }
-        self.text.resize_width(atlas_width as usize);
-        self.maps.resize_width(atlas_width as usize);
         Some(())
     }
 
@@ -451,37 +481,81 @@ impl DynamicCells {
     }
 
     /// Text pages allocated so far; the atlas must cover them before their cells are drawn.
+    #[cfg(test)]
     #[must_use]
-    pub fn text_pages(&self) -> u32 {
-        self.text.pages.len() as u32
+    fn text_pages(&self) -> u32 {
+        self.text.pages() as u32
     }
 
-    /// Changes whenever any strip pixel changes.
+    /// Stable pixel placement of the allocated canvas pages.
+    pub(super) fn layout(&self) -> &DynamicLayout {
+        &self.layout
+    }
+
+    /// Allocated rows plus room for every text page admitted with the artwork.
+    fn reserved_height(&self) -> u32 {
+        self.layout.height + (MAX_TEXT_PAGES - self.text.pages()) as u32 * TEXT_PAGE_HEIGHT
+    }
+
+    /// Reserves static rows without losing cached pages or future text capacity.
+    pub(super) fn set_height_limit(&mut self, height: u32) -> Option<()> {
+        if height < self.reserved_height() {
+            return None;
+        }
+        self.height_limit = height;
+        Some(())
+    }
+
+    /// Changes whenever any canvas changes.
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.text.revision.wrapping_add(self.maps.revision)
     }
 
-    /// The map strip, then every text page, as one upload block.
+    /// Every occupied cell, placed where its previously returned pixel rect lies.
     #[must_use]
-    pub fn pixels(&self) -> Vec<u8> {
-        let pages = self.maps.pages.iter().chain(&self.text.pages);
-        let mut pixels = Vec::with_capacity(pages.clone().map(Vec::len).sum());
-        for page in pages {
-            pixels.extend_from_slice(page);
-        }
-        pixels
+    pub fn canvases(&self) -> Arc<[DynamicCanvas]> {
+        self.maps
+            .placed(&self.layout.maps)
+            .chain(self.text.placed(&self.layout.text))
+            .collect()
     }
 
     /// The text slot holding `key`; see [`CellPool::slot`].
     pub fn text_slot(&mut self, key: u64, make: impl FnOnce() -> Vec<u8>) -> Option<usize> {
-        self.text.slot(key, make)
+        let can_grow = self.layout.height + TEXT_PAGE_HEIGHT <= self.height_limit;
+        self.text.max_pages = (self.text.pages() + usize::from(can_grow)).min(MAX_TEXT_PAGES);
+        let slot = self.text.slot(key, make);
+        self.layout.extend(self.text.pages(), self.maps.pages());
+        slot
     }
 
     /// The map slot holding `key`; see [`CellPool::slot`].
+    /// Growth leaves room for every text page admitted with the artwork.
     pub fn map_slot(&mut self, key: u64, make: impl FnOnce() -> Vec<u8>) -> Option<usize> {
-        self.maps.slot(key, make)
+        let can_grow = self.reserved_height() + MAP_STRIP_HEIGHT <= self.height_limit;
+        self.maps.max_pages = self.maps.pages() + usize::from(can_grow);
+        let slot = self.maps.slot(key, make);
+        self.layout.extend(self.text.pages(), self.maps.pages());
+        slot
     }
+}
+
+/// Composes `canvases` into one tightly packed RGBA8 image of the dynamic rows, `size` pixels
+/// large and transparent black where no canvas lies.
+#[cfg(test)]
+pub(super) fn compose_canvases(canvases: &[DynamicCanvas], [width, height]: [u32; 2]) -> Vec<u8> {
+    let stride = width as usize * 4;
+    let mut pixels = vec![0; stride * height as usize];
+    for canvas in canvases {
+        let [x, y] = canvas.origin.map(|value| value as usize);
+        let line = canvas.size[0] as usize * 4;
+        for (row, source) in canvas.rgba8.chunks_exact(line).enumerate() {
+            let target = (y + row) * stride + x * 4;
+            pixels[target..target + line].copy_from_slice(source);
+        }
+    }
+    pixels
 }
 
 #[cfg(test)]
@@ -502,12 +576,11 @@ mod tests {
             Some(1)
         );
         assert_eq!(cells.text_slot(3, || canvas(41)), Some(0));
-        let before = cells.pixels();
+        let before = pixels(&cells);
         let revision = cells.revision();
         for invalid in [0, 1, width - 1, MAX_ATLAS_SIDE + 1] {
-            assert!(cells.resize_width(invalid).is_none());
             assert!(cells.reset(invalid).is_none());
-            assert_eq!(cells.pixels(), before);
+            assert_eq!(pixels(&cells), before);
             assert_eq!(cells.revision(), revision);
             assert_eq!(
                 cells.map_slot(1, || panic!("retained map must not rasterize")),
@@ -528,6 +601,14 @@ mod tests {
             &before[(width * MAP_STRIP_HEIGHT * 4) as usize..][..4],
             &[41; 4]
         );
+    }
+
+    /// The dynamic rows as the atlas texture shows them.
+    fn pixels(cells: &DynamicCells) -> Vec<u8> {
+        compose_canvases(
+            &cells.canvases(),
+            [MIN_DYNAMIC_ATLAS_WIDTH, cells.layout.height],
+        )
     }
 
     fn canvas(value: u8) -> Vec<u8> {
@@ -621,7 +702,7 @@ mod tests {
         let replaced = text.text_slot(1_000, || canvas(9)).unwrap();
         assert_eq!(replaced, first);
         assert_eq!(
-            text.pixels()[(MIN_DYNAMIC_ATLAS_WIDTH * MAP_STRIP_HEIGHT * 4) as usize],
+            pixels(&text)[(MIN_DYNAMIC_ATLAS_WIDTH * MAP_STRIP_HEIGHT * 4) as usize],
             9
         );
         assert!(text.text_slot(2_000, || vec![0; 3]).is_none());
@@ -664,6 +745,59 @@ mod tests {
     }
 
     #[test]
+    fn map_growth_respects_reserved_static_rows_without_moving_existing_cells() {
+        let mut cells = DynamicCells::new(MIN_DYNAMIC_ATLAS_WIDTH).unwrap();
+        let initial_height = cells.layout.height;
+        let reserved_height = dynamic_height(MAX_TEXT_PAGES as u32);
+        cells.set_height_limit(reserved_height).unwrap();
+        let page_slots = u64::from(MAP_COLUMNS * MAP_ROWS);
+        let canvas = || vec![7; (MAP_CELL[0] * MAP_CELL[1] * 4) as usize];
+        for key in 0..page_slots {
+            assert!(cells.map_slot(key, canvas).is_some());
+        }
+        cells.begin_frame();
+        for key in 0..page_slots {
+            assert!(cells.map_slot(key, || panic!("retained map")).is_some());
+        }
+        let layout = cells.layout.clone();
+        assert!(cells.map_slot(page_slots, canvas).is_none());
+        assert_eq!(cells.layout, layout);
+        cells
+            .set_height_limit(reserved_height + MAP_STRIP_HEIGHT)
+            .unwrap();
+        assert!(cells.map_slot(page_slots, canvas).is_some());
+        assert_eq!(cells.layout.text, layout.text);
+        assert_eq!(cells.layout.maps[0], layout.maps[0]);
+        assert!(cells.set_height_limit(reserved_height).is_none());
+        assert!(cells.set_height_limit(initial_height).is_none());
+    }
+
+    #[test]
+    fn map_growth_preserves_capacity_for_every_admitted_text_page() {
+        let mut cells = DynamicCells::new(MIN_DYNAMIC_ATLAS_WIDTH).unwrap();
+        cells.set_height_limit(MAX_ATLAS_SIDE - 4096).unwrap();
+        for _ in 0..224usize.div_ceil(MAX_NEW_CELLS_PER_FRAME) {
+            for key in 0..224 {
+                cells.map_slot(key, || vec![7; (MAP_CELL[0] * MAP_CELL[1] * 4) as usize]);
+            }
+            cells.begin_frame();
+        }
+        let count = MAX_TEXT_PAGES * TEXT_SLOT_COUNT;
+        for _ in 0..count.div_ceil(MAX_NEW_CELLS_PER_FRAME) {
+            for key in 0..count as u64 {
+                cells.text_slot(key, || canvas(23));
+            }
+            cells.begin_frame();
+        }
+        for key in 0..count as u64 {
+            assert!(
+                cells.text_slot(key, || panic!("cached text")).is_some(),
+                "text {key} must fit after leaving the map wall"
+            );
+        }
+    }
+
+    #[test]
     fn map_cells_lead_the_text_pages_and_share_the_revision() {
         let mut cells = DynamicCells::new(MIN_DYNAMIC_ATLAS_WIDTH).unwrap();
         let before = cells.revision();
@@ -673,45 +807,10 @@ mod tests {
         assert_eq!(slot, 0);
         assert_ne!(cells.revision(), before);
         // The map strip opens the upload block so growing text pages never move it.
-        assert_eq!(cells.pixels()[0], 5);
+        assert_eq!(pixels(&cells)[0], 5);
         assert_eq!(
-            cells.pixels().len(),
+            pixels(&cells).len(),
             (MIN_DYNAMIC_ATLAS_WIDTH * dynamic_height(1) * 4) as usize
-        );
-    }
-
-    #[test]
-    fn changed_atlas_width_preserves_cached_signs_maps_and_page_rows() {
-        let width = MIN_DYNAMIC_ATLAS_WIDTH;
-        let mut cells = DynamicCells::new(width).unwrap();
-        let keys: Vec<_> = (0..32).collect();
-        let slots = settle(&mut cells, &keys, 128);
-        cells
-            .map_slot(1, || vec![64; (MAP_CELL[0] * MAP_CELL[1] * 4) as usize])
-            .unwrap();
-        let before = cells.pixels();
-        let revision = cells.revision();
-        cells.resize_width(width * 2).unwrap();
-        assert_ne!(cells.revision(), revision);
-        let wide = cells.pixels();
-        for (source, target) in before
-            .chunks_exact(width as usize * 4)
-            .zip(wide.chunks_exact(width as usize * 2 * 4))
-        {
-            assert_eq!(&target[..source.len()], source);
-            assert!(target[source.len()..].iter().all(|pixel| *pixel == 0));
-        }
-        cells.resize_width(width).unwrap();
-        assert_eq!(cells.pixels(), before);
-        for (key, slot) in keys.into_iter().zip(slots) {
-            assert_eq!(
-                cells.text_slot(key, || panic!("retained signs must not rasterize")),
-                Some(slot)
-            );
-        }
-        assert_eq!(
-            cells.map_slot(1, || panic!("retained maps must not rasterize")),
-            Some(0)
         );
     }
 

@@ -29,6 +29,11 @@ pub(crate) fn flush_existing(
     network: Res<NetworkHandle<PackApplication>>,
     mut fatal: ResMut<FatalError>,
 ) -> bool {
+    // A held action asks every frame; borrowing the player mutably with nothing to announce
+    // would mark it changed for the UI frame.
+    if player.inventory.pending_hotbar_selection().is_none() {
+        return !network.closed_command_has_pending_control();
+    }
     flush_existing_with(
         &mut player,
         &mut fatal.0,

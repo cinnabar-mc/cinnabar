@@ -3,9 +3,6 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-// Every terrain lookup hashes a column key; seeded foldhash avoids SipHash's cost.
-use hashbrown::HashMap;
-
 use crate::{
     BiomeStorage, BlockEntityError, BlockEntityKey, BlockEntityNbt, BlockIds, BlockPos,
     BlockUpdate, Chunk, ChunkKey, CollisionRevisionError, DecodeError, DecodedBiomeColumn,
@@ -16,13 +13,15 @@ use crate::{
 
 mod collision_snapshot;
 mod column_commit;
+mod column_map;
 mod helpers;
 mod level_chunk;
 mod pistons;
 mod revised;
+use self::column_map::ColumnMap;
 use self::helpers::*;
 pub use self::level_chunk::{
-    DecodedLevelChunk, DimensionSlots, InlineDecodeWork, decode_column_tail,
+    DecodedLevelChunk, DimensionSlots, InlineDecodeWork, MAX_COLUMN_SUB_CHUNKS, decode_column_tail,
 };
 use self::revised::{Revised, next_content_revision};
 
@@ -101,10 +100,12 @@ impl PreparedSubChunkMutation {
 /// Sparse client-side chunk store.
 #[derive(Debug)]
 pub struct ChunkStore {
-    chunks: Revised<HashMap<ChunkKey, Chunk>>,
-    loaded_chunks: Revised<BTreeSet<ChunkKey>>,
-    authoritative_sub_chunks: Revised<HashMap<ChunkKey, BTreeSet<i32>>>,
-    collision_revisions: HashMap<ChunkKey, ChunkCollisionRevision>,
+    chunks: Revised<ColumnMap<Chunk>>,
+    loaded_chunks: Revised<ColumnMap<()>>,
+    authoritative_sub_chunks: Revised<ColumnMap<Arc<BTreeSet<i32>>>>,
+    collision_revisions: Revised<ColumnMap<ChunkCollisionRevision>>,
+    /// Retired on every change to `collision_revisions`; see [`Self::collision_generation`].
+    collision_generation: u64,
     collision_revision_allocator: Arc<CollisionRevisionAllocator>,
     collision_snapshot: Mutex<Weak<Self>>,
     content_revision: u64,
@@ -120,7 +121,8 @@ impl Default for ChunkStore {
             chunks: Revised::default(),
             loaded_chunks: Revised::default(),
             authoritative_sub_chunks: Revised::default(),
-            collision_revisions: HashMap::new(),
+            collision_revisions: Revised::default(),
+            collision_generation: next_content_revision(),
             collision_revision_allocator: process_collision_revisions(),
             collision_snapshot: Mutex::default(),
             content_revision: next_content_revision(),
@@ -144,6 +146,15 @@ impl ChunkStore {
         self.content_revision
     }
 
+    /// Identifies the column collision revisions: every change to any column's revision, in this
+    /// or any other store, yields a value never returned before. Together with
+    /// [`Self::content_revision`] it lets a reader reuse a collision query result, including the
+    /// revisions it records, while both values are unchanged.
+    #[must_use]
+    pub const fn collision_generation(&self) -> u64 {
+        self.collision_generation
+    }
+
     /// Returns a chunk column, if block data has been received for it.
     #[must_use]
     pub fn chunk(&self, key: ChunkKey) -> Option<&Chunk> {
@@ -153,7 +164,7 @@ impl ChunkStore {
     /// Includes authoritative all-air columns that allocate no sparse storage.
     #[must_use]
     pub fn contains_column(&self, key: ChunkKey) -> bool {
-        self.loaded_chunks.contains(&key)
+        self.loaded_chunks.contains_key(&key)
             || self.chunks.contains_key(&key)
             || self.authoritative_sub_chunks.contains_key(&key)
     }
@@ -166,7 +177,7 @@ impl ChunkStore {
     /// known world data for fail-closed collision simulation.
     #[must_use]
     pub fn is_chunk_loaded(&self, key: ChunkKey) -> bool {
-        self.loaded_chunks.contains(&key)
+        self.loaded_chunks.contains_key(&key)
     }
 
     /// Returns whether this exact 16³ block scope has authoritative data.
@@ -176,7 +187,7 @@ impl ChunkStore {
     /// responses that intentionally allocate no sparse palette storage.
     #[must_use]
     pub fn is_sub_chunk_loaded(&self, key: SubChunkKey) -> bool {
-        self.loaded_chunks.contains(&key.chunk())
+        self.loaded_chunks.contains_key(&key.chunk())
             || self
                 .authoritative_sub_chunks
                 .get(&key.chunk())
@@ -192,13 +203,13 @@ impl ChunkStore {
     /// Marks a request-mode column as completely known without allocating
     /// sparse block storage for an all-air result.
     pub fn mark_chunk_loaded(&mut self, key: ChunkKey) -> Result<bool, CollisionRevisionError> {
-        if self.loaded_chunks.contains(&key) {
+        if self.loaded_chunks.contains_key(&key) {
             return Ok(false);
         }
         let revision = self.collision_revision_allocator.allocate()?;
         self.loaded_chunks
             .edit(&mut self.content_revision)
-            .insert(key);
+            .insert(key, ());
         self.authoritative_sub_chunks
             .edit(&mut self.content_revision)
             .remove(&key);
@@ -218,11 +229,12 @@ impl ChunkStore {
             return Ok(false);
         }
         let revision = self.collision_revision_allocator.allocate()?;
-        self.authoritative_sub_chunks
-            .edit(&mut self.content_revision)
-            .entry(key.chunk())
-            .or_default()
-            .insert(key.y);
+        Arc::make_mut(
+            self.authoritative_sub_chunks
+                .edit(&mut self.content_revision)
+                .get_or_default(key.chunk()),
+        )
+        .insert(key.y);
         self.set_collision_revision(key.chunk(), revision);
         Ok(true)
     }
@@ -306,8 +318,7 @@ impl ChunkStore {
             &mut self
                 .chunks
                 .edit(&mut self.content_revision)
-                .entry(key.chunk())
-                .or_default()
+                .get_or_default(key.chunk())
                 .sub_chunks,
         )
         .insert(key.y, Arc::new(decoded));
@@ -370,10 +381,7 @@ impl ChunkStore {
             .expect("stored block-entity byte total matches its sparse map");
         let replacement_bytes = retained_bytes.saturating_add(nbt.bytes().len());
         ensure_chunk_block_entity_bytes(replacement_bytes)?;
-        let motion = nbt.report_piston(
-            replacing.and_then(|nbt| nbt.piston_motion()),
-            self.simulation_tick,
-        );
+        let motion = nbt.report_piston(replacing.map(AsRef::as_ref), self.simulation_tick);
         let actor_revision = self.reserve_actor_change(
             key.chunk(),
             replacing.map_or(&crate::ShapeActor::None, |nbt| nbt.shape_actor())
@@ -382,8 +390,7 @@ impl ChunkStore {
         let chunk = self
             .chunks
             .edit(&mut self.content_revision)
-            .entry(key.chunk())
-            .or_default();
+            .get_or_default(key.chunk());
         Arc::make_mut(&mut chunk.block_entities).insert(key, Arc::new(nbt));
         chunk.block_entity_bytes = replacement_bytes;
         self.apply_reserved_revision(key.chunk(), actor_revision);
@@ -458,8 +465,7 @@ impl ChunkStore {
         let chunk = self
             .chunks
             .edit(&mut self.content_revision)
-            .entry(key)
-            .or_default();
+            .get_or_default(key);
         chunk.block_entity_bytes = replacement
             .values()
             .map(|entity| entity.bytes().len())
@@ -594,7 +600,7 @@ impl ChunkStore {
         let revisions = changed_columns
             .into_iter()
             .zip(allocated)
-            .collect::<HashMap<_, _>>();
+            .collect::<Vec<_>>();
         let mut changed = Vec::new();
         for mutation in prepared {
             if !mutation.changed {
@@ -606,8 +612,7 @@ impl ChunkStore {
                         &mut self
                             .chunks
                             .edit(&mut self.content_revision)
-                            .entry(mutation.key.chunk())
-                            .or_default()
+                            .get_or_default(mutation.key.chunk())
                             .sub_chunks,
                     )
                     .insert(mutation.key.y, Arc::new(replacement));
@@ -646,12 +651,16 @@ impl ChunkStore {
                     .edit(&mut self.content_revision)
                     .remove(&key);
             }
-            if self.loaded_chunks.contains(&key) {
+            if self.loaded_chunks.contains_key(&key) {
                 self.loaded_chunks
                     .edit(&mut self.content_revision)
                     .remove(&key);
             }
-            self.collision_revisions.remove(&key);
+            if self.collision_revisions.contains_key(&key) {
+                self.collision_revisions
+                    .edit(&mut self.collision_generation)
+                    .remove(&key);
+            }
             let chunk = if self.chunks.contains_key(&key) {
                 self.chunks.edit(&mut self.content_revision).remove(&key)
             } else {
@@ -728,13 +737,15 @@ impl ChunkStore {
 
     fn set_collision_revision(&mut self, key: ChunkKey, revision: u64) {
         self.invalidate_collision_snapshot();
-        self.collision_revisions.insert(
-            key,
-            ChunkCollisionRevision {
-                chunk: key,
-                revision,
-            },
-        );
+        self.collision_revisions
+            .edit(&mut self.collision_generation)
+            .insert(
+                key,
+                ChunkCollisionRevision {
+                    chunk: key,
+                    revision,
+                },
+            );
     }
 
     fn replace_sub_chunk_block_entities(
@@ -768,8 +779,7 @@ impl ChunkStore {
         let chunk = self
             .chunks
             .edit(&mut self.content_revision)
-            .entry(key.chunk())
-            .or_default();
+            .get_or_default(key.chunk());
         let entities = Arc::make_mut(&mut chunk.block_entities);
         entities.retain(|entity, _| entity.sub_chunk() != key);
         entities.extend(replacement);
@@ -869,18 +879,14 @@ impl ChunkStore {
         let previous = self
             .chunks
             .get(&key)
-            .and_then(|chunk| chunk.biomes.as_ref());
+            .and_then(|chunk| chunk.biomes.as_deref());
         reuse_equal_biome_arcs(&mut replacement, previous);
-        let changed = changed_biome_ys(previous, Some(&replacement))
-            .into_iter()
-            .map(|y| SubChunkKey::from_chunk(key, y))
-            .collect();
+        let changed = changed_biome_ys(previous, Some(&replacement));
         self.chunks
             .edit(&mut self.content_revision)
-            .entry(key)
-            .or_default()
-            .biomes = Some(replacement);
-        expand_biome_mesh_dependents(changed)
+            .get_or_default(key)
+            .biomes = Some(Arc::new(replacement));
+        column_mesh_dependents(key, &changed, &changed)
     }
 
     /// Returns whether a request-mode biome replacement is byte-for-byte
@@ -889,7 +895,7 @@ impl ChunkStore {
     pub fn biome_column_matches(&self, key: ChunkKey, replacement: &DecodedBiomeColumn) -> bool {
         self.chunks
             .get(&key)
-            .and_then(|chunk| chunk.biomes.as_ref())
+            .and_then(|chunk| chunk.biomes.as_deref())
             == Some(replacement)
     }
 }

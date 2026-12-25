@@ -54,7 +54,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()
@@ -106,11 +106,13 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     let music = app
         .world()
         .resource::<MenuRuntime>()
+        .preferences
         .settings_options
         .value(SettingId::MusicVolume);
     let initial = app
         .world()
         .resource::<MenuRuntime>()
+        .preferences
         .settings_options
         .value(SettingId::MainVolume);
     pointer(&mut app, window, Vec2::ZERO, Some(ButtonState::Pressed));
@@ -118,13 +120,18 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MainVolume),
         initial,
         "pressing outside the slider cannot capture it by moving over it"
     );
     pointer(&mut app, window, music_point, None);
-    let options = &app.world().resource::<MenuRuntime>().settings_options;
+    let options = &app
+        .world()
+        .resource::<MenuRuntime>()
+        .preferences
+        .settings_options;
     assert_eq!(
         (
             options.value(SettingId::MainVolume),
@@ -138,6 +145,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MainVolume),
         50
@@ -146,6 +154,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MainVolume),
         25,
@@ -154,6 +163,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MusicVolume),
         music
@@ -162,6 +172,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MainVolume),
         0,
@@ -176,6 +187,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MainVolume),
         100
@@ -183,6 +195,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MusicVolume),
         music
@@ -192,6 +205,7 @@ fn check_option_slider_drag(presentation: UiPresentationRuntime) {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .value(SettingId::MainVolume),
         100,
@@ -288,7 +302,7 @@ fn settings_slider_drag_keeps_tracking_outside_hover_until_released() {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()
@@ -327,7 +341,7 @@ fn settings_slider_drag_keeps_tracking_outside_hover_until_released() {
                     {
                         let mut menu = world.resource_mut::<MenuRuntime>();
                         menu.activate(section);
-                        let value = menu.settings_options.get(usize::from(index));
+                        let value = menu.preferences.settings_options.get(usize::from(index));
                         menu.refresh_settings_focus([MenuAction::SettingsOption(index, value)]);
                     }
                     presentation.set_menu_view(Some(world.resource::<MenuRuntime>().view()));
@@ -343,6 +357,7 @@ fn settings_slider_drag_keeps_tracking_outside_hover_until_released() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .get(usize::from(index)),
         definition.min
@@ -356,6 +371,7 @@ fn settings_slider_drag_keeps_tracking_outside_hover_until_released() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .get(usize::from(index)),
         definition.max
@@ -365,6 +381,7 @@ fn settings_slider_drag_keeps_tracking_outside_hover_until_released() {
     assert_eq!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .get(usize::from(index)),
         definition.max
@@ -394,7 +411,7 @@ fn native_gui_scale_slider_drag_relayouts_and_clamps_until_released() {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, (drive_menu_input, apply_gui_scale_setting).chain());
     let window = app
         .world_mut()

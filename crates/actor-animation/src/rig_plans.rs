@@ -74,13 +74,14 @@ pub(super) struct RigPlan {
     pub(super) rest: Box<[BoneTransform]>,
     pub(super) channels: Arc<pose::ChannelBindings>,
     pub(super) skeletons: Box<[(u32, Option<Arc<render::LayerSkeleton>>)]>,
+    pub(super) rest_pivots: Arc<rest_pivots::RestPivots>,
     pub(super) attachments: Arc<render_model::ActorAttachmentBindings>,
     pub(super) controllers: Box<[ControllerState]>,
     pub(super) camera: bool,
     pub(super) swing: bool,
     pub(super) frames: bool,
     pub(super) presentation: evaluation::PresentationReads,
-    pub(super) always_depth: bool,
+    pub(super) occlusion_bypass: bool,
 }
 
 impl Default for Cache {
@@ -334,6 +335,12 @@ impl RigPlan {
                 &names,
             )),
             channels,
+            rest_pivots: Arc::new(rest_pivots::RestPivots::new(
+                assets,
+                binding,
+                (&bones, &names),
+                &skeletons,
+            )),
             skeletons,
             bones: bones.into(),
             composition,
@@ -346,12 +353,7 @@ impl RigPlan {
             presentation: render_frame::camera::presentation_expressions(
                 assets, layout, binding, geometry,
             ),
-            always_depth: assets.render_layers(binding).iter().any(|layer| {
-                assets
-                    .render_data()
-                    .materials(layer)
-                    .any(|(_, state)| state.is_some_and(|state| state.depth_always))
-            }),
+            occlusion_bypass: assets.may_draw_behind_terrain(binding),
         })
     }
 
@@ -365,13 +367,14 @@ impl RigPlan {
             rest,
             channels,
             skeletons,
+            rest_pivots,
             attachments,
             controllers,
             camera: _,
             swing: _,
             frames: _,
             presentation: _,
-            always_depth: _,
+            occlusion_bypass: _,
         } = self;
         let arrays = arc_bytes::<pose::Composition>(
             size_of::<pose::Composition>().checked_add(composition.heap_bytes())?,
@@ -389,6 +392,9 @@ impl RigPlan {
         )?)?;
         let arrays = arrays.checked_add(arc_bytes::<render_model::ActorAttachmentBindings>(
             attachments.retained_bytes()?,
+        )?)?;
+        let arrays = arrays.checked_add(arc_bytes::<rest_pivots::RestPivots>(
+            size_of::<rest_pivots::RestPivots>().checked_add(rest_pivots.retained_bytes())?,
         )?)?;
         let arrays = skeletons.iter().try_fold(
             arrays.checked_add(size_of_val(skeletons.as_ref()))?,
@@ -437,4 +443,4 @@ fn arc_bytes<T>(payload: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
