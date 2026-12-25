@@ -736,9 +736,9 @@ fn session_registry_snapshots_share_carrier_tables_and_isolate_custom_mutation()
 #[test]
 fn custom_states_report_canonical_json_and_incomplete_ones_none() {
     let protocol = active_content_registry_protocol();
-    let records = assets::read_registry_for_protocol(BREG_V2225, protocol).unwrap();
-    let preg = synthetic_preg(protocol, BREG_V2225, &records);
-    let mut registries = bind(BREG_V2225, &preg, protocol).unwrap();
+    let records = assets::read_registry_for_protocol(BREG_V2259, protocol).unwrap();
+    let preg = synthetic_preg(protocol, BREG_V2259, &records);
+    let mut registries = bind(BREG_V2259, &preg, protocol).unwrap();
     let mut block = custom_block("test:stateful", 8);
     let axis = |name: &str, values: [protocol::CustomStateValue; 2]| protocol::CustomStateAxis {
         name: name.into(),

@@ -19,7 +19,8 @@ Queries read in a callback replace its subscriptions. Deferred/skipped callbacks
 retain them. New queries first return `pending`; the client refreshes subscriptions
 before callbacks. Pass the previous stamp as `after` to receive `unchanged(stamp)`
 without copying unchanged terrain. Stamps compare only within the same query,
-session, dimension and registry generation.
+session, dimension and registry generation; those of one [column](#whole-columns)
+also compare across its pages.
 
 Subscriptions refresh when their session, dimension, registry or read columns
 change. A shared round-robin frame-cell budget defers remaining refreshes as
@@ -52,7 +53,8 @@ column coordinates: block coordinates divided by 16, rounded down.
   is `complete`. Compare revisions with the ones you already handled to find new and
   changed columns; a revision covers blocks, biomes and block entities.
 - `terrain.read-column(query, after)` copies the `parts` of one column the query
-  selects. Its stamp's revision is the one the list reports.
+  selects. Its stamp's revision is the one the list reports, unless the column changed
+  since.
 
 Both are subscriptions: the first call returns none or `pending`, and a later frame
 delivers the answer. A callback that does not repeat a request drops it, so repeat the
@@ -72,8 +74,10 @@ States and block entities arrive in pages. `MAX_TERRAIN_STATE_BYTES` and
 before it passes its threshold, but its first item may be larger, within
 `MAX_TERRAIN_COLUMN_BYTES`. While you have fewer than `state-count` or
 `block-entity-count`, read again with `first-state` or `first-block-entity` set to the
-number you have. A page is empty once no item is left. Combine answers only while their
-stamps are equal, and start over if the stamp changes.
+number you have. Request each new page with `after` set to none: an earlier page's stamp
+returns `unchanged` without the new page's items. A page is empty once no item is left.
+Stamps of one column compare across pages, so combine answers only while they are equal,
+and start over if the stamp changes.
 
 The client holds up to `MAX_TERRAIN_RETAINED_COLUMN_BYTES` of answers for all mods
 together, and equal requests share one. When that is full, answers take turns: one that
