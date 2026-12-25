@@ -168,6 +168,17 @@ fn stack_sizes_leave_other_actors_held_items_alone() {
     store.apply(1, 1, ActorEvent::Spawn(zombie));
     store.apply(1, 2, stack_size(7, 9));
     assert_eq!(store.equipment(7).unwrap().item.identity.count, 1);
+    assert!(store.take_status_notices().is_empty());
+}
+
+/// A burst of merges must not crowd hurt, death or totem cues out of the bounded notices.
+#[test]
+fn stack_sizes_update_the_count_without_queueing_a_notice() {
+    let mut store = ActorStore::new(1, 0);
+    store.apply(1, 1, dropped_spawn(7, 1));
+    store.apply(1, 2, stack_size(7, 2));
+    assert_eq!(store.dropped_items(0.0)[0].item.identity.count, 2);
+    assert!(store.take_status_notices().is_empty());
 }
 
 #[test]
