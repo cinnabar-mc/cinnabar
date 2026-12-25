@@ -63,7 +63,7 @@ Confirmed gaps against the current client:
   meaning of the sampler bits is unknown. Primitive mode does not affect actors on
   Bedrock either; their topology comes from the mesh.
 - Entity material declarations, interned definitions and names have implementation bounds
-  (16,384 declarations, 16,384 definitions, 256-byte names) that are not verified against the
+  (65,536 declarations, 16,384 definitions, 256-byte names) that are not verified against the
   native client, which shows none. A material past them stays unresolved, is counted in the
   server pack's skip report and draws as a layer without a material.
 - A material's `fragmentShader` stem selects its actor material type. A program that is not

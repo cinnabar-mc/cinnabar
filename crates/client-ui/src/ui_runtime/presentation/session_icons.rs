@@ -1,7 +1,7 @@
 //! Icons for server-defined items, packed onto the last dynamic UI page.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -60,6 +60,9 @@ pub struct SessionIcon {
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SessionIcons {
     pub icons: Vec<SessionIcon>,
+    /// Items whose texels draw solid or not at all: any alpha is solid in the inventory, while
+    /// world sprites leave alpha below [`render_model::HELD_SPRITE_MINIMUM_ALPHA`] empty.
+    pub cut_out: BTreeSet<Arc<str>>,
     /// Material sheets (`assets::BLOCK_ITEM_SHEET_SIZE`) for custom block items.
     pub block_sheets: Vec<SessionIcon>,
     /// Exact held models with UVs relative to the item's matching material sheet.
@@ -76,6 +79,8 @@ pub(super) struct SessionIconPage {
     source: Option<Arc<SessionIcons>>,
     refs: IconRefs,
     pub(super) sheets: IconRefs,
+    /// The world cell of each inventory cell whose art differs in the world.
+    world_cells: BTreeMap<IconKey, IconKey>,
     /// Only admitted sprites get meshes; replacing the page replaces this lazy cache.
     held_sprites: BTreeMap<IconKey, HeldSprite>,
     held_meshes: Mutex<held::HeldMeshes>,
@@ -105,7 +110,14 @@ impl SessionIconPage {
         ))
     }
 
-    /// Shares the inventory cell's region and lazily extrudes its admitted sprite's alpha edges.
+    /// The region world sprites sample for `icon`, which is `icon` itself for most art.
+    pub(super) fn world_icon(&self, icon: IconRef) -> IconRef {
+        let cell = icon_key(icon);
+        let (page, uv) = self.world_cells.get(&cell).copied().unwrap_or(cell);
+        IconRef { page, uv, ..icon }
+    }
+
+    /// Pairs the sprite's world region with its lazily extruded alpha edges.
     pub(super) fn held_sprite(
         &self,
         identifier: &str,
@@ -118,23 +130,33 @@ impl SessionIconPage {
         }
         let mut cache = self.held_meshes.lock().ok()?;
         if let Some(vertices) = cache.get(icon_key(source)) {
-            return Some((source, vertices));
+            return Some((self.world_icon(source), vertices));
         }
         let sprite = self.source.as_ref()?.icons.get(held.index)?;
-        let vertices = render_model::held_sprite_vertices(
-            sprite.width as usize,
-            sprite.height as usize,
-            &sprite.rgba8,
-            [0.0, 0.0, 1.0, 1.0],
-        )
-        .filter(|vertices| UiMesh::check_size(vertices.len(), vertices.len(), 1).is_ok());
+        let drawn = |texel: &[u8; 4]| texel[3] >= render_model::HELD_SPRITE_MINIMUM_ALPHA;
+        let vertices = sprite
+            .rgba8
+            .as_chunks()
+            .0
+            .iter()
+            .any(drawn)
+            .then(|| {
+                render_model::held_sprite_vertices(
+                    sprite.width as usize,
+                    sprite.height as usize,
+                    &sprite.rgba8,
+                    [0.0, 0.0, 1.0, 1.0],
+                )
+            })
+            .flatten()
+            .filter(|vertices| UiMesh::check_size(vertices.len(), vertices.len(), 1).is_ok());
         let Some(vertices) = vertices else {
             let _ = held.rejected.set(());
             return None;
         };
         let vertices: Arc<[render_model::ActorRigVertex]> = vertices.into();
         cache.insert(icon_key(source), Arc::clone(&vertices))?;
-        Some((source, vertices))
+        Some((self.world_icon(source), vertices))
     }
 
     /// Shares exact block geometry, its admitted sheet and material alpha mode for previews.
@@ -375,6 +397,10 @@ fn install(
         .as_ref()
         .map(|(icons, packed)| block_cubes(icons, packed))
         .unwrap_or_default();
+    let world_cells = packed
+        .as_ref()
+        .map(|(_, packed)| packed.world_cells())
+        .unwrap_or_default();
     let (page, refs, sheets) = packed
         .map_or((None, HashMap::new(), HashMap::new()), |(_, packed)| {
             (Some(packed.page), packed.refs, packed.sheets)
@@ -406,6 +432,7 @@ fn install(
         source: icons.cloned(),
         refs,
         sheets,
+        world_cells,
         held_sprites,
         held_meshes: Mutex::default(),
         models,
@@ -446,6 +473,8 @@ fn inline_pack_fits(icons: &SessionIcons) -> bool {
 struct PackedIcons {
     page: UiTexturePage,
     refs: IconRefs,
+    /// Second cells of the icons whose art differs in the world.
+    world: IconRefs,
     sheets: IconRefs,
 }
 
@@ -455,12 +484,26 @@ impl PackedIcons {
         for icon in self
             .refs
             .values_mut()
+            .chain(self.world.values_mut())
+            .chain(self.sheets.values_mut())
             .flat_map(BTreeMap::values_mut)
-            .chain(self.sheets.values_mut().flat_map(BTreeMap::values_mut))
         {
             icon.page = page;
         }
         self
+    }
+
+    /// Each inventory cell with a separate world cell, and that cell.
+    fn world_cells(&self) -> BTreeMap<IconKey, IconKey> {
+        self.world
+            .iter()
+            .flat_map(|(identifier, variants)| {
+                variants.iter().filter_map(move |(metadata, world)| {
+                    let inventory = self.refs.get(identifier)?.get(metadata)?;
+                    Some((icon_key(*inventory), icon_key(*world)))
+                })
+            })
+            .collect()
     }
 }
 
@@ -499,8 +542,27 @@ fn block_cubes(icons: &SessionIcons, packed: &PackedIcons) -> BTreeMap<IconKey, 
     models
 }
 
-/// Selects valid first occurrences and sorts them tallest first for every packing plan.
-fn ordered_icons(icons: &SessionIcons, policy: TexturePolicy) -> Vec<(&SessionIcon, bool)> {
+/// What a cell of the session page is drawn as.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Cell {
+    Inventory,
+    World,
+    BlockSheet,
+}
+
+/// Whether the inventory shows texels of this cut-out icon that the world leaves empty.
+fn differs_in_world(icon: &SessionIcon) -> bool {
+    let faint = 1..render_model::HELD_SPRITE_MINIMUM_ALPHA;
+    icon.rgba8
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|texel| faint.contains(&texel[3]))
+}
+
+/// Selects valid first occurrences, adds the world cells they need and sorts them all tallest
+/// first for every packing plan.
+fn ordered_icons(icons: &SessionIcons, policy: TexturePolicy) -> Vec<(&SessionIcon, Cell)> {
     let sheet_size = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);
     // Tallest first keeps shelves dense; ties keep input order.
     // Invalid entries and later duplicates are dropped before sorting so they cannot size the page.
@@ -508,16 +570,22 @@ fn ordered_icons(icons: &SessionIcons, policy: TexturePolicy) -> Vec<(&SessionIc
     let mut ordered = icons
         .icons
         .iter()
-        .map(|icon| (icon, false))
+        .map(|icon| (icon, Cell::Inventory))
         .chain(
             icons
                 .block_sheets
                 .iter()
                 .filter(|sheet| [sheet.width, sheet.height] == sheet_size)
-                .map(|sheet| (sheet, true)),
+                .map(|sheet| (sheet, Cell::BlockSheet)),
         )
         .filter(|(icon, _)| valid_icon(icon, policy))
-        .filter(|(icon, sheet)| seen.insert((Arc::clone(&icon.identifier), icon.metadata, *sheet)))
+        .filter(|(icon, cell)| seen.insert((Arc::clone(&icon.identifier), icon.metadata, *cell)))
+        .flat_map(|(icon, cell)| {
+            let world = cell == Cell::Inventory
+                && icons.cut_out.contains(&icon.identifier)
+                && differs_in_world(icon);
+            std::iter::once((icon, cell)).chain(world.then_some((icon, Cell::World)))
+        })
         .collect::<Vec<_>>();
     ordered.sort_by_key(|(icon, _)| std::cmp::Reverse(icon.height));
     ordered
@@ -536,25 +604,33 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         .iter()
         .map(|(icon, _)| [icon.width, icon.height])
         .collect::<Vec<_>>();
-    let fixed = ordered.iter().map(|(_, sheet)| *sheet).collect::<Vec<_>>();
+    let fixed = ordered
+        .iter()
+        .map(|(_, cell)| *cell == Cell::BlockSheet)
+        .collect::<Vec<_>>();
     let shifts = fit::halvings(&sizes, &fixed, max_page_side(policy)?);
     let scaled = fit::scaled_sizes(&sizes, &shifts);
     let mut plan = ordered
         .into_iter()
         .zip(shifts)
         .zip(scaled)
-        .map(|(((icon, sheet), shift), size)| (icon, sheet, shift, size))
+        .map(|(((icon, cell), shift), size)| (icon, cell, shift, size))
         .collect::<Vec<_>>();
     // Tallest first after shrinking, matching the layout `fit` measured.
     plan.sort_by_key(|(_, _, _, size)| std::cmp::Reverse(size[1]));
     let side = page_side(plan.iter().map(|(_, _, _, size)| *size), policy)?;
     let mut rgba8 = vec![0u8; (side * side * 4) as usize];
     let mut refs: IconRefs = HashMap::new();
+    let mut world: IconRefs = HashMap::new();
     let mut sheets: IconRefs = HashMap::new();
     let (mut cursor, mut row_height) = ([0u32; 2], 0u32);
-    for (icon, sheet, shift, [width, height]) in plan {
+    for (icon, cell, shift, [width, height]) in plan {
         let padded = [width + GUTTER * 2, height + GUTTER * 2];
-        let placements = if sheet { &mut sheets } else { &mut refs };
+        let placements = match cell {
+            Cell::Inventory => &mut refs,
+            Cell::World => &mut world,
+            Cell::BlockSheet => &mut sheets,
+        };
         if placements
             .get(&icon.identifier)
             .is_some_and(|variants| variants.contains_key(&icon.metadata))
@@ -572,6 +648,11 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         let pixels = shrunk
             .as_ref()
             .map_or(&*icon.rgba8, |(_, pixels)| pixels.as_slice());
+        let minimum_alpha = match cell {
+            Cell::Inventory => icons.cut_out.contains(&icon.identifier).then_some(1),
+            Cell::World => Some(render_model::HELD_SPRITE_MINIMUM_ALPHA),
+            Cell::BlockSheet => None,
+        };
         for y in 0..padded[1] {
             let source_y = y.saturating_sub(GUTTER).min(height - 1);
             for x in 0..padded[0] {
@@ -579,6 +660,10 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
                 let source = ((source_y * width + source_x) * 4) as usize;
                 let target = (((cursor[1] + y) * side + cursor[0] + x) * 4) as usize;
                 rgba8[target..target + 4].copy_from_slice(&pixels[source..source + 4]);
+                if let Some(minimum_alpha) = minimum_alpha {
+                    rgba8[target + 3] =
+                        render_model::cut_out_alpha(rgba8[target + 3], minimum_alpha);
+                }
             }
         }
         let [left, top] = [cursor[0] + GUTTER, cursor[1] + GUTTER];
@@ -601,7 +686,12 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         row_height = row_height.max(padded[1]);
     }
     let page = UiTexturePage::owned([side, side], rgba8.into()).ok()?;
-    Some(PackedIcons { page, refs, sheets })
+    Some(PackedIcons {
+        page,
+        refs,
+        world,
+        sheets,
+    })
 }
 
 /// The largest square session page the device and UI atlas allow, a power of two.

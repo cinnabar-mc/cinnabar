@@ -129,6 +129,7 @@ impl UiPresentationRuntime {
             self.time.scene_clocks.observe(&open, || clock.seconds());
             let mut menu_hit_targets = Vec::new();
             // The HUD's own player doll keeps its pose while a screen shows another one.
+            let mut crosshair_nodes = 0..0;
             let mut hud_nodes = 0..0;
             for scene in &scenes {
                 self.time.scene_clock = self.time.scene_clocks.clocks(*scene);
@@ -163,6 +164,7 @@ impl UiPresentationRuntime {
                             crosshair,
                         )?;
                         if crosshair {
+                            crosshair_nodes = hud_start..nodes.len();
                             // The reticle follows the world viewport, outside safe-area layout.
                             for node in &mut nodes[hud_start..] {
                                 if node.parent().is_none() {
@@ -180,6 +182,11 @@ impl UiPresentationRuntime {
                             }
                         } else {
                             hud_nodes = hud_start..nodes.len();
+                            self.hide_cancelled_crosshair(
+                                metrics,
+                                [logical_width, logical_height],
+                                &mut nodes[std::mem::take(&mut crosshair_nodes)],
+                            );
                             self.append_mod_hud(
                                 player_runtime,
                                 runtime,

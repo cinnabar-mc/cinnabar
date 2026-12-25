@@ -447,6 +447,9 @@ Touch and aim:
   event stream like desktop, and a control handed from one finger to another stays held instead of
   releasing as vanilla's does.
 - The touch control that toggles flight height, and touch descend, are missing.
+- Vanilla reports the normal play mode for about the first second of input after joining, then the
+  screen mode. Cinnabar reports the screen mode from its first input; what ends the first phase is
+  not identified.
 - Keep raw, analogue and processed input semantics distinct.
 
 Vehicles:
@@ -532,6 +535,11 @@ Equipment and attachables:
 - Script-based helmet inference is provisional and recognizes specific head/hand branch names. Open:
   general slot inference and rendered qualification. Armor that names a slot other than the one it
   is placed in stays hidden, unverified against native.
+- Confirmed incomplete: a held or worn bone binding reads only the item slot and perspective; one
+  that reads anything else follows the slot's own bone. When a binding names a bone the owner lacks,
+  native leaves the bone unbound; as a Cinnabar fallback, a root stays on the hand or body and a
+  nested bone can still match by its own name. Unverified: worn models, and bindings to an owner
+  bone other than the slot's, have no retail side-by-side comparison.
 - Confirmed gap: the UI player preview paints worn attachables onto armor boxes instead of drawing
   their own models.
 - Confirmed incomplete: a pack's attachable art is decoded at join, while native queues each texture
@@ -548,6 +556,9 @@ Equipment and attachables:
 
 - [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
   skeletal rendering and distinct tick/frame interpolation with native evidence.
+  - Incomplete: the 65,536-symbol bound on an entity catalog (`MAX_ENTITY_ASSET_SYMBOLS`) is
+    provisional and not checked against native behavior. A pack stack past it can lose its whole
+    entity catalog.
   - [Three animation tiers](crates/actor-animation/src/render_frame/schedule/lod.rs) sample distant
     and crowded actors less often. Fixed ticks still evaluate every animated rig, and the optional
     Java pose path is not paced. Open: full rig history and full rendered and hardware qualification
@@ -699,6 +710,10 @@ Actor materials:
   The collar dye weights that emissive masks and the `cat` material carry are unverified.
 - Frames with Equal-depth actor overlays keep actors on native rendering. Applying the generated
   states of paired dissolve materials to held and worn presentations remains incomplete.
+- Of two entity layers at one depth the first stays, unless the material accepts an equal depth.
+  Unverified against native side by side: a shielded wither, whose blue shield layer this drops, and
+  flat planes drawn without culling, such as the sniffer's. Incomplete: the first-person hand keeps
+  the old rule, where a later layer covers an earlier one at the same depth.
 - Per-bone selector admission and in-world qualification remain incomplete. The samples omit the
   iron golem's body controller; it is completed from the pack's default controller until a pinned
   pack defines it.
@@ -823,6 +838,13 @@ Chat and HUD text:
     chunks that sky light reaches; it fills its control, where vanilla fills the screen; and what
     advances vanilla's sleep value is unverified. These and the retail visual comparison are
     incomplete.
+  - Pack cursors in the HUD hide the crosshair when both would draw their art at the same place,
+    which the control's size decides and its position does not. Only cursors that title, subtitle or
+    action-bar text switches count. Incomplete: Bedrock draws every pack cursor, so an always-on one
+    hides the crosshair there but not here, and one whose size moves its art adds a second crosshair
+    that Cinnabar does not draw. Retail was compared only with a title-switched cursor of the
+    crosshair's size; other sizes, off-center or clipped controls, always-on cursors, and the
+    subtitle and action-bar switches are unverified.
   - Open: native [toast audio](docs/reference/toast-audio.md) timing and matched live achievement
     notification acceptance.
   - Input tokens and emoticons: only the 16 Xbox and 3 mouse emoticons are listed, drawn with
@@ -1070,6 +1092,9 @@ Server packs and featured servers:
   and performance acceptance.
 - Incomplete: the matching Gophertunnel transfer change for advertised pack identity and broader
   live acceptance.
+- Provisional: an active global pack with an unencrypted server pack's UUID and version is read in its
+  place. The core still downloads the server's copy unless an installed one, active or not, also
+  matches its size. The retail comparison is missing.
 
 Java Edition resource packs import through `java-resource-pack`, a Cinnabar feature without a
 vanilla counterpart. Translation holds at most 1 GiB of pixels, an implementation bound.

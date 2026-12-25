@@ -12,6 +12,7 @@ import unittest
 
 WORKFLOW = Path(__file__).resolve().parents[1] / "workflows/ci.yml"
 CACHE_WORKFLOW = WORKFLOW.with_name("ci-cache.yml")
+CANCEL_WORKFLOW = WORKFLOW.with_name("ci-cancel.yml")
 
 
 def jobs():
@@ -36,6 +37,16 @@ class AggregatorTests(unittest.TestCase):
                   if not re.search(r"^    continue-on-error: true$", lines, re.MULTILINE)]
         self.assertTrue(gating)
         self.assertCountEqual(needed, gating)
+
+
+class CancelTests(unittest.TestCase):
+    def test_closing_a_pull_request_joins_its_ci_group(self):
+        """A different group would leave the closed pull request's run going."""
+        number = "github.event.pull_request.number"
+        [ci] = re.findall(r"^  group: ci-\$\{\{ ([^}]+) \}\}$", WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(ci.split(" || ")[0], number)
+        [cancel] = re.findall(r"^  group: (.+)$", CANCEL_WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(cancel, f"ci-${{{{ {number} }}}}")
 
 
 class GuardrailTests(unittest.TestCase):
@@ -85,7 +96,24 @@ class GuardrailTests(unittest.TestCase):
         plan = (WORKFLOW.parents[1] / "scripts/ci_cache_plan.py").read_text()
         for lane in used:
             self.assertIn(f"build-v1-rust-Linux-X64-{lane}-", budgets)
-            self.assertIn(f'"Save {lane} build cache"', plan)
+            self.assertIn(f'"Save {lane} build cache": "build-v1-rust-Linux-X64-{lane}-"', plan)
+
+    def test_awaited_caches_are_budgeted_artifacts(self):
+        """The plan looks for these among the artifacts; a renamed or moved one would be rebuilt every hour."""
+        budgets = json.loads((WORKFLOW.parents[1] / "actions/build-cache/budgets.json").read_text())["artifact"]
+        plan = (WORKFLOW.parents[1] / "scripts/ci_cache_plan.py").read_text()
+        awaited = re.findall(r'^    "Save .* build cache": "(.+)",$', plan, re.MULTILINE)
+        self.assertEqual(len(awaited), 4)
+        self.assertLessEqual(set(awaited), budgets.keys())
+
+    def test_failed_cache_saves_fail_their_job(self):
+        """Masked failures left later runs building from an old cache, or none, with nothing red."""
+        for job, name in (("rust-tests", "Save macOS Rust build cache"),
+                          ("windows-build", "Save Windows Rust build cache"),
+                          ("go", "Save Go build cache")):
+            lines = step(job, f"name: {name}\n")
+            self.assertIn("phase: save\n", lines, name)
+            self.assertNotIn("continue-on-error", lines, name)
 
     def test_fixtures_are_required_only_where_they_are_built(self):
         """Requiring fixtures a job lacks would fail tests that should skip."""

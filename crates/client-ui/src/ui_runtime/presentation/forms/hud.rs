@@ -66,6 +66,22 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 }
 
 impl UiPresentationRuntime {
+    /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
+    /// cursor over it. `screen` is the window's size in logical pixels.
+    pub(in super::super) fn hide_cancelled_crosshair(
+        &mut self,
+        metrics: TextMetrics,
+        screen: [f32; 2],
+        nodes: &mut [UiNode],
+    ) {
+        let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+        if self.hud.hud_painted == [true; 2]
+            && self.screens.hud.hide_cancelled_cursors(screen, px, nodes)
+        {
+            self.hud.hud_elements.cancel_crosshair();
+        }
+    }
+
     /// Draw the gameplay HUD screen, or its crosshair overlay screen, through
     /// the engine; `Ok(false)` when the engine is not loaded.
     #[allow(clippy::too_many_arguments)]
@@ -182,8 +198,8 @@ impl UiPresentationRuntime {
         }
         let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
         if !crosshair {
-            // Legacy HUDs embed this renderer; the separate overlay already draws it.
-            // Inverting the same pixels twice restores the world behind the cursor.
+            // The separate overlay draws the crosshair; a HUD cursor can only hide it, in
+            // `hide_cancelled_crosshair`.
             paint.crosshair = None;
         }
         // The HUD screen owns the vignette, so only its paint steps the light.

@@ -127,7 +127,7 @@ Every push to `main` runs the full checks on Linux, so a failure names its merge
 three-platform matrix runs on `main` every six hours, unless the commit already passed it or failed
 it twice, and can be requested with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
 parallel shards from a nextest archive. `ci-cache.yml` checks
-hourly for commits on `main` whose Linux caches aren't saved yet, then builds and saves only what
+hourly for commits on `main` whose Linux caches aren't saved or have expired, then builds and saves only what
 the caches keep: the libraries tests link, not the test binaries. It requests the full matrix only
 when inputs to the Windows and macOS caches changed since the last full run, even a failed one. Fix
 failing scheduled checks promptly.
@@ -161,7 +161,10 @@ the budgets must fit the limit together, and a save deletes its bucket's old ent
 first, then deletes the new one and fails, with a job summary line, if it is over
 budget. The JSON-UI editor site has its own bucket. Release buckets, used once a day,
 would be the first evicted there, so `package.yml` stores them as workflow artifacts
-instead, kept for three days with their own budgets.
+instead, kept for three days with their own budgets; CI artifact buckets are kept for seven.
+A save warns from 90% of its budget. A failed Rust or Go save in `ci.yml` or `ci-cache.yml` fails
+its job on every platform: fix it, never mask it. Only the `perf-ci`, `package.yml` and
+`jsonui-editor-pages.yml` saves are best-effort, so they can fail without failing their job.
 
 Linked test binaries are never cached, so pull requests build only the affected packages' tests.
 A bare `-p` subset unifies features differently and rebuilds cached dependencies, so

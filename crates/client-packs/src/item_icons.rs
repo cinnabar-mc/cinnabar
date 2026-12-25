@@ -167,6 +167,11 @@ pub fn compile_session_icons(
     (!icons.is_empty() || !block_sheets.is_empty() || !misses.is_empty()).then(|| {
         Arc::new(SessionIcons {
             icons,
+            // Pack icons draw each texel solid or not at all; leather alpha masks its dye instead.
+            cut_out: keyed
+                .into_iter()
+                .filter(|identifier| !assets::facts::pack::leather_item(identifier))
+                .collect(),
             block_material_flags,
             block_models: block_models
                 .into_iter()
@@ -406,6 +411,9 @@ pub(super) fn custom_block_icons_with_tint(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod hd_page_tests;
 
 #[cfg(test)]
 mod capture_tests;

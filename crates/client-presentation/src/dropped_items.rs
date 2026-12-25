@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use assets::{
     BlockFace, ItemVisualRoute, MATERIAL_FLAG_FOLIAGE_TINT, MATERIAL_FLAG_GRASS_TINT,
-    MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT, NetworkIdMode, RuntimeAssets, VisualKind,
+    MATERIAL_FLAG_NORMAL_DIMMING, MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_WATER_TINT, NetworkIdMode,
+    RuntimeAssets, VisualKind,
 };
 use bevy::{
     ecs::system::SystemParam,
@@ -265,7 +266,14 @@ fn template_model(
                 material_indices.insert(quad.material, index);
                 index
             };
-            let grid = assets.texture_source_grid(assets.material(quad.material).texture);
+            let material = assets.material(quad.material);
+            // A tilted face's code only names the block face nearest it; its corners shade it.
+            let origin = quad.positions[0];
+            let varies = |axis: usize| quad.positions.iter().any(|p| p[axis] != origin[axis]);
+            if material.flags & MATERIAL_FLAG_NORMAL_DIMMING != 0 && (0..3).all(varies) {
+                quad.flags &= !assets::MODEL_QUAD_FLAG_FACE_MASK;
+            }
+            let grid = assets.texture_source_grid(material.texture);
             for uv in &mut quad.uvs {
                 *uv = uv.map(|axis| axis >> grid);
             }

@@ -249,16 +249,7 @@ pub(super) fn collect_files_for_graphics_unless(
                 }
             }
         }
-        if definitions.is_empty() {
-            continue;
-        }
-        let mut root = Map::new();
-        root.insert("format_version".to_owned(), Value::from("1.8.0"));
-        root.insert(key.to_owned(), Value::Object(definitions));
-        files.push((
-            merged.into(),
-            serde_json::to_vec(&Value::Object(root)).unwrap_or_default(),
-        ));
+        files.extend(definition_files::split(merged, key, definitions));
     }
     if let Some(vanilla) = vanilla {
         // Geometry the actors reference (and its parents) that the stack does not define.
@@ -982,6 +973,7 @@ fn collect_texture_strings(value: &Value, stems: &mut BTreeSet<String>) {
 
 mod attachables;
 mod bindings;
+mod definition_files;
 
 #[cfg(test)]
 mod harness_tests;

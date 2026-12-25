@@ -481,7 +481,7 @@ impl PackReload {
         let work = move || {
             let start = Instant::now();
             let _zone = bevy::log::info_span!("pack_apply.prepare").entered();
-            let result = ValidatedPackStack::compose(&globals, &server)
+            let result = ValidatedPackStack::compose_session(&globals, &server)
                 .map_err(|error| error.to_string())
                 .map(|stack| {
                     let changes = {
