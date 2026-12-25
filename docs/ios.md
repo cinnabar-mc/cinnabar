@@ -74,6 +74,12 @@ resolution, so a heavy pack is GPU-bound on a phone; its lower quality profiles 
 
 ## Controls
 
+Under **Settings > Touch**, enable **Tap to toggle sprint** or **Tap to toggle crouch**
+to keep that button pressed until you tap it again. Both default to hold. Sprint also ends
+when you lift your finger off the stick or open a screen. Crouch stays hold-only in water
+and while flying, and tapping it to leave a mount doesn't turn it on. If **Always Sprint**
+is on, you can still sprint automatically with the sprint button off.
+
 The same on-screen touch controls as on Android: the stick moves, dragging elsewhere turns,
 and the buttons jump, sneak, sprint, attack, use, pause and open the inventory. Menu controls
 stay inside the screen's safe area, clear of rounded corners and display cutouts. Menu fields

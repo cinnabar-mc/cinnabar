@@ -596,3 +596,52 @@ fn a_replayed_server_sprint_ends_at_an_input_stop() {
         None
     );
 }
+
+/// Wading in ends touch's crouch toggle, and in water its button sinks only while held.
+#[test]
+fn touch_crouch_does_not_toggle_in_water() {
+    let position = [0.5, 2.620_01, 2.4];
+    let mut physics = LocalPhysicsController::default();
+    let mut ticker = MovementTicker::default();
+    physics.reanchor_network_position(position, 100, true);
+    ticker.reset(7, 100, position);
+    ticker.set_source(MovementSource::Physics);
+    let mut locals = super::super::LocomotionState::default();
+    let mut speed = super::super::LocalMovementSpeedAuthority::default();
+    let mut effects = super::super::LocalMovementEffectTimeline::default();
+    // The first tick finds the water, so its press still toggles.
+    for (tick, pressed, held, crouched, toggles) in [
+        (101, true, true, true, true),
+        (102, false, false, false, false),
+        (103, true, true, true, false),
+        (104, false, false, false, false),
+    ] {
+        let mut frame = speed_frame(Default::default());
+        frame.movement = [0.0; 2];
+        frame.raw_movement = [0.0; 2];
+        frame.analogue_movement = [0.0; 2];
+        frame.movement_buttons = Default::default();
+        frame.input_mode = PlayerInputMode::Touch;
+        frame.toggle_sneak = true;
+        frame.sneak.pressed = pressed;
+        frame.sneak.held = held;
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &SidePool,
+        ));
+        assert!(physics.in_water(), "tick {tick}");
+        let flags = ticker.pending_snapshots().last().unwrap().flags.bits();
+        let has = |flag: PlayerInputFlags| flags & flag.bits() != 0;
+        assert_eq!(has(PlayerInputFlags::SNEAK_DOWN), crouched, "tick {tick}");
+        assert_eq!(
+            has(PlayerInputFlags::SNEAK_TOGGLE_DOWN),
+            toggles,
+            "tick {tick}"
+        );
+        assert_eq!(locals.latched_buttons(), (false, toggles), "tick {tick}");
+    }
+}
