@@ -96,7 +96,9 @@ pub use particles::{ActorParticleController, ActorParticleQueries, ActorQueryArg
 mod query;
 mod render;
 mod render_frame;
-pub use render_frame::{ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork};
+pub use render_frame::{
+    ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork, SharedRenderLayers,
+};
 mod brandish;
 mod brush;
 mod replay;
