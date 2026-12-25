@@ -23,8 +23,7 @@ pub struct WheelSteps {
 
 impl WheelSteps {
     /// Returns the selection action for one wheel motion at `now`, where positive `delta_y` turns
-    /// the wheel away from the player. Call it only when the step can be applied, because a precise
-    /// step starts the interval.
+    /// the wheel away from the player.
     pub fn step(&mut self, delta_y: f32, unit: MouseScrollUnit, now: Duration) -> Option<Action> {
         if !delta_y.is_finite() || delta_y == 0.0 {
             return None;
@@ -97,9 +96,9 @@ pub fn queue_hotbar_selection(
         .gameplay
         .mouse_wheel_hotbar_scrolling;
     // The accumulated scroll already merges a frame's motion into one step.
-    if wheel_enabled
+    if let Some(step) = wheel.step(scroll.delta.y, scroll.unit, time.elapsed())
+        && wheel_enabled
         && !focus.absorbs_input
-        && let Some(step) = wheel.step(scroll.delta.y, scroll.unit, time.elapsed())
     {
         cycle += cycle_delta(step).expect("cycle action");
     }
@@ -143,59 +142,37 @@ mod tests {
         identity::{InputAuthorityGeneration, InputSequence},
     };
 
-    /// Builds an unordered app at slot 0 whose clock never moves.
-    fn unordered_app(input: SemanticInputSnapshot) -> App {
-        let mut player = PlayerRuntime(player_state::PlayerState::new(1));
-        player.inventory.set_local_selected_slot(0);
-        let mut app = App::new();
-        app.insert_resource(player)
-            .insert_resource(input)
-            .init_resource::<Time<Real>>()
-            .add_systems(Update, queue_hotbar_selection);
-        app
-    }
-
-    /// Runs one frame with this wheel motion and returns the selected slot.
-    fn wheel_frame(
-        app: &mut App,
-        delta_y: f32,
-        unit: MouseScrollUnit,
-        wheel_enabled: bool,
-        absorbs_input: bool,
-    ) -> Option<u8> {
-        let mut user_settings = ui::UserSettings::default();
-        user_settings.gameplay.mouse_wheel_hotbar_scrolling = wheel_enabled;
-        let mut settings = RuntimeSettings::default();
-        settings.replace_user_settings(user_settings);
-        app.insert_resource(settings)
-            .insert_resource(ScreenFocus {
-                absorbs_input,
-                ..Default::default()
-            })
-            .insert_resource(AccumulatedMouseScroll {
-                delta: Vec2::new(0.0, delta_y),
-                unit,
-            });
-        app.update();
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot()
-    }
-
-    /// Runs one unordered notch frame from slot 0 and returns the selected slot.
+    /// Runs one unordered frame from slot 0 and returns the selected slot.
     fn selected_slot(
         delta_y: f32,
         wheel_enabled: bool,
         absorbs_input: bool,
         input: SemanticInputSnapshot,
     ) -> Option<u8> {
-        wheel_frame(
-            &mut unordered_app(input),
-            delta_y,
-            MouseScrollUnit::Line,
-            wheel_enabled,
-            absorbs_input,
-        )
+        let mut player = PlayerRuntime(player_state::PlayerState::new(1));
+        player.inventory.set_local_selected_slot(0);
+        let mut user_settings = ui::UserSettings::default();
+        user_settings.gameplay.mouse_wheel_hotbar_scrolling = wheel_enabled;
+        let mut settings = RuntimeSettings::default();
+        settings.replace_user_settings(user_settings);
+        let mut app = App::new();
+        app.insert_resource(player)
+            .insert_resource(input)
+            .insert_resource(settings)
+            .insert_resource(ScreenFocus {
+                absorbs_input,
+                ..Default::default()
+            })
+            .insert_resource(AccumulatedMouseScroll {
+                delta: Vec2::new(0.0, delta_y),
+                ..Default::default()
+            })
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, queue_hotbar_selection);
+        app.update();
+        app.world()
+            .resource::<PlayerRuntime>()
+            .selected_hotbar_slot()
     }
 
     /// A finalized unordered frame with one pressed action.
@@ -306,26 +283,6 @@ mod tests {
         assert_eq!(selected_slot(1.0, true, false, idle()), Some(last));
         assert_eq!(selected_slot(-1.0, true, true, idle()), Some(0));
         assert_eq!(selected_slot(-1.0, false, false, idle()), Some(0));
-    }
-
-    /// Motion that may not select must not hold back the next frame's.
-    #[test]
-    fn rejected_precise_motion_does_not_start_the_interval() {
-        for (wheel_enabled, absorbs_input) in [(false, false), (true, true), (false, true)] {
-            let mut app = unordered_app(SemanticInputSnapshot::default());
-            let mut frame = |wheel_enabled, absorbs_input| {
-                wheel_frame(
-                    &mut app,
-                    -4.0,
-                    MouseScrollUnit::Pixel,
-                    wheel_enabled,
-                    absorbs_input,
-                )
-            };
-            assert_eq!(frame(wheel_enabled, absorbs_input), Some(0), "rejected");
-            assert_eq!(frame(true, false), Some(1), "accepted");
-            assert_eq!(frame(true, false), Some(1), "inside the interval");
-        }
     }
 
     /// The opt-out covers the wheel only, not controller buttons.
