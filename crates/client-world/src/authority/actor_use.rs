@@ -133,15 +133,15 @@ impl WorldAuthority {
         *text = supplied.is_some_and(|supplied| supplied || *text);
     }
 
-    /// Sets StartGame's base game version, which pins older interaction rules.
-    pub fn set_base_game_version(&mut self, version: protocol::BaseGameVersion) {
+    /// Sets StartGame's base game version, which pins older interaction rules; `None` is any
+    /// version.
+    pub fn set_base_game_version(&mut self, version: Option<[u16; 3]>) {
         self.base_game_version = version;
     }
 
     /// Whether the level predates the server offering leash-knot interactions.
     fn has_old_leash_knots(&self) -> bool {
         self.base_game_version
-            .version()
             .is_some_and(|version| version < LEASH_KNOT_OFFER_VERSION)
     }
 }

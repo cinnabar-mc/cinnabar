@@ -393,8 +393,7 @@ fn raster_mesh(presentation: &UiPresentationRuntime, mesh: Arc<ui::UiMesh>) -> i
     )
     .unwrap();
     let models = super::super::hud_model::model_poses(
-        &presentation.gui_models.hud_model,
-        &presentation.gui_models.screen_model,
+        presentation.gui_models.skinned_models(),
         &draw,
         &nodes,
         1.,

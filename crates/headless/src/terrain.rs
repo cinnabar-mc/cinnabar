@@ -147,7 +147,7 @@ impl Terrain {
             None,
         );
         authority.set_start_game_overworld_range(overworld);
-        authority.set_base_game_version(base_game_version);
+        authority.set_base_game_version(base_game_version.version());
         authority.set_custom_block_ids(blocks.custom_ids.unwrap_or_default());
         authority.set_sequential_id_remap(blocks.remap);
         authority.set_custom_block_identities(custom_blocks);

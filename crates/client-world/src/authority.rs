@@ -193,7 +193,7 @@ pub struct WorldAuthority {
     current_dimension: i32,
     /// The level's default spawn, which compasses point at.
     world_spawn: [i32; 3],
-    base_game_version: protocol::BaseGameVersion,
+    base_game_version: Option<[u16; 3]>, // absent for any version
     server: ServerRules,
     dimensions: DimensionRanges,
     form_dimension_epoch: u64,
@@ -287,7 +287,7 @@ impl WorldAuthority {
             },
             current_dimension: bootstrap.dimension,
             world_spawn: bootstrap.world_spawn_position,
-            base_game_version: protocol::BaseGameVersion::Any,
+            base_game_version: None,
             server: ServerRules {
                 server_fog: Arc::from([]),
                 server_policy: ServerPolicy::default(),

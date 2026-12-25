@@ -194,6 +194,33 @@ pub(super) struct ActorTickInput {
     pub(super) attack_time: f32,
 }
 
+impl ActorTickInput {
+    /// This sample as `context` evaluates it: the camera-space hand and a menu portrait read
+    /// neutral owner rotations, and a portrait has no limb swing.
+    pub(super) fn evaluated_in(self, context: &ActorTickContext) -> Self {
+        if context.is_portrait {
+            Self {
+                body_yaw: 0.0,
+                head_yaw: 0.0,
+                pitch: 0.0,
+                distance_moved: 0.0,
+                move_speed: 0.0,
+                ..self
+            }
+        } else if context.is_local_first_person {
+            Self {
+                body_yaw: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                pitch: 0.0,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+}
+
 /// Which inputs one evaluation starts from and how much of the rig it evaluates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EvaluationPass {

@@ -44,8 +44,8 @@ engine_crates = [
 ]
 
 [completion_plan]
-roadmap = "plan.md"
-ledger = "docs/evidence/gates.toml"
+roadmap = "docs/roadmap.md"
+ledger = "docs/evidence/gates"
 
 [material_evidence]
 matrix = "docs/evidence/material-behavior.tsv"
@@ -60,12 +60,8 @@ max_bytes = 17408
 synced_block = "agents-block"
 
 [[doc_budgets]]
-path = "plan.md"
-max_bytes = 111616
-
-[[doc_budgets]]
-path = "docs/evidence/gates.toml"
-max_bytes = 43008
+path = "docs/roadmap.md"
+max_bytes = 8192
 
 # Checked only against a merge base (`--base`), so existing debt passes until it grows.
 [god_types]
@@ -1207,6 +1203,7 @@ sleep_exceptions = [
     { path = "core/internal/lifeline/lifeline_unix_test.go", reason = "a helper process that stays alive until the test kills it" },
     { path = "core/internal/lockfile/lockfile_test.go", reason = "a lock holder that stays alive until the test kills it" },
     { path = "core/internal/streamnet/conn_test.go", reason = "racy: sleeps to let a write block; needs a ready signal" },
+    { path = "core/lanworlds/lanworlds_test.go", reason = "virtual time inside synctest bubbles" },
     { path = "core/proxy/first_join_token_live_test.go", reason = "a live, opt-in join profile that keeps credentials warm" },
     { path = "core/proxy/packet_delay_position_test.go", reason = "virtual time inside synctest bubbles" },
     { path = "core/proxy/packet_delay_test.go", reason = "virtual time inside synctest bubbles" },
@@ -1406,7 +1403,7 @@ vocabularies = [
     { path = "crates/assets/data/vocabulary-v2259.txt", column = 0 },
 ]
 # The provisional PBR texture-name table stays: the pinned Java/Bedrock mapping has no texture
-# names, so it waits for a model-derived source (plan.md).
+# names, so it waits for a model-derived source.
 baselines = [
     { path = "crates/pack-compiler/src/pbr/sources/names.rs", max = 55 },
 ]

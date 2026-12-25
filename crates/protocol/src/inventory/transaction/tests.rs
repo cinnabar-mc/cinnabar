@@ -177,7 +177,7 @@ fn invalid_armor_bound_rejects_whole() {
     assert!(e.slots.is_empty());
 }
 
-/// UI index fifty-four is outside the native inventory's range.
+/// UI index fifty-seven is outside the native inventory's range.
 #[test]
 fn invalid_ui_bound_rejects_whole() {
     let e = transaction(vec![

@@ -167,8 +167,8 @@ pub use inventory::{
     WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER, WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN,
     WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE, WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER,
     WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, inventory_options_packet, is_chest_like_name,
-    is_open_window_name, is_result_preview_name, open_cell_request, open_name_first_cell,
-    ui_slot_container_name, ui_slot_for_name, ui_slot_request_container,
+    is_complete_ui_content, is_open_window_name, is_result_preview_name, open_cell_request,
+    open_name_first_cell, ui_slot_container_name, ui_slot_for_name, ui_slot_request_container,
 };
 pub use item::{
     ActorActionEvent, ActorActionKind, ActorHandedness, ArmorEquipmentEvent, ContainedItem,
@@ -244,12 +244,13 @@ pub use ui::{
     MAX_CUSTOM_FORM_ITEMS, MAX_FORM_JSON_BYTES, MAX_OUTBOUND_CHAT_BYTES,
     MAX_SCORE_ENTRIES_PER_PACKET, MAX_UI_TEXT_BYTES, MenuElement, ModalDialogForm,
     ModalFormResponseSelection, NPC_DIALOGUE_FORM_ID, NpcActorDialogue, NpcButton, NpcDialogueForm,
-    NpcRequestKind, ObjectiveEvent, PlayerStatus, RawTextEvent, ScoreAction, ScoreEntry,
-    ScoreEvent, ScoreIdentity, ServerFormModel, SleepStatusEvent, TextCategory, TextEvent,
-    TextKind, TextMenuForm, TitleAction, TitleEvent, UiEvent, UiPacketError, UnsupportedForm,
-    chat_input_packet, chat_text_packet, command_request_packet, custom_form_submit_response, ddui,
-    modal_form_busy_response, modal_form_cancel_response, modal_form_submit_response,
-    npc_request_packet, quote_chat_player_name, server_settings_request_packet, slider_grid_value,
+    NpcPortraitOffsets, NpcRequestKind, ObjectiveEvent, PlayerStatus, RawTextEvent, ScoreAction,
+    ScoreEntry, ScoreEvent, ScoreIdentity, ServerFormModel, SleepStatusEvent, TextCategory,
+    TextEvent, TextKind, TextMenuForm, TitleAction, TitleEvent, UiEvent, UiPacketError,
+    UnsupportedForm, chat_input_packet, chat_text_packet, command_request_packet,
+    custom_form_submit_response, ddui, modal_form_busy_response, modal_form_cancel_response,
+    modal_form_submit_response, npc_request_packet, quote_chat_player_name,
+    server_settings_request_packet, slider_grid_value,
 };
 pub use world::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,

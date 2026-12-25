@@ -1,7 +1,8 @@
 import bevy_render::view::View;
-import render::actor_rig::{BoneMatrix, transform_point, posed_point, posed_normal, placed_point, placed_normal};
+import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, placed_point, placed_normal};
 import render::glint::glint_layer_uvs;
 import render::lighting::{actor_lighting, actor_distance_fog, actor_light_colour, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::world_projection::camera_offset_clip;
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array_region};
 
@@ -255,20 +256,30 @@ fn actor_vertex(
         instance_row(instance_base, 1u),
         instance_row(instance_base, 2u),
     );
-    let placed = vec4(placed_point(placement, posed), 1.0);
-    var world = placed;
+    // Subtracting the camera before adding the posed point keeps both exact far from the origin.
+    let origin = vec3(placement.row_0.w, placement.row_1.w, placement.row_2.w) - view.world_position;
+    let remainder = vec3(
+        word_f32(instance_base + 40u),
+        word_f32(instance_base + 41u),
+        word_f32(instance_base + 42u),
+    );
+    var offset = transform_direction(placement, posed) + (origin + remainder);
     var world_normal = placed_normal(placement, bone_normal);
+    // A hand's layer is placed in the camera's space.
+    let in_hand = placed_point(placement, posed);
     if (material_class.w != 0u) {
         let world_from_hand = BoneMatrix(material_class.world_from_hand[0], material_class.world_from_hand[1], material_class.world_from_hand[2]);
-        world = vec4(placed_point(world_from_hand, placed.xyz), 1.0);
+        offset = placed_point(world_from_hand, in_hand) - view.world_position;
         world_normal = placed_normal(world_from_hand, world_normal);
     }
     @if(ACTOR_MASK)
-    { world = vec4(world.xyz + mask_displacement.xyz, 1.0); }
-    out.position = view.clip_from_world * world;
+    { offset = offset + mask_displacement.xyz; }
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     if (material_class.w != 0u) {
-        // World coordinates far from spawn are too coarse to hold a hand's detail.
-        out.position = view.clip_from_view * placed * material_class.clip_scale;
+        // World coordinates far from spawn are too coarse to hold a hand's detail. The hand hangs
+        // from the eye, the point without clip x, y or w, wherever the projection puts it.
+        let eye = view.view_from_clip[2];
+        out.position = view.clip_from_view * vec4(in_hand + eye.xyz / eye.w, 1.0) * material_class.clip_scale;
     }
     @if(ACTOR_MOTION)
     {
@@ -280,7 +291,7 @@ fn actor_vertex(
             out.previous_clip = motion.previous_clip_from_actor * vec4(previous_rendered, 1.0);
         }
     }
-    out.world_position = world.xyz;
+    out.world_position = view.world_position + offset;
     @if(!ACTOR_MOTION)
     out.world_normal = world_normal;
     out.native_lighting = actor_lighting(out.light, world_normal, out.overlay.a) * light_color_multiplier;

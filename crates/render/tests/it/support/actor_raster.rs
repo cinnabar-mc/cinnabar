@@ -37,9 +37,9 @@ pub(crate) fn raster_batch(gpu: &Gpu, batch: RasterBatch<'_>, scene: RasterScene
 
 /// Camera, actor transform and original texture inputs for a production shader raster.
 pub(crate) struct RasterScene<'a> {
-    pub clip_from_world: Mat4,
+    /// The view uniform's words, from [`gpu_snapshot::view`] or [`gpu_snapshot::exact_view`].
+    pub view: &'a [f32],
     pub world_from_actor: [[f32; 4]; 3],
-    pub camera_position: Vec3,
     pub texture_size: [u32; 2],
     pub texels: &'a [[u8; 4]],
 }
@@ -232,13 +232,12 @@ pub(crate) fn raster_material_with_state(
         vertices,
         material,
         RasterScene {
-            clip_from_world: clip,
+            view: &gpu_snapshot::view(clip, Vec3::ZERO),
             world_from_actor: [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
-            camera_position: Vec3::ZERO,
             texture_size: [2, 1],
             texels: &texels,
         },
@@ -369,10 +368,7 @@ fn raster_batch_in_scene(
     mut state: gpu_snapshot::RasterState,
     companion: Option<wgpu::TextureView>,
 ) -> Vec<u8> {
-    let view = gpu.buffer(
-        &gpu_snapshot::view(scene.clip_from_world, scene.camera_position),
-        wgpu::BufferUsages::UNIFORM,
-    );
+    let view = gpu.buffer(scene.view, wgpu::BufferUsages::UNIFORM);
     let affine: [[f32; 4]; 3] = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],

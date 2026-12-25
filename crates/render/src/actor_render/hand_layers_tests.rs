@@ -85,7 +85,7 @@ fn hand_layers_project_with_the_hand_field_of_view() {
 }
 
 /// The production shader draws a layer's pixels alike near and far from spawn, where one step of
-/// a world coordinate is wider than the model's detail.
+/// a world coordinate is wider than the model's detail and the eye lies beside its rounded place.
 #[test]
 fn hand_layers_draw_the_same_pixels_far_from_spawn() {
     use crate::{actor_raster, gpu_snapshot};
@@ -95,7 +95,7 @@ fn hand_layers_draw_the_same_pixels_far_from_spawn() {
         return;
     };
     let plane = actor_raster::cube([16, 0, 16], true, true);
-    let draw = |position: Vec3| {
+    let draw = |position: Vec3, eye: Vec3| {
         let world_from_view = Mat4::from_translation(position) * Mat4::from_rotation_y(0.7);
         // An identity projection reads the layer's camera space as clip space.
         let (rows, scale) = placement(
@@ -105,19 +105,21 @@ fn hand_layers_draw_the_same_pixels_far_from_spawn() {
             1.0,
         );
         let class = MaterialClass::NEUTRAL.in_hand(rows, scale);
+        let mut view = gpu_snapshot::view(world_from_view.inverse(), position);
+        view[64..80].copy_from_slice(&Mat4::from_translation(-eye).to_cols_array());
+        view[88..92].copy_from_slice(&eye.extend(1.0).to_array());
         actor_raster::raster_material_in_scene(
             &gpu,
             &plane,
             Default::default(),
             actor_raster::RasterScene {
-                clip_from_world: world_from_view.inverse(),
+                view: &view,
                 // Faces the camera, turned so that every edge crosses pixels.
                 world_from_actor: [
                     [0.9, 0.0, 0.3, 0.0],
                     [-0.3, 0.0, 0.9, 0.0],
                     [0.0, 1.0, 0.0, 0.5],
                 ],
-                camera_position: position,
                 texture_size: [2, 1],
                 texels: &[[0, 255, 0, 255]; 2],
             },
@@ -141,15 +143,23 @@ fn hand_layers_draw_the_same_pixels_far_from_spawn() {
             .filter(|(left, right)| left != right)
             .count()
     };
-    let near = draw(Vec3::ZERO);
+    let near = draw(Vec3::ZERO, Vec3::ZERO);
     let background = near[..4].repeat(near.len() / 4);
     assert!(
         differing(&near, &background) > 5_000,
         "the layer covers the view"
     );
-    for distance in [10_000.0, 100_000.0, 1_000_000.0] {
+    // Eighths of a step at each distance, which the fixture's coordinates add without rounding.
+    for (distance, eye) in [
+        (10_000.0, 1.0 / 8_192.0),
+        (100_000.0, 1.0 / 1_024.0),
+        (1_000_000.0, 1.0 / 128.0),
+    ] {
         assert_eq!(
-            differing(&draw(Vec3::splat(distance)), &near),
+            differing(
+                &draw(Vec3::splat(distance), Vec3::new(eye, -eye, eye)),
+                &near
+            ),
             0,
             "pixels moved {distance} blocks from spawn"
         );

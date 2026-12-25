@@ -1020,6 +1020,7 @@ fn player_model_from_an_attachable_free_pack_keeps_held_items() {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: render_model::ActorRigRoute::Compiled,
         tint: 0,

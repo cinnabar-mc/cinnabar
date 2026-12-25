@@ -539,8 +539,9 @@ impl WorldStream {
         self.authority.set_start_game_overworld_range(range);
     }
 
-    /// Sets StartGame's base game version, which pins older interaction rules.
-    pub fn set_base_game_version(&mut self, version: protocol::BaseGameVersion) {
+    /// Sets StartGame's base game version, which pins older interaction rules; `None` is any
+    /// version.
+    pub fn set_base_game_version(&mut self, version: Option<[u16; 3]>) {
         self.authority.set_base_game_version(version);
     }
 

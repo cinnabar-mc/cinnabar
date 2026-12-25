@@ -850,7 +850,7 @@ impl UiRuntime {
         let open = self.inventory_open();
         let screen = &mut self.session.screen;
         screen.end_gestures();
-        screen.hover = None;
+        screen.set_hover(None);
         if !open {
             screen.book = None;
             screen.controller = Default::default();

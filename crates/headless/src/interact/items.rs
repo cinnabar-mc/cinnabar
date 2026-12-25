@@ -92,7 +92,9 @@ impl Interactions {
             self.item_use.observe_use_button(false);
             self.item_use.cancel_pending_input();
         }
-        if self.item_use.has_work(held) {
+        // A press whose target use is still unsent waits with it, so the retry can use the item.
+        let waits = self.blocks.press_pending() && !self.item_use.is_using();
+        if self.item_use.has_work(held) && !waits {
             self.admit_use(scene, held);
         }
         self.publish_using(scene);

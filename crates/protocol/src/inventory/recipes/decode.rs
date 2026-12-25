@@ -130,7 +130,7 @@ pub(super) fn decode_with_credits(
                 let identity_index = if let Some(identity) = identity {
                     let index = u32::try_from(identities.len()).map_err(|_| Refusal::Policy)?;
                     identities.push(RecipeIdentity {
-                        name: owned_text(identity.name)?,
+                        name: owned_bytes(identity.name)?,
                         tag: owned_text(identity.tag)?,
                         context: RecipeUnlockingContext::from_index(identity.context),
                         network_id: id,
@@ -281,6 +281,16 @@ fn owned_text(value: &str) -> Result<String, Refusal> {
         .map_err(|_| Refusal::Policy)?;
     text.push_str(value);
     Ok(text)
+}
+
+/// Copies bytes under the same reserved credit as [`owned_text`].
+fn owned_bytes(value: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(value.len())
+        .map_err(|_| Refusal::Policy)?;
+    bytes.extend_from_slice(value);
+    Ok(bytes)
 }
 
 #[cfg(test)]

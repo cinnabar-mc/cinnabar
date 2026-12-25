@@ -108,6 +108,7 @@ fn equipment_layer_keeps_body_placement_without_its_hurt_overlay() {
             [0.0, 1.0, 0.0, 10.0],
             [0.0, 0.0, 1.0, 11.0],
         ],
+        position_remainder: [0.001, 0.0, -0.002],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,
@@ -132,6 +133,7 @@ fn equipment_layer_keeps_body_placement_without_its_hurt_overlay() {
     assert_eq!(submission.input.completed_tick, 7);
     assert_eq!(submission.input.reset_generation, 8);
     assert_eq!(submission.world_from_actor, body.world_from_actor);
+    assert_eq!(submission.position_remainder, body.position_remainder);
     assert_eq!(submission.texture_layer, location.layer());
     assert_eq!(submission.tint, 0xff00_00ff);
     assert_eq!(submission.overlay_rgba8, 0);
@@ -273,6 +275,7 @@ fn real_carriers_draw_armor_and_report_each_held_item() {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,
@@ -433,6 +436,7 @@ pub(super) fn player_body(runtime: &mut super::runtime::EquipmentRuntime) -> Act
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,

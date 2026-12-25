@@ -144,6 +144,32 @@ fn a_walking_press_interacts_and_throws_from_one_pose_before_moving() -> Result<
     Ok(())
 }
 
+/// A full queue refuses only the attempt: the retry still follows its interact with the item
+/// use, unless the mob keeps the press.
+#[test]
+fn a_press_refused_by_a_full_queue_still_uses_the_item_when_it_retries() -> Result<()> {
+    for (identifier, retried) in [
+        ("minecraft:cow", &["interact", "swing", "use", "input"][..]),
+        ("minecraft:villager_v2", &["interact", "input"][..]),
+    ] {
+        let mut rig = snowballs_at(identifier)?;
+        let (full, _receiver) = NetworkHandle::with_command_capacity(1);
+        full.send_movement_packet(protocol::network_stack_latency_reply(1))?;
+        rig.press("key.use")?;
+        rig.terrain.step(&rig.physics, &full)?;
+        assert_eq!(rig.count(), 16, "{identifier}");
+
+        // The refused tick's own input leaves before the next tick runs.
+        rig.terrain.motion.ticker.set_control_fence_pending(true);
+        assert_eq!(order(&rig.step(1)?), ["input"], "{identifier}");
+        rig.terrain.motion.ticker.set_control_fence_pending(false);
+        assert_eq!(order(&rig.step(1)?), retried, "{identifier}");
+        let later = rig.step(3)?;
+        assert!(later.iter().all(|p| observe_transaction(p).is_none()));
+    }
+    Ok(())
+}
+
 /// The server's offer for a hovered mob keeps the held item, until the view leaves the mob.
 #[test]
 fn an_offer_for_the_hovered_mob_keeps_the_held_item() -> Result<()> {

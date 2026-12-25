@@ -6,6 +6,7 @@ use web_time::Instant;
 
 use bevy::{
     ecs::system::SystemParam,
+    math::DVec3,
     prelude::{EulerRot, Res, ResMut, Time, Vec3},
     time::Real,
 };
@@ -332,6 +333,12 @@ fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalVi
     ) {
         view.set_subject_position(Vec3::from_array(eye), Vec3::from_array(feet));
     }
+    if let (Some(eye), Some(feet)) = (
+        physics.exact_render_eye_position(),
+        physics.exact_render_feet_position(),
+    ) {
+        view.set_exact_subject_position(DVec3::from_array(eye), DVec3::from_array(feet));
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -375,6 +382,42 @@ mod tests {
         view.set_rotation(mouse_rotation);
         super::publish_physics_view(&mut physics, &mut view);
         assert_eq!(view.rotation(), mouse_rotation);
+    }
+
+    /// The published view keeps what 32-bit rounding takes from a player far from the origin and
+    /// leaves the rounded eye and feet, which picks and packets read, as physics reports them.
+    #[test]
+    fn a_physics_view_far_from_the_origin_keeps_its_exact_position() {
+        let mut physics = super::LocalPhysicsController::default();
+        physics.reanchor_network_position([150_000.5, 2.620_01, -150_000.5], 100, true);
+        let input = sim::MovementInput {
+            forward: 1.0,
+            yaw_degrees: 30.0,
+            ..sim::MovementInput::default()
+        };
+        let mut view = super::LocalViewPose::default();
+        let mut largest = 0.0_f64;
+        for _ in 0..40 {
+            physics.advance(Duration::from_millis(11), input, &Air);
+            super::publish_physics_view(&mut physics, &mut view);
+            let (eye, feet) = (view.eye_translation(), view.feet_translation());
+            assert_eq!(Some(eye.to_array()), physics.render_eye_position());
+            assert_eq!(Some(feet.to_array()), physics.render_feet_position());
+            let exact = physics.exact_render_eye_position().unwrap();
+            let exact_feet = physics.exact_render_feet_position().unwrap();
+            assert!(view.exact_eye_translation().distance(exact.into()) < 1.0e-6);
+            let drawn_feet = feet.as_dvec3() + view.feet_remainder(feet).as_dvec3();
+            assert!(drawn_feet.distance(exact_feet.into()) < 1.0e-6);
+            largest = largest.max(eye.as_dvec3().distance(exact.into()));
+        }
+        assert!(largest > 0.005, "the rounded eye alone is off by {largest}");
+        // Another sample's feet, or a view placed by something else, has nothing to add.
+        assert_eq!(view.feet_remainder(super::Vec3::ZERO), super::Vec3::ZERO);
+        view.set_eye_translation(super::Vec3::splat(150_000.0));
+        assert_eq!(
+            view.exact_eye_translation(),
+            view.eye_translation().as_dvec3()
+        );
     }
 
     /// One forward walking frame under `settings` with no sprint key input.

@@ -1,7 +1,7 @@
 use super::*;
 use protocol::{
-    ActorIdentifier, ActorIdentifierRegistry, BaseGameVersion, ItemComponents, ItemNbtEdit,
-    ItemRegistryEntry, NetworkItemStack,
+    ActorIdentifier, ActorIdentifierRegistry, ItemComponents, ItemNbtEdit, ItemRegistryEntry,
+    NetworkItemStack,
 };
 use protocol_ids::ActorFlag;
 use sha2::{Digest, Sha256};
@@ -461,8 +461,7 @@ fn only_the_base_interaction_withdraws_the_ride_offer() {
         ("minecraft:leash_knot", plain, &snowball, old, false),
     ] {
         let mut fixture = Fixture::new();
-        let version = BaseGameVersion::Version(version);
-        fixture.authority.set_base_game_version(version);
+        fixture.authority.set_base_game_version(Some(version));
         fixture.offer(ActorDataKey::CanRideTarget, ActorMetadataValue::Byte(1));
         fixture.spawn(entity(identifier), metadata);
         fixture.send_use(held);
@@ -519,15 +518,9 @@ fn a_fishing_rod_is_used_even_when_the_actor_interacts() {
 fn leash_knots_always_interact_on_levels_pinned_before_the_offer() {
     let mut fixture = Fixture::new();
     for (version, expected) in [
-        (
-            BaseGameVersion::Version([1, 21, 89]),
-            ActorUseOutcome::Interacts,
-        ),
-        (
-            BaseGameVersion::Version([1, 21, 90]),
-            ActorUseOutcome::UsesItem,
-        ),
-        (BaseGameVersion::Any, ActorUseOutcome::UsesItem),
+        (Some([1, 21, 89]), ActorUseOutcome::Interacts),
+        (Some([1, 21, 90]), ActorUseOutcome::UsesItem),
+        (None, ActorUseOutcome::UsesItem),
     ] {
         fixture.authority.set_base_game_version(version);
         assert_eq!(

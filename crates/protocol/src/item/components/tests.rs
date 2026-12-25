@@ -731,6 +731,43 @@ fn dynamic_storage_requires_both_component_objects() {
     assert!(!parse_components(&payload).unwrap().storage_container);
 }
 
+#[test]
+fn storage_limits_are_read_from_their_components_or_stay_absent() {
+    let limits = |fields: &[Vec<u8>]| {
+        let payload = compound("", &[compound("components", fields)]);
+        let components = parse_components(&payload).unwrap();
+        (
+            components.storage_weight_limit,
+            components.storage_weight_modifier,
+            components.storage_viewable_slots,
+        )
+    };
+    assert_eq!(
+        limits(&[
+            compound(
+                "minecraft:storage_weight_limit",
+                &[int("max_weight_limit", 32)]
+            ),
+            compound(
+                "minecraft:storage_weight_modifier",
+                &[int("weight_in_storage_item", 4)]
+            ),
+            compound(
+                "minecraft:bundle_interaction",
+                &[int("num_viewable_slots", 12)]
+            ),
+        ]),
+        (Some(32), Some(4), Some(12))
+    );
+    assert_eq!(
+        limits(&[
+            compound("minecraft:storage_weight_limit", &[]),
+            compound("minecraft:bundle_interaction", &[]),
+        ]),
+        (None, None, None)
+    );
+}
+
 /// Encodes a string list field as registry component tags are sent.
 fn string_list(key: &str, values: &[&str]) -> Vec<u8> {
     let mut bytes = name(9, key);

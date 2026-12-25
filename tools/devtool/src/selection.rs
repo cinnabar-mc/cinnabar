@@ -457,20 +457,20 @@ mod tests {
     }
 
     #[test]
-    fn plan_and_evidence_ledger_select_their_declared_reader() {
+    fn roadmap_and_evidence_ledger_select_their_declared_reader() {
         let mut packages = workspace();
         packages.push(
             Package::new("architecture", "tools/architecture", &[])
-                .with_reads(vec!["plan.md".into(), "docs/evidence".into()]),
+                .with_reads(vec!["docs/roadmap.md".into(), "docs/evidence".into()]),
         );
-        for path in ["plan.md", "docs/evidence/ledger.md"] {
+        for path in ["docs/roadmap.md", "docs/evidence/ledger.md"] {
             assert_eq!(
                 select_packages(&[path], &packages),
                 Selection::Packages(vec!["architecture".into()])
             );
         }
         assert_eq!(
-            select_packages(&["plan.md"], &workspace()),
+            select_packages(&["docs/roadmap.md"], &workspace()),
             Selection::NoPackages
         );
     }

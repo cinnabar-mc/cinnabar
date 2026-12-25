@@ -440,6 +440,41 @@ fn own_nametag_tracks_render_feet_through_fractional_motion_in_both_third_person
     }
 }
 
+/// A tag carries what rounding took from the feet it follows, or it would shake against a body drawn
+/// from its exact position.
+#[test]
+fn tags_carry_the_remainder_of_the_feet_they_follow() {
+    let perspective = PerspectiveMode::ThirdPersonBack;
+    let mut world = fixture_world(perspective);
+    prepare_actor_motion(&mut world);
+    let exact = bevy::math::DVec3::new(-7.700_000_01, 64.0, 3.100_000_02);
+    let feet = exact.as_vec3();
+    let mut view = client_presentation::local_player::LocalViewPose::default();
+    let height = bevy::math::DVec3::Y * f64::from(protocol::PLAYER_NETWORK_OFFSET);
+    view.set_subject_position((exact + height).as_vec3(), feet);
+    view.set_exact_subject_position(exact + height, exact);
+    world.insert_resource(view);
+    prepare_local_frame(&mut world, perspective, feet, 1);
+    publish_visibility(&mut world, perspective, feet, 1, 1);
+    let alpha = 0.3;
+    world.resource_mut::<ActorFramePartialTick>().0 = alpha;
+    world.run_system_cached(prepare_ui_runtime).unwrap();
+    let client = world.resource::<ClientWorld>();
+    let remote = client.stream().unwrap().authority().actor(2);
+    let remote = remote.unwrap().interpolated_position_remainder(alpha);
+    for (color, expected) in [
+        (OWN_COLOR, (exact - feet.as_dvec3()).as_vec3().to_array()),
+        (REMOTE_COLOR, remote),
+    ] {
+        assert_ne!(expected, [0.0; 3]);
+        let records = glyph_records(&mut world, color);
+        assert!(!records.is_empty());
+        for record in records {
+            assert_eq!(record.anchor_remainder, expected);
+        }
+    }
+}
+
 #[test]
 fn invalid_or_hidden_body_carrier_suppresses_only_the_own_nametag() {
     for perspective in [

@@ -77,6 +77,7 @@ fn install(app: &mut App) {
         return;
     }
     app.add_plugins(ExtractResourcePlugin::<AimAssistHighlightScene>::default());
+    crate::world_projection::install_shader(app);
     load_internal_asset!(
         app,
         SHADER,

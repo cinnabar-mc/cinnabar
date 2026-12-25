@@ -603,6 +603,7 @@ impl MenuRuntime {
                     ]);
                 }
                 actions.extend((0..self.catalog.friends.len()).map(MenuAction::PlayFriend));
+                actions.extend((0..self.catalog.lan_worlds.len()).map(MenuAction::PlayLan));
                 actions.extend((0..self.catalog.realms.len()).map(MenuAction::PlayRealm));
                 actions.extend(
                     self.catalog

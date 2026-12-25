@@ -32,6 +32,8 @@ pub struct BlockEntityView {
     pub kind: BlockEntityKind,
     /// World centre of the block.
     pub center: [f32; 3],
+    /// What 32-bit rounding took from `center`, for drawing only.
+    pub center_remainder: [f32; 3],
     /// Uniform scale, above 1 while primed TNT swells.
     pub scale: f32,
     /// White flash active this frame.
@@ -170,6 +172,7 @@ impl ActorStore {
     fn block_entity_view(&self, actor: &ActorSnapshot, alpha: f32) -> Option<BlockEntityView> {
         let feet = interpolated(actor, alpha);
         let center = [feet[0], feet[1] + BLOCK_ENTITY_CENTER_HEIGHT, feet[2]];
+        let center_remainder = actor.interpolated_position_remainder(alpha);
         match actor.entity_fact.native_class {
             NativeEntityClass::FallingBlock => {
                 let ActorMetadataValue::Int(block) =
@@ -184,6 +187,7 @@ impl ActorStore {
                     },
                     // The block's centre is its network position, half its scaled size up.
                     center: [feet[0], feet[1] + actor.network_position_offset(), feet[2]],
+                    center_remainder,
                     scale: actor.render_scale(),
                     flash: false,
                 })
@@ -210,6 +214,7 @@ impl ActorStore {
                         ),
                     },
                     center,
+                    center_remainder,
                     scale,
                     flash,
                 })
