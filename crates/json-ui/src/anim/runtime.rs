@@ -115,6 +115,7 @@ struct Component {
     steps_fades: bool,
     touched: bool,
     destroyed: bool,
+    cued: Option<f64>, // The latest transition clock it played.
 }
 
 /// A removed root belongs to one creation clock; a replacement using that root is live again.
@@ -359,6 +360,7 @@ impl Animator {
             }
             component.steps_fades = steps_fades;
             component.sample(now, &mut self.events, &mut self.destroyed);
+            component.cue(clocks, &mut self.events, &mut self.destroyed);
             if !component.rendered && loaded() {
                 component.render();
                 component.tick(0.0, &mut self.events, &mut self.destroyed);
@@ -378,6 +380,7 @@ impl Animator {
         {
             component.tick(now - born, &mut self.events, &mut self.destroyed);
         }
+        component.cue(clocks, &mut self.events, &mut self.destroyed);
         if loaded() {
             component.render();
         }
@@ -681,6 +684,7 @@ impl Component {
             steps_fades: false,
             touched: true,
             destroyed: false,
+            cued: None,
         }
     }
 
@@ -851,8 +855,8 @@ impl Component {
                 if let Some(name) = node.destroy_at_end.clone()
                     && let Some(key) = self.anims.ancestor_key(&name)
                 {
-                    if let Some(end) = &node.end_event {
-                        events.push(AnimEvent::End(end.clone()));
+                    if let Some(end) = self.reported_end(node) {
+                        events.push(AnimEvent::End(end));
                     }
                     events.push(AnimEvent::Destroy(key.clone()));
                     destroyed.insert(
@@ -880,8 +884,8 @@ impl Component {
                         step = leftover;
                     }
                     None => {
-                        if let Some(end) = &node.end_event {
-                            events.push(AnimEvent::End(end.clone()));
+                        if let Some(end) = self.reported_end(node) {
+                            events.push(AnimEvent::End(end));
                         }
                         self.active.remove(slot);
                         break;
@@ -992,3 +996,4 @@ fn flip_step(
 
 #[cfg(test)]
 mod tests;
+mod transition;

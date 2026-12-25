@@ -47,6 +47,7 @@ fn region(key: &str, kind: HitKind, rect: RectOut) -> HitRegion {
         widget: Default::default(),
         modal_root: None,
         transform: None,
+        anim: None,
     }
 }
 
