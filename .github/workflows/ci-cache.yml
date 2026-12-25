@@ -4,6 +4,10 @@ name: CI cache
 # every push to main, so this only builds what the caches keep. Windows and macOS caches come from ci.yml's full runs on main; this dispatches one when their inputs have
 # changed since the last. Runs at most hourly, and only until a commit's caches are saved.
 on:
+  # Every merge refreshes the caches; pushes during a run share the next one. GitHub starts few of
+  # the scheduled runs, so those only retry.
+  push:
+    branches: [main]
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:

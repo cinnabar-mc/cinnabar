@@ -150,6 +150,11 @@ class WorkflowTests(unittest.TestCase):
         self.steps = {match[1]: match[0] for match in
                       re.finditer(r"^      - name: (.+)\n(?:(?!      - ).*\n?)*", text, re.M)}
 
+    def test_every_merge_refreshes_the_caches(self):
+        """GitHub drops most scheduled runs, which left pull requests rebuilding the whole workspace."""
+        text = (GITHUB / "workflows/ci-cache.yml").read_text()
+        self.assertRegex(text.split("\non:\n", 1)[1].split("\n\n", 1)[0], r"(?m)^  push:\n    branches: \[main\]$")
+
     def test_every_step_the_plan_reads_exists(self):
         self.assertLessEqual(plan.WARM_STEPS, self.steps.keys())
 
