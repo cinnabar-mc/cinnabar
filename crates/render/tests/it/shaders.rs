@@ -291,6 +291,9 @@ fn every_shader_parses_and_validates() {
                 panic!("packed actor constructor must produce WESL");
             };
             standalone(&source)
+        } else if name == "actor_solid.wesl" {
+            // Shares the actor module's interface under the flag its pipeline always sets.
+            shader_source::actor_solid()
         } else {
             standalone(&raw)
         };

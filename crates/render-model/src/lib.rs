@@ -158,7 +158,7 @@ pub use actor::{
     MAX_ACTOR_GPU_PIXEL_BYTES, MAX_ACTOR_TEXTURE_PAGES, PagePixels,
 };
 pub use actor::{ActorRigVertexSegments, share_identical_vertices};
-pub use actor::{ActorSkinResidency, ResidentSkin, pack_skin_slot};
+pub use actor::{ActorSkinResidency, ResidentSkin, SkinFaces, pack_skin_slot};
 pub use actor::{GlintTexture, ITEM_GLINT_UV_SCALE};
 pub use block_entity::BeaconModel;
 pub use block_entity::ChalkboardModel;
