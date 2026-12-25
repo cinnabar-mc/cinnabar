@@ -329,6 +329,8 @@ pub(super) struct Instance {
     frame_owner: crate::FrameOwner,
     filter_identity: u64,
     consecutive_frame_overruns: u32,
+    /// Why an event handler stopped this component, until a frame reports it.
+    handler_error: Option<String>,
     world_entry: world_entry::WorldEntry,
     continuation: Option<suspension::Continuation>,
     ui_generation: u64,

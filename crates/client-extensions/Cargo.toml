@@ -13,6 +13,7 @@ reads = [
     "crates/mod-host/src/packet_mod/tests/both.wat",
     "crates/mod-host/src/packet_mod/tests/guest.wat",
     "crates/mod-host/src/tests/action_filter.wat",
+    "crates/mod-host/src/tests/chat_send.wat",
     "crates/mod-host/src/tests/sound.wat",
     "crates/mod-host/src/tests/teleport.wat",
     "crates/mod-host/src/tests/gameplay.wat",

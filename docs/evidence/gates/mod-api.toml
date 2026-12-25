@@ -53,6 +53,13 @@ summary = "Action filtering, click caps, weather overrides, reach requests, cros
 closes_when = "Each passes in a live world."
 
 [[gap]]
+id = "mod-api-chat-send-handler"
+kind = "unverified"
+paths = ["crates/mod-host/src/runtime/handlers.rs", "app/src/ui_runtime/outbound.rs"]
+summary = "Chat-send handlers and handler-stop reporting in Settings lack live-client acceptance."
+closes_when = "A live client cancels one line, sends the rest and shows a trapped handler's mod as stopped."
+
+[[gap]]
 id = "mod-api-arrow-presentation-facts"
 kind = "provisional"
 paths = ["crates/mod-host/src/presentation.rs"]

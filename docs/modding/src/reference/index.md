@@ -7,6 +7,7 @@ The pages below come from the WIT contract. Grants authorize calls; importing an
 - [Action filter](action-filter.md)
 - [Budget](budget.md)
 - [Camera](camera.md)
+- [Chat handling](chat-handling.md)
 - [Clock](clock.md)
 - [Environment](environment.md)
 - [Events](events.md)
