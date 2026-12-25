@@ -43,7 +43,7 @@ fn enter(app: &mut App, window: Entity) {
 
 /// Settles the platform into fullscreen, then starts the presentation that must follow it.
 fn settle(app: &mut App) {
-    app.world_mut().resource_mut::<NativeFullscreen>().0 = Some(true);
+    app.world_mut().resource_mut::<NativeFullscreen>().settled = Some(true);
     app.update();
 }
 
@@ -58,6 +58,36 @@ fn present(app: &mut App) {
         let transition = app.world().resource::<FullscreenTransition>();
         !transition.armed && transition.saving.is_none()
     });
+}
+
+#[test]
+fn fullscreen_waits_for_the_native_window_to_accept_entry() {
+    let layout = launcher::test_support::scratch("fullscreen-native-retry");
+    let mut guard = FullscreenGuard::open(&layout.user_config_root).unwrap();
+    guard.begin().unwrap();
+    let mut transition = FullscreenTransition {
+        root: Some(layout.user_config_root),
+        guard: Some(Arc::new(Mutex::new(guard))),
+        opening: None,
+        saving: None,
+        armed: true,
+        requested: None,
+        completion: None,
+        blocked: false,
+    };
+    transition.request(true);
+    transition.update(false, None, None, |fullscreen| {
+        assert!(fullscreen);
+        false
+    });
+    assert_eq!(transition.requested(), Some(true));
+    assert_eq!(transition.completion, None);
+    transition.update(false, None, Some(false), |fullscreen| {
+        assert!(fullscreen);
+        true
+    });
+    assert_eq!(transition.requested(), None);
+    assert_eq!(transition.completion, Some(Completion::Native(true)));
 }
 
 #[test]
@@ -142,6 +172,25 @@ fn deliberate_close_during_entry_does_not_overwrite_fullscreen() {
     enter(&mut next, window);
 }
 
+/// Toggles through F11 or the Video row's next value.
+fn toggle(app: &mut App, window: Entity, hotkey: bool) {
+    if hotkey {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::F11,
+            logical_key: Key::Unidentified(NativeKey::Unidentified),
+            state: ButtonState::Pressed,
+            text: None,
+            repeat: false,
+            window,
+        });
+    } else {
+        let fullscreen = app.world().resource::<MenuRuntime>().view().fullscreen;
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::SettingsFullscreen(!fullscreen));
+    }
+}
+
 #[test]
 fn hotkey_and_menu_entry_are_guarded_after_renderer_startup_succeeded() {
     for hotkey in [true, false] {
@@ -151,20 +200,8 @@ fn hotkey_and_menu_entry_are_guarded_after_renderer_startup_succeeded() {
         app.world()
             .resource::<StartupPresentation>()
             .record_completed_frame();
-        if hotkey {
-            app.world_mut().write_message(KeyboardInput {
-                key_code: KeyCode::F11,
-                logical_key: Key::Unidentified(NativeKey::Unidentified),
-                state: ButtonState::Pressed,
-                text: None,
-                repeat: false,
-                window,
-            });
-        } else {
-            app.world_mut()
-                .resource_mut::<MenuRuntime>()
-                .activate(MenuAction::SettingsFullscreen(true));
-        }
+        assert!(!app.world().resource::<MenuRuntime>().view().fullscreen);
+        toggle(&mut app, window, hotkey);
         enter(&mut app, window);
         assert!(app.world().resource::<FullscreenTransition>().armed);
         assert!(FullscreenGuard::open(&layout.user_config_root).is_err());
@@ -175,6 +212,63 @@ fn hotkey_and_menu_entry_are_guarded_after_renderer_startup_succeeded() {
                 .recovered
         );
     }
+}
+
+#[test]
+fn green_button_fullscreen_can_be_exited_from_video_and_f11() {
+    use launcher::menu::settings_options::SettingId;
+
+    for hotkey in [false, true] {
+        let (mut app, window) = app(launcher::test_support::scratch("fullscreen-green-button"));
+        app.update();
+        app.world_mut()
+            .resource_mut::<MenuRuntime>()
+            .activate(MenuAction::SettingsOption(
+                SettingId::BorderlessFullscreen.index() as u16,
+                1,
+            ));
+        let mut native = app.world_mut().resource_mut::<NativeFullscreen>();
+        native.settled = Some(true);
+        native.space = true;
+        app.update();
+        let fullscreen = app.world().resource::<MenuRuntime>().view().fullscreen;
+        assert!(fullscreen);
+        assert!(!is_fullscreen(app.world().get::<Window>(window).unwrap()));
+        toggle(&mut app, window, hotkey);
+        app.update();
+        assert!(!app.world().resource::<MenuRuntime>().view().fullscreen);
+        let transition = app.world().resource::<FullscreenTransition>();
+        assert!(transition.requested().is_none() && transition.saving.is_none());
+    }
+}
+
+#[test]
+fn green_button_entry_during_the_journal_write_still_requires_a_presented_frame() {
+    let (mut app, window) = app(launcher::test_support::scratch(
+        "fullscreen-green-button-race",
+    ));
+    app.update();
+    toggle(&mut app, window, false);
+    app.update();
+    assert!(
+        app.world()
+            .resource::<FullscreenTransition>()
+            .saving
+            .is_some()
+    );
+    app.world_mut().resource_mut::<NativeFullscreen>().space = true;
+    test_time::eventually("green button satisfied pending entry", || {
+        app.update();
+        app.world()
+            .resource::<FullscreenTransition>()
+            .requested()
+            .is_none()
+    });
+    assert!(!is_fullscreen(app.world().get::<Window>(window).unwrap()));
+    let transition = app.world().resource::<FullscreenTransition>();
+    assert!(transition.armed);
+    assert_eq!(transition.completion, Some(Completion::Native(true)));
+    present(&mut app);
 }
 
 #[test]
@@ -282,7 +376,7 @@ fn a_presentation_before_the_platform_settles_cannot_clear_entry_attribution() {
     enter(&mut first, window);
     // The renderer keeps presenting while the window is still windowed or animating.
     for native in [Some(false), None, Some(false), None] {
-        first.world_mut().resource_mut::<NativeFullscreen>().0 = native;
+        first.world_mut().resource_mut::<NativeFullscreen>().settled = native;
         let feedback = first.world().resource::<StartupPresentation>();
         feedback.record_completed_frame();
         if let Some(epoch) = feedback.pending_mode_change() {

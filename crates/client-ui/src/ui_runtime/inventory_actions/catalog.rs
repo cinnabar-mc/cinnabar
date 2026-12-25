@@ -3,7 +3,7 @@
 use super::*;
 
 impl UiRuntime {
-    /// Uses the fallback book's `index` entry on the current page as `click` does.
+    /// Uses the paged book's `index` entry on the current page as `click` does.
     pub(super) fn book_widget_craft(
         &mut self,
         player_runtime: &mut player_state::PlayerState,

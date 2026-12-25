@@ -111,14 +111,21 @@ fn only_drawn_bodies_and_dropped_items_cast() {
     spawn(&mut stream, 3, 7, "item", 6.0);
     let mut staging = Vec::new();
     let mut scene = EntityShadowScene::default();
-    publish_entity_shadows(
-        Some(&stream),
-        1.0,
-        None,
-        None,
-        &[5],
-        &mut staging,
-        &mut scene,
+    let publish = |scene: &mut EntityShadowScene, staging: &mut Vec<_>| {
+        publish_entity_shadows(
+            Some(&stream),
+            1.0,
+            None,
+            Default::default(),
+            &[5],
+            staging,
+            scene,
+        )
+    };
+    assert!(publish(&mut scene, &mut staging));
+    assert!(
+        !publish(&mut scene, &mut staging),
+        "an unchanged caster list is not republished"
     );
     let mut casters: Vec<f32> = scene
         .0
@@ -171,7 +178,7 @@ fn local_shadow_follows_body_visibility_without_hiding_other_casters() {
             Some(&stream),
             1.0,
             Some(local),
-            None,
+            Default::default(),
             drawn,
             &mut staging,
             &mut scene,
@@ -193,7 +200,7 @@ fn local_shadow_follows_body_visibility_without_hiding_other_casters() {
             spectator: true,
             ..local
         }),
-        None,
+        Default::default(),
         &[1, 5],
         &mut staging,
         &mut scene,
@@ -207,7 +214,7 @@ fn local_shadow_follows_body_visibility_without_hiding_other_casters() {
             visible: false,
             ..local
         }),
-        None,
+        Default::default(),
         &[1, 5],
         &mut staging,
         &mut scene,
@@ -279,7 +286,7 @@ fn regression_display_runtime_ids_cannot_admit_undrawn_network_shadows() {
         Some(&stream),
         1.0,
         None,
-        None,
+        Default::default(),
         &drawn,
         &mut staging,
         &mut scene,
@@ -339,7 +346,7 @@ fn coverage_only_remote_bodies_do_not_cast_ordinary_shadows() {
             Some(&stream),
             1.0,
             None,
-            None,
+            Default::default(),
             &drawn,
             &mut staging,
             &mut scene,
@@ -356,5 +363,53 @@ fn coverage_only_remote_bodies_do_not_cast_ordinary_shadows() {
             "mask-only IDs: {:?}",
             frame.mask_only_runtime_ids
         );
+    }
+}
+
+/// A dropped item hidden by the Entity Distance setting leaves no shadow behind.
+#[test]
+fn entity_distance_hides_far_item_shadows() {
+    let mut stream = WorldStream::new(protocol::WorldBootstrap {
+        local_player_unique_id: 1,
+        local_player_runtime_id: 1,
+        dimension: 0,
+        player_position: [0.0, 65.62, 0.0],
+        world_spawn_position: [0, 64, 0],
+        air_network_id: 0,
+        block_network_ids_are_hashes: false,
+    });
+    let half = render_model::ACTOR_CANDIDATE_RADIUS_BLOCKS / 2.0;
+    let (near, far) = (half - 6.0, half + 6.0);
+    spawn(&mut stream, 1, 5, "item", near);
+    spawn(&mut stream, 2, 6, "item", far);
+    let ahead = view();
+    let turn = glam::Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
+    let view = ActorCullView {
+        clip_from_world: ahead.clip_from_world * turn,
+        ..ahead
+    };
+    let mut staging = Vec::new();
+    let mut scene = EntityShadowScene::default();
+    for (percent, expected) in [(100, vec![near, far]), (50, vec![near])] {
+        publish_entity_shadows(
+            Some(&stream),
+            1.0,
+            None,
+            (
+                Some(view),
+                render_api::EntityDistance::from_percent(percent),
+            ),
+            &[],
+            &mut staging,
+            &mut scene,
+        );
+        let mut casters: Vec<_> = scene
+            .0
+            .shadows
+            .iter()
+            .map(|shadow| shadow.feet[0])
+            .collect();
+        casters.sort_by(f32::total_cmp);
+        assert_eq!(casters, expected, "{percent}%");
     }
 }

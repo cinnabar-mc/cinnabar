@@ -11,12 +11,12 @@ import (
 	"strings"
 )
 
-// The protocol-2225 fallback rekey re-keys the provisional vanilla-fallback
-// identity table from protocol-1001 network hashes to protocol-2225 network
+// The protocol-2259 fallback rekey re-keys the provisional vanilla-fallback
+// identity table from protocol-1001 network hashes to protocol-2259 network
 // hashes without touching any visual payload. Entries join across the two
 // checked-in registries by the exact canonical name+state key the projection
 // pipeline uses, every entry must carry the identity fingerprint its joined
-// record derives, and an entry landing on a cinnabar:reserved v2225 record is
+// record derives, and an entry landing on a cinnabar:reserved v2259 record is
 // defensively excluded and counted. Network hashes are content-derived from
 // the canonical identity, so a vanilla identity that survives a protocol bump
 // keeps its hash while a genuinely re-keyed one moves; joining through the
@@ -37,9 +37,7 @@ const (
 	fallbackRekeySchema = "cinnabar-vanilla-fallback-source-v1"
 	fallbackRekeyStatus = "provisional-vanilla-fallback"
 
-	// The pack and envelope constants below must change together with the
-	// matching fields of assets/vanilla-fallback-source-v1001.json: the rekey
-	// deliberately preserves the reviewed v1001 visual provenance verbatim
+	// Provenance of the reviewed v1001 inventory. The rekey copies it verbatim
 	// instead of deriving new values.
 	fallbackRekeyPack    = "v1.26.30.32-preview"
 	fallbackRekeyBlocks  = "a53c486ba078d5824ae9694bb5ad360d8b64645b935c903cf8b4e410c75c1592"
@@ -65,7 +63,7 @@ type fallbackRekeyStats struct {
 }
 
 // rekeyedFallbackEntry is one emitted inventory row keyed by its new
-// protocol-2225 network hash with the source payload preserved verbatim.
+// protocol-2259 network hash with the source payload preserved verbatim.
 type rekeyedFallbackEntry struct {
 	networkHash uint32
 	bytes       [fallbackEntryBytes]byte
@@ -159,9 +157,8 @@ func fallbackIdentityFingerprint(name string, state []byte) uint64 {
 // writeRekeyedFallback rekeys the input inventory against the checked-in
 // legacy and current registries, writes the sibling lowercase SHA-256 sidecar
 // beside the output like every other checked-in data artifact, and optionally
-// writes a source manifest that mirrors
-// assets/vanilla-fallback-source-v1001.json with the current BREG's exact
-// SHA-256 binding plus the input inventory and legacy registry provenance.
+// writes a source manifest with the current BREG's exact SHA-256 binding plus
+// the input inventory and legacy registry provenance.
 // It returns the rekey stats so the caller can echo a stdout summary when no
 // manifest was requested.
 func writeRekeyedFallback(inputPath, legacyBREGPath, newBREGPath, outputPath, manifestPath string) (fallbackRekeyStats, error) {
@@ -181,11 +178,11 @@ func writeRekeyedFallback(inputPath, legacyBREGPath, newBREGPath, outputPath, ma
 	if err != nil {
 		return fallbackRekeyStats{}, err
 	}
-	_, currentRecords, err := decodeBREGRecords(currentBytes, v2225BlockProtocol)
+	_, currentRecords, err := decodeBREGRecords(currentBytes, v2259BlockProtocol)
 	if err != nil {
 		return fallbackRekeyStats{}, err
 	}
-	sourceRecords, err := v2225SourceRecords()
+	sourceRecords, err := v2259SourceRecords()
 	if err != nil {
 		return fallbackRekeyStats{}, err
 	}
@@ -208,7 +205,7 @@ func writeRekeyedFallback(inputPath, legacyBREGPath, newBREGPath, outputPath, ma
 	}
 	manifest := vanillaFallbackSourceManifest{
 		Schema:              fallbackRekeySchema,
-		Protocol:            v2225BlockProtocol,
+		Protocol:            v2259BlockProtocol,
 		States:              stats.OutputEntries,
 		Names:               stats.DistinctNames,
 		ZeroVolumeEnvelopes: stats.ZeroVolume,
@@ -275,7 +272,7 @@ func reservedFallbackKeys(current, source []Record) (map[string]struct{}, error)
 		if original.SequentialID != record.SequentialID {
 			return nil, fmt.Errorf("reserved fallback record %d does not match its source", record.SequentialID)
 		}
-		reduced, err := v2225ReducedState(original.StateJSON)
+		reduced, err := v2259ReducedState(original.Name, original.StateJSON)
 		if err != nil {
 			return nil, err
 		}
@@ -285,7 +282,7 @@ func reservedFallbackKeys(current, source []Record) (map[string]struct{}, error)
 	return keys, nil
 }
 
-// rekeyFallbackInventory rewrites every input entry under its protocol-2225
+// rekeyFallbackInventory rewrites every input entry under its protocol-2259
 // network hash. It fails closed naming each entry whose stored fingerprint
 // disagrees with its joined identity, or whose legacy or current identity is
 // unmatched, and excludes entries that land on reserved records while counting
@@ -320,7 +317,7 @@ func rekeyFallbackInventory(input []byte, legacyRecords, currentRecords, sourceR
 		if record.Name == retailReservedName {
 			continue
 		}
-		reduced, err := v2225ReducedState(record.StateJSON)
+		reduced, err := v2259ReducedState(record.Name, record.StateJSON)
 		if err != nil {
 			return nil, fallbackRekeyStats{}, fmt.Errorf("current fallback BREG record %d: %w", record.SequentialID, err)
 		}

@@ -1,8 +1,9 @@
 //! Resolves explicit mod block positions without changing ordinary crosshair mining.
 
 use super::MeleeContext;
-use client_interaction::{mining::hand_interaction_selection, movement::MovementTicker};
+use client_interaction::movement::MovementTicker;
 use client_state::PlayerRuntime;
+use gameplay::mining::hand_interaction_selection;
 use protocol::BlockUseRequest;
 use sim::PaletteWorld;
 
@@ -18,7 +19,7 @@ pub(super) fn apply(
     let Some(output) = context.mod_interaction.as_mut() else {
         return;
     };
-    let Some(stream) = context.client_world.stream.as_ref() else {
+    let Some(stream) = context.client_world.stream() else {
         output.block_breaks.clear();
         return;
     };
@@ -49,6 +50,9 @@ pub(super) fn apply(
         stream.current_dimension(),
         Default::default(),
     );
+    let minimum_y = stream
+        .dimension_range(stream.current_dimension())
+        .map_or(i32::MIN, |range| range.base_sub_chunk_y.saturating_mul(16));
     let eye = context
         .origin
         .outbound_ray()
@@ -78,7 +82,15 @@ pub(super) fn apply(
                 protocol::ItemBlockList::CanDestroy,
                 id,
             );
-            if !caps.permits_edit(held) {
+            let markers = gameplay::edit_markers::resolve(
+                &context.collisions,
+                mode,
+                &world,
+                position,
+                minimum_y,
+            );
+            if !caps.permits_edit_in(held, markers) || caps.marker_target_is_indestructible(markers)
+            {
                 return None;
             }
             Some(BlockUseRequest {

@@ -1,4 +1,5 @@
 import bevy_render::view::View;
+import render::world_projection::camera_offset_clip;
 
 // Mirrors `mod_render::geometry::ModVertex`; style ids match its constants.
 struct ModVertex {
@@ -29,36 +30,37 @@ const TAU: f32 = 6.2831853;
 @vertex
 fn mod_primitive_vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
     let v = vertices[index];
-    let anchor = v.anchor.xyz;
+    // Positions stay relative to the camera, which keeps them exact far from the world origin.
+    let anchor = v.anchor.xyz - view.world_position;
     let kind = u32(v.anchor.w + 0.5);
-    let to_eye = view.world_position - anchor;
+    let to_eye = -anchor;
     let camera_right = view.world_from_view[0].xyz;
     let camera_up = view.world_from_view[1].xyz;
-    var world = anchor;
+    var offset = anchor;
     if kind == 1u {
         var side = cross(v.shape.xyz, to_eye);
         if dot(side, side) < 1e-10 {
             side = camera_right;
         }
-        world = anchor + normalize(side) * v.uv.x * v.shape.w;
+        offset = anchor + normalize(side) * v.uv.x * v.shape.w;
     } else if kind == 2u {
-        world = anchor + camera_right * v.uv.x * v.shape.x + camera_up * v.uv.y * v.shape.y;
+        offset = anchor + camera_right * v.uv.x * v.shape.x + camera_up * v.uv.y * v.shape.y;
     } else if kind == 3u {
         var right = cross(vec3<f32>(0.0, 1.0, 0.0), to_eye);
         if dot(right, right) < 1e-10 {
             right = camera_right;
         }
-        world = anchor + normalize(right) * v.uv.x * v.shape.x
+        offset = anchor + normalize(right) * v.uv.x * v.shape.x
             + vec3<f32>(0.0, v.uv.y * v.shape.y, 0.0);
     }
     var out: VertexOutput;
-    out.position = view.clip_from_world * vec4<f32>(world, 1.0);
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     if kind == 1u && v.style.x >= 30.0 && v.style.x <= 32.0 {
         // Expand solid lines in clip space so width remains physical pixels at any distance.
-        let center = view.clip_from_world * vec4<f32>(anchor, 1.0);
+        let center = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], anchor);
         var side = cross(v.shape.xyz, to_eye);
         if dot(side, side) < 1e-10 { side = camera_right; }
-        let projected = view.clip_from_world * vec4<f32>(anchor + normalize(side), 1.0);
+        let projected = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], anchor + normalize(side));
         let viewport = max(view.viewport.zw, vec2<f32>(1.0));
         let delta = (projected.xy / max(abs(projected.w), 1e-5) - center.xy / max(abs(center.w), 1e-5)) * viewport;
         var pixel_side = vec2<f32>(1.0, 0.0);

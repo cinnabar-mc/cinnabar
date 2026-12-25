@@ -20,8 +20,8 @@ impl RemoteSource for Offline {
     }
 }
 
-/// Supplies the carrier labels while retaining the production chat panel and factory.
-fn engine(server_content: bool) -> FormEngine {
+/// The production HUD layers over a carrier whose HUD screen file is `hud_screen`.
+pub(super) fn engine_over(hud_screen: &[u8]) -> FormEngine {
     let bytes = encode_ui_catalog(
         [1; 32],
         &[UiAtlasPage {
@@ -40,29 +40,32 @@ fn engine(server_content: bool) -> FormEngine {
             "ui/_ui_defs.json",
             br#"{"ui_defs":["ui/hud_screen.json"]}"#.as_slice(),
         ),
-        (
-            "ui/hud_screen.json",
-            br##"{"namespace":"hud",
-        "hud_screen":{"type":"screen","size":["100%","100%"],"controls":[
-            {"additional@$additional_screen_content":{}},
-            {"unrelated":{"type":"label","text":"Other HUD text","size":["default",12]}}
-        ]},
-        "chat_label":{"type":"label","text":"#text","size":["default",12],"localize":false}
-    }"##
-            .as_slice(),
-        ),
+        ("ui/hud_screen.json", hud_screen),
     ])
     .unwrap();
     let mut registry = ScreenRegistry::new(Context::desktop());
     register(&mut registry);
     registry.screen(Reference::HudHudScreen.as_str());
-    let mut engine = FormEngine::new(
+    FormEngine::new(
         Arc::new(RuntimeUiAssets::decode(&bytes).unwrap()),
         catalog,
         1,
         Box::leak(Box::new(registry)),
         Arc::new(Offline),
         ImageWork::inline(),
+    )
+}
+
+/// Supplies the carrier labels while retaining the production chat panel and factory.
+pub(super) fn engine(server_content: bool) -> FormEngine {
+    let mut engine = engine_over(
+        br##"{"namespace":"hud",
+        "hud_screen":{"type":"screen","size":["100%","100%"],"controls":[
+            {"additional@$additional_screen_content":{}},
+            {"unrelated":{"type":"label","text":"Other HUD text","size":["default",12]}}
+        ]},
+        "chat_label":{"type":"label","text":"#text","size":["default",12],"localize":false}
+    }"##,
     );
     if server_content {
         engine.set_server_pack(&[crate::test_support::hover_chat::files()]);

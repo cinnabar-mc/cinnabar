@@ -2,7 +2,6 @@
 use super::*;
 use actor_animation::{ActorAnimationStore, ActorTickContext};
 use render_api::{SkinAnimation, SkinAnimationKind, SkinGeometrySource};
-use std::collections::HashMap;
 
 /// Builds a drawable player whose blink alias can be activated explicitly or by its skin.
 fn blink_pack(declared: bool, conflicting: bool) -> Pack {
@@ -90,7 +89,7 @@ fn tick_blink_pack(pack: &Pack) -> ActorAnimationStore {
     store.submit_skin_preparation();
     store.finish_skin_fixture_batch();
     store.sync_skin_model(5, Some(&source));
-    let actors = HashMap::from([(5, actor)]);
+    let actors = [(5, actor)].into_iter().collect();
     for _ in 0..2 {
         store.advance_tick(&actors, None, None, true, false, |_| ActorTickContext {
             skin_geometry: Some(Arc::clone(&source)),

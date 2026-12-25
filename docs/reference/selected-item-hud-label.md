@@ -55,5 +55,11 @@ that selection's label fades. Jukebox popups bind `#jukebox_text` through the se
 Both hold two lines: a popup's message is the second line and a jukebox message the
 first, with the other line blank. Spectators do not see either. Exact native popup
 lifetimes and selection precedence still need a matched gameplay comparison, and the
-`ItemText` HUD element gate and native popup background are not implemented; the popup
-change does not inherit the earlier selected-item framebuffer acceptance.
+`ItemText` HUD element gate is not implemented; the popup change does not inherit the
+earlier selected-item framebuffer acceptance.
+
+Vanilla shows `hud_tip_text_background` behind the selected-item name, popups and
+jukebox popups: its controller sets `$show_text_background` for all three and takes the
+background's alpha from a client option. The Java look omits it on purpose. Cinnabar leaves
+the variable false, or unset for jukebox popups, so a server HUD that relies on it draws no
+background either; that gap is open.

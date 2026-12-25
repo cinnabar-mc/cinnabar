@@ -197,10 +197,13 @@ fn partial_dry_blend_keeps_velocity_while_wet_blend_clears_it() {
 }
 
 #[test]
-fn fully_blended_swim_jump_still_requires_primary_head_water() {
-    for (height, secondary, permitted) in
-        [(0.5, false, true), (0.7, false, false), (0.5, true, false)]
-    {
+fn fully_blended_swim_jump_requires_head_water_in_either_layer() {
+    for (height, secondary, permitted) in [
+        (0.5, false, true),
+        (0.7, false, false),
+        (0.5, true, true),
+        (0.7, true, false),
+    ] {
         let world = JumpWorld {
             water_top: 6,
             fluid_height: 4.0 / 9.0,
@@ -248,6 +251,31 @@ fn head_water_uses_source_level_surface_and_rejects_lava() {
         ..source
     };
     assert!(!sample_water_head(&lava, feet, 0.5).unwrap().value);
+}
+
+/// Seagrass, kelp and other waterlogged blocks keep their water in the second layer.
+#[test]
+fn a_head_among_waterlogged_plants_is_under_water() {
+    let source = JumpWorld {
+        water_top: 6,
+        fluid_height: 8.0 / 9.0,
+        secondary: true,
+        ..JumpWorld::submerged()
+    };
+    let feet = Vec3::new(0.5, 5.0, 0.5);
+    for (height, submerged) in [(0.5, true), (0.95, true), (1.0, false)] {
+        assert_eq!(
+            sample_water_head(&source, feet, height).unwrap().value,
+            submerged,
+            "head at {height}"
+        );
+        let point = Vec3::new(0.5, 5.0 + height, 0.5);
+        assert_eq!(
+            sample_liquid_submersion(&source, point).unwrap().value,
+            submerged,
+            "breathing point at {height}"
+        );
+    }
 }
 
 /// Breathing-point submersion accepts either liquid against the same surface.
@@ -350,4 +378,49 @@ fn correction_replay_retains_prior_pose_and_rebuilds_the_blend_jump_gate() {
     assert_eq!(replayed, live);
     assert_eq!(state.swim_amount, 0.0);
     assert!(replayed.last().unwrap().jump_initiated);
+}
+
+#[test]
+fn a_suppressed_jump_cancels_the_same_ticks_sink() {
+    let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+    state.swim_amount = 0.5;
+    let output = Simulator::default()
+        .tick(
+            &mut state,
+            MovementInput {
+                sneaking: true,
+                ..jump(MovementMode::Swimming)
+            },
+            &JumpWorld::submerged(),
+        )
+        .unwrap();
+    assert_eq!(output.movement.y, 0.0);
+}
+
+#[test]
+fn water_sinks_for_a_held_control_whatever_the_pose() {
+    for (sneaking, sneak_control, fly_down_slow, sinks) in [
+        (false, Some(true), false, true),
+        (true, Some(false), false, false),
+        (false, Some(false), true, true),
+    ] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+        let output = Simulator::default()
+            .tick(
+                &mut state,
+                MovementInput {
+                    sneaking,
+                    sneak_control,
+                    fly_down_slow,
+                    ..MovementInput::default()
+                },
+                &JumpWorld::submerged(),
+            )
+            .unwrap();
+        assert_eq!(
+            output.movement.y < 0.0,
+            sinks,
+            "sneaking {sneaking}, control {sneak_control:?}, slow {fly_down_slow}"
+        );
+    }
 }

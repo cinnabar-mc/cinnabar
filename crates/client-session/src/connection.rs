@@ -1,8 +1,15 @@
 //! Generation-fenced join progress independent of the menu and process owner.
 
-use std::{path::PathBuf, process::ExitStatus, time::Instant};
+use std::{ffi::OsStr, path::PathBuf, process::ExitStatus, time::Instant};
 
 use bridge::bridge_endpoint_exists;
+
+/// Whether a session may negotiate the chunk blob cache. A capture needs the complete chunks a
+/// cached session replaces with hashes; `disable` is [`crate::markers::DISABLE_CHUNK_CACHE`].
+#[must_use]
+pub fn allows_chunk_cache(disable: Option<&OsStr>, capturing: bool) -> bool {
+    !capturing && disable.is_none_or(|value| value != "1")
+}
 
 /// A join still provisioning while the connecting screen shows; polled each frame.
 #[derive(Debug)]
@@ -168,6 +175,16 @@ mod tests {
             local_world,
             stage: JoinStage::Launcher(receiver),
         }
+    }
+
+    #[test]
+    fn only_a_capture_or_the_switch_withholds_the_chunk_cache() {
+        for unset in [None, Some(""), Some("0")] {
+            assert!(allows_chunk_cache(unset.map(OsStr::new), false));
+        }
+        assert!(!allows_chunk_cache(None, true));
+        assert!(!allows_chunk_cache(Some(OsStr::new("1")), false));
+        assert!(!allows_chunk_cache(Some(OsStr::new("0")), true));
     }
 
     #[test]

@@ -1,0 +1,52 @@
+[package]
+name = "session-world"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[package.metadata.cinnabar]
+reads = [
+    "crates/assets/data/block-physics-v2259.bin",
+]
+
+[features]
+# Times cave culling and serializes its bounded trace for client control snapshots.
+developer-control = ["dep:serde_json", "dep:web-time"]
+test-support = []
+
+[dependencies]
+assets = { path = "../assets" }
+bevy.workspace = true
+chunk-pipeline = { path = "../chunk-pipeline" }
+client-interaction = { path = "../client-interaction" }
+client-presentation = { path = "../client-presentation" }
+client-session = { path = "../client-session" }
+client-state = { path = "../client-state" }
+client-ui = { path = "../client-ui" }
+client-world = { path = "../client-world" }
+crossbeam-channel = "0.5"
+diagnostics = { path = "../diagnostics" }
+gameplay = { path = "../gameplay" }
+pack-runtime = { path = "../pack-runtime" }
+protocol = { path = "../protocol" }
+render-scene = { path = "../render-scene" }
+semantic-input = { path = "../input" }
+serde_json = { version = "1", optional = true }
+sim = { path = "../sim" }
+simulation-clock = { path = "../simulation-clock" }
+web-time = { workspace = true, optional = true }
+world = { path = "../world" }
+
+[dev-dependencies]
+client-interaction = { path = "../client-interaction", features = ["test-support"] }
+gameplay = { path = "../gameplay", features = ["test-support"] }
+glam.workspace = true
+particles = { path = "../particles" }
+protocol-ids = { path = "../protocol-ids" }
+render-model = { path = "../render-model" }
+test-alloc = { path = "../test-alloc" }
+test-time = { path = "../test-time" }
+
+[lints]
+workspace = true

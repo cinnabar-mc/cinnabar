@@ -138,10 +138,10 @@ fn routing_runtime(
             .into(),
     }]);
     let (pages, locations) = pages.with_equipment_rasters(&atlas.layers);
-    let blocks = Arc::make_mut(&mut runtime.blocks.source);
+    let blocks = Arc::make_mut(&mut runtime.artwork.blocks.source);
     blocks.placements = atlas.placements;
     blocks.sheets.insert(7, 0);
-    runtime.blocks.locations = locations;
+    runtime.artwork.blocks.locations = locations;
     (runtime, pages)
 }
 

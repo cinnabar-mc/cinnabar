@@ -1,6 +1,8 @@
 //! Static hanging pictures share actor pages while retaining their dedicated ingress state.
 use super::*;
-use crate::presentation::actors::{ActorPresentationBatch, actor_is_render_candidate};
+use crate::presentation::actors::{
+    ActorPresentationBatch, actor_is_render_candidate, actor_within_entity_distance,
+};
 use assets::painting::{PAINTING_HALF_DEPTH, PAINTING_MOTIVES, motive};
 use render_api::PoseGeneration;
 use render_model::{ActorArtworkLocation, ActorArtworkPages, EntityRigId, RenderBoneTransform};
@@ -59,13 +61,17 @@ impl PaintingRoutes {
         world: &client_world::WorldAuthority,
         partial_tick: f32,
         view: Option<ActorCullView>,
+        entity_distance: render_api::EntityDistance,
         output: &mut ActorPresentationBatch,
     ) {
         for actor in world.painting_actors() {
             let Some(painting) = &actor.painting else {
                 continue;
             };
-            if actor.is_invisible() || !actor_is_render_candidate(actor, partial_tick, view) {
+            if actor.is_invisible()
+                || !actor_is_render_candidate(actor, partial_tick, view)
+                || !actor_within_entity_distance(actor, partial_tick, view, entity_distance)
+            {
                 continue;
             }
             let motive = motive(&painting.motive);
@@ -130,6 +136,7 @@ impl PaintingRoutes {
                         reset_generation: actor.spawn_revision,
                     },
                     world_from_actor: rows,
+                    position_remainder: [0.0; 3],
                     texture_layer: part.artwork.layer,
                     route: render_model::ActorRigRoute::StaticFallback,
                     tint: 0,

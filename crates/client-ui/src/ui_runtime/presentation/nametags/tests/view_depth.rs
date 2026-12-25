@@ -83,6 +83,33 @@ fn camera_depth_ignores_sideways_distance_from_the_view_axis() {
     assert_eq!(scene.records[0].anchor[2], centered.z);
 }
 
+/// Far from the origin two actors can round to one depth. The label of the one standing farther away
+/// still draws first, whichever runtime id is lower.
+#[test]
+fn labels_at_one_rounded_depth_sort_by_their_exact_depth() {
+    let camera = view(Vec3::new(150_000.0, 64.0, -150_000.0));
+    let boards = ui::ScoreboardStore::default();
+    let feet = camera.camera_position + Vec3::NEG_Z * 4.0;
+    for [farther, nearer] in [[1, 2], [2, 1]] {
+        let tags = [(nearer, 0.004), (farther, -0.006)].map(|(runtime_id, remainder)| {
+            let actor = placed_actor(runtime_id, feet);
+            let mut tag = extract_nametag(&actor, camera, None, "AB".into(), &boards, 1.0).unwrap();
+            tag.set_position_remainder(Vec3::Z * remainder, camera);
+            tag
+        });
+        let drawn: Vec<_> = scene(&tags)
+            .records
+            .iter()
+            .map(|record| record.runtime_id)
+            .collect();
+        assert_eq!(
+            [drawn[0], drawn[drawn.len() - 1]],
+            [farther, nearer],
+            "{drawn:?}"
+        );
+    }
+}
+
 #[test]
 fn camera_changes_refresh_cached_depth_and_score_range() {
     let mut actor = placed_actor(1, Vec3::Z);

@@ -1,0 +1,7 @@
+{
+  "revision": 12,
+  "disabled_features": ["cinnabar:freelook", "cinnabar:snaplook"],
+  "disabled_modules": {"cinnabar-client-mod": ["zoom"]},
+  "disabled_mods": ["example:replay"],
+  "reason": "Ranked match"
+}

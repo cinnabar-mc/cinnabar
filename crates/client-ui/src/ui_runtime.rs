@@ -6,7 +6,6 @@ pub mod book_screen;
 mod boss;
 pub mod chat_completion;
 pub mod chat_send;
-pub mod crafting_observation;
 pub mod credits;
 pub mod data_driven;
 mod death;
@@ -27,9 +26,11 @@ pub mod inventory_drag;
 pub mod inventory_ingress;
 
 pub mod command_block;
+pub mod controller_cursor;
 mod food;
 mod furnace_options;
 mod inventory_options;
+mod invisible_effects;
 mod item_activation;
 pub mod item_facts;
 pub mod json_ui_assets;
@@ -49,7 +50,6 @@ pub mod session;
 pub mod session_data;
 pub mod sign_editor;
 mod toast_audio;
-pub mod use_on_identity_evidence;
 
 pub use forms::{
     FORM_HANDOFF_GRACE_MILLIS, FormRespondError, FormTransportError, LocalFormAction,
@@ -57,7 +57,6 @@ pub use forms::{
 };
 
 pub use gameplay_authority::Translator;
-pub use interaction::FastTransferAction;
 #[cfg(any(test, feature = "test-support"))]
 pub use interaction::dispatch_inventory_click;
 pub use interaction::{ChatFlushError, flush_chat_sends, flush_inventory_send};
@@ -138,9 +137,10 @@ pub struct UiRuntime {
     pub session: session::SessionUi,
     item_fuel_catalog: Option<Arc<assets::RuntimeEntityAssets>>,
     toast_display_millis: u64,
-    /// The player's bindings and active input mode, which name the controls in
+    /// The player's bindings, which name the controls in
     /// `:_input_<binding>:` placeholders when server text arrives.
     control_settings: Arc<launcher::menu::settings_options::SettingsOptions>,
+    /// The device the player is using, which names those controls and binds server forms.
     input_mode: semantic_input::InputMode,
     /// Developer captures never draw toasts.
     hide_toasts: bool,
@@ -191,8 +191,9 @@ impl UiRuntime {
     }
 
     /// Shows or hides the client-owned cover used while global packs are replaced in-session.
-    pub fn set_resource_pack_loading(&mut self, loading: bool) {
-        self.resource_pack_loading = loading;
+    /// Whether the cover changed.
+    pub fn set_resource_pack_loading(&mut self, loading: bool) -> bool {
+        std::mem::replace(&mut self.resource_pack_loading, loading) != loading
     }
 
     /// Whether the global resource-pack replacement currently owns the screen.
@@ -368,6 +369,15 @@ impl UiRuntime {
         &self.session.data_driven
     }
 
+    /// Whether [`Self::note_stream_dimension`] with `dimension` would change nothing.
+    pub fn stream_dimension_noted(&self, dimension: i32) -> bool {
+        self.session.forms.stream_dimension_noted(dimension)
+            && self
+                .session
+                .block_cracks
+                .dimension_synchronized(Some(dimension))
+    }
+
     pub fn note_stream_dimension(&mut self, dimension: i32) {
         self.session.forms.note_stream_dimension(dimension);
         self.session
@@ -395,12 +405,14 @@ impl UiRuntime {
     }
 
     /// Keeps the screen aligned with the retained intent while timed-out controls recover.
+    /// Whether anything changed.
     pub fn poll_inventory_timeout(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         now_millis: u64,
-    ) {
-        if player_runtime.inventory.poll_inventory_timeout(now_millis) {
+    ) -> bool {
+        let timed_out = player_runtime.inventory.poll_inventory_timeout(now_millis);
+        if timed_out {
             self.session.inventory_open = player_runtime
                 .inventory
                 .ledger()
@@ -414,6 +426,7 @@ impl UiRuntime {
                 self.session.inventory_pointer_gui = None;
             }
         }
+        timed_out
     }
 
     pub fn inventory_transport_closed(&mut self, player_runtime: &mut player_state::PlayerState) {
@@ -457,6 +470,11 @@ impl UiRuntime {
 
     pub fn chat_usage_hint(&self) -> Option<&str> {
         self.session.chat_usage_hint.as_deref()
+    }
+
+    /// Whether a chat autocomplete request waits for [`Self::service_pending_chat_autocomplete`].
+    pub fn chat_autocomplete_requested(&self) -> bool {
+        self.session.pending_chat_autocomplete_request.is_some()
     }
 
     pub fn take_chat_autocomplete_request(&mut self) -> Option<ChatAutocompleteRequest> {
@@ -534,7 +552,11 @@ impl UiRuntime {
         true
     }
 
+    /// Records this frame's cracks for diagnostics; no UI frame draws them.
     pub fn project_block_cracks(&mut self, snapshot: client_world::BlockCrackSnapshot) {
+        if self.session.block_cracks.snapshot() == Some(&snapshot) {
+            return;
+        }
         self.session.block_cracks.project(snapshot);
         self.session
             .block_cracks
@@ -583,6 +605,9 @@ impl UiRuntime {
             .ledger_mut()
             .request_personal_close();
         self.session.inventory_open = false;
+        if !self.session.chat_focused && !self.session.chat_editor.as_str().is_empty() {
+            self.note_chat_editor_change();
+        }
         self.session.chat_focused = true;
         UiAuthorityTransition {
             consumes_text: true,
@@ -590,13 +615,24 @@ impl UiRuntime {
         }
     }
 
+    /// Opens the command shortcut with the retained command or a fresh slash.
+    pub fn open_command_chat(&mut self, player_runtime: &mut player_state::PlayerState) {
+        self.open_chat(player_runtime);
+        if !chat_send::trim_chat_input_start(self.chat_editor().as_str()).starts_with('/') {
+            self.replace_chat_editor("/");
+        }
+    }
+
     pub fn close_chat(&mut self) -> UiAuthorityTransition {
-        self.session.chat_focused = false;
         self.session.chat_editor.clear();
+        self.dismiss_chat()
+    }
+
+    /// Returns input to gameplay while retaining unsent text for the next chat activation.
+    pub fn dismiss_chat(&mut self) -> UiAuthorityTransition {
+        self.session.chat_focused = false;
         self.chat_history.clear_navigation();
-        self.session.chat_autocomplete.clear();
-        self.session.chat_usage_hint = None;
-        self.session.pending_chat_autocomplete_request = None;
+        self.clear_chat_completion();
         UiAuthorityTransition {
             consumes_text: false,
             requested_context: InputContext::Gameplay,
@@ -610,6 +646,7 @@ impl UiRuntime {
         authority: Option<client_world::ui_read::InventoryUi<'_>>,
     ) -> UiAuthorityTransition {
         self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
         self.session.chat_focused = false;
         if player_runtime
             .inventory
@@ -641,9 +678,12 @@ impl UiRuntime {
                                     .and_then(|mount| world.container_actor(mount))
                             });
                         let ledger = player_runtime.inventory.ledger_mut();
-                        ledger.request_personal_open(
-                            mount.map_or(runtime_id, |mount| mount.runtime_id),
-                        )
+                        match mount {
+                            Some(mount) => {
+                                ledger.request_mount_open(mount.runtime_id, mount.unique_id)
+                            }
+                            None => ledger.request_personal_open(runtime_id),
+                        }
                     });
         }
         self.session.screen.inventory = None;
@@ -668,6 +708,7 @@ impl UiRuntime {
         player_runtime: &mut player_state::PlayerState,
     ) -> UiAuthorityTransition {
         self.session.screen.container_close_armed = false;
+        self.session.screen.reset_field_keyboard();
         self.session.screen.inventory = None;
         self.session.screen.search_focused = false;
         self.session.screen.anvil_focused = false;
@@ -791,26 +832,70 @@ impl UiRuntime {
 pub mod tests;
 
 impl UiRuntime {
+    /// UI gesture state the app input system tracks.
+    pub fn inventory_keys(&self) -> &interaction::InventoryKeys {
+        &self.inventory_keys
+    }
+
+    /// Clears the container's pointer state for a frame it reads no input; whether anything
+    /// changed.
+    pub fn release_container_pointer(&mut self) -> bool {
+        let screen = &self.session.screen;
+        if !screen.container_close_armed
+            && screen.container_scroll_drag.is_none()
+            && self.session.inventory_pointer_gui.is_none()
+            && screen.hover.is_none()
+            && screen.pointer.is_idle()
+            && !screen.text_field_held()
+            && (self.inventory_open() || (screen.book.is_none() && screen.controller.is_idle()))
+        {
+            return false;
+        }
+        let open = self.inventory_open();
+        let screen = &mut self.session.screen;
+        screen.end_gestures();
+        screen.set_hover(None);
+        if !open {
+            screen.book = None;
+            screen.controller = Default::default();
+        }
+        self.session.inventory_pointer_gui = None;
+        true
+    }
+
     /// Borrows UI gesture state for the existing app input system.
     pub fn inventory_keys_mut(&mut self) -> &mut interaction::InventoryKeys {
         &mut self.inventory_keys
     }
     /// Applies the toast preference even when this frame cannot publish a viewport.
-    pub fn set_toast_lifetime(&mut self, lifetime: u64) {
-        self.toast_display_millis = lifetime;
+    /// Whether the lifetime changed.
+    pub fn set_toast_lifetime(&mut self, lifetime: u64) -> bool {
+        std::mem::replace(&mut self.toast_display_millis, lifetime) != lifetime
     }
 
     /// Names controls in server text received from now on with these bindings.
+    /// Whether the settings changed.
     pub fn set_control_settings(
         &mut self,
         settings: Arc<launcher::menu::settings_options::SettingsOptions>,
-    ) {
+    ) -> bool {
+        if Arc::ptr_eq(&self.control_settings, &settings) {
+            return false;
+        }
+        let changed = *self.control_settings != *settings;
         self.control_settings = settings;
+        changed
     }
 
-    /// Names controls in server text received from now on for this input mode.
-    pub fn set_input_mode(&mut self, mode: semantic_input::InputMode) {
-        self.input_mode = mode;
+    /// The input mode the player last used.
+    pub const fn input_mode(&self) -> semantic_input::InputMode {
+        self.input_mode
+    }
+
+    /// Names controls in server text received from now on, and binds server forms, for the
+    /// device the player is using. Whether the mode changed.
+    pub fn set_input_mode(&mut self, mode: semantic_input::InputMode) -> bool {
+        std::mem::replace(&mut self.input_mode, mode) != mode
     }
 
     /// Stops drawing toasts for the session (developer `--hide-toasts`); they still queue

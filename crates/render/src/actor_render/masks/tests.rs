@@ -52,21 +52,9 @@ fn mask_raster_viewport_clips_to_attachments_and_handles_empty_views() {
     );
 }
 
-#[test]
-fn mask_selection_keeps_the_dissolve_companion() {
-    let mut app = fixture();
-    let mut frame = publication(1, &[20, 20], 1);
-    let instances = std::sync::Arc::make_mut(&mut frame.rig.instances);
-    instances[0].material = assets::EntityRenderMaterial::DissolveDepth as u32;
-    instances[1].material = assets::EntityRenderMaterial::DissolveColor as u32;
-    let manifest = std::sync::Arc::make_mut(&mut frame.rig.manifest);
-    manifest[1].identity = render_model::ActorRenderIdentity {
-        layer: 1,
-        ..manifest[0].identity
-    };
-    draw_frame(&mut app, &frame);
-    let identity = frame.rig.manifest[0].identity;
-    let mask = mod_render::masks::Mask {
+/// A whole-silhouette mask of one actor.
+fn coverage_of(identity: &render_model::ActorRenderIdentity) -> mod_render::masks::Mask {
+    mod_render::masks::Mask {
         position: None,
         handle: DrawingHandle {
             owner: 1,
@@ -87,12 +75,59 @@ fn mask_selection_keeps_the_dissolve_companion() {
             runtime_id: identity.runtime_id,
             spawn_revision: identity.spawn_revision.get(),
         }],
+    }
+}
+
+#[test]
+fn mask_selection_keeps_the_dissolve_companion() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 20], 1);
+    let instances = std::sync::Arc::make_mut(&mut frame.rig.instances);
+    instances[0].material = assets::EntityRenderMaterial::DissolveDepth as u32;
+    instances[1].material = assets::EntityRenderMaterial::DissolveColor as u32;
+    let manifest = std::sync::Arc::make_mut(&mut frame.rig.manifest);
+    manifest[1].identity = render_model::ActorRenderIdentity {
+        layer: 1,
+        ..manifest[0].identity
     };
+    draw_frame(&mut app, &frame);
+    let mask = coverage_of(&frame.rig.manifest[0].identity);
     let spans = selection(&mask, app.sub_app(RenderApp).world().resource::<ActorGpu>()).unwrap();
     assert_eq!(
         spans.len(),
         2,
         "the color layer needs its rejecting depth companion"
+    );
+}
+
+/// A boat's water hole draws nothing visible, so highlighting the boat leaves it out.
+#[test]
+fn mask_selection_leaves_out_a_closing_depth_only_layer() {
+    let mut app = fixture();
+    let mut frame = publication(1, &[20, 20], 1);
+    let hole = crate::actor::test_material::TestMaterial {
+        disable_color_write: true,
+        ..Default::default()
+    };
+    frame.rig.rasters = std::sync::Arc::from([
+        assets::entity::material::UNAUTHORED_RENDER_STATE,
+        hole.raster(),
+    ]);
+    let instances = std::sync::Arc::make_mut(&mut frame.rig.instances);
+    instances[1].material = hole.word(assets::EntityRenderMaterial::Default);
+    instances[1].raster = 1;
+    let manifest = std::sync::Arc::make_mut(&mut frame.rig.manifest);
+    manifest[1].identity = render_model::ActorRenderIdentity {
+        layer: render_model::ACTOR_LAYER_CLOSING_MASK,
+        ..manifest[0].identity
+    };
+    let mask = coverage_of(&frame.rig.manifest[0].identity);
+    draw_frame(&mut app, &frame);
+    let spans = selection(&mask, app.sub_app(RenderApp).world().resource::<ActorGpu>()).unwrap();
+    assert_eq!(
+        spans.iter().map(|span| span.first).collect::<Vec<_>>(),
+        [0],
+        "only the visible body adds coverage"
     );
 }
 
@@ -107,7 +142,6 @@ fn mask_dissolve_prepass_writes_only_private_depth() {
                         actor: ActorPipelineKey {
                             msaa,
                             hdr: false,
-                            enhanced: false,
                             material: assets::EntityRenderMaterial::DissolveDepth as u32,
                             raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                         },
@@ -222,7 +256,6 @@ fn mask_pipeline_cannot_inherit_an_actors_depth_bypass_or_write_world_depth() {
                 actor: ActorPipelineKey {
                     msaa,
                     hdr: false,
-                    enhanced: false,
                     material: flags.word(assets::EntityRenderMaterial::Default),
                     raster: flags.raster(),
                 },
@@ -694,4 +727,72 @@ fn an_independent_layer_stays_visible_beside_its_coverage_only_owner() {
     assert_eq!(gpu.spans.iter().map(|span| span.count).sum::<u32>(), 1);
     assert_eq!(gpu.mask_spans.iter().map(|span| span.count).sum::<u32>(), 2);
     assert_eq!(gpu.main_manifest.len(), 1);
+}
+
+/// Preparation retires the last mask's attachment and charge, then idles until a mask returns.
+#[test]
+fn removing_the_last_mask_retires_its_attachment_before_preparation_idles() {
+    use bevy::ecs::system::RunSystemOnce;
+    let mut app = fixture();
+    let frame = publication(1, &[20], 1);
+    let identity = frame.rig.manifest[0].identity;
+    let entity = MaskEntity {
+        connection: identity.session_id,
+        dimension: identity.dimension,
+        runtime_id: identity.runtime_id,
+        spawn_revision: identity.spawn_revision.get(),
+    };
+    let mask = mod_render::masks::Mask {
+        position: None,
+        handle: DrawingHandle {
+            owner: 1,
+            generation: 1,
+            slot: 1,
+        },
+        session: mod_api::drawing::DrawingSession {
+            connection: entity.connection,
+            dimension: entity.dimension,
+            local: true,
+            permissions: mod_api::drawing::DrawingPermissions::ALL,
+        },
+        depth: MaskDepth::Test,
+        entities: vec![entity],
+        style: None,
+    };
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    assert!(!world.run_system_once(masks_retained).unwrap());
+    let view = world
+        .query_filtered::<Entity, bevy::prelude::With<ExtractedView>>()
+        .single(world)
+        .unwrap();
+    let depth = test_depth(world.resource::<RenderDevice>(), 64, 1);
+    world.entity_mut(view).insert(depth);
+    world.init_resource::<render_scene::ModRenderScene>();
+    assert!(
+        !world.run_system_once(masks_due).unwrap(),
+        "no masks start idle"
+    );
+    world.resource_mut::<render_scene::ModRenderScene>().masks = vec![mask.clone()].into();
+    draw_frame(&mut app, &frame);
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    assert!(
+        world
+            .resource::<MaskGpu>()
+            .targets
+            .contains_key(&(view, mask.handle))
+    );
+    assert!(world.run_system_once(masks_retained).unwrap());
+
+    world.resource_mut::<render_scene::ModRenderScene>().masks = Vec::new().into();
+    assert!(
+        world.run_system_once(masks_due).unwrap(),
+        "the retiring pass still runs"
+    );
+    draw_frame(&mut app, &frame);
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    let masks = world.resource::<MaskGpu>();
+    assert!(masks.targets.is_empty());
+    assert_eq!(masks.attachment_bytes, 0);
+    assert!(!world.run_system_once(masks_due).unwrap());
+    assert!(!world.run_system_once(masks_retained).unwrap());
 }

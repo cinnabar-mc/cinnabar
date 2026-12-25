@@ -1,12 +1,14 @@
 //! Wire suites that need crate-private packet decoding or session transport.
 
 mod actors;
+mod armor_equip_packets;
 mod audio_packets;
 mod available_commands;
 mod biome_definition_list;
 mod blob_cache;
 mod camera_packets;
 mod camera_registry_packets;
+mod chat_packet;
 mod chat_send;
 mod crafting_data;
 mod creative_content;
@@ -15,6 +17,7 @@ mod ddui_packets;
 mod dimension_packets;
 mod disconnect_wire;
 mod fixtures;
+mod fog_packets;
 mod form_compatibility;
 mod form_element_images;
 mod form_json;

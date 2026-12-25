@@ -1,4 +1,5 @@
 use super::super::*;
+use super::{sections::LightSections, waiters::LightWaiters};
 
 #[cfg(test)]
 thread_local! {
@@ -14,22 +15,15 @@ pub(in crate::stream) struct Lighting {
     pub(in crate::stream) next_batch_id: u64,
     pub(in crate::stream) next_block_generation: u64,
     pub(in crate::stream) fatal_failure: bool,
+    /// Section whose solve failed fatally, until it is relit or evicted. The latch above stops
+    /// every later solve, so there is never a second.
+    pub(in crate::stream) failed_section: Option<SubChunkKey>,
     pub(in crate::stream) revisions: RevisionTracker,
-    pub(in crate::stream) block_generations: HashMap<SubChunkKey, u64>,
     pub(in crate::stream) store: LightStore,
-    pub(in crate::stream) ownership: HashMap<SubChunkKey, LightOwnership>,
-    pub(in crate::stream) direct_sky: HashMap<SubChunkKey, StoredDirectSky>,
-    pub(in crate::stream) failures: HashMap<SubChunkKey, LightFailure>,
+    pub(in crate::stream) sections: LightSections,
     pub(in crate::stream) jobs: scheduler::KeyedJobs<PendingLight, LightJobIdentity, 1>,
-    pub(in crate::stream) priority_wakeups: HashMap<SubChunkKey, u64>,
     pub(in crate::stream) in_flight_batches: HashMap<u64, usize>,
-    pub(in crate::stream) last_dispatched_batch: HashMap<SubChunkKey, u64>,
-    pub(in crate::stream) waiters: HashMap<SubChunkKey, BTreeSet<SubChunkKey>>,
-    /// Pending jobs excluded by an adjacent solve, without declaring their light inputs changed.
-    pub(in crate::stream) exclusion_waiters: HashMap<SubChunkKey, BTreeSet<SubChunkKey>>,
-    /// Cells changed since a key's current light was solved, when only block changes since then
-    /// queued its relight; any other reason solves the whole key.
-    pub(in crate::stream) changed_cells: HashMap<SubChunkKey, Vec<BlockPos>>,
+    pub(in crate::stream) waiters: LightWaiters,
 }
 
 impl Lighting {
@@ -42,19 +36,13 @@ impl Lighting {
             next_batch_id: 0,
             next_block_generation: 0,
             fatal_failure: false,
+            failed_section: None,
             revisions: RevisionTracker::default(),
-            block_generations: HashMap::new(),
             store: LightStore::default(),
-            ownership: HashMap::new(),
-            direct_sky: HashMap::new(),
-            failures: HashMap::new(),
+            sections: LightSections::default(),
             jobs: Default::default(),
-            priority_wakeups: HashMap::new(),
             in_flight_batches: HashMap::new(),
-            last_dispatched_batch: HashMap::new(),
-            changed_cells: HashMap::new(),
-            waiters: HashMap::new(),
-            exclusion_waiters: HashMap::new(),
+            waiters: LightWaiters::default(),
         }
     }
 
@@ -68,34 +56,22 @@ impl Lighting {
             next_batch_id: _,
             next_block_generation: _,
             fatal_failure: _,
+            failed_section,
             revisions,
-            block_generations,
             store,
-            ownership,
-            direct_sky,
-            failures,
+            sections,
             jobs,
-            priority_wakeups,
             in_flight_batches,
-            last_dispatched_batch,
             waiters,
-            exclusion_waiters,
-            changed_cells,
         } = self;
-        changed_cells.clear();
+        *failed_section = None;
         let retired = (
             std::mem::take(&mut revisions.entries),
-            std::mem::take(block_generations),
             std::mem::take(store),
-            std::mem::take(ownership),
-            std::mem::take(direct_sky),
-            std::mem::take(failures),
+            std::mem::take(sections),
             std::mem::take(jobs),
-            std::mem::take(priority_wakeups),
             std::mem::take(in_flight_batches),
-            std::mem::take(last_dispatched_batch),
             std::mem::take(waiters),
-            std::mem::take(exclusion_waiters),
         );
         workers::detach(move || drop(retired));
     }
@@ -103,26 +79,25 @@ impl Lighting {
     /// Forgets one source in every index without invalidating dependent meshes; stale scan
     /// and lane entries fall away against the pending map.
     pub(in crate::stream) fn remove_key(&mut self, key: SubChunkKey) {
-        self.block_generations.remove(&key);
         self.store.remove(key);
-        self.ownership.remove(&key);
-        self.direct_sky.remove(&key);
-        self.failures.remove(&key);
+        self.sections.retire(key);
+        self.forget_failure(key);
         self.revisions.entries.remove(&key);
         self.jobs.pending.remove(&key);
-        self.priority_wakeups.remove(&key);
         self.remove_in_flight(key, None);
-        self.last_dispatched_batch.remove(&key);
         self.remove_waiters_for(key);
-        self.changed_cells.remove(&key);
+    }
+
+    fn forget_failure(&mut self, key: SubChunkKey) {
+        if self.failed_section == Some(key) {
+            self.failed_section = None;
+        }
     }
 
     /// Drops queued work and wake-up edges after a fatal solve; running jobs drain normally.
     pub(in crate::stream) fn clear_after_fatal(&mut self) {
         self.jobs.clear_queued();
-        self.priority_wakeups.clear();
         self.waiters.clear();
-        self.exclusion_waiters.clear();
     }
 
     pub(in crate::stream) fn remove_in_flight(
@@ -150,59 +125,32 @@ impl Lighting {
     }
 
     pub(in crate::stream) fn remove_waiters_for(&mut self, key: SubChunkKey) {
-        self.waiters.remove(&key);
-        self.exclusion_waiters.remove(&key);
-        self.remove_waiter_target(key);
+        self.waiters.take(key);
+        self.waiters.remove_target(key);
     }
 
-    pub(in crate::stream) fn remove_waiter_target(&mut self, key: SubChunkKey) -> usize {
-        // Skylight, retained-boundary and active-solve dependencies are all face-adjacent.
-        // Therefore `key` can occur only in a face neighbour's waiter set.
-        let mut probes = 0;
-        for source in key.mesh_dependents().filter(|source| *source != key) {
-            probes += 1;
-            for waiters in [&mut self.waiters, &mut self.exclusion_waiters] {
-                if let hashbrown::hash_map::Entry::Occupied(mut entry) = waiters.entry(source) {
-                    entry.get_mut().remove(&key);
-                    if entry.get().is_empty() {
-                        entry.remove();
-                    }
-                }
-            }
+    /// Makes `key`'s pending revision ready at its next ingress.
+    pub(in crate::stream) fn wake_pending(&mut self, key: SubChunkKey) {
+        if let Some(pending) = self.jobs.pending.get_mut(&key) {
+            pending.woken = true;
         }
-        probes
     }
 }
 
 impl WorldStream {
-    pub(in crate::stream) fn block_light_semantics_changed(
+    /// Whether `mutation`, prepared from `previous`, changes block-light inputs; see
+    /// [`client_world::ingestion::mutation_changes_light`].
+    pub(in crate::stream) fn block_mutation_changes_light(
         &self,
         previous: Option<&SubChunk>,
-        replacement: Option<&SubChunk>,
+        mutation: &PreparedSubChunkMutation,
     ) -> bool {
-        Self::light_semantics_changed(
-            self.classifier,
+        client_world::ingestion::mutation_changes_light(
+            self.mesh_inputs.classifier.air_network_id(),
             self.authority.runtime_assets(),
             self.authority.network_id_mode(),
             previous,
-            replacement,
-        )
-    }
-
-    /// Compares the exact block-light inputs against an immutable registry snapshot.
-    pub(in crate::stream) fn light_semantics_changed(
-        classifier: BlockClassifier,
-        assets: &RuntimeAssets,
-        mode: NetworkIdMode,
-        previous: Option<&SubChunk>,
-        replacement: Option<&SubChunk>,
-    ) -> bool {
-        client_world::ingestion::light_semantics_changed(
-            classifier.air_network_id(),
-            assets,
-            mode,
-            previous,
-            replacement,
+            mutation,
         )
     }
 
@@ -229,25 +177,26 @@ impl WorldStream {
             .filter(|_| sources.len() == 1)
             .and_then(|cells| {
                 let key = *sources.first()?;
-                let earlier = self.lighting.changed_cells.get(&key);
+                let earlier = self.lighting.sections.changed_cells(key);
                 let current = self.light_is_current(key)
+                    && !self.lighting.waiters.awaits_input(key)
                     && !self.lighting.jobs.pending.contains_key(&key)
                     && !self.lighting.jobs.in_flight.contains_key(&key);
                 (earlier.is_some() || current).then(|| {
-                    let mut all = earlier.cloned().unwrap_or_default();
+                    let mut all = earlier.unwrap_or_default().to_vec();
                     all.extend_from_slice(cells);
                     (key, all)
                 })
             })
             .filter(|(_, cells)| cells.len() <= MAX_SEEDED_LIGHT_CELLS);
         for key in &sources {
-            if self.resident.contains(key) {
+            if self.residency.resident.contains(key) {
                 self.lighting.next_block_generation =
                     self.lighting.next_block_generation.wrapping_add(1).max(1);
                 self.lighting
-                    .block_generations
-                    .insert(*key, self.lighting.next_block_generation);
-                let expected_kind = if self.known_air.contains(key) {
+                    .sections
+                    .set_block_generation(*key, self.lighting.next_block_generation);
+                let expected_kind = if self.residency.known_air.contains(key) {
                     LightSubChunkKind::KnownAir
                 } else if self.authority.terrain().sub_chunk(*key).is_some() {
                     LightSubChunkKind::Resident
@@ -291,7 +240,7 @@ impl WorldStream {
                     ])
                 })
             })
-            .filter(|key| self.resident.contains(key))
+            .filter(|key| self.residency.resident.contains(key))
             .filter(|key| !self.air_fixed_point_survives_sources(*key, &sources))
             .collect::<BTreeSet<_>>();
         for dependent in dependents {
@@ -300,13 +249,12 @@ impl WorldStream {
         if let Some((key, cells)) = seeded
             && self.lighting.jobs.pending.contains_key(&key)
         {
-            self.lighting.changed_cells.insert(key, cells);
+            self.lighting.sections.set_changed_cells(key, cells);
         }
     }
     pub(in crate::stream) fn remove_light_key(&mut self, key: SubChunkKey) {
-        let invalidates_mesh_halo = self.lighting.store.light(key).is_some()
-            || self.lighting.ownership.contains_key(&key)
-            || self.lighting.direct_sky.contains_key(&key);
+        let invalidates_mesh_halo =
+            self.lighting.store.light(key).is_some() || self.lighting.sections.has_solve(key);
         if invalidates_mesh_halo {
             self.mark_mesh_neighbourhood_dirty(key, Instant::now());
         }
@@ -323,14 +271,16 @@ impl WorldStream {
         urgent: bool,
     ) -> Option<u64> {
         // Whatever else queues the key, its next solve covers all of it.
-        self.lighting.changed_cells.remove(&key);
+        self.lighting.sections.take_changed_cells(key);
         if !self.wants_light(key.chunk()) {
             return None;
         }
-        if !self.resident.contains(&key) || !self.lighting.block_generations.contains_key(&key) {
+        if !self.residency.resident.contains(&key)
+            || self.lighting.sections.block_generation(key).is_none()
+        {
             return None;
         }
-        self.lighting.failures.remove(&key);
+        self.lighting.forget_failure(key);
         // Pending jobs capture their inputs at dispatch, so later changes share one successor.
         if let Some(pending) = self.lighting.jobs.pending.get(&key).copied()
             && self.lighting.revisions.is_current(key, pending.revision)
@@ -343,14 +293,14 @@ impl WorldStream {
                     .get(&key)
                     .is_some_and(|identity| identity.urgent);
             if urgent && !pending.urgent {
-                self.lighting.jobs.pending.get_mut(&key).unwrap().urgent = true;
+                let queued = self.lighting.jobs.pending.get_mut(&key).unwrap();
+                queued.urgent = true;
+                queued.woken = true;
                 self.lighting.jobs.rescan(key, pending.revision, true);
-                self.lighting.priority_wakeups.insert(key, pending.revision);
             }
             return Some(pending.revision);
         }
-        self.lighting.priority_wakeups.remove(&key);
-        self.lighting.remove_waiter_target(key);
+        self.lighting.waiters.remove_target(key);
         let urgent = urgent
             || self
                 .lighting
@@ -373,6 +323,7 @@ impl WorldStream {
                 revision,
                 queued_at,
                 urgent,
+                woken: false,
             },
             startup,
         );
@@ -387,10 +338,10 @@ impl WorldStream {
     /// Classifies `key`'s light with each index read once, since every mesh halo asks this
     /// of 27 keys.
     pub(in crate::stream) fn light_source_state(&self, key: SubChunkKey) -> LightSourceState<'_> {
-        if !self.resident.contains(&key) {
+        if !self.residency.resident.contains(&key) {
             return LightSourceState::Unknown;
         }
-        let expected_kind = if self.known_air.contains(&key) {
+        let expected_kind = if self.residency.known_air.contains(&key) {
             LightSubChunkKind::KnownAir
         } else if self.authority.terrain().contains_sub_chunk(key) {
             LightSubChunkKind::Resident
@@ -400,9 +351,8 @@ impl WorldStream {
         if self.lighting.revisions.dirty(key).is_some() {
             return LightSourceState::Stale;
         }
-        let (Some(&block_generation), Some(&ownership), Some((kind, light))) = (
-            self.lighting.block_generations.get(&key),
-            self.lighting.ownership.get(&key),
+        let (Some((block_generation, ownership, direct)), Some((kind, light))) = (
+            self.lighting.sections.solved(key),
             self.lighting.store.entry(key),
         ) else {
             return LightSourceState::Stale;
@@ -410,11 +360,7 @@ impl WorldStream {
         let current = ownership.block_generation == block_generation
             && kind == expected_kind
             && light.generation() == ownership.light_revision
-            && self
-                .lighting
-                .direct_sky
-                .get(&key)
-                .is_some_and(|direct| direct.light_revision == ownership.light_revision);
+            && direct.light_revision == ownership.light_revision;
         if current {
             LightSourceState::Current { ownership, light }
         } else {
@@ -422,8 +368,9 @@ impl WorldStream {
         }
     }
     pub(in crate::stream) fn light_source_is_known(&self, key: SubChunkKey) -> bool {
-        self.resident.contains(&key)
-            && (self.known_air.contains(&key) || self.authority.terrain().contains_sub_chunk(key))
+        self.residency.resident.contains(&key)
+            && (self.residency.known_air.contains(&key)
+                || self.authority.terrain().contains_sub_chunk(key))
     }
     /// Checks known halo inputs without retaining the light snapshots used by a mesh worker.
     pub(in crate::stream) fn mesh_light_halo_is_ready(&self, center: SubChunkKey) -> bool {
@@ -485,7 +432,7 @@ impl WorldStream {
             if !self.light_source_is_known(sample_key) {
                 continue;
             }
-            if self.known_air.contains(&sample_key) {
+            if self.residency.known_air.contains(&sample_key) {
                 blocks.insert(sample_key, SnapshotBlock::KnownAir);
             } else if let Some(sub_chunk) = self.authority.terrain().sub_chunk(sample_key) {
                 blocks.insert(sample_key, SnapshotBlock::Resident(sub_chunk));
@@ -502,7 +449,7 @@ impl WorldStream {
         LightBlockSnapshot {
             dimension: key.dimension,
             blocks,
-            classifier: self.classifier,
+            classifier: self.mesh_inputs.classifier,
             network_id_mode: self.authority.network_id_mode(),
             runtime_assets: self.authority.runtime_assets().clone(),
             resolved_light: HashMap::new(),
@@ -515,8 +462,8 @@ impl WorldStream {
         let direct_sky = keys()
             .filter_map(|sample_key| {
                 self.lighting
-                    .direct_sky
-                    .get(&sample_key)
+                    .sections
+                    .direct_sky(sample_key)
                     .cloned()
                     .map(|direct| (sample_key, direct))
             })
@@ -547,7 +494,7 @@ impl WorldStream {
                 };
                 let neighbour = ChunkKey::new(center.dimension, x, z);
                 // Requests that ended without data still settle the column: its empty slots are air.
-                let settled = self.loaded_columns.contains(&neighbour)
+                let settled = self.residency.loaded_columns.contains(&neighbour)
                     || (self.requests.collision_failures.contains(&neighbour)
                         && !self.requests.requested.contains_key(&neighbour));
                 if self.publisher.required_columns.contains(&neighbour) && !settled {
@@ -571,11 +518,7 @@ impl WorldStream {
                 && self.lighting.store.light(neighbour).is_some()
                 && self.prior_light_may_seed(target, neighbour, top_sub_chunk_y)
             {
-                self.lighting
-                    .waiters
-                    .entry(neighbour)
-                    .or_default()
-                    .insert(target);
+                self.lighting.waiters.await_input(neighbour, target);
             }
         }
     }
@@ -600,7 +543,7 @@ impl WorldStream {
         &self,
         key: SubChunkKey,
     ) -> impl Iterator<Item = SubChunkKey> + '_ {
-        self.resident.column(key.chunk()).copied()
+        self.residency.resident.column(key.chunk()).copied()
     }
 
     /// Extends the admitted sky ceiling to include taller loaded columns.

@@ -1,13 +1,16 @@
 //! Retained GPU resources, uploads and pipeline variants for the camera-local hand.
 
 use {
-    render_model::{ActorGpuInstance, ActorRigGeometrySpan, HandRigLight},
+    render_model::{ActorGpuInstance, ActorRigGeometrySpan, HandItemAtlas, HandRigLight},
     render_scene::HandRigScene,
 };
 
 use super::*;
 use crate::actor::gpu::ArtworkRawViews;
+mod pose;
 use bevy::prelude::Entity;
+use pose::PoseStreams;
+pub(super) use pose::upload_pose;
 
 const PIPELINE_SAMPLE_VARIANTS: usize = 4;
 const PIPELINE_VARIANTS: usize = PIPELINE_SAMPLE_VARIANTS * 2 * 2;
@@ -17,6 +20,7 @@ pub(super) struct HandRigDepth {
     pub(super) view: TextureView,
     pub(super) size: [u32; 2],
     pub(super) samples: u32,
+    pub(super) cleared: super::erase::DepthCleared,
 }
 
 pub(super) struct HandRigAtlas {
@@ -25,6 +29,82 @@ pub(super) struct HandRigAtlas {
     pub(super) pixels: render_model::PagePixels,
     pub(super) size: [u32; 3],
     pub(super) raw_views: ArtworkRawViews,
+}
+
+/// Item textures kept after leaving the hand, enough for a hotbar.
+pub(super) const MAX_IDLE_ATLASES: usize = 9;
+/// Bytes those textures may hold; oversized pack artwork is uploaded again instead.
+pub(super) const MAX_IDLE_ATLAS_BYTES: usize = 16 * 1024 * 1024;
+
+impl HandRigAtlas {
+    /// Uploads `atlas` to a texture of its own.
+    fn upload(
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        atlas: &HandItemAtlas,
+        format: TextureFormat,
+        raw_views: ArtworkRawViews,
+    ) -> Self {
+        let size = atlas_size(atlas);
+        let texture = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("first-person item atlas"),
+                size: Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: size[2],
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: if format.is_srgb() {
+                    raw_views.view_formats()
+                } else {
+                    &[]
+                },
+            },
+            TextureDataOrder::LayerMajor,
+            &atlas.rgba8.joined(),
+        );
+        let view = texture.create_view(&TextureViewDescriptor {
+            label: Some("first-person item atlas layers"),
+            dimension: Some(TextureViewDimension::D2Array),
+            ..default()
+        });
+        Self {
+            _texture: texture,
+            view,
+            pixels: atlas.rgba8.clone(),
+            size,
+            raw_views,
+        }
+    }
+
+    /// Whether this texture shows `atlas` as a new upload would. Shared pixels match by storage;
+    /// only different storage is compared, up to its first different byte.
+    fn holds(
+        &self,
+        atlas: &HandItemAtlas,
+        format: TextureFormat,
+        raw_views: ArtworkRawViews,
+    ) -> bool {
+        self.raw_views == raw_views
+            && self._texture.format() == format
+            && self.size == atlas_size(atlas)
+            && (self.pixels.ptr_eq(&atlas.rgba8) || self.pixels.parts() == atlas.rgba8.parts())
+    }
+}
+
+/// An atlas's width, height and layer count.
+fn atlas_size(atlas: &HandItemAtlas) -> [u32; 3] {
+    [
+        u32::from(atlas.width),
+        u32::from(atlas.height),
+        atlas.layers,
+    ]
 }
 
 /// The uploaded held-item glint, retained while its pixels are unchanged.
@@ -59,10 +139,18 @@ pub(super) struct HandRigGpu {
     pub(super) spans: Option<Buffer>,
     pub(super) previous_bones: Option<Buffer>,
     pub(super) current_bones: Option<Buffer>,
+    /// The pose streams the buffers hold, so a publication that keeps a stream's allocation
+    /// does not rewrite it.
+    uploaded_pose: Option<PoseStreams>,
+    /// Queue writes into existing pose buffers.
+    #[cfg(test)]
+    pub(super) pose_writes: u64,
     /// Reused only by the compact layout to upload both pose endpoints together.
     compact_pose: Vec<u8>,
     pub(super) skin: Option<HandRigSkin>,
     pub(super) atlases: [Option<HandRigAtlas>; 3],
+    /// Artwork that recently left `atlases`, oldest first, so switching back uploads nothing.
+    pub(super) idle_atlases: Vec<HandRigAtlas>,
     /// The raw-view setting new artwork textures are created with; artwork created under
     /// another setting is replaced.
     pub(super) raw_views: ArtworkRawViews,
@@ -73,14 +161,23 @@ pub(super) struct HandRigGpu {
     failed_depth: crate::gpu_allocation::FailedRequests<([u32; 2], u32)>,
     pub(super) bind_group: Option<BindGroup>,
     pub(super) pipeline: Option<CachedRenderPipelineId>,
+    /// The depth erase matching `pipeline`, on adapters `erase::admitted` accepts.
+    pub(super) erase_pipeline: Option<CachedRenderPipelineId>,
+    erase_admitted: bool,
+    erase_variants: [Option<CachedRenderPipelineId>; PIPELINE_VARIANTS],
     pub(super) pipeline_variants: [Option<CachedRenderPipelineId>; PIPELINE_VARIANTS],
     pub(super) geometry_revision: Option<u64>,
-    pub(super) revision: Option<u64>,
+    /// The scene publication whose pose and instances the buffers hold.
+    pub(super) publication: Option<u64>,
     pub(super) maximum_vertex_count: u32,
 }
 
 /// Allocates persistent rig buffers, layouts and nearest-sampled artwork bindings.
-pub(super) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
+pub(super) fn init_gpu(
+    mut commands: Commands,
+    device: Res<RenderDevice>,
+    adapter: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+) {
     let mut layout = hand_rig_layout();
     if device.limits().max_storage_buffers_per_shader_stage
         < crate::device_settings::vertex_storage_buffers(&layout)
@@ -121,9 +218,13 @@ pub(super) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         spans: None,
         previous_bones: None,
         current_bones: None,
+        uploaded_pose: None,
+        #[cfg(test)]
+        pose_writes: 0,
         compact_pose: Vec::new(),
         skin: None,
         atlases: [None, None, None],
+        idle_atlases: Vec::new(),
         raw_views: ArtworkRawViews::default(),
         glint_sampler: device.create_sampler(&SamplerDescriptor {
             label: Some("first-person repeat glint sampler"),
@@ -139,9 +240,12 @@ pub(super) fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         failed_depth: default(),
         bind_group: None,
         pipeline: None,
+        erase_pipeline: None,
+        erase_admitted: adapter.is_some_and(|adapter| super::erase::admitted(adapter.backend)),
+        erase_variants: [None; PIPELINE_VARIANTS],
         pipeline_variants: [None; PIPELINE_VARIANTS],
         geometry_revision: None,
-        revision: None,
+        publication: None,
         maximum_vertex_count: 0,
     });
 }
@@ -168,10 +272,6 @@ pub(super) fn prepare(
         deactivate(&mut gpu);
         return;
     }
-    let Some(frame) = &scene.frame else {
-        deactivate(&mut gpu);
-        return;
-    };
     // The near-camera pass targets the widest 3d view (the main camera).
     let Some((viewport, samples, hdr)) = views
         .iter()
@@ -183,6 +283,13 @@ pub(super) fn prepare(
         return;
     };
     let size = [viewport.z, viewport.w];
+    if scene.is_active() {
+        ensure_depth(&mut gpu, &uploads.device, size, samples);
+    }
+    let Some(frame) = scene.frame() else {
+        deactivate(&mut gpu);
+        return;
+    };
     if !upload_geometry(&mut gpu, &uploads.device, &uploads.queue, frame) {
         deactivate(&mut gpu);
         return;
@@ -195,7 +302,6 @@ pub(super) fn prepare(
     upload_skin(&mut gpu, &uploads.device, &uploads.queue, frame);
     upload_atlas(&mut gpu, &uploads.device, &uploads.queue, frame);
     upload_glint(&mut gpu, &uploads.device, &uploads.queue, frame);
-    ensure_depth(&mut gpu, &uploads.device, size, samples);
     let aspect = viewport.z as f32 / viewport.w as f32;
     let projection = glam::camera::rh::proj::directx::perspective_infinite_reverse(
         frame.fov_radians,
@@ -210,6 +316,14 @@ pub(super) fn prepare(
     gpu.pipeline = memoized_pipeline(&mut gpu.pipeline_variants, samples, hdr, encoded, || {
         cache.queue_render_pipeline(specialized_pipeline(layout.clone(), samples, hdr, encoded))
     });
+    gpu.erase_pipeline = if gpu.erase_admitted {
+        memoized_pipeline(&mut gpu.erase_variants, samples, hdr, encoded, || {
+            let draw = specialized_pipeline(layout.clone(), samples, hdr, encoded);
+            cache.queue_render_pipeline(super::erase::erase_pipeline(draw))
+        })
+    } else {
+        None
+    };
     if gpu.bind_group.is_none() || gpu.pipeline.is_none() {
         gpu.maximum_vertex_count = 0;
     }
@@ -255,7 +369,7 @@ pub(super) fn deactivate(gpu: &mut HandRigGpu) {
     gpu.bind_group = None;
     gpu.maximum_vertex_count = 0;
     gpu.instance_count = 0;
-    gpu.revision = None;
+    gpu.publication = None;
 }
 
 /// Replaces geometry storage only when the admitted geometry changes.
@@ -291,110 +405,6 @@ pub(super) fn upload_geometry(
     gpu.spans = Some(spans);
     gpu.geometry_revision = Some(frame.rig.geometry_revision);
     gpu.bind_group = None;
-    true
-}
-
-/// Uploads the current rig pose and instance stream into retained buffers; false when out of
-/// memory kept the previous pose.
-#[must_use]
-pub(super) fn upload_pose(
-    gpu: &mut HandRigGpu,
-    uploads: &crate::upload_staging::FrameUploads<'_>,
-    frame: &HandRigFrame,
-) -> bool {
-    if gpu.revision == Some(frame.revision) && gpu.instances.is_some() {
-        return true;
-    }
-    let compact = !gpu.layout.entries.iter().any(|entry| entry.binding == 5);
-    if compact {
-        if frame.rig.previous_bones.len() != frame.rig.current_bones.len() {
-            return false;
-        }
-        gpu.compact_pose.clear();
-        gpu.compact_pose
-            .extend_from_slice(bytemuck::cast_slice(&frame.rig.previous_bones));
-        gpu.compact_pose
-            .extend_from_slice(bytemuck::cast_slice(&frame.rig.current_bones));
-    }
-    let stream_count = if compact { 2 } else { 3 };
-    // The pose changes every frame; same-sized buffers are rewritten so the bind group survives.
-    let streams = [
-        (
-            "first-person rig instance",
-            bytemuck::cast_slice::<_, u8>(&frame.rig.instances),
-        ),
-        (
-            "first-person rig previous bones",
-            if compact {
-                &gpu.compact_pose
-            } else {
-                bytemuck::cast_slice::<_, u8>(&frame.rig.previous_bones)
-            },
-        ),
-        (
-            "first-person rig current bones",
-            bytemuck::cast_slice::<_, u8>(&frame.rig.current_bones),
-        ),
-    ];
-    let slots = [&gpu.instances, &gpu.previous_bones, &gpu.current_bones];
-    // Resized streams are all allocated before any write, so out of memory keeps the last
-    // consistent pose and retries next frame.
-    let mut replacements: [Option<Buffer>; 3] = [None, None, None];
-    for ((slot, (label, bytes)), replacement) in slots
-        .iter()
-        .zip(streams)
-        .zip(&mut replacements)
-        .take(stream_count)
-    {
-        if slot
-            .as_ref()
-            .is_some_and(|buffer| buffer.size() == bytes.len() as u64)
-        {
-            continue;
-        }
-        let Some(buffer) = crate::gpu_allocation::buffer_with_data(
-            &uploads.device,
-            &uploads.queue,
-            label,
-            bytes,
-            BufferUsages::STORAGE,
-        ) else {
-            return false;
-        };
-        *replacement = Some(buffer);
-    }
-    let recreated = replacements.iter().any(Option::is_some);
-    let slots = [
-        &mut gpu.instances,
-        &mut gpu.previous_bones,
-        &mut gpu.current_bones,
-    ];
-    for ((slot, (_label, bytes)), replacement) in slots
-        .into_iter()
-        .zip(streams)
-        .zip(replacements)
-        .take(stream_count)
-    {
-        #[cfg(feature = "tracy")]
-        let _span = bevy::log::info_span!(
-            "hand.pose_upload",
-            label = _label,
-            revision = frame.revision,
-            bytes = bytes.len()
-        )
-        .entered();
-        match (replacement, slot.as_ref()) {
-            (Some(buffer), _) => *slot = Some(buffer),
-            (None, Some(buffer)) => uploads.write(buffer, 0, bytes),
-            (None, None) => unreachable!("a missing stream is always replaced"),
-        }
-    }
-    gpu.maximum_vertex_count = frame.rig.maximum_vertex_count;
-    gpu.instance_count = u32::try_from(frame.rig.instances.len()).unwrap_or(0);
-    gpu.revision = Some(frame.revision);
-    if recreated {
-        gpu.bind_group = None;
-    }
     true
 }
 
@@ -451,7 +461,7 @@ pub(super) fn upload_skin(
     gpu.bind_group = None;
 }
 
-/// Retains each hand atlas until its dimensions or artwork changes.
+/// Binds each hand's atlas, uploading only artwork neither bound nor recently held.
 pub(super) fn upload_atlas(
     gpu: &mut HandRigGpu,
     device: &RenderDevice,
@@ -460,77 +470,38 @@ pub(super) fn upload_atlas(
 ) {
     let raw_views = gpu.raw_views;
     let format = bindings::hand_artwork_format(&frame.light);
+    let limits = device.limits();
     for (slot, atlas) in gpu.atlases.iter_mut().zip(&frame.item_atlases) {
-        let Some(atlas) = atlas else {
-            if slot.take().is_some() {
-                gpu.bind_group = None;
+        let atlas = atlas.as_ref().filter(|atlas| {
+            let fits = u32::from(atlas.width) <= limits.max_texture_dimension_2d
+                && u32::from(atlas.height) <= limits.max_texture_dimension_2d
+                && atlas.layers <= limits.max_texture_array_layers;
+            if !fits {
+                bevy::log::warn!("first-person item atlas exceeds device texture limits");
             }
-            continue;
+            fits
+        });
+        let unchanged = match (slot.as_ref(), atlas) {
+            (Some(current), Some(atlas)) => current.holds(atlas, format, raw_views),
+            (None, None) => true,
+            _ => false,
         };
-        let limits = device.limits();
-        if u32::from(atlas.width) > limits.max_texture_dimension_2d
-            || u32::from(atlas.height) > limits.max_texture_dimension_2d
-            || atlas.layers > limits.max_texture_array_layers
-        {
-            if slot.take().is_some() {
-                gpu.bind_group = None;
-            }
-            bevy::log::warn!("first-person item atlas exceeds device texture limits");
+        if unchanged {
             continue;
         }
-        if slot.as_ref().is_some_and(|current| {
-            current.pixels.ptr_eq(&atlas.rgba8)
-                && current.raw_views == raw_views
-                && current._texture.format() == format
-                && current.size
-                    == [
-                        u32::from(atlas.width),
-                        u32::from(atlas.height),
-                        atlas.layers,
-                    ]
-        }) {
-            continue;
-        }
-        let texture = device.create_texture_with_data(
-            queue,
-            &TextureDescriptor {
-                label: Some("first-person item atlas"),
-                size: Extent3d {
-                    width: u32::from(atlas.width),
-                    height: u32::from(atlas.height),
-                    depth_or_array_layers: atlas.layers,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                view_formats: if format.is_srgb() {
-                    raw_views.view_formats()
-                } else {
-                    &[]
-                },
-            },
-            TextureDataOrder::LayerMajor,
-            &atlas.rgba8.joined(),
-        );
-        let view = texture.create_view(&TextureViewDescriptor {
-            label: Some("first-person item atlas layers"),
-            dimension: Some(TextureViewDimension::D2Array),
-            ..default()
+        let next = atlas.map(|atlas| {
+            gpu.idle_atlases
+                .iter()
+                .position(|idle| idle.holds(atlas, format, raw_views))
+                .map(|index| gpu.idle_atlases.remove(index))
+                .unwrap_or_else(|| HandRigAtlas::upload(device, queue, atlas, format, raw_views))
         });
-        *slot = Some(HandRigAtlas {
-            _texture: texture,
-            view,
-            pixels: atlas.rgba8.clone(),
-            size: [
-                u32::from(atlas.width),
-                u32::from(atlas.height),
-                atlas.layers,
-            ],
-            raw_views,
-        });
+        gpu.idle_atlases.extend(std::mem::replace(slot, next));
         gpu.bind_group = None;
+    }
+    let mut bytes: usize = gpu.idle_atlases.iter().map(|idle| idle.pixels.len()).sum();
+    while gpu.idle_atlases.len() > MAX_IDLE_ATLASES || bytes > MAX_IDLE_ATLAS_BYTES {
+        bytes -= gpu.idle_atlases.remove(0).pixels.len();
     }
 }
 
@@ -644,6 +615,7 @@ pub(super) fn ensure_depth(
         view,
         size,
         samples,
+        cleared: default(),
     });
 }
 

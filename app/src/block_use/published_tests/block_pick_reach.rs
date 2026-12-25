@@ -4,8 +4,8 @@ use super::*;
 
 /// Moves the fixture obstruction and aims its eye-origin ray at the block centre.
 fn target(world: &mut World, block: [i32; 3], eye: [f32; 3], position: [f32; 3]) {
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
+    let stream = client.stream_mut().unwrap();
     let runtime_id = stream
         .collision_store()
         .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -92,10 +92,8 @@ fn block_pick_reach_trims_from_ticked_position_instead_of_the_interpolated_eye()
     );
 }
 
-/// A block already being mined stays the target when the ticked position moves past its centre
-/// distance while the ray still hits it, instead of aborting the destroy.
 #[test]
-fn block_pick_reach_keeps_the_block_being_mined_after_the_position_moves_away() {
+fn block_pick_reach_stops_mining_after_the_position_moves_away() {
     use client_interaction::survival_mining::SurvivalMiningRuntime;
     let (mut world, _) = super::attack_hit_position_tests::unpublished_attack_fixture(-30.0);
     item_use_tests::hold_snowball(&mut world);
@@ -125,5 +123,5 @@ fn block_pick_reach_keeps_the_block_being_mined_after_the_position_moves_away() 
     physics.reanchor_network_position([4.5, 2.620_01, 15.0], 103, true);
     world.insert_resource(physics);
     frame(&mut world, 103);
-    assert_eq!(mining(&world), Some([4, 2, 6]));
+    assert_eq!(mining(&world), None);
 }

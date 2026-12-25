@@ -182,6 +182,51 @@ fn damage_shake_read_needs_the_camera_grant() {
     assert!(validate_facts(&facts).is_ok());
 }
 
+/// The player's own perspective needs the camera grant, stays readable while a menu owns
+/// input and reads none outside a connected world.
+#[test]
+fn perspective_read_needs_the_camera_grant() {
+    use cinnabar::extension::camera::Perspective as Guest;
+    use mod_api::native_camera::Perspective as Native;
+    let facts = GameplayFacts {
+        perspective: Some(Native::ThirdPersonFront),
+        ..Default::default()
+    };
+    let mut denied = state(ModGrants {
+        players: true,
+        terrain: true,
+        ..Default::default()
+    });
+    denied.gameplay_facts = facts;
+    assert_eq!(
+        denied.read_perspective().unwrap(),
+        Err("camera capability denied".into())
+    );
+    let mut granted = state(ModGrants {
+        camera: true,
+        ..Default::default()
+    });
+    for (native, guest) in [
+        (Native::FirstPerson, Guest::FirstPerson),
+        (Native::ThirdPersonBack, Guest::ThirdPersonBack),
+        (Native::ThirdPersonFront, Guest::ThirdPersonFront),
+    ] {
+        granted.gameplay_facts = GameplayFacts {
+            perspective: Some(native),
+            ..Default::default()
+        };
+        assert_eq!(granted.read_perspective().unwrap(), Ok(Some(guest)));
+    }
+    granted.snapshot = None;
+    assert_eq!(
+        granted.read_perspective().unwrap(),
+        Ok(Some(Guest::ThirdPersonFront)),
+        "a menu owning input keeps the perspective readable"
+    );
+    granted.gameplay_facts = GameplayFacts::default();
+    assert_eq!(granted.read_perspective().unwrap(), Ok(None), "no world");
+}
+
 fn vector(x: f32, y: f32, z: f32) -> GameplayVector3 {
     GameplayVector3 { x, y, z }
 }
@@ -537,8 +582,6 @@ fn movement() -> GameplayMovementSnapshot {
         velocity: vector(0.1, -0.08, 0.1),
         on_ground: true,
         jump_held: false,
-        sprint_held: false,
-        sneak_held: false,
         eligible: true,
         knockback_sequence: 1,
     }
@@ -604,16 +647,17 @@ fn movement_snapshot_rejects_nonfinite_or_foreign_authority() {
     }
 }
 
-/// Complete control vectors are bounded, granted, staged atomically and renewed each frame.
+/// Movement overrides are bounded per supplied axis, granted, staged atomically and renewed each frame.
 #[test]
 fn movement_input_is_bounded_granted_and_frame_scoped() {
-    let input = crate::GameplayMovementInput {
+    let native = crate::GameplayMovementInput {
         right: -0.5,
         forward: 0.75,
         jump: true,
         sneak: false,
         sprint: false,
     };
+    let input = crate::GameplayMovementOverride::from(native);
     let mut denied = state(ModGrants::default());
     denied.controls.frame.focused = true;
     denied.controls.frame.gameplay = true;
@@ -623,7 +667,7 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
         movement: true,
         ..Default::default()
     });
-    state.gameplay_facts.movement_input = Some(input);
+    state.gameplay_facts.movement_input = Some(native);
     assert!(state.set_movement_input(Some(input)).unwrap().is_err());
     assert!(state.read_movement_input().unwrap().unwrap().is_none());
     assert!(state.set_movement_input(None).unwrap().is_ok());
@@ -633,13 +677,14 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
     assert!(state.set_movement_input(Some(input)).unwrap().is_err());
     assert!(state.read_movement_input().unwrap().unwrap().is_none());
     state.controls.frame.panel_open = false;
-    assert_eq!(state.read_movement_input().unwrap().unwrap(), Some(input));
+    assert_eq!(state.read_movement_input().unwrap().unwrap(), Some(native));
     for axis in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.01, 1.01] {
         state.motion.begin_frame();
         assert!(
             state
-                .set_movement_input(Some(crate::GameplayMovementInput {
-                    right: axis,
+                .set_movement_input(Some(crate::GameplayMovementOverride {
+                    right: Some(axis),
+                    forward: None,
                     ..input
                 }))
                 .unwrap()
@@ -647,8 +692,9 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
         );
         assert!(
             state
-                .set_movement_input(Some(crate::GameplayMovementInput {
-                    forward: axis,
+                .set_movement_input(Some(crate::GameplayMovementOverride {
+                    right: None,
+                    forward: Some(axis),
                     ..input
                 }))
                 .unwrap()
@@ -666,6 +712,18 @@ fn movement_input_is_bounded_granted_and_frame_scoped() {
     state.set_movement_input(None).unwrap().unwrap();
     state.world.commit();
     assert!(state.world.movement_input.is_none());
+    let strafe = crate::GameplayMovementOverride {
+        right: Some(1.0),
+        forward: None,
+        ..input
+    };
+    state.set_movement_input(Some(strafe)).unwrap().unwrap();
+    state.world.commit();
+    assert_eq!(
+        state.world.movement_input,
+        Some(strafe),
+        "an unset axis stays unset"
+    );
 }
 
 /// Crosshair mining is opt-in, transactional, and released with other frame interactions.
@@ -850,9 +908,9 @@ fn retained_movement_output_follows_completed_callbacks_and_eligibility() {
         sprint: true,
         sneak: false,
     };
-    let input = crate::GameplayMovementInput {
-        right: 1.0,
-        forward: 1.0,
+    let input = crate::GameplayMovementOverride {
+        right: Some(1.0),
+        forward: Some(1.0),
         jump: false,
         sneak: false,
         sprint: false,

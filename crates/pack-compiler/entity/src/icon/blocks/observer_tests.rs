@@ -98,7 +98,7 @@ fn observer_inventory_faces_show_the_front_toward_the_viewer() {
             record.canonical_state
         );
         let tiles = blocks
-            .carried_cube_tiles(root.path(), visual)
+            .carried_cube_tiles(root.path(), visual, None)
             .unwrap()
             .unwrap();
         for (face, pixel) in [

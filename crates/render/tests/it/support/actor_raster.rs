@@ -37,9 +37,9 @@ pub(crate) fn raster_batch(gpu: &Gpu, batch: RasterBatch<'_>, scene: RasterScene
 
 /// Camera, actor transform and original texture inputs for a production shader raster.
 pub(crate) struct RasterScene<'a> {
-    pub clip_from_world: Mat4,
+    /// The view uniform's words, from [`gpu_snapshot::view`] or [`gpu_snapshot::exact_view`].
+    pub view: &'a [f32],
     pub world_from_actor: [[f32; 4]; 3],
-    pub camera_position: Vec3,
     pub texture_size: [u32; 2],
     pub texels: &'a [[u8; 4]],
 }
@@ -93,10 +93,21 @@ fn source_with_definitions(gamma: bool, definitions: &[&str]) -> String {
     if gamma {
         definitions.push("ACTOR_GAMMA_BLEND");
     }
-    shader_source::standalone(&actor, &definitions)
+    fixture_groups(&shader_source::standalone(&actor, &definitions))
+}
+
+/// The production fragment of wholly opaque skin faces, for [`gpu_snapshot::RasterState`].
+pub(crate) fn solid_fragment_source() -> String {
+    fixture_groups(&shader_source::actor_solid())
+}
+
+/// Moves production bindings into the fixture's single group.
+fn fixture_groups(source: &str) -> String {
+    source
         .replace("@group(1) @binding(0)", "@group(0) @binding(20)")
         .replace("@group(1) @binding(1)", "@group(0) @binding(21)")
-        .replace("@group(3) @binding(0)", "@group(0) @binding(22)")
+        .replace("@group(2) @binding(", "@group(0) @binding(")
+        .replace("@group(3) @binding(1)", "@group(0) @binding(22)")
 }
 
 pub(crate) fn raster(
@@ -231,13 +242,12 @@ pub(crate) fn raster_material_with_state(
         vertices,
         material,
         RasterScene {
-            clip_from_world: clip,
+            view: &gpu_snapshot::view(clip, Vec3::ZERO),
             world_from_actor: [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
-            camera_position: Vec3::ZERO,
             texture_size: [2, 1],
             texels: &texels,
         },
@@ -368,10 +378,7 @@ fn raster_batch_in_scene(
     mut state: gpu_snapshot::RasterState,
     companion: Option<wgpu::TextureView>,
 ) -> Vec<u8> {
-    let view = gpu.buffer(
-        &gpu_snapshot::view(scene.clip_from_world, scene.camera_position),
-        wgpu::BufferUsages::UNIFORM,
-    );
+    let view = gpu.buffer(scene.view, wgpu::BufferUsages::UNIFORM);
     let affine: [[f32; 4]; 3] = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -423,9 +430,15 @@ fn raster_batch_in_scene(
         mag_filter: wgpu::FilterMode::Nearest,
         ..Default::default()
     });
-    let class = gpu.buffer(&[0.0; 4], wgpu::BufferUsages::UNIFORM);
+    let class = gpu.words(
+        state
+            .actor_class
+            .as_deref()
+            .unwrap_or(&[0; render::ACTOR_MATERIAL_CLASS_WORDS]),
+        wgpu::BufferUsages::UNIFORM,
+    );
     let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
-    let mut atmosphere = [0.0; 32];
+    let mut atmosphere = [0.0; 40];
     atmosphere[19] = 1000.0;
     atmosphere[20] = 1001.0;
     let atmosphere = gpu.buffer(&atmosphere, wgpu::BufferUsages::UNIFORM);

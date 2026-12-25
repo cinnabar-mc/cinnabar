@@ -40,9 +40,9 @@ fn two_hand_fixture(
         .unwrap(),
     );
     let atlas = SpriteAtlas::pack(&[sprite]);
-    runtime.placements = atlas.placements;
+    runtime.artwork.placements = atlas.placements;
     let (_, locations) = ActorArtworkPages::default().with_equipment_rasters(&atlas.layers);
-    runtime.atlas_locations = locations;
+    runtime.artwork.atlas_locations = locations;
     (runtime, body, item)
 }
 

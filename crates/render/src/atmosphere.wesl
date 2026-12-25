@@ -1,5 +1,6 @@
 import bevy_render::view::View;
 import render::lighting::{tint_to_gamma, tint_to_linear};
+import render::world_projection::camera_offset_clip;
 
 struct AtmosphereUniform {
     sun_direction_daylight: vec4<f32>,
@@ -105,7 +106,8 @@ fn atmosphere_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
         let sine = sin(angle);
         // Vanilla rotates the star mesh around +Z.
         let sky = vec3(star.x * cosine - star.y * sine, star.y * cosine + star.x * sine, star.z);
-        var clip = view.clip_from_world * vec4(sky + view.world_position, 1.0);
+        // A star is a direction, so the camera's position never moves it.
+        var clip = view.clip_from_world * vec4(sky, 0.0);
         clip.z = 0.0;
         return sky_vertex(clip, star.w);
     }
@@ -119,9 +121,9 @@ fn atmosphere_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
 fn view_ray(position: vec2<f32>) -> vec3<f32> {
     let viewport_uv = (position - view.viewport.xy) / view.viewport.zw;
     let ndc = viewport_uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
-    let view_position = view.view_from_clip * vec4(ndc, 1.0, 1.0);
-    let view_direction = view_position.xyz / view_position.w;
-    return normalize((view.world_from_view * vec4(view_direction, 0.0)).xyz);
+    // Reverse depth puts zero at infinity, where a point is its direction wherever the eye stands.
+    let view_direction = view.view_from_clip * vec4(ndc, 0.0, 1.0);
+    return normalize((view.world_from_view * vec4(view_direction.xyz, 0.0)).xyz);
 }
 
 const SKY_RING = array<vec2<f32>, 10>(
@@ -224,8 +226,11 @@ fn sky_output(colour: vec3<f32>) -> vec4<f32> {
     return tint_to_linear(vec4(clamp(colour, vec3(0.0), vec3(1.0)), 1.0));
 }
 
+// Outside its quad a sprite adds `rgb * 0`, which is zero for every finite sample, so those
+// pixels skip the texture fetch and transfer.
 fn sample_sun(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
     let mapping = celestial_uv(ray, direction, SUN_HALF_EXTENT);
+    if (mapping.z == 0.0) { return vec4(0.0); }
     let sampled = textureSampleLevel(sun_texture, atmosphere_sampler, mapping.xy, 0.0);
     let visible = celestial_visibility(0.0);
     return vec4(tint_to_gamma(sampled).rgb, sampled.a * mapping.z * visible * celestial_weather_alpha());
@@ -233,6 +238,7 @@ fn sample_sun(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
 
 fn sample_moon(ray: vec3<f32>, direction: vec3<f32>) -> vec4<f32> {
     let mapping = celestial_uv(ray, direction, MOON_HALF_EXTENT);
+    if (mapping.z == 0.0) { return vec4(0.0); }
     let phase = u32(atmosphere.moon_direction_phase.w) % 8u;
     let phase_column = phase % 4u;
     let phase_row = phase / 4u;
@@ -317,6 +323,6 @@ fn pack_skybox_fragment(in: VertexOutput) -> PackSkyboxOutput {
     let sampled = sample_pack_skybox(mapping);
     let exit = pack_skybox_exit(ray, skybox.parameters.x);
     let distance = min(exit.x, min(exit.y, exit.z)) * skybox.parameters.w;
-    let clip = view.clip_from_world * vec4(ray * distance + view.world_position, 1.0);
+    let clip = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], ray * distance);
     return PackSkyboxOutput(tint_to_linear(sampled), clamp(clip.z / clip.w, 0.0, 1.0));
 }

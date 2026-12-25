@@ -75,7 +75,6 @@ fn independent_updates_match_fresh_bindings_and_remove_retired_inputs() {
                 model.sidebar = Some(Sidebar {
                     title: "Score".into(),
                     rows: vec![("Player".into(), "8".into())],
-                    ..Default::default()
                 });
                 HudChanges {
                     sidebar: true,

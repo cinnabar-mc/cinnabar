@@ -1,3 +1,5 @@
+use std::ops::ControlFlow;
+
 use super::{section::SectionCache, *};
 
 // Collision revision allocation starts at one; zero identifies an absent column.
@@ -56,68 +58,95 @@ impl<'a> PaletteWorld<'a> {
             })
     }
 
-    /// Emits boundary geometry without attributing it to an invented palette block.
-    fn emit_unloaded_boundary_instances(
-        &self,
-        query: Aabb,
-        chunks: &[ChunkKey],
-        emit: &mut impl FnMut(CollisionInstance),
-    ) {
+    /// The solid column standing in for an absent `chunk`, when it meets `query`.
+    fn unloaded_boundary_shape(&self, query: Aabb, chunk: ChunkKey) -> Option<Aabb> {
+        self.unloaded_boundary_revision(chunk)?;
         let side = world::SUB_CHUNK_SIDE as f64;
-        for &chunk in chunks {
-            if self.unloaded_boundary_revision(chunk).is_none() {
-                continue;
-            }
-            let x = f64::from(chunk.x) * side;
-            let z = f64::from(chunk.z) * side;
-            let shape = Aabb::new(
-                Vec3::new(x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, z),
-                Vec3::new(x + side, UNLOADED_BOUNDARY_VERTICAL_LIMIT, z + side),
-            );
-            if shape.intersects(query) {
-                emit(CollisionInstance {
-                    shape,
-                    block: None,
-                    runtime_id: None,
-                    cell_has_scaffolding: None,
-                    powder_snow: false,
-                });
-            }
-        }
+        let x = f64::from(chunk.x) * side;
+        let z = f64::from(chunk.z) * side;
+        let shape = Aabb::new(
+            Vec3::new(x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, z),
+            Vec3::new(x + side, UNLOADED_BOUNDARY_VERTICAL_LIMIT, z + side),
+        );
+        shape.intersects(query).then_some(shape)
     }
 
-    /// Emits the solid floor under the dimension. Like vanilla, it only exists for queries
-    /// whose top is below the dimension's lowest block row, spans the query's horizontal
-    /// extent and ends [`DIMENSION_FLOOR_DEPTH`] blocks under that row.
-    fn emit_dimension_floor(&self, query: Aabb, emit: &mut impl FnMut(CollisionInstance)) {
-        let Some(bottom) = self.dimension_bottom else {
-            return;
-        };
+    /// The solid floor under the dimension, when it meets `query`. Like vanilla, it only exists
+    /// for queries whose top is below the dimension's lowest block row, spans the query's
+    /// horizontal extent and ends [`DIMENSION_FLOOR_DEPTH`] blocks under that row.
+    fn dimension_floor_shape(&self, query: Aabb) -> Option<Aabb> {
+        let bottom = self.dimension_bottom?;
         if query.max.y >= f64::from(bottom) {
-            return;
+            return None;
         }
         let top = f64::from(bottom) - f64::from(DIMENSION_FLOOR_DEPTH);
         let shape = Aabb::new(
             Vec3::new(query.min.x, -UNLOADED_BOUNDARY_VERTICAL_LIMIT, query.min.z),
             Vec3::new(query.max.x, top, query.max.z),
         );
-        if shape.intersects(query) {
-            emit(CollisionInstance {
-                shape,
-                block: None,
-                runtime_id: None,
-                cell_has_scaffolding: None,
-                powder_snow: false,
-            });
-        }
+        shape.intersects(query).then_some(shape)
     }
 
-    /// Shared emission core behind both public collision surfaces so their
-    /// outputs structurally cannot diverge: one translated registry shape
-    /// instance per (block, layer, shape) triple in block-scan order, each
-    /// kept only when it intersects `query`. Returns the scanned columns' identity;
-    /// on error the instances already emitted must be discarded.
+    /// The columns holding the inclusive block bounds, in ascending order.
+    pub(super) fn columns_in(
+        &self,
+        [min, max]: [[i32; 3]; 2],
+    ) -> impl Iterator<Item = ChunkKey> + use<> {
+        let dimension = self.dimension;
+        (min[0] >> 4..=max[0] >> 4).flat_map(move |x| {
+            (min[2] >> 4..=max[2] >> 4).map(move |z| ChunkKey::new(dimension, x, z))
+        })
+    }
+
+    /// Visits every collider a player meets: terrain, then solid actors.
     pub(super) fn visit_collision_instances(
+        &self,
+        query: Aabb,
+        emit: &mut impl FnMut(CollisionInstance),
+    ) -> Result<WorldCollisionIdentity, WorldQueryError> {
+        let identity = self.visit_terrain_instances(query, emit)?;
+        self.emit_actor_instances(ActorMover::Player, query, emit);
+        Ok(identity)
+    }
+
+    /// Backs [`CollisionWorld::visit_colliders`] with the colliders and order of
+    /// [`Self::visit_collision_instances`]. Blocks with static shapes allocate nothing.
+    pub(super) fn visit_colliders_until(
+        &self,
+        query: Aabb,
+        visitor: &mut dyn FnMut(Aabb) -> ControlFlow<()>,
+    ) -> Result<(), WorldQueryError> {
+        validate_collision_query(query)?;
+        let mut flow = ControlFlow::Continue(());
+        if query.min != query.max {
+            let bounds = self.registry.query_bounds(query)?;
+            for column in self.columns_in(bounds) {
+                self.column_revision(column)?;
+            }
+            flow = self.scan_terrain(
+                query,
+                bounds,
+                &mut |owner| self.column_revision(owner).map(|_| ()),
+                &mut |instance| {
+                    if instance.powder_snow {
+                        ControlFlow::Continue(())
+                    } else {
+                        visitor(instance.shape)
+                    }
+                },
+            )?;
+        }
+        if flow.is_continue() {
+            let _ = self
+                .actor_bounds(ActorMover::Player, query)
+                .try_for_each(visitor);
+        }
+        Ok(())
+    }
+
+    /// Emits the terrain colliders of `query` and returns the scanned columns' identity;
+    /// on error the instances already emitted must be discarded.
+    pub(super) fn visit_terrain_instances(
         &self,
         query: Aabb,
         emit: &mut impl FnMut(CollisionInstance),
@@ -126,18 +155,53 @@ impl<'a> PaletteWorld<'a> {
         if query.min == query.max {
             return WorldCollisionIdentity::new(self.registry.identity(), []);
         }
-        let [min, max] = self.registry.query_bounds(query)?;
-        let chunks = (min[0] >> 4..=max[0] >> 4)
-            .flat_map(|x| {
-                (min[2] >> 4..=max[2] >> 4).map(move |z| ChunkKey::new(self.dimension, x, z))
-            })
-            .collect::<Vec<_>>();
+        let bounds = self.registry.query_bounds(query)?;
+        let chunks = self.columns_in(bounds).collect::<Vec<_>>();
         let mut identity = self.identity_for_chunks(chunks.iter().copied())?;
         // Piston arm collision follows its owner's actor, which may sit outside the scan.
         let mut owner_columns = Vec::new();
+        let _ = self.scan_terrain(
+            query,
+            bounds,
+            &mut |column| {
+                if !chunks.contains(&column) && !owner_columns.contains(&column) {
+                    owner_columns.push(column);
+                }
+                Ok(())
+            },
+            &mut |instance| {
+                emit(instance);
+                ControlFlow::Continue(())
+            },
+        )?;
+        if !owner_columns.is_empty() {
+            identity = self.identity_for_chunks(chunks.iter().chain(&owner_columns).copied())?;
+        }
+        Ok(identity)
+    }
 
-        self.emit_unloaded_boundary_instances(query, &chunks, &mut *emit);
-        self.emit_dimension_floor(query, &mut *emit);
+    /// Shared emission core behind every public collision surface so their
+    /// outputs structurally cannot diverge: one translated registry shape
+    /// instance per (block, layer, shape) triple in block-scan order, each
+    /// kept only when it intersects `query`. `bounds` are the query's owner cells, and
+    /// `visit_owner` receives the column of each piston actor that places a scanned shape.
+    /// A break from `emit` ends the scan and is returned.
+    pub(super) fn scan_terrain(
+        &self,
+        query: Aabb,
+        [min, max]: [[i32; 3]; 2],
+        visit_owner: &mut impl FnMut(ChunkKey) -> Result<(), WorldQueryError>,
+        emit: &mut impl FnMut(CollisionInstance) -> ControlFlow<()>,
+    ) -> Result<ControlFlow<()>, WorldQueryError> {
+        let unattributed = self
+            .columns_in([min, max])
+            .filter_map(|chunk| self.unloaded_boundary_shape(query, chunk))
+            .chain(self.dimension_floor_shape(query));
+        for shape in unattributed {
+            if emit(CollisionInstance::unattributed(shape)).is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
         let mut section = SectionCache::default();
         // Consecutive scan columns share a chunk column; check its boundary state once.
         let mut column: Option<(ChunkKey, bool)> = None;
@@ -171,11 +235,11 @@ impl<'a> PaletteWorld<'a> {
                             .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
                         let shapes = self.block_collision_shapes(block, physics, query)?;
                         if let Some(owner) = self.collision_actor_owner(block, physics)? {
-                            let column =
-                                ChunkKey::new(self.dimension, owner[0] >> 4, owner[2] >> 4);
-                            if !chunks.contains(&column) && !owner_columns.contains(&column) {
-                                owner_columns.push(column);
-                            }
+                            visit_owner(ChunkKey::new(
+                                self.dimension,
+                                owner[0] >> 4,
+                                owner[2] >> 4,
+                            ))?;
                         }
                         if shapes.is_empty() {
                             // Powder snow has no shape of its own; a mover-aware
@@ -183,51 +247,61 @@ impl<'a> PaletteWorld<'a> {
                             let cell = unit_block_box(block);
                             if physics.flags.contains(BlockPhysicsFlags::POWDER_SNOW)
                                 && cell.intersects(query)
-                            {
-                                emit(CollisionInstance {
+                                && emit(CollisionInstance {
                                     shape: cell,
                                     block: Some(block),
                                     runtime_id: Some(runtime_id),
                                     cell_has_scaffolding: Some(cell_has_scaffolding),
                                     powder_snow: true,
-                                });
+                                })
+                                .is_break()
+                            {
+                                return Ok(ControlFlow::Break(()));
                             }
                             continue;
                         }
                         let offset = physics.shape_offset(block);
                         for shape in shapes.iter() {
                             let shape = shape.translated(offset);
-                            if shape.intersects(query) {
-                                emit(CollisionInstance {
+                            if shape.intersects(query)
+                                && emit(CollisionInstance {
                                     shape,
                                     block: Some(block),
                                     runtime_id: Some(runtime_id),
                                     cell_has_scaffolding: Some(cell_has_scaffolding),
                                     powder_snow: false,
-                                });
+                                })
+                                .is_break()
+                            {
+                                return Ok(ControlFlow::Break(()));
                             }
                         }
                     }
                 }
             }
         }
-        if !owner_columns.is_empty() {
-            identity = self.identity_for_chunks(chunks.iter().chain(&owner_columns).copied())?;
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// The boxes of the solid actors that block `mover` and meet `query`.
+    fn actor_bounds(&self, mover: ActorMover, query: Aabb) -> impl Iterator<Item = Aabb> + '_ {
+        self.actor_colliders
+            .iter()
+            .flat_map(|all| all.iter())
+            .filter(move |collider| collider.blocks(mover) && collider.bounds.intersects(query))
+            .map(|collider| collider.bounds)
+    }
+
+    /// Emits the boxes of the solid actors that block `mover`.
+    pub(super) fn emit_actor_instances(
+        &self,
+        mover: ActorMover,
+        query: Aabb,
+        emit: &mut impl FnMut(CollisionInstance),
+    ) {
+        for bounds in self.actor_bounds(mover, query) {
+            emit(CollisionInstance::unattributed(bounds));
         }
-        if let Some(colliders) = &self.actor_colliders {
-            for &shape in colliders.iter() {
-                if shape.intersects(query) {
-                    emit(CollisionInstance {
-                        shape,
-                        block: None,
-                        runtime_id: None,
-                        cell_has_scaffolding: None,
-                        powder_snow: false,
-                    });
-                }
-            }
-        }
-        Ok(identity)
     }
 }
 
@@ -322,7 +396,8 @@ mod tests {
         assert_eq!(state.position.y, -104.0);
     }
 
-    /// Getting off beside a column that has not arrived places no one until it does.
+    /// Getting off beside a column that has not arrived places no one until it does, whatever
+    /// the rider's height.
     #[test]
     fn a_dismount_beside_an_absent_column_waits_for_it() {
         let (store, registry) = terrain();
@@ -334,8 +409,98 @@ mod tests {
             rider_width: crate::PLAYER_WIDTH,
             rider_height: crate::PLAYER_HEIGHT,
         };
-        assert!(dismount(8.5).exit_feet(&world).is_some());
-        assert_eq!(dismount(15.5).exit_feet(&world), None);
+        assert!(dismount(8.5).exit_position(&world).is_some());
+        assert_eq!(dismount(15.5).exit_position(&world), None);
+        let giant = crate::Dismount {
+            rider_height: 2.0 * crate::MAX_COLLISION_QUERY_EXTENT,
+            ..dismount(8.5)
+        };
+        assert!(giant.exit_position(&world).is_some(), "a giant gets off");
+    }
+
+    const STONE: u32 = 1;
+    const SLAB: u32 = 2;
+
+    /// Ground whose top is Y 11, in a column holding only the section below Y 16.
+    fn ground_section() -> (ChunkStore, CollisionRegistry) {
+        let (_, mut registry) = terrain();
+        let shape = |height| Aabb::new(Vec3::ZERO, Vec3::new(1.0, height, 1.0));
+        registry.register(STONE, [shape(1.0)]).unwrap();
+        registry.register(SLAB, [shape(0.5)]).unwrap();
+        let mut store = ChunkStore::new();
+        store
+            .mark_sub_chunk_loaded(SubChunkKey::new(0, 0, 0, 0))
+            .unwrap();
+        for x in 0..16 {
+            for z in 0..16 {
+                place(&mut store, [x, 10, z], STONE);
+            }
+        }
+        (store, registry)
+    }
+
+    /// Places a block in the column at the origin.
+    fn place(store: &mut ChunkStore, [x, y, z]: [u8; 3], runtime_id: u32) {
+        let section = SubChunkKey::new(0, 0, i32::from(y / 16), 0);
+        let update = world::BlockUpdate::new(x, y % 16, z, 0, runtime_id);
+        store.update_block(section, update, 0).unwrap();
+    }
+
+    /// Where the feet of a rider `height` tall land when it gets off a still boat at `y` over
+    /// the middle of the column.
+    fn exit_feet(
+        store: &ChunkStore,
+        registry: &CollisionRegistry,
+        y: f64,
+        height: f64,
+    ) -> Option<[f32; 3]> {
+        let [x, y, z] = crate::Dismount {
+            vehicle: Vec3::new(8.5, y + 0.375, 8.5),
+            vehicle_motion: Vec3::ZERO,
+            seat: Vec3::new(8.5, y, 8.5),
+            rider_width: crate::PLAYER_WIDTH,
+            rider_height: height,
+        }
+        .exit_position(&PaletteWorld::for_movement(store, registry, 0))?;
+        Some([x, y - crate::PLAYER_NETWORK_OFFSET, z])
+    }
+
+    fn assert_near(actual: Option<[f32; 3]>, expected: [f32; 3]) {
+        let near = actual.is_some_and(|actual| {
+            (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 1.0e-4)
+        });
+        assert!(near, "{actual:?} != {expected:?}");
+    }
+
+    /// Sections of a column arrive one by one. While the one above a ledge to the north is
+    /// missing, the rider waits instead of taking the ledge for blocked and going south.
+    #[test]
+    fn a_dismount_waits_for_the_section_its_head_reaches() {
+        let (mut store, registry) = ground_section();
+        place(&mut store, [8, 12, 7], STONE);
+        place(&mut store, [8, 13, 7], SLAB);
+        assert_eq!(exit_feet(&store, &registry, 12.0, 2.7), None);
+        store
+            .mark_sub_chunk_loaded(SubChunkKey::new(0, 0, 1, 0))
+            .unwrap();
+        assert_near(exit_feet(&store, &registry, 12.0, 2.7), [8.5, 13.501, 7.5]);
+    }
+
+    /// A rider taller than one collision query stands beside its vehicle on clear ground, and a
+    /// block high up its box still sends it to another side.
+    #[test]
+    fn a_rider_taller_than_a_query_finds_the_ground_beside_it() {
+        let (mut store, registry) = ground_section();
+        store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+        let tall = 2.0 * crate::MAX_COLLISION_QUERY_EXTENT;
+        for height in [tall, f64::from(f32::MAX)] {
+            assert_near(
+                exit_feet(&store, &registry, 11.0, height),
+                [8.5, 11.001, 7.5],
+            );
+        }
+        place(&mut store, [8, 211, 7], STONE);
+        assert_near(exit_feet(&store, &registry, 11.0, tall), [8.5, 11.001, 9.5]);
     }
 
     #[test]

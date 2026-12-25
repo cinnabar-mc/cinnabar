@@ -77,6 +77,7 @@ carried_sprites! {
     ],
     |_: &RegistryRecord, render: BlockRenderFact| render.kind == R::Crystal => [
         "minecraft:amethyst_cluster",
+        "minecraft:ice_crystal",
         "minecraft:large_amethyst_bud",
         "minecraft:medium_amethyst_bud",
         "minecraft:small_amethyst_bud",
@@ -179,9 +180,7 @@ carried_sprites! {
             && render.flat_icon
             && record.name.as_ref() != "minecraft:spore_blossom"
     } => [
-        "minecraft:closed_eyeblossom",
-        "minecraft:open_eyeblossom",
-        "minecraft:pitcher_plant",
+        "minecraft:icicle",
         "minecraft:pointed_dripstone",
         "minecraft:sulfur_spike",
         "minecraft:frog_spawn",

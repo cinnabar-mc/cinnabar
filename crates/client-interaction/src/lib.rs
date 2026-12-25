@@ -8,7 +8,6 @@ pub mod camera;
 pub mod hotbar;
 pub mod item_use;
 pub mod melee;
-pub mod mining;
 pub mod movement;
 mod presentation_observations;
 pub mod survival_mining;

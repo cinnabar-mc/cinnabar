@@ -53,29 +53,32 @@ impl ActorStore {
             return;
         }
         let lifetime = self.lifetime_for(actor);
-        self.synchronized_audio.pending.push_back(PendingSound {
-            lifetime,
-            countdown: -1,
-            event: CommittedAudioEvent {
-                sequence: actor.spawn_revision,
-                dimension: self.dimension,
-                // Publication assigns the live epoch; dimension reset discards this lifetime.
-                dimension_epoch: 0,
-                client_generated: true,
-                actor_synchronization: None,
-                event: protocol::AudioEvent::Level(protocol::LevelAudioEvent {
-                    sound_event: ROCKET_LAUNCH_EVENT.into(),
-                    position: actor.position,
-                    data: -1,
-                    // Launch resolves the individual pack event, without an entity route.
-                    actor_identifier: "".into(),
-                    is_baby: false,
-                    is_global: false,
-                    actor_unique_id: actor.unique_id,
-                    fire_at_position: Some(actor.position),
-                }),
-            },
-        });
+        self.notices
+            .synchronized_audio
+            .pending
+            .push_back(PendingSound {
+                lifetime,
+                countdown: -1,
+                event: CommittedAudioEvent {
+                    sequence: actor.spawn_revision,
+                    dimension: self.dimension,
+                    // Publication assigns the live epoch; dimension reset discards this lifetime.
+                    dimension_epoch: 0,
+                    client_generated: true,
+                    actor_synchronization: None,
+                    event: protocol::AudioEvent::Level(protocol::LevelAudioEvent {
+                        sound_event: ROCKET_LAUNCH_EVENT.into(),
+                        position: actor.position,
+                        data: -1,
+                        // Launch resolves the individual pack event, without an entity route.
+                        actor_identifier: "".into(),
+                        is_baby: false,
+                        is_global: false,
+                        actor_unique_id: actor.unique_id,
+                        fire_at_position: Some(actor.position),
+                    }),
+                },
+            });
     }
 
     pub(crate) fn queue_synchronized_audio(&mut self, event: CommittedAudioEvent) {
@@ -87,18 +90,18 @@ impl ActorStore {
             .get(&level.actor_unique_id)
             .and_then(|runtime| self.actors.get(runtime));
         let Some(actor) = actor else {
-            let previous = self.synchronized_audio.skipped;
-            self.synchronized_audio.skipped = previous.saturating_add(1);
-            if previous == 0 || self.synchronized_audio.skipped / 64 > previous / 64 {
+            let previous = self.notices.synchronized_audio.skipped;
+            self.notices.synchronized_audio.skipped = previous.saturating_add(1);
+            if previous == 0 || self.notices.synchronized_audio.skipped / 64 > previous / 64 {
                 tracing::warn!(
                     "skipped synchronized audio for unavailable actor (total {})",
-                    self.synchronized_audio.skipped
+                    self.notices.synchronized_audio.skipped
                 );
             }
             return;
         };
         let lifetime = self.lifetime_for(actor);
-        let queue = &mut self.synchronized_audio.pending;
+        let queue = &mut self.notices.synchronized_audio.pending;
         if queue
             .iter()
             .filter(|sound| sound.lifetime == lifetime && !sound.event.client_generated)
@@ -118,7 +121,7 @@ impl ActorStore {
     }
 
     pub(super) fn advance_synchronized_audio(&mut self) {
-        let queue = &mut self.synchronized_audio;
+        let queue = &mut self.notices.synchronized_audio;
         let mut index = 0;
         while index < queue.pending.len() {
             let pending = &mut queue.pending[index];
@@ -174,11 +177,11 @@ impl ActorStore {
     }
 
     pub(crate) fn synchronized_audio_count(&self) -> usize {
-        self.synchronized_audio.pending.len() + self.synchronized_audio.ready.len()
+        self.notices.synchronized_audio.pending.len() + self.notices.synchronized_audio.ready.len()
     }
 
     pub(crate) fn take_synchronized_audio(&mut self) -> Vec<CommittedAudioEvent> {
-        std::mem::take(&mut self.synchronized_audio.ready)
+        std::mem::take(&mut self.notices.synchronized_audio.ready)
     }
 }
 

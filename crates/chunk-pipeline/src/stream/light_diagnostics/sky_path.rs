@@ -32,7 +32,7 @@ impl WorldStream {
                 continue;
             }
             if let Some(chunk) = self.authority.terrain().sub_chunk(key) {
-                let filters = !self.known_air.contains(&key)
+                let filters = !self.residency.known_air.contains(&key)
                     && (0..chunk.storages().len()).any(|layer| {
                         chunk
                             .runtime_id(layer, local[0], local[1], local[2])

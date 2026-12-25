@@ -1,14 +1,21 @@
-//! Item tooltip text: name, potion effects, enchantments, firework details and lore.
+//! Item tooltip text: name, potion effects, enchantments, equipment stats, firework details,
+//! shulker box contents and lore.
 
 use assets::facts::PotionForm;
+use inventory::inventory_ledger::PlayerInventoryLedger;
 use protocol::NetworkItemStack;
 
 use super::UiRuntime;
 use super::hud_layout::TooltipLine;
 
+mod contents;
+mod equipment;
 mod fireworks;
 
 const NAME_COLOR: [u8; 4] = [255, 255, 255, 255];
+const BUNDLE_ITEM_COLOR: [u8; 4] = [200, 200, 200, 255];
+/// The fallback colour of the `§a` (green) format code, for vanilla's green selected cell.
+const SELECTED_BUNDLE_ITEM_COLOR: [u8; 4] = [85, 255, 85, 255];
 const ENCHANT_COLOR: [u8; 4] = [170, 170, 170, 255];
 const LORE_COLOR: [u8; 4] = [170, 0, 170, 255];
 /// The fallback colour of the `§9` (blue) format code.
@@ -86,12 +93,16 @@ fn level_text(runtime: &UiRuntime, level: u8) -> String {
         .map_or_else(|| level.to_string(), |text| text.to_string())
 }
 
-/// An enchantment's localized name and level numeral (`Sharpness II`).
+/// An enchantment's localized name and level, omitting level 1 for single-level enchantments.
 pub(super) fn enchantment_name(runtime: &UiRuntime, id: i16, level: u8) -> String {
-    let label = inventory::enchantments::enchantment(id)
+    let enchantment = inventory::enchantments::enchantment(id);
+    let label = enchantment
         .map(|enchantment| enchantment.lang_key)
         .and_then(|key| runtime.translation(key))
         .map_or_else(|| format!("Enchantment {id}"), |text| text.to_string());
+    if level == 1 && enchantment.is_some_and(|e| e.max_level == 1) {
+        return label;
+    }
     format!("{label} {}", level_text(runtime, level))
 }
 
@@ -133,17 +144,6 @@ pub(super) fn name_line(
     stated_name: Option<&str>,
     display: &protocol::ItemDisplay,
 ) -> Option<TooltipLine> {
-    name_line_with_style(runtime, identifier, metadata, stated_name, display, true)
-}
-
-fn name_line_with_style(
-    runtime: &UiRuntime,
-    identifier: Option<&str>,
-    metadata: u32,
-    stated_name: Option<&str>,
-    display: &protocol::ItemDisplay,
-    italic_custom_name: bool,
-) -> Option<TooltipLine> {
     let custom_name = stated_name.or(display.name.as_deref());
     let mut name = custom_name
         .map(str::to_owned)
@@ -158,54 +158,58 @@ fn name_line_with_style(
         name.insert(0, descriptor.code);
         name.insert(0, '§');
     }
-    if italic_custom_name && custom_name.is_some() {
+    if custom_name.is_some() {
         name.insert_str(0, "§o");
     }
     name.push_str("§r");
     Some(TooltipLine { text: name, color })
 }
 
-/// The tooltip for one stack; a server-stated name wins over the item's own.
+/// The heading of a creative catalog group, independent of its preview stack.
+pub(super) fn group_heading(name: &str) -> TooltipLine {
+    TooltipLine {
+        text: format!("{name}§r"),
+        color: NAME_COLOR,
+    }
+}
+
+/// One line per stack the tooltip of `bundle` shows, newest first, marking the one in cell
+/// `selected`. `name` is the display name of a stack.
+pub(super) fn bundle_lines(
+    ledger: &PlayerInventoryLedger,
+    bundle: &NetworkItemStack,
+    selected: Option<usize>,
+    name: impl Fn(&NetworkItemStack) -> String,
+) -> Vec<TooltipLine> {
+    ledger
+        .bundle_tooltip(bundle)
+        .map(|(cell, stack)| TooltipLine {
+            text: format!("{}x {}", stack.count, name(stack)),
+            color: if selected == Some(cell) {
+                SELECTED_BUNDLE_ITEM_COLOR
+            } else {
+                BUNDLE_ITEM_COLOR
+            },
+        })
+        .collect()
+}
+
+/// The tooltip for one stack. A server-stated name wins over the item's own.
 pub(super) fn tooltip_lines(
     runtime: &UiRuntime,
+    ledger: &PlayerInventoryLedger,
     stack: &NetworkItemStack,
     identifier: Option<&str>,
     stated_name: Option<&str>,
-) -> Vec<TooltipLine> {
-    tooltip_lines_with_name_style(runtime, stack, identifier, stated_name, true)
-}
-
-/// Builds a tooltip whose external name is a group heading, not an item custom name.
-pub(super) fn tooltip_lines_plain_name(
-    runtime: &UiRuntime,
-    stack: &NetworkItemStack,
-    identifier: Option<&str>,
-    name: Option<&str>,
-) -> Vec<TooltipLine> {
-    tooltip_lines_with_name_style(runtime, stack, identifier, name, false)
-}
-
-fn tooltip_lines_with_name_style(
-    runtime: &UiRuntime,
-    stack: &NetworkItemStack,
-    identifier: Option<&str>,
-    stated_name: Option<&str>,
-    italic_custom_name: bool,
 ) -> Vec<TooltipLine> {
     let facts = runtime.stack_facts(stack);
     let display = &facts.display;
     let mut lines = vec![
-        name_line_with_style(
-            runtime,
-            identifier,
-            stack.metadata,
-            stated_name,
-            display,
-            italic_custom_name,
-        )
-        .unwrap_or_else(|| TooltipLine {
-            text: "Unknown Item".to_owned(),
-            color: NAME_COLOR,
+        name_line(runtime, identifier, stack.metadata, stated_name, display).unwrap_or_else(|| {
+            TooltipLine {
+                text: "Unknown Item".to_owned(),
+                color: NAME_COLOR,
+            }
         }),
     ];
     if let Some((descriptor, form)) = potion(identifier, stack.metadata) {
@@ -218,7 +222,9 @@ fn tooltip_lines_with_name_style(
         });
     }
     if let Some(identifier) = identifier {
+        lines.extend(equipment::lines(runtime, ledger, identifier, stack));
         lines.extend(fireworks::lines(runtime, identifier, &stack.extra_data));
+        lines.extend(contents::lines(runtime, ledger, identifier, &facts));
     }
     lines.extend(display.lore.iter().map(|line| TooltipLine {
         text: line.to_string(),

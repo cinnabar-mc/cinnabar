@@ -1,19 +1,18 @@
-use super::{
-    bootstrap_timing,
-    resource_packs::{self, PackApplication},
-    server_animation,
-};
-use crate::runtime::world::ClientWorld;
+use super::{bootstrap_timing, server_animation};
 use bevy::{log::warn, prelude::Mut};
 use chunk_pipeline::WorldStream;
+use client_packs::resource_packs::{self, PackApplication};
 use client_runtime::publication::PublicationController;
 use gameplay::movement::PhysicsCollisionRegistries;
 use render_scene::{BlockEntitySceneResource, ChunkTextureAssets};
+use session_world::{ClientWorld, WorldSession};
 use std::{sync::Arc, time::Duration};
 
 /// Server facts needed by the new stream, independent of UI and player authority.
 pub(super) struct StreamBootstrap<'a> {
     pub world: protocol::WorldBootstrap,
+    /// The login UUID the server lists the local player under.
+    pub local_player_uuid: Option<[u8; 16]>,
     pub custom_blocks: &'a protocol::CustomBlocks,
     pub item_registry: Option<protocol::ItemRegistryEvent>,
     pub world_default_game_mode: protocol::GameModeUpdate,
@@ -21,6 +20,9 @@ pub(super) struct StreamBootstrap<'a> {
     pub terrain_before_spawn: bool,
     /// StartGame's generator-selected overworld range.
     pub overworld_range: protocol::DimensionRange,
+    pub base_game_version: protocol::BaseGameVersion,
+    /// StartGame's hashed world identity.
+    pub level_identity: Option<u64>,
 }
 
 /// Collision and render owners the stream must share with the application.
@@ -34,23 +36,26 @@ pub(super) struct StreamResources<'a> {
     pub display_interval: Duration,
 }
 
-/// Builds the session stream and installs its artwork before local authority can bind to it.
+/// Builds the whole world session and installs its artwork before local authority can bind to it.
 pub(super) fn build(
     input: StreamBootstrap<'_>,
     packs: &PackApplication,
-    registries: super::session_registries::PreparedSessionRegistries,
+    registries: client_packs::session_registries::PreparedSessionRegistries,
     current: [f32; 3],
     resources: StreamResources<'_>,
     timings: &mut bootstrap_timing::BootstrapTimings,
-) -> WorldStream {
+) -> WorldSession {
     let StreamBootstrap {
         world: bootstrap,
+        local_player_uuid,
         custom_blocks,
         item_registry,
         world_default_game_mode,
         player_game_mode_uses_world_default,
         terrain_before_spawn,
         overworld_range,
+        base_game_version,
+        level_identity,
     } = input;
     let StreamResources {
         client_world,
@@ -63,8 +68,6 @@ pub(super) fn build(
     } = resources;
     let hashed_ids = bootstrap.block_network_ids_are_hashes;
     let old = std::mem::replace(collisions, registries.collisions);
-    client_runtime::session::release_off_frame(old);
-    let old = std::mem::replace(&mut client_world.mining_filters, registries.mining_filters);
     client_runtime::session::release_off_frame(old);
     let registration = registries.registration;
     let custom_block_ids = registration.custom_ids;
@@ -97,15 +100,10 @@ pub(super) fn build(
             Arc::clone(&session_assets),
             actor_catalog,
             current,
-            client_world.pending_surface_spawn,
+            None,
         )
     } else {
-        WorldStream::new_with_assets(
-            bootstrap,
-            session_assets,
-            current,
-            client_world.pending_surface_spawn,
-        )
+        WorldStream::new_with_assets(bootstrap, session_assets, current, None)
     };
     if custom_blocks.skipped != 0 {
         warn!(
@@ -116,8 +114,10 @@ pub(super) fn build(
     if bridge::latency_trace::active().is_some() {
         stream.observe_commits(super::world_ingress::trace_committed);
     }
+    stream.set_local_player_uuid(local_player_uuid);
     stream.set_server_animation_compiler(server_animation::compile_stop);
     stream.set_start_game_overworld_range(overworld_range);
+    stream.set_base_game_version(base_game_version.version());
     stream.set_world_default_game_mode(world_default_game_mode);
     stream.set_local_game_mode_follows_default(player_game_mode_uses_world_default);
     stream.set_display_interval(display_interval);
@@ -141,7 +141,7 @@ pub(super) fn build(
     if let (Some(mut scene), Some(art)) = (block_entity_scene, packs.block_entity_art.as_ref()) {
         scene.install_prepared_assets(art);
     }
-    client_world.pack_entities = packs.entities.clone();
+    client_world.connection.pack_entities = packs.entities.clone();
     client_world.terrain_resource_identity = packs.terrain_identity;
     if let Some(mut artwork) = actor_artwork {
         install_prepared_artwork(
@@ -150,22 +150,31 @@ pub(super) fn build(
             packs.entity_artwork.as_deref(),
         );
     }
-    client_world.prepared_actor_artwork = packs.prepared_actor_artwork.clone();
-    client_world.session_items = Some(Arc::new(
-        client_presentation::session_assets::SessionItems {
-            components: packs.item_components.clone().unwrap_or_default(),
-            icons: packs.item_icons.clone(),
-        },
-    ));
-    let old = std::mem::replace(&mut client_world.digger_filters, registries.digger_filters);
-    client_runtime::session::release_off_frame((old, client_world.pending_digger_registry.take()));
     if let Some(registry) = item_registry
         && !stream.seed_item_registry(registry)
     {
         warn!("StartGame item registry was refused by the world stream");
     }
     stream.set_publication_allowance(publication.allowance());
-    stream
+    WorldSession {
+        movement_colliders: Default::default(),
+        block_rays: Default::default(),
+        prepared_actor_artwork: packs.prepared_actor_artwork.clone(),
+        session_items: Some(Arc::new(
+            client_presentation::session_assets::SessionItems {
+                components: packs.item_components.clone().unwrap_or_default(),
+                icons: packs.item_icons.clone(),
+            },
+        )),
+        mining_filters: registries.mining_filters,
+        digger_filters: registries.digger_filters,
+        pending_digger_registry: None,
+        pending_surface_spawn: stream.resolved_server_position().surface_anchor,
+        dimension_transfer: Default::default(),
+        respawn: Default::default(),
+        level_identity,
+        stream,
+    }
 }
 
 /// Publishes the artwork the join prepared its actor resources over, which a reload during the
@@ -209,7 +218,7 @@ mod tests {
         for seed in [1, 2] {
             let captured = stack_artwork(1);
             let stack = stack_artwork(seed);
-            let base = super::super::resource_packs::entity_artwork_base(&captured, Some(&stack));
+            let base = resource_packs::entity_artwork_base(&captured, Some(&stack));
             let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
             let mut current = ActorArtworkPages::default();
             assert!(!prepared.matches_sources(&current, None, None));
@@ -235,7 +244,7 @@ mod tests {
     #[test]
     fn packless_transfer_never_reinstalls_the_retired_servers_artwork() {
         let retired = stack_artwork(1);
-        let base = super::super::resource_packs::entity_artwork_base(&retired, None);
+        let base = resource_packs::entity_artwork_base(&retired, None);
         let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
         let startup = ActorArtworkPages::default();
         let mut current = startup.clone();
@@ -250,7 +259,7 @@ mod tests {
     fn same_stack_transfer_installs_the_prepared_base() {
         let captured = stack_artwork(4);
         let stack = stack_artwork(4);
-        let base = super::super::resource_packs::entity_artwork_base(&captured, Some(&stack));
+        let base = resource_packs::entity_artwork_base(&captured, Some(&stack));
         let prepared = PreparedActorArtwork::new_with_block_entity_artwork(base, None, None);
         let mut current = ActorArtworkPages::default();
         install_prepared_artwork(&mut current, Some(&prepared), Some(&stack));

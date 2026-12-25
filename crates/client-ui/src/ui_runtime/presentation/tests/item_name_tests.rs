@@ -14,6 +14,7 @@ fn enchantment_names_resolve_complete_keys_and_level_fallbacks() {
         ("enchantment.damage.all", "Sharpness"),
         ("enchantment.fire", "Fire Aspect"),
         ("enchantment.level.2", "II"),
+        ("enchantment.mending", "Mending"),
     ]
     .map(|(key, value)| assets::LangEntry {
         key: key.into(),
@@ -44,6 +45,20 @@ fn enchantment_names_resolve_complete_keys_and_level_fallbacks() {
         inventory_tooltip::enchantment_name(&runtime, -1, 2),
         "Enchantment -1 II",
     );
+    let mending = i16::from(protocol_ids::Enchantment::Mending.wire_value());
+    let sharpness = i16::from(protocol_ids::Enchantment::Sharpness.wire_value());
+    for (id, level, expected) in [
+        (mending, 1, "Mending"),
+        (sharpness, 1, "Sharpness 1"),
+        (mending, 2, "Mending II"),
+        (mending, 0, "Mending 0"),
+        (-1, 1, "Enchantment -1 1"),
+    ] {
+        assert_eq!(
+            inventory_tooltip::enchantment_name(&runtime, id, level),
+            expected
+        );
+    }
 }
 
 fn sword(name: Option<&str>) -> NetworkItemStack {
@@ -133,7 +148,7 @@ fn selected_item_name_reads_nbt_and_restarts_for_same_kind_in_another_slot() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             now,
             Default::default(),
         );
@@ -142,6 +157,7 @@ fn selected_item_name_reads_nbt_and_restarts_for_same_kind_in_another_slot() {
         assert_eq!(runtime.selected_item_changed_millis(), Some(now));
         let tooltip = inventory_tooltip::tooltip_lines(
             &runtime,
+            &Default::default(),
             &stacks[usize::from(slot)],
             Some("minecraft:diamond_sword"),
             None,
@@ -152,7 +168,7 @@ fn selected_item_name_reads_nbt_and_restarts_for_same_kind_in_another_slot() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             now + 100,
             Default::default(),
         );
@@ -199,7 +215,7 @@ fn selected_item_name_keeps_empty_custom_names_and_localizes_only_defaults() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             1_000 + u64::from(slot),
             Default::default(),
         );
@@ -225,6 +241,7 @@ fn selected_item_name_shared_resolution_preserves_corrections_and_component_colo
     let stack = sword(Some("Old Name"));
     let lines = inventory_tooltip::tooltip_lines(
         &runtime,
+        &Default::default(),
         &stack,
         Some("minecraft:diamond_sword"),
         Some("§r§cResponse Name"),
@@ -256,6 +273,7 @@ fn component_tooltip_base_colours_agree_with_formatted_text() {
         )));
         let lines = inventory_tooltip::tooltip_lines(
             &runtime,
+            &Default::default(),
             &stack,
             Some("minecraft:diamond_sword"),
             None,
@@ -304,6 +322,7 @@ fn potion_lang_runtime() -> UiRuntime {
 fn tooltip(runtime: &UiRuntime, identifier: &str, metadata: u32) -> Vec<(String, [u8; 4])> {
     inventory_tooltip::tooltip_lines(
         runtime,
+        &Default::default(),
         &potion(identifier, metadata),
         Some(identifier),
         None,
@@ -375,7 +394,7 @@ fn selected_item_name_names_the_held_potion() {
         &mut runtime,
         &mut presentation,
         Some(stream.authority().inventory_ui()),
-        semantic_input::PerspectiveMode::FirstPerson,
+        true,
         1_000,
         Default::default(),
     );
@@ -418,11 +437,17 @@ fn potion_component_names_take_precedence_in_tooltip_and_hud() {
             &mut runtime,
             &mut presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             1_000,
             Default::default(),
         );
-        let lines = inventory_tooltip::tooltip_lines(&runtime, &stack, Some(identifier), None);
+        let lines = inventory_tooltip::tooltip_lines(
+            &runtime,
+            &Default::default(),
+            &stack,
+            Some(identifier),
+            None,
+        );
         assert_eq!(lines[0].text, expected, "component: {component_name:?}");
         assert_eq!(
             presentation.hud_frame().selected_item_name.as_deref(),
@@ -430,16 +455,4 @@ fn potion_component_names_take_precedence_in_tooltip_and_hud() {
             "component: {component_name:?}"
         );
     }
-}
-
-#[test]
-fn creative_group_tooltips_are_not_italic() {
-    let runtime = UiRuntime::new(1);
-    let lines = inventory_tooltip::tooltip_lines_plain_name(
-        &runtime,
-        &NetworkItemStack::empty(),
-        None,
-        Some("Stairs"),
-    );
-    assert_eq!(lines[0].text, "Stairs§r");
 }

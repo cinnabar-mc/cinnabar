@@ -267,6 +267,39 @@ fn resolved_images_keep_the_filename_selected_after_decode_and_texture_set_fallb
 }
 
 #[test]
+fn image_sources_decode_by_content_when_the_extension_disagrees() {
+    let png = png(16, 16);
+    let mut tga = Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([20, 30, 200, 255]))
+        .write_to(&mut tga, ImageFormat::Tga)
+        .unwrap();
+    let view = LayeredPackView::new(crate::test_support::stack(&[
+        ("textures/blocks/tread_plate.tga", &png),
+        ("textures/blocks/legacy.png", tga.get_ref()),
+    ]));
+    let policy = TexturePolicy::for_device(assets::texture::policy::MAX_TEXTURE_SIDE);
+    let png_in_tga =
+        resolve_pack_texture_with_policy(&view, "textures/blocks/tread_plate", policy, false)
+            .expect("PNG bytes in a .tga source decode");
+    assert_eq!(
+        png_in_tga.image_path,
+        image_identity(0, "textures/blocks/tread_plate.tga")
+    );
+    assert_eq!(
+        [png_in_tga.texture.width, png_in_tga.texture.height],
+        [16, 16]
+    );
+    let tga_in_png =
+        resolve_pack_texture_with_policy(&view, "textures/blocks/legacy", policy, false)
+            .expect("TGA bytes in a .png source decode");
+    assert_eq!(
+        tga_in_png.image_path,
+        image_identity(0, "textures/blocks/legacy.png")
+    );
+    assert_eq!(&tga_in_png.texture.rgba8[..4], &[20, 30, 200, 255]);
+}
+
+#[test]
 fn indexed_alias_candidates_preserve_precedence_without_reading_image_payloads() {
     let stack = crate::test_support::stack(&[
         ("textures/shared.png", b"metadata only"),
@@ -349,6 +382,52 @@ fn extensionless_texture_decodes_tga_ahead_of_darker_png() {
     let explicit =
         resolve_pack_texture_with_policy(&view, "textures/grass.png", policy, false).unwrap();
     assert_eq!(&explicit.texture.rgba8[..4], &[110, 110, 110, 255]);
+}
+
+#[test]
+fn texture_stored_without_an_extension_decodes_by_content() {
+    let view = LayeredPackView::new(crate::test_support::stack(&[(
+        "textures/simply/bag/items/guide_book",
+        &png(16, 16),
+    )]));
+    let policy = TexturePolicy::for_device(assets::texture::policy::MAX_TEXTURE_SIDE);
+    let resolved = resolve_pack_texture_with_policy(
+        &view,
+        "textures/simply/bag/items/guide_book",
+        policy,
+        false,
+    )
+    .expect("PNG bytes stored without an extension decode");
+    assert_eq!(
+        resolved.image_path,
+        image_identity(0, "textures/simply/bag/items/guide_book")
+    );
+    assert_eq!(
+        indexed_image_candidate(&view, "textures/simply/bag/items/guide_book"),
+        Some(image_identity(0, "textures/simply/bag/items/guide_book"))
+    );
+}
+
+#[test]
+fn extensionless_image_does_not_hide_a_lower_texture_set() {
+    let view = layered(
+        &[
+            ("textures/g.png", &png(8, 8)),
+            (
+                "textures/g.texture_set.json",
+                br#"{"format_version":"1.16.100","minecraft:texture_set":{"color":[1,2,3,255]}}"#,
+            ),
+        ],
+        &[("textures/g", &png(16, 16))],
+    );
+    let policy = TexturePolicy::for_device(assets::texture::policy::MAX_TEXTURE_SIDE);
+    let resolved = resolve_pack_texture_with_policy(&view, "textures/g", policy, false).unwrap();
+    assert_eq!([resolved.texture.width, resolved.texture.height], [1, 1]);
+    assert_eq!(&resolved.texture.rgba8[..], &[1, 2, 3, 255]);
+    assert_eq!(
+        indexed_image_candidate(&view, "textures/g").as_ref(),
+        Some(&resolved.image_path)
+    );
 }
 
 #[test]

@@ -146,6 +146,45 @@ impl PacketModLoader {
         retired
     }
 
+    /// Stops the mod in the sessions already handed a relay when `disabled` names its ID; their
+    /// packets pass through unchanged from then on. The selection, its grants and its compiled
+    /// code stay for the next session. Returns whether the selected mod was named.
+    pub fn revoke_sessions(&self, disabled: impl FnOnce(&str) -> bool) -> bool {
+        let mut state = self.state();
+        let Some(Ok(compiled)) = &state.compiled else {
+            return false;
+        };
+        if !compiled.id().is_some_and(disabled) {
+            return false;
+        }
+        state.authority.store(false, Ordering::Release);
+        state.authority = Arc::new(AtomicBool::new(true));
+        let frames = std::mem::take(
+            &mut *self
+                .inner
+                .native_frame
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        if let Some(frames) = frames.upgrade() {
+            frames.deactivate();
+        }
+        let panel = std::mem::take(
+            &mut *self
+                .inner
+                .panel_state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        if let Some(panel) = panel.upgrade() {
+            let panel = panel.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(panel) = panel {
+                panel.deactivate();
+            }
+        }
+        true
+    }
+
     /// Waits up to `wait` for the selected packet mod's compiled code.
     fn compiled(&self, wait: Duration, generation: u64) -> Option<Arc<CompiledPacketMod>> {
         let state = self.state();

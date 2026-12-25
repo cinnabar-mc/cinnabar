@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock};
 use client_runtime::network::NetworkHandle;
 use client_ui::ui_runtime::UiRuntime;
@@ -16,7 +16,7 @@ fn configured_time_changer_is_visual_only_offline() {
     let Some(presentation) = client_ui::test_support::pack_harness::engine_presentation() else {
         return;
     };
-    app.insert_resource(UiPresentationResource(presentation))
+    app.insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(
             ::player_state::PlayerState::new(1),

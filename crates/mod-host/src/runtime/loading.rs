@@ -232,6 +232,7 @@ impl Instance {
         candidate.world_entry = self.world_entry;
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
         candidate.set_text_measure(self.store.data().hud.text.clone());
+        candidate.set_server_policy(Arc::clone(self.server_policy()));
         Ok(candidate)
     }
 

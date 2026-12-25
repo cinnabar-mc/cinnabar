@@ -17,7 +17,7 @@ pub(super) fn check_markers(
     diagnostics: &mut Vec<String>,
 ) -> Result<(), ArchitectureError> {
     // The marker prefix is shared with ordinary environment variables, so undeclared literals
-    // are reported only from the declared producers and the acceptance scripts.
+    // are reported only from the declared producers.
     let producers = policy
         .markers
         .iter()
@@ -38,9 +38,7 @@ pub(super) fn check_markers(
             continue;
         }
         let relative = relative_slash(root, path);
-        let registry = producers.contains(relative.as_str())
-            || relative == "scripts/acceptance.ps1"
-            || relative.starts_with("scripts/acceptance/");
+        let registry = producers.contains(relative.as_str());
         if !registry && !consumers.contains(relative.as_str()) {
             continue;
         }

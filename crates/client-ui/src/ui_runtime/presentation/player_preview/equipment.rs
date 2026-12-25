@@ -39,7 +39,9 @@ impl PreviewTexture {
 /// The armor pieces worn (helmet, chestplate, leggings, boots) and the held item.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewEquipment {
+    /// Pieces drawn on the humanoid boxes; a worn elytra leaves its slot empty.
     pub armor: [Option<PreviewTexture>; 4],
+    pub elytra: Option<PreviewElytra>,
     /// Effective shine already resolved for each worn stack.
     pub armor_glint: [bool; 4],
     /// Small compatibility raster only; GPU previews use `hands` and real models.
@@ -55,12 +57,37 @@ impl Default for PreviewEquipment {
     fn default() -> Self {
         Self {
             armor: [const { None }; 4],
+            elytra: None,
             armor_glint: [false; 4],
             held: None,
             hands: [None, None],
             head: None,
             show_custom_item_models: ui::DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
         }
+    }
+}
+
+/// The admitted attachable of a worn elytra, whose wings only a captured actor can pose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewElytra {
+    pub attachable: Arc<str>,
+    /// Whether the session pack, not the startup catalog, defines the attachable.
+    pub from_pack: bool,
+}
+
+impl PreviewElytra {
+    /// The elytra `binding` puts on the chest, given the `selection` it was drawn from.
+    pub(super) fn worn(
+        slot: usize,
+        binding: &assets::EquipmentBinding,
+        selection: &super::selection::SelectedBinding<'_>,
+    ) -> Option<Self> {
+        (slot == assets::ArmorSlot::Chestplate as usize
+            && binding.category == assets::EquipmentCategory::Elytra)
+            .then(|| Self {
+                attachable: binding.attachable_identifier().into(),
+                from_pack: selection.from_pack && std::ptr::eq(binding, selection.binding),
+            })
     }
 }
 

@@ -1,5 +1,5 @@
-use bedrock_protocol_1_26_60::packets::{LevelChunk, SetTime};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::packets::{LevelChunk, SetTime};
+use bedrock_protocol_1_26_70::wire;
 use bytes::Bytes;
 
 use super::*;
@@ -103,10 +103,10 @@ fn deferred_packets_are_detached_and_bounded() {
 mod session {
     use std::future::Future;
 
-    use bedrock_protocol_1_26_60::packets::{
+    use bedrock_protocol_1_26_70::packets::{
         ChunkRadiusUpdated, NetworkChunkPublisherUpdate, PlayStatus, Transfer,
     };
-    use bedrock_protocol_1_26_60::types::ItemData;
+    use bedrock_protocol_1_26_70::types::ItemData;
 
     use super::*;
     use crate::session_transport::STARTUP_BATCH_PACKETS;

@@ -106,10 +106,10 @@ impl ActorStore {
                 {
                     return None;
                 }
-                let owner_position = dragon.interpolated_position(alpha)?;
+                let owner_position = dragon.interpolated_position(alpha)?.into_inner();
                 let mut target = owner_position;
                 target[1] += 2.0;
-                let mut crystal = crystal.interpolated_position(alpha)?;
+                let mut crystal = crystal.interpolated_position(alpha)?.into_inner();
                 crystal[1] += 1.0;
                 Some(CrystalBeamView {
                     runtime_id: dragon.runtime_id,

@@ -277,7 +277,6 @@ type ShapeQueueView = (
     &'static ExtractedView,
     &'static bevy::render::camera::ExtractedCamera,
     &'static Msaa,
-    Option<&'static render_scene::EnhancedRendering>,
 );
 
 /// Queues work by mesh variant, never by shape or text record.
@@ -297,7 +296,7 @@ pub(super) fn queue(
         return;
     }
     let functions = functions.read();
-    for (entity, main, view, extracted_camera, msaa, enhanced) in &views {
+    for (entity, main, view, extracted_camera, msaa) in &views {
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -315,7 +314,6 @@ pub(super) fn queue(
                         gamma: crate::chunk::transparent::gamma_pass::admitted(
                             extracted_camera.hdr,
                             *msaa,
-                            enhanced.is_some(),
                         ),
                         mode,
                     },
@@ -389,8 +387,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ShapePipeline {
         view: crate::pipeline_warmup::WarmView,
         ids: &mut crate::pipeline_warmup::WarmupIds,
     ) -> Result<(), BevyError> {
-        let gamma =
-            crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa, view.enhanced);
+        let gamma = crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa);
         // Mesh batches draw mode 0; text batches draw modes 1 through 4.
         for mode in 0..5 {
             ids.push(self.variants.specialize(

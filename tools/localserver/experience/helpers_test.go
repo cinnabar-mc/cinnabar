@@ -114,7 +114,8 @@ func buildHelpers(ctx context.Context, scratch string) error {
 	if runtime.GOOS == "windows" {
 		fakeHelperBinary += ".exe"
 	}
-	build := helperBuildCommand(ctx, "go", "build", "-o", fakeHelperBinary, "./testdata/fakehelper")
+	// A race-enabled program sleeps for a second as it exits, and nearly every test stops a helper.
+	build := helperBuildCommand(ctx, "go", "build", "-race=false", "-o", fakeHelperBinary, "./testdata/fakehelper")
 	if out, err := build.CombinedOutput(); err != nil {
 		return fmt.Errorf("building the fake helper: %v\n%s", err, out)
 	}

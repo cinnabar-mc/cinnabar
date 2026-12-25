@@ -37,6 +37,7 @@ fn frame() -> ui_engine::frame::EngineFrame {
         widget: Default::default(),
         modal_root: None,
         transform: None,
+        anim: None,
     };
     let mut track = region.clone();
     track.key = "scroll/track".into();
@@ -303,7 +304,7 @@ fn foreground_controls_and_disabled_thumbs_keep_their_pointer_ownership() {
 }
 
 /// Builds a live scrollbar fixture and establishes its inventory window state.
-fn scrollbar_app() -> (App, Entity, Vec2) {
+pub(super) fn scrollbar_app() -> (App, Entity, Vec2) {
     let (mut app, entity) = ordered::personal_app(2);
     let extra = serde_json::json!({"scroll": {
         "type": "scroll_view", "size": [100,100],
@@ -345,7 +346,7 @@ fn scrollbar_app() -> (App, Entity, Vec2) {
         ],
     );
     app.world_mut()
-        .insert_resource(UiPresentationResource(presentation));
+        .insert_resource(UiPresentationResource(Box::new(presentation)));
     app.world_mut()
         .get_mut::<Window>(entity)
         .unwrap()

@@ -1,4 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+
+use hashbrown::HashMap;
 
 mod edits;
 use edits::PaletteEdits;
@@ -227,7 +229,7 @@ impl PalettedStorage {
     /// Writes every block's palette index into `out`, indexed `x << 8 | z << 4 | y`;
     /// [`u32::MAX`] marks a block whose packed word is missing from a malformed storage.
     pub fn palette_indices(&self, out: &mut [u32; BLOCKS_PER_SUB_CHUNK]) {
-        if self.edits.is_some() {
+        if self.edits.as_ref().is_some_and(|edits| !edits.direct) {
             for (linear, value) in out.iter_mut().enumerate() {
                 *value = self
                     .palette_index(linear)
@@ -334,18 +336,51 @@ impl PalettedStorage {
         if self.bits_per_index == 0 || palette_len >= 1_usize << self.bits_per_index {
             return;
         }
-        for linear in 0..BLOCKS_PER_SUB_CHUNK {
-            if self
-                .palette_index(linear)
-                .is_some_and(|index| index >= palette_len)
-            {
-                write_palette_index(&mut self.words, self.bits_per_index, linear, 0);
+        // Every packed storage a server sends passes through here, so cells are read a word at a
+        // time. Missing words, padding slots and surplus words keep their bits.
+        let bits = usize::from(self.bits_per_index);
+        let per_word = 32 / bits;
+        let mask = (1_u32 << bits) - 1;
+        // The early return bounds the length below the 16-bit index capacity.
+        let palette_len = palette_len as u32;
+        let mut cells = BLOCKS_PER_SUB_CHUNK;
+        for word in &mut self.words {
+            let slots = cells.min(per_word);
+            cells -= slots;
+            let mut repaired = *word;
+            for slot in 0..slots {
+                let shift = slot * bits;
+                if (repaired >> shift) & mask >= palette_len {
+                    repaired &= !(mask << shift);
+                }
             }
+            *word = repaired;
         }
     }
 
     pub(crate) fn uniform(runtime_id: u32) -> Self {
         Self::new(0, Vec::new(), vec![runtime_id])
+    }
+
+    /// Repeats one value over every Y of each column, given in `x << 4 | z` order, with the
+    /// palette in first-appearance order and the narrowest index width.
+    pub(crate) fn from_columns(columns: &[u32; SUB_CHUNK_SIDE * SUB_CHUNK_SIDE]) -> Self {
+        let mut palette = Vec::new();
+        let indices = columns.map(|value| {
+            palette
+                .iter()
+                .position(|&known| known == value)
+                .unwrap_or_else(|| {
+                    palette.push(value);
+                    palette.len() - 1
+                })
+        });
+        let bits = bits_for_palette_len(palette.len());
+        let mut words = vec![0; word_count(bits)];
+        for linear in 0..BLOCKS_PER_SUB_CHUNK {
+            write_palette_index(&mut words, bits, linear, indices[linear / SUB_CHUNK_SIDE]);
+        }
+        Self::new(bits, words, palette)
     }
 
     /// Patches stable physical slots and defers canonical repacking until words are observed.
@@ -373,71 +408,96 @@ impl PalettedStorage {
     /// Applies a whole layer's final mutations with one palette-map build and
     /// one packed-word allocation, regardless of duplicate coordinates.
     pub(crate) fn apply_runtime_updates(&mut self, updates: &[(usize, u32)]) -> bool {
-        let mut final_updates = HashMap::with_capacity(updates.len());
-        for &(linear, runtime_id) in updates {
-            final_updates.insert(linear, runtime_id);
-        }
-
-        let mut changed = false;
-        let mut used_values = HashSet::with_capacity(self.palette.len().min(BLOCKS_PER_SUB_CHUNK));
         #[cfg(test)]
         self.work
             .scanned_cells
             .fetch_add(BLOCKS_PER_SUB_CHUNK, std::sync::atomic::Ordering::Relaxed);
-        for linear in 0..BLOCKS_PER_SUB_CHUNK {
-            let current = self
-                .palette_index(linear)
-                .and_then(|index| self.palette.get(index))
+        let mut values = Vec::with_capacity(self.palette.len());
+        let mut ids = HashMap::with_capacity(self.palette.len());
+        let mut id_of = |value: u32| {
+            *ids.entry(value).or_insert_with(|| {
+                values.push(value);
+                values.len() - 1
+            }) as u32
+        };
+        let source_ids: Vec<u32> = self
+            .palette
+            .values
+            .iter()
+            .copied()
+            .map(&mut id_of)
+            .collect();
+        let update_cells: Vec<(usize, u32)> = updates
+            .iter()
+            .map(|&(linear, value)| (linear, id_of(value)))
+            .collect();
+
+        let mut cells = [0_u32; BLOCKS_PER_SUB_CHUNK];
+        self.palette_indices(&mut cells);
+        for cell in &mut cells {
+            *cell = *source_ids
+                .get(*cell as usize)
                 .expect("valid packed storage has a runtime value");
-            let value = final_updates.get(&linear).copied().unwrap_or(current);
-            changed |= value != current;
-            used_values.insert(value);
         }
-        if !changed {
+        let previous = cells;
+        for &(linear, id) in &update_cells {
+            if let Some(cell) = cells.get_mut(linear) {
+                *cell = id;
+            }
+        }
+        if cells == previous {
             return false;
         }
 
-        let mut values = Vec::with_capacity(used_values.len());
-        let mut value_indices = HashMap::with_capacity(used_values.len());
-        for &value in self.palette.values.iter() {
-            if used_values.contains(&value) && !value_indices.contains_key(&value) {
-                let index = values.len();
-                values.push(value);
-                value_indices.insert(value, index);
-            }
+        let mut counts = vec![0_u16; values.len()];
+        for &cell in &cells {
+            counts[cell as usize] += 1;
         }
-        for &(linear, value) in updates {
-            if final_updates.get(&linear) == Some(&value) && !value_indices.contains_key(&value) {
-                let index = values.len();
-                values.push(value);
-                value_indices.insert(value, index);
+        let survivors = source_ids.iter().filter(|&&id| counts[id as usize] != 0);
+        let final_id = |linear: usize| {
+            cells.get(linear).copied().or_else(|| {
+                let mut latest = update_cells.iter().rev();
+                latest
+                    .find(|&&(position, _)| position == linear)
+                    .map(|&(_, id)| id)
+            })
+        };
+        let inserted = update_cells
+            .iter()
+            .filter(|&&(linear, id)| final_id(linear) == Some(id))
+            .map(|(_, id)| id);
+        let mut palette = Vec::with_capacity(values.len());
+        let mut palette_counts = Vec::with_capacity(values.len());
+        let mut palette_indices = vec![u32::MAX; values.len()];
+        for &id in survivors.chain(inserted) {
+            let index = &mut palette_indices[id as usize];
+            if *index == u32::MAX {
+                *index = palette.len() as u32;
+                palette.push(values[id as usize]);
+                palette_counts.push(counts[id as usize]);
             }
         }
 
-        let bits_per_index = bits_for_palette_len(values.len());
-        let mut words = vec![0; word_count(bits_per_index)];
-        let mut counts = vec![0_u16; values.len()];
         #[cfg(test)]
         self.work
             .packed_cells
             .fetch_add(BLOCKS_PER_SUB_CHUNK, std::sync::atomic::Ordering::Relaxed);
-        for linear in 0..BLOCKS_PER_SUB_CHUNK {
-            let current = self
-                .palette_index(linear)
-                .and_then(|index| self.palette.get(index))
-                .expect("valid packed storage has a runtime value");
-            let value = final_updates.get(&linear).copied().unwrap_or(current);
-            let index = value_indices[&value];
-            counts[index] += 1;
-            write_palette_index(&mut words, bits_per_index, linear, index);
+        self.bits_per_index = bits_for_palette_len(palette.len());
+        let mut words = vec![0; word_count(self.bits_per_index)];
+        if self.bits_per_index != 0 {
+            let bits = usize::from(self.bits_per_index);
+            for (word, cells) in words.iter_mut().zip(cells.chunks(32 / bits)) {
+                for (slot, &cell) in cells.iter().enumerate() {
+                    *word |= palette_indices[cell as usize] << (slot * bits);
+                }
+            }
         }
-        self.bits_per_index = bits_per_index;
         self.words = words.into_boxed_slice();
-        self.palette.values = values.into_boxed_slice();
-        self.edits = counts
+        self.palette = Palette::new(palette);
+        self.edits = palette_counts
             .iter()
             .all(|&count| count != 0)
-            .then(|| PaletteEdits::new(counts));
+            .then(|| PaletteEdits::new(palette_counts));
         true
     }
 

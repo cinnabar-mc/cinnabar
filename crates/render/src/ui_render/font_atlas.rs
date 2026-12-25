@@ -82,6 +82,24 @@ impl super::textures::UiGpuTextures {
                 bytes: failed_bytes,
             });
         }
-        result
+        result?;
+        if self.fonts.dropped_changed() {
+            // Damage compares source vertices, which hide a glyph gaining or losing its slot.
+            self.residency_generation = self.residency_generation.wrapping_add(1);
+        }
+        warn_dropped_glyphs(self.fonts.dropped_glyphs());
+        Ok(())
+    }
+}
+
+/// Warns on the first frame that leaves out server glyphs and then each power-of-two repeat.
+fn warn_dropped_glyphs(dropped: usize) {
+    static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if dropped == 0 {
+        return;
+    }
+    let frames = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if frames.is_power_of_two() {
+        bevy::log::warn!(frames, dropped, "UI frame drew more server glyphs than fit");
     }
 }

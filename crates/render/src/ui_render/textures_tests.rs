@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[path = "textures_tests/glyph_sheets.rs"]
+mod glyph_sheets;
+#[path = "textures_tests/server_images.rs"]
+mod server_images;
+
 #[test]
 fn device_observation_handles_clamped_aging_wrap_and_unknown_gaps() {
     use bevy::ecs::change_detection::{MAX_CHANGE_AGE, Tick};
@@ -487,25 +492,41 @@ fn blank_reserved_pages_share_one_layer_until_filled() {
 
 #[test]
 fn bucket_allocation_failure_keeps_unchanged_buckets_and_retries() {
-    let (device, queue) = noop_device();
-    let (base, resized) = resizable_catalogs();
-    let mut gpu = UiGpuTextures::default();
-    gpu.prepare(&base, &device, &queue, None, Duration::ZERO)
-        .unwrap();
-    let kept = gpu.buckets[0].as_ref().unwrap().texture.id();
-    {
-        let _failure =
-            crate::gpu_allocation::inject(|label, _| label == "bounded UI dimension bucket");
-        assert!(
-            matches!(gpu.prepare(&resized, &device, &queue, None, Duration::ZERO), Err(UiRenderRejectReason::TextureAllocationFailed { bytes }) if bytes > 0)
-        );
-        assert_eq!(gpu.buckets[0].as_ref().unwrap().texture.id(), kept);
-        assert!(gpu.page_resident(0));
-        assert!(gpu.buckets.iter().any(Option::is_none));
+    for failed in ["bounded UI dimension bucket", "UI bucket page format"] {
+        let (device, queue) = noop_device();
+        let (base, resized) = resizable_catalogs();
+        let mut gpu = UiGpuTextures::default();
+        gpu.prepare(&base, &device, &queue, None, Duration::ZERO)
+            .unwrap();
+        let kept = gpu.buckets[0].as_ref().unwrap().texture.id();
+        {
+            let _failure = crate::gpu_allocation::inject(move |label, _| label == failed);
+            assert!(
+                matches!(gpu.prepare(&resized, &device, &queue, None, Duration::ZERO), Err(UiRenderRejectReason::TextureAllocationFailed { bytes }) if bytes > 0),
+                "{failed}"
+            );
+            assert_eq!(gpu.buckets[0].as_ref().unwrap().texture.id(), kept);
+            assert!(gpu.page_resident(0));
+            assert!(gpu.buckets.iter().any(Option::is_none));
+        }
+        gpu.prepare(&resized, &device, &queue, None, TEXTURE_RETRY_DELAY)
+            .unwrap();
+        assert!(gpu.resident(&resized));
     }
-    gpu.prepare(&resized, &device, &queue, None, TEXTURE_RETRY_DELAY)
-        .unwrap();
-    assert!(gpu.resident(&resized));
+}
+
+/// A driver can lose the device behind the first menu. Creation then reports no error, so mapping
+/// the missing uniform must not panic before the app sees the loss.
+#[test]
+fn lost_device_leaves_buckets_missing_without_panicking() {
+    let (device, queue) = noop_device();
+    device.wgpu_device().destroy();
+    let mut gpu = UiGpuTextures::default();
+    assert!(matches!(
+        gpu.prepare(&catalog(0), &device, &queue, None, Duration::ZERO),
+        Err(UiRenderRejectReason::TextureAllocationFailed { bytes }) if bytes > 0
+    ));
+    assert!(gpu.buckets.iter().all(Option::is_none));
 }
 
 #[test]
@@ -527,6 +548,34 @@ fn page_upload_failure_leaves_pages_dirty_until_a_complete_retry() {
     gpu.prepare(&catalog, &device, &queue, None, TEXTURE_RETRY_DELAY)
         .unwrap();
     assert!(gpu.resident(&catalog));
+}
+
+/// The memoized residency check answers as the full comparison does through failed uploads,
+/// retries and a replaced catalog.
+#[test]
+fn shared_residency_follows_uploads_and_catalog_replacement() {
+    let (device, queue) = noop_device();
+    let catalog = std::sync::Arc::new(catalog(0));
+    let mut gpu = UiGpuTextures::default();
+    assert!(!gpu.shared_resident(&catalog));
+    gpu.prepare(&catalog, &device, &queue, None, std::time::Duration::ZERO)
+        .unwrap();
+    assert!(gpu.shared_resident(&catalog));
+    assert!(
+        gpu.shared_resident(&catalog),
+        "a repeated check stays resident"
+    );
+    gpu.failed_font_uploads(&[0], 0, std::time::Duration::ZERO);
+    assert_eq!(gpu.shared_resident(&catalog), gpu.resident(&catalog));
+    assert!(
+        !gpu.shared_resident(&catalog),
+        "a failed upload is not resident"
+    );
+    gpu.prepare(&catalog, &device, &queue, None, TEXTURE_RETRY_DELAY)
+        .unwrap();
+    assert!(gpu.shared_resident(&catalog));
+    let other = std::sync::Arc::new(self::catalog(1));
+    assert_eq!(gpu.shared_resident(&other), gpu.resident(&other));
 }
 
 #[test]
@@ -809,6 +858,7 @@ fn selected_model_pages_replan_without_replacing_the_fixed_catalog() {
     use render_model::{
         MAX_UI_DYNAMIC_PAGES, UI_ART_PAGE_SIDE, UI_DYNAMIC_PAGE_SIDE, UI_LOCAL_FONT_PAGE_OFFSET,
         UI_LOCAL_FONT_PAGE_SIDE, UI_NATIVE_SHEET_PAGE_OFFSET, UI_SELECTED_MODEL_PAGE_OFFSET,
+        UI_SERVER_IMAGE_PAGE_OFFSET,
     };
     let page = |side, value| {
         UiTexturePage::owned([side; 2], vec![value; (side * side * 4) as usize].into()).unwrap()
@@ -822,6 +872,8 @@ fn selected_model_pages_replan_without_replacing_the_fixed_catalog() {
             font.clone()
         } else if (MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET).contains(&offset) {
             art.clone()
+        } else if offset >= UI_SERVER_IMAGE_PAGE_OFFSET {
+            UiTexturePage::empty_server_image()
         } else {
             blank.clone()
         }

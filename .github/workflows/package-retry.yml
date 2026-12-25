@@ -1,0 +1,39 @@
+name: Package retry
+
+# GitHub cancels a job that gets no hosted runner within 15 minutes, which is common for macOS, and
+# one missing platform skips the whole release. This reruns those jobs and keeps the finished builds.
+on:
+  workflow_run:
+    workflows: [Package]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Rerun jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          # An older run would cancel or overwrite a newer nightly.
+          newest="$(gh run list --workflow package.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+          if [[ "$newest" != "$RUN_ID" ]]; then
+            echo "Run $newest is newer; not retrying."
+            exit
+          fi
+          # A job that failed on a runner needs a fix, not a retry.
+          starved="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --jq '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | length > 0 and all(.conclusion == "cancelled" and (.runner_name // "") == "")')"
+          if [[ "$starved" == true ]]; then
+            gh run rerun "$RUN_ID" --failed
+          else
+            echo "A job failed on its runner; not retrying."
+          fi

@@ -5,7 +5,8 @@ use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 
 use super::BlockEntityRuntime;
-use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
+use client_packs::resource_packs::PackApplication;
+use session_world::ClientWorld;
 
 /// Requests each missing held or framed map once per session after output admission.
 pub(super) fn request_missing_maps(
@@ -19,29 +20,32 @@ pub(super) fn request_missing_maps(
         runtime.missing_maps.clear();
         return;
     };
-    let Some(stream) = world.stream.as_mut() else {
+    let Some(stream) = world.stream() else {
         runtime.missing_maps.clear();
         return;
     };
-    let runtime = &mut *runtime;
-    {
-        let held = client_presentation::presentation::equipment::local_input(
-            &player,
-            stream,
-            ui.as_deref().map(|ui| &ui.0),
-            stream.local_player_runtime_id(),
-        );
-        for item in [held.main, held.off].into_iter().flatten() {
-            if item.identifier.as_ref() == assets::facts::FILLED_MAP_IDENTIFIER
-                && let Some(id) = item.map_id
-                && stream.map_image(id).is_none()
-            {
-                runtime.missing_maps.push(id);
-            }
-        }
+    let held = client_presentation::presentation::equipment::local_held_map_ids(
+        &player,
+        stream,
+        ui.as_deref().map(|ui| &ui.0),
+    );
+    let mut held = held
+        .into_iter()
+        .flatten()
+        .filter(|id| stream.map_image(*id).is_none())
+        .peekable();
+    // Borrowing either resource mutably marks it changed, so a frame with nothing to request
+    // leaves both alone.
+    if runtime.missing_maps.is_empty() && held.peek().is_none() {
+        return;
     }
+    let runtime = &mut *runtime;
+    runtime.missing_maps.extend(held);
     runtime.missing_maps.sort_unstable();
     runtime.missing_maps.dedup();
+    let Some(stream) = world.stream_mut() else {
+        return;
+    };
     for id in std::mem::take(&mut runtime.missing_maps) {
         if !stream.map_is_known(id)
             && network

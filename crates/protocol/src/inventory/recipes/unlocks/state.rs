@@ -63,7 +63,7 @@ impl RecipeUnlockState {
     /// Tests context and names only; callers own rule and authority-availability gates.
     pub fn is_unlocked(&self, recipe: &RecipeIdentity) -> bool {
         recipe.unlocking_context() == RecipeUnlockingContext::AlwaysUnlocked
-            || self.contains(recipe.identifier())
+            || recipe.identifier().is_some_and(|name| self.contains(name))
     }
 
     /// Retires explicit authority, including its newly-unlocked bookkeeping.
@@ -130,16 +130,15 @@ impl RecipeUnlockState {
             });
         } else {
             for name in &names.values {
-                let Some(identity) = catalog.resolve_unlock_identifier(name) else {
+                if catalog.resolve_unlock_identifier(name).is_none() {
                     skipped += 1;
                     continue;
-                };
+                }
                 let newly = update.operation == RecipeUnlockOperation::New;
                 match old.binary_search_by(|entry| entry.name.value.cmp(name)) {
                     Ok(index) => entries[index].newly |= newly,
                     Err(_) => {
-                        let Some(name) = NameOwner::new(identity.identity().identifier(), credits)
-                        else {
+                        let Some(name) = NameOwner::new(name, credits) else {
                             self.refuse();
                             return;
                         };

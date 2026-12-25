@@ -279,7 +279,7 @@ fn channel_write_and_equal_depth_spans_are_retained_by_native_drawing() {
         let world = app.sub_app_mut(RenderApp).world_mut();
         let pipeline = world
             .resource::<ActorPipeline>()
-            .draw_variant(Msaa::Off, false, false, material, raster)
+            .draw_variant(Msaa::Off, false, material, raster)
             .expect("admitted material was prewarmed");
         world
             .resource_mut::<PipelineCache>()
