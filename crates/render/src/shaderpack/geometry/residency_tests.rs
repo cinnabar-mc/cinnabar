@@ -17,6 +17,17 @@ fn entity(index: u32) -> Entity {
     Entity::from_raw_u32(index).unwrap()
 }
 
+/// Every section the next frame tries for room, in entity order.
+fn requested(residency: &mut Residency) -> Vec<Entity> {
+    let mut requested: Vec<_> = residency
+        .take_requests(None, |_| Some([0; 3]))
+        .into_iter()
+        .map(|Reverse(request)| request.entity)
+        .collect();
+    requested.sort();
+    requested
+}
+
 /// Frames without streaming, enough for draining to start.
 fn settle(residency: &mut Residency) {
     for _ in 0..DRAIN_SETTLED_FRAMES {
@@ -39,7 +50,7 @@ fn revoking_a_page_that_failed_to_allocate_drops_it_and_parks_the_section() {
     residency.commit(entity(1), &first, &plan(10), [0; 3]);
     let opened = residency.place(entity(2), &plan(5)).unwrap();
     assert!(opened.new_page);
-    residency.revoke(entity(2), &opened);
+    residency.revoke(entity(2), [0; 3], &opened);
     assert_eq!(residency.pages.len(), 1);
     assert_eq!(residency.capacity_faces(), 10);
     assert_eq!(residency.waiting_len(), 1);
@@ -175,7 +186,7 @@ fn the_queue_holds_each_section_once_and_forgets_removed_ones() {
     assert_eq!(residency.pending_len(), 1);
     assert_eq!(residency.take_queue(), [entity(1)]);
     assert_eq!(residency.pending_len(), 0);
-    residency.wait(entity(3));
+    residency.wait(entity(3), [0; 3]);
     residency.enqueue(entity(3));
     assert_eq!(
         residency.pending_len(),
@@ -217,8 +228,12 @@ fn over_budget_nearer_sections_evict_the_farthest_and_farther_ones_wait() {
     );
     // Freed room brings waiting sections back to the queue.
     residency.remove(entity(1));
+    assert!(
+        requested(&mut residency).is_empty(),
+        "nothing asks again yet"
+    );
     residency.retry_waiting();
-    assert_eq!(residency.take_queue(), [entity(2)]);
+    assert_eq!(requested(&mut residency), [entity(2)]);
 }
 
 #[test]
@@ -338,7 +353,7 @@ fn oversized_nearest_section_preserves_residents_and_can_retry_after_a_change() 
     );
     assert_eq!(residency.sections.get(&far), Some(&previous));
     assert!(residency.has_unplaceable());
-    residency.wait(near);
+    residency.wait(near, [0; 3]);
     residency.enqueue(near);
     assert_eq!(residency.take_queue(), [near]);
     assert!(
@@ -381,9 +396,9 @@ fn a_budget_change_retries_unplaceable_sections_without_evicting_other_pages() {
             .is_none()
     );
     assert!(residency.has_unplaceable());
-    residency.wait(entity(2));
+    residency.wait(entity(2), [0; 3]);
     residency.set_budget(200 * FACE_BYTES);
-    assert_eq!(residency.take_queue(), [entity(2)]);
+    assert_eq!(requested(&mut residency), [entity(2)]);
     assert!(
         residency
             .place_nearest(entity(2), &plan(101), near, &mut eviction)
@@ -393,9 +408,9 @@ fn a_budget_change_retries_unplaceable_sections_without_evicting_other_pages() {
         residency.sections.contains_key(&entity(1)),
         "the existing small page cannot grow by eviction"
     );
-    residency.wait(entity(2));
+    residency.wait(entity(2), [0; 3]);
     residency.set_budget(201 * FACE_BYTES);
-    assert_eq!(residency.take_queue(), [entity(2)]);
+    assert_eq!(requested(&mut residency), [entity(2)]);
     assert!(
         residency
             .place_nearest(entity(2), &plan(101), near, &mut eviction)
@@ -488,9 +503,140 @@ fn resident_shrink_retries_sections_waiting_for_room() {
     let first = residency.place(entity(1), &plan(90)).unwrap();
     residency.commit(entity(1), &first, &plan(90), [0; 3]);
     assert!(residency.place(entity(2), &plan(20)).is_none());
-    residency.wait(entity(2));
+    residency.wait(entity(2), [0; 3]);
     let smaller = residency.place(entity(1), &plan(70)).unwrap();
     residency.commit(entity(1), &smaller, &plan(70), [0; 3]);
-    assert_eq!(residency.take_queue(), [entity(2)]);
+    assert_eq!(requested(&mut residency), [entity(2)]);
     assert!(residency.place(entity(2), &plan(20)).is_some());
+}
+
+/// While the view is over budget, sections keep arriving at its far edge and are refused too.
+/// The pack's fog distance must follow the nearest section left out, not the latest refused.
+#[test]
+fn far_arrivals_refused_room_leave_the_horizon_at_the_nearest_section_left_out() {
+    let mut residency = Residency::new(1 << 30, 200 * FACE_BYTES, STRIDE);
+    let eye = DVec3::splat(8.0);
+    let blocks = [(1, 0), (2, 160), (3, 320)];
+    // Arrivals from entity 10 on stand at the edge of the view.
+    let origin = |entity_: Entity| {
+        let known = blocks.iter().find(|(id, _)| entity(*id) == entity_);
+        [known.map_or(800, |(_, x)| *x), 0, 0]
+    };
+    let mut horizon = None;
+    for (id, _) in blocks {
+        residency.enqueue(entity(id));
+    }
+    for frame in 0..40 {
+        // Most frames bring arrivals alone; some also let every waiting section ask again.
+        residency.enqueue(entity(10 + frame));
+        if frame % 5 == 4 {
+            residency.retry_waiting();
+        }
+        let mut requests = residency.take_requests(Some(eye), |entity| Some(origin(entity)));
+        let mut eviction = Eviction::default();
+        while let Some(Reverse(request)) = requests.pop() {
+            let near = Some((eye, request.distance()));
+            let entity = request.entity;
+            match residency.place_nearest(entity, &plan(100), near, &mut eviction) {
+                Some(placement) => {
+                    residency.commit(entity, &placement, &plan(100), request.origin);
+                }
+                None => {
+                    requests.push(Reverse(request));
+                    residency.refuse(requests);
+                    break;
+                }
+            }
+        }
+        let nearest = residency.nearest_left_out(eye);
+        horizon = settled_horizon(horizon, nearest, 1040.0, 1.0 / 60.0);
+        assert_eq!(
+            horizon,
+            Some((320.0 - SECTION_RADIUS) as f32),
+            "frame {frame}"
+        );
+    }
+    assert!(residency.sections.contains_key(&entity(1)));
+    assert!(residency.sections.contains_key(&entity(2)));
+}
+
+/// A view that only just fits its budget leaves a section out every few frames.
+#[test]
+fn the_horizon_moves_in_at_once_and_out_gradually() {
+    let settle = |held, nearest| settled_horizon(held, nearest, 1040.0, 0.1);
+    assert_eq!(settle(None, None), None);
+    assert_eq!(settle(None, Some(490.0)), Some(490.0));
+    assert_eq!(settle(Some(490.0), Some(300.0)), Some(300.0));
+    let step = HORIZON_RELEASE * 0.1;
+    assert_eq!(settle(Some(300.0), Some(490.0)), Some(300.0 + step));
+    assert_eq!(settle(Some(489.5), Some(490.0)), Some(490.0));
+    assert_eq!(settle(Some(1039.5), None), None, "past the pack's far");
+    let mut horizon = None;
+    for frame in 0..200 {
+        horizon = settle(horizon, (frame % 3 == 0).then_some(490.0));
+        let held = horizon.expect("held between refusals");
+        assert!((490.0..=490.0 + 3.0 * step).contains(&held));
+    }
+}
+
+/// A retry can outlast a frame's expansion budget; the sections it has not reached stay parked
+/// and ask again next frame, nearest first.
+#[test]
+fn a_deferred_retry_resumes_without_queueing_the_waiting_sections() {
+    let mut residency = Residency::new(1 << 30, 1000 * FACE_BYTES, STRIDE);
+    let eye = Some(DVec3::splat(8.0));
+    for (id, x) in [(1, 480), (2, 160), (3, 320)] {
+        residency.wait(entity(id), [x, 0, 0]);
+    }
+    residency.retry_waiting();
+    residency.enqueue(entity(4));
+    let mut requests = residency.take_requests(eye, |_| Some([800, 0, 0]));
+    let Reverse(first) = requests.pop().unwrap();
+    assert_eq!((first.entity, first.origin), (entity(2), [160, 0, 0]));
+    let placement = residency.place(first.entity, &plan(10)).unwrap();
+    residency.commit(first.entity, &placement, &plan(10), first.origin);
+    residency.defer(requests);
+    assert_eq!(residency.waiting_len(), 2, "the placed section left");
+    assert_eq!(residency.pending_len(), 3);
+
+    let requests = residency.take_requests(eye, |_| Some([800, 0, 0]));
+    let order: Vec<_> = requests
+        .into_sorted_vec()
+        .into_iter()
+        .rev()
+        .map(|Reverse(request)| request.entity)
+        .collect();
+    assert_eq!(order, [entity(3), entity(1), entity(4)]);
+    assert!(requested(&mut residency).is_empty(), "the retry is over");
+}
+
+#[test]
+fn sections_that_still_draw_or_fit_no_page_leave_no_horizon() {
+    let mut residency = Residency::new(100 * FACE_BYTES, 100 * FACE_BYTES, STRIDE);
+    let eye = DVec3::splat(8.0);
+    let placement = residency.place(entity(1), &plan(100)).unwrap();
+    residency.commit(entity(1), &placement, &plan(100), [160, 0, 0]);
+    residency.wait(entity(1), [160, 0, 0]);
+    assert_eq!(
+        residency.nearest_left_out(eye),
+        None,
+        "its old faces still draw"
+    );
+    let near = Some((eye, 0.0));
+    let mut eviction = Eviction::default();
+    assert_eq!(
+        residency.place_nearest(entity(2), &plan(101), near, &mut eviction),
+        None
+    );
+    residency.wait(entity(2), [0; 3]);
+    assert_eq!(
+        residency.nearest_left_out(eye),
+        None,
+        "the native scene stands in for it"
+    );
+    residency.evict(entity(1));
+    assert_eq!(
+        residency.nearest_left_out(eye),
+        Some((160.0 - SECTION_RADIUS) as f32)
+    );
 }

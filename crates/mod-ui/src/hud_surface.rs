@@ -97,15 +97,16 @@ impl HudSurfaces {
 
 impl ModUi {
     /// Replaces the set of HUD layers, in load order. Unchanged revisions keep everything;
-    /// binding-only changes repaint only the controls that read them.
+    /// binding-only changes repaint only the controls that read them. Whether any layer changed.
     pub fn set_hud_surfaces<'a>(
         &mut self,
         surfaces: impl Iterator<Item = PublishedHudSurface<'a>>,
-    ) {
+    ) -> bool {
         let state = &mut self.hud_surfaces;
         let root = state.root.size;
         let layers = &mut state.layers;
         let mut index = 0;
+        let mut changed = false;
         for published in surfaces {
             match layers[index..]
                 .iter()
@@ -114,6 +115,7 @@ impl ModUi {
                 Some(offset) => {
                     layers[index..=index + offset].rotate_right(1);
                     let layer = &mut layers[index];
+                    changed |= offset != 0 || layer.revision != published.revision;
                     if layer.revision != published.revision
                         && !layer.publish(
                             published.revision,
@@ -130,20 +132,25 @@ impl ModUi {
                         );
                     }
                 }
-                None => layers.insert(
-                    index,
-                    Layer::new(
-                        published.owner,
-                        published.revision,
-                        Arc::clone(published.surface),
-                        published.authority,
-                        root,
-                    ),
-                ),
+                None => {
+                    changed = true;
+                    layers.insert(
+                        index,
+                        Layer::new(
+                            published.owner,
+                            published.revision,
+                            Arc::clone(published.surface),
+                            published.authority,
+                            root,
+                        ),
+                    );
+                }
             }
             index += 1;
         }
+        changed |= layers.len() != index;
         layers.truncate(index);
+        changed
     }
 
     /// Actors the layers' projections follow this frame.
@@ -159,24 +166,28 @@ impl ModUi {
 
     /// Projects every layer's world and actor points through the current camera; `actor`
     /// returns an actor's interpolated feet. Without a camera every projection hides.
+    /// Whether a layer or the shown panel moved. The camera alone draws nothing.
     pub fn set_hud_projection(
         &mut self,
         clip_from_world: Option<[f32; 16]>,
         actor: &dyn Fn(u64) -> Option<ProjectedActor>,
-    ) {
+    ) -> bool {
         let surfaces = &mut self.hud_surfaces;
         surfaces.camera = clip_from_world
             .filter(|matrix| matrix.iter().all(|value| value.is_finite()))
             .map(|matrix| glam::Mat4::from_cols_array(&matrix));
         let camera = surfaces.camera;
         let root = surfaces.root;
+        let mut moved = false;
         for layer in &mut surfaces.layers {
-            layer.advance(f64::NAN, false, root.size);
-            layer.project(root, camera.as_ref(), actor);
+            moved |= layer.advance(f64::NAN, false, root.size);
+            moved |= layer.project(root, camera.as_ref(), actor);
         }
         if let Some(panel) = self.mod_panel.as_mut() {
-            panel.project(root, camera.as_ref(), actor, self.panel_actor_authority);
+            let projected = panel.project(root, camera.as_ref(), actor, self.panel_actor_authority);
+            moved |= projected && panel.painting();
         }
+        moved
     }
 
     /// Which actors the selected panel's projections may follow.
@@ -192,6 +203,12 @@ impl ModUi {
     /// Whether any mod has a HUD surface to draw.
     pub fn has_hud_surfaces(&self) -> bool {
         !self.hud_surfaces.layers.is_empty()
+    }
+
+    /// Whether a transition is still easing a surface binding, so the next paint may differ.
+    /// Authored animations don't count: a part keeps its painted artwork until an input changes.
+    pub fn hud_surfaces_transitioning(&self) -> bool {
+        self.hud_surfaces.layers.iter().any(Layer::transitioning)
     }
 
     /// Paints every layer over gameplay. The caller shows them only while the gameplay HUD

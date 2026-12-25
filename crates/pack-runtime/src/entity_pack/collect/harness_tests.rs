@@ -319,3 +319,219 @@ fn controller_only_override_collects_completed_copper_owner_bindings() {
             .any(|(path, _)| path.starts_with("attachables/"))
     );
 }
+
+const ADULT_MODEL: &str = "geometry.humanoid.armor.helmet";
+const BABY_MODEL: &str = "geometry.humanoid.baby.armor.helmet";
+const PLAYER_MODEL: &str = "geometry.player.armor.helmet";
+const PLAYER_CONDITION: &str = "query.owner_identifier == 'minecraft:player'";
+
+/// Encodes an original one-bone model named `identifier`.
+fn named_model(identifier: &str, width: u8) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(&model(width)).unwrap();
+    document["minecraft:geometry"][0]["description"]["identifier"] = json!(identifier);
+    serde_json::to_vec(&document).unwrap()
+}
+
+/// An iron helmet definition with an optional item condition.
+fn helmet(identifier: &str, geometry: &str, condition: Option<&str>) -> Vec<u8> {
+    let mut document = json!({"format_version":"1.10.0","minecraft:attachable":{"description":{
+        "identifier":identifier,"materials":{"default":"armor"},
+        "textures":{"default":"textures/models/armor/iron_1"},
+        "geometry":{"default":geometry},
+        "render_controllers":["controller.render.armor"]
+    }}});
+    if let Some(condition) = condition {
+        document["minecraft:attachable"]["description"]["item"] =
+            json!({"minecraft:iron_helmet":condition});
+    }
+    serde_json::to_vec(&document).unwrap()
+}
+
+/// An installed iron helmet with the resources of its completed baby branch.
+fn helmet_fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "models/entity/armor_helmet.json",
+        &named_model(ADULT_MODEL, 1),
+    );
+    write(
+        root.path(),
+        "models/entity/baby_armor_helmet.geo.json",
+        &named_model(BABY_MODEL, 1),
+    );
+    write(root.path(), "textures/models/armor/iron_1.png", &pixels(40));
+    write(
+        root.path(),
+        "textures/models/armor/iron_baby.png",
+        &pixels(60),
+    );
+    let mut armor: Value = serde_json::from_slice(&controller(true)).unwrap();
+    armor["render_controllers"] = json!({
+        "controller.render.armor": armor["render_controllers"]["controller.render.harness"]
+    });
+    write(
+        root.path(),
+        "render_controllers/armor.render_controllers.json",
+        &serde_json::to_vec(&armor).unwrap(),
+    );
+    write(
+        root.path(),
+        "attachables/iron_helmet.json",
+        &helmet("minecraft:iron_helmet", ADULT_MODEL, None),
+    );
+    root
+}
+
+/// Adds the player variant to [`helmet_fixture`], then compiles `entries` over it and returns
+/// each iron helmet definition with its model's width.
+fn compiled_helmets(entries: &[(&str, &[u8])]) -> BTreeMap<String, Option<f32>> {
+    let root = helmet_fixture();
+    write(
+        root.path(),
+        "models/entity/player_helmet.json",
+        &named_model(PLAYER_MODEL, 1),
+    );
+    write(
+        root.path(),
+        "attachables/iron_helmet.player.json",
+        &helmet(
+            "minecraft:iron_helmet.player",
+            PLAYER_MODEL,
+            Some(PLAYER_CONDITION),
+        ),
+    );
+    let vanilla = pack_entity_compiler::compile_vanilla_entity_refs(root.path()).unwrap();
+    let view = LayeredPackView::new(crate::test_support::stack(entries));
+    let compiled = pack_entity_compiler::compile_actor_pack(collect_files(
+        &view,
+        Some(&vanilla),
+        Some(root.path()),
+    ))
+    .unwrap()
+    .unwrap();
+    compiled
+        .equipment_bindings
+        .iter()
+        .filter(|binding| binding.identifier.as_ref() == "minecraft:iron_helmet")
+        .map(|binding| {
+            let width = compiled
+                .entities
+                .geometries
+                .iter()
+                .find(|geometry| geometry.identifier == binding.geometry.identifier)
+                .map(|geometry| geometry.bones[0].cubes[0].size[0].get());
+            (binding.attachable_identifier().to_owned(), width)
+        })
+        .collect()
+}
+
+#[test]
+fn authored_attachables_replace_only_the_installed_variants_of_their_wearers() {
+    const ADULT: &str = "minecraft:iron_helmet";
+    const BABY: &str = "minecraft:iron_helmet.baby";
+    const PLAYER: &str = "minecraft:iron_helmet.player";
+    let models = [ADULT_MODEL, BABY_MODEL, PLAYER_MODEL].map(|name| named_model(name, 3));
+    let server_model = named_model("geometry.fixture.server", 5);
+    let cases: [(&str, Option<&str>, &[&str]); 9] = [
+        // Players only, under the installed identifier or the pack's own.
+        (PLAYER, Some(PLAYER_CONDITION), &[ADULT, BABY]),
+        ("custom:helmet", Some(PLAYER_CONDITION), &[ADULT, BABY]),
+        (
+            "custom:helmet",
+            Some("q.owner_identifier=='minecraft:player'"),
+            &[ADULT, BABY],
+        ),
+        // Mobs only.
+        (
+            "custom:helmet",
+            Some("query.owner_identifier != 'minecraft:player'"),
+            &[PLAYER],
+        ),
+        (
+            "custom:helmet",
+            Some("q.owner_identifier == 'minecraft:zombie'"),
+            &[PLAYER],
+        ),
+        // Every wearer, or a condition on more than the owner.
+        (ADULT, None, &[]),
+        ("custom:helmet", Some("1"), &[]),
+        (
+            "custom:helmet",
+            Some("q.owner_identifier == 'minecraft:player' || q.is_baby"),
+            &[],
+        ),
+        (
+            "custom:helmet",
+            Some("q.owner_identifier == 'minecraft:player' && q.is_sneaking"),
+            &[],
+        ),
+    ];
+    for (identifier, condition, kept) in cases {
+        let server = helmet(identifier, "geometry.fixture.server", condition);
+        let helmets = compiled_helmets(&[
+            ("attachables/server.json", &server),
+            ("models/entity/server.json", &server_model),
+            ("models/entity/adult.json", &models[0]),
+            ("models/entity/baby.json", &models[1]),
+            ("models/entity/player.json", &models[2]),
+        ]);
+        let expected = kept
+            .iter()
+            .map(|kept| ((*kept).to_owned(), Some(3.0)))
+            .chain([(identifier.to_owned(), Some(5.0))])
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(helmets, expected, "{identifier} for {condition:?}");
+    }
+}
+
+#[test]
+fn player_only_attachable_leaves_unchanged_variants_to_startup() {
+    let server = helmet(
+        "custom:helmet",
+        "geometry.fixture.server",
+        Some(PLAYER_CONDITION),
+    );
+    let helmets = compiled_helmets(&[
+        ("attachables/server.json", &server),
+        (
+            "models/entity/server.json",
+            &named_model("geometry.fixture.server", 5),
+        ),
+    ]);
+    assert_eq!(
+        helmets,
+        BTreeMap::from([("custom:helmet".to_owned(), Some(5.0))])
+    );
+}
+
+#[test]
+fn baby_armour_geometry_override_collects_the_completed_baby_branch() {
+    let root = helmet_fixture();
+    let vanilla = pack_entity_compiler::compile_vanilla_entity_refs(root.path()).unwrap();
+    let replacement = named_model(BABY_MODEL, 3);
+    let view = LayeredPackView::new(crate::test_support::stack(&[(
+        "models/entity/replacement.json",
+        replacement.as_slice(),
+    )]));
+    let compiled = pack_entity_compiler::compile_actor_pack(collect_files(
+        &view,
+        Some(&vanilla),
+        Some(root.path()),
+    ))
+    .unwrap()
+    .unwrap();
+    let baby = compiled
+        .equipment_bindings
+        .iter()
+        .find(|binding| binding.attachable_identifier() == "minecraft:iron_helmet.baby")
+        .expect("a baby geometry override rebinds the completed baby branch");
+    assert_eq!(baby.geometry.identifier.as_ref(), BABY_MODEL);
+    let selected = compiled
+        .entities
+        .geometries
+        .iter()
+        .find(|geometry| geometry.identifier.as_ref() == BABY_MODEL)
+        .unwrap();
+    assert_eq!(selected.bones[0].cubes[0].size[0].get(), 3.0);
+}

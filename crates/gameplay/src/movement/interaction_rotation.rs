@@ -25,9 +25,9 @@ pub(super) fn from_facing(pitch: f32, yaw: f32) -> [f32; 2] {
 }
 
 impl MovementTicker {
-    /// Sets the interaction model the touch control mode reports while input is touch.
+    /// Sets the interaction model the touch control mode reports.
     pub fn set_touch_control_mode(&mut self, mode: semantic_input::TouchControlMode) {
-        self.touch_interaction_model = match mode {
+        self.staged.touch_interaction_model = match mode {
             semantic_input::TouchControlMode::Touch => protocol::PlayerInteractionModel::Touch,
             semantic_input::TouchControlMode::Crosshair => {
                 protocol::PlayerInteractionModel::Crosshair
@@ -36,17 +36,16 @@ impl MovementTicker {
         };
     }
 
-    /// The interaction model reported for a tick sampled from `input_mode`. Only touch input
-    /// has a control mode; other inputs aim with the crosshair.
-    pub(super) fn interaction_model(
-        &self,
-        input_mode: protocol::PlayerInputMode,
-    ) -> protocol::PlayerInteractionModel {
-        if input_mode == protocol::PlayerInputMode::Touch {
-            self.touch_interaction_model
-        } else {
-            protocol::PlayerInteractionModel::Crosshair
-        }
+    /// The block breaking delay lane under default options, where the crosshair model turns
+    /// the delay off. Vanilla reports the control mode, and with it the delay, whatever the
+    /// input device: a mouse tick carries the touch model by default.
+    pub(super) fn block_breaking_delay_flag(
+        model: protocol::PlayerInteractionModel,
+    ) -> protocol::PlayerInputFlags {
+        protocol::PlayerInputFlags::NONE.with_mask(
+            protocol::PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED,
+            model != protocol::PlayerInteractionModel::Crosshair,
+        )
     }
 
     /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing.
@@ -57,6 +56,7 @@ impl MovementTicker {
             None => None,
         };
         let Some(sample) = self
+            .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick)
@@ -73,33 +73,71 @@ impl MovementTicker {
 mod tests {
     use super::*;
 
-    /// Touch ticks report the touch control mode's interaction model; other inputs report the
-    /// crosshair, whatever the touch mode.
+    /// The control mode sets the interaction model of every input device.
     #[test]
-    fn only_touch_ticks_report_the_touch_interaction_model() {
+    fn every_input_device_reports_the_control_mode() {
         use crate::{movement::MovementSource, test_support::survival_mining::completed};
         use protocol::{PlayerInputMode, PlayerInteractionModel};
-        let mut ticker = MovementTicker::default();
-        ticker.reset(7, 100, completed(101).position);
-        ticker.set_source(MovementSource::Physics);
-        ticker.set_touch_control_mode(semantic_input::TouchControlMode::Classic);
-        for (tick, input_mode) in [(101, PlayerInputMode::Touch), (102, PlayerInputMode::Mouse)] {
-            let mut sample = completed(tick);
+        for (mode, expected) in [
+            (
+                semantic_input::TouchControlMode::Touch,
+                PlayerInteractionModel::Touch,
+            ),
+            (
+                semantic_input::TouchControlMode::Classic,
+                PlayerInteractionModel::Classic,
+            ),
+        ] {
+            let mut ticker = MovementTicker::default();
+            ticker.reset(7, 100, completed(101).position);
+            ticker.set_source(MovementSource::Physics);
+            ticker.set_touch_control_mode(mode);
+            for (tick, input_mode) in [
+                (101, PlayerInputMode::Touch),
+                (102, PlayerInputMode::Mouse),
+                (103, PlayerInputMode::GamePad),
+            ] {
+                let mut sample = completed(tick);
+                sample.input_mode = input_mode;
+                ticker.enqueue_completed_physics(sample).unwrap();
+            }
+            assert!(
+                ticker
+                    .queues
+                    .outbox
+                    .iter()
+                    .all(|sample| sample.snapshot.interaction_model == expected)
+            );
+        }
+    }
+
+    #[test]
+    fn block_breaking_delay_follows_the_interaction_model() {
+        use crate::{movement::MovementSource, test_support::survival_mining::completed};
+        use protocol::{PlayerInputFlags, PlayerInputMode};
+        use semantic_input::TouchControlMode;
+        for (mode, input_mode, expected) in [
+            (TouchControlMode::Touch, PlayerInputMode::Touch, true),
+            (TouchControlMode::Classic, PlayerInputMode::Touch, true),
+            (TouchControlMode::Crosshair, PlayerInputMode::Touch, false),
+            (TouchControlMode::Touch, PlayerInputMode::Mouse, true),
+            (TouchControlMode::Touch, PlayerInputMode::GamePad, true),
+            (TouchControlMode::Crosshair, PlayerInputMode::Mouse, false),
+        ] {
+            let mut ticker = MovementTicker::default();
+            ticker.reset(7, 100, completed(101).position);
+            ticker.set_source(MovementSource::Physics);
+            ticker.set_touch_control_mode(mode);
+            let mut sample = completed(101);
             sample.input_mode = input_mode;
             ticker.enqueue_completed_physics(sample).unwrap();
+            let bits = ticker.queues.outbox[0].snapshot.flags.bits();
+            assert_eq!(
+                bits & PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED.bits() != 0,
+                expected,
+                "{mode:?} {input_mode:?}",
+            );
         }
-        let models: Vec<_> = ticker
-            .outbox
-            .iter()
-            .map(|sample| sample.snapshot.interaction_model)
-            .collect();
-        assert_eq!(
-            models,
-            [
-                PlayerInteractionModel::Classic,
-                PlayerInteractionModel::Crosshair
-            ]
-        );
     }
 
     #[test]

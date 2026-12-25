@@ -18,7 +18,7 @@ pub(super) fn is_shulker(actor: &dyn AnimatedActor) -> bool {
 /// Moves a shulker's lid-open fraction one tick toward its synced peek target.
 ///
 /// Only an Int peek data item counts; a missing or differently typed item closes the lid.
-pub(super) fn advance_peek(peek: &mut f32, actor: &dyn AnimatedActor) {
+pub fn advance_shulker_peek(peek: &mut f32, actor: &dyn AnimatedActor) {
     if !is_shulker(actor) {
         return;
     }
@@ -27,6 +27,12 @@ pub(super) fn advance_peek(peek: &mut f32, actor: &dyn AnimatedActor) {
         _ => 0.0,
     };
     *peek = approach(*peek, target);
+}
+
+/// How far, in blocks, a lid at this open fraction stands off its closed position.
+#[must_use]
+pub fn shulker_lid_opening(peek: f32) -> f32 {
+    0.5 - render_model::native_trig::sine((peek + 0.5) * std::f32::consts::PI) * 0.5
 }
 
 /// One native peek step: opening is bounded by zero and the target, closing by the target and
@@ -59,7 +65,7 @@ pub(super) fn publish(
         return;
     }
     let (riding, peek) = (context.is_riding, motion.shulker_peek);
-    let eased = 0.5 - render_model::native_trig::sine((peek + 0.5) * std::f32::consts::PI) * 0.5;
+    let eased = shulker_lid_opening(peek);
     let facing = match actor.metadata().get(&ActorDataKey::AttachFace.wire_value()) {
         Some(ActorMetadataValue::Byte(face)) if !riding => f32::from(*face),
         _ => 0.0,

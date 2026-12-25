@@ -15,15 +15,19 @@ impl UiRuntime {
         &mut self,
         mut resolve_owner_name: impl FnMut(i64) -> Option<Arc<str>>,
         known_player_names: Vec<Arc<str>>,
-    ) {
-        self.session.score_owner_names = self
+    ) -> bool {
+        let score_owner_names = self
             .session
             .scoreboards
             .score_owner_ids()
             .into_iter()
             .filter_map(|unique_id| resolve_owner_name(unique_id).map(|name| (unique_id, name)))
             .collect();
+        let changed = self.session.score_owner_names != score_owner_names
+            || self.session.known_player_names != known_player_names;
+        self.session.score_owner_names = score_owner_names;
         self.session.known_player_names = known_player_names;
+        changed
     }
 
     /// The known player-list usernames.
@@ -32,8 +36,9 @@ impl UiRuntime {
     }
 
     /// Momentary gameplay input; cleared along with the roster at session boundaries.
-    pub fn set_player_list_held(&mut self, held: bool) {
-        self.session.player_list_held = held;
+    /// Whether the held state changed.
+    pub fn set_player_list_held(&mut self, held: bool) -> bool {
+        std::mem::replace(&mut self.session.player_list_held, held) != held
     }
 
     pub fn player_list_held(&self) -> bool {

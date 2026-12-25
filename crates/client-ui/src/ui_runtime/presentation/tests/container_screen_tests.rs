@@ -12,70 +12,15 @@ pub(super) use crate::test_support::{creative_with, inventory_session as session
 use ui_screens::container_actions::InventoryCellHit;
 
 mod book_field_tests;
-mod fallback_recipe_tests;
 mod furnace_fuel_tests;
 mod furnace_recipe_tests;
 mod hotbar_open_tests;
 mod inventory_layout_tests;
+mod pack_fallback_tests;
 mod prewarm_tests;
 mod search_focus_tests;
 mod split_drag_tests;
-
-#[test]
-fn unknown_mount_window_does_not_draw_or_hit_equipment_cells() {
-    use crate::ui_runtime::presentation::{
-        forms::snapshot, inventory_pointer::InventoryScreen, screens,
-    };
-    let mut player_runtime = player_state::PlayerState::new(1);
-    let runtime = opened(&mut player_runtime, protocol::WINDOW_TYPE_HORSE, 2);
-    let mut presentation = UiPresentationRuntime::with_hud(
-        ui_engine::test_support::fixture_font(),
-        crate::test_support::fixture_hud(),
-    )
-    .unwrap();
-    let size = [512, 512];
-    let dpi = DpiScale::new(1.0).unwrap();
-    presentation
-        .build(&player_runtime, &runtime, 0, size, dpi)
-        .unwrap();
-    let input = presentation
-        .build(&player_runtime, &runtime, 500, size, dpi)
-        .unwrap();
-    if let Some(folder) = std::env::var_os("CINNABAR_FORM_SNAPSHOT_DIR") {
-        std::fs::create_dir_all(folder).unwrap();
-        snapshot::write(&input, "unknown-mount-equipment");
-    }
-    let screen = InventoryScreen::Window(protocol::WindowKind::Horse, 2);
-    let geometry = crate::ui_runtime::presentation::HudGeometry::new(
-        size,
-        1.0,
-        presentation.safe_area,
-        presentation.gui_scale_preference,
-    )
-    .unwrap();
-    let origin = screens::panel_origin(screen, [geometry.gui_width, geometry.gui_height]);
-    let raster = snapshot::rasterize(&input);
-    for y in [27.0, 45.0] {
-        let at = [origin[0] + 17.0, origin[1] + y];
-        assert_eq!(presentation.inventory_cell_hit(at, size, 1.0, screen), None);
-        let pixel = at.map(|value| (value * geometry.scale) as u32);
-        let adjacent = [pixel[0] + (20.0 * geometry.scale) as u32, pixel[1]];
-        assert_eq!(
-            raster.get_pixel(pixel[0], pixel[1]),
-            raster.get_pixel(adjacent[0], adjacent[1]),
-            "unresolved equipment draws the panel rather than a slot well"
-        );
-    }
-    // A cell named by the developer endpoint follows the same rule as the pointer.
-    assert!(presentation.engine_container_frame().is_none());
-    assert!(
-        presentation
-            .inventory_screen_cells(screen)
-            .iter()
-            .all(|(hit, _)| !matches!(hit, InventoryCellHit::Storage(0 | 1))),
-        "unresolved equipment cells are listed as pressable"
-    );
-}
+mod stonecutter_tests;
 
 fn opened(
     player_runtime: &mut player_state::PlayerState,
@@ -968,7 +913,7 @@ fn inventory_player_model_wears_armor_and_holds_items() {
             ..Default::default()
         },
     ] {
-        presentation.player_preview_gear = gear;
+        presentation.preview.player_preview_gear = gear;
         for now in [0, 500] {
             presentation
                 .build(&player_runtime, &runtime, now, [1280, 720], dpi)

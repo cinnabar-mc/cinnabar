@@ -4,12 +4,12 @@ use client_presentation::camera::facts::ItemUseClock;
 use client_presentation::camera::{CameraFovInputs, ScreenEffectFacts};
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         item_use::ItemUseRuntime,
         movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     },
     client_presentation::local_player::LocalViewPose,
+    session_world::ClientWorld,
 };
 
 /// Borrows current owner facts and forwards them at the existing system boundary.
@@ -33,7 +33,7 @@ pub(crate) fn collect_screen_effect_facts(
         ui.as_deref().map(|ui| &ui.0),
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         clock,
@@ -49,8 +49,12 @@ pub(crate) fn collect_portal_contact(
     client_world: Option<Res<ClientWorld>>,
     collisions: Option<Res<PhysicsCollisionRegistries>>,
     mut facts: ResMut<ScreenEffectFacts>,
+    mut cache: Local<client_presentation::camera::facts::PortalContactCache>,
 ) {
-    client_presentation::camera::facts::collect_portal_contact(
+    let lookup = collisions.as_ref().map_or(0, |collisions| {
+        bevy::ecs::change_detection::DetectChanges::last_changed(collisions).get()
+    });
+    let in_portal = client_presentation::camera::facts::collect_portal_contact(
         &player_runtime,
         &view,
         physics
@@ -58,14 +62,21 @@ pub(crate) fn collect_portal_contact(
             .map(|physics| physics as &dyn client_presentation::observations::PhysicsObservation),
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
-        collisions.as_deref().map(|collisions| {
-            collisions as &dyn client_presentation::observations::CollisionLookup
-        }),
-        &mut facts,
+        (
+            collisions.as_deref().map(|collisions| {
+                collisions as &dyn client_presentation::observations::CollisionLookup
+            }),
+            lookup,
+        ),
+        &mut cache,
     );
+    // Writing marks the facts changed, so an unchanged contact leaves them alone.
+    if facts.in_portal != in_portal {
+        facts.in_portal = in_portal;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -85,7 +96,7 @@ pub(crate) fn diagnose_portal(
     };
     let transfer_active = client_world
         .as_deref()
-        .is_some_and(|world| world.dimension_transfer.active());
+        .is_some_and(|world| world.dimension_transfer_active());
     client_presentation::camera::portal_diagnostics::diagnose_portal(
         time,
         view,
@@ -98,7 +109,7 @@ pub(crate) fn diagnose_portal(
             .map(|physics| physics as &dyn client_presentation::observations::PhysicsObservation),
         client_world.as_deref().map(
             |world| client_presentation::observations::WorldObservation {
-                stream: world.stream.as_ref(),
+                stream: world.stream(),
             },
         ),
         transfer_active,

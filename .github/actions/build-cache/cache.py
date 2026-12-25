@@ -19,6 +19,8 @@ import zipfile
 # rarely used ones go first. Saved buckets must fit together.
 CACHE_LIMIT = 10_000_000_000
 BUDGETS = Path(__file__).resolve().with_name("budgets.json")
+# A cache over its budget stops being saved, so warn while there is still room to act.
+BUDGET_WARNING_PERCENT = 90
 
 
 def command(*args, cwd=None):
@@ -181,6 +183,14 @@ def budget(store, bucket):
     return budgets[bucket]
 
 
+def report_usage(name, size, limit):
+    """Print a cache's share of its budget, warning when it is close; callers reject one over it."""
+    print(f"{name} is {size} bytes of its {limit}-byte budget")
+    if limit * BUDGET_WARNING_PERCENT <= size * 100 <= limit * 100:
+        print(f"::warning title=Cache budget::{name} uses {size * 100 // limit}% of its {limit}-byte budget; "
+              "saves fail once it goes over")
+
+
 def storage(env):
     """Resolve a bucket's budgeted store and recover the compatible prefix from its save key."""
     bucket = env["CACHE_BUCKET"]
@@ -249,7 +259,7 @@ def prune(env):
     if saved is None:
         print(f"::notice::Kept existing caches: replacement {env['CACHE_KEY']} is not listed on {env['GITHUB_REF']}")
         return
-    print(f"{env['CACHE_KEY']} is {saved['size_in_bytes']} bytes of its {limit}-byte budget")
+    report_usage(env["CACHE_KEY"], saved["size_in_bytes"], limit)
     if saved["size_in_bytes"] > limit:
         delete_caches(env, [saved["id"]])
         raise BudgetError(f"Deleted {env['CACHE_KEY']}: it is {saved['size_in_bytes']} bytes, over "
@@ -342,11 +352,29 @@ def linked_output(relative, is_dir, live=None):
     return suffix == ".dSYM" if is_dir else suffix in LINKED_SUFFIXES
 
 
-def cache_entries(paths, live=None):
+def pinned_revisions(root):
+    """Return the git revisions the tracked lockfiles pin, or None to keep every checkout."""
+    locks = command("git", "ls-files", "*Cargo.lock", cwd=root).splitlines()
+    return {revision for lock in locks
+            for revision in re.findall(r'#([0-9a-f]{40})"', (root / lock).read_text())} or None
+
+
+def stale_checkout(relative, pinned):
+    """Whether a path relative to Cargo's `git` directory checks out a revision outside `pinned`.
+
+    Cargo names a checkout by its abbreviated revision and never deletes old ones, so they would
+    otherwise grow every saved cache.
+    """
+    parts = relative.split("/")
+    return (pinned is not None and len(parts) == 3 and parts[0] == "checkouts"
+            and not any(revision.startswith(parts[2]) for revision in pinned))
+
+
+def cache_entries(paths, live=None, pinned=None):
     """Yield (index, root, path, kept) for each planned file and directory, parents first.
 
-    Linked outputs and units outside `live` in Cargo profile directories are not kept, and their
-    contents not yielded.
+    Linked outputs and units outside `live` in Cargo profile directories, and git checkouts of
+    revisions outside `pinned`, are not kept, and their contents not yielded.
     """
     for index, root, matches in archive_roots(paths):
         for match in matches:
@@ -357,7 +385,8 @@ def cache_entries(paths, live=None):
                 for name in sorted(dirs) + sorted(files):
                     path = Path(directory, name)
                     relative = path.relative_to(match).as_posix()
-                    kept = not (profile and linked_output(relative, name in dirs, live))
+                    kept = not (profile and linked_output(relative, name in dirs, live)
+                                or match.name == "git" and stale_checkout(relative, pinned))
                     if not kept and name in dirs:
                         dirs.remove(name)
                     yield index, root, path, kept
@@ -394,8 +423,8 @@ class Sizes:
         def megabytes(size):
             return f"{size / 1e6:,.0f} MB"
         print(f"Caching {megabytes(sum(self.kept.values()))} uncompressed; left out "
-              f"{megabytes(sum(self.left_out.values()))} of executables, debug info, incremental state "
-              "and unused units")
+              f"{megabytes(sum(self.left_out.values()))} of executables, debug info, incremental state, "
+              "unused units and stale git checkouts")
         for title, sizes in (("Largest kept", self.kept.most_common(12)),
                              ("Left out", self.left_out.most_common())):
             print(f"{title}:")
@@ -403,10 +432,10 @@ class Sizes:
                 print(f"  {megabytes(size):>10}  {group}")
 
 
-def drop_linked_outputs(paths, live=None):
-    """Delete linked outputs and unused units from the planned paths before the shared cache saves them."""
+def drop_linked_outputs(paths, live=None, pinned=None):
+    """Delete what `cache_entries` does not keep from the planned paths before the shared cache saves them."""
     sizes = Sizes()
-    for _, root, path, kept in cache_entries(paths, live):
+    for _, root, path, kept in cache_entries(paths, live, pinned):
         sizes.add(root, path, kept)
         if not kept:
             if path.is_dir() and not path.is_symlink():
@@ -417,12 +446,12 @@ def drop_linked_outputs(paths, live=None):
     return sizes
 
 
-def pack(paths, archive, live=None):
+def pack(paths, archive, live=None, pinned=None):
     """Archive planned paths with their exact timestamps, which Cargo freshness depends on."""
     sizes = Sizes()
     with tarfile.open(archive, "w:gz", compresslevel=1, format=tarfile.PAX_FORMAT) as tar:
         last = None
-        for index, root, path, kept in cache_entries(paths, live):
+        for index, root, path, kept in cache_entries(paths, live, pinned):
             if index != last:
                 # Hard links may only point within their own root.
                 tar.inodes.clear()
@@ -495,10 +524,11 @@ CI_WORKFLOWS = {".github/workflows/ci.yml", ".github/workflows/ci-cache.yml"}
 
 
 def trusted_run(run, env):
-    """Whether this workflow saved the run's artifacts on this repository's default branch."""
+    """Whether the run saved its artifacts on the default branch from this workflow or, for CI caches, a CI workflow."""
     workflow = env["GITHUB_WORKFLOW_REF"].split("@")[0].split("/", 2)[2]
     repository = int(env["GITHUB_REPOSITORY_ID"])
-    workflows = CI_WORKFLOWS if env.get("CACHE_BUCKET", "").endswith("-ci-") and workflow in CI_WORKFLOWS else {workflow}
+    shares_ci = env.get("CACHE_BUCKET", "").endswith("-ci-") and workflow in CI_WORKFLOWS
+    workflows = CI_WORKFLOWS if shares_ci else {workflow}
     return (run["event"] in TRUSTED_EVENTS and run["head_branch"] == env["CACHE_BRANCH"]
             and run["path"] in workflows
             and (run.get("repository") or {}).get("id") == repository
@@ -559,9 +589,10 @@ def pack_artifact(env):
     """Archive the planned paths for upload, refusing an archive over its budget."""
     name = env["CACHE_PREFIX"] + f"{env.get('GITHUB_RUN_ID', 'local')}-{env.get('GITHUB_RUN_ATTEMPT', '1')}"
     archive = Path(env["RUNNER_TEMP"]) / f"{name}.tar.gz"
-    pack(env["CACHE_PATHS"].splitlines(), archive, read_live_units(env))
+    pack(env["CACHE_PATHS"].splitlines(), archive, read_live_units(env),
+         pinned_revisions(Path(env.get("CACHE_WORKSPACE", "."))))
     size, limit = archive.stat().st_size, budget("artifact", env["CACHE_BUCKET"])
-    print(f"{archive.name} is {size} bytes of its {limit}-byte budget")
+    report_usage(archive.name, size, limit)
     if size > limit:
         archive.unlink()
         raise BudgetError(f"{name} archive is {size} bytes, over its {limit}-byte budget")
@@ -620,7 +651,7 @@ def main():
     elif action == "verify-inputs":
         verify_inputs(root)
     elif action == "drop-linked-outputs":
-        drop_linked_outputs(env["CACHE_PATHS"].splitlines(), read_live_units(env))
+        drop_linked_outputs(env["CACHE_PATHS"].splitlines(), read_live_units(env), pinned_revisions(root))
     elif action == "make-room":
         allowed = make_room(env)
         with open(env["GITHUB_OUTPUT"], "a") as output:

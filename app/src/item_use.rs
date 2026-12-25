@@ -4,26 +4,23 @@
 //! Follows vanilla's build action, air use, release and use completion; projectiles,
 //! food effects and ammunition stay server-owned.
 
-use client_interaction::item_use::{
-    ItemUseRuntime,
-    selection::{
-        loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
-    },
+use client_interaction::item_use::ItemUseRuntime;
+use gameplay::item_use::selection::{
+    loading_projectile, needs_met, selected_air_use_with_projectile, selected_riptide_use,
 };
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Real, Res, ResMut, Resource, Time, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerGameMode;
 use semantic_input::Action;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         block_use::{BlockUseRuntime, verified_use_selection},
         melee::{MeleeRuntime, SwingTracker},
@@ -31,6 +28,7 @@ use {
     },
     client_state::SemanticInputSnapshot,
     gameplay::melee::swing_duration,
+    session_world::ClientWorld,
 };
 
 use gameplay::item_use::UseFrame;
@@ -40,6 +38,7 @@ use gameplay::item_use::AirUse;
 mod frame;
 pub(crate) mod ordered;
 mod riptide;
+pub(crate) mod server_cooldowns;
 
 /// This frame's item-use edge was a mod's admitted use pulse rather than a physical press.
 #[derive(Resource, Debug, Default)]
@@ -58,6 +57,8 @@ pub(crate) struct ItemUseContext<'w, 's> {
     client_world: Res<'w, ClientWorld>,
     melee: Res<'w, MeleeRuntime>,
     block_use: Res<'w, BlockUseRuntime>,
+    /// Whether the aimed block's own use takes the held Use from the item.
+    press_target: crate::block_use::UsePressTarget<'w>,
     effects: Res<'w, LocalMovementEffectTimeline>,
     physics: Option<ResMut<'w, client_interaction::movement::LocalPhysicsController>>,
     weather: Option<Res<'w, render_scene::AtmosphereViewInputs>>,
@@ -86,21 +87,20 @@ pub(crate) fn produce_item_use(
 /// simulates a movement tick, as vanilla's movement-tick start-or-stop system
 /// does; frames without a tick leave the write pending.
 pub(crate) fn adopt_server_item_use(
-    player_runtime: Res<client_state::PlayerRuntime>,
+    mut player_runtime: ResMut<client_state::PlayerRuntime>,
     mut context: ItemUseContext,
     mut runtime: ResMut<ItemUseRuntime>,
     mut movement: ResMut<MovementTicker>,
     mut view: ResMut<client_presentation::local_player::LocalViewPose>,
 ) {
-    if context.client_world.respawn.input_held() {
+    if context.client_world.respawn_holds_input() {
         return;
     }
     // A world change the ordered drain has yet to see would cancel the use; a
     // later tick reconciles the write once that drain has run.
     let dimension = context
         .client_world
-        .stream
-        .as_ref()
+        .stream()
         .map_or(0, |stream| stream.current_dimension());
     if context.ordered.as_deref().is_some_and(|ordered| {
         ordered.changes_world(movement.interaction_authority_identity().0, dimension)
@@ -178,7 +178,7 @@ pub(crate) fn adopt_server_item_use(
     let mut pending = gameplay::item_use::PendingUseInput::new(false);
     runtime.with_pending_input(&mut pending, |runtime| {
         let Some(proposal) = frame::observe(
-            &player_runtime,
+            &mut player_runtime,
             &context,
             runtime,
             &movement,
@@ -245,7 +245,7 @@ fn produce_use(
     mut view: ResMut<client_presentation::local_player::LocalViewPose>,
     before_flush: bool,
 ) {
-    if context.client_world.respawn.input_held() {
+    if context.client_world.respawn_holds_input() {
         runtime.cancel_for_respawn();
         return;
     }
@@ -313,7 +313,7 @@ fn produce_use(
         sample: None,
     };
     let Some(frozen) = frame::observe(
-        &player_runtime,
+        &mut player_runtime,
         &context,
         &mut runtime,
         &movement,

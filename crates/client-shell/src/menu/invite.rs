@@ -24,18 +24,18 @@ impl MenuRuntime {
     pub(super) fn activate_invite(&mut self, action: Action) {
         match action {
             Action::Open if self.hosting_world() => {
-                self.invite.state = Arc::default();
-                self.invite.fetch = true;
+                self.play.invite.state = Arc::default();
+                self.play.invite.fetch = true;
                 self.enter(MenuScreen::Invite);
             }
             Action::Open => {}
             Action::Toggle(section, index) => {
-                Arc::make_mut(&mut self.invite.state).toggle(section, index);
+                Arc::make_mut(&mut self.play.invite.state).toggle(section, index);
             }
             // Vanilla sends and returns to the pause screen; nothing picked just closes it.
             Action::Send => {
-                let picked = self.invite.state.selected_xuids();
-                self.invite.sends.extend(picked);
+                let picked = self.play.invite.state.selected_xuids();
+                self.play.invite.sends.extend(picked);
                 self.go_back();
             }
         }
@@ -43,25 +43,26 @@ impl MenuRuntime {
 
     /// Requests the friends list once per opening, installs the answer, and queues the sends.
     pub(super) fn sync_invites(&mut self, control: &mut dyn AccountControl) {
-        if std::mem::take(&mut self.invite.fetch) {
+        if std::mem::take(&mut self.play.invite.fetch) {
             control.request_people();
         }
         if let Some(friends) = control.people() {
-            Arc::make_mut(&mut self.invite.state).set_friends(friends.ok());
+            Arc::make_mut(&mut self.play.invite.state).set_friends(friends.ok());
         }
-        if !self.invite.sends.is_empty() {
-            control.send_invites(std::mem::take(&mut self.invite.sends));
+        if !self.play.invite.sends.is_empty() {
+            control.send_invites(std::mem::take(&mut self.play.invite.sends));
         }
     }
 
     /// The invite screen's state for the view while it is up.
     pub(super) fn invite_view(&self) -> Option<Arc<InviteState>> {
-        (self.screen == MenuScreen::Invite).then(|| Arc::clone(&self.invite.state))
+        (self.nav.screen == MenuScreen::Invite).then(|| Arc::clone(&self.play.invite.state))
     }
 
     /// Keyboard and gamepad order: each friend's checkbox, send, then close.
     pub(super) fn invite_focus_actions(&self) -> Vec<MenuAction> {
-        self.invite
+        self.play
+            .invite
             .state
             .actions()
             .map(MenuAction::Invite)

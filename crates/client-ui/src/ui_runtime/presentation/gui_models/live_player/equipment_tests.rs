@@ -184,3 +184,166 @@ fn failed_live_attachable_falls_back_but_inactive_controller_stays_empty() {
         }
     }
 }
+
+/// Draws `fixture:tool` held in the main hand with every binding set to `category` and the
+/// session's `minecraft:wearable` slot set to `wearable`. Returns whether its attachable drew
+/// live, and the drawn triangle count.
+fn draw_held_attachable(
+    category: assets::EquipmentCategory,
+    wearable: Option<&str>,
+) -> (bool, usize) {
+    let pack = pack_with_files(false, animated_item());
+    let catalog = pack.equipment.as_ref().unwrap();
+    let mut bindings = catalog.bindings().to_vec();
+    for binding in &mut bindings {
+        binding.category = category;
+    }
+    let equipment = Arc::new(
+        assets::RuntimeEquipmentCatalog::from_parts([1; 32], bindings, catalog.textures().to_vec())
+            .unwrap(),
+    );
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    equip(&mut stream, Some("fixture:tool"));
+    let mut ui = presentation(Arc::clone(&pack));
+    let fallback = ui
+        .gui_models
+        .sources
+        .held
+        .remove("minecraft:stone")
+        .unwrap();
+    ui.gui_models
+        .sources
+        .held
+        .insert("fixture:tool".into(), fallback);
+    let items = Arc::new(
+        crate::ui_runtime::item_facts::SessionItemComponents::from_iter(wearable.map(|slot| {
+            (
+                Arc::from("fixture:tool"),
+                protocol::ItemComponents {
+                    wearable_slot: Some(Arc::from(slot)),
+                    ..protocol::ItemComponents::default()
+                },
+            )
+        })),
+    );
+    ui.gui_models.trim_icons.observe_session_items(Some(&items));
+    ui.set_preview_equipment_assets(None, Some(Arc::clone(&pack.assets)));
+    ui.set_preview_pack_equipment(Some(equipment));
+    ui.set_player_preview_gear([None; 4], Some(("fixture:tool", 0)));
+    let (_, vertices) = draw(&mut ui, &stream, PreviewView::default()).unwrap();
+    let layers = &ui.gui_models.live_equipment.hands[0];
+    if let Some(layers) = layers {
+        assert_eq!(layers.len(), 1, "{category:?}");
+    }
+    (layers.is_some(), triangles(&vertices))
+}
+
+#[test]
+fn held_worn_only_attachable_draws_the_ordinary_held_model() {
+    for (category, live) in [
+        (
+            assets::EquipmentCategory::Armor {
+                slot: assets::ArmorSlot::Helmet,
+            },
+            false,
+        ),
+        (assets::EquipmentCategory::Elytra, false),
+        (assets::EquipmentCategory::Body, false),
+        (
+            assets::EquipmentCategory::ArmorAndHeld {
+                slot: assets::ArmorSlot::Helmet,
+            },
+            true,
+        ),
+        (assets::EquipmentCategory::Held, true),
+    ] {
+        let (drew_live, triangles) = draw_held_attachable(category, None);
+        assert_eq!(drew_live, live, "{category:?}");
+        let expected = if live { 24 } else { 12 };
+        assert_eq!(
+            triangles, expected,
+            "{category:?} attachable bones or held cube"
+        );
+    }
+}
+
+#[test]
+fn held_custom_wearable_draws_the_ordinary_held_model() {
+    // A declared armor slot makes a held binding armor, as the world renderer routes it.
+    let held = assets::EquipmentCategory::Held;
+    assert_eq!(
+        draw_held_attachable(held, Some("slot.armor.head")),
+        (false, 12)
+    );
+    // A wearable outside the armor slots keeps the held binding live.
+    assert_eq!(
+        draw_held_attachable(held, Some("slot.weapon.offhand")),
+        (true, 24)
+    );
+}
+
+/// Held artwork and server sheets that fill their allowance publish together in either order, and
+/// neither keeps a later rebuild out of the published catalog.
+#[test]
+fn held_artwork_and_full_server_sheets_publish_together() {
+    use super::super::super::test_support::{fill_native_sheets, native_sheets_published};
+    let mut files = animated_item();
+    edit_item(&mut files, "attachables/tool.json", |document| {
+        document["minecraft:attachable"]["description"]["textures"]["default"] =
+            serde_json::json!("textures/entity/large");
+    });
+    let mut large = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1024, 1024, image::Rgba([20, 200, 150, 255]))
+        .write_to(&mut large, image::ImageFormat::Png)
+        .unwrap();
+    files.push(("textures/entity/large.png".into(), large.into_inner()));
+    let pack = pack_with_files(false, files);
+    let mut stream = tests::player_stream(Arc::clone(&pack.assets), Arc::clone(&pack.assets));
+    equip(&mut stream, Some("fixture:tool"));
+    for sheets_first in [true, false] {
+        let mut ui = presentation(Arc::clone(&pack));
+        enable_empty_json_ui(&mut ui);
+        ui.set_preview_equipment_assets(None, Some(Arc::clone(&pack.assets)));
+        ui.set_preview_pack_equipment(pack.equipment.clone());
+        ui.set_player_preview_gear([None; 4], Some(("fixture:tool", 0)));
+        if sheets_first {
+            fill_native_sheets(&mut ui);
+        }
+        ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        if !sheets_first {
+            assert!(!ui.gui_models.live_equipment.pages.is_empty());
+            fill_native_sheets(&mut ui);
+            ui.capture_hud_player(Some(stream.authority().local_player_ui()), false);
+        }
+        assert!(native_sheets_published(&ui));
+        assert!(!ui.gui_models.live_equipment.pages.is_empty());
+        let before = Arc::clone(&ui.images.textures);
+        ui.set_player_preview_skin(Some(&[90; 64 * 64 * 4]), Default::default());
+        ui.rebuild_dynamic_textures();
+        assert_ne!(
+            ui.images.textures.identity(),
+            before.identity(),
+            "a later rebuild publishes the new skin; sheets first {sheets_first}"
+        );
+    }
+}
+
+/// Enables a JSON-UI engine without screens, whose server sheets the catalog publishes.
+fn enable_empty_json_ui(ui: &mut UiPresentationRuntime) {
+    let files = [
+        ("ui/_global_variables.json", "{}"),
+        ("ui/_ui_defs.json", r#"{"ui_defs":[]}"#),
+    ]
+    .map(|(path, text)| assets::UiFile {
+        path: path.into(),
+        bytes: text.as_bytes().into(),
+    });
+    let page = assets::UiAtlasPage {
+        width: 1,
+        height: 1,
+        rgba8: vec![255; 4].into(),
+    };
+    let encoded = assets::encode_ui_catalog([1; 32], &[page], &[], &[], &files).unwrap();
+    ui.enable_json_ui_inline(Arc::new(assets::RuntimeUiAssets::decode(&encoded).unwrap()))
+        .unwrap();
+}

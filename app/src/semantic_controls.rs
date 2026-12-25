@@ -14,7 +14,8 @@ pub(crate) use physical::{
 };
 
 use client_shell::ui_resources::UiRuntimeResource;
-use {crate::runtime::world::ClientWorld, client_state::RuntimeSettings};
+use client_state::RuntimeSettings;
+use session_world::ClientWorld;
 
 /// Physical controls already consumed before gameplay reads this frame's ordered events.
 #[derive(Resource, Default)]
@@ -306,7 +307,9 @@ impl SemanticTouchTargets {
 
     /// Routes a contact that lifted this frame once, so a tap shorter than a frame still lands.
     pub(crate) fn pulse(&mut self, sample: TouchContact) {
-        self.1.push(sample);
+        if sample.hit_id != Some(semantic_input::touch::LOOK_SURFACE) || sample.delta != [0.0; 2] {
+            self.1.push(sample);
+        }
     }
 
     pub(crate) fn take_pulses(&mut self) -> Vec<TouchContact> {
@@ -321,6 +324,12 @@ impl SemanticTouchTargets {
     /// Whether a finger pressed this control this frame, including a tap that already lifted.
     pub(crate) fn pressed(&self, hit_id: u16) -> bool {
         self.2.contains(&hit_id)
+    }
+
+    /// Every control a finger pressed this frame, in press order; a control pressed twice
+    /// appears twice.
+    pub(crate) fn pressed_controls(&self) -> &[u16] {
+        &self.2
     }
 
     pub fn clear(&mut self, contact_id: u64) {
@@ -367,7 +376,7 @@ pub(crate) fn synchronize_semantic_input_authority(
     let (controls_generation, controls) = settings.controls_update();
     let dimension = client_world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map_or(0, chunk_pipeline::WorldStream::current_dimension);
     let context = if focus.absorbs_input {
         InputContext::UiFocused

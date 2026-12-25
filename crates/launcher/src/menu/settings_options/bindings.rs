@@ -145,6 +145,10 @@ bindings! {
         None, false, None;
     CycleItemRight => "key.cycleItemRight", Some(Action::HotbarNext), None, Some(DeviceRow::Action(7)),
         None, false, None;
+    FlyDownSlow => "key.flyDownSlow", Some(Action::FlyDownSlow), None, Some(DeviceRow::Extra(5, Some(PhysicalControl::GamepadButton(9)))),
+        None, false, None;
+    FlyUpSlow => "key.flyUpSlow", Some(Action::FlyUpSlow), None, Some(DeviceRow::Extra(6, None)),
+        None, false, None;
 }
 
 /// Counts action rows for one device from the binding definitions.

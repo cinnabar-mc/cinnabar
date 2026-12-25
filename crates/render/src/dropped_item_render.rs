@@ -22,8 +22,8 @@ use bevy::{
     },
     mesh::VertexBufferLayout,
     prelude::{
-        App, BevyError, Commands, Component, Entity, FromWorld, Handle, Msaa, Plugin, Query, Res,
-        ResMut, Resource, Result, Shader, World, default,
+        App, BevyError, Commands, Component, DetectChanges, Entity, FromWorld, Handle, Msaa,
+        Plugin, Query, Res, ResMut, Resource, Result, Shader, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -173,6 +173,8 @@ struct ItemGpu {
     current_scratch: Vec<bool>,
     /// Bit patterns last written to `environment`; equal frames skip the write.
     environment_bits: Option<[u32; 4]>,
+    /// The draws and buffers hold the whole extracted scene, so they stay valid until it changes.
+    prepared: bool,
     bind_group: Option<BindGroup>,
     view_buffer_id: Option<BufferId>,
     #[cfg(test)]
@@ -294,6 +296,7 @@ fn init_gpu(mut commands: Commands, device: Res<RenderDevice>) {
         instance_scratch: Vec::new(),
         current_scratch: Vec::new(),
         environment_bits: None,
+        prepared: false,
         bind_group: None,
         view_buffer_id: None,
         #[cfg(test)]
@@ -324,6 +327,11 @@ fn prepare_items(
     uploads: crate::upload_staging::FrameUploads,
     mut gpu: ResMut<ItemGpu>,
 ) {
+    // Terrain candidates can change visibility without a new scene.
+    if gpu.prepared && !scene.is_changed() && scene.terrain_instances.is_empty() {
+        return;
+    }
+    gpu.prepared = false;
     let mut current = std::mem::take(&mut gpu.current_scratch);
     current_models(&scene, &mut current);
     let priority_changed = current != gpu.prioritized_models;
@@ -435,6 +443,7 @@ fn prepare_items(
             gpu.upload_calls += 1;
         }
     }
+    gpu.prepared = !gpu.upload.failed();
 }
 
 struct ItemPipelineSpecializer;
@@ -939,6 +948,10 @@ mod upload_tests;
 #[cfg(test)]
 #[path = "dropped_item_render/priority_tests.rs"]
 mod priority_tests;
+
+#[cfg(test)]
+#[path = "dropped_item_render/settled_tests.rs"]
+mod settled_tests;
 
 #[cfg(test)]
 #[path = "dropped_item_render/pipeline_tests.rs"]

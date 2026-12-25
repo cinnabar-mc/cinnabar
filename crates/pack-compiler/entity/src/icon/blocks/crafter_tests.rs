@@ -32,7 +32,7 @@ fn crafter_inventory_faces_use_the_idle_south_up_pose() {
         assert_eq!(state["crafting"]["value"], 0);
         assert_eq!(state["triggered_bit"]["value"], 0);
         let tiles = blocks
-            .carried_cube_tiles(root.path(), visual)
+            .carried_cube_tiles(root.path(), visual, None)
             .unwrap()
             .unwrap();
         for (face, source) in [

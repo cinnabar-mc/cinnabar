@@ -189,6 +189,7 @@ fn label_strokes_cover_whole_gui_pixels_at_fractional_display_scales() {
     let textures = Arc::clone(
         &UiPresentationRuntime::new(Arc::clone(&font))
             .unwrap()
+            .images
             .textures,
     );
     let text = paragraph();
@@ -225,6 +226,7 @@ fn labels_render_the_same_device_pixels_at_every_display_scale() {
     let textures = Arc::clone(
         &UiPresentationRuntime::new(Arc::clone(&font))
             .unwrap()
+            .images
             .textures,
     );
     let text = paragraph();

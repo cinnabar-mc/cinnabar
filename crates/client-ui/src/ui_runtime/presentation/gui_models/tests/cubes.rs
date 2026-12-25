@@ -96,7 +96,7 @@ pub(super) fn catalog_for_visual(
         })
         .collect();
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sprites,
             &entries,
@@ -104,6 +104,9 @@ pub(super) fn catalog_for_visual(
                 visual,
                 sprite: sheet,
             }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -171,7 +174,13 @@ fn cutout_cubes_show_outward_faces_and_fade_as_a_single_layer() {
     presentation
         .set_gui_models(&RuntimeAssets::diagnostic(), &entities)
         .unwrap();
-    for entry in presentation.icon_catalog.as_deref().unwrap().entries() {
+    for entry in presentation
+        .images
+        .icon_catalog
+        .as_deref()
+        .unwrap()
+        .entries()
+    {
         let icon = presentation
             .item_icon(&entry.identifier, entry.metadata)
             .unwrap();
@@ -243,7 +252,7 @@ fn actor_flames_reclaim_cutout_cube_pages_after_required_equipment() {
     }
     let frames = &presentation.gui_models.fire.frames;
     assert_eq!(frames.len(), 2);
-    let first = presentation.textures.dynamic_start() + MODEL_PAGE;
+    let first = presentation.images.textures.dynamic_start() + MODEL_PAGE;
     for (index, frame) in frames.iter().enumerate() {
         assert_eq!(usize::from(frame.page), first + required + index);
         let page = &presentation.gui_models.sources.pages[required + index];
@@ -255,7 +264,13 @@ fn actor_flames_reclaim_cutout_cube_pages_after_required_equipment() {
             &[index as u8, 110, 120, 255]
         );
     }
-    for entry in presentation.icon_catalog.as_deref().unwrap().entries() {
+    for entry in presentation
+        .images
+        .icon_catalog
+        .as_deref()
+        .unwrap()
+        .entries()
+    {
         let icon = presentation
             .item_icon(&entry.identifier, entry.metadata)
             .unwrap();
@@ -277,7 +292,13 @@ fn a_full_required_atlas_keeps_cutout_cube_thumbnails() {
         .set_gui_models(&RuntimeAssets::diagnostic(), &entities)
         .expect("optional cube sources must not make required equipment fail");
     assert_eq!(presentation.gui_models.sources.pages.len(), MODEL_PAGES);
-    for entry in presentation.icon_catalog.as_deref().unwrap().entries() {
+    for entry in presentation
+        .images
+        .icon_catalog
+        .as_deref()
+        .unwrap()
+        .entries()
+    {
         let icon = presentation
             .item_icon(&entry.identifier, entry.metadata)
             .unwrap();
@@ -357,7 +378,7 @@ fn transparent_carried_sheets_preserve_shortened_models() {
 #[test]
 fn gui_cube_artwork_overrides_the_menu_mesh_without_replacing_held_artwork() {
     let (presentation, entities) = catalog();
-    let original = presentation.icon_catalog.as_ref().unwrap();
+    let original = presentation.images.icon_catalog.as_ref().unwrap();
     let mut sprites = original.sprites().to_vec();
     let held = original.block_sheets()[0];
     sprites[held.sprite as usize].rgba8 = [210, 12, 34, 255]
@@ -409,7 +430,7 @@ fn gui_cube_artwork_overrides_the_menu_mesh_without_replacing_held_artwork() {
     let vertices = mesh.vertices();
     let x = ((vertices[0].uv[0] + vertices[2].uv[0]) / 2.0) as usize;
     let y = ((vertices[0].uv[1] + vertices[2].uv[1]) / 2.0) as usize;
-    let first = presentation.textures.dynamic_start() + MODEL_PAGE;
+    let first = presentation.images.textures.dynamic_start() + MODEL_PAGE;
     let page =
         &presentation.gui_models.sources.pages[usize::from(mesh.batches()[0].texture_page) - first];
     let at = (y * page.dimensions()[0] as usize + x) * 4;

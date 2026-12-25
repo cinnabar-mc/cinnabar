@@ -23,12 +23,18 @@ pub(super) fn seat_rider(
     vehicle: &mut VehiclePrediction,
     state: &mut PlayerState,
     input: &MovementInput,
+    forward_down: bool,
     intent: &mut ModeIntent,
     world: &impl CollisionWorld,
     tick_error: &mut Option<WorldQueryError>,
 ) -> Option<Seated> {
-    let [strafe, forward] = input.processed_controls().move_vector;
-    let seat = match vehicle.step(intent.vehicle, [strafe as f32, forward as f32], world) {
+    let [strafe, forward] = input
+        .processed_controls()
+        .move_vector
+        .map(|axis| axis as f32);
+    // The forward key rows at full power even where a diagonal shortens the move vector.
+    let forward = if forward_down { 1.0 } else { forward };
+    let seat = match vehicle.step(intent.vehicle, [strafe, forward], world) {
         // The tick retains the predicted seat, so a player replay seats the rider there.
         Ok(Some(seat)) => Some(*intent.ride_seat.insert(seat)),
         Ok(None) => intent.ride_seat,
@@ -92,8 +98,8 @@ impl super::LocalPhysicsController {
     /// Ends render easing at the committed state, for the eye, visual corrections and the
     /// steered boat alike, so a blocked frame shows the rider on its boat.
     pub(super) fn finish_render_interpolation(&mut self) {
-        self.eye_offset.finish_interpolation();
-        self.visual_correction.finish_interpolation();
+        self.view.eye_offset.finish_interpolation();
+        self.view.visual_correction.finish_interpolation();
         self.vehicle.finish_interpolation();
     }
 
@@ -103,9 +109,8 @@ impl super::LocalPhysicsController {
         self.vehicle.reset();
     }
 
-    /// Restarts the steered boat's prediction from a server correction, replays the inputs
-    /// recorded since it, and returns the rider's seat feet on the result, which the caller
-    /// snaps the rider to.
+    /// Corrects the steered boat's prediction and returns the rider's seat feet on it, which
+    /// the caller snaps the rider to.
     pub fn correct_vehicle(
         &mut self,
         correction: &VehicleCorrection,
@@ -120,7 +125,7 @@ impl super::LocalPhysicsController {
     pub fn rider_render(&self) -> Option<RiderRender> {
         self.state.as_ref()?;
         Some(RiderRender {
-            phase_seconds: self.accumulated_seconds,
+            phase_seconds: self.clock.accumulated_seconds,
         })
     }
 
@@ -134,13 +139,13 @@ impl super::LocalPhysicsController {
         if self.state.is_none() || !previous_seat.into_iter().all(f32::is_finite) {
             return;
         }
-        self.previous_position = Vec3::new(
+        self.view.previous_position = Vec3::new(
             f64::from(previous_seat[0]),
             f64::from(previous_seat[1]),
             f64::from(previous_seat[2]),
         );
-        self.accumulated_seconds = shown.phase_seconds.clamp(0.0, LOCAL_PHYSICS_TICK_SECONDS);
-        self.discard_next_elapsed = false;
+        self.clock.accumulated_seconds = shown.phase_seconds.clamp(0.0, LOCAL_PHYSICS_TICK_SECONDS);
+        self.clock.discard_next_elapsed = false;
     }
 }
 
@@ -335,7 +340,7 @@ mod tests {
     fn resuming_after_a_snap_keeps_the_render_point_between_ticks() {
         let mut physics = super::super::LocalPhysicsController::default();
         physics.reanchor_network_position([1.0, protocol::PLAYER_NETWORK_OFFSET, 0.5], 100, true);
-        physics.accumulated_seconds = LOCAL_PHYSICS_TICK_SECONDS * 0.4;
+        physics.clock.accumulated_seconds = LOCAL_PHYSICS_TICK_SECONDS * 0.4;
         let shown = physics.rider_render().unwrap();
         // The anchor a correction snaps to restarts the render clock at the new seat.
         physics.reanchor_network_position_before_advance(
@@ -522,6 +527,48 @@ mod tests {
     }
 
     #[test]
+    fn the_forward_key_rows_at_full_power_on_a_diagonal() {
+        let steered = SteeredVehicle {
+            runtime_id: 7,
+            unique_id: -7,
+            body: sim::BoatBody {
+                width: 1.4,
+                height: 0.455,
+                height_offset: 0.375,
+            },
+            position: [0.5, 0.375, 0.5],
+            yaw: 0.0,
+            velocity: [0.0; 3],
+            seat: [0.0, -0.2, 0.0],
+            revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+        };
+        let diagonal = MovementInput {
+            forward: std::f64::consts::FRAC_1_SQRT_2,
+            strafe: std::f64::consts::FRAC_1_SQRT_2,
+            ..MovementInput::default()
+        };
+        let strafe = diagonal.processed_controls().move_vector[0] as f32;
+        let expected = VehiclePrediction::default()
+            .step(Some(steered), [strafe, 1.0], &Ground)
+            .unwrap();
+        let mut intent = ModeIntent {
+            vehicle: Some(steered),
+            ..ModeIntent::default()
+        };
+        seat_rider(
+            &mut VehiclePrediction::default(),
+            &mut PlayerState::new(Vec3::new(0.5, 0.0, 0.5)),
+            &diagonal,
+            true,
+            &mut intent,
+            &Ground,
+            &mut None,
+        )
+        .unwrap();
+        assert_eq!(intent.ride_seat, expected);
+    }
+
+    #[test]
     fn a_predicted_seat_is_retained_for_player_replay() {
         let mut intent = ModeIntent {
             vehicle: Some(SteeredVehicle {
@@ -548,6 +595,7 @@ mod tests {
             &mut VehiclePrediction::default(),
             &mut state,
             &MovementInput::default(),
+            false,
             &mut intent,
             &Ground,
             &mut error,

@@ -172,7 +172,6 @@ impl UiPresentationRuntime {
                         // Fixed host previews keep their measured bounds.
                         editor_size: Some([hit.rect.w as f32, hit.rect.h as f32]),
                         width: 1.,
-                        ..Card::default()
                     })
                 })
                 .collect();
@@ -186,7 +185,6 @@ impl UiPresentationRuntime {
                         cards,
                         resizable: true,
                         scale_range: Some(ui::mod_touch::TOUCH_CONTROL_SCALE),
-                        ..Hud::default()
                     })
                     .expect("measured touch controls form a valid layout"),
                 );
@@ -199,22 +197,19 @@ impl UiPresentationRuntime {
         editor.paint(
             self.engine.as_deref(),
             &mut PaintFrame {
-                layouts: &mut self.layouts,
-                font: &self.font,
+                layouts: &mut self.text.layouts,
+                font: &self.text.font,
                 metrics,
-                solid_page: self.solid_texture_page,
+                solid_page: self.images.solid_texture_page,
                 safe_area: self.safe_area,
                 content,
                 translate: &translate,
                 language: runtime.text_generation(),
-                now: self.menu_seconds,
+                now: self.time.clock.seconds(),
                 nodes,
                 next,
                 renderers: &mut [],
             },
-            view.settings_options
-                .value(launcher::menu::settings_options::SettingId::ScreenAnimations)
-                != 0,
         );
         let chrome = nodes.split_off(rollback);
         self.append_touch_controls(runtime, nodes, next, metrics, content)?;
@@ -275,10 +270,13 @@ impl UiPresentationRuntime {
         }
     }
     /// Cancels a finger independently from Save/Cancel for the whole draft.
-    pub fn cancel_touch_editor_pointer(&mut self) {
+    /// Whether the layout editor was open to cancel its pointer.
+    pub fn cancel_touch_editor_pointer(&mut self) -> bool {
         if let Some(editor) = &mut self.screens.touch.editor {
             editor.cancel_pointer();
+            return true;
         }
+        false
     }
     /// Samples Shift independently of key repetition for continuous snap bypass.
     pub fn touch_editor_modifiers(&mut self, modifiers: ui::mod_panel::FieldModifiers) {
@@ -293,13 +291,15 @@ impl UiPresentationRuntime {
         }
     }
     /// Drops an abandoned settings surface and all retained input geometry.
-    pub fn close_touch_editor(&mut self) {
+    /// Whether the editor was open or left anything to install.
+    pub fn close_touch_editor(&mut self) -> bool {
         let state = &mut self.screens.touch;
-        state.editor = None;
-        state.editor_viewport = None;
+        let mut changed = state.editor.take().is_some() | state.editor_viewport.take().is_some();
         if let Some(buttons) = state.deferred_mod_buttons.take() {
             state.install_mod_buttons(buttons.iter().map(|(owner, button)| (*owner, button)));
+            changed = true;
         }
+        changed
     }
     /// A completed transaction: Save returns its layout; Cancel returns no replacement.
     pub fn take_touch_editor_result(&mut self) -> Option<Option<TouchLayout>> {

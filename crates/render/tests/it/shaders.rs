@@ -5,6 +5,7 @@ use crate::shader_source;
 
 use crate::motion_blur_shader;
 use crate::nametag_shader;
+use crate::tint_bake_plan;
 use crate::ui_shader;
 
 /// Resolve the vanilla shader for standalone validation.
@@ -255,6 +256,9 @@ fn every_shader_parses_and_validates() {
         } else if name == "motion_blur.wgsl" {
             // The production constructor injects the shared motion tile size.
             standalone(&motion_blur_shader::source(&raw, false))
+        } else if name == "terrain_tint_bake.wesl" {
+            // The production constructor substitutes the bake workgroup size.
+            standalone(&tint_bake_plan::shader_source(&raw))
         } else if name == "transparent_terrain.wesl" {
             // Composes the liquid and model modules, whose shared names only the composer resolves.
             shader_source::composed(&raw, &[])
@@ -375,9 +379,6 @@ fn render_fragment_interfaces_fit_fifteen_slots_including_builtins() {
         &["ALPHA_TO_COVERAGE"][..],
         &["PACKED_TERRAIN"][..],
         &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
-        &["ENHANCED"][..],
-        &["ENHANCED", "ALPHA_TO_COVERAGE"][..],
-        &["ENHANCED_SHADOW"][..],
     ] {
         for (name, source) in [
             ("cube", include_str!("../../src/chunk.wesl")),
@@ -470,6 +471,60 @@ fn direct_terrain_unit_shaders_validate_with_and_without_msaa_cutout() {
                     .entry_points
                     .iter()
                     .any(|entry| entry.name == "vertex_unit")
+            );
+        }
+    }
+}
+
+/// Terrain drawn by indirect commands takes its vertex index and first instance from vertex
+/// buffer 0 in every variant; DX12 leaves both out of the builtins of indirect draws.
+#[test]
+fn indirect_terrain_vertices_fetch_their_draw_offsets_in_every_variant() {
+    for (name, raw, entry_name) in [
+        ("cube", include_str!("../../src/chunk.wesl"), "vertex"),
+        ("model", include_str!("../../src/model.wesl"), "vertex"),
+        (
+            "liquid",
+            include_str!("../../src/liquid.wesl"),
+            "vertex_depth",
+        ),
+    ] {
+        for definitions in [
+            &[][..],
+            &["ALPHA_TO_COVERAGE"][..],
+            &["TERRAIN_TINT_CACHE"][..],
+            &["PACKED_TERRAIN"][..],
+            &["PACKED_TERRAIN", "ALPHA_TO_COVERAGE"][..],
+        ] {
+            let source = shader_source::composed(raw, definitions);
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|error| panic!("{name} {definitions:?}: {error}"));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|error| panic!("{name} {definitions:?}: {error:?}"));
+            let entry = module
+                .entry_points
+                .iter()
+                .find(|entry| entry.name == entry_name)
+                .unwrap_or_else(|| panic!("{name} {definitions:?} lacks {entry_name}"));
+            let bindings = entry
+                .function
+                .arguments
+                .iter()
+                .map(|argument| argument.binding.clone().expect("bound vertex input"))
+                .collect::<Vec<_>>();
+            assert!(
+                matches!(
+                    bindings[..],
+                    [
+                        naga::Binding::Location { location: 0, .. },
+                        naga::Binding::BuiltIn(naga::BuiltIn::InstanceIndex),
+                    ]
+                ),
+                "{name} {definitions:?}: {bindings:?}"
             );
         }
     }

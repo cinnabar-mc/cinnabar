@@ -114,3 +114,21 @@ fn tab_cycles_whitespace_suggestions_as_complete_replacements() {
     assert!(runtime.handle_chat_ui_action(UiAction::TabNext));
     assert_eq!(runtime.chat_editor().as_str(), "/tell Alice Two");
 }
+
+#[test]
+fn chat_background_dismissal_returns_gameplay_without_sending_the_draft() {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = UiRuntime::new(1);
+    runtime.open_chat(&mut player);
+    runtime.insert_chat_text("unfinished").unwrap();
+    let editor = runtime.chat_editor().clone();
+    let transition = runtime.dismiss_chat();
+    assert!(!transition.consumes_text);
+    assert!(!runtime.ui_focused(&player));
+    assert!(!runtime.text_entry_focused());
+    assert!(runtime.pending_chat_sends().is_empty());
+    runtime.open_chat(&mut player);
+    assert_eq!(runtime.chat_editor(), &editor);
+    runtime.close_chat();
+    assert!(runtime.chat_editor().as_str().is_empty());
+}

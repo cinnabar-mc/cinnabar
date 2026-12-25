@@ -15,12 +15,13 @@
 use serde_json::Value;
 
 use crate::anim::{Inherited, NodeAnim};
-use crate::sidecar::TextureMeta;
+use crate::sidecar::TextureSource;
 use crate::state::{LayoutReport, ViewState};
 use crate::tree::ResolvedControl;
 use crate::widgets;
 
 mod bounds;
+mod geometry;
 mod grid;
 mod measure;
 mod place;
@@ -31,6 +32,7 @@ mod size;
 mod stack;
 mod style;
 
+pub(crate) use geometry::Lengths;
 pub use grid::grid_template_columns;
 pub(crate) use grid::{
     CLIPPED_CELL_KEY as GRID_CLIPPED_CELL_KEY, MARGIN_CELLS_KEY as GRID_MARGIN_CELLS_KEY,
@@ -145,25 +147,6 @@ pub trait TextMeasure {
     }
 }
 
-/// Resolves a `texture` path to its sidecar metadata (base size, nine-slice). The
-/// atlas is bound later; only the metadata is needed to size and slice a sprite.
-pub trait TextureSource {
-    fn texture(&self, path: &str) -> Option<TextureMeta>;
-
-    /// Changes when metadata or its source namespace changes; immutable providers may keep zero.
-    fn metadata_revision(&self) -> u64 {
-        0
-    }
-
-    /// An aseprite sheet's frames, for `aseprite_flip_book`.
-    fn aseprite_frames(
-        &self,
-        _path: &str,
-    ) -> Option<std::sync::Arc<[crate::sidecar::AsepriteFrame]>> {
-        None
-    }
-}
-
 /// The measurement backends layout and emit share.
 pub struct LayoutEnv<'a> {
     pub text: &'a dyn TextMeasure,
@@ -254,10 +237,9 @@ pub(crate) fn layout_reusing(
         records.then_some(&mut cache.placements),
     );
     cache.leave();
-    (
-        reuse::output(&laid, env, &mut cache.placements, gated),
-        report,
-    )
+    let mut output = reuse::output(&laid, env, &mut cache.placements, gated);
+    output.place_popups(root, root_size, env, state, cache);
+    (output, report)
 }
 
 /// A culling layout keeps the memos its caller entered.

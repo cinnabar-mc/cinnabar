@@ -17,7 +17,7 @@ fn item_meshes_and_map_planes_preserve_every_reserved_cosmetic_geometry() {
     let mut builder = render_model::ActorRigFrameBuilder::new(cosmetics.clone()).unwrap();
     let (mut runtime, _, _) = block_fixture();
     runtime.take_pending_geometries();
-    runtime.next_mesh = STARTUP_MESH_ID_CAPACITY as u32 - 1;
+    runtime.mesh_slots.next = STARTUP_MESH_ID_CAPACITY as u32 - 1;
     assert!(
         runtime
             .build_item_mesh(|id| {
@@ -63,7 +63,7 @@ fn map_planes_remain_distinct_when_the_item_mesh_range_is_full() {
         STARTUP_MESH_ID_CAPACITY as u32,
     ] {
         let (mut runtime, _, _) = block_fixture();
-        runtime.next_mesh = next;
+        runtime.mesh_slots.next = next;
         runtime.take_pending_geometries();
         let planes = runtime.map_meshes();
         assert!(
@@ -79,7 +79,7 @@ fn map_planes_remain_distinct_when_the_item_mesh_range_is_full() {
                 .iter()
                 .all(|id| id.0 < render_model::skin_rig_id(0).0)
         );
-        assert_eq!(runtime.next_mesh, next);
+        assert_eq!(runtime.mesh_slots.next, next);
         let geometry = runtime.take_pending_geometries();
         assert_eq!(geometry.len(), planes.len());
         let mut builder = render_model::ActorRigFrameBuilder::new(geometry.clone()).unwrap();

@@ -1,5 +1,6 @@
 //! Camera, frame-fraction and local swing inputs sampled between completed ticks.
-use std::{borrow::Cow, collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::{borrow::Cow, sync::Arc};
 
 use assets::{
     CompiledMolangExpression, EntityAnimationChannel, EntityAnimationClip, EntityAnimationProperty,

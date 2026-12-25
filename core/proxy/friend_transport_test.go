@@ -7,12 +7,11 @@ import (
 	"crypto/rand"
 	"io"
 	"log/slog"
-	"net"
 	"testing"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 )
 
 func TestFriendTransportAcceptsOffersWithOptionalIdentity(t *testing.T) {
@@ -32,7 +31,7 @@ func TestFriendTransportAcceptsOffersWithOptionalIdentity(t *testing.T) {
 			t.Cleanup(func() { _ = server.Close(); _ = client.Close() })
 			var settings webrtc.SettingEngine
 			settings.SetIncludeLoopbackCandidate(true)
-			settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() && ip.To4() != nil })
+			settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() && info.IP.To4() != nil })
 			api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 			network := friendNetwork(server, log)
 			network.ListenConfig.API = api

@@ -11,7 +11,7 @@ use ui::{
 use super::{
     ServerFormStore, anvil, boss, command_block, credits, data_driven, emotes,
     gameplay_hud::GameplayHudState, grindstone, item_activation, item_facts, mob_effects,
-    player_roster, presentation, screen_state, sign_editor, use_on_identity_evidence,
+    player_roster, presentation, screen_state, sign_editor,
 };
 
 const MAX_PENDING_CHAT_SENDS: usize = 32;
@@ -66,7 +66,6 @@ pub struct SessionUi {
     pub(super) item_activation: Option<item_activation::ItemActivation>,
     pub(super) pending_totem_snapshots: VecDeque<(u64, Option<u32>)>,
     pub(super) activation_clock: item_activation::ActivationClock,
-    pub(super) use_on_identity_evidence: use_on_identity_evidence::UseOnIdentityEvidence,
     pub(super) forms: ServerFormStore,
     pub(super) data_driven: data_driven::DataDrivenUi,
     pub(super) credits: credits::CreditsState,
@@ -98,6 +97,7 @@ pub struct SessionUi {
     pub(super) grindstone_cache: grindstone::PreviewCache,
     pub(super) server_ui: Option<Arc<presentation::ServerUiPack>>,
     pub(super) session_glyphs: Option<Arc<presentation::SessionGlyphSheets>>,
+    pub(super) entry_awaits_glyphs: bool, // `session_glyphs` came from the join
     /// Authoritative display names of real player/entity score owners,
     /// refreshed from the world stream before committed events apply.
     pub(super) score_owner_names: std::collections::BTreeMap<i64, Arc<str>>,
@@ -166,8 +166,6 @@ impl SessionUi {
             item_activation: None,
             pending_totem_snapshots: VecDeque::new(),
             activation_clock: item_activation::ActivationClock::default(),
-            use_on_identity_evidence:
-                use_on_identity_evidence::UseOnIdentityEvidence::from_environment(session_id),
             forms: ServerFormStore::default(),
             data_driven: data_driven::DataDrivenUi::default(),
             credits: credits::CreditsState::default(),
@@ -194,6 +192,7 @@ impl SessionUi {
             grindstone_cache: Default::default(),
             server_ui: None,
             session_glyphs: None,
+            entry_awaits_glyphs: false,
         }
     }
 
@@ -205,7 +204,6 @@ impl SessionUi {
         next.forms = self.forms.next_session();
         next.data_driven = self.data_driven.next_session();
         next.emotes = self.emotes.next_session();
-        next.use_on_identity_evidence = self.use_on_identity_evidence.next_session(session_id);
         #[cfg(not(target_arch = "wasm32"))]
         {
             next.experiences = self.experiences.next_session();

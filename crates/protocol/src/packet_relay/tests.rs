@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex as StdMutex, PoisonError};
 
-use bedrock_protocol_1_26_60::packets::{self, SetTime};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::packets::{self, SetTime};
+use bedrock_protocol_1_26_70::wire;
 use tokio::io::AsyncReadExt;
 
 use super::*;
@@ -308,4 +308,81 @@ async fn malformed_tick_is_not_injected_in_either_direction() {
     );
     assert!(relay.state().inbound.is_empty());
     assert!(relay.state().outbound.is_empty());
+}
+
+fn policy(revision: u64) -> Packet {
+    Packet::new(packets::ScriptMessage {
+        message_id: crate::server_policy::SERVER_POLICY_CHANNEL.into(),
+        message_value: format!(r#"{{"revision":{revision}}}"#).into_bytes().into(),
+    })
+}
+
+/// A relay can neither drop, replace nor invent the server's policy.
+#[tokio::test]
+async fn server_policy_survives_relay_rewrites_and_cannot_be_forged() {
+    let relay = Arc::new(FakeRelay::default());
+    let relayed = |packets: &[Packet]| Some(batch_frame(packets).unwrap()[1..].to_vec());
+    relay.state().inbound_replies = [
+        Some(Vec::new()),
+        relayed(&[set_time(7), policy(99)]),
+        relayed(&[policy(98), set_time(8)]),
+        None,
+    ]
+    .into();
+    let mut pair = pair("relay-policy", &[]).await;
+    pair.transport.set_relay(relay.clone());
+    for packets in [
+        vec![policy(1)],
+        vec![set_time(1), policy(2)],
+        vec![set_time(2)],
+        vec![set_time(3), policy(3)],
+    ] {
+        write_frame(&mut pair.peer, &batch_frame(&packets).unwrap()).await;
+    }
+    for expected in [
+        policy(1),
+        policy(2),
+        set_time(7),
+        set_time(8),
+        set_time(3),
+        policy(3),
+    ] {
+        let Inbound::Packet(raw) = pair.transport.recv().await.unwrap() else {
+            panic!("a packet arrives before any terminal message")
+        };
+        assert_eq!(raw.decode().unwrap().data, expected.data);
+    }
+
+    relay.state().ticks = [RelayOutput {
+        to_client: batch_frame(&[policy(97), set_time(9)]).unwrap()[1..].to_vec(),
+        to_server: Vec::new(),
+    }]
+    .into();
+    assert_eq!(next_times(&mut pair, 1).await, [9]);
+}
+
+/// Malformed framing on either side never yields a policy from the entries before the fault.
+#[tokio::test]
+async fn malformed_batches_neither_forge_nor_lose_server_policy() {
+    let truncated = |packets: &[Packet]| {
+        let mut frame = batch_frame(packets).unwrap().to_vec();
+        frame.push(5);
+        frame
+    };
+    let relay = Arc::new(FakeRelay::default());
+    relay.state().inbound_replies = [
+        Some(body(&[7])),
+        Some(truncated(&[policy(99)])[1..].to_vec()),
+    ]
+    .into();
+    let mut pair = relayed_pair("relay-policy-framing", &relay).await;
+    write_frame(&mut pair.peer, &truncated(&[policy(1)])).await;
+    write_frame(&mut pair.peer, &batch_frame(&[policy(2)]).unwrap()).await;
+    for expected in [set_time(7), policy(2)] {
+        let Inbound::Packet(raw) = pair.transport.recv().await.unwrap() else {
+            panic!("a packet arrives before any terminal message")
+        };
+        assert_eq!(raw.decode().unwrap().data, expected.data);
+    }
+    assert!(relay.state().stopped, "malformed output disables the relay");
 }

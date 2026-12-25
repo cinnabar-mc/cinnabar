@@ -314,7 +314,7 @@ fn six_pixel_glyph_in_one_pixel_label_still_has_a_layout() {
     let presentation = UiPresentationRuntime::new(font.clone()).unwrap();
     let input = crate::ui_runtime::render_adapter::adapt_ui_draw_list(
         &draw,
-        presentation.textures.clone(),
+        presentation.images.textures.clone(),
         crate::ui_runtime::render_adapter::UiRenderViewport {
             physical_size: [254, 124],
             dpi_scale: ui::DpiScale::new(1.0).unwrap(),
@@ -335,29 +335,4 @@ fn six_pixel_glyph_in_one_pixel_label_still_has_a_layout() {
         "ink stays inside the one-pixel control"
     );
     super::super::forms::snapshot::write(&input, "overflowing-glyph-clipped");
-}
-
-#[test]
-fn installed_launcher_text_snapshot() {
-    let Some(mut presentation) = super::super::forms::pack_harness::engine_presentation() else {
-        eprintln!(
-            "skipping installed_launcher_text_snapshot: missing local UI carrier (make assets)"
-        );
-        return;
-    };
-    let runtime = super::super::forms::pack_harness::menu_runtime();
-    let player = player_state::PlayerState::new(0);
-    let mut view = launcher::menu::MenuView::new(true, "Fixture".into());
-    view.screen = launcher::menu::MenuScreen::Settings;
-    presentation.set_menu_view(Some(view));
-    let input = presentation
-        .build(
-            &player,
-            &runtime,
-            0,
-            [1280, 720],
-            ui::DpiScale::new(1.0).unwrap(),
-        )
-        .unwrap();
-    super::super::forms::snapshot::write(&input, "installed-launcher-text-normal");
 }

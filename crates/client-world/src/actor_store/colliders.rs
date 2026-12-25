@@ -5,38 +5,78 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use assets::facts::entity::NativeEntityClass;
+
 use super::ActorSnapshot;
 
 /// Feet-anchored minimum and maximum corners, before simulation coordinate conversion.
 pub type ActorCollisionBounds = ([f32; 3], [f32; 3]);
 
-#[derive(Debug, Clone, Copy)]
-struct Collider {
-    unique_id: i64,
-    bounds: Option<ActorCollisionBounds>,
+/// Deepest overlap, per axis in blocks, that a solid actor lets movers around it be ejected from.
+const EJECTION_LIMIT: [f32; 3] = [0.1; 3];
+const HAPPY_GHAST_EJECTION_LIMIT: [f32; 3] = [0.1, 2.0, 0.1];
+
+/// One solid actor as movement collides with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActorCollider {
+    pub bounds: ActorCollisionBounds,
+    /// Blocks players.
+    pub collidable: bool,
+    /// Blocks boats.
+    pub stackable: bool,
+    /// Deepest overlap, per axis in blocks, that movers around the actor are ejected from.
+    pub ejection_limit: [f32; 3],
 }
 
-impl PartialEq for Collider {
-    /// Compares exact coordinates, including retained non-finite values and signed zeroes.
+impl ActorCollider {
+    fn of(actor: &ActorSnapshot) -> Option<Self> {
+        Some(Self {
+            bounds: actor.movement_collision_bounds()?,
+            collidable: actor.is_collidable(),
+            stackable: actor.is_stackable(),
+            ejection_limit: match actor.entity_fact.native_class {
+                NativeEntityClass::HappyGhast => HAPPY_GHAST_EJECTION_LIMIT,
+                NativeEntityClass::Shulker => actor.shulker_ejection_limit(),
+                _ => EJECTION_LIMIT,
+            },
+        })
+    }
+
+    /// Exact coordinates, including retained non-finite values and signed zeroes.
+    fn bits(self) -> ([[u32; 3]; 3], [bool; 2]) {
+        let (min, max) = self.bounds;
+        (
+            [min, max, self.ejection_limit].map(|corner| corner.map(f32::to_bits)),
+            [self.collidable, self.stackable],
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Member {
+    unique_id: i64,
+    collider: Option<ActorCollider>,
+}
+
+impl PartialEq for Member {
     fn eq(&self, other: &Self) -> bool {
-        let bits = |bounds: Option<ActorCollisionBounds>| {
-            bounds.map(|(min, max)| (min.map(f32::to_bits), max.map(f32::to_bits)))
-        };
-        self.unique_id == other.unique_id && bits(self.bounds) == bits(other.bounds)
+        self.unique_id == other.unique_id
+            && self.collider.map(ActorCollider::bits) == other.collider.map(ActorCollider::bits)
     }
 }
 
 #[derive(Debug)]
 struct Snapshot {
     mover: u64,
-    mount: Option<i64>,
-    bounds: Arc<[ActorCollisionBounds]>,
+    /// Actors the mover never collides with, in the order they were supplied.
+    skipped: Vec<i64>,
+    colliders: Arc<[ActorCollider]>,
 }
 
 /// Solid membership and bounds; only the latest filtered snapshot is retained here.
 #[derive(Debug, Default)]
 pub(super) struct ActorColliders {
-    members: BTreeMap<u64, Collider>,
+    members: BTreeMap<u64, Member>,
     snapshot: Mutex<Option<Snapshot>>,
     #[cfg(test)]
     snapshot_visits: std::sync::atomic::AtomicUsize,
@@ -45,23 +85,23 @@ pub(super) struct ActorColliders {
 impl ActorColliders {
     /// Refreshes one actor after its pose, collision metadata or constructor changes.
     pub(super) fn update(&mut self, actor: &ActorSnapshot) {
-        let collider = actor.is_collidable().then(|| Collider {
+        let member = (actor.is_collidable() || actor.is_stackable()).then(|| Member {
             unique_id: actor.unique_id,
-            bounds: actor.movement_collision_bounds(),
+            collider: ActorCollider::of(actor),
         });
         let previous = self.members.get(&actor.runtime_id).copied();
-        if previous == collider {
+        if previous == member {
             return;
         }
-        match collider {
-            Some(collider) => {
-                self.members.insert(actor.runtime_id, collider);
+        match member {
+            Some(member) => {
+                self.members.insert(actor.runtime_id, member);
             }
             None => {
                 self.members.remove(&actor.runtime_id);
             }
         }
-        self.invalidate(actor.runtime_id, previous, collider);
+        self.invalidate(actor.runtime_id, previous, member);
     }
 
     /// Ends one solid actor lifetime without changing snapshots held by readers.
@@ -72,16 +112,16 @@ impl ActorColliders {
     }
 
     /// Discards the current snapshot only if this member changes its filtered bounds.
-    fn invalidate(&mut self, runtime: u64, previous: Option<Collider>, next: Option<Collider>) {
+    fn invalidate(&mut self, runtime: u64, previous: Option<Member>, next: Option<Member>) {
         let cached = self.snapshot.get_mut().expect("collider snapshot lock");
         if let Some(snapshot) = cached.as_ref() {
-            let visible = |collider: Option<Collider>| {
-                collider
-                    .filter(|collider| {
-                        runtime != snapshot.mover && Some(collider.unique_id) != snapshot.mount
+            let visible = |member: Option<Member>| {
+                member
+                    .filter(|member| {
+                        runtime != snapshot.mover && !snapshot.skipped.contains(&member.unique_id)
                     })
-                    .and_then(|collider| collider.bounds)
-                    .map(|(min, max)| (min.map(f32::to_bits), max.map(f32::to_bits)))
+                    .and_then(|member| member.collider)
+                    .map(ActorCollider::bits)
             };
             if visible(previous) != visible(next) {
                 *cached = None;
@@ -89,16 +129,22 @@ impl ActorColliders {
         }
     }
 
-    /// Shares stable runtime-ordered bounds, refreshing both mover and mount filters on demand.
-    pub(super) fn snapshot(&self, mover: u64, mount: Option<i64>) -> Arc<[ActorCollisionBounds]> {
+    /// Shares stable runtime-ordered bounds, refreshing the mover and the `skipped` actors it
+    /// never collides with on demand. Supplying the same actors in another order only rebuilds.
+    pub(super) fn snapshot(
+        &self,
+        mover: u64,
+        skipped: impl Iterator<Item = i64> + Clone,
+    ) -> Arc<[ActorCollider]> {
         let mut cached = self.snapshot.lock().expect("collider snapshot lock");
         if let Some(snapshot) = cached.as_ref()
             && snapshot.mover == mover
-            && snapshot.mount == mount
+            && snapshot.skipped.iter().copied().eq(skipped.clone())
         {
-            return Arc::clone(&snapshot.bounds);
+            return Arc::clone(&snapshot.colliders);
         }
-        let bounds = self
+        let skipped: Vec<i64> = skipped.collect();
+        let colliders = self
             .members
             .iter()
             .inspect(|_| {
@@ -106,15 +152,20 @@ impl ActorColliders {
                 self.snapshot_visits
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             })
-            .filter(|(runtime, collider)| **runtime != mover && Some(collider.unique_id) != mount)
-            .filter_map(|(_, collider)| collider.bounds)
+            .filter(|(runtime, member)| **runtime != mover && !skipped.contains(&member.unique_id))
+            .filter_map(|(_, member)| member.collider)
             .collect();
         *cached = Some(Snapshot {
             mover,
-            mount,
-            bounds,
+            skipped,
+            colliders,
         });
-        Arc::clone(&cached.as_ref().expect("installed collider snapshot").bounds)
+        Arc::clone(
+            &cached
+                .as_ref()
+                .expect("installed collider snapshot")
+                .colliders,
+        )
     }
 
     /// Reports candidate membership independently of whether its size metadata is valid.

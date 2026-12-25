@@ -110,6 +110,14 @@ fn published(app: &mut App) -> Published {
         0,
         arena.uploaded_indirect_bytes.len() as u64,
     ));
+    buffers.push(crate::render_test_support::read_buffer(
+        device,
+        queue,
+        &arena.indirect_offset_buffer,
+        0,
+        arena.uploaded_indirect_bytes.len() as u64 / INDEXED_INDIRECT_BYTES
+            * crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES,
+    ));
     if let Some(cull) = world.get_resource::<GpuCull>() {
         buffers.extend(cull.publication_snapshot(device, queue));
     }
@@ -253,6 +261,7 @@ fn terrain_app(culling: bool, direct: bool, hardware: bool) -> Option<App> {
                 },
                 revision: index as u64 + 1,
                 quads: vec![[index as u32, 64]; 2].into_boxed_slice(),
+                translucent: 0,
                 colours: vec![
                     index as u8;
                     far_terrain::config::TILE_CELLS * far_terrain::config::TILE_CELLS * 4
@@ -288,6 +297,7 @@ fn recovery_table(hardware: bool) {
         ("packed chunk biome records", false, false),
         ("terrain identity vertex offsets", false, false),
         ("packed chunk indirect commands", false, false),
+        ("packed chunk indirect offsets", false, false),
         ("terrain cull storage", true, false),
         ("terrain cull records upload", true, false),
         ("terrain cull enabled upload", true, false),
@@ -302,7 +312,6 @@ fn recovery_table(hardware: bool) {
         ("terrain arena upload", false, false),
         ("terrain recovery biome upload", false, false),
         ("terrain indirect upload", false, false),
-        ("terrain transparent indirect upload", false, false),
         ("far terrain tile upload", false, false),
         ("far terrain mask upload", false, false),
         ("indexed terrain unit page", false, true),
@@ -504,11 +513,17 @@ fn reextracted_completed_payloads_recover_without_replaying_acknowledgements() {
         .insert_resource(render_scene::ChunkUploadBudget::new(0, 0));
     for _ in 0..2 {
         let world = app.world_mut();
-        let mut chunks = world.query::<&mut ChunkRenderInstance>();
-        for mut instance in chunks.iter_mut(world) {
+        let mut chunks = world.query::<(Entity, &mut ChunkRenderInstance)>();
+        let mut changed = Vec::new();
+        for (entity, mut instance) in chunks.iter_mut(world) {
             assert!(instance.token.is_some());
             assert_eq!(instance.publication_permit.as_ref().unwrap().stage(), None);
             instance.set_changed();
+            changed.push(entity);
+        }
+        let changes = world.resource::<render_scene::ChunkInstanceChanges>();
+        for entity in changed {
+            changes.mark(entity);
         }
         frame(&mut app);
         fail_transparent_growth(&mut app);

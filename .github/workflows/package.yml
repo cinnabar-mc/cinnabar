@@ -37,6 +37,8 @@ defaults:
 
 env:
   UPDATE_TRUSTED_KEYS: ${{ vars.UPDATE_TRUSTED_KEYS }}
+  # Cinnabar's Microsoft app registration; unset leaves account ownership checks out of the build.
+  CINNABAR_MSA_CLIENT_ID: ${{ vars.CINNABAR_MSA_CLIENT_ID }}
   # The build cache saves target/; keep compiler intermediates there, not in the shared build-dir.
   CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
   CARGO_TERM_COLOR: always
@@ -61,6 +63,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       ref: ${{ steps.release.outputs.ref }}
       commit: ${{ steps.release.outputs.commit }}
+      ios_runner: ${{ steps.release.outputs.ios_runner }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -185,7 +188,8 @@ jobs:
         run: |
           bin="$PWD/target/$CARGO_BUILD_TARGET/release"
           # Older source branches still build this helper; keep its cross-build output in bin.
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings DIST_CORE="$bin/bedrock-core" LOCAL_SERVER_OUT="$bin/bedrock-local-server"
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            DIST_CORE="$bin/bedrock-core" LOCAL_SERVER_OUT="$bin/bedrock-local-server" > "$RUNNER_TEMP/cargo-units.jsonl"
           # The runtime table packaging stages from, plus the prep-kit compiler.
           while read -r binary; do
             lipo "$bin/$binary" -verify_arch "${{ matrix.arch }}"
@@ -215,7 +219,7 @@ jobs:
           hdiutil detach "$mount"
           exit "$status"
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -228,8 +232,10 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -257,6 +263,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-macos-${{ matrix.arch }}
@@ -328,9 +336,11 @@ jobs:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            > "$RUNNER_TEMP/cargo-units.jsonl"
           pwsh -NoProfile -File "$GITHUB_WORKSPACE/release-tools/packaging/windows/build-installer.ps1" -Root "$CINNABAR_SOURCE_ROOT"
           mv .local/dist/windows-release/Cinnabar-*-x64.msi "$RUNNER_TEMP/$AUXILIARY_ASSET"
+          mv .local/dist/windows-release/Cinnabar-*-x64-machine.msi "$RUNNER_TEMP/$MACHINE_ASSET"
           mv .local/dist/windows-release/Cinnabar-*-x64-setup.exe "$RUNNER_TEMP/$RELEASE_ASSET"
       - name: Collect release symbols
         id: symbols
@@ -339,14 +349,19 @@ jobs:
           python "$GITHUB_WORKSPACE/release-tools/packaging/release-symbols.py" collect windows x86_64 \
             --version "${{ needs.prepare.outputs.version }}" --commit "${{ needs.prepare.outputs.commit }}" \
             --binaries target/release --out "$RUNNER_TEMP/$SYMBOLS_ASSET"
-      - name: Extract the MSI
+      - name: Extract the MSIs
         shell: pwsh
         run: |
-          $image = Join-Path $env:RUNNER_TEMP "msi-image"
-          $msi = Join-Path $env:RUNNER_TEMP $env:AUXILIARY_ASSET
-          & "$env:GITHUB_WORKSPACE/release-tools/packaging/windows/extract-msi.ps1" -Msi $msi -Out $image
-      - name: Check the MSI against the payload allowlist
-        run: bash "$GITHUB_WORKSPACE/release-tools/packaging/check-payload.sh" windows "$(cygpath -u "$RUNNER_TEMP")/msi-image"
+          foreach ($package in @(@{ Msi = $env:AUXILIARY_ASSET; Image = "msi-image" },
+                                 @{ Msi = $env:MACHINE_ASSET; Image = "machine-msi-image" })) {
+            & "$env:GITHUB_WORKSPACE/release-tools/packaging/windows/extract-msi.ps1" `
+              -Msi (Join-Path $env:RUNNER_TEMP $package.Msi) -Out (Join-Path $env:RUNNER_TEMP $package.Image)
+          }
+      - name: Check the MSIs against the payload allowlist
+        run: |
+          for image in msi-image machine-msi-image; do
+            bash "$GITHUB_WORKSPACE/release-tools/packaging/check-payload.sh" windows "$(cygpath -u "$RUNNER_TEMP")/$image"
+          done
       - name: Check the setup embeds the verified MSI
         shell: pwsh
         run: |
@@ -362,7 +377,7 @@ jobs:
             '/quiet', '/norestart', '/log', ('"' + $log + '"')) -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { Get-Content $log; throw "Setup layout failed: $($process.ExitCode)" }
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -375,8 +390,10 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -395,6 +412,7 @@ jobs:
           name: windows-x64
           path: |
             ${{ runner.temp }}/${{ env.AUXILIARY_ASSET }}
+            ${{ runner.temp }}/${{ env.MACHINE_ASSET }}
             ${{ runner.temp }}/${{ env.RELEASE_ASSET }}
           if-no-files-found: error
       - if: steps.symbols.outputs.archived == 'true'
@@ -406,6 +424,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-windows-x64
@@ -503,7 +523,8 @@ jobs:
           echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime" >> "$GITHUB_ENV"
       - name: Package
         run: |
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            > "$RUNNER_TEMP/cargo-units.jsonl"
           # The AppImage stages the stripped copies; their .debug files go only to the symbol archive.
           shipped="$RUNNER_TEMP/release-binaries"
           python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-symbols.py" split target/release "$shipped"
@@ -521,7 +542,7 @@ jobs:
           "./$RELEASE_ASSET" --appimage-extract > /dev/null
           bash "$GITHUB_WORKSPACE/release-tools/packaging/check-payload.sh" linux "$RUNNER_TEMP/squashfs-root"
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -534,8 +555,10 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -563,6 +586,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-linux-${{ matrix.arch }}
@@ -645,7 +670,7 @@ jobs:
   ios:
     name: iOS arm64 IPA
     needs: prepare
-    runs-on: macos-26
+    runs-on: ${{ needs.prepare.outputs.ios_runner }}
     timeout-minutes: 180
     env:
       CINNABAR_RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
@@ -688,7 +713,7 @@ jobs:
   release:
     name: Publish
     needs: [prepare, macos, windows, linux, android, ios]
-    if: ${{ github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v') }}
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -745,7 +770,7 @@ jobs:
           while IFS= read -r spec; do
             args+=(-artifact "$spec")
           done < <(python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" update-payloads \
-            "$base" "$GITHUB_WORKSPACE/source/dist" "$RUNNER_TEMP/update-payloads")
+            --source "$GITHUB_WORKSPACE/source" "$base" "$GITHUB_WORKSPACE/source/dist" "$RUNNER_TEMP/update-payloads")
           # The signer comes from the workflow revision, so older source branches still sign.
           # Packaged clients bake in this run number, which orders successive builds of one version.
           (cd "$GITHUB_WORKSPACE/release-tools" && cargo run --quiet --locked -p release-manifest -- \

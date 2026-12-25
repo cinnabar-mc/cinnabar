@@ -32,6 +32,10 @@ name = "chunk_costs"
 harness = false
 
 [[bench]]
+name = "collision_snapshots"
+harness = false
+
+[[bench]]
 name = "light_work"
 harness = false
 

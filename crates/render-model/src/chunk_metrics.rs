@@ -26,9 +26,6 @@ pub struct TransparentSortMetricsSnapshot {
 pub struct ModelWorkloadCount {
     pub model_ref_count: usize,
     pub model_draw_ref_count: usize,
-    /// Quad vertex-shader invocations avoided relative to the former fixed
-    /// 32-quad slot issued for every model ref.
-    pub legacy_fixed_slot_quad_invocations_avoided: usize,
 }
 
 /// Current resident and frustum-visible model workload published by the

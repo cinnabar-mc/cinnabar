@@ -141,8 +141,9 @@ impl WorldTouches {
                     ray_frames: self.ray_frames(sample.contact_id, sample.position),
                 }),
                 Some(TouchGesture::HoldEnded) => {
-                    self.holds
-                        .retain(|hold| hold.contact_id != sample.contact_id);
+                    self.holds.retain(|hold| {
+                        hold.contact_id != sample.contact_id || hold.action == Some(touch::ATTACK)
+                    });
                 }
                 _ => {}
             }
@@ -200,7 +201,9 @@ impl WorldTouches {
         self.pending.clear();
     }
 
-    /// Advances one finger by its sampled movement, measured in screen widths.
+    /// Advances one finger by its sampled movement, measured in screen widths. Returns whether that
+    /// movement turns the camera and any gesture it completed. A finger that is already breaking
+    /// blocks turns from its first movement; any other finger must first travel far enough.
     fn advance(
         &mut self,
         sample: &TouchContact,
@@ -211,7 +214,12 @@ impl WorldTouches {
             self.gestures.begin(sample.contact_id, now);
         }
         let step = sample.delta[0].hypot(sample.delta[1] * size[1] / size[0]);
-        self.gestures.advance(sample.contact_id, step, size[0], now)
+        let mining = step > 0.0
+            && self.holds.iter().any(|hold| {
+                hold.contact_id == sample.contact_id && hold.action == Some(touch::ATTACK)
+            });
+        let (turning, gesture) = self.gestures.advance(sample.contact_id, step, size[0], now);
+        (turning || mining, gesture)
     }
 
     /// Frames this finger's ray has been published at `position`; moving starts over.
@@ -526,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn dragging_looks_only_after_the_threshold_and_ends_a_hold() {
+    fn dragging_looks_only_after_the_threshold_and_ends_a_use_hold() {
         let mut world = WorldTouches::default();
         let (_, sample) = down(&mut world, [0.02, 0.0], 0, WorldTarget::Block);
         assert_eq!(sample.delta, [0.0; 2], "below the threshold");
@@ -546,10 +554,42 @@ mod tests {
         );
 
         let mut world = WorldTouches::default();
-        settle(&mut world, WorldTarget::Block);
-        down(&mut world, [0.0; 2], 400, WorldTarget::Block);
-        let (_, sample) = down(&mut world, [0.06, 0.0], 500, WorldTarget::Block);
+        settle(&mut world, WorldTarget::Actor);
+        down(&mut world, [0.0; 2], 400, WorldTarget::Actor);
+        let (_, sample) = down(&mut world, [0.06, 0.0], 500, WorldTarget::Actor);
         assert_eq!(sample.hit_id, Some(touch::LOOK_SURFACE), "the hold ended");
+    }
+
+    /// The camera holds still on the frame that chooses Attack, so the press breaks the block the
+    /// hold settled on. Later movement turns it at once and never ends the hold.
+    #[test]
+    fn a_mining_finger_turns_from_its_first_movement_after_choosing_attack() {
+        let mut world = WorldTouches::default();
+        settle(&mut world, WorldTarget::Block);
+        let (frame, sample) = down(&mut world, [0.01, 0.0], 400, WorldTarget::Block);
+        assert_eq!(frame.pressed, [touch::ATTACK]);
+        assert_eq!(frame.point, Some([0.6, 0.4]));
+        assert_eq!(sample.delta, [0.0; 2]);
+        for (delta, at) in [([0.01, 0.0], 416), ([0.06, 0.0], 433), ([0.01, 0.0], 450)] {
+            let (_, sample) = down(&mut world, delta, at, WorldTarget::Nothing);
+            assert_eq!((sample.hit_id, sample.delta), (Some(touch::ATTACK), delta));
+        }
+    }
+
+    #[test]
+    fn lifting_a_stationary_mining_finger_routes_its_final_motion_as_look() {
+        let mut world = WorldTouches::default();
+        settle(&mut world, WorldTarget::Block);
+        down(&mut world, [0.; 2], 400, WorldTarget::Block);
+        let mut lifted = vec![TouchContact {
+            delta: [0.01, 0.0],
+            ..moved([0.61, 0.4])
+        }];
+        let end = world.apply(&mut [], &mut lifted, ms(450), SIZE, WorldTarget::Block);
+        assert_eq!(end, WorldFrame::default());
+        assert_eq!(lifted.len(), 1);
+        assert_eq!(lifted[0].hit_id, Some(touch::LOOK_SURFACE));
+        assert_eq!(lifted[0].delta, [0.01, 0.0]);
     }
 
     /// Vertical travel counts in screen widths, so a tall screen does not turn sooner.

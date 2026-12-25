@@ -3,7 +3,6 @@ use sha2::{Digest, Sha256};
 use crate::AssetError;
 
 const LIGHT_REGISTRY_MAGIC: &[u8; 8] = b"LREG1001";
-const LEGACY_LIGHT_REGISTRY_PROTOCOL: u32 = 1001;
 const LIGHT_REGISTRY_HEADER_BYTES: usize = 48;
 const HASH_BYTES: usize = 32;
 const MAX_LIGHT_RECORDS: usize = 65_536;
@@ -50,23 +49,14 @@ impl LightProperties {
     }
 }
 
-/// Decodes a strict `LREG1001` artifact bound to the exact BREG bytes and state count.
-pub fn read_light_registry(
-    bytes: &[u8],
-    breg: &[u8],
-    expected_count: usize,
-) -> Result<Box<[LightProperties]>, AssetError> {
-    read_light_registry_for_protocol(bytes, breg, expected_count, LEGACY_LIGHT_REGISTRY_PROTOCOL)
-}
-
-/// Decodes a strict `LREG1001` carrier for one explicit wire protocol.
+/// Decodes a strict `LREG1001` carrier bound to the exact BREG bytes, state count and active protocol.
 pub fn read_light_registry_for_protocol(
     bytes: &[u8],
     breg: &[u8],
     expected_count: usize,
     expected_protocol: u32,
 ) -> Result<Box<[LightProperties]>, AssetError> {
-    if !matches!(expected_protocol, 1001 | 2225) {
+    if expected_protocol != crate::active_content_registry_protocol() {
         return Err(invalid("unsupported LREG1001 wire protocol"));
     }
     if expected_count > MAX_LIGHT_RECORDS {

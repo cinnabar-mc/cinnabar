@@ -128,7 +128,7 @@ impl ScreenInput<'_, '_> {
 
 /// One frame of the packages' screens: deliver the session data to every package and this
 /// frame's events to the screen owner, then publish what the owner committed. A refused
-/// template quarantines the owner.
+/// template quarantines the owner. Whether the presentation changed.
 #[allow(
     clippy::too_many_arguments,
     reason = "Player authority is borrowed separately from UI state."
@@ -142,7 +142,7 @@ pub(super) fn drive(
     cursor: Option<[f32; 2]>,
     focused: bool,
     input: &mut ScreenInput,
-) {
+) -> bool {
     let owner = runtime.hosts.screen_owner();
     let mut changes = Vec::new();
     let readers: Vec<usize> = (0..runtime.hosts.host_count())
@@ -175,14 +175,13 @@ pub(super) fn drive(
     let owner = runtime.hosts.screen_owner();
     set_owner(runtime, owner);
     let Some(owner) = owner else {
-        presentation.set_mod_screens(None);
         input.modifiers(false);
         input.buttons.clear();
         input.wheel.clear();
-        return;
+        return presentation.set_mod_screens(None);
     };
     let mut state = std::mem::take(&mut runtime.screens);
-    drive_owner(
+    let changed = drive_owner(
         runtime.hosts.host_mut(owner),
         &mut state,
         player_runtime,
@@ -194,6 +193,7 @@ pub(super) fn drive(
         input,
     );
     runtime.screens = state;
+    changed
 }
 
 /// Closes the departing owner's layout before any pending session notification.
@@ -212,7 +212,8 @@ fn set_owner(runtime: &mut ModRuntime, owner: Option<usize>) {
     runtime.screens.layout = None;
 }
 
-/// The screen owner's frame: its layout, input events and committed screens.
+/// The screen owner's frame: its layout, input events and committed screens. Whether the
+/// presentation changed, which input may do on any frame the screens are up.
 #[allow(
     clippy::too_many_arguments,
     reason = "Player authority is borrowed separately from UI state."
@@ -227,16 +228,17 @@ fn drive_owner(
     cursor: Option<[f32; 2]>,
     focused: bool,
     input: &mut ScreenInput,
-) {
+) -> bool {
     let Some(package) = host.package() else {
-        return;
+        return false;
     };
     let keys = package.keys.clone();
+    let mut changed = false;
     if !presentation
         .mod_ui()
         .mod_screens_match(&package.id, &package.files)
     {
-        publish(host, presentation);
+        changed |= publish(host, presentation);
     }
     if let Some(reason) = presentation.mod_ui().mod_screens_failure() {
         warn!("Cinnabar mod screens refused, mod quarantined: {reason}");
@@ -280,7 +282,7 @@ fn drive_owner(
     if let Err(error) = result {
         warn!("Cinnabar mod event refused: {error:#}");
     }
-    publish(host, presentation);
+    changed | up | publish(host, presentation)
 }
 
 /// The overlay's and view's hover, wheel, presses and secondary presses; returns whether the
@@ -528,11 +530,11 @@ fn key_code(name: &str) -> Option<KeyCode> {
     }
 }
 
-/// Hands the host's committed screens to the presentation; a stopped mod draws nothing.
-pub(super) fn publish(host: &ModHost, presentation: &mut UiPresentationRuntime) {
+/// Hands the host's committed screens to the presentation; a stopped mod draws nothing. Whether
+/// they changed.
+pub(super) fn publish(host: &ModHost, presentation: &mut UiPresentationRuntime) -> bool {
     let (Some(package), true) = (host.package(), host.is_active()) else {
-        presentation.set_mod_screens(None);
-        return;
+        return presentation.set_mod_screens(None);
     };
     let screens = host.screens();
     let files: &Arc<_> = &package.files;
@@ -543,7 +545,7 @@ pub(super) fn publish(host: &ModHost, presentation: &mut UiPresentationRuntime) 
         view: screens.view.as_ref(),
         focus: screens.focus.as_ref(),
         data: &screens.data,
-    }));
+    }))
 }
 
 #[cfg(test)]

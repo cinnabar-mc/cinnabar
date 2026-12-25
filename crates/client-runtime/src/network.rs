@@ -6,10 +6,9 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::{
     Deref, DerefMut, IntoScheduleConfigs, Query, Res, ResMut, Resource, Time, Update,
 };
-use bevy::render::view::ExtractedWindow;
+use bevy::render::view::window::{ExtractedWindow, acquire_deferred_swap_chains};
 use bevy::render::{
-    Extract, ExtractSchedule, Render, RenderApp, RenderSystems,
-    renderer::{RenderQueue, render_system},
+    Extract, ExtractSchedule, Render, RenderApp, RenderSystems, renderer::render_system,
 };
 use std::{collections::VecDeque, path::PathBuf};
 
@@ -60,6 +59,15 @@ impl<P: Send + Sync + 'static> NetworkHandle<P> {
         let mut handle = Self::from(inner);
         handle.core_socket_dir = Some(socket_dir);
         handle
+    }
+
+    /// Whether a live session's worker exited and every control it sent has been taken.
+    /// An idle handle has no worker, though its channels are closed too.
+    pub fn worker_ended(&mut self) -> bool {
+        let live = self.core_socket_dir.is_some();
+        let controls = self.inner.control_events_mut();
+        // Closed first: a control sent before the close is then still counted.
+        live && controls.is_closed() && controls.is_empty()
     }
 
     /// Binds event processing to this session's captured diagnostic attempt.
@@ -182,6 +190,7 @@ pub(crate) fn trace_presented_frames(app: &mut App) {
                 Render,
                 finish_leave_preparation
                     .after(RenderSystems::Prepare)
+                    .before(acquire_deferred_swap_chains)
                     .before(RenderSystems::Render),
             )
             .add_systems(
@@ -251,7 +260,7 @@ fn trace_frame_presented(
     frames: Option<Res<FrameCount>>,
     windows: Query<&ExtractedWindow>,
     held: Res<HeldSwapChains>,
-    queue: Res<RenderQueue>,
+    completion: render::FrameCompletion,
     mut pending: ResMut<PresentedJoin>,
     content: Option<Res<render::UiFrameContent>>,
 ) {
@@ -268,7 +277,7 @@ fn trace_frame_presented(
         let leave = std::mem::take(&mut pending.leave);
         let hidden = pending.hidden;
         leave.mark("menu_submitted");
-        queue.on_submitted_work_done(move || {
+        completion.on_frame_complete(move || {
             leave.mark("gpu_retirement_fence");
             leave.menu_completed(hidden);
         });
@@ -281,7 +290,7 @@ fn trace_frame_presented(
         } else {
             "first_world_presented"
         };
-        queue.on_submitted_work_done(move || profile.finish(stage));
+        completion.on_frame_complete(move || profile.finish(stage));
     }
 }
 

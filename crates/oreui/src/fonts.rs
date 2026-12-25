@@ -1,4 +1,4 @@
-//! Shipped compiled faces used by OreUI's semantic text styles.
+//! Shipped compiled faces: OreUI's semantic text styles and the JSON-UI `smooth` face.
 
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path, sync::Arc};
 
@@ -11,20 +11,28 @@ use ui::oreui_theme::OreUiFont;
 /// Faces map only their own ranges, so none attach without the shared Sans fallback.
 pub fn install(base: Arc<RuntimeFontCatalog>, compiled_dir: &Path) -> Arc<RuntimeFontCatalog> {
     let mut combined = (*base).clone();
-    // Faces decode concurrently but attach in `ALL` order, keeping page indices deterministic.
+    // Faces decode concurrently but attach in list order, keeping page indices deterministic.
     let (fallback, loaded) = std::thread::scope(|scope| {
-        let loads = OreUiFont::ALL.map(|face| {
-            let path = compiled_dir.join(face.carrier().output);
-            scope.spawn(move || {
-                let font = load(face, &path);
-                (face, path, font)
+        let loads: Vec<_> = OreUiFont::ALL
+            .iter()
+            .map(|face| face.carrier())
+            .chain([&carriers::FONT_SMOOTH])
+            .map(|carrier| {
+                let path = compiled_dir.join(carrier.output);
+                scope.spawn(move || {
+                    let font = load_bundle(carrier, &path);
+                    (carrier, path, font)
+                })
             })
-        });
+            .collect();
         let fallback = shared_fallback(&mut combined, compiled_dir);
-        let loaded = loads.map(|load| {
-            load.join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        });
+        let loaded: Vec<_> = loads
+            .into_iter()
+            .map(|load| {
+                load.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect();
         (fallback, loaded)
     });
     let fallback = match fallback {
@@ -37,10 +45,11 @@ pub fn install(base: Arc<RuntimeFontCatalog>, compiled_dir: &Path) -> Arc<Runtim
         }
     };
     let mut installed = 0;
-    for (face, path, font) in loaded {
+    for (carrier, path, font) in loaded {
+        let name = carrier.font_face.unwrap().name;
         match font.and_then(|(font, sizes)| {
             combined
-                .with_named_face(face.name(), &font, &sizes, Some(&fallback))
+                .with_named_face(name, &font, &sizes, Some(&fallback))
                 .map_err(|e| e.to_string())
         }) {
             Ok(font) => {
@@ -48,10 +57,9 @@ pub fn install(base: Arc<RuntimeFontCatalog>, compiled_dir: &Path) -> Arc<Runtim
                 installed += 1;
             }
             Err(reason) => tracing::warn!(
-                "{} unavailable at {} ({reason}); using default font; rebuild with make {}-assets",
-                face.name(),
+                "{name} unavailable at {} ({reason}); using default font; rebuild with make {}-assets",
                 path.display(),
-                face.carrier().name
+                carrier.name
             ),
         }
     }
@@ -103,12 +111,12 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Returns the face's distance field and its exact small sizes, validated against the pinned
 /// source manifest.
-fn load(
-    face: OreUiFont,
+fn load_bundle(
+    carrier: &carriers::Carrier,
     path: &Path,
 ) -> Result<(RuntimeFontCatalog, BTreeMap<u32, RuntimeFontCatalog>), String> {
     let bytes = read_bounded(path)?;
-    let profile = face.carrier().font_face.unwrap();
+    let profile = carrier.font_face.unwrap();
     let manifest = assets::canonical_source_manifest_sha256(profile.manifest);
     let spacing = shipped_spacing(profile)?;
     let (mut font, mut sizes) = (None, BTreeMap::new());

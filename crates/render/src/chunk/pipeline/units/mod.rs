@@ -1,4 +1,4 @@
-//! CPU-selected direct terrain batches. Transparency and Enhanced keep their existing paths.
+//! CPU-selected direct terrain batches. Transparency keeps its existing path.
 
 mod buffers;
 pub(in crate::chunk) mod commands;
@@ -7,6 +7,8 @@ mod prepare;
 pub(in crate::chunk) mod sources;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod turning_tests;
 
 use render_model::terrain_units::{
     IndexedUnitPage, QUADS_PER_UNIT, UNITS_PER_INSTANCE, VisibleTerrainUnit,
@@ -63,6 +65,10 @@ struct UnitStream {
     fallback: Vec<VisibleTerrainUnit>,
     pages: Vec<UnitPage>,
     padded_quads: u64,
+    /// Solid and cutout sections nearest first, and the eye block they were ordered for. A frame
+    /// that does not use the order clears `near_eye`, so source changes it missed rebuild it.
+    near: Vec<Entity>,
+    near_eye: Option<[i64; 3]>,
 }
 
 #[cfg(test)]

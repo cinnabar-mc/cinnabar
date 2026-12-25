@@ -2,7 +2,7 @@
 
 use bevy::prelude::IntoScheduleConfigs;
 mod frame_time;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 mod gpu;
 mod wait;
 
@@ -20,7 +20,11 @@ use bevy::{
 use bevy::{
     ecs::schedule::MainThreadExecutor,
     prelude::{App, Plugin, Res, Resource, World},
-    render::{Render, RenderApp, RenderSystems, pipelined_rendering::RenderExtractApp},
+    render::{
+        Render, RenderApp, RenderSystems,
+        pipelined_rendering::RenderExtractApp,
+        renderer::{FrameTailOnRenderThread, RenderFrameTail},
+    },
 };
 use render_model::{Cadence, FrameRate};
 
@@ -42,7 +46,7 @@ const MEDIAN: usize = HISTORY / 2;
 /// background windows check less often.
 const SERVICE_SLICE: Duration = Duration::from_millis(1);
 const BACKGROUND_SERVICE_SLICE: Duration = Duration::from_millis(4);
-/// Spin before a focused deadline: starts here, then covers recent sleep overshoot.
+/// Spin before a focused desktop deadline: starts here, then covers recent sleep overshoot.
 const INITIAL_SPIN: Duration = Duration::from_micros(200);
 const MIN_SPIN: Duration = Duration::from_micros(50);
 const MAX_SPIN: Duration = Duration::from_micros(500);
@@ -61,7 +65,7 @@ use crate::{FrameEnd, FrameStart};
 pub struct FramePacing {
     /// At most one frame samples input per slot of this rate; `None` paces on rendering alone.
     pub rate: Option<FrameRate>,
-    /// Spins briefly before each deadline for precision; only worth a core while focused.
+    /// Spins briefly before each desktop deadline for precision; only worth a core while focused.
     pub precise: bool,
     /// Display-synchronized presentation owns GPU backpressure instead of queue prediction.
     pub display_sync: bool,
@@ -71,7 +75,7 @@ pub struct FramePacing {
 pub(crate) trait PacingClock: Send + Sync + 'static {
     fn now(&self) -> Instant;
     /// Blocks until `deadline` or until `done` returns true; `done` also runs main-thread tasks.
-    /// `precise` permits a short spin so the wake lands on the deadline.
+    /// `precise` permits a short spin on desktop so the wake lands on the deadline.
     fn wait_until(&self, deadline: Instant, precise: bool, done: &mut dyn FnMut() -> bool);
 }
 
@@ -151,14 +155,21 @@ fn nth_largest(samples: &[Duration], skipped: usize) -> Duration {
     largest[skipped]
 }
 
+/// The spin a focused wait ends with. Phones never spin: a busy core heats a device that
+/// throttles, to save at most one late timer wake.
+const fn focused_spin(mobile: bool, measured: Duration) -> Duration {
+    if mobile { Duration::ZERO } else { measured }
+}
+
 impl PacingClock for SystemClock {
     fn now(&self) -> Instant {
         Instant::now()
     }
 
     fn wait_until(&self, deadline: Instant, precise: bool, done: &mut dyn FnMut() -> bool) {
+        let mobile = cfg!(any(target_os = "android", target_os = "ios"));
         let (spin, slice) = if precise {
-            (self.spin(), SERVICE_SLICE)
+            (focused_spin(mobile, self.spin()), SERVICE_SLICE)
         } else {
             (Duration::ZERO, BACKGROUND_SERVICE_SLICE)
         };
@@ -214,10 +225,9 @@ impl History {
         if self.len < MIN_SAMPLES {
             return None;
         }
-        let mut sorted = self.samples;
-        let sorted = &mut sorted[..self.len];
-        sorted.sort_unstable();
-        Some(sorted[rank * self.len / HISTORY])
+        let mut samples = self.samples;
+        let (_, sample, _) = samples[..self.len].select_nth_unstable(rank * self.len / HISTORY);
+        Some(*sample)
     }
 }
 
@@ -226,6 +236,8 @@ impl History {
 struct PacingModel {
     main: History,
     render: History,
+    /// Render time without drawable waits, read only by the GPU queue model.
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     render_work: History,
 }
 
@@ -243,14 +255,16 @@ impl PacingModel {
 #[derive(Debug, Default)]
 struct PacerState {
     model: PacingModel,
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     gpu: gpu::GpuPacing,
     rendering: u64,
     /// When the current update began, sampling input.
     update_started: Option<Instant>,
     /// When the render thread began its current frame.
     render_started: Option<Instant>,
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     surface_started: Option<Instant>,
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     surface_elapsed: Duration,
     /// Frames handed to the render thread and frames it has finished; it renders them in order.
     handed: u64,
@@ -301,7 +315,7 @@ impl InputPacer {
         let mut state = self.state();
         let at = self.nanos(state.update_started.unwrap_or_else(|| self.clock.now()));
         state.precise = pacing.precise;
-        #[cfg(any(target_os = "macos", test))]
+        #[cfg(any(target_os = "macos", target_os = "windows", test))]
         state.gpu.set_display_sync(pacing.display_sync);
         state.cadence = pacing.rate.map(|rate| {
             let mut cadence = match state.cadence {
@@ -317,15 +331,20 @@ impl InputPacer {
         let mut state = self.state();
         state.rendering += 1;
         state.render_started = Some(self.clock.now());
-        state.surface_elapsed = Duration::ZERO;
+        #[cfg(any(target_os = "macos", target_os = "windows", test))]
+        {
+            state.surface_elapsed = Duration::ZERO;
+        }
     }
 
     /// Separates drawable backpressure from CPU work needed to feed the GPU.
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn surface_started(&self) {
         self.state().surface_started = Some(self.clock.now());
     }
 
-    /// Accounts for surface preparation without retaining it as GPU feeding work.
+    /// Accounts for surface acquisition without retaining it as GPU feeding work.
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     fn surface_finished(&self) {
         let now = self.clock.now();
         let mut state = self.state();
@@ -335,7 +354,7 @@ impl InputPacer {
     }
 
     /// Predicts queue completion for a submission, without waiting on the GPU.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn gpu_submitted(&self) -> u64 {
         let mut state = self.state();
         let frame = state.rendering;
@@ -348,14 +367,46 @@ impl InputPacer {
         self.state().gpu.complete(submission, end, elapsed);
     }
 
+    /// Whether render completion may delay input, and so needs GPU feedback.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// The render frame now recording, for feedback that identifies frames, not submissions.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn rendering_frame(&self) -> u64 {
+        self.state().rendering
+    }
+
+    /// Corrects the queue prediction with the measured end of render frame `frame`.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn gpu_frame_completed(&self, frame: u64, end: Instant, elapsed: Duration) {
+        self.state().gpu.complete_frame(frame, end, elapsed);
+    }
+
+    /// Records the CPU work feeding the GPU, through the frame's submission and without drawable
+    /// waits, for the GPU queue model.
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
+    fn render_work_finished(&self) {
+        let now = self.clock.now();
+        let mut state = self.state();
+        if let Some(started) = state.render_started {
+            let work = now
+                .saturating_duration_since(started)
+                .saturating_sub(state.surface_elapsed);
+            state.model.render_work.record(work);
+        }
+    }
+
     fn render_finished(&self) {
         let now = self.clock.now();
         let mut state = self.state();
         if let Some(started) = state.render_started.take() {
-            let elapsed = now.saturating_duration_since(started);
-            let work = elapsed.saturating_sub(state.surface_elapsed);
-            state.model.render.record(elapsed);
-            state.model.render_work.record(work);
+            state
+                .model
+                .render
+                .record(now.saturating_duration_since(started));
             state.finished += 1;
         }
     }
@@ -368,7 +419,11 @@ impl InputPacer {
         inner: &mut dyn FnMut(&mut World, &mut World),
     ) {
         let ready = self.clock.now();
-        inner(main, render);
+        {
+            #[cfg(feature = "tracy")]
+            let _span = bevy::log::info_span!("render.extract_handoff_callback").entered();
+            inner(main, render);
+        }
         let handed = self.clock.now();
         self.prepare_wait(*main.resource::<FramePacing>());
         let (update_started, delay, handed_frame, cadence, precise, gpu_ready) = {
@@ -384,12 +439,12 @@ impl InputPacer {
             let cadence = state
                 .cadence
                 .map(|cadence| self.instant(cadence.next_admission_nanos()));
-            #[cfg(any(target_os = "macos", test))]
+            #[cfg(any(target_os = "macos", target_os = "windows", test))]
             let gpu_ready = self
                 .enabled
                 .then(|| state.gpu.deadline(state.handed, handed, &state.model))
                 .flatten();
-            #[cfg(not(any(target_os = "macos", test)))]
+            #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
             let gpu_ready: Option<Instant> = None;
             (
                 update_started,
@@ -401,6 +456,13 @@ impl InputPacer {
             )
         };
         let profiler = main.get_resource::<RuntimeStageProfiler>().cloned();
+        if let Some(profiler) = &profiler {
+            profiler.record(
+                RuntimeStage::RenderHandoff,
+                ready,
+                handed.saturating_duration_since(ready),
+            );
+        }
         if let (Some(profiler), Some(started)) = (&profiler, update_started) {
             profiler.record(
                 RuntimeStage::InputAge,
@@ -511,7 +573,7 @@ impl InputPacingPlugin {
         if let Some(pacer) = &self.pacer {
             return pacer.clone();
         }
-        let enabled = env_compat::var_os(PACING_ENV).is_none_or(|value| value != "0");
+        let enabled = std::env::var_os(PACING_ENV).is_none_or(|value| value != "0");
         InputPacer::new(Arc::new(SystemClock::new()), enabled)
     }
 }
@@ -541,15 +603,24 @@ impl Plugin for InputPacingPlugin {
                 (
                     mark_render_start.before(RenderSystems::ExtractCommands),
                     mark_render_end.in_set(RenderSystems::PostCleanup),
-                    (
-                        mark_surface_start.before(bevy::render::view::window::prepare_windows),
-                        mark_surface_end.after(bevy::render::view::window::prepare_windows),
-                    )
-                        .in_set(RenderSystems::PrepareViews),
                 ),
             );
+            // Only the GPU queue model separates drawable waits from render work.
+            #[cfg(any(target_os = "macos", target_os = "windows", test))]
+            crate::swap_chain::time_acquisition(render_app, mark_surface_start, mark_surface_end);
+            #[cfg(any(target_os = "macos", target_os = "windows", test))]
+            track_feeding_work(render_app.world_mut());
         }
     }
+}
+
+/// Ends each frame's feeding work once the frame is submitted, before its poll waits on the GPU.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn track_feeding_work(render_world: &mut World) {
+    let pacer = render_world.resource::<InputPacer>().clone();
+    render_world
+        .get_resource_or_init::<crate::device_poll::FrameSubmitted>()
+        .subscribe(move || pacer.render_work_finished());
 }
 
 fn mark_update_start(pacer: Res<InputPacer>) {
@@ -566,14 +637,28 @@ fn mark_render_start(pacer: Res<InputPacer>) {
     pacer.render_started();
 }
 
-fn mark_render_end(pacer: Res<InputPacer>) {
-    pacer.render_finished();
+/// Marks the frame rendered once its submission and backpressure are done, so pacing counts the
+/// render frame tail's work and waits.
+fn mark_render_end(
+    pacer: Res<InputPacer>,
+    tail: Option<Res<RenderFrameTail>>,
+    on_render_thread: Option<Res<FrameTailOnRenderThread>>,
+) {
+    match tail.filter(|_| on_render_thread.is_some()) {
+        Some(tail) => {
+            let pacer = pacer.clone();
+            tail.defer(move || pacer.render_finished());
+        }
+        None => pacer.render_finished(),
+    }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn mark_surface_start(pacer: Res<InputPacer>) {
     pacer.surface_started();
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn mark_surface_end(pacer: Res<InputPacer>) {
     pacer.surface_finished();
 }

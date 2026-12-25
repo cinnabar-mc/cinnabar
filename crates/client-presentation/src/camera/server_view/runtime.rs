@@ -10,6 +10,7 @@ use protocol::{
     CameraShakeEvent, CameraShakeType, CameraSpline,
 };
 use semantic_input::PerspectiveMode;
+use session_scope::SessionScoped;
 
 use super::{
     fade::FadeState,
@@ -200,8 +201,19 @@ pub struct ServerCameraView {
     skips: ServerCameraSkips,
     last_sequence: u64,
     seen_resets: u64,
-    session_generation: Option<u64>,
     camera_reanchor_epoch: u64,
+}
+
+impl SessionScoped for ServerCameraView {
+    /// Counters and the reanchor epoch keep rising, so consumers see the server's camera go.
+    fn next_session(&mut self) -> Self {
+        Self {
+            skips: self.skips,
+            seen_resets: self.seen_resets,
+            camera_reanchor_epoch: self.camera_reanchor_epoch.wrapping_add(1),
+            ..Self::default()
+        }
+    }
 }
 
 impl ServerCameraView {
@@ -220,22 +232,6 @@ impl ServerCameraView {
         self.camera_reanchor_epoch
     }
 
-    /// Binds the first session and drops all server-owned state when a new session replaces it.
-    pub fn observe_session(&mut self, session_generation: u64) {
-        if self
-            .session_generation
-            .is_some_and(|previous| previous != session_generation)
-        {
-            *self = Self {
-                skips: self.skips,
-                seen_resets: self.seen_resets,
-                camera_reanchor_epoch: self.camera_reanchor_epoch.wrapping_add(1),
-                ..Self::default()
-            };
-        }
-        self.session_generation = Some(session_generation);
-    }
-
     /// Restarts sequence tracking and restores the player camera after an instruction reset.
     pub fn observe_resets(&mut self, resets: u64) {
         if resets != self.seen_resets {
@@ -252,7 +248,6 @@ impl ServerCameraView {
             overrides: vec![PresetOverrides::default(); self.presets.len()],
             skips: self.skips,
             seen_resets: self.seen_resets,
-            session_generation: self.session_generation,
             camera_reanchor_epoch: self.camera_reanchor_epoch.wrapping_add(1),
             ..Self::default()
         };
@@ -267,6 +262,11 @@ impl ServerCameraView {
     #[must_use]
     pub fn has_pose_override(&self) -> bool {
         self.pose.is_some()
+    }
+
+    /// Whether a server pose or entity attachment owns the view.
+    pub fn controls_view_pose(&self) -> bool {
+        self.has_pose_override() || self.active_attachment().is_some()
     }
 
     #[must_use]
@@ -921,7 +921,7 @@ fn axis(explicit: Option<f32>, preset: Option<f32>, current: f32) -> f32 {
 }
 
 /// Converts Bedrock yaw and pitch into the render camera axes.
-pub(super) fn bedrock_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
+pub(in crate::camera) fn bedrock_rotation(yaw_degrees: f32, pitch_degrees: f32) -> Quat {
     Quat::from_euler(
         EulerRot::YXZ,
         (180.0 - yaw_degrees).to_radians(),

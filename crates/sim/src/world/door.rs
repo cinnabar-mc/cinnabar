@@ -84,6 +84,11 @@ impl PaletteWorld<'_> {
                 // its piston is not found from two cells away; the halo stays unwidened.
                 return self.piston_arm_collision(position, physics);
             }
+            if physics.selection_context == SelectionContext::MovingBlock {
+                return Ok(self
+                    .moving_block_collision(position)
+                    .map_or(Cow::Borrowed(&[][..]), |shape| Cow::Owned(vec![shape])));
+            }
             return Ok(Cow::Borrowed(&physics.shapes));
         };
         let offset = Vec3::new(position[0] as f64, position[1] as f64, position[2] as f64);

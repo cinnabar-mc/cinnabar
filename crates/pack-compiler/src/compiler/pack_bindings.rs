@@ -103,7 +103,9 @@ pub(super) fn retain(
     let sizes = sources
         .values()
         .filter_map(|source| {
-            let size = image::image_dimensions(root.join(source.raster.as_ref())).ok()?;
+            let size =
+                pack_compile_input::image::texture_dimensions(&root.join(source.raster.as_ref()))
+                    .ok()?;
             Some((source.raster.clone(), [size.0, size.1]))
         })
         .collect::<Vec<_>>();

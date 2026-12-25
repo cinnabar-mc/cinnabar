@@ -182,7 +182,7 @@ fn respawn_anchor_carried_cube_preserves_six_pack_faces_including_animated_top()
     let id = BlockVisualId(record.sequential_id);
     assert!(blocks.is_carried_cube(&world, id));
     let tiles = blocks
-        .carried_cube_tiles(directory.path(), id)
+        .carried_cube_tiles(directory.path(), id, None)
         .unwrap()
         .expect("the held anchor has a six-face cube sheet");
     for face in BlockFace::ALL {
@@ -207,7 +207,7 @@ fn respawn_anchor_short_arrays_fall_back_to_first_face_and_scalar_overrides_surv
         json!(["textures/blocks/side0", "textures/blocks/side1"]);
     fs::write(catalog, document.to_string()).unwrap();
     let world = world(directory.path(), &records, &lights, protocol);
-    let pack = read_pack(directory.path()).unwrap();
+    let pack = pack_compile_input::read_pack(directory.path()).unwrap();
     for record in records
         .iter()
         .filter(|r| pack_compile_input::respawn_anchor::is_record(r))
@@ -338,7 +338,7 @@ fn respawn_anchor_partial_flipbooks_keep_unanimated_charges_drawable() {
                 let anchor = world.resolve(NetworkIdMode::Sequential, record.sequential_id);
                 assert_eq!(anchor.kind(), VisualKind::Cube);
                 let faces = blocks
-                    .carried_cube_tiles(directory.path(), BlockVisualId(record.sequential_id))
+                    .carried_cube_tiles(directory.path(), BlockVisualId(record.sequential_id), None)
                     .unwrap()
                     .expect("each anchor strip layout retains its carried cube sheet");
                 let expected_top = if charge == 0 {
@@ -407,7 +407,11 @@ fn respawn_anchor_carried_strips_preserve_first_faces_at_pack_resolutions() {
                 {
                     assert!(blocks.is_carried_cube(&world, BlockVisualId(record.sequential_id)));
                     let tiles = blocks
-                        .carried_cube_tiles(directory.path(), BlockVisualId(record.sequential_id))
+                        .carried_cube_tiles(
+                            directory.path(),
+                            BlockVisualId(record.sequential_id),
+                            None,
+                        )
                         .unwrap()
                         .expect("supported strip layouts retain their cube sheet");
                     let expected = if pack_compile_input::respawn_anchor::charge(record) == Some(0)

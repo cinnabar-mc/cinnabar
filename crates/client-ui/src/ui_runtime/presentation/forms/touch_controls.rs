@@ -43,9 +43,19 @@ const UTILITY_ACTIONS: &[(&str, u16)] = &[
     ("dismiss_utilities", touch::DISMISS_UTILITIES),
 ];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct TouchOpacityPercent(u8);
+
+impl Default for TouchOpacityPercent {
+    fn default() -> Self {
+        Self(ui::DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT)
+    }
+}
+
 #[derive(Default)]
 pub(in super::super) struct TouchControls {
     enabled: bool,
+    opacity: TouchOpacityPercent,
     mode: TouchControlMode,
     utilities_open: bool,
     debug_toggle_pending: bool,
@@ -61,8 +71,6 @@ pub(in super::super) struct TouchControls {
     /// a build that paints neither leaves none.
     frame: Option<EngineFrame>,
     pub(super) hud: Option<EngineFrame>,
-    /// Session that produced the retained HUD input geometry.
-    pub(super) hud_session: Option<u64>,
     /// The stick knob's drag key and size from the last overlay paint.
     knob: Option<(String, [f64; 2])>,
     /// Held contacts, which press their controls and move the stick's knob.
@@ -89,7 +97,6 @@ impl TouchControls {
     pub(super) fn begin_frame(&mut self) {
         self.frame = None;
         self.hud = None;
-        self.hud_session = None;
     }
 }
 
@@ -106,19 +113,35 @@ impl UiPresentationRuntime {
         self.screens.touch.enabled
     }
 
+    /// Sets on-screen touch control opacity as a bounded percentage (`15..=100`).
+    pub(super) fn set_touch_controls_opacity(&mut self, percent: u8) -> bool {
+        let opacity = TouchOpacityPercent(percent.clamp(
+            ui::MIN_TOUCH_CONTROLS_OPACITY_PERCENT,
+            ui::MAX_TOUCH_CONTROLS_OPACITY_PERCENT,
+        ));
+        if self.screens.touch.opacity == opacity {
+            return false;
+        }
+        self.screens.touch.opacity = opacity;
+        true
+    }
+
     /// The touch control mode the overlay and world gestures follow.
     pub fn touch_control_mode(&self) -> TouchControlMode {
         self.screens.touch.mode
     }
 
     /// Selects the controls the touch overlay shows; measured geometry follows the new set.
-    pub fn set_touch_control_mode(&mut self, mode: TouchControlMode) {
+    /// Whether the mode changed.
+    pub fn set_touch_control_mode(&mut self, mode: TouchControlMode) -> bool {
         let state = &mut self.screens.touch;
-        if state.mode != mode {
-            state.mode = mode;
-            state.base_viewport = None;
-            state.editor_viewport = None;
+        if state.mode == mode {
+            return false;
         }
+        state.mode = mode;
+        state.base_viewport = None;
+        state.editor_viewport = None;
+        true
     }
 
     /// Whether the touch mode replaces the crosshair with interacting where the finger is.
@@ -127,8 +150,13 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) {
+    /// Replaces the held contacts. Whether any was added, lifted or moved.
+    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) -> bool {
+        if self.screens.touch.contacts == contacts {
+            return false;
+        }
         self.screens.touch.contacts = contacts;
+        true
     }
 
     /// The control under a normalized `position` in a `window` of logical pixels: a hotbar slot,
@@ -238,7 +266,7 @@ impl UiPresentationRuntime {
         );
         data.set_global(
             "#touch_debug_overlay_active",
-            Scalar::Bool(self.debug_lines.is_some()),
+            Scalar::Bool(self.debug.debug_lines.is_some()),
         );
         data.set_global(
             "#touch_player_list_active",
@@ -264,15 +292,16 @@ impl UiPresentationRuntime {
         let translate = |key: &str| runtime.translation(key);
         let language = runtime.text_generation();
         let mut paint = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
             language,
-            now: self.menu_seconds,
+            // The layout has no animations, so it paints alike until an input changes.
+            now: 0.0,
             nodes,
             next,
             renderers: &mut [],
@@ -331,8 +360,10 @@ impl UiPresentationRuntime {
         }
         utilities::place_dropdown(state.base.as_ref(), &mut view, &scales, content, px);
         let screen = &mut state.screen;
+        let opacity = f32::from(state.opacity.0) / 100.0;
         let art = ScreenArt {
             view: Some(&view),
+            opacity_scale: (opacity < 1.0).then_some(opacity),
             ..ScreenArt::default()
         };
         state.frame = renderer.draw(art, &mut paint, |env, root| {

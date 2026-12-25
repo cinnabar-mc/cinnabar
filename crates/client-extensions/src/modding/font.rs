@@ -115,6 +115,7 @@ fn rasterize_at(bytes: &[u8], raster_scale: u32) -> Result<RuntimeFontCatalog, S
             }
         }
         cells.push(CellGlyph {
+            authored: true,
             codepoint,
             size,
             rgba8: rgba8.into(),

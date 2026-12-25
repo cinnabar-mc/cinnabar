@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use far_terrain::{SurfaceCell, SurfaceScan, SurfaceSlice};
+use far_terrain::{SurfaceScan, SurfaceSlice};
 
 /// One policy for all active and retiring sessions. Source snapshots and immutable asset
 /// registries stay with producers; workers receive bounded copies of relevant terrain only.
@@ -29,10 +29,9 @@ pub(super) struct Policy {
     pub(super) slice_bytes: usize,
 }
 
-/// Fixed reservation also covers encoder output (at most a stored deflate block per plane),
-/// channel nodes, Arc headers and context/continuation metadata, with conservative padding.
-pub(super) const JOB_OVERHEAD: usize =
-    size_of::<SurfaceScan>() + 4 * size_of::<SurfaceCell>() * far_terrain::COLUMN_CELLS + 4096;
+/// Fixed reservation also covers the summary and its encoding, channel nodes, Arc headers and
+/// context/continuation metadata, with conservative padding.
+pub(super) const JOB_OVERHEAD: usize = size_of::<SurfaceScan>() + SurfaceScan::OUTPUT_BYTES + 4096;
 
 const _: () = assert!(POLICY.slice_bytes >= SurfaceSlice::MIN_BYTES);
 const _: () = assert!(POLICY.bytes >= POLICY.slice_bytes + JOB_OVERHEAD);

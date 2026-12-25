@@ -2,8 +2,9 @@
 use super::*;
 
 /// Tick and controller identities are implicit in the owning completed frame.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Key {
+    revision: Option<(u64, PresentationRevision)>,
     alpha: Option<u32>,
     camera: [u32; 5],
     swing: Option<u32>,
@@ -11,11 +12,57 @@ pub(super) struct Key {
     legacy: bool,
     color: [u32; 4],
     hurt: bool,
+    /// Burning state and fire clock, while the fire tint shows.
+    fire: Option<(bool, Option<u32>)>,
     skin: bool,
     skin_tick: Option<u64>,
 }
 
 impl Key {
+    /// Only frame time may differ within a remote player's sampling interval, and the camera
+    /// when the previous sample never read it.
+    fn accepts(&self, previous: &Self, camera_read: bool, evaluator: &Evaluator<'_>) -> bool {
+        if self == previous {
+            return true;
+        }
+        let (Some(alpha), Some(last)) = (self.alpha, previous.alpha) else {
+            return false;
+        };
+        let (alpha, previous_alpha) = (f32::from_bits(alpha), f32::from_bits(last));
+        if alpha < previous_alpha || alpha >= 1.0 {
+            return false;
+        }
+        let position = evaluator.actor.position();
+        let camera = evaluator.context.camera_position;
+        let distance_squared = (0..3)
+            .map(|axis| (position[axis] - camera[axis]).powi(2))
+            .sum::<f32>();
+        let interval = if !distance_squared.is_finite() {
+            return false;
+        } else if distance_squared > 80.0 * 80.0 {
+            0.066
+        } else if distance_squared > 48.0 * 48.0 {
+            0.033
+        } else if distance_squared > 24.0 * 24.0 {
+            0.016
+        } else if distance_squared > 16.0 * 16.0 {
+            0.008
+        } else {
+            0.0035
+        };
+        let elapsed = (alpha - previous_alpha) * ANIMATION_TICK_SECONDS;
+        elapsed < interval
+            && Self {
+                alpha: previous.alpha,
+                camera: if camera_read {
+                    self.camera
+                } else {
+                    previous.camera
+                },
+                ..*self
+            } == *previous
+    }
+
     /// Includes frame time only for paths whose sampling control flow depends on it.
     pub(super) fn new(
         evaluator: &Evaluator<'_>,
@@ -23,11 +70,13 @@ impl Key {
         motion: bool,
         swing: Option<f32>,
         skin: bool,
+        revision: Option<(u64, PresentationRevision)>,
     ) -> Self {
         let context = evaluator.context;
         Self {
+            revision,
             alpha: (state.samples_render_frames || motion).then_some(context.frame_alpha.to_bits()),
-            camera: if state.samples_camera_poses {
+            camera: if revision.is_some() || state.samples_camera_poses {
                 [
                     context.camera_rotation[0],
                     context.camera_rotation[1],
@@ -52,6 +101,10 @@ impl Key {
             color: crate::query::tint::default_render_color(evaluator.actor, evaluator.life_tick)
                 .map(f32::to_bits),
             hurt: evaluator.actor.shows_damage(),
+            fire: evaluator
+                .actor
+                .shows_fire()
+                .then(|| (evaluator.actor.is_on_fire(), evaluator.actor.on_fire_time())),
             skin,
             skin_tick: (skin && !state.skin_layers.is_empty()).then_some(evaluator.life_tick),
         }
@@ -65,6 +118,29 @@ struct Output {
     skin: Option<Vec<SkinRenderLayer>>,
     scale: Option<f32>,
     head_rotation: Option<HeadRotation>,
+    camera_read: bool,
+}
+
+impl Output {
+    /// Pairs `render`, this output's texture layers, with its other retained results.
+    fn layers<'s>(
+        &self,
+        render: Vec<RenderTextureLayer>,
+        state: &'s ActorRigState,
+    ) -> ActorRenderLayers<'s> {
+        ActorRenderLayers {
+            render: Cow::Owned(render),
+            visibility: self.visibility,
+            skin: self
+                .skin
+                .as_ref()
+                .map_or(Cow::Borrowed(state.skin_layers.as_slice()), |skin| {
+                    Cow::Owned(skin.clone())
+                }),
+            held_item_scale: self.scale,
+            head_rotation: self.head_rotation,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -73,6 +149,8 @@ pub(crate) struct Sample {
     key: Option<Key>,
     output: Option<Output>,
     valid: bool,
+    /// Stores samples that [`Self::get`] cannot validate, for [`Self::held`] alone.
+    pub(super) keep: bool,
 }
 
 impl Sample {
@@ -105,6 +183,7 @@ impl Sample {
             key: None,
             output: None,
             valid: false,
+            keep: false,
         }
     }
 
@@ -126,29 +205,38 @@ impl Sample {
         budget: &EvalBudget<'_>,
         render: &mut Vec<RenderTextureLayer>,
     ) -> Option<ActorRenderLayers<'s>> {
-        let unchanged =
-            self.inputs.update(evaluator, variables, budget) && self.key.as_ref() == Some(&key);
-        self.key = Some(key);
+        let unchanged = if key.revision.is_some() {
+            self.key
+                .as_ref()
+                .zip(self.output.as_ref())
+                .is_some_and(|(previous, output)| {
+                    key.accepts(previous, output.camera_read, evaluator)
+                })
+        } else {
+            self.inputs.update(evaluator, variables, budget) && self.key.as_ref() == Some(&key)
+        };
         if unchanged
             && self.valid
             && let Some(output) = &self.output
         {
             render.clone_from(&output.render);
-            return Some(ActorRenderLayers {
-                render: Cow::Owned(std::mem::take(render)),
-                visibility: output.visibility,
-                skin: output
-                    .skin
-                    .as_ref()
-                    .map_or(Cow::Borrowed(state.skin_layers.as_slice()), |skin| {
-                        Cow::Owned(skin.clone())
-                    }),
-                held_item_scale: output.scale,
-                head_rotation: output.head_rotation,
-            });
+            return Some(output.layers(std::mem::take(render), state));
         }
-        self.valid = false;
+        self.begin(key);
         None
+    }
+
+    /// Invalidates the previous output and names the sample about to replace it.
+    pub(super) fn begin(&mut self, key: Key) {
+        self.key = Some(key);
+        self.valid = false;
+    }
+
+    /// This tick's last full sample, whatever its inputs read since.
+    pub(super) fn held<'s>(&self, state: &'s ActorRigState) -> Option<ActorRenderLayers<'s>> {
+        let output = self.output.as_ref()?;
+        (self.valid && self.key.is_some_and(|key| key.skin))
+            .then(|| output.layers(output.render.clone(), state))
     }
 
     /// Stores only completed samples; borrowed persona layers remain tick-owned.
@@ -159,8 +247,12 @@ impl Sample {
         sampled_skin: Option<&[SkinRenderLayer]>,
         scale: Option<f32>,
         head_rotation: Option<HeadRotation>,
+        camera_read: bool,
     ) {
-        if !self.inputs.pure() {
+        if !self.keep
+            && !self.inputs.pure()
+            && self.key.as_ref().is_none_or(|key| key.revision.is_none())
+        {
             return;
         }
         let output = self.output.get_or_insert_with(|| Output {
@@ -169,6 +261,7 @@ impl Sample {
             skin: None,
             scale,
             head_rotation,
+            camera_read,
         });
         output.render.clear();
         output.render.extend_from_slice(render);
@@ -183,6 +276,7 @@ impl Sample {
         output.visibility = visibility;
         output.scale = scale;
         output.head_rotation = head_rotation;
+        output.camera_read = camera_read;
         self.valid = true;
     }
 }

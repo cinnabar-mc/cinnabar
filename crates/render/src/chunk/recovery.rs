@@ -70,6 +70,14 @@ pub(in crate::chunk) fn begin_recovery(world: &mut World) {
     if !world.resource::<TerrainGpuRecovery>().failures.failed() {
         return;
     }
+    // Required terrain storage outranks the optional tint cache: free it before any retry, and
+    // drop the bind groups that still reference it.
+    let mut arena = world.resource_mut::<ChunkGpuArena>();
+    if arena.tint_cache.release_for_required_storage() {
+        arena.bind_group = None;
+        arena.transparent_bind_group = None;
+        arena.bind_group_buffers = None;
+    }
     let arena = world.resource::<ChunkGpuArena>();
     let release_revision = arena.release_revision;
     let budget = *world.resource::<render_scene::ChunkUploadBudget>();
@@ -219,6 +227,34 @@ impl ChunkGpuArena {
         self.transparent_bind_group = None;
         self.bind_group_buffers = None;
     }
+}
+
+/// Whether render preparation published every terrain upload for the current frame, including
+/// the transparent face order for the view's current position.
+pub fn terrain_uploads_complete(world: &World) -> bool {
+    if let Some(runtime) = world.get_resource::<TransparentSortRuntime>()
+        && let Some(view) = runtime.view_entity
+        && !(world
+            .get::<ExtractedView>(view)
+            .is_some_and(|view| runtime.order_is_current(view.world_from_view.translation()))
+            && world
+                .get_resource::<TransparentModelSortRuntime>()
+                .is_none_or(TransparentModelSortRuntime::is_settled))
+    {
+        return false;
+    }
+    world
+        .get_resource::<ChunkGpuUploadStats>()
+        .is_some_and(|stats| stats.publication_complete)
+        && world
+            .get_resource::<TerrainGpuRecovery>()
+            .is_none_or(|state| !state.waiting() && !state.recovering)
+        && (!world
+            .get_resource::<crate::ShaderpackGeometrySettings>()
+            .is_some_and(|settings| settings.enabled)
+            || world
+                .get_resource::<crate::ShaderpackGeometry>()
+                .is_some_and(crate::ShaderpackGeometry::terrain_ready))
 }
 
 #[cfg(test)]

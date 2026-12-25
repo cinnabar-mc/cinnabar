@@ -19,7 +19,7 @@ impl WorldStream {
         let Some(light) = self.lighting.store.light(target) else {
             return false;
         };
-        let Some(direct) = self.lighting.direct_sky.get(&target) else {
+        let Some(direct) = self.lighting.sections.direct_sky(target) else {
             return false;
         };
         if !is_uniform_direct_sky(light, direct.mask.as_ref()) {
@@ -32,12 +32,12 @@ impl WorldStream {
     }
 
     fn light_source_is_air(&self, key: SubChunkKey) -> bool {
-        self.known_air.contains(&key)
+        self.residency.known_air.contains(&key)
             || self
                 .authority
                 .terrain()
                 .sub_chunk(key)
-                .is_some_and(|sub_chunk| self.classifier.is_sub_chunk_air(&sub_chunk))
+                .is_some_and(|sub_chunk| self.mesh_inputs.classifier.is_sub_chunk_air(&sub_chunk))
     }
 
     fn air_source_has_no_retained_block_light(&self, key: SubChunkKey) -> bool {
@@ -58,8 +58,8 @@ impl WorldStream {
             return false;
         }
         match (
-            self.lighting.ownership.get(&key),
-            self.lighting.direct_sky.get(&key),
+            self.lighting.sections.ownership(key),
+            self.lighting.sections.direct_sky(key),
         ) {
             (Some(ownership), Some(direct)) => {
                 ownership.light_revision == light.generation()

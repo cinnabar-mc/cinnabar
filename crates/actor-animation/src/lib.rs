@@ -1,7 +1,8 @@
 //! Actor rigs, Molang evaluation, controllers and poses, driven by actor authority through
 //! the [`AnimatedActor`] seam. Bevy-free.
+use hashbrown::HashMap;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
 
@@ -16,7 +17,8 @@ use simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION;
 
 pub const MAX_RUNTIME_BONES_PER_RIG: usize = assets::MAX_ENTITY_GEOMETRY_BONES;
 const ANIMATION_TICK_SECONDS: f32 = ACTOR_TICK_DURATION.as_secs_f32();
-pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize = 8;
+pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize =
+    assets::entity::MAX_CONTROLLER_TRANSITIONS_PER_TICK;
 /// Ordinary actor allowance; large authored scripts reserve additional operations.
 pub const MAX_MOLANG_OPS_PER_ACTOR_TICK: usize = 4_096;
 pub const MAX_MOLANG_OPS_PER_WORLD_TICK: usize = 262_144;
@@ -33,11 +35,14 @@ const MAX_RUNTIME_POSE_WORK_PER_ACTOR_FRAME: usize =
     FRAME_PASSES_PER_ACTOR * MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK;
 const MAX_RUNTIME_BINDINGS_PER_RIG: usize = 4_096;
 
+mod background;
 mod catalog;
 pub use catalog::ActorAnimationCatalog;
 
 mod actor;
 pub use actor::{AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
+mod fire;
+pub use fire::{FIRE_FADE_TICKS, default_on_fire_color};
 pub mod consumables;
 mod properties;
 mod rig_plans;
@@ -47,12 +52,14 @@ pub use head_rotation::HeadRotation;
 mod rig;
 pub use rig::{
     ActorAnimationStats, ActorLifetimeId, ActorRigSnapshot, BoneTransform, EntityRigId, HandPhase,
-    ItemAnimationState, LocalSwingProgress,
+    ItemAnimationState, LocalSwingProgress, OwnerBoneNames, PresentationRevision,
 };
+mod rig_map;
+use rig_map::RigMap;
 mod state;
 use state::{
     ActorRigState, ActorTickInput, AttachableRootFrame, ControllerState, EvalBudget, EvalError,
-    EvaluatedState, OperandStack, RuntimeBone, molang_tick_budget,
+    EvaluatedState, OperandStack, RuntimeBone, evaluations_budget, molang_tick_budget,
 };
 mod store;
 pub use store::ActorAnimationStore;
@@ -83,14 +90,16 @@ pub use particles::{ActorParticleController, ActorParticleQueries};
 mod query;
 mod render;
 mod render_frame;
-pub use render_frame::{ActorRenderFrame, ActorRenderLayers};
+pub use render_frame::{ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork};
 mod brandish;
 mod brush;
 mod replay;
 mod server_animation;
 mod shulker;
 pub use server_animation::ServerAnimationCompiler;
+pub use shulker::{advance_shulker_peek, shulker_lid_opening};
 mod schedule;
+pub use schedule::MAX_HELPERS;
 mod skin;
 mod skin_layers;
 mod skin_preparation;
@@ -144,3 +153,5 @@ static TEST_ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAlloc
 
 /// Owner-bone placement shared by world and live UI equipment.
 pub mod attachment;
+
+pub use background::run_browser_job;

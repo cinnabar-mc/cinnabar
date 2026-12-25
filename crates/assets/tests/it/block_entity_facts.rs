@@ -129,7 +129,7 @@ fn chalkboard_block_entity_route_owns_only_its_declared_backing_states() {
 
 #[test]
 fn block_entity_facts_reject_stale_registry_bindings_and_duplicate_states() {
-    let bytes = include_bytes!("../../data/block-entities-v2225.json");
+    let bytes = include_bytes!("../../data/block-entities-v2259.json");
     let mut payload: serde_json::Value = serde_json::from_slice(bytes).unwrap();
     payload["registry_sha256"] = "00".repeat(32).into();
     assert!(
@@ -153,32 +153,6 @@ fn block_entity_facts_reject_stale_registry_bindings_and_duplicate_states() {
         BlockEntityFacts::decode(bytes, include_bytes!("../../data/block-registry-v1001.bin"))
             .is_err()
     );
-}
-
-#[test]
-fn block_entity_facts_preserve_the_pinned_source_inventory_backings() {
-    let source: serde_json::Value =
-        serde_json::from_str(include_str!("../../data/block-entities-v1001.json")).unwrap();
-    let records = records();
-    for entry in source["entries"].as_array().unwrap() {
-        let id = entry["nbt_id"]
-            .as_str()
-            .unwrap_or_else(|| entry["source_key"].as_str().unwrap());
-        for block in entry["backing_blocks"].as_array().unwrap() {
-            let name = block["name"].as_str().unwrap();
-            for record in records.iter().filter(|r| r.name.as_ref() == name) {
-                assert_eq!(
-                    BlockEntityFacts::pinned()
-                        .get(record.sequential_id)
-                        .unwrap()
-                        .entity
-                        .nbt_id,
-                    id,
-                    "{name}"
-                );
-            }
-        }
-    }
 }
 
 #[test]

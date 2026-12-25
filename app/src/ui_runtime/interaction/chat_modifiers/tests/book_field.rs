@@ -33,6 +33,18 @@ fn book(h: &Harness) -> BookState {
         .expect("the book stays open")
 }
 
+/// UIKit supplies Return as text without a physical key.
+#[test]
+fn software_return_breaks_a_book_line() {
+    let key = KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified);
+    for newline in ["\n", "\r"] {
+        let mut h = book_harness(&["one"]);
+        h.press(key, Some(newline));
+        h.press(key, Some("two"));
+        assert_eq!(book(&h).pages, ["one\ntwo"]);
+    }
+}
+
 #[test]
 fn book_page_and_title_edit_at_the_caret_with_selection_and_clipboard_shortcuts() {
     let mut h = book_harness(&["dear diary", "next"]);

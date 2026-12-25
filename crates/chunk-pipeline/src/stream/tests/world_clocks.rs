@@ -58,8 +58,8 @@ fn named_clock_rows_keep_packet_fifo_and_survive_dimension_changes() {
             },
         ]
     );
-    assert!(stream.mesh_jobs.pending.is_empty());
-    assert!(stream.mesh_changes.is_empty());
+    assert!(stream.mesh.mesh_jobs.pending.is_empty());
+    assert!(stream.mesh.mesh_changes.is_empty());
     stream
         .submit(
             4,
