@@ -1,7 +1,7 @@
 import bevy_render::view::View;
 import render::actor_rig::{BoneMatrix, transform_point, transform_direction, posed_point, posed_normal, placed_point, placed_normal};
 import render::glint::glint_layer_uvs;
-import render::lighting::{actor_lighting, actor_distance_fog, actor_light_colour, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
+import render::lighting::{actor_lighting, actor_distance_fog, point_light_actor_gain, point_lit_actor_light_colour, tint_to_gamma, tint_to_linear};
 import render::world_projection::camera_offset_clip;
 @if(ALPHA_TO_COVERAGE)
 import render::lighting::{CutoutSample, cutout_alpha_array_region};
@@ -402,6 +402,9 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     if (!authored && !color_mask_material && !multitexture_material && material == ACTOR_MATERIAL_DEFAULT && ((material_class.x == 0u && color.a < 0.1) || (material_class.x == 1u && color.a == 0.0))) {
         discard;
     }
+    // Zero alpha covers no sample, so nothing is written. `discard` would not stop shading on Metal.
+    @if(ALPHA_TO_COVERAGE)
+    if (coverage <= 0.0) { return vec4(0.0); }
     // Materials that compose a second texture never dye the base; MASKED_MULTITEXTURE has
     // already composed its clothes over it above.
     let second_texture_material = multitexture_material || masked_multitexture;
@@ -461,9 +464,7 @@ fn actor_colour(input: VertexOutput, front: bool) -> vec4<f32> {
     }
     var point_lit_native_lighting = native_lighting;
     if ((input.light & ACTOR_LIGHT_WORLD_FLAG) != 0u) {
-        let vanilla_light = actor_light_colour(input.light);
-        let dynamic_light = point_lit_actor_light_colour(input.light, input.world_position);
-        point_lit_native_lighting *= dynamic_light / max(vanilla_light, vec3(0.0001));
+        point_lit_native_lighting *= point_light_actor_gain(input.light, input.world_position);
     }
     let lighting = mix(select(point_lit_native_lighting, mix(vec3(1.0), point_lit_native_lighting, color.a), emissive), vec3(1.0), unlit);
     var lit_gamma = mix(color.rgb, overlay.rgb, overlay.a) * lighting + glow;
