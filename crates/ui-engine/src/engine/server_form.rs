@@ -204,7 +204,6 @@ impl FormEngine {
         let now = frame.now;
         let text = frame.language;
         let font = frame.font.identity();
-        let texture_metadata = self.textures.metadata_revision();
         let art = Art {
             assets: &self.assets,
             set: &self.textures,
@@ -223,7 +222,7 @@ impl FormEngine {
                 layout: json_ui::LayoutCacheKey::new(root, px, env),
                 text,
                 font,
-                texture_metadata,
+                texture_metadata: env.textures.metadata_revision(),
             };
             let last = cache
                 .laid

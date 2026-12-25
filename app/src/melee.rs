@@ -506,13 +506,9 @@ pub(crate) fn selected_attack_timing<'a>(
     player: &client_state::PlayerRuntime,
     world: &'a ClientWorld,
 ) -> Option<&'a protocol::ItemAttackTiming> {
-    let stream = world.stream()?;
-    let item = stream
-        .authority()
-        .canonical_item_stack(player.selected_backing_stack()?)?;
-    stream
-        .authority()
-        .item_attack_timing(item.identifier.as_deref()?)
+    let authority = world.stream()?.authority();
+    let identifier = authority.stack_identifier(player.selected_backing_stack()?)?;
+    authority.item_attack_timing(&identifier)
 }
 
 #[cfg(test)]

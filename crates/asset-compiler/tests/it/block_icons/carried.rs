@@ -186,13 +186,14 @@ fn carried_overlay_sheet_masks_tint_without_coloring_or_hiding_soil() {
     );
     assert_eq!(
         compiled.bytes,
-        encode_icon_catalog_with_sources(
+        encode_icon_catalog_with_gui_cube_sheets(
             catalog.source_manifest_sha256(),
             catalog.sprites(),
             catalog.entries(),
             catalog.block_sheets(),
             catalog.block_models(),
-            catalog.sources().expect("compiler publishes raw sources")
+            catalog.sources(),
+            catalog.gui_block_sheets(),
         )
         .unwrap()
     );

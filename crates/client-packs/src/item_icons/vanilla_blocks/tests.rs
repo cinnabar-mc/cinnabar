@@ -137,7 +137,8 @@ fn hd_carried_sheets_survive_session_publication_without_thumbnails() {
         visual: 1,
     };
     append_routes(&block(false), &compiled, &mut output, &[route]);
-    assert!(output.icons.is_empty());
+    assert_eq!(output.icons.len(), 1, "HD art keeps its thumbnail");
+    output.icons.clear();
     assert!(output.misses.is_empty());
     assert_eq!(output.block_sheets.len(), 1);
     let expected = output.block_sheets[0].rgba8.clone();

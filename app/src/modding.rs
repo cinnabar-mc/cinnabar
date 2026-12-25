@@ -739,7 +739,7 @@ mod tests {
             return;
         };
         let mut app = App::new();
-        app.insert_resource(UiPresentationResource(presentation))
+        app.insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
             .insert_resource(client_state::PlayerRuntime(
                 ::player_state::PlayerState::new(1),

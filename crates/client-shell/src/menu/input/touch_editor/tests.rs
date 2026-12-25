@@ -34,7 +34,7 @@ fn fixture() -> Option<(App, Entity)> {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app

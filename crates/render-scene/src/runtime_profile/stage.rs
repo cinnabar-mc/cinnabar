@@ -84,6 +84,9 @@ pub enum RuntimeStage {
     Particles,
     Audio,
     BlockEntities,
+    /// Far-terrain caching, tile selection and dispatch, handoffs and publication on the main
+    /// thread. Tile meshes and column summaries build on world workers.
+    FarTerrain,
     /// Shader-pack terrain expansion planning and per-view draw lists, in the render world.
     ShaderpackGeometry,
     /// Shader-pack per-view uniform evaluation and packing for every program and draw.
@@ -239,6 +242,7 @@ impl RuntimeStage {
         Self::Particles,
         Self::Audio,
         Self::BlockEntities,
+        Self::FarTerrain,
         Self::ShaderpackGeometry,
         Self::ShaderpackUniforms,
         Self::ShaderpackRecord,
@@ -447,6 +451,7 @@ impl RuntimeStage {
             Self::Particles => "particles",
             Self::Audio => "audio",
             Self::BlockEntities => "block_entities",
+            Self::FarTerrain => "far_terrain",
             Self::ShaderpackGeometry => "shaderpack_geometry",
             Self::ShaderpackUniforms => "shaderpack_uniforms",
             Self::ShaderpackRecord => "shaderpack_record",

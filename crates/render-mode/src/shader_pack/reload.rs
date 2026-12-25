@@ -61,7 +61,7 @@ impl ReloadKey<'_> {
             Some(menu),
             self.presentation
                 .as_deref()
-                .map(|presentation| &presentation.0),
+                .map(|presentation| &*presentation.0),
         )
     }
 }

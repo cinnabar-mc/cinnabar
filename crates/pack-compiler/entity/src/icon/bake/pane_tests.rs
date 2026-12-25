@@ -164,12 +164,14 @@ fn glass_panes_keep_their_carried_model_in_hand() {
             sprite: gui,
         };
         let icons = assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_blocks(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 world.provenance().source_manifest_sha256,
                 &sprites,
                 std::slice::from_ref(&entry),
                 &baked.block_sheets,
                 &baked.block_models,
+                &[],
+                &[],
             )
             .unwrap(),
         )

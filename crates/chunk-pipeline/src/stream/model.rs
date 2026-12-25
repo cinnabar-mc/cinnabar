@@ -45,7 +45,6 @@ pub struct ViewCohortStatus {
     pub foreign_loaded: usize,
     pub foreign_requested: usize,
     pub foreign_resident: usize,
-    pub source_leftover: usize,
     pub resident_count: usize,
     pub resident_hash: u64,
     pub known_air_count: usize,
@@ -101,7 +100,6 @@ impl ViewCohortStatus {
             && self.foreign_loaded == 0
             && self.foreign_requested == 0
             && self.foreign_resident == 0
-            && self.source_leftover == 0
     }
 }
 
@@ -318,27 +316,6 @@ pub enum WorldMeshChange {
     },
 }
 
-/// Exact generations dirtied together for the forced full-view remesh gate.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForcedRemeshManifest {
-    pub started_at: Instant,
-    pub entries: Arc<[(SubChunkKey, u64)]>,
-}
-
-impl ForcedRemeshManifest {
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ForcedRemeshManifestState {
-    Pending,
-    Complete,
-    Invalid,
-}
-
 impl WorldMeshChange {
     #[must_use]
     pub const fn key(&self) -> SubChunkKey {
@@ -447,6 +424,7 @@ impl MeshChangeQueue {
         self.changes.len()
     }
 
+    #[cfg(any(test, feature = "benchmark-support"))]
     pub(super) fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
@@ -586,8 +564,6 @@ impl WorldStreamNormalizationStats {
 /// Cumulative diagnostics and current bounded-work gauges.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WorldStreamStats {
-    /// Monotonic lifetime fact, unaffected by diagnostic drains or timing resets.
-    pub audio_nondefault_camera_observed: bool,
     pub publication_stages: PublicationStageCounters,
     pub publication_outcomes: SubChunkOutcomeCounters,
     pub decode_errors: u64,
@@ -606,10 +582,6 @@ pub struct WorldStreamStats {
     pub received_radius_chunks: Option<i32>,
     pub publisher_radius_chunks: Option<i32>,
     pub resident_sub_chunks: usize,
-    pub adjudicated_static_block_entities: usize,
-    pub adjudicated_logical_block_entities: usize,
-    pub deferred_block_entities: usize,
-    pub unknown_block_entities: usize,
     pub pending_mesh_jobs: usize,
     pub in_flight_mesh_jobs: usize,
     pub pending_light_jobs: usize,
@@ -658,15 +630,6 @@ impl WorldStreamStats {
     ) {
         self.max_mesh_queue_wait = self.max_mesh_queue_wait.max(queue_wait);
         self.max_mesh_dispatch_wait = self.max_mesh_dispatch_wait.max(dispatch_wait);
-    }
-}
-
-impl super::WorldStream {
-    /// Any committed camera command conservatively disables the ordinary-listener
-    /// audio lane for this entire stream. Only fresh bootstrap re-enables it.
-    #[must_use]
-    pub const fn audio_default_camera_eligible(&self) -> bool {
-        !self.authority.audio_nondefault_camera_observed()
     }
 }
 

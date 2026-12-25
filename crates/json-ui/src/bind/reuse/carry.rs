@@ -51,6 +51,24 @@ impl Binder<'_> {
         }
     }
 
+    /// Creates a control and, unless it is hidden, its subtree. Its own locals stay in
+    /// [`Self::create_own`], so they never pile up once per tree level.
+    fn create(
+        &mut self,
+        key: u64,
+        src: Src,
+        scope: &Scope,
+        repeat: usize,
+        previous: Option<Node>,
+    ) -> Node {
+        let (mut node, children) = self.create_own(key, src, scope, repeat, previous);
+        if let Some(scope) = children {
+            node.children = self.children_of(&node, &scope);
+            node.update_collection_size();
+        }
+        node
+    }
+
     /// Keeps `node`, whose source and scope are unchanged, rebuilding only what a change reaches
     /// below it; `false` when `node` itself must be rebuilt.
     fn carry(&mut self, node: &mut Node) -> bool {

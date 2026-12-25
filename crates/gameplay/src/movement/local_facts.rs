@@ -93,20 +93,14 @@ pub fn read(
     };
     let [_, chestplate, leggings, boots] = player.inventory.local_armor();
     let chestplate_damage = player.inventory.local_armor_damage_corrections()[1];
+    let chestplate_traits = (player.inventory.item_facts())
+        .get(chestplate.network_id)
+        .traits;
     let elytra_ready = !chestplate.is_empty()
+        && chestplate_traits.contains(assets::facts::ItemTraits::GLIDER)
         && stream
             .canonical_item_stack(&chestplate)
-            .is_some_and(|stack| {
-                elytra_flies(
-                    &stack,
-                    player
-                        .inventory
-                        .item_facts()
-                        .get(chestplate.network_id)
-                        .traits,
-                    chestplate_damage,
-                )
-            });
+            .is_some_and(|stack| elytra_flies(&stack, chestplate_traits, chestplate_damage));
     let can_stand_on_snow = !boots.is_empty()
         && player
             .inventory
