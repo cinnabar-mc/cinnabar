@@ -146,6 +146,11 @@ pub(super) fn interact(ctx: &Callback, player: &str, p: BlockPos) -> Result<(), 
         // Server WIT 0.12: the actor's velocity, then a knockback away from the block.
         41 => tell(&contract::set_velocity(ctx, player)),
         42 => tell(&contract::knock_back(ctx, player, p)),
+        // Server WIT 0.12: 5 health points of damage to the actor, which armour does not reduce.
+        43 => tell(&format!(
+            "damage {}",
+            contract::refusal(ctx.damage(player, 5.0, false))
+        )),
         x => return Err(GuestError::Rejected(format!("no probe behavior for x={x}"))),
     }
     Ok(())

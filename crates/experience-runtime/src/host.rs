@@ -634,6 +634,18 @@ impl world_access::HostCallback for HostState {
             .knock_back(player, source.into(), force, height)
     }
 
+    fn damage(
+        &mut self,
+        ctx: Resource<CallbackRes>,
+        player: String,
+        amount: f64,
+        reduced_by_armour: bool,
+    ) -> Result<Result<(), WorldError>> {
+        self.table
+            .get_mut(&ctx)?
+            .damage(player, amount, reduced_by_armour)
+    }
+
     /// Only reachable for an owned handle, and the guest is only ever lent a callback.
     fn drop(&mut self, _: Resource<CallbackRes>) -> Result<()> {
         bail!("the guest dropped a callback it cannot own")

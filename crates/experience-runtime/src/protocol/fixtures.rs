@@ -696,6 +696,11 @@ pub fn fixtures() -> Vec<(&'static str, String)> {
                             force: 0.4,
                             height: 0.375,
                         },
+                        Op::Damage {
+                            player: player.to_owned(),
+                            amount: 3.5,
+                            reduced_by_armour: true,
+                        },
                     ],
                 },
             )),

@@ -278,6 +278,7 @@ type Op struct {
 	SetRedstonePower *SetRedstonePowerOp
 	SetVelocity      *SetVelocityOp
 	KnockBack        *KnockBackOp
+	Damage           *DamageOp
 }
 
 // PassInteractionOp passes an interaction's click on: once the rest of its result commits, the
@@ -750,6 +751,8 @@ func (o Op) MarshalJSON() ([]byte, error) {
 		return json.Marshal(setVelocityWire{variantTag{typeSetVelocity}, o.SetVelocity})
 	case o.KnockBack != nil:
 		return json.Marshal(knockBackWire{variantTag{typeKnockBack}, o.KnockBack})
+	case o.Damage != nil:
+		return json.Marshal(damageWire{variantTag{typeDamage}, o.Damage})
 	}
 	return nil, errors.New("empty op")
 }
@@ -799,6 +802,8 @@ func (o *Op) UnmarshalJSON(data []byte) error {
 		return decodeStrict(data, &setVelocityWire{SetVelocityOp: fresh(&o.SetVelocity)})
 	case typeKnockBack:
 		return decodeStrict(data, &knockBackWire{KnockBackOp: fresh(&o.KnockBack)})
+	case typeDamage:
+		return decodeStrict(data, &damageWire{DamageOp: fresh(&o.Damage)})
 	}
 	return fmt.Errorf("unknown op type %q", tag)
 }
