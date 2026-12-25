@@ -243,21 +243,19 @@ impl crate::ColumnSource for OneColumn {
         _: &crate::ColumnRequest,
     ) -> Result<crate::ColumnAnswer, crate::TerrainReadError> {
         self.sampled += 1;
-        Ok(crate::ColumnAnswer::List(std::sync::Arc::new(
-            crate::ListedColumns {
-                content: 1,
-                list: crate::TerrainColumnList {
-                    session: 1,
-                    dimension: 0,
-                    columns: vec![crate::TerrainColumnSummary {
-                        x: 0,
-                        z: 0,
-                        revision: 1,
-                        complete: true,
-                    }],
-                },
+        Ok(crate::ColumnAnswer::List(crate::ListedColumns {
+            content: 1,
+            list: crate::TerrainColumnList {
+                session: 1,
+                dimension: 0,
+                columns: vec![crate::TerrainColumnSummary {
+                    x: 0,
+                    z: 0,
+                    revision: 1,
+                    complete: true,
+                }],
             },
-        )))
+        }))
     }
 }
 
@@ -265,10 +263,14 @@ impl crate::ColumnSource for OneColumn {
 /// it turned away goes first next frame.
 #[test]
 fn column_lists_are_sampled_fairly_within_the_shared_budget() {
-    let mut hosts = [&[false, true, true][..], &[false, false, true]].map(|present| {
+    let guests = [
+        (0, &[false, true, true][..]),
+        (1, &[false, false, true][..]),
+    ];
+    let mut hosts = guests.map(|(x, present)| {
         ModHost::load_snapshot_with_grants(
             Path::new("columns.wasm"),
-            &terrain_guest::column_list_guest(present),
+            &terrain_guest::column_list_guest(x, present),
             ModGrants {
                 terrain: true,
                 ..Default::default()

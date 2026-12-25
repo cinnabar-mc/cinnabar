@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use hashbrown::HashMap;
 
+use super::column_map::ColumnMap;
 use crate::ChunkKey;
 
 /// Source of every content revision, shared by all stores so no two contents observed in this
@@ -15,8 +16,7 @@ pub(super) fn next_content_revision() -> u64 {
     CONTENT_REVISIONS.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The revision of a store's contents and of each column in them. Only
-/// [`Revised::edit_column`] retires them, always together.
+/// The revision of a store's contents and of each column in them, always retired together.
 #[derive(Debug)]
 pub(super) struct ContentRevisions {
     store: u64,
@@ -48,10 +48,15 @@ impl ContentRevisions {
     pub(super) fn forget(&mut self, column: ChunkKey) {
         self.columns.remove(&column);
     }
+
+    fn retire(&mut self, column: ChunkKey) {
+        self.store = next_content_revision();
+        self.columns.insert(column, self.store);
+    }
 }
 
-/// Store contents readable through `Deref` but writable only through [`Self::edit_column`] or
-/// [`Self::edit`], which retire a revision, so no mutation can leave that revision stale.
+/// Store contents readable through `Deref` but writable only through methods that retire the
+/// revision covering them, so no mutation can leave that revision stale.
 #[derive(Debug, Default, Clone)]
 pub(super) struct Revised<T>(pub(super) T);
 
@@ -69,16 +74,50 @@ impl<T> Revised<T> {
         *revision = next_content_revision();
         &mut self.0
     }
+}
 
-    /// Retires the store's revision and `column`'s, then opens the contents for writing that
-    /// column's entry.
-    pub(super) fn edit_column<'a>(
-        &'a mut self,
+/// Column edits, which retire the store's revision and that column's. Finding nothing to edit
+/// retires neither.
+impl<T: Clone> Revised<ColumnMap<T>> {
+    pub(super) fn column_mut(
+        &mut self,
         revisions: &mut ContentRevisions,
         column: ChunkKey,
-    ) -> &'a mut T {
-        revisions.store = next_content_revision();
-        revisions.columns.insert(column, revisions.store);
-        &mut self.0
+    ) -> Option<&mut T> {
+        let value = self.0.get_mut(&column)?;
+        revisions.retire(column);
+        Some(value)
+    }
+
+    pub(super) fn insert_column(
+        &mut self,
+        revisions: &mut ContentRevisions,
+        column: ChunkKey,
+        value: T,
+    ) {
+        revisions.retire(column);
+        self.0.insert(column, value);
+    }
+
+    pub(super) fn remove_column(
+        &mut self,
+        revisions: &mut ContentRevisions,
+        column: ChunkKey,
+    ) -> Option<T> {
+        let removed = self.0.remove(&column)?;
+        revisions.retire(column);
+        Some(removed)
+    }
+}
+
+impl<T: Clone + Default> Revised<ColumnMap<T>> {
+    /// Opens a column's value for writing, storing the default first when it is absent.
+    pub(super) fn column_or_default(
+        &mut self,
+        revisions: &mut ContentRevisions,
+        column: ChunkKey,
+    ) -> &mut T {
+        revisions.retire(column);
+        self.0.get_or_default(column)
     }
 }

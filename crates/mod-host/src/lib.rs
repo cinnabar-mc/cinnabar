@@ -103,7 +103,7 @@ pub use terrain::{
 };
 pub use terrain_columns::{
     ColumnAnswer, ColumnBudget, ColumnCheck, ColumnRequest, ColumnScheduler, ColumnSource,
-    ListedColumns, terrain_column_bytes,
+    ListedColumns, terrain_state_bytes,
 };
 
 /// Client facts the gameplay capabilities read, captured once per frame for every mod. Each

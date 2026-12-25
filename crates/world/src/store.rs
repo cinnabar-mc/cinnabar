@@ -215,12 +215,9 @@ impl ChunkStore {
             return Ok(false);
         }
         let revision = self.collision_revision_allocator.allocate()?;
-        self.loaded_chunks
-            .edit_column(&mut self.content, key)
-            .insert(key, ());
+        self.loaded_chunks.insert_column(&mut self.content, key, ());
         self.authoritative_sub_chunks
-            .edit_column(&mut self.content, key)
-            .remove(&key);
+            .remove_column(&mut self.content, key);
         self.set_collision_revision(key, revision);
         Ok(true)
     }
@@ -239,8 +236,7 @@ impl ChunkStore {
         let revision = self.collision_revision_allocator.allocate()?;
         Arc::make_mut(
             self.authoritative_sub_chunks
-                .edit_column(&mut self.content, key.chunk())
-                .get_or_default(key.chunk()),
+                .column_or_default(&mut self.content, key.chunk()),
         )
         .insert(key.y);
         self.set_collision_revision(key.chunk(), revision);
@@ -325,8 +321,7 @@ impl ChunkStore {
         Arc::make_mut(
             &mut self
                 .chunks
-                .edit_column(&mut self.content, key.chunk())
-                .get_or_default(key.chunk())
+                .column_or_default(&mut self.content, key.chunk())
                 .sub_chunks,
         )
         .insert(key.y, Arc::new(decoded));
@@ -397,8 +392,7 @@ impl ChunkStore {
         )?;
         let chunk = self
             .chunks
-            .edit_column(&mut self.content, key.chunk())
-            .get_or_default(key.chunk());
+            .column_or_default(&mut self.content, key.chunk());
         Arc::make_mut(&mut chunk.block_entities).insert(key, Arc::new(nbt));
         chunk.block_entity_bytes = replacement_bytes;
         self.apply_reserved_revision(key.chunk(), actor_revision);
@@ -425,8 +419,7 @@ impl ChunkStore {
         )?;
         let chunk = self
             .chunks
-            .edit_column(&mut self.content, key.chunk())
-            .get_mut(&key.chunk())
+            .column_mut(&mut self.content, key.chunk())
             .expect("the chunk holding the removed block entity is stored");
         let removed = Arc::make_mut(&mut chunk.block_entities)
             .remove(&key)
@@ -465,10 +458,7 @@ impl ChunkStore {
         if replacement.is_empty() && !self.chunks.contains_key(&key) {
             return Ok(());
         }
-        let chunk = self
-            .chunks
-            .edit_column(&mut self.content, key)
-            .get_or_default(key);
+        let chunk = self.chunks.column_or_default(&mut self.content, key);
         chunk.block_entity_bytes = replacement
             .values()
             .map(|entity| entity.bytes().len())
@@ -611,8 +601,7 @@ impl ChunkStore {
                     Arc::make_mut(
                         &mut self
                             .chunks
-                            .edit_column(&mut self.content, mutation.key.chunk())
-                            .get_or_default(mutation.key.chunk())
+                            .column_or_default(&mut self.content, mutation.key.chunk())
                             .sub_chunks,
                     )
                     .insert(mutation.key.y, Arc::new(replacement));
@@ -646,26 +635,15 @@ impl ChunkStore {
             self.invalidate_collision_snapshot();
         }
         for &key in keys {
-            if self.authoritative_sub_chunks.contains_key(&key) {
-                self.authoritative_sub_chunks
-                    .edit_column(&mut self.content, key)
-                    .remove(&key);
-            }
-            if self.loaded_chunks.contains_key(&key) {
-                self.loaded_chunks
-                    .edit_column(&mut self.content, key)
-                    .remove(&key);
-            }
+            self.authoritative_sub_chunks
+                .remove_column(&mut self.content, key);
+            self.loaded_chunks.remove_column(&mut self.content, key);
             if self.collision_revisions.contains_key(&key) {
                 self.collision_revisions
                     .edit(&mut self.collision_generation)
                     .remove(&key);
             }
-            let chunk = if self.chunks.contains_key(&key) {
-                self.chunks.edit_column(&mut self.content, key).remove(&key)
-            } else {
-                None
-            };
+            let chunk = self.chunks.remove_column(&mut self.content, key);
             self.content.forget(key);
             if let Some(chunk) = chunk {
                 removed.extend(
@@ -700,10 +678,7 @@ impl ChunkStore {
     fn remove_sub_chunk_without_revision(&mut self, key: SubChunkKey) -> Option<SubChunkKey> {
         self.invalidate_collision_snapshot();
         let chunk_key = key.chunk();
-        let chunk = self
-            .chunks
-            .edit_column(&mut self.content, chunk_key)
-            .get_mut(&chunk_key)?;
+        let chunk = self.chunks.column_mut(&mut self.content, chunk_key)?;
         let removed = Arc::make_mut(&mut chunk.sub_chunks)
             .remove(&key.y)
             .is_some();
@@ -714,7 +689,7 @@ impl ChunkStore {
     /// Drops the sparse storage of a column left without blocks, biomes or block entities.
     fn remove_empty_chunk(&mut self, key: ChunkKey) {
         if self.chunks.get(&key).is_some_and(Chunk::is_empty) {
-            self.chunks.edit_column(&mut self.content, key).remove(&key);
+            self.chunks.remove_column(&mut self.content, key);
             if !self.contains_column(key) {
                 self.content.forget(key);
             }
@@ -784,8 +759,7 @@ impl ChunkStore {
         }
         let chunk = self
             .chunks
-            .edit_column(&mut self.content, key.chunk())
-            .get_or_default(key.chunk());
+            .column_or_default(&mut self.content, key.chunk());
         let entities = Arc::make_mut(&mut chunk.block_entities);
         entities.retain(|entity, _| entity.sub_chunk() != key);
         entities.extend(replacement);
@@ -830,14 +804,9 @@ impl ChunkStore {
     }
 
     fn clear_sub_chunk_block_entities(&mut self, key: SubChunkKey) {
-        if !self.chunks.contains_key(&key.chunk()) {
+        let Some(chunk) = self.chunks.column_mut(&mut self.content, key.chunk()) else {
             return;
-        }
-        let chunk = self
-            .chunks
-            .edit_column(&mut self.content, key.chunk())
-            .get_mut(&key.chunk())
-            .expect("the column was found above");
+        };
         let mut removed_bytes = 0_usize;
         Arc::make_mut(&mut chunk.block_entities).retain(|entity, nbt| {
             let retain = entity.sub_chunk() != key;
@@ -879,10 +848,7 @@ impl ChunkStore {
             .and_then(|chunk| chunk.biomes.as_deref());
         reuse_equal_biome_arcs(&mut replacement, previous);
         let changed = changed_biome_ys(previous, Some(&replacement));
-        self.chunks
-            .edit_column(&mut self.content, key)
-            .get_or_default(key)
-            .biomes = Some(Arc::new(replacement));
+        self.chunks.column_or_default(&mut self.content, key).biomes = Some(Arc::new(replacement));
         column_mesh_dependents(key, &changed, &changed)
     }
 

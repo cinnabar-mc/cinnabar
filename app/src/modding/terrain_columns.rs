@@ -1,6 +1,6 @@
 //! Answers mods' `terrain.list-columns` and `terrain.read-column` subscriptions from the
 //! columns the client holds.
-use std::{collections::BTreeSet, sync::Arc};
+use std::ops::Range;
 
 use mod_host::{
     ColumnAnswer, ColumnCheck, ColumnRequest, ListedColumns, TerrainBlockEntity, TerrainColumn,
@@ -8,25 +8,20 @@ use mod_host::{
     TerrainColumnQuery, TerrainColumnSection, TerrainColumnState, TerrainColumnSummary,
     TerrainPackedStorage, TerrainPosition, TerrainReadError, TerrainStamp,
 };
-use world::{ChunkKey, ChunkStore, PalettedStorage, SubChunkKey};
+use world::{Chunk, ChunkKey, ChunkStore, Palette, PalettedStorage, SubChunk, SubChunkKey};
 
-/// The block registry's names for runtime IDs, without the tags region reads also report.
-pub(super) trait StateNames {
-    fn identifier(&self, runtime_id: u32) -> Option<&str>;
-    fn canonical_state(&self, runtime_id: u32) -> Option<String>;
-}
-
-/// This frame's columns, with the registry's names for their states.
-pub(super) struct Source<'a, N> {
+/// This frame's columns.
+pub(super) struct Source<'a, D> {
     pub store: &'a ChunkStore,
     /// The current dimension's section heights.
-    pub sections: std::ops::Range<i32>,
+    pub sections: Range<i32>,
     /// The session, dimension and registry generation; the revision belongs to each column.
     pub scope: TerrainStamp,
-    pub names: &'a N,
+    /// Names a runtime ID as the block registry knows it.
+    pub describe: D,
 }
 
-impl<N: StateNames> Source<'_, N> {
+impl<D: Fn(u32) -> TerrainColumnState> Source<'_, D> {
     fn key(&self, x: i32, z: i32) -> ChunkKey {
         ChunkKey::new(self.scope.dimension, x, z)
     }
@@ -59,171 +54,201 @@ impl<N: StateNames> Source<'_, N> {
         }
     }
 
-    /// Copies the selected parts of a held column, or stops once they are certain to be too
-    /// large. None when the column is not held.
+    /// Copies the selected parts of a held column; none when the column is not held.
     fn column(&self, query: &TerrainColumnQuery) -> Option<ColumnAnswer> {
         let key = self.key(query.x, query.z);
         let stamp = self.stamp(key)?;
-        let chunk = self.store.chunk(key);
-        let parts = query.parts;
-        let heights =
-            self.sections.start.max(query.min_section)..self.sections.end.min(query.max_section);
-        let mut budget = Budget(mod_api::MAX_TERRAIN_COLUMN_BYTES);
-        let mut sections = Vec::new();
-        let mut ids = BTreeSet::new();
-        if parts.intersects(TerrainColumnParts::BLOCKS | TerrainColumnParts::STATES) {
-            for y in heights.clone() {
-                let section = SubChunkKey::from_chunk(key, y);
-                if !self.store.is_sub_chunk_loaded(section) {
-                    continue;
-                }
-                let layers = self
-                    .store
-                    .sub_chunk_ref(section)
-                    .map_or(&[][..], world::SubChunk::storages);
-                if parts.contains(TerrainColumnParts::STATES) {
-                    ids.extend(layers.iter().flat_map(|layer| layer.palette().values()));
-                }
-                if parts.contains(TerrainColumnParts::BLOCKS) {
-                    let bytes = layers
-                        .iter()
-                        .map(|layer| packed_bytes(layer.packed_words(), layer.palette()))
-                        .sum();
-                    if !budget.spend(bytes) {
-                        return Some(ColumnAnswer::TooLarge(stamp));
-                    }
-                    sections.push(TerrainColumnSection {
-                        y,
-                        layers: layers.iter().map(block_storage).collect(),
-                    });
-                }
-            }
-        }
-        let mut biomes = Vec::new();
-        if let Some(chunk) = chunk.filter(|_| parts.contains(TerrainColumnParts::BIOMES)) {
-            for (y, storage) in heights.filter_map(|y| Some((y, chunk.biome_storage(y)?))) {
-                let (words, palette) = (storage.packed_words(), storage.palette());
-                if !budget.spend(packed_bytes(words, palette)) {
-                    return Some(ColumnAnswer::TooLarge(stamp));
-                }
-                biomes.push(TerrainColumnBiomes {
-                    y,
-                    storage: packed(storage.bits_per_index(), words, palette),
-                });
-            }
-        }
-        let mut states: Vec<TerrainColumnState> = Vec::new();
-        let mut state_bytes = 0;
-        for &&runtime_id in ids.iter().skip(query.first_state as usize) {
-            let identifier = self.names.identifier(runtime_id).map(str::to_owned);
-            let canonical_state = self.names.canonical_state(runtime_id);
-            state_bytes += [&identifier, &canonical_state]
-                .map(|name| name.as_ref().map_or(0, String::len))
-                .iter()
-                .sum::<usize>();
-            if !states.is_empty() && state_bytes > mod_api::MAX_TERRAIN_STATE_BYTES {
-                break;
-            }
-            states.push(TerrainColumnState {
-                runtime_id,
-                identifier,
-                canonical_state,
-            });
-        }
-        let mut block_entity_count = 0;
-        let mut block_entities = Vec::new();
-        let mut block_entity_nbt = Vec::new();
-        if let Some(chunk) = chunk.filter(|_| parts.contains(TerrainColumnParts::BLOCK_ENTITIES)) {
-            let stored = chunk.block_entities();
-            block_entity_count = stored.len() as u32;
-            for (position, nbt) in stored.skip(query.first_block_entity as usize) {
-                let nbt = nbt.bytes();
-                if !block_entities.is_empty()
-                    && block_entity_nbt.len() + nbt.len() > mod_api::MAX_TERRAIN_BLOCK_ENTITY_BYTES
-                {
-                    break;
-                }
-                block_entities.push(TerrainBlockEntity {
-                    position: TerrainPosition {
-                        x: position.x,
-                        y: position.y,
-                        z: position.z,
-                    },
-                    nbt_bytes: nbt.len() as u32,
-                });
-                block_entity_nbt.extend_from_slice(nbt);
-            }
-        }
-        Some(ColumnAnswer::Column(Arc::new(TerrainColumn {
+        let mut column = TerrainColumn {
             stamp,
             x: query.x,
             z: query.z,
             complete: self.store.is_chunk_loaded(key),
-            sections,
-            state_count: ids.len() as u32,
-            states,
-            biomes,
-            block_entity_count,
-            block_entities,
-            block_entity_nbt,
-        })))
+            sections: Vec::new(),
+            state_count: 0,
+            states: Vec::new(),
+            biomes: Vec::new(),
+            block_entity_count: 0,
+            block_entities: Vec::new(),
+            block_entity_nbt: Vec::new(),
+        };
+        Some(match self.copy_parts(key, query, &mut column) {
+            Some(()) => ColumnAnswer::Column(column),
+            None => ColumnAnswer::TooLarge(stamp),
+        })
+    }
+
+    /// Fills in the selected parts; none once they need more than one column answer may hold.
+    fn copy_parts(
+        &self,
+        key: ChunkKey,
+        query: &TerrainColumnQuery,
+        column: &mut TerrainColumn,
+    ) -> Option<()> {
+        let parts = query.parts;
+        let heights =
+            self.sections.start.max(query.min_section)..self.sections.end.min(query.max_section);
+        let mut budget = Budget(mod_api::MAX_TERRAIN_COLUMN_BYTES);
+        if parts.contains(TerrainColumnParts::BLOCKS) {
+            for (y, layers) in self.known_sections(key, heights.clone()) {
+                let layers = layers
+                    .iter()
+                    .map(|layer| {
+                        budget.pack(
+                            layer.bits_per_index(),
+                            layer.packed_words(),
+                            layer.palette(),
+                        )
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                column.sections.push(TerrainColumnSection { y, layers });
+            }
+        }
+        if parts.contains(TerrainColumnParts::STATES) {
+            let layers = self
+                .known_sections(key, heights.clone())
+                .flat_map(|(_, layers)| layers);
+            self.copy_states(layers, query.first_state, &mut budget, column)?;
+        }
+        let Some(chunk) = self.store.chunk(key) else {
+            return Some(());
+        };
+        if parts.contains(TerrainColumnParts::BIOMES) {
+            for (y, biomes) in heights.filter_map(|y| Some((y, chunk.biome_storage(y)?))) {
+                let storage = budget.pack(
+                    biomes.bits_per_index(),
+                    biomes.packed_words(),
+                    biomes.palette(),
+                )?;
+                column.biomes.push(TerrainColumnBiomes { y, storage });
+            }
+        }
+        if parts.contains(TerrainColumnParts::BLOCK_ENTITIES) {
+            copy_block_entities(chunk, query.first_block_entity, &mut budget, column)?;
+        }
+        Some(())
+    }
+
+    /// The layers of each section the server has sent, from the bottom up.
+    fn known_sections(
+        &self,
+        key: ChunkKey,
+        heights: Range<i32>,
+    ) -> impl Iterator<Item = (i32, &[PalettedStorage])> {
+        heights.filter_map(move |y| {
+            let section = SubChunkKey::from_chunk(key, y);
+            self.store.is_sub_chunk_loaded(section).then(|| {
+                let blocks = self.store.sub_chunk_ref(section);
+                (y, blocks.map(SubChunk::storages).unwrap_or_default())
+            })
+        })
+    }
+
+    /// Names one page of the distinct runtime IDs in `layers`. Scanning a palette spends as much
+    /// as copying it, which bounds the IDs collected here.
+    fn copy_states<'s>(
+        &self,
+        layers: impl Iterator<Item = &'s PalettedStorage>,
+        first: u32,
+        budget: &mut Budget,
+        column: &mut TerrainColumn,
+    ) -> Option<()> {
+        let mut ids = Vec::new();
+        for layer in layers {
+            let palette = layer.palette().values();
+            budget.spend(size_of_val(palette))?;
+            ids.extend_from_slice(palette);
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        column.state_count = ids.len() as u32;
+        let mut page = 0;
+        for &runtime_id in ids.iter().skip(first as usize) {
+            let state = (self.describe)(runtime_id);
+            let bytes = mod_host::terrain_state_bytes(&state);
+            page += bytes;
+            if page > mod_api::MAX_TERRAIN_STATE_BYTES && !column.states.is_empty() {
+                break;
+            }
+            budget.spend(bytes)?;
+            column.states.push(state);
+        }
+        Some(())
     }
 }
 
-/// Bytes an answer may still copy; the host checks its exact size afterwards.
+/// Copies one page of a column's block entities.
+fn copy_block_entities(
+    chunk: &Chunk,
+    first: u32,
+    budget: &mut Budget,
+    column: &mut TerrainColumn,
+) -> Option<()> {
+    let stored = chunk.block_entities();
+    column.block_entity_count = stored.len() as u32;
+    for (position, nbt) in stored.skip(first as usize) {
+        let nbt = nbt.bytes();
+        if column.block_entity_nbt.len() + nbt.len() > mod_api::MAX_TERRAIN_BLOCK_ENTITY_BYTES
+            && !column.block_entities.is_empty()
+        {
+            break;
+        }
+        budget.spend(nbt.len())?;
+        column.block_entities.push(TerrainBlockEntity {
+            position: TerrainPosition {
+                x: position.x,
+                y: position.y,
+                z: position.z,
+            },
+            nbt_bytes: nbt.len() as u32,
+        });
+        column.block_entity_nbt.extend_from_slice(nbt);
+    }
+    Some(())
+}
+
+/// Bytes one sample may still copy or scan. The host checks the answer's exact size.
 struct Budget(usize);
 
 impl Budget {
-    /// Spends `bytes`, or returns false when they do not fit.
-    fn spend(&mut self, bytes: usize) -> bool {
-        let left = self.0.checked_sub(bytes);
-        self.0 = left.unwrap_or(self.0);
-        left.is_some()
+    /// Spends `bytes`; none when they do not fit.
+    fn spend(&mut self, bytes: usize) -> Option<()> {
+        self.0 = self.0.checked_sub(bytes)?;
+        Some(())
+    }
+
+    /// Copies one packed storage; none when it does not fit.
+    fn pack(&mut self, bits: u8, words: &[u32], palette: &Palette) -> Option<TerrainPackedStorage> {
+        let palette = palette.values();
+        self.spend(size_of_val(words) + size_of_val(palette))?;
+        Some(TerrainPackedStorage {
+            bits,
+            words: words.to_vec(),
+            palette: palette.to_vec(),
+        })
     }
 }
 
-fn packed_bytes(words: &[u32], palette: &world::Palette) -> usize {
-    size_of_val(words) + size_of_val(palette.values())
-}
-
-fn block_storage(storage: &PalettedStorage) -> TerrainPackedStorage {
-    packed(
-        storage.bits_per_index(),
-        storage.packed_words(),
-        storage.palette(),
-    )
-}
-
-fn packed(bits: u8, words: &[u32], palette: &world::Palette) -> TerrainPackedStorage {
-    TerrainPackedStorage {
-        bits,
-        words: words.to_vec(),
-        palette: palette.values().to_vec(),
-    }
-}
-
-impl<N: StateNames> mod_host::ColumnSource for Source<'_, N> {
+impl<D: Fn(u32) -> TerrainColumnState> mod_host::ColumnSource for Source<'_, D> {
     fn check(&mut self, request: &ColumnRequest, retained: Option<&ColumnAnswer>) -> ColumnCheck {
-        let current = match (request, retained) {
-            (ColumnRequest::List(_), Some(ColumnAnswer::List(listed))) => {
-                (listed.content, listed.list.session, listed.list.dimension)
-                    == (
-                        self.store.content_revision(),
-                        self.scope.session,
-                        self.scope.dimension,
-                    )
+        let current = match request {
+            ColumnRequest::List(_) => {
+                let held = (
+                    self.store.content_revision(),
+                    self.scope.session,
+                    self.scope.dimension,
+                );
+                matches!(retained, Some(ColumnAnswer::List(listed))
+                    if (listed.content, listed.list.session, listed.list.dimension) == held)
             }
-            (ColumnRequest::Read(query), retained) => {
-                let Some(stamp) = self.stamp(self.key(query.x, query.z)) else {
+            ColumnRequest::Read(query) => {
+                let Some(held) = self.stamp(self.key(query.x, query.z)) else {
                     return ColumnCheck::Failed(TerrainReadError::Unavailable);
                 };
-                match retained {
-                    Some(ColumnAnswer::Column(column)) => column.stamp == stamp,
-                    Some(ColumnAnswer::TooLarge(checked)) => *checked == stamp,
-                    _ => false,
-                }
+                matches!(retained, Some(
+                    ColumnAnswer::Column(TerrainColumn { stamp, .. })
+                    | ColumnAnswer::TooLarge(stamp),
+                ) if *stamp == held)
             }
-            _ => false,
         };
         if current {
             ColumnCheck::Current
@@ -234,10 +259,10 @@ impl<N: StateNames> mod_host::ColumnSource for Source<'_, N> {
 
     fn sample(&mut self, request: &ColumnRequest) -> Result<ColumnAnswer, TerrainReadError> {
         match request {
-            ColumnRequest::List(area) => Ok(ColumnAnswer::List(Arc::new(ListedColumns {
+            ColumnRequest::List(area) => Ok(ColumnAnswer::List(ListedColumns {
                 content: self.store.content_revision(),
                 list: self.list(area),
-            }))),
+            })),
             ColumnRequest::Read(query) => self.column(query).ok_or(TerrainReadError::Unavailable),
         }
     }

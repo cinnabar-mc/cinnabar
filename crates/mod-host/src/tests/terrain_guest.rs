@@ -127,9 +127,9 @@ fn encode_extension(module: &str) -> Vec<u8> {
         .unwrap()
 }
 
-/// Returns a component whose frames list column (0, 0), trapping unless each frame's list is
+/// Returns a component whose frames list column (`x`, 0), trapping unless each frame's list is
 /// present exactly when the next of `present` says so.
-pub fn column_list_guest(present: &[bool]) -> Vec<u8> {
+pub fn column_list_guest(x: i32, present: &[bool]) -> Vec<u8> {
     let (name, version) = extension_package();
     let checks: String = present
         .iter()
@@ -151,10 +151,11 @@ pub fn column_list_guest(present: &[bool]) -> Vec<u8> {
   (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) i32.const {HEAP})
   (func (export "init"))
   (func (export "frame")
-    i32.const 0 i32.const 0 i32.const 1 i32.const 1 i32.const {RETURN_AREA} call $list
+    i32.const {x} i32.const 0 i32.const {} i32.const 1 i32.const {RETURN_AREA} call $list
     i32.const {RETURN_AREA} i32.load8_u if unreachable end
     {checks}
-    global.get $frame i32.const 1 i32.add global.set $frame))"#
+    global.get $frame i32.const 1 i32.add global.set $frame))"#,
+        x + 1
     ))
 }
 

@@ -7,9 +7,10 @@ use bevy::prelude::DetectChanges;
 use client_extensions::modding::multi::ModHosts;
 use client_interaction::movement::PhysicsCollisionRegistries;
 use mod_host::{
-    TerrainBlockState, TerrainCheck, TerrainChunkRevision, TerrainGeometry, TerrainPhysics,
-    TerrainPhysicsFlags, TerrainQuery, TerrainReadError, TerrainRefresh, TerrainRegion,
-    TerrainShape, TerrainShapeBinding, TerrainShapeOverride, TerrainStamp, TerrainSurfaceResponse,
+    TerrainBlockState, TerrainCheck, TerrainChunkRevision, TerrainColumnState, TerrainGeometry,
+    TerrainPhysics, TerrainPhysicsFlags, TerrainQuery, TerrainReadError, TerrainRefresh,
+    TerrainRegion, TerrainShape, TerrainShapeBinding, TerrainShapeOverride, TerrainStamp,
+    TerrainSurfaceResponse,
 };
 use sim::{BlockPhysicsFlags, PaletteWorld, SurfaceResponse};
 use world::{ChunkKey, ChunkStore};
@@ -58,17 +59,20 @@ impl mod_host::TerrainMetadata for Metadata<'_> {
     }
 }
 
-impl super::terrain_columns::StateNames for Metadata<'_> {
-    fn identifier(&self, runtime_id: u32) -> Option<&str> {
-        self.0.block_identifier(self.1, runtime_id)
-    }
-    /// Includes custom states, which region reads leave out of their smaller budget.
-    fn canonical_state(&self, runtime_id: u32) -> Option<String> {
+impl Metadata<'_> {
+    /// Names a state for column reads, including the custom states region reads leave out of
+    /// their smaller budget.
+    fn column_state(&self, runtime_id: u32) -> TerrainColumnState {
         let Self(registries, mode) = self;
-        registries
-            .block_canonical_state(*mode, runtime_id)
-            .map(str::to_owned)
-            .or_else(|| registries.custom_block_canonical_state(*mode, runtime_id))
+        let identifier = registries.block_identifier(*mode, runtime_id);
+        let canonical_state = registries.block_canonical_state(*mode, runtime_id);
+        TerrainColumnState {
+            runtime_id,
+            identifier: identifier.map(str::to_owned),
+            canonical_state: canonical_state
+                .map(str::to_owned)
+                .or_else(|| registries.custom_block_canonical_state(*mode, runtime_id)),
+        }
     }
 }
 
@@ -125,11 +129,12 @@ impl TerrainSampling {
                 let bottom = range.base_sub_chunk_y;
                 bottom..bottom.saturating_add(range.sub_chunk_count as i32)
             });
+        let metadata = Metadata(registries, mode);
         let mut columns = super::terrain_columns::Source {
             store: authority.terrain(),
             sections,
             scope: source.stamp(),
-            names: &Metadata(registries, mode),
+            describe: |runtime_id| metadata.column_state(runtime_id),
         };
         self.columns
             .refresh(&mut hosts, mod_host::ColumnBudget::FRAME, &mut columns);

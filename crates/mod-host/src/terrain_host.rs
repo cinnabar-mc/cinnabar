@@ -1,12 +1,13 @@
 use super::{State, cinnabar};
 use crate::terrain::Sample;
-use crate::terrain_columns::{ColumnSample, column_area_valid};
+use crate::terrain_columns::SharedAnswer;
 use crate::{
-    ColumnAnswer, ColumnRequest, TerrainColumn, TerrainColumnArea, TerrainColumnList,
-    TerrainColumnQuery, TerrainColumnResult, TerrainPosition, TerrainQuery, TerrainReadError,
-    TerrainReadResult, TerrainRegion, TerrainStamp,
+    ColumnAnswer, ColumnRequest, TerrainColumnArea, TerrainColumnList, TerrainColumnQuery,
+    TerrainColumnResult, TerrainPosition, TerrainQuery, TerrainReadError, TerrainReadResult,
+    TerrainRegion, TerrainStamp,
 };
 use anyhow::{Result, bail};
+use std::sync::Arc;
 
 impl State {
     /// Spends one terrain call of this callback.
@@ -18,12 +19,12 @@ impl State {
         Ok(())
     }
 
-    /// Admits one column request, subscribes it and returns its latest sample with the
-    /// session and dimension it must belong to.
-    fn column_sample(
+    /// Subscribes one column request and returns its latest answer in the current world; none
+    /// while it is pending.
+    fn column_answer(
         &mut self,
         request: ColumnRequest,
-    ) -> Result<(&ColumnSample, (u64, i32)), TerrainReadError> {
+    ) -> Result<Option<Arc<SharedAnswer>>, TerrainReadError> {
         if !self.grants.terrain {
             return Err(TerrainReadError::Denied);
         }
@@ -31,9 +32,7 @@ impl State {
         let scope = world
             .map(|world| (world.session, world.dimension))
             .ok_or(TerrainReadError::Unavailable)?;
-        if let ColumnRequest::List(area) = &request
-            && !column_area_valid(area)
-        {
+        if !request.is_valid() {
             return Err(TerrainReadError::InvalidQuery);
         }
         if !self.terrain.columns.pending.contains(&request) {
@@ -42,8 +41,7 @@ impl State {
             }
             self.terrain.columns.pending.push(request);
         }
-        let sample = self.terrain.columns.sample(&request)?;
-        Ok((sample, scope))
+        self.terrain.columns.answer(&request, scope)
     }
 }
 
@@ -183,45 +181,43 @@ impl cinnabar::extension::terrain::Host for State {
         })
     }
 
-    /// Subscribes a column list and returns its latest sample in the current world.
+    /// Subscribes a column list and returns its latest answer in the current world.
     fn list_columns(
         &mut self,
         area: TerrainColumnArea,
     ) -> Result<Result<Option<TerrainColumnList>, TerrainReadError>> {
         self.charge_terrain_call()?;
-        Ok(self
-            .column_sample(ColumnRequest::List(area))
-            .map(|(sample, scope)| match sample {
-                ColumnSample::Answered(ColumnAnswer::List(listed))
-                    if (listed.list.session, listed.list.dimension) == scope =>
-                {
-                    Some(listed.list.clone())
-                }
-                _ => None,
-            }))
+        let answer = self.column_answer(ColumnRequest::List(area));
+        Ok(answer.map(|shared| match &shared?.answer {
+            ColumnAnswer::List(listed) => Some(listed.list.clone()),
+            ColumnAnswer::Column(_) | ColumnAnswer::TooLarge(_) => None,
+        }))
     }
 
-    /// Subscribes a column read and returns its latest sample in the current world.
+    /// Subscribes a column read and returns its latest answer in the current world.
     fn read_column(
         &mut self,
         query: TerrainColumnQuery,
         after: Option<TerrainStamp>,
     ) -> Result<Result<TerrainColumnResult, TerrainReadError>> {
         self.charge_terrain_call()?;
-        Ok(self
-            .column_sample(ColumnRequest::Read(query))
-            .map(|(sample, scope)| match sample {
-                ColumnSample::Answered(ColumnAnswer::Column(column))
-                    if (column.stamp.session, column.stamp.dimension) == scope =>
-                {
-                    if after == Some(column.stamp) {
-                        TerrainColumnResult::Unchanged(column.stamp)
-                    } else {
-                        TerrainColumnResult::Changed(TerrainColumn::clone(column))
-                    }
+        let answer = self.column_answer(ColumnRequest::Read(query));
+        Ok(answer.and_then(|shared| {
+            let Some(shared) = shared else {
+                return Ok(TerrainColumnResult::Pending);
+            };
+            match &shared.answer {
+                ColumnAnswer::Column(column) if after == Some(column.stamp) => {
+                    Ok(TerrainColumnResult::Unchanged(column.stamp))
                 }
-                _ => TerrainColumnResult::Pending,
-            }))
+                ColumnAnswer::Column(column) => {
+                    self.terrain.columns.deliver(shared.bytes)?;
+                    Ok(TerrainColumnResult::Changed(column.clone()))
+                }
+                ColumnAnswer::TooLarge(_) => Err(TerrainReadError::LimitExceeded),
+                ColumnAnswer::List(_) => Ok(TerrainColumnResult::Pending),
+            }
+        }))
     }
 }
 

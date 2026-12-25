@@ -4,22 +4,24 @@ use world::{BlockEntityKey, BlockEntityNbt, BlockUpdate, DecodedBiomeColumn, Raw
 
 const AIR: u32 = 0;
 
-/// Names runtime ID 7, and gives every ID from `LONG_NAMES` up a long canonical state.
-struct Names;
+type Describe = fn(u32) -> TerrainColumnState;
 
 const LONG_NAMES: u32 = 1_000;
-const LONG_NAME_BYTES: usize = 1_000;
+/// Its name alone passes the page threshold.
+const HUGE_NAME: u32 = u32::MAX;
 
-impl StateNames for Names {
-    fn identifier(&self, runtime_id: u32) -> Option<&str> {
-        (runtime_id == 7).then_some("fixture:seven")
-    }
-    fn canonical_state(&self, runtime_id: u32) -> Option<String> {
-        match runtime_id {
-            7 => Some("{}".into()),
-            LONG_NAMES.. => Some("x".repeat(LONG_NAME_BYTES)),
-            _ => None,
-        }
+/// Names runtime ID 7, and gives every ID from `LONG_NAMES` up a long canonical state.
+fn describe(runtime_id: u32) -> TerrainColumnState {
+    let canonical_state = match runtime_id {
+        7 => Some("{}".into()),
+        HUGE_NAME => Some("x".repeat(mod_api::MAX_TERRAIN_STATE_BYTES)),
+        LONG_NAMES.. => Some("x".repeat(1_000)),
+        _ => None,
+    };
+    TerrainColumnState {
+        runtime_id,
+        identifier: (runtime_id == 7).then(|| "fixture:seven".into()),
+        canonical_state,
     }
 }
 
@@ -33,12 +35,12 @@ fn scope(dimension: i32) -> TerrainStamp {
 }
 
 /// Runs `body` against `store` as dimension 0 with two sections from `y` -1.
-fn with<R>(store: &ChunkStore, body: impl FnOnce(&mut Source<'_, Names>) -> R) -> R {
+fn with<R>(store: &ChunkStore, body: impl FnOnce(&mut Source<'_, Describe>) -> R) -> R {
     body(&mut Source {
         store,
         sections: -1..1,
         scope: scope(0),
-        names: &Names,
+        describe: describe as Describe,
     })
 }
 
@@ -54,7 +56,7 @@ fn read(x: i32, parts: TerrainColumnParts) -> ColumnRequest {
     })
 }
 
-fn column(answer: ColumnAnswer) -> Arc<TerrainColumn> {
+fn column(answer: ColumnAnswer) -> TerrainColumn {
     let ColumnAnswer::Column(column) = answer else {
         panic!("a read answers with a column");
     };
@@ -341,12 +343,33 @@ fn a_section_range_limits_sections_states_and_biomes() {
     assert_eq!(read_range(1, 0), (vec![], vec![], 0));
 }
 
+/// Naming states scans whole palettes, so their number is bounded even when none is copied.
 #[test]
-fn copying_stops_once_the_budget_is_spent() {
+fn scanning_and_copying_stop_once_the_budget_is_spent() {
+    let mut store = ChunkStore::new();
+    let section = SubChunkKey::new(0, 0, 0, 0);
+    fill(&mut store, section, |cell| cell + 1, 4_096);
+    let layer = &store.sub_chunk_ref(section).unwrap().storages()[0];
+    let mut held = column(
+        with(&store, |source| {
+            source.sample(&read(0, TerrainColumnParts::empty()))
+        })
+        .unwrap(),
+    );
+    with(&store, |source| {
+        let mut scan = |layers| {
+            let mut budget = Budget(mod_api::MAX_TERRAIN_COLUMN_BYTES);
+            let layers = std::iter::repeat_n(layer, layers);
+            source.copy_states(layers, 0, &mut budget, &mut held)
+        };
+        assert_eq!(scan(100), Some(()));
+        assert_eq!(scan(usize::MAX), None);
+    });
+    assert!((4_096..=4_097).contains(&held.state_count));
+
     let mut budget = Budget(10);
-    assert!(budget.spend(4) && budget.spend(6));
-    assert!(!budget.spend(1));
-    assert!(budget.spend(0));
+    assert_eq!([4, 6, 0].map(|bytes| budget.spend(bytes)), [Some(()); 3]);
+    assert_eq!(budget.spend(1), None);
 }
 
 /// A dimension without a known height range still says which columns are held.
@@ -357,7 +380,7 @@ fn an_unknown_height_range_still_answers() {
         store: &store,
         sections: 0..0,
         scope: scope(0),
-        names: &Names,
+        describe: describe as Describe,
     };
     let held = column(source.sample(&read(0, TerrainColumnParts::all())).unwrap());
     assert!(held.sections.is_empty() && held.biomes.is_empty());
@@ -368,21 +391,65 @@ fn an_unknown_height_range_still_answers() {
     );
 }
 
-/// Every state name of a section is reachable, however long its names are.
-#[test]
-fn state_names_are_read_in_bounded_pages() {
-    let mut store = ChunkStore::new();
-    let section = SubChunkKey::new(0, 0, 0, 0);
+/// Gives the first `count` cells of a section the runtime IDs of `state`.
+fn fill(store: &mut ChunkStore, section: SubChunkKey, state: impl Fn(u32) -> u32, count: u32) {
     store.mark_sub_chunk_loaded(section).unwrap();
-    let blocks: Vec<BlockUpdate> = (0..600)
-        .map(|cell: u32| {
+    let blocks: Vec<BlockUpdate> = (0..count)
+        .map(|cell| {
             let [x, y, z] = [cell >> 8, cell & 15, (cell >> 4) & 15].map(|axis| axis as u8);
-            BlockUpdate::new(x, y, z, 0, LONG_NAMES + cell)
+            BlockUpdate::new(x, y, z, 0, state(cell))
         })
         .collect();
     store
         .update_sub_chunk_blocks(section, &blocks, AIR)
         .unwrap();
+}
+
+fn state_bytes(column: &TerrainColumn) -> usize {
+    column
+        .states
+        .iter()
+        .map(mod_host::terrain_state_bytes)
+        .sum()
+}
+
+/// A page takes a first state above its threshold, so no name is out of reach, and is empty
+/// once none is left.
+#[test]
+fn a_state_above_the_page_threshold_gets_its_own_page() {
+    let mut store = ChunkStore::new();
+    let section = SubChunkKey::new(0, 0, 0, 0);
+    fill(&mut store, section, |_| HUGE_NAME, 1);
+    let page = |first_state| {
+        let request = ColumnRequest::Read(TerrainColumnQuery {
+            x: 0,
+            z: 0,
+            parts: TerrainColumnParts::STATES,
+            min_section: 0,
+            max_section: 1,
+            first_state,
+            first_block_entity: 0,
+        });
+        let page = column(with(&store, |source| source.sample(&request)).unwrap());
+        assert_eq!(page.state_count, 2, "the state and air");
+        page
+    };
+    let ids = |page: &TerrainColumn| -> Vec<u32> {
+        page.states.iter().map(|state| state.runtime_id).collect()
+    };
+    assert_eq!(ids(&page(0)), [AIR]);
+    let huge = page(1);
+    assert_eq!(ids(&huge), [HUGE_NAME]);
+    assert!(state_bytes(&huge) > mod_api::MAX_TERRAIN_STATE_BYTES);
+    assert!(page(2).states.is_empty());
+}
+
+/// Every state name of a section is reachable, however long its names are.
+#[test]
+fn state_names_are_read_in_bounded_pages() {
+    let mut store = ChunkStore::new();
+    let section = SubChunkKey::new(0, 0, 0, 0);
+    fill(&mut store, section, |cell| LONG_NAMES + cell, 600);
 
     let mut ids = Vec::new();
     let mut pages = 0;
@@ -398,8 +465,7 @@ fn state_names_are_read_in_bounded_pages() {
         });
         let page = column(with(&store, |source| source.sample(&request)).unwrap());
         assert_eq!(page.state_count, 601, "600 states and air");
-        let bytes = page.states.len() * LONG_NAME_BYTES;
-        assert!(bytes <= mod_api::MAX_TERRAIN_STATE_BYTES + LONG_NAME_BYTES);
+        assert!(state_bytes(&page) <= mod_api::MAX_TERRAIN_STATE_BYTES);
         ids.extend(page.states.iter().map(|state| state.runtime_id));
         pages += 1;
         if ids.len() == page.state_count as usize {

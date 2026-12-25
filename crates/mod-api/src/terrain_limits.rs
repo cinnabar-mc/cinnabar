@@ -6,7 +6,8 @@ pub const MAX_TERRAIN_EXTENT: u8 = 16;
 pub const MAX_TERRAIN_CELLS: usize = (MAX_TERRAIN_EXTENT as usize).pow(3);
 /// Maximum distinct terrain queries serviced for one mod per frame.
 pub const MAX_TERRAIN_QUERIES: usize = 4;
-/// Maximum terrain distance from the current player, along each axis.
+/// Maximum region and block-search distance from the current player, along each axis. Column
+/// reads have none.
 pub const MAX_TERRAIN_DISTANCE: i64 = 128;
 /// Cells re-sampled per frame across all mods; further changed queries wait a frame.
 pub const MAX_TERRAIN_FRAME_CELLS: usize = 2 * MAX_TERRAIN_CELLS;
@@ -22,9 +23,14 @@ pub const MAX_TERRAIN_COLUMN_EXTENT: u8 = 64;
 pub const MAX_TERRAIN_FRAME_COLUMNS: usize = 2;
 /// Column lists re-sampled per frame across all mods, apart from column reads.
 pub const MAX_TERRAIN_FRAME_COLUMN_LISTS: usize = 1;
-/// Guest-memory bytes of one lowered column.
+/// Guest-memory bytes of one lowered column, and of every column one callback receives. Strings
+/// count twice their UTF-8 length, the most any component string encoding needs.
 pub const MAX_TERRAIN_COLUMN_BYTES: usize = 4 * 1024 * 1024;
-/// Block-entity NBT bytes one column answer stops before, after its first block entity.
+/// Lowered bytes of the column answers held for every mod together. Equal requests share one.
+pub const MAX_TERRAIN_RETAINED_COLUMN_BYTES: usize = 4 * MAX_TERRAIN_COLUMN_BYTES;
+/// Page threshold for one column answer's block-entity NBT bytes; the first block entity left
+/// may exceed it.
 pub const MAX_TERRAIN_BLOCK_ENTITY_BYTES: usize = 1024 * 1024;
-/// Bytes of state names one column answer stops before, after its first state.
+/// Page threshold for one column answer's lowered state records; the first state left may
+/// exceed it.
 pub const MAX_TERRAIN_STATE_BYTES: usize = 256 * 1024;

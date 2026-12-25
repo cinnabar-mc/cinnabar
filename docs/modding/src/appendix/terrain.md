@@ -1,10 +1,11 @@
-# Local terrain reads
+# Terrain reads
 
 [Personal mods](personal-mods.md) with the default-denied `terrain` grant can call
 `terrain.read-region`, `terrain.find-blocks`, `terrain.list-columns` and
 `terrain.read-column`, and read local pose from
 `gameplay.read-frame` and `gameplay.read-camera`. Actor reads
-need their own grants. Screens suspend region reads and block searches, not column reads. Limits are `MAX_TERRAIN_*` in
+need their own grants. Screens suspend region reads and block searches, not column
+reads. Limits are `MAX_TERRAIN_*` in
 [`mod-api`](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/src/lib.rs).
 
 ## Query lifecycle
@@ -61,13 +62,23 @@ the other reads. Across all mods, each frame re-samples up to
 `MAX_TERRAIN_FRAME_COLUMNS` columns and `MAX_TERRAIN_FRAME_COLUMN_LISTS` lists.
 
 A column the client no longer holds reads as `unavailable`. `limit-exceeded` means the
-answer needs more than `MAX_TERRAIN_COLUMN_BYTES`: select fewer parts, or fewer sections
-with `min-section` and `max-section`. One answer
-carries up to `MAX_TERRAIN_STATE_BYTES` of state names and
-`MAX_TERRAIN_BLOCK_ENTITY_BYTES` of block-entity NBT, and always at least one of each
-selected kind. While you have fewer than `state-count` or `block-entity-count`, read
-again with `first-state` or `first-block-entity` set to the number you have. Combine
-answers only while their stamps are equal, and start over if the stamp changes.
+answer, or the palettes its states are named from, needs more than
+`MAX_TERRAIN_COLUMN_BYTES`: select fewer parts, or fewer sections with `min-section` and
+`max-section`. The changed columns one callback receives share the same number of bytes.
+Past it, `read-column` returns `budget-exhausted`; repeat the read in the next callback.
+
+States and block entities arrive in pages. `MAX_TERRAIN_STATE_BYTES` and
+`MAX_TERRAIN_BLOCK_ENTITY_BYTES` are page thresholds, not maximum sizes: a page ends
+before it passes its threshold, but its first item may be larger, within
+`MAX_TERRAIN_COLUMN_BYTES`. While you have fewer than `state-count` or
+`block-entity-count`, read again with `first-state` or `first-block-entity` set to the
+number you have. A page is empty once no item is left. Combine answers only while their
+stamps are equal, and start over if the stamp changes.
+
+The client holds up to `MAX_TERRAIN_RETAINED_COLUMN_BYTES` of answers for all mods
+together, and equal requests share one. When that is full, answers take turns: one that
+already arrived can read as `pending` again before it returns. These byte limits count
+strings at twice their UTF-8 length, the most any component string encoding needs.
 
 | Field | Interpretation |
 | --- | --- |

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::ChunkStore;
+use super::{ChunkStore, ColumnMap, ContentRevisions, Revised};
 use crate::{
     BlockEntityKey, BlockEntityNbt, BlockUpdate, ChunkKey, DecodedBiomeColumn, NbtCompound,
     NbtValue, RawBiomeIds, SubChunkKey,
@@ -99,7 +99,7 @@ fn snapshots_never_share_a_revision_with_their_source() {
         snapshot.content_revision(),
         store.collision_snapshot().content_revision()
     );
-    // A snapshot leaves out biomes, so its columns are other contents than its source's.
+    // A snapshot can hold older biomes, so its columns are other contents than its source's.
     let column = key.chunk();
     assert!(snapshot.column_revision(column).is_some());
     assert_ne!(
@@ -211,4 +211,22 @@ fn a_column_emptied_without_residency_has_no_revision() {
     assert!(store.column_revision(entity.chunk()).is_some());
     store.remove_block_entity(entity).unwrap();
     assert_eq!(store.column_revision(entity.chunk()), None);
+}
+
+/// Editing a column that is not stored neither retires revisions nor tracks it.
+#[test]
+fn edits_of_absent_columns_leave_revisions_alone() {
+    let mut chunks = Revised::<ColumnMap<u8>>::default();
+    let mut revisions = ContentRevisions::default();
+    let key = ChunkKey::new(0, 0, 0);
+    let before = revisions.store();
+    assert_eq!(chunks.column_mut(&mut revisions, key), None);
+    assert_eq!(chunks.remove_column(&mut revisions, key), None);
+    assert_eq!((revisions.store(), revisions.column(key)), (before, before));
+
+    chunks.insert_column(&mut revisions, key, 1);
+    let inserted = revisions.column(key);
+    assert_ne!(inserted, before);
+    assert_eq!(chunks.remove_column(&mut revisions, key), Some(1));
+    assert_ne!(revisions.column(key), inserted);
 }

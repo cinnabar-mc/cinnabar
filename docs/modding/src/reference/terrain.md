@@ -4,8 +4,9 @@
 
 `cinnabar:extension/terrain@0.1.0`
 
-Bounded local terrain reads. The queries a callback reads become its subscriptions, which the
-client samples before later frames, so a new query reads `pending` first. A deferred callback
+Bounded reads of the terrain the client has loaded: regions and block searches near the player,
+and whole columns at any distance. The queries a callback reads become its subscriptions, which
+the client samples before later frames, so a new query reads `pending` first. A deferred callback
 keeps its subscriptions. Unknown terrain is never reported as air.
 
 **Grants:** `terrain`.
@@ -537,10 +538,11 @@ flags column-parts {
 One column in the current dimension, in column coordinates. Sections, their states and
 biomes are those from `min-section` up to but excluding `max-section`, in section
 heights (block heights divided by 16, rounded down); the whole `s32` range selects
-every one. States start at index `first-state` and stop before
-`MAX_TERRAIN_STATE_BYTES` of names. Block entities start at index `first-block-entity`
-and stop before `MAX_TERRAIN_BLOCK_ENTITY_BYTES` of NBT. Both always include the first one left. Answers belong together only while their
-stamps are equal.
+every one. States are one page starting at index `first-state`, and block entities one
+starting at `first-block-entity`. A page ends before it passes `MAX_TERRAIN_STATE_BYTES`
+of state records or `MAX_TERRAIN_BLOCK_ENTITY_BYTES` of NBT, but its first item may be
+larger; it is empty once no item is left. Combine answers only while their stamps are
+equal.
 
 ```wit
 record column-query {
@@ -802,9 +804,13 @@ read-column: func(query: column-query, after: option<stamp>) -> result<column-re
 ```
 
 Copies one held column at any distance from the player. It is a subscription under the
-rules of `list-columns`; `unavailable` means the client does not hold the column, and
-`limit-exceeded` that the answer needs more than `MAX_TERRAIN_COLUMN_BYTES`, so ask
-for fewer parts or sections. Pass the stamp last received for this query to skip
-unchanged data.
+rules of `list-columns`. `unavailable` means the client does not hold the column.
+`limit-exceeded` means that the answer, or the palettes its states are named from, needs
+more than `MAX_TERRAIN_COLUMN_BYTES`, so ask for fewer parts or sections. The changed
+columns one callback receives share those bytes too; past them a read is
+`budget-exhausted`, so repeat it in the next callback. Pass the stamp last received for
+this query to skip unchanged data. All mods' answers share
+`MAX_TERRAIN_RETAINED_COLUMN_BYTES`, so an answer can be `pending` again while others
+take their turn.
 
 Types: [`column-query`](terrain.md#type-column-query), [`column-result`](terrain.md#type-column-result), [`read-error`](terrain.md#type-read-error), [`stamp`](terrain.md#type-stamp).

@@ -123,10 +123,7 @@ impl TerrainState {
             pending_queries: Vec::new(),
             searches: self.searches.clone(),
             pending_searches: Vec::new(),
-            columns: ColumnSubscriptions {
-                committed: self.columns.committed.clone(),
-                pending: Vec::new(),
-            },
+            columns: self.columns.transaction(),
             calls: 0,
             revision: 0,
         }
@@ -150,7 +147,7 @@ impl TerrainState {
     pub fn begin_frame(&mut self) {
         self.pending_queries.clear();
         self.pending_searches.clear();
-        self.columns.pending.clear();
+        self.columns.begin_frame();
         self.calls = 0;
     }
     /// Whether this callback already makes the most subscriptions of every kind together.
@@ -207,29 +204,31 @@ impl TerrainState {
     }
 }
 
+/// Bytes the elements of `items` occupy in a guest list, without what they point to.
+pub(crate) fn list_bytes<T: ComponentType>(items: &[T]) -> usize {
+    items.len() * T::SIZE32
+}
+
 /// Bytes `region` occupies in guest memory once lowered, excluding alignment padding.
 pub fn terrain_region_bytes(region: &TerrainRegion) -> usize {
-    fn list<T: ComponentType>(items: &[T]) -> usize {
-        items.len() * T::SIZE32
-    }
     let strings = region
         .palette
         .iter()
         .map(|state| {
             state.identifier.as_ref().map_or(0, String::len)
                 + state.canonical_state.as_ref().map_or(0, String::len)
-                + list(&state.tags)
+                + list_bytes(&state.tags)
                 + state.tags.iter().map(String::len).sum::<usize>()
         })
         .sum::<usize>();
     TerrainRegion::SIZE32
-        + list(&region.chunks)
-        + list(&region.loaded)
-        + list(&region.states)
-        + list(&region.palette)
-        + list(&region.shape_offsets)
-        + list(&region.shape_boxes)
-        + list(&region.overrides)
+        + list_bytes(&region.chunks)
+        + list_bytes(&region.loaded)
+        + list_bytes(&region.states)
+        + list_bytes(&region.palette)
+        + list_bytes(&region.shape_offsets)
+        + list_bytes(&region.shape_boxes)
+        + list_bytes(&region.overrides)
         + strings
 }
 

@@ -1,10 +1,9 @@
 use super::{tests::state, *};
 use crate::{
-    ListedColumns, ModGrants, TerrainColumnParts, TerrainColumnSummary,
+    ListedColumns, ModGrants, TerrainColumn, TerrainColumnParts, TerrainColumnSummary,
     terrain_columns::ColumnSample,
 };
 use cinnabar::extension::terrain::Host as _;
-use std::sync::Arc;
 
 const PARTS: TerrainColumnParts = TerrainColumnParts::BLOCKS;
 
@@ -64,8 +63,15 @@ fn answer(value: &mut State, sample: ColumnSample) {
     value.terrain.begin_frame();
 }
 
+fn answered(answer: ColumnAnswer) -> ColumnSample {
+    ColumnSample::Answered(Arc::new(SharedAnswer::new(
+        ColumnRequest::Read(query(0)),
+        answer,
+    )))
+}
+
 fn read(column: TerrainColumn) -> ColumnSample {
-    ColumnSample::Answered(ColumnAnswer::Column(Arc::new(column)))
+    answered(ColumnAnswer::Column(column))
 }
 
 #[test]
@@ -112,10 +118,7 @@ fn a_column_is_pending_then_changed_then_unchanged() {
     ));
     let too_large = ColumnAnswer::TooLarge(column(0, 9).stamp);
     for (sample, error) in [
-        (
-            ColumnSample::Answered(too_large),
-            TerrainReadError::LimitExceeded,
-        ),
+        (answered(too_large), TerrainReadError::LimitExceeded),
         (
             ColumnSample::Failed(TerrainReadError::Unavailable),
             TerrainReadError::Unavailable,
@@ -126,15 +129,49 @@ fn a_column_is_pending_then_changed_then_unchanged() {
     }
 }
 
+/// Repeating a read cannot copy a large column again and again within one callback.
+#[test]
+fn one_callback_receives_bounded_column_bytes() {
+    let mut value = granted();
+    value.read_column(query(0), None).unwrap().unwrap();
+    let large = TerrainColumn {
+        block_entity_nbt: vec![0; mod_api::MAX_TERRAIN_COLUMN_BYTES / 2],
+        ..column(0, 7)
+    };
+    answer(&mut value, read(large.clone()));
+    for _ in 0..2 {
+        assert_eq!(
+            value.read_column(query(0), None).unwrap(),
+            Ok(TerrainColumnResult::Changed(large.clone()))
+        );
+        assert_eq!(
+            value.read_column(query(0), None).unwrap(),
+            Err(TerrainReadError::BudgetExhausted)
+        );
+        assert_eq!(
+            value.read_column(query(0), Some(large.stamp)).unwrap(),
+            Ok(TerrainColumnResult::Unchanged(large.stamp)),
+            "an unchanged stamp copies nothing"
+        );
+        value.terrain.commit();
+        value.terrain.begin_frame();
+    }
+}
+
 #[test]
 fn samples_from_another_dimension_are_never_delivered() {
     let mut value = granted();
     value.read_column(query(0), None).unwrap().unwrap();
-    answer(&mut value, read(column(1, 7)));
-    assert_eq!(
-        value.read_column(query(0), None).unwrap(),
-        Ok(TerrainColumnResult::Pending)
-    );
+    for foreign in [
+        read(column(1, 7)),
+        answered(ColumnAnswer::TooLarge(column(1, 7).stamp)),
+    ] {
+        answer(&mut value, foreign);
+        assert_eq!(
+            value.read_column(query(0), None).unwrap(),
+            Ok(TerrainColumnResult::Pending)
+        );
+    }
 
     let mut value = granted();
     value.list_columns(area(0, 1)).unwrap().unwrap();
@@ -151,10 +188,10 @@ fn samples_from_another_dimension_are_never_delivered() {
         };
         answer(
             &mut value,
-            ColumnSample::Answered(ColumnAnswer::List(Arc::new(ListedColumns {
+            answered(ColumnAnswer::List(ListedColumns {
                 content: 1,
                 list: list.clone(),
-            }))),
+            })),
         );
         assert_eq!(
             value.list_columns(area(0, 1)).unwrap(),

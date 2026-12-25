@@ -1,12 +1,12 @@
 //! `terrain.list-columns` and `terrain.read-column` subscriptions, answered by the client from
 //! the columns it holds.
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use wasmtime::component::ComponentType;
 
 use crate::{
-    TerrainColumn, TerrainColumnArea, TerrainColumnList, TerrainColumnQuery, TerrainPackedStorage,
-    TerrainReadError, TerrainStamp,
+    TerrainColumn, TerrainColumnArea, TerrainColumnList, TerrainColumnQuery, TerrainColumnState,
+    TerrainPackedStorage, TerrainReadError, TerrainStamp, terrain::list_bytes,
 };
 
 /// One column subscription.
@@ -16,14 +16,42 @@ pub enum ColumnRequest {
     Read(TerrainColumnQuery),
 }
 
-/// One answered subscription, shared with suspended callbacks instead of copied.
+impl ColumnRequest {
+    /// Whether the client can answer the request; a list needs a non-empty area within
+    /// `MAX_TERRAIN_COLUMN_EXTENT` on each axis.
+    pub(crate) fn is_valid(&self) -> bool {
+        match self {
+            Self::List(area) => [(area.min_x, area.max_x), (area.min_z, area.max_z)]
+                .into_iter()
+                .all(|(min, max)| {
+                    (1..=i64::from(mod_api::MAX_TERRAIN_COLUMN_EXTENT))
+                        .contains(&(i64::from(max) - i64::from(min)))
+                }),
+            Self::Read(_) => true,
+        }
+    }
+}
+
+/// What the client sampled for one request.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ColumnAnswer {
-    List(Arc<ListedColumns>),
-    Column(Arc<TerrainColumn>),
+    List(ListedColumns),
+    Column(TerrainColumn),
     /// The column at this stamp exceeds `MAX_TERRAIN_COLUMN_BYTES`. Remembering the stamp keeps
-    /// the client from copying the same contents again.
+    /// the client from sampling the same contents again.
     TooLarge(TerrainStamp),
+}
+
+impl ColumnAnswer {
+    /// The session and dimension the answer describes.
+    fn scope(&self) -> (u64, i32) {
+        match self {
+            Self::List(listed) => (listed.list.session, listed.list.dimension),
+            Self::Column(TerrainColumn { stamp, .. }) | Self::TooLarge(stamp) => {
+                (stamp.session, stamp.dimension)
+            }
+        }
+    }
 }
 
 /// A column list and the store contents it was sampled from.
@@ -63,68 +91,167 @@ impl ColumnBudget {
         lists: mod_api::MAX_TERRAIN_FRAME_COLUMN_LISTS,
         reads: mod_api::MAX_TERRAIN_FRAME_COLUMNS,
     };
+
+    fn remaining(&mut self, request: &ColumnRequest) -> &mut usize {
+        match request {
+            ColumnRequest::List(_) => &mut self.lists,
+            ColumnRequest::Read(_) => &mut self.reads,
+        }
+    }
 }
 
+/// One immutable answer, shared by every equal subscription and by suspended callbacks.
+#[derive(Debug, PartialEq)]
+pub(crate) struct SharedAnswer {
+    request: ColumnRequest,
+    pub answer: ColumnAnswer,
+    /// Lowered bytes, which count towards `MAX_TERRAIN_RETAINED_COLUMN_BYTES`.
+    pub bytes: usize,
+}
+
+impl SharedAnswer {
+    /// Measures an answer, keeping only the stamp of a column above `MAX_TERRAIN_COLUMN_BYTES`.
+    pub fn new(request: ColumnRequest, answer: ColumnAnswer) -> Self {
+        let bytes = match &answer {
+            ColumnAnswer::List(listed) => {
+                TerrainColumnList::SIZE32 + list_bytes(&listed.list.columns)
+            }
+            ColumnAnswer::Column(column) => column_bytes(column),
+            ColumnAnswer::TooLarge(_) => 0,
+        };
+        match answer {
+            ColumnAnswer::Column(column) if bytes > mod_api::MAX_TERRAIN_COLUMN_BYTES => Self {
+                request,
+                answer: ColumnAnswer::TooLarge(column.stamp),
+                bytes: 0,
+            },
+            answer => Self {
+                request,
+                answer,
+                bytes,
+            },
+        }
+    }
+}
+
+/// One request with its latest sample.
+type Subscription = (ColumnRequest, ColumnSample);
+
 /// Round-robin sampling of every mod's column subscriptions. The cursor persists across
-/// frames, so the first subscription the budget turned away is sampled first next frame.
+/// frames, so the first subscription turned away is sampled first next frame.
 #[derive(Default)]
 pub struct ColumnScheduler {
     cursor: usize,
+    /// Every answer that a subscription or a suspended callback still holds.
+    answers: Vec<Weak<SharedAnswer>>,
 }
 
 impl ColumnScheduler {
     /// Refreshes each terrain-authorized host's subscriptions before this frame's callbacks,
-    /// sampling stale ones within `budget`.
+    /// sampling stale ones within `budget` and `MAX_TERRAIN_RETAINED_COLUMN_BYTES`.
     pub fn refresh(
         &mut self,
         hosts: &mut [&mut crate::ModHost],
-        mut budget: ColumnBudget,
+        budget: ColumnBudget,
         source: &mut impl ColumnSource,
     ) {
-        let mut entries: Vec<&mut (ColumnRequest, ColumnSample)> = hosts
+        let mut subscriptions: Vec<_> = hosts
             .iter_mut()
             .filter(|host| host.is_active() && host.grants().terrain)
             .flat_map(|host| host.instance.column_subscriptions())
             .collect();
-        if entries.is_empty() {
+        self.refresh_all(&mut subscriptions, budget, source);
+    }
+
+    fn refresh_all(
+        &mut self,
+        subscriptions: &mut [&mut Subscription],
+        mut budget: ColumnBudget,
+        source: &mut impl ColumnSource,
+    ) {
+        if subscriptions.is_empty() {
             return;
         }
-        let count = entries.len();
-        let start = self.cursor % count;
+        let start = self.cursor % subscriptions.len();
+        subscriptions.rotate_left(start);
         let mut turned_away = None;
-        for entry in (0..count).map(|offset| (start + offset) % count) {
-            let (request, sample) = &mut *entries[entry];
-            let remaining = match request {
-                ColumnRequest::List(_) => &mut budget.lists,
-                ColumnRequest::Read(_) => &mut budget.reads,
-            };
-            let retained = match sample {
-                ColumnSample::Answered(answer) => Some(&*answer),
-                _ => None,
-            };
-            match source.check(request, retained) {
-                ColumnCheck::Current => {}
-                ColumnCheck::Failed(error) => *sample = ColumnSample::Failed(error),
-                ColumnCheck::Stale if *remaining > 0 => {
-                    *remaining -= 1;
-                    *sample = match source.sample(request) {
-                        Ok(ColumnAnswer::Column(column))
-                            if terrain_column_bytes(&column)
-                                > mod_api::MAX_TERRAIN_COLUMN_BYTES =>
-                        {
-                            ColumnSample::Answered(ColumnAnswer::TooLarge(column.stamp))
-                        }
-                        Ok(answer) => ColumnSample::Answered(answer),
-                        Err(error) => ColumnSample::Failed(error),
-                    };
+        for index in 0..subscriptions.len() {
+            let (request, sample) = &mut *subscriptions[index];
+            let request = *request;
+            match source.check(&request, sample.answer()) {
+                ColumnCheck::Current => continue,
+                ColumnCheck::Failed(error) => {
+                    *sample = ColumnSample::Failed(error);
+                    continue;
                 }
-                ColumnCheck::Stale => {
-                    turned_away.get_or_insert(entry);
-                    *sample = ColumnSample::Pending;
-                }
+                // Dropping the stale answer first returns its share of the retained bytes.
+                ColumnCheck::Stale => *sample = ColumnSample::Pending,
+            }
+            if let Some(shared) = self.current_answer(&request, source) {
+                *sample = ColumnSample::Answered(shared);
+                continue;
+            }
+            let remaining = budget.remaining(&request);
+            if *remaining == 0 || !self.make_room(&mut subscriptions[index + 1..]) {
+                turned_away.get_or_insert(index);
+                continue;
+            }
+            *remaining -= 1;
+            subscriptions[index].1 = match source.sample(&request) {
+                Ok(answer) => ColumnSample::Answered(self.share(request, answer)),
+                Err(error) => ColumnSample::Failed(error),
+            };
+        }
+        self.cursor = (start + turned_away.unwrap_or(0)) % subscriptions.len();
+    }
+
+    /// The answer some holder of an equal request already has, when it is still current.
+    fn current_answer(
+        &self,
+        request: &ColumnRequest,
+        source: &mut impl ColumnSource,
+    ) -> Option<Arc<SharedAnswer>> {
+        self.answers
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|shared| shared.request == *request)
+            .find(|shared| source.check(request, Some(&shared.answer)) == ColumnCheck::Current)
+    }
+
+    fn share(&mut self, request: ColumnRequest, answer: ColumnAnswer) -> Arc<SharedAnswer> {
+        let shared = Arc::new(SharedAnswer::new(request, answer));
+        self.answers.push(Arc::downgrade(&shared));
+        shared
+    }
+
+    /// Lowered bytes of every answer still held.
+    fn retained_bytes(&mut self) -> usize {
+        self.answers.retain(|answer| answer.strong_count() > 0);
+        self.answers
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(|shared| shared.bytes)
+            .sum()
+    }
+
+    /// Whether one more answer of any size fits the retained bytes, after evicting as many
+    /// samples of `later` subscriptions as that takes, last in turn first. An evicted one
+    /// reads as pending until its next turn.
+    fn make_room(&mut self, later: &mut [&mut Subscription]) -> bool {
+        let mut evictable = later
+            .iter_mut()
+            .rev()
+            .map(|subscription| &mut subscription.1)
+            .filter(|sample| matches!(sample, ColumnSample::Answered(shared) if shared.bytes > 0));
+        while self.retained_bytes() + mod_api::MAX_TERRAIN_COLUMN_BYTES
+            > mod_api::MAX_TERRAIN_RETAINED_COLUMN_BYTES
+        {
+            match evictable.next() {
+                Some(sample) => *sample = ColumnSample::Pending,
+                None => return false,
             }
         }
-        self.cursor = turned_away.unwrap_or(start);
+        true
     }
 }
 
@@ -132,20 +259,45 @@ impl ColumnScheduler {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ColumnSample {
     Pending,
-    Answered(ColumnAnswer),
+    Answered(Arc<SharedAnswer>),
     Failed(TerrainReadError),
 }
 
+impl ColumnSample {
+    fn answer(&self) -> Option<&ColumnAnswer> {
+        match self {
+            Self::Answered(shared) => Some(&shared.answer),
+            Self::Pending | Self::Failed(_) => None,
+        }
+    }
+}
+
 /// The column subscriptions of one mod.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ColumnSubscriptions {
     /// Requests the last executed callback made, with their latest samples.
-    pub committed: Vec<(ColumnRequest, ColumnSample)>,
+    pub committed: Vec<Subscription>,
     /// Requests this callback has made so far.
     pub pending: Vec<ColumnRequest>,
+    /// Lowered bytes of the columns this callback has received.
+    delivered: usize,
 }
 
 impl ColumnSubscriptions {
+    /// Freezes the samples for a callback that has not requested anything yet.
+    pub fn transaction(&self) -> Self {
+        Self {
+            committed: self.committed.clone(),
+            ..Default::default()
+        }
+    }
+
+    /// Drops an unpublished callback's requests and restores its delivery budget.
+    pub fn begin_frame(&mut self) {
+        self.pending.clear();
+        self.delivered = 0;
+    }
+
     /// Replaces the subscriptions with this callback's requests, keeping their samples.
     pub fn commit(&mut self) {
         let mut previous = std::mem::take(&mut self.committed);
@@ -158,120 +310,76 @@ impl ColumnSubscriptions {
         }
     }
 
-    /// The latest sample of `request`; pending until the client first samples it.
-    pub fn sample(&self, request: &ColumnRequest) -> Result<&ColumnSample, TerrainReadError> {
+    /// The latest answer to `request` in the session and dimension `scope`; none while it is
+    /// pending.
+    pub fn answer(
+        &self,
+        request: &ColumnRequest,
+        scope: (u64, i32),
+    ) -> Result<Option<Arc<SharedAnswer>>, TerrainReadError> {
         let sample = self
             .committed
             .iter()
             .find(|(candidate, _)| candidate == request)
-            .map_or(&ColumnSample::Pending, |(_, sample)| sample);
+            .map(|(_, sample)| sample);
         match sample {
-            ColumnSample::Failed(error) => Err(*error),
-            ColumnSample::Answered(ColumnAnswer::TooLarge(_)) => {
-                Err(TerrainReadError::LimitExceeded)
+            Some(ColumnSample::Failed(error)) => Err(*error),
+            Some(ColumnSample::Answered(shared)) if shared.answer.scope() == scope => {
+                Ok(Some(Arc::clone(shared)))
             }
-            sample => Ok(sample),
+            _ => Ok(None),
         }
     }
+
+    /// Spends `bytes` of the `MAX_TERRAIN_COLUMN_BYTES` of columns one callback may receive, so
+    /// repeated reads cannot copy a large column over and over.
+    pub fn deliver(&mut self, bytes: usize) -> Result<(), TerrainReadError> {
+        let delivered = self.delivered + bytes;
+        if delivered > mod_api::MAX_TERRAIN_COLUMN_BYTES {
+            return Err(TerrainReadError::BudgetExhausted);
+        }
+        self.delivered = delivered;
+        Ok(())
+    }
 }
 
-/// Whether `area` is a non-empty rectangle within `MAX_TERRAIN_COLUMN_EXTENT` on each axis.
-pub(crate) fn column_area_valid(area: &TerrainColumnArea) -> bool {
-    [(area.min_x, area.max_x), (area.min_z, area.max_z)]
+/// The most bytes `state` occupies in guest memory once lowered. UTF-16 takes two bytes for
+/// each UTF-8 byte of an ASCII name, and no string encoding takes more.
+pub fn terrain_state_bytes(state: &TerrainColumnState) -> usize {
+    let names = [&state.identifier, &state.canonical_state]
         .into_iter()
-        .all(|(min, max)| {
-            (1..=i64::from(mod_api::MAX_TERRAIN_COLUMN_EXTENT))
-                .contains(&(i64::from(max) - i64::from(min)))
-        })
+        .flatten()
+        .map(|name| 2 * name.len())
+        .sum::<usize>();
+    TerrainColumnState::SIZE32 + names
 }
 
-/// Bytes `column` occupies in guest memory once lowered, excluding alignment padding.
-pub fn terrain_column_bytes(column: &TerrainColumn) -> usize {
-    fn list<T: ComponentType>(items: &[T]) -> usize {
-        items.len() * T::SIZE32
-    }
+/// The most bytes `column` occupies in guest memory once lowered, excluding alignment padding.
+fn column_bytes(column: &TerrainColumn) -> usize {
     fn storage(storage: &TerrainPackedStorage) -> usize {
-        list(&storage.words) + list(&storage.palette)
+        list_bytes(&storage.words) + list_bytes(&storage.palette)
     }
-    let sections = column
+    let layers = column
         .sections
         .iter()
-        .map(|section| list(&section.layers) + section.layers.iter().map(storage).sum::<usize>())
+        .map(|section| {
+            list_bytes(&section.layers) + section.layers.iter().map(storage).sum::<usize>()
+        })
         .sum::<usize>();
     let biomes = column
         .biomes
         .iter()
         .map(|biomes| storage(&biomes.storage))
         .sum::<usize>();
-    let strings = column
-        .states
-        .iter()
-        .flat_map(|state| [&state.identifier, &state.canonical_state])
-        .map(|value| value.as_ref().map_or(0, String::len))
-        .sum::<usize>();
     TerrainColumn::SIZE32
-        + list(&column.sections)
-        + list(&column.states)
-        + list(&column.biomes)
-        + list(&column.block_entities)
-        + list(&column.block_entity_nbt)
-        + sections
+        + list_bytes(&column.sections)
+        + layers
+        + column.states.iter().map(terrain_state_bytes).sum::<usize>()
+        + list_bytes(&column.biomes)
         + biomes
-        + strings
+        + list_bytes(&column.block_entities)
+        + list_bytes(&column.block_entity_nbt)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn area(min: i32, max: i32) -> TerrainColumnArea {
-        TerrainColumnArea {
-            min_x: min,
-            min_z: 0,
-            max_x: max,
-            max_z: 1,
-        }
-    }
-
-    #[test]
-    fn areas_are_bounded_rectangles_without_overflow() {
-        let extent = i32::from(mod_api::MAX_TERRAIN_COLUMN_EXTENT);
-        assert!(column_area_valid(&area(-1, 1)));
-        assert!(column_area_valid(&area(-extent, 0)));
-        assert!(!column_area_valid(&area(-extent, 1)));
-        assert!(!column_area_valid(&area(1, 1)));
-        assert!(!column_area_valid(&area(2, 1)));
-        assert!(!column_area_valid(&area(i32::MIN, i32::MAX)));
-    }
-
-    #[test]
-    fn commits_replace_subscriptions_and_keep_their_samples() {
-        let requests = [
-            ColumnRequest::List(area(0, 1)),
-            ColumnRequest::List(area(1, 2)),
-        ];
-        let mut columns = ColumnSubscriptions {
-            pending: requests.to_vec(),
-            ..Default::default()
-        };
-        columns.commit();
-        columns.committed[0].1 = ColumnSample::Failed(TerrainReadError::Unavailable);
-        assert_eq!(columns.sample(&requests[1]), Ok(&ColumnSample::Pending));
-        assert_eq!(
-            columns.sample(&requests[0]),
-            Err(TerrainReadError::Unavailable)
-        );
-
-        columns.pending = vec![requests[0]];
-        columns.commit();
-        assert_eq!(
-            columns.committed,
-            [(
-                requests[0],
-                ColumnSample::Failed(TerrainReadError::Unavailable)
-            )]
-        );
-        columns.commit();
-        assert!(columns.committed.is_empty());
-    }
-}
+mod tests;
