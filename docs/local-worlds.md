@@ -119,7 +119,9 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
   identity (BDS refuses anonymous HTTP offers) and an offline login from the client's identity, both admitted
   because `online-mode=false`. The launcher's own loopback BDS retries once with local identity if account
   services fail before the transport opens or the server reports missing account verification keys.
-  Other server rejections and transferred or external servers never trigger this retry.
+  A server the player adds at `localhost` or a loopback IP shares this retry; there, account authentication
+  that outlasts `loopbackAccountWait` in `core/proxy/local_auth.go` also counts as failed.
+  Other server rejections, LAN and remote servers, and transfers before login never trigger this retry.
   The local retry has no account XUID or operator grant; player-data continuity between account-backed
   and local identities still needs acceptance. Player-data persistence needs a stable client identity.
 - **Offline:** the client includes loopback ICE candidates for both local HTTP and LAN joins, so

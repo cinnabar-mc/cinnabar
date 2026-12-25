@@ -160,8 +160,11 @@ func TestProbeReportsLoginClient(t *testing.T) {
 		{"older protocol", olderProtocol{pinned}, login.ClientData{DeviceOS: protocol.DeviceOSX}, "1.2.3", 321, protocol.DeviceOSX},
 		{"no device", nil, login.ClientData{}, pinned.Ver(), pinned.ID(), protocol.DeviceAndroid},
 	} {
-		for _, signedIn := range []bool{false, true} {
-			t.Run(tc.name+map[bool]string{false: "/signed out", true: "/signed in"}[signedIn], func(t *testing.T) {
+		for _, mode := range []struct {
+			name               string
+			signedIn, loopback bool
+		}{{name: "signed out"}, {name: "signed in", signedIn: true}, {name: "signed in on this device", signedIn: true, loopback: true}} {
+			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
 				probes, probed := make(chan url.Values, 1), make(chan struct{})
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.Method != http.MethodGet || r.URL.Path != "/v1/join" {
@@ -176,7 +179,7 @@ func TestProbeReportsLoginClient(t *testing.T) {
 				}))
 				defer server.Close()
 				dialer := minecraft.Dialer{Protocol: tc.protocol, ClientData: tc.client}
-				if signedIn {
+				if mode.signedIn {
 					dialer.TokenSource = oauth2.StaticTokenSource(&oauth2.Token{})
 					dialer.HTTPClient = &http.Client{Transport: authTransport(func(r *http.Request) (*http.Response, error) {
 						select {
@@ -188,7 +191,7 @@ func TestProbeReportsLoginClient(t *testing.T) {
 				}
 				logger := slog.New(slog.DiscardHandler)
 				address := server.Listener.Addr().String()
-				target := &resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, nil, nil)}
+				target := &resolvedUpstreamTarget{address: address, network: remoteServerNetwork(logger, nil, nil), keylessFallback: mode.loopback}
 				ctx, cancel := context.WithTimeout(t.Context(), testwait.DefaultTimeout)
 				defer cancel()
 				if _, err := newPreparedConnections("", nil, logger).dialTarget(ctx, target, dialer); err == nil {
