@@ -458,9 +458,13 @@ pub(super) fn evaluate_state(
         .rig_bindings()
         .get(state.rig_binding)
         .ok_or(EvalError::Invalid)?;
-    let mut variables = replay
-        .map_or(&state.variables, |replay| &replay.variables)
-        .clone();
+    let inputs = replay.map_or(&state.variables, |replay| &replay.variables);
+    let mut variables = inputs.clone();
+    let feeds_ui = context.is_local
+        && !context.is_in_ui
+        && !context.is_paperdoll
+        && context.attachable.is_none();
+    let mut initialized = None;
     let engine = &layout.engine;
     if !replay.map_or(state.initialized, |replay| replay.initialized) {
         for &(slot, value) in &engine.seeded {
@@ -469,6 +473,8 @@ pub(super) fn evaluate_state(
         if let Some(script) = rig.initialize {
             evaluator.run(script as usize, &mut variables, 0.0, budget)?;
         }
+        // Each view runs initialization itself. Compare the first tick against its result.
+        initialized = feeds_ui.then(|| variables.clone());
     }
     apply_engine_variables(engine, &mut variables, actor, context, &observed, &motion);
     super::skin_layers::seed(state, &evaluator, &mut variables);
@@ -544,6 +550,9 @@ pub(super) fn evaluate_state(
         motion_layers: BTreeMap::new(),
         swelling: [actor.creeper_swell_amount(context.frame_alpha); 2],
     });
+    if feeds_ui {
+        variables.capture_writes();
+    }
     let held_item_scale = scale::evaluate_held_item(&evaluator, rig, &mut variables, budget)?;
     if let Some(script) = rig.pre_animation {
         let static_draw = budget.static_draw.take().map(|cacheable| {
@@ -775,6 +784,9 @@ pub(super) fn evaluate_state(
                 )
             })
             .collect();
+    }
+    if feeds_ui {
+        variables.retain_world_changes(initialized.as_ref().unwrap_or(inputs));
     }
     Ok(EvaluatedState {
         pose,

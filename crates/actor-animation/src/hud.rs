@@ -73,6 +73,11 @@ pub(super) fn evaluate(
         held_item_scale: None,
     });
     let evaluation_context = replay_context.as_ref().unwrap_or(context);
+    // The current world tick has not committed yet. A view refresh replays the inputs
+    // already taken at the start of this tick, so shared counters advance only once.
+    if advance_clocks {
+        ui.variables.import_world_changes(&state.variables);
+    }
     ui.swap_with(state);
     let result = evaluate_state(
         assets,

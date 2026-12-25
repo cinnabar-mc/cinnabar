@@ -539,6 +539,8 @@ Equipment and attachables:
 
 - [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
   skeletal rendering and distinct tick/frame interpolation with native evidence.
+  - Local UI rigs import changed world script variables on the next tick. The timing and
+    precedence of shared writes in pack-driven HUDs are unverified against retail Bedrock.
   - Incomplete: the 65,536-symbol bound on an entity catalog (`MAX_ENTITY_ASSET_SYMBOLS`) is
     provisional and not checked against native behavior. A pack stack past it can lose its whole
     entity catalog.

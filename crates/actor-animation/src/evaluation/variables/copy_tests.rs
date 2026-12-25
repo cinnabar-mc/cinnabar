@@ -174,3 +174,37 @@ fn completed_batches_return_storage_to_their_source_across_threads() {
         }
     });
 }
+
+#[test]
+fn ui_import_keeps_local_values_and_the_random_stream() {
+    let layout = VariableLayout {
+        variable_count: 100,
+        temp_count: 1,
+        ..Default::default()
+    };
+    let mut before = layout.fresh(7);
+    before.set(Some(1), 1.0);
+    let mut world = before.clone();
+    let mut ui = before.clone();
+    ui.set(Some(1), 8.0);
+    let seed = ui.random_state();
+    world.capture_writes();
+    world.next_random();
+    world.set(Some(2), 9.0);
+    for (place, value) in [
+        (Place::Variable(1), MolangValue::Number(1.0)),
+        (Place::Variable(65), MolangValue::String(Arc::from("map"))),
+        (Place::Variable(99), MolangValue::ActorReference(42)),
+        (Place::Temporary(0), MolangValue::Number(5.0)),
+    ] {
+        world.store(place, value).unwrap();
+    }
+    world.retain_world_changes(&before);
+    ui.import_world_changes(&world);
+    assert_eq!(ui.get(Some(1)), Some(8.0));
+    assert_eq!(ui.variable(2), None);
+    assert_eq!(ui.variable(65), world.variable(65));
+    assert_eq!(ui.variable(99), world.variable(99));
+    assert_eq!(ui.read(Place::Temporary(0)), None);
+    assert_eq!(ui.random_state(), seed);
+}

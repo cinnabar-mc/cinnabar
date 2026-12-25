@@ -486,6 +486,30 @@ impl MolangVariables {
         }
     }
 
+    /// Leave only persistent script assignments whose value changed this world tick.
+    pub(crate) fn retain_world_changes(&mut self, before: &Self) {
+        let mut writes = std::mem::take(&mut self.buffers.writes);
+        for (word, mask) in writes.iter_mut().enumerate() {
+            let bits = [*mask];
+            for bit in storage::indices(&bits) {
+                let slot = word * u64::BITS as usize + bit;
+                if self.buffers.values.get(slot).is_none_or(|value| {
+                    self.view(*value) == before.view(before.buffers.values[slot])
+                }) {
+                    *mask &= !(1 << bit);
+                }
+            }
+        }
+        self.buffers.writes = writes;
+    }
+
+    /// Import the previous world tick's changes without advancing the UI's random stream.
+    pub(crate) fn import_world_changes(&mut self, world: &Self) {
+        for slot in storage::indices(&world.buffers.writes) {
+            self.put(Place::Variable(slot), world.variable(slot));
+        }
+    }
+
     /// Unassigns every temporary; only slots assigned since the last clear are visited.
     pub(crate) fn clear_temporaries(&mut self) {
         #[cfg(test)]
