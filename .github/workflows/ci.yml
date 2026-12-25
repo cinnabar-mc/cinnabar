@@ -57,12 +57,16 @@ jobs:
           full=false all_os=false run=true
           if [ "$EVENT" != pull_request ]; then full=true; fi
           if [ "$full" = true ] && [ "$EVENT" != push ]; then all_os=true; fi
-          # A scheduled run is skipped only when a run on every OS already passed on this commit, so
-          # failed or interrupted runs are retried.
+          # A scheduled run is skipped when a run on every OS already passed on this commit. Failed and
+          # interrupted runs are retried, but a commit that failed twice fails here at once: a third
+          # run would only repeat it, and a skipped one would show the commit as passing.
           if [ "$EVENT" = schedule ]; then
-            passed=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=success&per_page=50" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"pull_request\" and .event != \"push\")] | length")
-            if [ "$passed" -gt 0 ]; then run=false; fi
+            conclusions=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&status=completed&per_page=100" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and .event != \"pull_request\" and .event != \"push\") | .conclusion] | join(\" \")")
+            case "$conclusions" in
+              *success*) run=false ;;
+              *failure*failure*) echo "::error::Full CI already failed twice on $SHA"; exit 1 ;;
+            esac
           fi
           if [ "$all_os" = true ]; then
             os='["ubuntu-latest","windows-latest","macos-latest"]'

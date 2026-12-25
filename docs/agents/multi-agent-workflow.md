@@ -122,8 +122,8 @@ run it with their base; elsewhere, pass `--base origin/main`. Only crates in `en
 in `tools/architecture/policy.toml` may reach Bevy or wgpu.
 
 Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
-three-platform matrix runs on `main` every six hours and can be requested
-with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
+three-platform matrix runs on `main` every six hours, unless the commit already passed it or failed
+it twice, and can be requested with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
 parallel shards from a nextest archive. `ci-cache.yml` checks
 hourly for commits on `main` whose Linux caches aren't saved yet, saves them right after the
 build, then tests them on Linux. It requests the full matrix only when inputs to the Windows and
