@@ -17,8 +17,9 @@ use diagnostics::performance_report::{
     Percentiles, PerformanceReport, Recent, Settings, StageRow,
 };
 use render_scene::{
-    ChunkOcclusionCulling, FrameLane, RecentPerformance, RuntimeStageProfiler, TerrainCulling,
-    TerrainDrawPath, device_memory::DedicatedGraphicsMemory, shaderpack::ShaderPackStatus,
+    ChunkOcclusionCulling, FrameLane, GpuFrameTimes, RecentPerformance, RuntimeStage,
+    RuntimeStageProfiler, TerrainCulling, TerrainDrawPath, device_memory::DedicatedGraphicsMemory,
+    shaderpack::ShaderPackStatus,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -121,6 +122,7 @@ fn adapter(info: &wgpu::AdapterInfo) -> Adapter {
         driver: info.driver.clone(),
         driver_info: info.driver_info.clone(),
         software: info.device_type == wgpu::DeviceType::Cpu,
+        metal: info.backend == wgpu::Backend::Metal,
     }
 }
 
@@ -309,13 +311,24 @@ fn frame_map(recent: &RecentPerformance) -> FrameMap {
     }
 }
 
+/// The slowest passes, then the opaque world pass if it was timed but is not among them.
+fn reported_gpu_passes(frame: &GpuFrameTimes) -> Vec<(RuntimeStage, Duration)> {
+    let mut passes: Vec<_> = top_gpu_passes(frame.iter()).into_iter().flatten().collect();
+    if let Some(opaque) = frame.get(RuntimeStage::GpuOpaque)
+        && passes
+            .iter()
+            .all(|(stage, _)| *stage != RuntimeStage::GpuOpaque)
+    {
+        passes.push((RuntimeStage::GpuOpaque, opaque));
+    }
+    passes
+}
+
 fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
     let recent = profiler.recent_performance()?;
     let frames = recent.frames?;
     let frame_map = frame_map(&recent);
-    let named = |(stage, elapsed): (render_scene::RuntimeStage, Duration)| {
-        (stage.name().to_owned(), elapsed)
-    };
+    let named = |(stage, elapsed): (RuntimeStage, Duration)| (stage.name().to_owned(), elapsed);
     Some(Recent {
         covered: recent.covered,
         average_fps: frames.average_fps,
@@ -326,11 +339,7 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
         gpu: recent.gpu.map(times),
         slowest_stages: recent.slowest_stages.into_iter().map(named).collect(),
         gpu_passes: profiler.latest_pass_frame().map_or_else(Vec::new, |frame| {
-            top_gpu_passes(frame.iter())
-                .into_iter()
-                .flatten()
-                .map(named)
-                .collect()
+            reported_gpu_passes(&frame).into_iter().map(named).collect()
         }),
         slow_frames: recent.slow_frames.slow,
         hitches: recent.slow_frames.hitches,
@@ -350,7 +359,6 @@ fn recent(profiler: &RuntimeStageProfiler) -> Option<Recent> {
 mod tests {
     use super::*;
     use launcher::menu::{MenuAction, settings_support::SupportAction};
-    use render_scene::RuntimeStage;
     use std::sync::Mutex;
 
     /// Builds the report systems with a captured clipboard, and `menu` when given.
@@ -538,6 +546,60 @@ mod tests {
             "[Bottleneck]\nSoftware rendering\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+        }
+    }
+
+    /// Slower passes once pushed the opaque world pass off the line.
+    #[test]
+    fn the_opaque_gpu_pass_is_always_listed_once_and_metal_marks_overlap() {
+        use RuntimeStage::{GpuFrame, GpuHand, GpuOpaque, GpuTransparent, GpuUi};
+        const PLAIN: &str = "GPU passes (last timed frame)";
+        const METAL: &str = "GPU passes (last timed frame, overlapping on Metal)";
+        let fourth = [
+            (GpuFrame, 16),
+            (GpuUi, 14),
+            (GpuHand, 12),
+            (GpuTransparent, 11),
+            (GpuOpaque, 9),
+        ];
+        let second = [
+            (GpuFrame, 16),
+            (GpuUi, 14),
+            (GpuHand, 8),
+            (GpuTransparent, 7),
+            (GpuOpaque, 9),
+        ];
+        let fourth_line =
+            "gpu_ui 14.00 ms, gpu_hand 12.00 ms, gpu_transparent 11.00 ms, gpu_opaque 9.00 ms";
+        let second_line = "gpu_ui 14.00 ms, gpu_opaque 9.00 ms, gpu_hand 8.00 ms";
+        let untimed_line = "gpu_ui 14.00 ms, gpu_hand 12.00 ms, gpu_transparent 11.00 ms";
+        for (backend, passes, heading, expected) in [
+            (wgpu::Backend::Metal, &fourth[..], METAL, fourth_line),
+            (wgpu::Backend::Metal, &second[..], METAL, second_line),
+            (wgpu::Backend::Vulkan, &fourth[..], PLAIN, fourth_line),
+            (wgpu::Backend::Dx12, &second[..], PLAIN, second_line),
+            (wgpu::Backend::Dx12, &fourth[..4], PLAIN, untimed_line),
+        ] {
+            let profiler = RuntimeStageProfiler::for_gameplay(false, None);
+            profiler.begin_frame(true, false);
+            profiler.begin_frame(true, false);
+            // One tick is a millisecond, and every pass starts on the first.
+            profiler.record_gpu_frame(&render_scene::gpu_times::decode_spans(
+                passes.iter().map(|&(stage, millis)| (stage, 1, 1 + millis)),
+                1e6,
+                false,
+            ));
+            let info = wgpu::AdapterInfo::new(wgpu::DeviceType::IntegratedGpu, backend);
+            let mut world = World::new();
+            world.insert_resource(profiler);
+            world.insert_resource(crate::app::RendererSelection {
+                adapters: vec![info.clone()],
+                chosen: info,
+                reason: String::new(),
+            });
+            let text = sample(&mut world).text(None);
+            let expected = format!("\n{heading}: {expected}\n");
+            assert!(text.contains(&expected), "missing {expected:?} in:\n{text}");
         }
     }
 
