@@ -1,7 +1,5 @@
 use super::*;
-use crate::{
-    ActorEquipmentSnapshot, RemoteActionSnapshot, RemoteActionStats, item::ActorArmorSnapshot,
-};
+use crate::{ActorEquipmentSnapshot, item::ActorArmorSnapshot};
 use actor_animation::{ActorAnimationStats, ActorRigSnapshot};
 use protocol_ids::{ActorDataKey, Attribute};
 
@@ -264,6 +262,13 @@ impl ActorStore {
         self.items.identifier_for_network_id(network_id)
     }
 
+    pub(crate) fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.items.stack_identifier(stack)
+    }
+
     pub(crate) fn item_network_id(&self, identifier: &str) -> Option<i32> {
         self.items.network_id_for_identifier(identifier)
     }
@@ -447,16 +452,6 @@ impl ActorStore {
     }
     pub(crate) fn armor(&self, runtime_id: u64) -> Option<&ActorArmorSnapshot> {
         self.items.armor(runtime_id)
-    }
-    pub(crate) fn action(&self, runtime_id: u64) -> Option<&RemoteActionSnapshot> {
-        self.actions.get(self.lifetime(runtime_id)?)
-    }
-    pub(crate) fn action_history(&self, runtime_id: u64) -> &[RemoteActionSnapshot] {
-        self.lifetime(runtime_id)
-            .map_or(&[], |lifetime| self.actions.history(lifetime))
-    }
-    pub(crate) const fn action_stats(&self) -> RemoteActionStats {
-        self.actions.stats()
     }
     pub(crate) fn pending_item_resolution_count(&self) -> usize {
         self.items.pending_count()

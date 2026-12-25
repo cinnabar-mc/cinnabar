@@ -55,7 +55,7 @@ fn color() -> Vec<u8> {
 }
 
 #[test]
-fn texture_set_surfaces_reach_sparse_enhanced_pages_keyed_by_overlay_textures() {
+fn texture_set_surfaces_reach_sparse_pbr_pages_keyed_by_overlay_textures() {
     let view = surface_view(
         json!({"format_version": "1.16.100", "minecraft:texture_set": {
             "color": "gen_color", "normal": "gen_normal",

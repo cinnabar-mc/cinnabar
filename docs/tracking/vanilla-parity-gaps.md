@@ -38,7 +38,6 @@ Values marked *(measure)* may now be taken directly from the client references (
 
 ## In progress (branches)
 - `task/resource-packs` — server pack download/decrypt/apply (review fixes).
-- `task/enhanced-shaders` — opt-in Enhanced render mode (non-parity, off by default).
 
 ## JSON-UI engine (Bedrock target; Java HUD stays an override)
 Owner decision: a faithful 1:1 Bedrock JSON-UI interpreter drives forms, container
@@ -50,9 +49,10 @@ views and scrollbar box, slider travel and progress clipping), relative layers, 
 labels, grids, hit regions/modal blocking/global mappings, `dropdown_area` re-parenting,
 focus auto-scroll, server-pack ui json (with `modifications`) and textures. The optional
 `.mcbeui` carrier loads at startup (absent: fallback dialog); action/element/modal/custom
-forms always draw through the engine with vanilla input. Container screens draw through
-the engine by default (owner decision; the Java-styled screens remain only for a failed
-render): survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
+forms always draw through the engine with vanilla input. Container screens always draw through
+the engine; one a resource pack breaks is logged and drawn from the base catalog (vanilla plus the
+built-in packs) until that pack changes, and if the base catalog fails too, an error is logged and
+nothing draws: survival inventory (paper doll, 2x2 grid, recipe book toggle and panel), crafting
 table, chest/large chest/barrel/shulker/ender chest by block entity, every station
 (furnace family and brewing progress, anvil name, enchanting options, grindstone, loom
 patterns, smithing, cartography, stonecutter recipes, beacon powers, hopper, dispenser,
@@ -182,20 +182,17 @@ animated rig remotes use. All three below flow from that.
   horse, crafter, anvil, enchanting, grindstone, loom, smithing, cartography, stonecutter, beacon and the
   chest family (barrel/shulker names too); named cells address requests by vanilla container name, screen
   inputs by UI slot; `ContainerSetData` drives furnace flame/arrow and brewing bubbles/fuel; enchant options
-  (`PlayerEnchantOptions`) select via CraftRecipe. Java-styled screens for each (`presentation/screens`,
-  `hud_layout/windows.rs`), creative catalog screen (tabs, search, scroll, take/delete), hover highlight,
-  tooltips (name, enchantments, lore), durability bars, server block-entity titles, whole-stack shift-click,
-  drag-distribute, double-click gather, craft-all, number-key craft into hotbar, in-world Q drop.
-- Provisional *(measure)*: every screen offset, widget shape/colour, shift-click destination order and item
-  role tables (`item_roles.rs`), horse/crafter/cartography/smithing-template wire slots, cook totals (200/100)
-  and brew total (400), anvil/grindstone/loom/smithing consume amounts and craft-action mix (`screen_actions.rs`).
+  (`PlayerEnchantOptions`) select via CraftRecipe. Creative catalog (tabs, search, scroll, take/delete),
+  hover highlight, tooltips (name, enchantments, lore), durability bars, server block-entity titles,
+  whole-stack shift-click, drag-distribute, double-click gather, craft-all, number-key craft into hotbar,
+  in-world Q drop.
+- Provisional *(measure)*: shift-click destination order and item role tables (`item_roles.rs`),
+  horse/crafter/cartography/smithing-template wire slots, cook totals (200/100) and brew total (400),
+  anvil/grindstone/loom/smithing consume amounts and craft-action mix (`screen_actions.rs`).
 - Round 2 landed uncompiled: CraftingData screen recipes (stonecutter, cartography, smithing transform and
   trim, multi-recipe ids) feed stonecutter/smithing/cartography result takes; anvil rename field and repair
   multi-recipe id; loom pattern picker (blind take, provisional pattern list); beacon level gating and effect
-  icons; ghost slot icons (need item-atlas art named `empty_armor_slot_*`, `empty_armor_slot_shield`,
-  `empty_slot_smithing_template`; absent art draws nothing); 26px result cells; Java-styled recipe book
-  (craftable recipes, vanilla auto-craft into the cursor, drawn beside the panel instead of shifting it);
-  bundle contents (dynamic container 63 keyed by the item's `bundle_id`), tooltip lines, insert/extract;
+  icons; bundle contents (dynamic container 63 keyed by the item's `bundle_id`), tooltip lines, insert/extract;
   writable-book editor, written-book reader and lectern page screens (`BookEdit`, `LecternUpdate`); middle-click
   block pick for survival and creative; right-click with a book in hand opens it.
 - Still missing: smithing-trim results (unpredicted), grindstone repair cost and recipe id (no server data
@@ -240,7 +237,7 @@ animated rig remotes use. All three below flow from that.
 ## HUD (Java target; chat/scoreboard intentionally Java — not gaps)
 - Title/subtitle/action bar centered, magnified, alpha-faded from SetTitle timings; placement constants need measurement (uncompiled).
 - Screen overlays: see the camera section (dedicated overlay pass landed uncompiled; underwater overlay not listed there) (MED). No red damage flash is correct.
-- Boss-bar colors/notches approximate; effect-blink approximate; boss-bar Java sprites (no source pack carries them; notches stay procedural) (LOW). Hardcore hearts ship via the optional `make hud-extras-assets` carrier. Heart jitter/regen wave, hunger shake, boxed sliding toasts remain unaccepted. Name tags now use the native world-plane geometry, multiline background and independent centering; [source record and remaining branches](../reference/nametag-rendering.md). No native visual gate is closed. Offhand handedness has no Bedrock source.
+- Boss-bar colors/notches approximate; effect-blink approximate; boss-bar Java sprites (no source pack carries them; notches stay procedural) (LOW). Hardcore hearts draw from the active pack's `textures/ui/hardcore/` sprites. Heart jitter/regen wave, hunger shake, boxed sliding toasts remain unaccepted. Name tags now use the native world-plane geometry, multiline background and independent centering; [source record and remaining branches](../reference/nametag-rendering.md). No native visual gate is closed. Offhand handedness has no Bedrock source.
 - Chat/killfeed glyphs: ranges widened (IPA/small caps, super/subscripts, number forms) and zero-width/control/variation-selector code points now lay out as nothing; needs `make assets` and live recheck of the garbling (MED).
 - Round 3, all uncompiled: AvailableCommands drives chat suggestions (names, enums, soft enums, targets, usage hint, permission filter, Tab cycling; Enter always sends); F2 screenshot to `screenshots/` with chat confirmation (UTC names); bed screen (sleep tint, Leave Bed, StopSleeping; tint timing/colour and button geometry need measurement); F3 debug overlay (targeted block shows runtime id only; no block-name lookup).
 - Faithful already: hotbar, hearts/armor/absorption, hunger, air, XP, crosshair.

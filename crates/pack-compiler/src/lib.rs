@@ -8,13 +8,10 @@ mod atmosphere;
 #[cfg(not(target_arch = "wasm32"))]
 mod audio;
 mod audio_bank;
-mod audio_pcm;
 mod biome;
 pub mod block_geometry;
 mod compiler;
-mod fadpcm;
 mod hud;
-mod hud_extras;
 mod lang;
 mod oreui_icons;
 mod particle;
@@ -35,17 +32,12 @@ pub use audio::{
 pub use audio_bank::{
     AudioBankCompileError, AudioBankCompileReport, CompiledAudioBank, compile_audio_bank,
 };
-pub use audio_pcm::{
-    AudioPcmCompileError, AudioPcmCompileReport, CompiledAudioPcmCarrier, compile_audio_pcm_assets,
-};
 pub use biome::compile_biome_assets;
 pub use compiler::{
     compile_pack, compile_pack_with_biomes, compile_pack_with_material_keys,
     inspect_animation_inventory,
 };
-pub use fadpcm::{DecodedFadpcm, FadpcmDecodeError, decode_fsb5_fadpcm};
 pub use hud::{CompiledHudCarrier, HudCompileError, HudCompileReport, compile_hud_assets};
-pub use hud_extras::compile_hud_extras_to_file;
 pub use lang::{
     CompiledLangCarrier, LangCompileError, LangCompileReport, compile_lang_assets,
     compile_language, vanilla_language_codes,

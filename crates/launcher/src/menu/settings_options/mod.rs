@@ -88,10 +88,7 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
-    #[serde(
-        skip_serializing_if = "favorites::Favorites::is_empty",
-        deserialize_with = "persistence::deserialize_favorites"
-    )]
+    #[serde(skip_serializing_if = "favorites::Favorites::is_empty")]
     favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,

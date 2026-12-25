@@ -287,7 +287,6 @@ pub(super) struct MarkerRule {
 pub(super) enum MarkerKind {
     Parsed,
     LogOnly,
-    HarnessOnly,
     EnvironmentVariable,
 }
 

@@ -19,7 +19,6 @@ fn specialize(msaa: Msaa, raster: api::RenderState) -> RenderPipelineDescriptor 
             ActorPipelineKey {
                 msaa,
                 hdr: false,
-                enhanced: false,
                 material: assets::EntityRenderMaterial::Default as u32,
                 raster,
             },
@@ -49,7 +48,6 @@ fn every_built_in_flag_combination_specializes_its_raster() {
             let key = ActorPipelineKey {
                 msaa,
                 hdr: false,
-                enhanced: false,
                 material,
                 raster: state.raster(),
             };
@@ -224,7 +222,6 @@ fn states_differing_only_in_unlowered_stencil_or_bias_share_a_contract() {
     let key = |raster| ActorPipelineKey {
         msaa: Msaa::Off,
         hdr: false,
-        enhanced: false,
         material: assets::EntityRenderMaterial::Default as u32,
         raster,
     };

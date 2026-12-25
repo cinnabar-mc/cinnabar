@@ -1,7 +1,6 @@
 //! Profile polling is independent of Home, catalogs and impression reporting.
 
 use super::*;
-use std::time::Instant;
 
 /// A local RPC guard, longer than the core's service deadline and response write allowance.
 /// This is transport recovery, not a vanilla animation or service timeout constant.

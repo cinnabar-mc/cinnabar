@@ -1,9 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::hash::Hash;
 
-use assets::{
-    BlockVisualId, ItemActionPhase, ItemIconRef, ItemStackIdentity, ItemVisualId, ItemVisualRoute,
-};
+use assets::{BlockVisualId, ItemIconRef, ItemStackIdentity, ItemVisualId, ItemVisualRoute};
 
 use assets as entity;
 use assets as item;
@@ -167,34 +165,6 @@ fn absent_stack_network_identity_uses_the_negative_one_sentinel() {
     let stack_network_id: i32 = identity.stack_network_id;
     assert_eq!(stack_network_id, -1);
     assert_eq!(identity.validate().unwrap(), identity);
-}
-
-#[test]
-fn action_phase_contract_carries_exact_tick_progress() {
-    assert_eq!(ItemActionPhase::Idle, ItemActionPhase::Idle);
-    assert_eq!(
-        ItemActionPhase::Windup { elapsed_ticks: 2 },
-        ItemActionPhase::Windup { elapsed_ticks: 2 }
-    );
-    assert_eq!(
-        ItemActionPhase::Active { elapsed_ticks: 3 },
-        ItemActionPhase::Active { elapsed_ticks: 3 }
-    );
-    assert_eq!(
-        ItemActionPhase::Recover { elapsed_ticks: 4 },
-        ItemActionPhase::Recover { elapsed_ticks: 4 }
-    );
-    assert_eq!(
-        ItemActionPhase::UseHeld {
-            elapsed_ticks: 5,
-            duration_ticks: 20,
-        },
-        ItemActionPhase::UseHeld {
-            elapsed_ticks: 5,
-            duration_ticks: 20,
-        }
-    );
-    assert_eq!(ItemActionPhase::Cancelled, ItemActionPhase::Cancelled);
 }
 
 fn item_carrier_fixture() -> CompiledEntityAssetsV4 {

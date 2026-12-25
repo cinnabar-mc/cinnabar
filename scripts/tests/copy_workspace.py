@@ -1,4 +1,4 @@
-"""Copy a virtual workspace's member trees for acceptance provenance tests."""
+"""Copy a virtual workspace's root manifests and member trees."""
 
 import json
 from pathlib import Path

@@ -406,7 +406,7 @@ fn base_carrier_bakes_pinned_spawn_egg_atlas_rasters() {
     let carrier = compile_icon_assets(root.path(), assets::VANILLA_SOURCE_MANIFEST.as_bytes())
         .expect("icon carrier");
     let icons = RuntimeIconCatalog::decode(&carrier.bytes).expect("decode icon carrier");
-    let sources = icons.sources().expect("source manifest");
+    let sources = icons.sources();
     for path in spawn_egg_atlas().textures() {
         let expected = format!("{path}.png");
         let source = sources
