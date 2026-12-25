@@ -146,9 +146,9 @@ fn mesh_bounds(runtime: &mut EquipmentRuntime, draw: &EquipmentPresentation) -> 
         .expect("the held model's mesh is published");
     let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
     for vertex in mesh.vertices.iter() {
-        for axis in 0..3 {
-            bounds[0][axis] = bounds[0][axis].min(vertex.position[axis]);
-            bounds[1][axis] = bounds[1][axis].max(vertex.position[axis]);
+        for (axis, value) in vertex.position.into_iter().enumerate() {
+            bounds[0][axis] = bounds[0][axis].min(value);
+            bounds[1][axis] = bounds[1][axis].max(value);
         }
     }
     bounds
