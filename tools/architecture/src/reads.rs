@@ -53,7 +53,7 @@ impl ReadScan {
 /// A read is an `include_str!`/`include_bytes!` path, resolved from the source file, or a
 /// literal starting with `../` or `/../`, resolved from the crate root as
 /// `env!("CARGO_MANIFEST_DIR")` paths are. Paths in no crate count only if they exist. A bare
-/// repository-relative literal such as `"plan.md"` only keeps a declaration current: tests name
+/// repository-relative literal such as `"docs/roadmap.md"` only keeps a declaration current: tests name
 /// such paths as data. The architecture crate also reads the documents and tables configured
 /// by policy, even when no Rust literal names them.
 pub(super) fn check_reads<'a>(
@@ -163,7 +163,6 @@ pub(super) fn check_reads<'a>(
                 .vocabularies
                 .iter()
                 .map(|source| &source.path)
-                .chain(&policy.identifier_literals.block_registries)
                 .map(|path| (path, "policy.identifier_literals"));
             let plan = policy
                 .completion_plan

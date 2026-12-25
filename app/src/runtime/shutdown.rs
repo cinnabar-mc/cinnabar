@@ -57,22 +57,26 @@ impl TerminalCause {
     }
 }
 
-/// Captures the first session failure before an error exit consumes the app world.
+/// Captures the first session failure before an error exit consumes the app world, and logs it:
+/// `App::run` never returns on iOS, and the shutdown watchdog can end any platform before it does.
 fn capture_terminal_cause(
     mut exits: MessageReader<AppExit>,
     fatal_error: Option<Res<FatalError>>,
     cause: Res<TerminalCause>,
+    mut logged: Local<bool>,
 ) {
     if !exits.read().any(AppExit::is_error) {
         return;
     }
-    let Some(error) = fatal_error
+    if let Some(error) = fatal_error
         .and_then(|fatal_error| fatal_error.0.clone())
         .filter(|error| !error.is_empty())
-    else {
-        return;
-    };
-    cause.record(error);
+    {
+        cause.record(error);
+    }
+    if !std::mem::replace(&mut *logged, true) {
+        bevy::log::error!("{}", cause.exit_message());
+    }
 }
 
 /// Ends the app after a terminal GPU error so the crash window names its cause and offers
@@ -181,6 +185,33 @@ mod tests {
         assert!(app.run().is_error());
         assert!(app.world().get_resource::<FatalError>().is_none());
         assert!(terminal.exit_message().contains(cause));
+    }
+
+    /// iOS keeps updating the app after an error exit, so the log must name the cause by itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn error_exit_logs_its_cause_once_while_the_app_keeps_updating() {
+        let cause = "World startup failed: required item facts carrier is invalid";
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = bevy::log::tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(log.as_file().try_clone().unwrap())
+            .finish();
+        let mut app = failing_app(cause, AppExit::error());
+        TerminalCause::install(&mut app);
+        // The subscriber only sees events from this thread.
+        app.edit_schedule(Last, |schedule| {
+            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
+        });
+        bevy::log::tracing::subscriber::with_default(subscriber, || {
+            bevy::log::tracing::callsite::rebuild_interest_cache();
+            for _ in 0..3 {
+                app.update();
+            }
+        });
+        let logged = std::fs::read_to_string(log.path()).unwrap();
+        assert_eq!(logged.matches(cause).count(), 1, "{logged}");
     }
 
     /// A later failure during teardown must not replace the one that ended the app.

@@ -71,13 +71,20 @@ impl Writer {
             }
         }
     }
-    /// Takes completed writes without waiting for storage.
+    /// Only a successful write can suppress another request for the same tuple.
     pub fn poll(&mut self) -> Vec<Completion> {
-        self.completed
+        let results: Vec<_> = self
+            .completed
             .get_mut()
             .unwrap_or_else(|poison| poison.into_inner())
             .try_iter()
-            .collect()
+            .collect();
+        if let Some((saved, Err(_))) = results.last()
+            && self.requested == Some(*saved)
+        {
+            self.requested = None;
+        }
+        results
     }
 }
 impl Drop for Writer {

@@ -1,0 +1,612 @@
+use super::*;
+use crate::{
+    actor::test_material::TestMaterial,
+    actor_raster,
+    actor_render::tests::allocation_fault_tests::{draw_frame, fixture, publication},
+    gpu_snapshot,
+};
+use assets::EntityRenderMaterial;
+use bevy::prelude::Mut;
+use render_api::{SkinRgba8, render_state::RenderState};
+use render_model::{ActorMaterial, ActorRigGeometrySpan, ActorRigVertexSegments, ResidentSkin};
+
+const SIDE: usize = 64;
+const CHART: usize = 8;
+/// Opaque, cutout and empty charts.
+const DRESSED: [u8; 3] = [255, 128, 0];
+
+/// The native alpha-tested entity material, as player bodies resolve it.
+fn player_material() -> ActorMaterial {
+    let native = assets::facts::pack::rules()
+        .material_state(assets::facts::pack::ALPHA_TEST_MATERIAL)
+        .unwrap();
+    ActorMaterial {
+        state: Some(assets::EntityRenderMaterialState {
+            alpha_test: native.alpha_test,
+            ..Default::default()
+        }),
+        render_state: Some(native.definition().render_state()),
+        ..Default::default()
+    }
+}
+
+/// A skin whose first three charts have these alphas; `marker` tells equal ones apart.
+fn skin(alphas: [u8; 3], marker: u8) -> SkinRgba8 {
+    let mut texels = [marker, 0, 0, 0].repeat(SIDE * SIDE);
+    for (index, texel) in texels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (index % SIDE, index / SIDE);
+        if y < CHART && x < CHART * alphas.len() {
+            texel[3] = alphas[x / CHART];
+        }
+    }
+    texels.into()
+}
+
+/// `copies` of three parallel quads, each showing one chart on both sides.
+fn quads(copies: usize) -> Vec<ActorRigVertex> {
+    (0..copies * 3)
+        .flat_map(|face| {
+            [[0, 0], [1, 1], [1, 0], [0, 0], [0, 1], [1, 1]].map(|[x, y]: [usize; 2]| {
+                let uv = [face % 3 * CHART + x * CHART, y * CHART];
+                let uv = uv.map(|texel| texel as f32 / SIDE as f32);
+                ActorRigVertex {
+                    position: [x as f32, y as f32, face as f32],
+                    normal: [0.0, 0.0, 1.0],
+                    uv,
+                    back_uv: uv,
+                    ..Default::default()
+                }
+            })
+        })
+        .collect()
+}
+
+/// One player per skin, all drawing `model` with the player material. Skin slots follow the list,
+/// so another list reuses the same slots for other texels.
+fn players(generation: u64, skins: &[SkinRgba8], model: Vec<ActorRigVertex>) -> ActorRenderFrame {
+    let mut frame = publication(generation, &vec![0; skins.len()], 1);
+    let material = player_material();
+    frame.instance_pages = vec![0; skins.len()].into();
+    frame.skin_revision = generation;
+    let mut residency = ActorSkinResidency::default();
+    residency.classes[1] = skins
+        .iter()
+        .enumerate()
+        .map(|(index, skin)| {
+            Some(ResidentSkin {
+                skin: skin.clone(),
+                texels: Arc::clone(skin.pixels()),
+                admission: generation * 1000 + index as u64,
+            })
+        })
+        .collect();
+    frame.skins = Arc::new(residency);
+    frame.rig.rasters = Arc::from([material.raster()]);
+    frame.rig.instances = (0..skins.len())
+        .map(|index| ActorGpuInstance {
+            texture_layer: render_model::pack_skin_slot(1, index),
+            material: material.gpu_word(),
+            uv_anim: render_model::IDENTITY_UV_ANIM,
+            multitexture_layers: [u32::MAX; 2],
+            ..Default::default()
+        })
+        .collect();
+    frame.rig.geometry_spans = Arc::from([ActorRigGeometrySpan {
+        first_vertex: 0,
+        vertex_count: model.len() as u32,
+    }]);
+    frame.rig.maximum_vertex_count = model.len() as u32;
+    frame.rig.geometry_vertices = ActorRigVertexSegments::from_vertices(model);
+    frame
+}
+
+/// A later frame of the same players, skins and model.
+fn next(frame: &ActorRenderFrame) -> ActorRenderFrame {
+    let mut frame = frame.clone();
+    frame.rig.frame_generation += 1;
+    frame
+}
+
+/// The draws of one renderer whose device and index buffer outlive each frame.
+struct Fixture {
+    faces: SkinFaceDraws,
+    device: RenderDevice,
+    queue: RenderQueue,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let (device, queue) = wgpu::Device::noop(&Default::default());
+        Self {
+            faces: Default::default(),
+            device: RenderDevice::from(device),
+            queue: RenderQueue::new(queue),
+        }
+    }
+
+    /// Prepares a frame and returns its opaque draws and its alpha-tested ones.
+    fn prepare(&mut self, frame: &ActorRenderFrame) -> [Vec<FaceDraw>; 2] {
+        let instances = &frame.rig.instances;
+        self.faces
+            .prepare(frame, instances, &self.device, &self.queue);
+        let span = ActorDrawSpan {
+            material: instances[0].material,
+            raster: frame.rig.rasters[0],
+            page: 0,
+            first: 0,
+            count: instances.len() as u32,
+            vertex_count: frame.rig.maximum_vertex_count,
+        };
+        [true, false].map(|solid| self.faces.draws(&span, solid).collect())
+    }
+
+    /// How many instances draw their faces separately.
+    fn split(&self) -> usize {
+        self.faces.instances.iter().flatten().count()
+    }
+}
+
+#[test]
+fn opaque_faces_skip_the_alpha_test_and_empty_faces_are_not_drawn() {
+    let frame = players(1, &[skin(DRESSED, 0)], quads(1));
+    let [solid, cutout] = Fixture::new().prepare(&frame);
+    assert_eq!(solid, [(Some(0..6), 0..1)]);
+    assert_eq!(cutout, [(Some(6..12), 0..1)]);
+
+    let bare = players(1, &[skin([255; 3], 0)], quads(1));
+    let [solid, cutout] = Fixture::new().prepare(&bare);
+    assert_eq!(solid, [(Some(0..18), 0..1)]);
+    assert!(cutout.is_empty(), "nothing is left for the alpha test");
+}
+
+#[test]
+fn players_sharing_a_skin_share_its_draws() {
+    let (shared, other) = (skin(DRESSED, 0), skin([255, 255, 128], 1));
+    let frame = players(1, &[shared.clone(), shared, other], quads(1));
+    let [solid, cutout] = Fixture::new().prepare(&frame);
+    assert_eq!(solid, [(Some(0..6), 0..2), (Some(12..24), 2..3)]);
+    assert_eq!(cutout, [(Some(6..12), 0..2), (Some(24..30), 2..3)]);
+}
+
+/// A skin with nothing to gain keeps its instances in the ordinary batch.
+#[test]
+fn wholly_cutout_models_keep_their_batch() {
+    let frame = players(1, &[skin([128; 3], 0), skin([128; 3], 1)], quads(1));
+    let mut fixture = Fixture::new();
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert_eq!((solid, cutout), (vec![], vec![(None, 0..2)]));
+    assert_eq!(fixture.split(), 0);
+}
+
+/// A skin replaced in its slot must not keep the previous skin's faces.
+#[test]
+fn a_changed_skin_or_model_is_sorted_again() {
+    let mut fixture = Fixture::new();
+    let dressed = players(1, &[skin(DRESSED, 0)], quads(1));
+    fixture.prepare(&dressed);
+    let used = fixture.faces.used;
+    fixture.prepare(&next(&dressed));
+    assert_eq!(
+        fixture.faces.used, used,
+        "an unchanged player uploads nothing"
+    );
+
+    let mut changed = players(2, &[skin([255, 0, 0], 0)], quads(1));
+    changed.rig.geometry_vertices = dressed.rig.geometry_vertices.clone();
+    changed.rig.geometry_revision = dressed.rig.geometry_revision;
+    let [solid, cutout] = fixture.prepare(&changed);
+    assert_eq!(solid, [(Some(12..18), 0..1)]);
+    assert!(cutout.is_empty());
+    assert_eq!(
+        fixture.faces.sorted.len(),
+        1,
+        "the replaced skin is forgotten"
+    );
+
+    // Without its first quad the model has only the skin's empty charts left to show.
+    let mut remodelled = next(&changed);
+    let model = [&quads(1)[6..], &quads(1)[6..12]].concat();
+    remodelled.rig.geometry_revision += 1;
+    remodelled.rig.geometry_vertices = ActorRigVertexSegments::from_vertices(model);
+    assert!(fixture.prepare(&remodelled).iter().all(Vec::is_empty));
+    assert_eq!(
+        fixture.faces.sorted.len(),
+        1,
+        "the replaced model is forgotten"
+    );
+}
+
+#[test]
+fn a_joining_crowd_is_sorted_over_several_frames() {
+    let count = SORTED_PER_FRAME + 3;
+    let skins: Vec<_> = (0..count).map(|index| skin(DRESSED, index as u8)).collect();
+    let frame = players(1, &skins, quads(1));
+    let mut fixture = Fixture::new();
+    let [solid, cutout] = fixture.prepare(&frame);
+    assert_eq!(solid.len(), SORTED_PER_FRAME);
+    let waiting = SORTED_PER_FRAME as u32..count as u32;
+    assert_eq!(
+        cutout.last(),
+        Some(&(None, waiting)),
+        "players still waiting draw their whole model"
+    );
+    fixture.prepare(&next(&frame));
+    assert_eq!(fixture.split(), count);
+}
+
+/// Skins that come and go must neither fill the buffer nor make a full one sort every frame.
+#[test]
+fn the_index_buffer_is_reused_and_overflow_draws_whole() {
+    let model = quads(MAX_SORTED_VERTICES / 18);
+    let mut fixture = Fixture::new();
+    for change in 0..40 {
+        let frame = players(change + 1, &[skin([255; 3], change as u8)], model.clone());
+        fixture.prepare(&frame);
+        assert_eq!(fixture.split(), 1, "change {change}");
+        assert!(fixture.faces.used <= INDEX_CAPACITY);
+    }
+
+    let fits = INDEX_CAPACITY / model.len();
+    let skins: Vec<_> = (0..fits + 4)
+        .map(|index| skin([255; 3], index as u8))
+        .collect();
+    let mut frame = players(50, &skins, model);
+    let mut fixture = Fixture::new();
+    for _ in 0..skins.len().div_ceil(SORTED_PER_FRAME) {
+        fixture.prepare(&frame);
+        frame = next(&frame);
+    }
+    assert_eq!(
+        (fixture.split(), fixture.faces.sorted.len()),
+        (fits, skins.len())
+    );
+    let used = fixture.faces.used;
+    fixture.prepare(&frame);
+    assert_eq!((fixture.split(), fixture.faces.used), (fits, used));
+
+    let large = players(1, &[skin(DRESSED, 0)], quads(MAX_SORTED_VERTICES / 18 + 1));
+    let [solid, cutout] = Fixture::new().prepare(&large);
+    assert_eq!((solid, cutout), (vec![], vec![(None, 0..1)]));
+}
+
+/// Anything that changes what a texel's alpha means leaves the model to its own pipeline.
+#[test]
+fn only_plain_alpha_tested_skins_are_split() {
+    let frame = players(1, &[skin(DRESSED, 0)], quads(1));
+    let splits = |edit: &dyn Fn(&mut ActorRenderFrame, &mut ActorGpuInstance)| {
+        let mut frame = frame.clone();
+        let mut instance = frame.rig.instances[0];
+        edit(&mut frame, &mut instance);
+        frame.rig.instances = Arc::from([instance]);
+        let mut fixture = Fixture::new();
+        fixture.prepare(&frame);
+        fixture.split() == 1
+    };
+    assert!(splits(&|_, _| {}));
+    assert!(splits(&|_, instance| instance.overlay_rgba8 = u32::MAX));
+    assert!(!splits(&|frame, _| frame.instance_pages = Arc::from([1])));
+    assert!(!splits(&|_, instance| instance.tint = 0xff00_00ff));
+    assert!(!splits(&|_, instance| instance.uv_anim[1] = 0.5));
+    assert!(!splits(&|_, instance| instance.mask_layers[1] = 0));
+    assert!(!splits(&|_, instance| instance.multitexture_layers[0] = 0));
+    assert!(!splits(&|_, instance| instance.glint[5] = 1.0));
+
+    let plain = TestMaterial {
+        alpha_test: true,
+        cull: false,
+        ..Default::default()
+    };
+    let admits = |material: TestMaterial, kind| {
+        splits(&|frame, instance| {
+            instance.material = material.word(kind);
+            frame.rig.rasters = Arc::from([material.raster()]);
+        })
+    };
+    let default = EntityRenderMaterial::Default;
+    for admitted in [
+        plain,
+        TestMaterial {
+            cull: true,
+            ..plain
+        },
+        TestMaterial {
+            disable_overlay: true,
+            ..plain
+        },
+        TestMaterial {
+            depth_less_equal: true,
+            ..plain
+        },
+    ] {
+        assert!(admits(admitted, default), "{admitted:?}");
+    }
+    for refused in [
+        TestMaterial {
+            alpha_test: false,
+            ..plain
+        },
+        TestMaterial {
+            blend: true,
+            ..plain
+        },
+        TestMaterial {
+            emissive: true,
+            ..plain
+        },
+        TestMaterial {
+            color_mask: true,
+            ..plain
+        },
+        TestMaterial {
+            depth_write: false,
+            ..plain
+        },
+        TestMaterial {
+            depth_always: true,
+            ..plain
+        },
+        TestMaterial {
+            depth_equal: true,
+            ..plain
+        },
+        TestMaterial {
+            disable_alpha_write: true,
+            ..plain
+        },
+        TestMaterial {
+            disable_color_write: true,
+            ..plain
+        },
+    ] {
+        assert!(!admits(refused, default), "{refused:?}");
+    }
+    for kind in [
+        EntityRenderMaterial::Dragon,
+        EntityRenderMaterial::DissolveDepth,
+        EntityRenderMaterial::DissolveColor,
+        EntityRenderMaterial::Glint,
+    ] {
+        assert!(!admits(plain, kind), "{kind:?}");
+    }
+}
+
+/// The pipelines a player's draws use, compiled as loading would have compiled them.
+fn compile(app: &mut App, material: ActorMaterial) {
+    let (word, raster) = (material.gpu_word(), material.raster());
+    let world = app.sub_app_mut(RenderApp).world_mut();
+    for word in [word, material::solid_faces(word, &raster).unwrap()] {
+        let id = world
+            .resource::<ActorPipeline>()
+            .draw_variant(Msaa::Off, false, word, raster)
+            .expect("both pipelines are requested before the player draws");
+        let mut cache = world.resource_mut::<PipelineCache>();
+        cache.block_on_render_pipeline(id);
+        assert!(
+            cache.get_render_pipeline(id).is_some(),
+            "{:?}",
+            cache.get_render_pipeline_state(id)
+        );
+    }
+}
+
+/// Every opaque face of the span draws before any face that needs the alpha test.
+#[test]
+fn queued_draws_put_opaque_faces_before_cutout_ones() {
+    let mut app = fixture();
+    let skins = [skin(DRESSED, 0), skin([255, 255, 0], 1), skin(DRESSED, 2)];
+    let frame = players(1, &skins, quads(1));
+    draw_frame(&mut app, &frame);
+    compile(&mut app, player_material());
+    let drawn = |app: &App| {
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        std::mem::take(&mut *gpu.skin_faces.drawn.lock().unwrap())
+    };
+    drawn(&app);
+    let spans = draw_frame(&mut app, &next(&frame));
+    assert_eq!(spans.len(), 1);
+    assert_eq!((spans[0].count, spans[0].vertex_count), (3, 18));
+    assert_eq!(
+        drawn(&app),
+        [
+            (true, (Some(0..6), 0..1)),
+            (true, (Some(12..24), 1..2)),
+            (true, (Some(24..30), 2..3)),
+            (false, (Some(6..12), 0..1)),
+            (false, (Some(30..36), 2..3)),
+        ]
+    );
+}
+
+/// The split only helps while the opaque pipeline has neither `discard` nor alpha to coverage.
+#[test]
+fn opaque_faces_have_a_prewarmed_pipeline_without_discard_or_coverage() {
+    let source = crate::shader_source::actor_solid();
+    let module = naga::front::wgsl::parse_str(&source).unwrap();
+    let info = naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .unwrap();
+    assert_eq!(module.entry_points.len(), 1);
+    assert_eq!(module.entry_points[0].name, "actor_solid_fragment");
+    assert!(!info.get_entry_point(0).may_kill);
+    crate::shader_test_support::assert_binding_visibility(&source, 0, &actor_bind_group_layout());
+    crate::shader_test_support::assert_binding_visibility(&source, 2, &actor_artwork_layout());
+
+    let material = player_material();
+    let (word, raster) = (material.gpu_word(), material.raster());
+    let solid = material::solid_faces(word, &raster).expect("player bodies are split");
+    let (mut app, _) = crate::queue_review_support::app();
+    let world = app.world_mut();
+    world.init_resource::<ActorPipeline>();
+    world.resource_scope(|world, mut pipeline: Mut<ActorPipeline>| {
+        for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4] {
+            let mut cache = world.resource_mut::<PipelineCache>();
+            pipeline.prewarm(&cache, msaa, false).unwrap();
+            let [cutout, solid] = [word, solid].map(|word| {
+                let id = pipeline
+                    .draw_variant(msaa, false, word, raster)
+                    .expect("requested before any player arrives");
+                crate::queue_review_support::queued_descriptor(&mut cache, id).clone()
+            });
+            assert!(!solid.multisample.alpha_to_coverage_enabled);
+            assert_eq!(solid.multisample.count, cutout.multisample.count);
+            assert_eq!(solid.depth_stencil, cutout.depth_stencil);
+            assert_eq!(solid.primitive, cutout.primitive);
+            assert_eq!(solid.vertex.shader, cutout.vertex.shader);
+            let [cutout, solid] = [cutout, solid].map(|pipeline| pipeline.fragment.unwrap());
+            assert_eq!(solid.targets, cutout.targets);
+            assert_eq!(solid.shader, ACTOR_SOLID_SHADER_HANDLE);
+            assert_eq!(solid.entry_point.as_deref(), Some("actor_solid_fragment"));
+        }
+    });
+}
+
+/// Renders one opaque chart surrounded by transparent red, through either pipeline's shaders.
+fn raster_chart(
+    gpu: &gpu_snapshot::Gpu,
+    solid: bool,
+    below: bool,
+    samples: u32,
+    overlay: u32,
+) -> Vec<u8> {
+    use bevy::math::{Mat4, Vec3, Vec4};
+    const FIRST: [usize; 2] = [20, 21];
+    const SIZE: [usize; 2] = [12, 13];
+    let mut texels = vec![[255, 0, 0, 0]; SIDE * SIDE];
+    for y in 0..SIZE[1] {
+        for x in 0..SIZE[0] {
+            texels[(FIRST[1] + y) * SIDE + FIRST[0] + x] =
+                [0, 100 + 10 * x as u8, 60 + 12 * y as u8, 255];
+        }
+    }
+    let mut plane = actor_raster::cube([16, 0, 16], true, false);
+    for vertex in &mut plane {
+        // The fixture's face spans half of its two-texel texture.
+        let local = [vertex.uv[0] * 2.0, vertex.uv[1]];
+        vertex.uv = std::array::from_fn(|axis| {
+            (FIRST[axis] as f32 + local[axis] * SIZE[axis] as f32) / SIDE as f32
+        });
+        vertex.back_uv = vertex.uv;
+    }
+    let sign = if below { -1.0 } else { 1.0 };
+    let clip = Mat4::from_cols(
+        Vec4::new(0.75, 0.16, 0.0, 0.35),
+        Vec4::ZERO,
+        Vec4::new(-0.08 * sign, -0.65 * sign, 0.0, 0.2),
+        Vec4::new(0.0013, 0.0021, 0.5, 1.0),
+    );
+    let coverage = !solid && samples > 1;
+    let definitions: &[&str] = if solid || coverage {
+        &[crate::alpha_coverage::SHADER_DEF]
+    } else {
+        &[]
+    };
+    actor_raster::raster_material_in_scene(
+        gpu,
+        &plane,
+        player_material(),
+        actor_raster::RasterScene {
+            view: &gpu_snapshot::view(clip, Vec3::ZERO),
+            world_from_actor: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
+            texture_size: [SIDE as u32; 2],
+            texels: &texels,
+        },
+        true,
+        false,
+        render_model::pack_actor_light(12, 9),
+        overlay,
+        0,
+        definitions,
+        gpu_snapshot::RasterState {
+            actor_fragment: solid.then_some("actor_solid_fragment"),
+            fragment_source: solid.then(actor_raster::solid_fragment_source),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                alpha_to_coverage_enabled: coverage,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+}
+
+/// Moving a face between the pipelines must not change a pixel, except to fill the odd hole the
+/// alpha test leaves where a coordinate rounds past the chart's edge.
+#[test]
+fn opaque_faces_look_the_same_through_either_pipeline() {
+    let Some(gpu) =
+        gpu_snapshot::Gpu::for_fixture("opaque_faces_look_the_same_through_either_pipeline")
+    else {
+        return;
+    };
+    let hurt = render_model::pack_overlay_rgba8([1.0, 0.2, 0.1, 0.4]);
+    for samples in [1, 4] {
+        for below in [false, true] {
+            for overlay in [0, hurt] {
+                let case = format!("samples={samples} below={below} overlay={overlay:#x}");
+                let [cutout, solid] =
+                    [false, true].map(|solid| raster_chart(&gpu, solid, below, samples, overlay));
+                let background = &cutout[..4];
+                let (mut drawn, mut filled) = (0, 0);
+                for (cutout, solid) in cutout
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .zip(solid.as_chunks::<4>().0)
+                {
+                    if cutout == background {
+                        filled += usize::from(solid != background);
+                        continue;
+                    }
+                    drawn += 1;
+                    let difference = cutout
+                        .iter()
+                        .zip(solid)
+                        .map(|(cutout, solid)| cutout.abs_diff(*solid))
+                        .max();
+                    assert!(difference <= Some(1), "{case}: {cutout:?} {solid:?}");
+                }
+                assert!(drawn > 2_000, "{case}: the face must actually draw");
+                assert!(filled < 20, "{case}: {filled} pixels outside the face");
+            }
+        }
+    }
+}
+
+/// A pack's own raster for the body compiles its opaque pipeline along with the frame's others.
+#[test]
+fn an_authored_player_raster_requests_its_opaque_pipeline() {
+    use bevy::ecs::system::RunSystemOnce;
+    let raster = RenderState {
+        cull: render_api::render_state::CullMode::Front,
+        ..player_material().raster()
+    };
+    let word = player_material().gpu_word();
+    let solid = material::solid_faces(word, &raster).unwrap();
+    let mut frame = players(1, &[skin(DRESSED, 0)], quads(1));
+    frame.rig.rasters = Arc::from([raster]);
+    let (mut app, _) = crate::queue_review_support::app();
+    let world = app.world_mut();
+    world.init_resource::<ActorPipeline>();
+    world.init_resource::<render_scene::ActorPipelineReadiness>();
+    world.insert_resource(frame);
+    world.run_system_once(prepare_actor_pipelines).unwrap();
+    let (&msaa, camera) = world
+        .query::<(&Msaa, &bevy::render::camera::ExtractedCamera)>()
+        .single(world)
+        .unwrap();
+    let pipeline = world.resource::<ActorPipeline>();
+    for word in [word, solid] {
+        assert!(
+            pipeline
+                .draw_variant(msaa, camera.hdr, word, raster)
+                .is_some()
+        );
+    }
+}

@@ -128,6 +128,7 @@ fn paint(
         title: "",
         previous: None,
         pointer: None,
+        controller: false,
         tooltip: None,
         clocks: &clocks,
         id_aux: &[],

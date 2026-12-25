@@ -30,6 +30,8 @@ pub struct WorldsView {
     /// Whether the selected BDS backend can run on this machine.
     pub bds_can_run: bool,
     pub bds_unavailable: Option<UnavailableReason>,
+    /// Where the export behind [`Screen::ExportSucceeded`] was saved.
+    pub exported: Option<std::path::PathBuf>,
 }
 
 impl WorldsView {

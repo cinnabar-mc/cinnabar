@@ -123,6 +123,54 @@ fn server_title_and_actionbar_visibility_preserves_effect_inputs() {
     }
 }
 
+/// A pack that only moves and resizes vanilla's action bar box keeps vanilla's message in it.
+#[test]
+fn server_action_bar_box_keeps_the_vanilla_message_and_background() {
+    let Some(vanilla) = vanilla("server_action_bar_box_keeps_the_vanilla_message_and_background")
+    else {
+        return;
+    };
+    let pack = layer(
+        br##"{
+        "namespace":"hud",
+        "hud_actionbar_text":{
+            "type":"image", "texture":"textures/ui/fixture_box",
+            "anchor_from":"bottom_right", "anchor_to":"bottom_right",
+            "alpha":"@hud.anim_actionbar_text_background_alpha_out",
+            "size":[51,19], "offset":[-60,-3]
+        }
+    }"##,
+    );
+    let catalog = layer_pack_catalog(&vanilla, std::slice::from_ref(&pack));
+    let model = HudModel {
+        actionbar: Some(Timed {
+            text: "30/30".into(),
+            born: 0.0,
+        }),
+        text_background_alpha: 0.6,
+        ..Default::default()
+    };
+    let frame = render_model(&catalog, &model, [480.0, 270.0]);
+    assert_eq!(
+        texts(&frame)
+            .iter()
+            .filter(|text| **text == "30/30")
+            .count(),
+        1
+    );
+    let mut animator = json_ui::Animator::new();
+    let clocks = json_ui::hud_clocks(&model);
+    let background = frame
+        .nodes
+        .iter()
+        .find(|node| {
+            matches!(&node.draw, Draw::Sprite { texture, .. } if texture == "textures/ui/fixture_box")
+        })
+        .expect("the pack's box");
+    let drawn = background.animate(&mut animator, 0.1, Some(&clocks), None);
+    assert!(!drawn.hidden && (drawn.opacity - 0.6).abs() < 0.05);
+}
+
 #[test]
 fn server_custom_title_replaces_builtin_title_without_duplicate_draws() {
     let Some(vanilla) =

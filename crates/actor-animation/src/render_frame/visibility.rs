@@ -334,7 +334,7 @@ pub(super) fn reads_frame(state: &ActorRigState, actor: &dyn AnimatedActor, budg
     {
         return false;
     }
-    if !frame.motion.server_effects.is_empty() {
+    if frame.motion.has_script_writes() {
         return true;
     }
     let scratch = frame.cache.lock().unwrap();
@@ -409,7 +409,7 @@ pub(super) fn sample(
     };
     if matches!(mode, Mode::Full)
         || (matches!(mode, Mode::Variables | Mode::Gates { .. })
-            && !frame.motion.server_effects.is_empty())
+            && frame.motion.has_script_writes())
     {
         return None;
     }

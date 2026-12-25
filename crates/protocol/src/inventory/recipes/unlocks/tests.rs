@@ -210,7 +210,7 @@ fn excluded_tags_duplicate_names_and_first_record_precedence_are_bounded() {
     {
         assert!(
             catalog
-                .resolve_unlock_identifier(identity.identifier())
+                .resolve_unlock_identifier(identity.identifier().unwrap())
                 .is_none()
         );
     }
@@ -326,10 +326,19 @@ fn invalid_utf8_never_aliases_the_empty_identifier() {
     assert!(event.identifiers().next().is_none());
     let mut catalog = RecipeCatalog::default();
     catalog.begin_session(1);
-    install(&mut catalog, 1, vec![recipe("", 1)], true, &credits);
+    let binary = RecipeFixture {
+        recipe_id: vec![0xff],
+        ..recipe("", 2)
+    };
+    install(&mut catalog, 1, vec![recipe("", 1), binary], true, &credits);
     let mut state = RecipeUnlockState::default();
     state.apply_with_credits(&catalog, &event, &credits);
     assert!(!state.contains(""));
+    let binary = catalog.recipe(2).unwrap();
+    let identity = binary.identity().unwrap();
+    assert_eq!(identity.id_bytes(), [0xff]);
+    assert_eq!(identity.identifier(), None);
+    assert!(!state.is_unlocked(identity));
 }
 
 #[test]

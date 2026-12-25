@@ -26,7 +26,8 @@ const MAX_LOGGED_MISSES: usize = 512;
 mod fit;
 mod held;
 
-/// Resolves session overrides before vanilla artwork, retaining the variant-zero fallback.
+/// Resolves session overrides before vanilla artwork, retaining the variant-zero fallback. A
+/// vanilla block thumbnail the session's packs redrew replaces its startup sprite.
 pub(super) fn lookup_icon(
     session: &SessionIconPage,
     catalog: Option<&assets::RuntimeIconCatalog>,
@@ -36,7 +37,11 @@ pub(super) fn lookup_icon(
 ) -> Option<IconRef> {
     session.icon(identifier, metadata).or_else(|| {
         let sprite = catalog?.lookup_index(identifier, metadata)?;
-        refs?.get(sprite).copied()
+        session
+            .thumbnails
+            .get(&(sprite as u32))
+            .or_else(|| refs?.get(sprite))
+            .copied()
     })
 }
 
@@ -69,6 +74,9 @@ pub struct SessionIcons {
     pub block_models: BTreeMap<Arc<str>, Arc<[render_model::ActorRigVertex]>>,
     /// Admitted face material flags for each custom block item's sheet.
     pub block_material_flags: BTreeMap<Arc<str>, u32>,
+    /// Vanilla shaped-block thumbnails redrawn with pack textures, by the startup icon sprite each
+    /// replaces. Only slots draw them: held and dropped blocks keep their model.
+    pub block_thumbnails: BTreeMap<u32, SessionIcon>,
     /// Why an item's icon key did not resolve to an image, for diagnostics.
     pub misses: HashMap<Arc<str>, Box<str>>,
 }
@@ -78,6 +86,8 @@ pub struct SessionIcons {
 pub(super) struct SessionIconPage {
     source: Option<Arc<SessionIcons>>,
     refs: IconRefs,
+    /// Redrawn vanilla block thumbnails by startup icon sprite.
+    thumbnails: HashMap<u32, IconRef>,
     pub(super) sheets: IconRefs,
     /// The world cell of each inventory cell whose art differs in the world.
     world_cells: BTreeMap<IconKey, IconKey>,
@@ -401,10 +411,10 @@ fn install(
         .as_ref()
         .map(|(_, packed)| packed.world_cells())
         .unwrap_or_default();
-    let (page, refs, sheets) = packed
-        .map_or((None, HashMap::new(), HashMap::new()), |(_, packed)| {
-            (Some(packed.page), packed.refs, packed.sheets)
-        });
+    let (page, refs, sheets, thumbnails) = packed.map_or_else(Default::default, |(_, packed)| {
+        let thumbnails = packed.thumbnails.into_values().flatten().collect();
+        (Some(packed.page), packed.refs, packed.sheets, thumbnails)
+    });
     let mut held_sprites = BTreeMap::new();
     if let Some(icons) = icons {
         let policy = device_policy();
@@ -431,6 +441,7 @@ fn install(
     runtime.images.session_icons = SessionIconPage {
         source: icons.cloned(),
         refs,
+        thumbnails,
         sheets,
         world_cells,
         held_sprites,
@@ -450,6 +461,7 @@ fn packed_texels(icons: &SessionIcons) -> u64 {
         .icons
         .iter()
         .chain(&icons.block_sheets)
+        .chain(icons.block_thumbnails.values())
         .filter(|icon| valid_icon(icon, policy))
         .map(|icon| u64::from(icon.width + GUTTER * 2) * u64::from(icon.height + GUTTER * 2))
         .sum()
@@ -476,6 +488,8 @@ struct PackedIcons {
     /// Second cells of the icons whose art differs in the world.
     world: IconRefs,
     sheets: IconRefs,
+    /// Redrawn thumbnails, with the startup sprite each replaces as its variant.
+    thumbnails: IconRefs,
 }
 
 impl PackedIcons {
@@ -486,6 +500,7 @@ impl PackedIcons {
             .values_mut()
             .chain(self.world.values_mut())
             .chain(self.sheets.values_mut())
+            .chain(self.thumbnails.values_mut())
             .flat_map(BTreeMap::values_mut)
         {
             icon.page = page;
@@ -548,6 +563,8 @@ enum Cell {
     Inventory,
     World,
     BlockSheet,
+    /// Replaces this startup icon sprite.
+    Thumbnail(u32),
 }
 
 /// Whether the inventory shows texels of this cut-out icon that the world leaves empty.
@@ -577,6 +594,12 @@ fn ordered_icons(icons: &SessionIcons, policy: TexturePolicy) -> Vec<(&SessionIc
                 .iter()
                 .filter(|sheet| [sheet.width, sheet.height] == sheet_size)
                 .map(|sheet| (sheet, Cell::BlockSheet)),
+        )
+        .chain(
+            icons
+                .block_thumbnails
+                .iter()
+                .map(|(&sprite, icon)| (icon, Cell::Thumbnail(sprite))),
         )
         .filter(|(icon, _)| valid_icon(icon, policy))
         .filter(|(icon, cell)| seen.insert((Arc::clone(&icon.identifier), icon.metadata, *cell)))
@@ -623,17 +646,19 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
     let mut refs: IconRefs = HashMap::new();
     let mut world: IconRefs = HashMap::new();
     let mut sheets: IconRefs = HashMap::new();
+    let mut thumbnails: IconRefs = HashMap::new();
     let (mut cursor, mut row_height) = ([0u32; 2], 0u32);
     for (icon, cell, shift, [width, height]) in plan {
         let padded = [width + GUTTER * 2, height + GUTTER * 2];
-        let placements = match cell {
-            Cell::Inventory => &mut refs,
-            Cell::World => &mut world,
-            Cell::BlockSheet => &mut sheets,
+        let (placements, variant) = match cell {
+            Cell::Inventory => (&mut refs, icon.metadata),
+            Cell::World => (&mut world, icon.metadata),
+            Cell::BlockSheet => (&mut sheets, icon.metadata),
+            Cell::Thumbnail(sprite) => (&mut thumbnails, sprite),
         };
         if placements
             .get(&icon.identifier)
-            .is_some_and(|variants| variants.contains_key(&icon.metadata))
+            .is_some_and(|variants| variants.contains_key(&variant))
         {
             continue;
         }
@@ -651,7 +676,7 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         let minimum_alpha = match cell {
             Cell::Inventory => icons.cut_out.contains(&icon.identifier).then_some(1),
             Cell::World => Some(render_model::HELD_SPRITE_MINIMUM_ALPHA),
-            Cell::BlockSheet => None,
+            Cell::BlockSheet | Cell::Thumbnail(_) => None,
         };
         for y in 0..padded[1] {
             let source_y = y.saturating_sub(GUTTER).min(height - 1);
@@ -681,7 +706,7 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         placements
             .entry(Arc::clone(&icon.identifier))
             .or_default()
-            .insert(icon.metadata, placement);
+            .insert(variant, placement);
         cursor[0] += padded[0];
         row_height = row_height.max(padded[1]);
     }
@@ -691,6 +716,7 @@ fn pack(icons: &SessionIcons, page_index: u16) -> Option<PackedIcons> {
         refs,
         world,
         sheets,
+        thumbnails,
     })
 }
 

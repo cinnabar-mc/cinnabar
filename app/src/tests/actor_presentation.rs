@@ -178,6 +178,7 @@ fn render_owned(runtime_id: u64, skin: u8) -> ActorRigPresentation {
                 [0.0, 1.0, 0.0, 64.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
+            position_remainder: [0.0; 3],
             texture_layer: u32::MAX,
             route: ActorRigRoute::Compiled,
             tint: 0,

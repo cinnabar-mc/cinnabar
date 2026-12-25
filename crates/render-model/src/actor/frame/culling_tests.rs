@@ -118,3 +118,53 @@ fn camera_containment_preserves_frustum_near_plane_and_distance_rejection() {
         })
     ));
 }
+
+/// Far from the origin an actor is drawn beside its rounded feet and seen from beside the rounded
+/// camera. One that reaches into the exact view by less than a rounding step must be kept.
+#[test]
+fn an_actor_far_from_the_origin_is_kept_while_its_exact_box_reaches_into_view() {
+    use glam::{DQuat, DVec3, EulerRot};
+
+    let bounds = SkinGeometryBounds {
+        center: [0.0, 0.9, 0.0],
+        half_extents: [0.3, 0.9, 0.3],
+    };
+    let half = DVec3::new(0.3, 0.9, 0.3);
+    let (tan_y, tan_x) = (
+        30_f64.to_radians().tan(),
+        30_f64.to_radians().tan() * 16.0 / 9.0,
+    );
+    // Inward normals of the side planes in the camera's own frame.
+    let planes = [
+        DVec3::new(1.0, 0.0, -tan_x),
+        DVec3::new(-1.0, 0.0, -tan_x),
+        DVec3::new(0.0, 1.0, -tan_y),
+        DVec3::new(0.0, -1.0, -tan_y),
+    ];
+    for step in 0..4_000 {
+        let at = f64::from(step);
+        let eye = DVec3::new(
+            150_000.0 + (at * 0.618_034).fract(),
+            70.0 + (at * 0.414_214).fract(),
+            -150_000.0 - (at * 0.732_051).fract(),
+        );
+        let turn = DQuat::from_euler(EulerRot::YXZ, at * 0.37, (at * 0.23).sin(), 0.0);
+        let normal = turn * planes[step as usize % planes.len()].normalize();
+        // A point ahead of the eye on this plane, then a box whose nearest corner is `reach` inside.
+        let ahead = turn * DVec3::NEG_Z * (3.0 + (at * 0.236_068).fract() * 40.0);
+        let on_plane = eye + ahead - normal * normal.dot(ahead);
+        let place = |reach: f64| {
+            let center = on_plane + normal * (reach - normal.abs().dot(half));
+            (center - DVec3::Y * 0.9).as_vec3().to_array()
+        };
+        let view = view(eye.as_vec3(), (turn * DVec3::NEG_Z).as_vec3());
+        assert!(
+            actor_bounds_are_visible(place(0.001), 1.0, bounds, Some(view)),
+            "step {step}"
+        );
+        assert!(
+            !actor_bounds_are_visible(place(-2.0), 1.0, bounds, Some(view)),
+            "step {step} must still be culled"
+        );
+    }
+}

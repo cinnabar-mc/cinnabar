@@ -308,7 +308,7 @@ impl ServerCameraView {
     pub fn collision_safe_pose(
         &self,
         context: &ViewContext<'_>,
-        pose: Transform,
+        mut pose: Transform,
         world: &impl sim::CollisionWorld,
     ) -> Transform {
         let Some(PoseBlend {
@@ -357,7 +357,10 @@ impl ServerCameraView {
             + Quat::from_rotation_y(offset_yaw) * entity_offset
             + right * view_offset.x
             + Vec3::Y * view_offset.y;
-        super::super::rig::sweep_boom(pivot, pose, world)
+        if let Some(boom) = super::super::rig::sweep_boom(pivot, pose.translation - pivot, world) {
+            pose.translation = pivot + boom;
+        }
+        pose
     }
 
     /// Fade overlay as `(rgb, alpha)` while a fade is running.

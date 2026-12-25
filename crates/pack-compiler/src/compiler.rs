@@ -305,6 +305,14 @@ fn compile_pack_sources(
             }
             continue;
         }
+        if visuals::icicle::is_record(record) {
+            if let Some(descriptors) = visuals::icicle::material_descriptors(&pack) {
+                for (descriptor, key) in descriptors {
+                    descriptor_keys.insert(descriptor, key);
+                }
+            }
+            continue;
+        }
         if visuals::hollow_containers::is_name(&record.name) {
             if let Some(descriptors) = visuals::hollow_containers::descriptors(&pack, record) {
                 for (descriptor, key) in descriptors {

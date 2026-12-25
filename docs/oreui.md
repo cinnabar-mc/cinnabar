@@ -13,6 +13,10 @@ Back up the file and both Favorites directories when moving profiles. If
 `.cinnabar-favorites-recovery` contains a list for the profile, the client uses
 that list. It preserves pin changes when the primary list cannot be replaced.
 
+Settings → General exports settings and key bindings to a JSON file under `settings-exports`.
+Imports require confirmation. Favorites, server pins, command macros and their bindings,
+privacy, recording, logging and update preferences stay on this device.
+
 The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original
 artwork. Text uses shipped Cinnangles faces; Minecraft content is never
@@ -161,14 +165,14 @@ its typed inputs. The saved-accounts picker, which vanilla lacks, is an OreUI mo
 - Settings: full native option coverage, controller binding glyphs, account management,
   Touch/Party services, and storage subroutes remain incomplete. Runtime
   artwork and shipped Cinnangles font carriers are integrated; locale shaping, hidden-tab
-  animation resumption and matched captures remain open; see `../plan.md`.
+  animation resumption and matched captures remain open; see [the UI ledger](evidence/gates/ui.toml).
 - Bed: text colour and secondary-button theme colours (unrecovered).
 - Death: the carrier owns its gradient, title, reason and button layout. Controller
   timing, death camera, respawn transitions and hardcore variants still need matched
   native captures.
 - Profile: the vanilla card, Overview and Stats layout is implemented. Matched vanilla
   captures, full navigation, screenshot persistence, privacy/offline distinctions and achievement
-  reward/progress metadata remain incomplete; see `profile-parity.md` and `../plan.md`.
+  reward/progress metadata remain incomplete; see `profile-parity.md` and [the UI ledger](evidence/gates/ui.toml).
 - Inbox: matched captures, preference toggles, subscriber variants and rich message templates.
 - Friends drawer: search field (not interactive), tab icons, the People list (only friends
   currently in worlds are known).

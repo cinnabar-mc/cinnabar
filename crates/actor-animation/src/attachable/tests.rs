@@ -451,6 +451,7 @@ fn main_hand_queries_are_remaining_ticks_in_actor_and_attachable_contexts() {
                     life_tick: 10,
                     finished: (false, false),
                     state_time: 0.0,
+                    rest_pivots: None,
                     bones: &[],
                     bone_names: &[],
                 },

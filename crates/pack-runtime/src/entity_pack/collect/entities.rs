@@ -6,6 +6,8 @@ use pack_entity_compiler::{EngineVersion, minimum_engine_version, target_engine_
 
 use super::*;
 
+const PLAYER: &str = assets::facts::VanillaEntity::Player.identifier();
+
 /// Vanilla's own client entity definitions as they load under a stack: the carried ones, else
 /// those of an installed pack.
 pub(super) struct VanillaEntities<'a> {
@@ -41,6 +43,26 @@ impl<'a> VanillaEntities<'a> {
         Some(later.iter().fold(first.clone(), |loaded, version| {
             layered(loaded.clone(), version.clone(), self.ceiling()).unwrap_or(loaded)
         }))
+    }
+
+    /// References the vanilla animations that no entity but vanilla's player names, such as zombie
+    /// arms. A worn skin can ask for them, so a stack needs them once it compiles the player itself.
+    pub(super) fn reference_skin_animations(&self, identifier: &str, references: &mut References) {
+        let Some(refs) = self.carried.filter(|_| identifier == PLAYER) else {
+            return;
+        };
+        let mut named = References::default();
+        // The stack's player may drop names vanilla's own had, such as the upside-down head's.
+        let others = refs.entities.iter().filter(|(name, _)| *name != PLAYER);
+        for document in others.flat_map(|(_, versions)| versions) {
+            named.read(document);
+        }
+        references.animations.extend(
+            refs.animations
+                .keys()
+                .filter(|name| !named.animations.contains(*name))
+                .cloned(),
+        );
     }
 
     /// The newest minimum engine that loads over another definition, for vanilla's too: the
@@ -84,10 +106,10 @@ struct LayerEntity {
 }
 
 /// Each identifier's definition after every layer loaded, lowest first, over vanilla's.
-pub(super) fn layered_entities(
+fn merged_entities(
     view: &LayeredPackView,
     vanilla: &VanillaEntities<'_>,
-) -> CollectedEntities {
+) -> BTreeMap<String, LayerEntity> {
     let mut owners = BTreeMap::<String, LayerEntity>::new();
     for layer in view.layers() {
         let paths = layer.files_under("entity/");
@@ -131,6 +153,26 @@ pub(super) fn layered_entities(
             }
         }
     }
+    owners
+}
+
+/// Every merged definition as a document, for fields the compiled rig does not carry.
+pub(super) fn entity_documents(
+    view: &LayeredPackView,
+    vanilla: &VanillaEntities<'_>,
+) -> Vec<Value> {
+    merged_entities(view, vanilla)
+        .into_values()
+        .filter_map(|entity| parse_pack_json(&entity.bytes))
+        .collect()
+}
+
+/// The merged definitions the entity compiler reads, one per file.
+pub(super) fn layered_entities(
+    view: &LayeredPackView,
+    vanilla: &VanillaEntities<'_>,
+) -> CollectedEntities {
+    let mut owners = merged_entities(view, vanilla);
     if !vanilla.known() {
         // The compiled vanilla definition stays in use rather than one that cannot animate.
         owners.retain(|identifier, entity| {
@@ -146,6 +188,7 @@ pub(super) fn layered_entities(
             if !seen.insert(entity.path.clone()) {
                 return None;
             }
+            vanilla.reference_skin_animations(&entity.identifier, &mut references);
             references.extend(entity.references);
             Some((entity.path, entity.bytes))
         })

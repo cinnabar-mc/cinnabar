@@ -39,9 +39,6 @@ impl State {
             camera_writes: _,
             pending_camera,
             camera_delta,
-            packet_delay_ms,
-            pending_packet_delay,
-            packet_delay_writes: _,
             gameplay_facts: _,
             controls,
             world,
@@ -64,6 +61,7 @@ impl State {
             events: _,
             clock: _,
             touch: _,
+            packet_link: _,
         } = self;
         environment.revoke();
         motion.revoke();
@@ -73,8 +71,6 @@ impl State {
         *camera_policy = Default::default();
         *item_use_policy = Default::default();
         inventory.revoke();
-        *packet_delay_ms = 0;
-        *pending_packet_delay = None;
         exclusive.camera_claimed = false;
         controls.interaction = Default::default();
         controls.pending_interaction = Default::default();

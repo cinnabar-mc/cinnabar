@@ -215,7 +215,7 @@ fn png_fixture(
         | Fixture::TouchUtilities(..)
         | Fixture::BedrockHotbar { .. }
         | Fixture::CraftOverlap { .. }
-        | Fixture::CursorDurability
+        | Fixture::CursorDurability { .. }
         | Fixture::FormOverlap
         | Fixture::FormHandoff { .. }
         | Fixture::NpcDialogue
@@ -230,7 +230,7 @@ fn png_fixture(
     #[cfg(feature = "test-support")]
     let craft_icons = matches!(
         &fixture,
-        Fixture::CraftOverlap { .. } | Fixture::CursorDurability
+        Fixture::CraftOverlap { .. } | Fixture::CursorDurability { .. }
     )
     .then(|| crafting::icons(&mut carriers.pages))
     .transpose()?;
@@ -285,9 +285,15 @@ fn png_fixture(
             unreachable!("specialized capture returned above")
         }
         #[cfg(feature = "test-support")]
-        Fixture::CursorDurability => {
+        Fixture::CursorDurability { controller } => {
             let mut engine = json_engine(&carriers)?;
-            crafting::paint_cursor(&engine, &carriers.lang, &craft_icons.unwrap(), &mut frame)?;
+            crafting::paint_cursor(
+                &engine,
+                &carriers.lang,
+                &craft_icons.unwrap(),
+                controller,
+                &mut frame,
+            )?;
             add_server_pages(&mut engine, &mut carriers.pages);
         }
         #[cfg(feature = "test-support")]

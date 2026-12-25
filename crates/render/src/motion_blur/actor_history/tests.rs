@@ -126,6 +126,25 @@ fn moving_actor_under_a_stationary_camera_retains_real_object_exposure() {
     assert_eq!(exposure.previous_clip_from_clip, Mat4::IDENTITY);
 }
 
+/// Far from the origin an actor's step can be too small to change its 32-bit position.
+#[test]
+fn a_step_within_one_rounded_position_is_object_motion() {
+    let mut history = ActorHistory::default();
+    let still = frame(Vec3::ZERO, [0.0, 0.0, 1.0]);
+    let mut moved = still.clone();
+    let step = Vec3::new(0.005, 0.0, 0.0);
+    Arc::make_mut(&mut moved.instances)[0].position_remainder = step.to_array();
+    history.advance(&still, camera(), camera(), false);
+    assert!(history.advance(&moved, camera(), camera(), true));
+    assert_eq!(previous_point(&history, 0, Vec3::ZERO), Vec3::ZERO);
+    assert_eq!(
+        history.instances[0]
+            .current_clip_from_actor
+            .project_point3(Vec3::ZERO),
+        step
+    );
+}
+
 #[test]
 fn cuts_resets_and_actor_lifetimes_do_not_inherit_previous_motion() {
     for change in 0..6 {

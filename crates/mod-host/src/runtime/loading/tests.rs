@@ -40,7 +40,7 @@ fn loading_gap_suppresses_repeated_no_hud_world_output() {
     let source = include_str!("../../tests/gameplay.wat")
         .replace("$GAMEPLAY", &format!("{name}/gameplay@{version}"))
         .replace("$INIT", "")
-        .replace("$FRAME", "i32.const 1000 i32.const 256 call $delay i32.const 1 i32.const 1200 i32.const 256 call $time")
+        .replace("$FRAME", "i32.const 1 i32.const 1200 i32.const 256 call $time")
         .replacen("(component", &format!(r#"(component
             (import "{name}/environment@{version}" (instance $environment
                 (export "set-time-override" (func (param "ticks" (option u32))
@@ -51,29 +51,24 @@ fn loading_gap_suppresses_repeated_no_hud_world_output() {
     let mut host = host(
         &source,
         ModGrants {
-            packet_delay: true,
             environment: true,
             ..Default::default()
         },
     );
     host.frame(false).unwrap();
-    assert_eq!(host.packet_delay_ms(), 1000);
     assert_eq!(host.time_override(), Some(1200));
     host.bind_drawing_world(session(), false);
     for _ in 0..3 {
         host.frame(false).unwrap();
         assert!(host.is_active());
-        assert_eq!(host.packet_delay_ms(), 0);
         assert_eq!(host.time_override(), None);
     }
     host.bind_drawing_session(DrawingSession {
         dimension: 1,
         ..session()
     });
-    assert_eq!(host.packet_delay_ms(), 0);
     assert_eq!(host.time_override(), None);
     host.frame(false).unwrap();
-    assert_eq!(host.packet_delay_ms(), 1000);
     assert_eq!(host.time_override(), Some(1200));
 }
 
@@ -187,7 +182,6 @@ fn stage_world_output(state: &mut State) -> Result<()> {
     state.gameplay_facts.use_held = true;
     state.controls.frame.focused = true;
     state.controls.frame.gameplay = true;
-    state.set_packet_delay(1000)?.unwrap();
     state.set_time_override(Some(1200))?.unwrap();
     state.set_weather_override(Some(Weather::Thunder))?.unwrap();
     state.set_fullbright(true)?.unwrap();
@@ -231,6 +225,7 @@ fn stage_world_output(state: &mut State) -> Result<()> {
     state.pulse_use()?.unwrap();
     state.fill_recipe(7)?.unwrap();
     state.request_command("/fixture".into())?.unwrap();
+    state.play_sound("fixture".into(), 1.0, 1.0)?.unwrap();
     state.emit("fixture".into(), vec![1.])?.unwrap();
     state
         .set_actor_tints(vec![presentation::ActorTint {
@@ -250,7 +245,6 @@ fn stage_world_output(state: &mut State) -> Result<()> {
 
 /// Every world output is empty even when the caller supplied stale gameplay input.
 fn assert_no_world_output(host: &mut crate::ModHost) {
-    assert_eq!(host.packet_delay_ms(), 0);
     assert_eq!(host.time_override(), None);
     assert!(host.weather_override().is_none());
     assert!(!host.fullbright());
@@ -266,6 +260,7 @@ fn assert_no_world_output(host: &mut crate::ModHost) {
     assert!(!host.use_pulse_requested());
     assert!(host.take_inventory_requests().is_empty());
     assert!(host.take_commands().is_empty());
+    assert!(host.take_sounds().is_empty());
     assert!(host.take_cues().is_empty());
     assert!(
         host.instance
@@ -289,7 +284,6 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
         ModGrants {
             hud: true,
             players: true,
-            packet_delay: true,
             environment: true,
             fullbright: true,
             camera: true,
@@ -297,6 +291,7 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
             movement: true,
             interaction: true,
             inventory: true,
+            audio: true,
             commands: vec!["fixture".into()],
             ..Default::default()
         },
@@ -306,7 +301,7 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
             stage_world_output(store.data_mut())
         })
         .unwrap();
-    assert_eq!(host.packet_delay_ms(), 1000);
+    assert_eq!(host.time_override(), Some(1200));
     assert!(host.attack_pulse_requested());
     assert!(host.use_pulse_requested());
     assert!(host.camera_view_tilt().is_some());

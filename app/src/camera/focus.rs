@@ -15,7 +15,9 @@ use bevy::{
     },
     window::{CursorOptions, PrimaryWindow, WindowFocused, WindowOccluded},
 };
-use client_shell::physical_input::{OS_CURSOR_GRAB, release_cursor, set_cursor_capture};
+use client_shell::physical_input::{
+    OS_CURSOR_GRAB, release_cursor, release_hidden_cursor, set_cursor_capture,
+};
 use client_state::CursorFocus;
 
 use {client_presentation::camera::AutoFly, client_state::DrivenInput};
@@ -182,6 +184,7 @@ pub(crate) fn update_cursor_capture(
         consent: consent.is_some_and(|consent| consent.0),
         absorbs_input: screen_focus.absorbs_input,
         steals_mouse: screen_focus.steals_mouse,
+        draws_cursor: screen_focus.draws_cursor,
     };
     if let Some(focus) = focus.as_deref_mut() {
         // Without an OS cursor there is no desktop pointer to steal back, so no click is needed.
@@ -278,7 +281,11 @@ fn apply_cursor_policy(
 
     let steals = policy.steals_mouse;
     if policy.absorbs_input || steals == Some(false) {
-        release_cursor(&mut cursor);
+        if policy.draws_cursor {
+            release_hidden_cursor(&mut cursor);
+        } else {
+            release_cursor(&mut cursor);
+        }
         clear_controller_input(&mut keys, &mut mouse_buttons, &mut mouse_motion);
         auto_fly.clear_capture_request();
         return false;

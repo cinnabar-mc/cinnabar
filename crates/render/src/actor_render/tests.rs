@@ -713,6 +713,7 @@ fn diagnostic_body(runtime_id: u64, texture_layer: u32) -> render_model::ActorRi
             [0.0, 1.0, 0.0, 64.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer,
         route: ActorRigRoute::Diagnostic,
         tint: 0,

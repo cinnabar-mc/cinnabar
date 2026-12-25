@@ -488,8 +488,11 @@ impl HudStore {
     }
 
     /// Shows a new title with the pending subtitle, or with none: a subtitle never carries over
-    /// from an earlier title.
+    /// from an earlier title. An empty title leaves the shown title and the pending subtitle.
     pub fn set_title(&mut self, text: Arc<str>, fifo_sequence: u64, now_millis: u64) {
+        if text.is_empty() {
+            return;
+        }
         let title = TimedText::new(text, fifo_sequence, now_millis, self.durations);
         self.subtitle = self
             .pending_subtitle
@@ -519,7 +522,11 @@ impl HudStore {
         self.pending_subtitle = Some((text, fifo_sequence));
     }
 
+    /// Replaces the action bar message; an empty one leaves the current message to fade.
     pub fn set_actionbar(&mut self, text: Arc<str>, fifo_sequence: u64, now_millis: u64) {
+        if text.is_empty() {
+            return;
+        }
         self.actionbar = Some(TimedText::new(
             text,
             fifo_sequence,

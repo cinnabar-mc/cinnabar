@@ -19,7 +19,6 @@ mod attachable;
 pub(crate) mod collect;
 mod geometry;
 mod geometry_layers;
-mod offered_use;
 mod seats;
 pub use geometry_layers::select_entity_geometry;
 mod item;
@@ -546,21 +545,13 @@ fn assemble(
         let item_transforms = attachable::transform_lookup(&equipment_bindings);
         item::compile(root, source_payloads, &sources, &item_transforms)?
     } else {
-        item::ItemPayload {
-            block_visual_count: 0,
-            visuals: Box::default(),
-            aliases: Box::default(),
-        }
+        item::ItemPayload::default()
     };
     let reference_outcomes = animation.outcomes;
     let unresolved_materials = animation.unresolved_materials;
     let material_diagnostics = animation.material_diagnostics;
     let material_provenance = animation.material_provenance;
-    let mut interaction_traits = assets::interactions::compile(&symbols);
-    let mut offered_uses = offered_use::compile(&symbols, &sources, source_payloads)?;
-    for entry in &mut interaction_traits {
-        entry.offered_use = offered_uses.remove(&entry.identifier).unwrap_or_default();
-    }
+    let interaction_traits = assets::interactions::compile(&symbols);
     let assets = CompiledEntityAssets {
         seat_layouts,
         interaction_traits,
@@ -584,6 +575,7 @@ fn assemble(
         rig_bindings: animation.rig_bindings,
         rig_geometries: animation.rig_geometries,
         rig_animations: animation.rig_animations,
+        clip_schedules: animation.clip_schedules,
         rig_controllers: animation.rig_controllers,
         item_use_profiles: if include_items {
             assets::item_use::compile(&items.visuals)

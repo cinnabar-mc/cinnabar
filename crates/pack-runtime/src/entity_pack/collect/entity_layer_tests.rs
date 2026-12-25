@@ -384,3 +384,67 @@ fn an_equal_minimum_merges_named_fields_and_replaces_render_controllers() {
         );
     }
 }
+
+/// A skin can ask for a vanilla animation that only vanilla's player names, or none does, so a
+/// stack that replaces the player has to bring those too.
+#[test]
+fn a_stack_with_its_own_player_keeps_the_animations_only_skins_name() {
+    let entity = |identifier: &str, minimum: Option<&str>, animations: serde_json::Value| {
+        json!({"format_version": "1.10.0", "minecraft:client_entity": {"description": {
+            "identifier": identifier,
+            "min_engine_version": minimum,
+            "animations": animations
+        }}})
+    };
+    let mut vanilla = assets::VanillaEntityRefs::new();
+    for (identifier, animations) in [
+        (
+            "minecraft:player",
+            json!({
+                "move.arms": "animation.fixture.arms",
+                "look_at_target_inverted": "animation.fixture.look.inverted"
+            }),
+        ),
+        (
+            "minecraft:cow",
+            json!({"move.arms": "animation.fixture.cow"}),
+        ),
+    ] {
+        vanilla.entities.insert(
+            identifier.into(),
+            vec![entity(identifier, None, animations)],
+        );
+    }
+    for name in ["arms", "arms.zombie", "cow", "look.inverted"] {
+        vanilla
+            .animations
+            .insert(format!("animation.fixture.{name}"), json!({"loop": true}));
+    }
+    for (identifier, expected) in [
+        (
+            "minecraft:player",
+            &[
+                "animation.fixture.arms",
+                "animation.fixture.arms.zombie",
+                "animation.fixture.look.inverted",
+            ][..],
+        ),
+        ("minecraft:cow", &["animation.fixture.cow"][..]),
+    ] {
+        // A declared minimum replaces vanilla's definition, with every name it had.
+        let animations = json!({"move.arms": expected[0]});
+        let source = entity(identifier, Some("1.12.0"), animations).to_string();
+        let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&[(
+            "entity/fixture.entity.json",
+            source.as_bytes(),
+        )]));
+        let files = super::super::collect_files(&view, Some(&vanilla), None);
+        let (_, bytes) = files
+            .iter()
+            .find(|(path, _)| path.as_ref() == "animations/_pack.json")
+            .unwrap();
+        let animations = serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+        let names = animations["animations"].as_object().unwrap().keys();
+        assert_eq!(names.collect::<Vec<_>>(), expected, "{identifier}");
+    }
+}

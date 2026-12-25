@@ -13,11 +13,15 @@ use bevy::{
 };
 use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch};
 
-use crate::{camera::freeform_pick::FreeformPickPoint, semantic_controls::SemanticTouchTargets};
+use crate::{
+    camera::freeform_pick::FreeformPickPoint,
+    semantic_controls::{SemanticTouchTargets, TouchFood},
+};
 use client_shell::{
     menu::MenuRuntime,
     ui_resources::{UiPresentationResource, UiRuntimeResource},
 };
+use ui_screens::hud::HudTouchPhase;
 
 pub(crate) mod world_gestures;
 use world_gestures::{WorldTarget, WorldTouches};
@@ -47,10 +51,20 @@ fn utility_choice(hit_id: u16) -> bool {
     )
 }
 
-/// Mod buttons, like dropdown choices, hold their finger for pressed art and complete on release;
-/// they never reach the gameplay router.
-fn completes_on_release(hit_id: u16) -> bool {
-    utility_choice(hit_id) || touch::mod_button_slot(hit_id).is_some()
+/// Controls that hold their finger without reaching the gameplay router: dropdown choices and mod
+/// buttons, which complete on release, and HUD areas.
+fn bypasses_router(hit_id: u16) -> bool {
+    utility_choice(hit_id) || touch::mod_button_slot(hit_id).is_some() || hit_id == touch::HUD_AREA
+}
+
+/// The HUD's name for a finger's `phase`.
+fn hud_phase(phase: TouchPhase) -> HudTouchPhase {
+    match phase {
+        TouchPhase::Started => HudTouchPhase::Down,
+        TouchPhase::Moved => HudTouchPhase::Move,
+        TouchPhase::Ended => HudTouchPhase::Up,
+        TouchPhase::Canceled => HudTouchPhase::Cancel,
+    }
 }
 
 /// Cancels fingers held on mod buttons, so a lift after the buttons change cannot complete a
@@ -92,7 +106,7 @@ fn apply_touch_events(
                 }
                 if state.begin(id, position, 0, region)
                     && let Some(region) = region
-                    && !completes_on_release(region.hit_id)
+                    && !bypasses_router(region.hit_id)
                 {
                     frame.pressed.push(region.hit_id);
                 }
@@ -118,6 +132,9 @@ fn apply_touch_events(
                         }
                         continue;
                     }
+                    if sample.hit_id == Some(touch::HUD_AREA) {
+                        continue;
+                    }
                     // A reused id may lift twice in one frame; a frame carries each id once.
                     frame
                         .lifted
@@ -132,6 +149,39 @@ fn apply_touch_events(
         }
     }
     Ok(frame)
+}
+
+/// Return the selected food only when a world touch can start eating it.
+fn edible_food(
+    held: &[TouchContact],
+    player: &client_state::PlayerRuntime,
+    stream: &chunk_pipeline::WorldStream,
+) -> Option<TouchFood> {
+    if !held
+        .iter()
+        .any(|sample| sample.hit_id == Some(touch::LOOK_SURFACE))
+    {
+        return None;
+    }
+    let item = player.selected_stack()?.network_id;
+    let profile = stream.authority().item_use_profile(item);
+    if profile.consumption != assets::item_use::ItemConsumption::Eat {
+        return None;
+    }
+    let creative = player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative);
+    if !creative
+        && !gameplay::item_use::selection::needs_met(
+            player,
+            stream.authority(),
+            profile.requirement,
+        )
+    {
+        return None;
+    }
+    Some(TouchFood {
+        slot: player.selected_hotbar_slot()?,
+        item,
+    })
 }
 
 fn scale_touch_look(sample: TouchContact) -> TouchContact {
@@ -199,6 +249,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     mut state: Local<TouchControlState>,
     mut mod_button_epoch: Local<u64>,
     world: Option<Res<session_world::ClientWorld>>,
+    locomotion: Option<Res<client_interaction::movement::LocomotionState>>,
     mut world_touches: WorldTouchContext,
 ) {
     targets.release_all();
@@ -223,7 +274,9 @@ pub(crate) fn drive_gameplay_touch_targets(
         state.clear();
         world_touches.forget();
         client_shell::ui_resources::update(&mut presentation, |presentation| {
-            presentation.set_touch_contacts(Vec::new()) | presentation.close_touch_utilities()
+            presentation.set_touch_contacts(Vec::new())
+                | presentation.cancel_hud_touch()
+                | presentation.close_touch_utilities()
         });
         return;
     };
@@ -239,7 +292,7 @@ pub(crate) fn drive_gameplay_touch_targets(
         cancel_mod_button_contacts(&mut state);
     }
     let size = [window.width().max(1.0), window.height().max(1.0)];
-    let events = events
+    let events: Vec<_> = events
         .iter()
         .filter(|event| {
             event.phase != TouchPhase::Started
@@ -253,7 +306,20 @@ pub(crate) fn drive_gameplay_touch_targets(
                 (event.position.y / size[1]).clamp(0.0, 1.0),
             ];
             (event.id, event.phase, position)
-        });
+        })
+        .collect();
+    let now = world_touches
+        .time
+        .as_ref()
+        .map_or(Duration::ZERO, |time| time.elapsed());
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        if mod_buttons_covered {
+            return presentation.cancel_hud_touch();
+        }
+        events.iter().fold(false, |changed, &(id, phase, at)| {
+            presentation.touch_hud(id, hud_phase(phase), at, size, now.as_secs_f64()) | changed
+        })
+    });
     let TouchFrame {
         mut lifted,
         pressed,
@@ -309,6 +375,7 @@ pub(crate) fn drive_gameplay_touch_targets(
             state.clear();
             world_touches.forget();
             presentation.set_touch_contacts(Vec::new());
+            presentation.cancel_hud_touch();
             return;
         }
     };
@@ -324,17 +391,17 @@ pub(crate) fn drive_gameplay_touch_targets(
     }
     let mut held = state.sample();
     if presentation.touch_control_mode().interacts_by_touch() {
-        let now = world_touches
-            .time
-            .as_ref()
-            .map_or(Duration::ZERO, |time| time.elapsed());
         let target = world_touches.target();
         for id in cancelled {
             world_touches.touches.cancel(id);
         }
+        let food = world
+            .as_deref()
+            .and_then(|world| edible_food(&held, &player, world.stream()?));
         let frame = world_touches
             .touches
-            .apply(&mut held, &mut lifted, now, size, target);
+            .apply(&mut held, &mut lifted, now, size, target, food);
+        targets.food_hold = frame.food_hold;
         for hit_id in frame.pressed {
             targets.press(hit_id);
         }
@@ -349,16 +416,20 @@ pub(crate) fn drive_gameplay_touch_targets(
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         presentation.set_touch_contacts(held.clone())
     });
+    // The knob draws the finger's own offset; only the routed sample carries its movement.
+    let viewport = [window.physical_width(), window.physical_height()].map(|side| side as f32);
+    let sprint_button = locomotion.is_some_and(|state| state.sprint_button_down());
+    let routed = |sample| state.shape_stick(scale_touch_look(sample), viewport, sprint_button);
     for sample in held
         .iter()
-        .filter(|sample| !sample.hit_id.is_some_and(completes_on_release))
+        .filter(|sample| !sample.hit_id.is_some_and(bypasses_router))
         .cloned()
-        .map(scale_touch_look)
+        .map(routed)
     {
         targets.set_sample(&sample);
     }
     // A lifted contact whose id already carries a new press routes as that press instead.
-    for sample in lifted.into_iter().map(scale_touch_look) {
+    for sample in lifted.into_iter().map(routed) {
         if !held
             .iter()
             .any(|other| other.contact_id == sample.contact_id)
@@ -380,6 +451,7 @@ mod tests {
                 min: [0.0; 2],
                 max: [1.0; 2],
             },
+            can_look: true,
         })
     }
 
@@ -399,6 +471,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id: touch::ATTACK,
                 bounds,
+                can_look: true,
             })
         ));
         assert!(state.begin(
@@ -408,6 +481,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id: touch::LOOK_SURFACE,
                 bounds,
+                can_look: true,
             })
         ));
         let lifted = state.end(2).unwrap();
@@ -480,6 +554,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         let jump = [0.75, 0.5];
@@ -534,6 +609,7 @@ mod tests {
                     min: [0.0; 2],
                     max: [1.0; 2],
                 },
+                can_look: true,
             })
         };
         let frame = apply_touch_events(
@@ -572,6 +648,7 @@ mod tests {
                         min: [0.0; 2],
                         max: [1.0; 2],
                     },
+                    can_look: true,
                 })
             };
             assert_eq!(
@@ -599,6 +676,7 @@ mod tests {
                         min: [0.; 2],
                         max: [0.5, 1.],
                     },
+                    can_look: true,
                 })
             };
             let mut state = TouchControlState::default();
@@ -654,6 +732,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         let stick = [0.25, 0.5];
@@ -704,6 +783,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         for start in [[0.125, 0.5], [0.375, 0.5], [0.625, 0.5]] {
@@ -736,6 +816,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
         let inside = [0.75, 0.5];
@@ -775,6 +856,7 @@ mod tests {
             Some(TouchControlRegion {
                 hit_id,
                 bounds: TouchBounds { min, max },
+                can_look: true,
             })
         };
 

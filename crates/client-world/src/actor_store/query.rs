@@ -270,6 +270,11 @@ impl ActorStore {
         self.items.identifier_for_network_id(network_id)
     }
 
+    /// Reads whether this numeric item registry entry supplies its own interact text.
+    pub(crate) fn item_interact_text(&self, network_id: i32) -> Option<bool> {
+        self.items.interact_text(network_id)
+    }
+
     pub(crate) fn stack_identifier(
         &self,
         stack: &protocol::NetworkItemStack,
@@ -383,6 +388,13 @@ impl ActorStore {
     ) -> Option<actor_animation::ActorRenderLayers<'_>> {
         self.animation.paper_doll_layers(runtime_id)
     }
+    /// The actor posed for a menu portrait, independently of its world pose.
+    pub(crate) fn actor_portrait_pose(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorPortraitPose> {
+        self.animation.portrait_pose(self.actors.get(&runtime_id)?)
+    }
     /// Full-body pose for the local HUD while first-person hands have a separate pose.
     pub(crate) fn actor_ui_pose(
         &self,
@@ -444,6 +456,9 @@ impl ActorStore {
         &self,
     ) -> impl Iterator<Item = actor_animation::ActorParticleController<'_>> {
         self.animation.particle_controllers()
+    }
+    pub(crate) fn take_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.animation.take_clip_effects()
     }
     pub(crate) const fn animation_stats(&self) -> ActorAnimationStats {
         self.animation.stats()

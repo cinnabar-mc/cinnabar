@@ -149,6 +149,7 @@ fn share_a_cycling_controller(compiled: &mut assets::CompiledEntityAssets) {
         .map(|_| EntityControllerAnimation {
             target: EntityControllerAnimationTarget::Controller(2),
             weight: None,
+            alias: None,
         })
         .into();
     compiled.controller_transitions = compiled.controller_transitions[4..].into();

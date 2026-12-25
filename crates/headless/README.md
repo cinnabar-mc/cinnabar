@@ -71,7 +71,6 @@ swapped bucket shows in `held_item` once the server confirms it. Not covered:
 - Repeating a use on a block while the button is held.
 - Piercing weapons' own attack, and attack timers from item components.
 - Riptide in rain. Water works.
-- Knowing which mobs offer an interaction, so a press on any mob never also uses the held item.
 - Riding. Mounts stay out of movement.
 - NPC dialogues and server settings forms. `state.ignored_events` counts them as `Form`.
 - Stations beyond moving items in and out of their cells.

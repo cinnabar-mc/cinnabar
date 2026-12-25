@@ -1,5 +1,4 @@
 //! A controller reaches the open container without a mouse or keyboard.
-use super::super::super::drive_inventory_ui_actions;
 use super::*;
 use bevy::input::gamepad::{Gamepad, GamepadButton};
 use client_shell::menu::{MenuRuntime, test_support::remap_control};

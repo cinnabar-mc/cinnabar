@@ -167,6 +167,7 @@ pub(super) fn apply(
     replace_session(clock, weather, environment, time.elapsed_secs_f64());
     bind_session_generation(clock, weather, session_generation);
     client_runtime::session::begin_session(ui_runtime, &mut player_runtime, session_generation);
+    let local_player_uuid = identity.player_uuid();
     ui_runtime.set_chat_identity(identity.display_name.into(), identity.xuid.into());
     ui_runtime.session.player_roster.set_level_name(level_name);
     movement_effects.begin_session(session_generation);
@@ -221,12 +222,14 @@ pub(super) fn apply(
     let session = super::bootstrap_world::build(
         super::bootstrap_world::StreamBootstrap {
             world: bootstrap,
+            local_player_uuid,
             custom_blocks: &custom_blocks,
             item_registry: world_item_registry,
             world_default_game_mode,
             player_game_mode_uses_world_default,
             terrain_before_spawn,
             overworld_range,
+            base_game_version,
             level_identity,
         },
         &packs,

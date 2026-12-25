@@ -2,15 +2,18 @@ use super::{MAX_IMPORT_WRITES, State, cinnabar};
 use crate::{
     CameraDelta, GameplayCameraPose, GameplayCameraRig, GameplayControlModes, GameplayFacts,
     GameplayMovementIntents, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModCue,
+    ModSound,
 };
 use anyhow::{Result, bail, ensure};
 use mod_api::{
     MAX_CAMERA_DELTA_RADIANS, MAX_COMMAND_BYTES, MAX_COMMANDS_PER_FRAME, MAX_COMMANDS_PER_SECOND,
-    MAX_CUE_NAME_BYTES, MAX_CUE_VALUES, MAX_CUES_PER_FRAME, MAX_INCOMING_CUES, MAX_RIG_BACK_BLOCKS,
+    MAX_CUE_NAME_BYTES, MAX_CUE_VALUES, MAX_CUES_PER_FRAME, MAX_INCOMING_CUES,
+    MAX_PLAYED_SOUND_PITCH, MAX_PLAYED_SOUND_VOLUME, MAX_RIG_BACK_BLOCKS,
     MAX_RIG_FOV_DELTA_DEGREES, MAX_RIG_ROLL_RADIANS, MAX_RIG_SIDE_BLOCKS, MAX_RIG_VERTICAL_BLOCKS,
+    MAX_SOUND_NAME_BYTES, MAX_SOUNDS_PER_FRAME, MIN_PLAYED_SOUND_PITCH,
 };
 
-/// Retained movement output and rig, and per-frame command and cue output.
+/// Retained movement and camera state plus one frame's commands, cues and sounds.
 #[derive(Default)]
 pub(super) struct WorldState {
     /// Movement override from the last frame callback that completed in its frame.
@@ -28,12 +31,15 @@ pub(super) struct WorldState {
     pub rig: Option<GameplayCameraRig>,
     pub commands: Vec<String>,
     pub cues: Vec<ModCue>,
+    pub sounds: Vec<ModSound>,
     /// Delivered before a callback and dropped after it.
     pub incoming: Vec<ModCue>,
     polls: u32,
+    sound_attempts: usize,
     pending_rig: Option<Option<GameplayCameraRig>>,
     pending_commands: Vec<String>,
     pending_cues: Vec<ModCue>,
+    pending_sounds: Vec<ModSound>,
     window_seconds: f32,
     window_sent: usize,
 }
@@ -52,11 +58,14 @@ impl WorldState {
             rig: None,
             commands: Vec::new(),
             cues: Vec::new(),
+            sounds: Vec::new(),
             incoming: self.incoming.clone(),
             polls: 0,
+            sound_attempts: 0,
             pending_rig: None,
             pending_commands: Vec::new(),
             pending_cues: Vec::new(),
+            pending_sounds: Vec::new(),
             window_sent: self.window_sent,
             window_seconds: 0.,
         }
@@ -74,6 +83,8 @@ impl WorldState {
             }
             self.pending_commands = transaction.pending_commands;
             self.pending_cues = transaction.pending_cues;
+            self.sound_attempts = transaction.sound_attempts;
+            self.pending_sounds = transaction.pending_sounds;
         }
     }
 
@@ -86,11 +97,14 @@ impl WorldState {
         self.pending_control_modes = None;
         self.hold = false;
         self.polls = 0;
+        self.sound_attempts = 0;
         self.commands.clear();
         self.cues.clear();
+        self.sounds.clear();
         self.pending_rig = None;
         self.pending_commands.clear();
         self.pending_cues.clear();
+        self.pending_sounds.clear();
     }
 
     /// Advances the one-second command rate window by host-measured frame time.
@@ -102,10 +116,10 @@ impl WorldState {
         }
     }
 
-    /// Keeps retained movement output through the next commit, for an `init` callback, which
-    /// cannot renew it.
-    pub(super) fn hold_movement(&mut self) {
+    /// Initialization, including fuel recovery, cannot renew movement or publish frame sounds.
+    pub(super) fn prepare_init_commit(&mut self) {
         self.hold = true;
+        self.pending_sounds.clear();
     }
 
     /// Releases retained movement output that the guest could not renew under `controls`,
@@ -140,6 +154,7 @@ impl WorldState {
         self.commands = std::mem::take(&mut self.pending_commands);
         self.window_sent += self.commands.len();
         self.cues = std::mem::take(&mut self.pending_cues);
+        self.sounds = std::mem::take(&mut self.pending_sounds);
     }
 }
 
@@ -170,9 +185,10 @@ fn command_allowed(command: &str, granted: &[String]) -> bool {
         && granted.iter().any(|granted| granted == name)
 }
 
-fn cue_name_valid(name: &str) -> bool {
+/// Cue and sound names share an alphabet but have separate byte limits.
+fn valid_name(name: &str, max_bytes: usize) -> bool {
     !name.is_empty()
-        && name.len() <= MAX_CUE_NAME_BYTES
+        && name.len() <= max_bytes
         && name.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
         })
@@ -202,7 +218,9 @@ impl cinnabar::extension::events::Host for State {
 }
 
 fn cue_valid(name: &str, values: &[f32]) -> bool {
-    cue_name_valid(name) && values.len() <= MAX_CUE_VALUES && values.iter().all(|v| v.is_finite())
+    valid_name(name, MAX_CUE_NAME_BYTES)
+        && values.len() <= MAX_CUE_VALUES
+        && values.iter().all(|v| v.is_finite())
 }
 
 /// Keeps only cues a guest could have emitted, up to the per-callback bound.
@@ -241,8 +259,7 @@ pub(super) fn validate_facts(facts: &GameplayFacts) -> Result<()> {
             && camera.pitch.is_finite())
             && facts
                 .damage_shake
-                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite())
-            && facts.relayed_position.as_ref().is_none_or(finite),
+                .is_none_or(|shake| shake.roll.is_finite() && shake.pitch.is_finite()),
         "invalid gameplay facts"
     );
     Ok(())
@@ -377,33 +394,6 @@ impl cinnabar::extension::gameplay::Host for State {
             ));
         }
         self.motion.pending_jump = true;
-        Ok(Ok(()))
-    }
-
-    /// The feet position the client last relayed to the server, in a connected world.
-    fn read_relayed_position(&mut self) -> Result<Result<Option<GameplayVector3>, String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        Ok(Ok(self.gameplay_facts.relayed_position))
-    }
-
-    fn set_packet_delay(&mut self, delay_ms: u32) -> Result<Result<(), String>> {
-        self.packet_delay_writes += 1;
-        if self.packet_delay_writes > MAX_IMPORT_WRITES {
-            bail!("packet delay import budget exhausted");
-        }
-        if !self.grants.packet_delay {
-            return Ok(Err("packet delay capability denied".into()));
-        }
-        if delay_ms > mod_api::MAX_PACKET_DELAY_MS {
-            return Ok(Err("packet delay exceeds the capability limit".into()));
-        }
-        self.pending_packet_delay = Some(delay_ms);
         Ok(Ok(()))
     }
 
@@ -581,6 +571,30 @@ impl cinnabar::extension::gameplay::Host for State {
             return Ok(Err("command rate limit reached".into()));
         }
         self.world.pending_commands.push(command);
+        Ok(Ok(()))
+    }
+
+    fn play_sound(&mut self, name: String, volume: f32, pitch: f32) -> Result<Result<(), String>> {
+        self.world.sound_attempts += 1;
+        if self.world.sound_attempts > MAX_SOUNDS_PER_FRAME {
+            bail!("sound budget exhausted");
+        }
+        if !self.grants.audio {
+            return Ok(Err("audio capability denied".into()));
+        }
+        if !valid_name(&name, MAX_SOUND_NAME_BYTES) {
+            return Ok(Err("invalid sound definition name".into()));
+        }
+        if !(0.0..=MAX_PLAYED_SOUND_VOLUME).contains(&volume)
+            || !(MIN_PLAYED_SOUND_PITCH..=MAX_PLAYED_SOUND_PITCH).contains(&pitch)
+        {
+            return Ok(Err("sound volume or pitch out of range".into()));
+        }
+        self.world.pending_sounds.push(ModSound {
+            name,
+            volume,
+            pitch,
+        });
         Ok(Ok(()))
     }
 

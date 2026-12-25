@@ -24,6 +24,7 @@ mod frame_boundary;
 fn app_fixture(capacity: usize) -> (App, client_session::CapturedPackets) {
     let (mut world, _) = selection_fixture();
     world.init_resource::<bevy::input::mouse::AccumulatedMouseScroll>();
+    world.init_resource::<client_state::RuntimeSettings>();
     set_hotbar_stack(&mut world, 2, None);
     let (network, captured) =
         NetworkHandle::<PackApplication>::stub_capturing_packets_with_capacity(capacity);

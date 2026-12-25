@@ -18,7 +18,7 @@ fn from_direction([x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
 }
 
 /// Samples ordinary crosshair aim through the movement direction lookup table.
-pub(super) fn from_facing(pitch: f32, yaw: f32) -> [f32; 2] {
+pub(super) fn from_facing([pitch, yaw]: [f32; 2]) -> [f32; 2] {
     let direction = sim::view_direction(pitch, yaw);
     from_direction([direction.x as f32, direction.y as f32, direction.z as f32])
         .unwrap_or([pitch, yaw])
@@ -48,7 +48,8 @@ impl MovementTicker {
         )
     }
 
-    /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing.
+    /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing,
+    /// or the live facing of a tick that waited for terrain.
     pub fn publish_interaction_aim(&mut self, tick: u64, direction: Option<[f32; 3]>) -> bool {
         let rotation = match direction.map(from_direction) {
             Some(Some(rotation)) => Some(rotation),
@@ -63,8 +64,9 @@ impl MovementTicker {
         else {
             return false;
         };
-        sample.snapshot.interact_rotation =
-            rotation.unwrap_or([sample.snapshot.pitch, sample.snapshot.yaw]);
+        sample.snapshot.interact_rotation = rotation
+            .or(sample.waiting_facing)
+            .unwrap_or([sample.snapshot.pitch, sample.snapshot.yaw]);
         true
     }
 }

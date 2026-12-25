@@ -440,6 +440,7 @@ pub(crate) fn reconcile_world_stream_before_physics(
             collisions.registry(stream.network_id_mode()),
             movement_colliders,
         );
+        let mut corrected = None;
         let disposition = gameplay::committed_control::CommittedGameplayState {
             movement: &mut movement,
             physics: &mut local_physics,
@@ -472,7 +473,10 @@ pub(crate) fn reconcile_world_stream_before_physics(
                 }
                 #[cfg(not(feature = "acceptance"))]
                 ControlObservation::BeforeSpatial(_) => {}
-                ControlObservation::Correction { .. } | ControlObservation::Dimension => {}
+                ControlObservation::Correction {
+                    previous, position, ..
+                } => corrected = Some((previous, position)),
+                ControlObservation::Dimension => {}
             }
         });
         use gameplay::committed_control::{ControlDisposition, SpatialReset};
@@ -504,6 +508,14 @@ pub(crate) fn reconcile_world_stream_before_physics(
         };
         local_frame.reset(reset);
         interaction.invalidate();
+        if let (
+            CommittedControlEvent::VehicleMovementCorrection { .. },
+            Some((previous, position)),
+        ) = (control, corrected)
+        {
+            control_apply::apply_vehicle_correction(&mut view, previous, position);
+            continue;
+        }
         apply_committed_control(
             control,
             &mut view,

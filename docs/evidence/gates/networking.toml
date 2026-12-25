@@ -1,0 +1,232 @@
+# Accounts, transports, joins, services and server packs. Fields and rules: docs/roadmap.md.
+
+[[area]]
+title = "Xbox presence"
+paths = ["docs/reference/xbox-presence.md"]
+built = "The account core publishes menu, world-default, Realm and generic featured/Experience activity."
+open = ["exact heartbeat, platform configuration, server overrides, permission gates and friends-visible acceptance"]
+
+[[area]]
+title = "Protocol session layer"
+paths = ["crates/protocol/src/login"]
+built = "`protocol::login` runs the spawn sequence and play stream over the core's session endpoint."
+tests = "Scripted core: startup ordering, terminal transfers and disconnects, one-shot initialization; not run locally."
+
+[[area]]
+title = "Protocol codec swap"
+paths = ["crates/protocol/vendor"]
+built = "protocolgen's vendored contract crate is the only codec; packet routing and UI budgets derive from its tables."
+tests = "Ported tests; not run locally."
+
+# Core service and login
+[[gap]]
+id = "networking-packet-conformance"
+kind = "unverified"
+paths = ["crates/protocol/src", "core/proxy"]
+summary = "Outstanding command and protocol conformance findings are unresolved, and decode errors from a live session are not all classified."
+closes_when = "Every finding and decode error has a disposition or an upstream fix."
+
+[[gap]]
+id = "networking-batch-size"
+kind = "unverified"
+paths = ["core/proxy/session_wire.go"]
+summary = "Batch intake has no packet-count cap; replay seeks, teleports and native batch sizes are unqualified."
+closes_when = "A version-matched run confirms the behaviour."
+
+[[gap]]
+id = "networking-token-recovery"
+kind = "unverified"
+paths = ["core/authflow", "core/authcache"]
+summary = "Recovering an invalid saved token through device sign-in has no live Windows acceptance."
+closes_when = "A Windows run recovers."
+
+[[gap]]
+id = "networking-pack-offer-silence"
+kind = "defect"
+paths = ["core/proxy/login_deadline.go"]
+summary = "A server that goes silent after offering its packs waits without a limit, and login deadlines have no retail comparison."
+closes_when = "The wait ends as retail's does."
+
+[[gap]]
+id = "networking-linux-device-claim"
+kind = "provisional"
+paths = ["core/clientplatform/platform.go"]
+summary = "Linux claims a Windows desktop because Lifeboat rejects its Linux claim."
+closes_when = "Linux passes full-client acceptance on other servers with a settled claim."
+
+[[gap]]
+id = "networking-platform-registrations"
+kind = "defect"
+paths = ["core/authflow/device.go", "core/clientplatform/platform.go"]
+summary = "Windows device authentication and other platform registrations are missing, Xbox sign-in uses the Android registration, and native device claims lack live acceptance."
+closes_when = "Each platform signs in with its own registration."
+
+[[gap]]
+id = "networking-login-max-view-distance"
+kind = "unverified"
+paths = ["crates/protocol/src/login/client_data.rs", "crates/ui/src/settings/render_distance.rs", "crates/protocol/src/settings.rs"]
+summary = "Login MaxViewDistance lacks a live comparison with version-matched retail clients across platforms, including selections above the device maximum and unknown RAM."
+closes_when = "Both clients report the larger of the selected distance and the device maximum at login (the selected distance if RAM is unknown), while RequestChunkRadius caps its advertised maximum at 28 chunks."
+
+[[gap]]
+id = "networking-offline-identity"
+kind = "unverified"
+paths = ["core/authcache/offline_identity.go"]
+summary = "Unusable offline profiles stay ephemeral, earlier random UUIDs are not recovered, and rendered pause-menu reconnect lacks acceptance."
+closes_when = "An offline player reconnects with the same identity."
+
+[[gap]]
+id = "networking-windows-storage-acl"
+kind = "defect"
+paths = ["crates/launcher-host/src/servers.rs", "core/internal/streamnet/endpoint_windows.go"]
+summary = "Saved servers and session endpoints on Windows do not enforce an owner-only ACL."
+closes_when = "Both reject another user, with ACL tests."
+
+[[gap]]
+id = "networking-stored-file-durability"
+kind = "unverified"
+paths = ["crates/launcher-host/src/servers.rs", "core/authcache/storage.go"]
+summary = "Saved servers and token caches lack native multi-instance, power-loss and multi-platform evidence."
+closes_when = "Each survives on every platform."
+
+[[gap]]
+id = "networking-headless-gameplay"
+kind = "unverified"
+paths = ["crates/headless/src"]
+summary = "The renderer-free client's attack, mining, use, container and form handling is unverified against BDS, Geyser, Lunar servers and retail."
+closes_when = "Each server accepts the same sequence."
+
+# Joins and transfers
+[[gap]]
+id = "networking-online-acceptance"
+kind = "unverified"
+paths = ["core/proxy/targets.go", "crates/client-session/src"]
+summary = "Server, Realm and friend-world joins, transfers, reconnects, account switching, presence, invites and required-pack failures lack complete acceptance."
+closes_when = "Each passes live with session identity kept."
+
+[[gap]]
+id = "networking-transfer-matrix"
+kind = "unverified"
+paths = ["core/proxy/transfer_state.go", "crates/bridge/src/leave_profile.rs"]
+summary = "The transfer matrix, displayed leave latency and live server impact are unmeasured."
+closes_when = "The matrix passes on reference hardware."
+
+[[gap]]
+id = "networking-transfer-pack-identity"
+kind = "defect"
+paths = ["core/proxy/session_packs.go", "core/go.mod"]
+summary = "The matching Gophertunnel transfer change for advertised pack identity is missing."
+closes_when = "It lands in the fork and a live transfer reuses packs."
+
+[[gap]]
+id = "networking-addressed-joins"
+kind = "unverified"
+paths = ["core/proxy/addressed_relay.go", "core/proxy/nethernet_gathering.go"]
+summary = "Addressed-server joins and refusing gatherings assigned DEFAULT are unverified against retail."
+closes_when = "A retail comparison settles both."
+
+[[gap]]
+id = "networking-relay-config-bound"
+kind = "provisional"
+paths = ["core/proxy/addressed_relay.go"]
+summary = "A relay config request past our 10 s bound leaves the join on local ICE candidates."
+closes_when = "Vanilla's bound is confirmed."
+
+[[gap]]
+id = "networking-turn-relays"
+kind = "defect"
+paths = ["core/proxy/addressed_relay.go", "core/proxy/friend_session.go"]
+summary = "The relay config's TURN URL is dropped, so a join never relays where vanilla can; Realm, friend and raw joins keep only STUN, and 300 Try Alternate handling is unverified against Xbox TURN."
+closes_when = "A relay-only network joins."
+
+[[gap]]
+id = "networking-sctp-window"
+kind = "unverified"
+paths = ["core/proxy/prepared_transport.go"]
+summary = "The 5 MiB SCTP receive window comes from libwebrtc and BDS; the client's own is unverified."
+closes_when = "The client's window is read."
+
+[[gap]]
+id = "networking-host-candidates"
+kind = "defect"
+paths = ["core/proxy/nethernet_gathering.go"]
+summary = "Deprecated IPv6 addresses are gathered, vanilla's cap on IPv6 networks is not applied, and an unreachable STUN family holds the offer for 5 s."
+closes_when = "Candidates, the Windows adapter rule and offer timing match retail."
+
+[[gap]]
+id = "networking-lan-duplicate-worlds"
+kind = "defect"
+paths = ["core/lanworlds/lanworlds.go", "crates/client-shell/src/menu/lan_worlds.rs"]
+summary = "The LAN worlds on the Worlds tab include the player's own hosted world and worlds already listed as friends' worlds."
+closes_when = "The LAN rows leave out both."
+
+[[gap]]
+id = "networking-lan-acceptance"
+kind = "unverified"
+paths = ["core/proxy/lan_target.go", "crates/oreui/src/play/tabs.rs"]
+summary = "The Worlds tab's placement and row labels are uncompared with retail, and joins to vanilla LAN hosts lack live acceptance."
+closes_when = "A retail comparison settles the tab and a vanilla host's world is joined."
+
+[[gap]]
+id = "networking-realm-membership"
+kind = "defect"
+paths = ["core/launcher/realm_membership.go"]
+summary = "The Realm leave endpoint follows community references; live leave, pending invitations, subscriptions, multiplayer permission, service errors and popup labels are incomplete."
+closes_when = "Each passes against the live service."
+
+[[gap]]
+id = "networking-friend-visible-presence"
+kind = "unverified"
+paths = ["core/xboxpresence", "docs/reference/xbox-presence.md"]
+summary = "Presence lacks an exact heartbeat, platform configuration, server overrides, permission gates and friends-visible acceptance."
+closes_when = "A friend sees each activity as retail shows it."
+
+[[gap]]
+id = "networking-gathering-venues"
+kind = "defect"
+paths = ["core/catalog"]
+summary = "Gathering venues are not shown."
+closes_when = "A gathering lists its venue."
+
+[[gap]]
+id = "networking-long-session-kicks"
+kind = "unverified"
+paths = ["docs/evidence/hive-connection.md"]
+summary = "An opaque Hive kick ended a nine-minute session with no decode errors, and its cause is unresolved."
+closes_when = "A sustained Hive session lasts and the cause is recorded."
+
+# Server resource packs
+[[gap]]
+id = "networking-pack-admission-limits"
+kind = "unverified"
+paths = ["crates/resource-pack/src", "crates/pack-json"]
+summary = "Import, decompression, text expansion, language and other admission limits are ours; pack JSON that could need more than 1 GiB is refused before parsing."
+closes_when = "Native limits are confirmed or the bounds stop refusing valid packs."
+
+[[gap]]
+id = "networking-large-packs"
+kind = "unmeasured"
+paths = ["crates/launcher-host/src/lifecycle", "crates/client-packs/src/resource_packs.rs"]
+summary = "Preparing large packs can be slow or fail, and large content lacks live and performance acceptance."
+closes_when = "Large featured packs prepare within budget."
+
+[[gap]]
+id = "networking-featured-servers"
+kind = "unverified"
+paths = ["core/catalog", "docs/menus-services.md"]
+summary = "Featured servers lack complete menu, gameplay and pack acceptance; retail packet bodies and timing are uncompared."
+closes_when = "Each featured server passes with matched packets."
+
+[[gap]]
+id = "networking-subpack-lists"
+kind = "unverified"
+paths = ["crates/resource-pack/src/subpacks.rs"]
+summary = "Larger subpack lists and explicit subscriber limits lack native runtime and device acceptance."
+closes_when = "Both match the client."
+
+[[gap]]
+id = "networking-installed-pack-substitution"
+kind = "provisional"
+paths = ["crates/client-packs/src/resource_packs.rs", "core/proxy/session_packs.go"]
+summary = "An active global pack with a server pack's UUID and version is read in its place."
+closes_when = "A retail comparison settles the rule."

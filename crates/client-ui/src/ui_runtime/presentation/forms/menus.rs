@@ -99,9 +99,12 @@ impl UiPresentationRuntime {
         self.menu.menu_scrolls.clear_areas();
         let result = if !shown.visible {
             Ok(Vec::new())
-        } else if shown.touch_editor_open {
+        } else if shown.touch_editor_uncovered() {
             self.append_touch_editor(runtime, shown, nodes, next, metrics, [width, height])
                 .map(|()| Vec::new())
+        } else if let Some(preview) = shown.touch_layout_preview() {
+            let size = [width, height];
+            self.append_touch_layout_preview(runtime, shown, preview, nodes, next, metrics, size)
         } else {
             self.append_visible_menu(runtime, shown, nodes, next, metrics, [width, height])
         };

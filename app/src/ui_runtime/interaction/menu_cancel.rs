@@ -52,9 +52,14 @@ pub(super) fn cancel_container_from_controller(
     let cancelled = pads.iter().any(|pad| pad.just_pressed(button))
         && inventory::handle_menu_cancel(player, runtime, presentation);
     if cancelled {
-        for mut pad in pads.iter_mut() {
-            pad.digital_mut().clear();
-        }
+        end_pad_edges(pads);
     }
     cancelled
+}
+
+/// Ends every pad's edges this frame, so the press that closed a screen does nothing else.
+pub(super) fn end_pad_edges(pads: &mut Query<&mut Gamepad>) {
+    for mut pad in pads.iter_mut() {
+        pad.digital_mut().clear();
+    }
 }

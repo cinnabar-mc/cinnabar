@@ -87,6 +87,17 @@ impl UiRuntime {
             .transpose()
     }
 
+    /// Settles each unsent message once, in order, dropping those `send` rejects.
+    pub fn decide_chat_sends(&mut self, mut send: impl FnMut(&ChatSendRequest) -> bool) {
+        let in_flight = self.session.in_flight_chat_sends;
+        let queue = &mut self.session.chat_sends;
+        while let Some(request) = queue.undecided(in_flight) {
+            let sequence = request.sequence;
+            let sent = send(request);
+            queue.decide(sequence, sent);
+        }
+    }
+
     pub fn confirm_chat_send(&mut self, sequence: u64) -> bool {
         self.session.chat_sends.confirm_front(sequence)
     }

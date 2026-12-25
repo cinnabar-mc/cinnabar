@@ -69,11 +69,10 @@ pub(super) struct ActorRigState {
     pub(super) scale: Option<[f32; 4]>,
     /// Completed main-hand scale, absent when the owner did not author one.
     pub(super) held_item_scale: Option<f32>,
-    /// Skeletons of the geometries render controllers draw instead of the rig's, by geometry.
-    pub(super) layer_skeletons: BTreeMap<u32, Option<Arc<render::LayerSkeleton>>>,
+    pub(super) layer_models: rest_pivots::LayerModels,
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
-    pub(super) clip_clocks: clock::ClipClocks,
+    pub(super) clips: clip_events::ClipPlayback,
     pub(super) previous: Vec<BoneTransform>,
     pub(super) current: Vec<BoneTransform>,
     /// Absent unless the actor's renderer reads its head's own angles.
@@ -106,9 +105,7 @@ pub(super) struct ActorRigState {
     pub(super) equipped_off: tick::equip::EquippedStack,
     /// Retained separately from pose history, so a geometry reset cannot restart equipping.
     pub(super) off_hand_animation: [ItemAnimationState; 2],
-    /// The worn skin's own model, when it names one.
-    pub(super) skin: Option<skin::SkinModel>,
-    pub(super) skin_layers: Vec<SkinRenderLayer>,
+    pub(super) skin: skin::WornSkin,
     pub(super) variables: MolangVariables,
     pub(super) replay: Option<replay::Replay>,
     pub(super) complete_spear_variables: bool,
@@ -195,6 +192,44 @@ pub(super) struct ActorTickInput {
     pub(super) attack_time: f32,
 }
 
+impl ActorTickInput {
+    /// This sample as `context` evaluates it: the camera-space hand and a menu portrait read
+    /// neutral owner rotations, and a portrait has no limb swing.
+    pub(super) fn evaluated_in(self, context: &ActorTickContext) -> Self {
+        if context.is_portrait {
+            Self {
+                body_yaw: 0.0,
+                head_yaw: 0.0,
+                pitch: 0.0,
+                distance_moved: 0.0,
+                move_speed: 0.0,
+                ..self
+            }
+        } else if context.is_local_first_person {
+            Self {
+                body_yaw: 0.0,
+                yaw: 0.0,
+                head_yaw: 0.0,
+                pitch: 0.0,
+                ..self
+            }
+        } else {
+            self
+        }
+    }
+}
+
+/// Which inputs one evaluation starts from and how much of the rig it evaluates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EvaluationPass {
+    /// A new tick.
+    Tick,
+    /// The completed tick again, from the inputs it started with.
+    Replay,
+    /// A new tick's scripts, controllers, clocks and scheduled effects, without its bones.
+    Effects,
+}
+
 pub(super) struct EvaluatedState {
     pub(super) pose: Vec<BoneTransform>,
     /// The tracked head's own `[x, y]` rotation this tick.
@@ -208,6 +243,8 @@ pub(super) struct EvaluatedState {
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
     pub(super) clip_clocks: clock::ClipClocks,
+    /// Animations that passed scheduled sounds or particles this tick.
+    pub(super) clip_effects: Vec<clip_events::ClipSpan>,
     pub(super) variables: MolangVariables,
     pub(super) render_frame: Option<render_frame::FrameState>,
 }

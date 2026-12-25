@@ -1,10 +1,10 @@
 //! The HUD's native renderers: the `custom` controls `hud_screen.json` places
 //! (hearts, armor, hunger, bubbles, mount hearts and jump bar, hotbar slot art,
-//! status effects, the crosshair, the vignette) draw at their control's position, as the
-//! client's renderers do, so a pack that moves the control moves the art. What
-//! each draws is captured once per frame into [`HudPaint`]; hunger motion is
-//! updated per control when painted. Native cells obey
-//! the control's inherited clip and viewport.
+//! status effects, the crosshair) draw at their control's position, as the
+//! client's renderers do, so a pack that moves the control moves the art; the
+//! vignette covers the window instead. What each draws is captured once per
+//! frame into [`HudPaint`]; hunger motion is updated per control when painted.
+//! Native cells obey the control's inherited clip and viewport.
 
 use std::{cell::RefCell, collections::BTreeMap, ops::Range};
 
@@ -399,7 +399,7 @@ fn paint(
         }
         "vignette_renderer" => {
             if let Some(light) = hud.vignette {
-                vignette::paint(canvas, light, data, dest);
+                vignette::paint(canvas, light, data);
             }
             return PaintKind::Other;
         }

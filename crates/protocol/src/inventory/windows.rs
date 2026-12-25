@@ -87,8 +87,21 @@ const RESULT_PREVIEW_NAMES: [u8; 9] = [
     ContainerName::TradeTwoResultPreview.wire_value(),
 ];
 
-/// Slots of the personal UI inventory (cursor, inputs, grids, output).
-pub const UI_SLOT_COUNT: usize = 54;
+/// Slots of the personal UI inventory (cursor, inputs, grids, output) in the target version.
+pub const UI_SLOT_COUNT: usize = 57;
+/// Slots of that inventory in earlier versions, which other server software still sends.
+const EARLIER_UI_SLOT_COUNT: usize = 54;
+// Contents of any other length are dropped, so a stale count hides every UI restatement.
+const _: () = assert!(
+    crate::PROTOCOL_VERSION == 2259,
+    "check UI_SLOT_COUNT against the UI window contents the new server version sends"
+);
+
+/// Whether contents of `len` slots restate the whole personal UI inventory.
+#[must_use]
+pub const fn is_complete_ui_content(len: usize) -> bool {
+    matches!(len, UI_SLOT_COUNT | EARLIER_UI_SLOT_COUNT)
+}
 
 /// Retained storage cells. Native sizes an actor's chest from a synced int and no cap on it has
 /// been identified, so this bound is an implementation limit, not a verified parity limit.
