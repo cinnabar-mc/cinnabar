@@ -62,7 +62,7 @@ pub use anim::{
 pub use bind::{
     BindState, CUSTOM_CONTROL_INSTANCE_KEY, CollectionItem, ControlLibrary, DataSource,
     EmptyLibrary, FactoryItem, bind, bind_incremental, bind_reporting, bind_shared, bind_stateful,
-    rebind, scoped_key,
+    derives_from, rebind, scoped_key,
 };
 pub use bound_tree::{BoundTree, LaidTree};
 pub use catalog::{Catalog, ControlScope, LoadError, ROOT_NAMESPACE, RawControl};
