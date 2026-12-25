@@ -86,6 +86,9 @@ comes from [the target manifest](assets/bedrock-target.json).
   catalog and needs current-version acceptance. Brittle ice, ice balls, ice crystals and icicles
   keep missing-item presentation until their pack routes are verified.
 - Open: live Windows acceptance of recovering invalid saved tokens through device sign-in.
+- A login ends with its own message when the server stays silent for 90 s before accepting it or
+  300 s before offering its resource packs. Open: a server that goes silent after that offer still
+  waits without a limit, and a side-by-side comparison with the retail client.
 - Linux login claims Windows desktop because Lifeboat rejects its Linux device claim; live Linux
   authentication through StartGame is verified. Open: Linux full-client rendering and acceptance on
   other servers, native Windows device authentication and other platform registrations (Xbox sign-in

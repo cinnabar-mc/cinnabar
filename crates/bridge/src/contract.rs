@@ -374,6 +374,9 @@ pub const DISCONNECT_KEY_DEVICE_CLOCK: &str = "cinnabar.disconnect.deviceClock";
 /// Core disconnect message: The local Bedrock Dedicated Server world cannot be reached without a network connection.
 pub const DISCONNECT_KEY_LOCAL_WORLD_OFFLINE: &str = "cinnabar.disconnect.localWorldOffline";
 
+/// Core disconnect message: The server accepted the connection but stopped answering before the login finished.
+pub const DISCONNECT_KEY_LOGIN_UNANSWERED: &str = "cinnabar.disconnect.loginUnanswered";
+
 /// Inbox category names in display order.
 pub const INBOX_CATEGORIES: [&str; 4] = ["News", "Realms", "Invites", "Feedback"];
 
@@ -389,7 +392,7 @@ pub const MESSAGE_EVENT_TYPES: [&str; 7] = [
 ];
 
 /// Every lang key the core sends as a whole disconnect message.
-pub const CORE_DISCONNECT_KEYS: [&str; 9] = [
+pub const CORE_DISCONNECT_KEYS: [&str; 10] = [
     "disconnectionScreen.cantConnect",
     "disconnectionScreen.cantConnectToRealm",
     "disconnectionScreen.resourcePack",
@@ -399,6 +402,7 @@ pub const CORE_DISCONNECT_KEYS: [&str; 9] = [
     "disconnectionScreen.invalidName",
     "cinnabar.disconnect.deviceClock",
     "cinnabar.disconnect.localWorldOffline",
+    "cinnabar.disconnect.loginUnanswered",
 ];
 
 /// A safe relay refusal code; unrecognized codes use the generic refusal.

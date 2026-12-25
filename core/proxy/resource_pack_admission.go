@@ -493,10 +493,13 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 		logger := joinprofile.Logger(ctx, logger)
 		return connectUpstream(ctx, target.address, authenticationMode(dialer.TokenSource), logger, func(ctx context.Context, address string) (upstreamSession, error) {
 			attempt := withJoinStages(ctx, localHopDialer(target, address, dialer, accountTokenSource(connections.account)), logger)
-			dial := attempt.DialContextNetwork
+			login := func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
+				return dialLogin(ctx, attempt, network, address)
+			}
+			dial := login
 			if attempt.TokenSource != nil {
 				dial = func(ctx context.Context, network minecraft.Network, address string) (*minecraft.Conn, error) {
-					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, attempt.DialContextNetwork)
+					return dialWithPreparedTransport(ctx, withLoginClient(network, attempt), address, login)
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
@@ -509,7 +512,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				return upstream, err
 			}
 			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
-				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, attempt.DialContextNetwork)
+				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
 		})
