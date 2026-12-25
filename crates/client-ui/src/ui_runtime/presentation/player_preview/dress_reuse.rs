@@ -276,7 +276,6 @@ impl UiPresentationRuntime {
         let digest = |presentation: &Self| {
             super::super::gui_models::debug_digest(&(
                 &presentation.preview.player_preview_gear,
-                presentation.gui_models.wearing_elytra,
                 presentation.gui_models.live_equipment.input,
             ))
         };
