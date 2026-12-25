@@ -70,6 +70,11 @@ pub(crate) fn material_submersion(
     (point.y as f32) < liquid_surface_y(facts, block[1])
 }
 
+/// Whether a liquid block is a source. Falling liquid and bubble columns are not.
+pub(crate) fn is_source(facts: BlockPhysicsFacts) -> bool {
+    (facts.fluid_height_blocks as f32 * LIQUID_LEVEL_DIVISOR).round() == LIQUID_LEVEL_DIVISOR - 1.0
+}
+
 /// Height of a liquid block's surface: the block top lowered by its depth state, where a
 /// falling (full-height) liquid counts as a source.
 pub(crate) fn liquid_surface_y(facts: BlockPhysicsFacts, block_y: i32) -> f32 {

@@ -12,11 +12,6 @@ pub(super) fn prepare_frame_thread() {
     }
 }
 
-/// Exclusive execution keeps this one-time policy on the render schedule's own thread.
-pub(super) fn prepare_render_thread(_world: &mut bevy::prelude::World) {
-    prepare_frame_thread();
-}
-
 #[cfg(test)]
 mod tests {
     use crate::thread_budget::ThreadBudget;

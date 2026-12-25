@@ -11,7 +11,7 @@ use glam::Vec3;
 use super::{atlas::BlockEntityAtlas, mesh::MeshBuilder, scene::SceneClock};
 
 const INNER_RADIUS: f32 = 0.2;
-const OUTER_RADIUS: f32 = 0.25;
+pub(super) const OUTER_RADIUS: f32 = 0.25;
 const INNER_ALPHA: f32 = 0.8;
 const OUTER_ALPHA: f32 = 0.3;
 const SCROLL_TICKS_PER_LOOP: f64 = 40.0;

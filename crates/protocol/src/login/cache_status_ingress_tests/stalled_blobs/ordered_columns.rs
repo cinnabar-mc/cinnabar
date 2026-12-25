@@ -139,9 +139,9 @@ fn cached_columns_survive_ordinary_burst_beyond_decoded_lane() {
     assert_eq!(session.blob_cache_stats().recovery_requests, 0);
 }
 
-/// A ready multi-column reply carries the earlier column's ordering dependency to later updates.
+/// A multi-column reply keeps each column's own order without tying the columns together.
 #[test]
-fn cached_columns_preserve_transitively_blocked_ordinary_work_without_spinning() {
+fn cached_columns_in_one_reply_keep_separate_order() {
     let body = b"resident section";
     let biome = b"missing biome";
     let mut reply = cached_reply(4, crate::client_blob_hash(body));
@@ -172,6 +172,21 @@ fn cached_columns_preserve_transitively_blocked_ordinary_work_without_spinning()
         poll_ingress(&mut session),
         Poll::Ready(WorldIngress::Event(WorldEvent::SubChunkReplyAdmission(_)))
     ));
+    let assert_sub_chunk = |ingress, x| {
+        assert!(matches!(
+            ingress,
+            Poll::Ready(WorldIngress::Event(WorldEvent::SubChunks(batch)))
+                if batch.entries.len() == 1 && batch.entries[0].position == [x, -3, 9]
+        ));
+    };
+    assert_sub_chunk(poll_ingress(&mut session), 4);
+    assert!(matches!(
+        poll_ingress(&mut session),
+        Poll::Ready(WorldIngress::Event(WorldEvent::BlockEntityUpdate(_)))
+    ));
+    assert!(
+        matches!(poll_ingress(&mut session), Poll::Ready(WorldIngress::LevelChunk(column, _)) if column.x == 4)
+    );
     for _ in 0..3 {
         assert!(poll_ingress(&mut session).is_pending());
     }
@@ -180,17 +195,7 @@ fn cached_columns_preserve_transitively_blocked_ordinary_work_without_spinning()
     assert!(
         matches!(poll_ingress(&mut session), Poll::Ready(WorldIngress::LevelChunk(column, _)) if column.x == 7)
     );
-    assert!(matches!(
-        poll_ingress(&mut session),
-        Poll::Ready(WorldIngress::Event(WorldEvent::SubChunks(_)))
-    ));
-    assert!(matches!(
-        poll_ingress(&mut session),
-        Poll::Ready(WorldIngress::Event(WorldEvent::BlockEntityUpdate(_)))
-    ));
-    assert!(
-        matches!(poll_ingress(&mut session), Poll::Ready(WorldIngress::LevelChunk(column, _)) if column.x == 4)
-    );
+    assert_sub_chunk(poll_ingress(&mut session), 7);
     assert!(poll_ingress(&mut session).is_pending());
 }
 

@@ -346,16 +346,7 @@ impl RigPlan {
             presentation: render_frame::camera::presentation_expressions(
                 assets, layout, binding, geometry,
             ),
-            occlusion_bypass: assets.render_layers(binding).iter().any(|layer| {
-                assets
-                    .render_data()
-                    .materials(layer)
-                    .any(|(_, _, definition)| {
-                        definition.is_some_and(|definition| {
-                            definition.render_state().may_pass_behind_terrain()
-                        })
-                    })
-            }),
+            occlusion_bypass: assets.may_draw_behind_terrain(binding),
         })
     }
 

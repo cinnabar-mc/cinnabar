@@ -77,6 +77,11 @@ pub struct StartupGuard {
     environment_override: bool,
 }
 
+/// Whether a client has started its renderer with this data root before.
+pub fn has_started(root: &Path) -> bool {
+    root.join(CHOICE_FILE).exists()
+}
+
 impl StartupGuard {
     /// Leases recovery state before consuming a sentinel left by an exited startup.
     pub fn open(root: &Path) -> Result<Self> {

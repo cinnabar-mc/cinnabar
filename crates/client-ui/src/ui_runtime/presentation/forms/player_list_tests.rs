@@ -123,7 +123,7 @@ fn touch_roster_heading_stays_below_utility_buttons_on_first_paint() {
             )
             .expect("chat button is reachable");
         assert_eq!(chat.hit_id, semantic_input::touch::CHAT);
-        let nodes = &presentation.last_frame.as_ref().unwrap().nodes;
+        let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
         let mut tree = ui::UiTree::new(nodes.clone()).unwrap();
         let viewport = ui::UiRect::new(
             ui::UiPoint::new(0., 0.).unwrap(),
@@ -175,7 +175,7 @@ fn saved_utility_positions_leave_a_visible_clear_roster_region() {
                 )
                 .unwrap();
             assert_eq!(chat.hit_id, semantic_input::touch::CHAT);
-            let nodes = &presentation.last_frame.as_ref().unwrap().nodes;
+            let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
             let mut tree = ui::UiTree::new(nodes.clone()).unwrap();
             let viewport = ui::UiRect::new(
                 ui::UiPoint::new(0., 0.).unwrap(),

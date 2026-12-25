@@ -85,16 +85,16 @@ fn spawn_mount(store: &mut ActorStore, sequence: u64) {
 fn seat_base_admission_refreshes_early_actors_and_keeps_the_first_definition() {
     let mut store = store();
     spawn_mount(&mut store, 1);
-    assert_eq!(store.seat_bindings.get(&8), Some(&None));
+    assert_eq!(store.riding.seat_bindings.get(&8), Some(&None));
     advertise(&mut store, 2, "minecraft:allay");
-    assert_eq!(store.seat_bindings.get(&8), Some(&Some(0)));
+    assert_eq!(store.riding.seat_bindings.get(&8), Some(&Some(0)));
     advertise(&mut store, 3, "fixture:unadmitted");
-    assert_eq!(store.seat_bindings.get(&8), Some(&Some(0)));
+    assert_eq!(store.riding.seat_bindings.get(&8), Some(&Some(0)));
     spawn_mount(&mut store, 4);
-    assert_eq!(store.seat_bindings.get(&8), Some(&Some(0)));
+    assert_eq!(store.riding.seat_bindings.get(&8), Some(&Some(0)));
     store.begin_session(2, 0);
-    assert!(store.seat_bindings.is_empty());
-    assert!(store.seat_bases.is_empty());
+    assert!(store.riding.seat_bindings.is_empty());
+    assert!(store.riding.seat_bases.is_empty());
 }
 
 /// Default seats follow boarding order, so the first rider aboard, who drives, takes the
@@ -269,7 +269,7 @@ fn seatless_mount_carries_rider(mut store: ActorStore, identifier: &str, binding
         value: ActorMetadataValue::Float(0.0),
     }]);
     store.apply(1, 1, ActorEvent::Spawn(mount));
-    assert_eq!(store.seat_bindings.get(&8), Some(&binding));
+    assert_eq!(store.riding.seat_bindings.get(&8), Some(&binding));
     let ActorEvent::Spawn(mut rider) = super::super::tests::spawn(10, 10) else {
         unreachable!()
     };
@@ -332,9 +332,9 @@ fn an_unknown_declared_seat_base_stays_unresolved_after_actor_admission() {
     let mut store = store();
     advertise(&mut store, 1, "fixture:unadmitted");
     spawn_mount(&mut store, 2);
-    assert_eq!(store.seat_bindings.get(&8), Some(&None));
+    assert_eq!(store.riding.seat_bindings.get(&8), Some(&None));
     advertise(&mut store, 3, "minecraft:allay");
-    assert_eq!(store.seat_bindings.get(&8), Some(&None));
+    assert_eq!(store.riding.seat_bindings.get(&8), Some(&None));
 }
 
 #[test]

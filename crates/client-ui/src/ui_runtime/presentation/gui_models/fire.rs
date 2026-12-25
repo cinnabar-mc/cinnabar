@@ -70,7 +70,7 @@ impl UiPresentationRuntime {
         if start + pages.len() > MODEL_PAGES
             && self
                 .gui_models
-                .discard_optional_models(self.textures.dynamic_start() + MODEL_PAGE)
+                .discard_optional_models(self.images.textures.dynamic_start() + MODEL_PAGE)
         {
             start = self.gui_models.sources.pages.len();
         }
@@ -82,7 +82,7 @@ impl UiPresentationRuntime {
             );
             return;
         }
-        let first = (self.textures.dynamic_start() + MODEL_PAGE + start) as u16;
+        let first = (self.images.textures.dynamic_start() + MODEL_PAGE + start) as u16;
         for frame in &mut frames {
             frame.page += first;
         }

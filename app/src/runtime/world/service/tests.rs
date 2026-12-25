@@ -8,24 +8,21 @@ use {super::*, client_presentation::local_player::LocalViewPose};
 struct Observed(Vec<bool>);
 
 fn observe(client_world: Res<ClientWorld>, mut observed: ResMut<Observed>) {
-    observed.0.push(client_world.stream.is_some());
+    observed.0.push(client_world.session.is_some());
 }
 
-fn serviced_app(slot: Option<WorldServiceSlot>) -> App {
+fn serviced_app(slot: Option<WorldServiceSlot<WorldSession>>) -> App {
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
-        .insert_resource(ClientWorld {
-            stream: Some(WorldStream::new(WorldBootstrap {
-                local_player_unique_id: 1,
-                dimension: 0,
-                local_player_runtime_id: 1,
-                player_position: [8.0, 80.0, 8.0],
-                world_spawn_position: [8, 64, 8],
-                air_network_id: 0,
-                block_network_ids_are_hashes: false,
-            })),
-            ..ClientWorld::default()
-        })
+        .insert_resource(ClientWorld::with_stream(WorldStream::new(WorldBootstrap {
+            local_player_unique_id: 1,
+            dimension: 0,
+            local_player_runtime_id: 1,
+            player_position: [8.0, 80.0, 8.0],
+            world_spawn_position: [8, 64, 8],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        })))
         .init_resource::<LocalViewPose>()
         .insert_resource(ChunkUploadBudget::new(64, 64 * 1024 * 1024))
         .init_resource::<WorldStreamFramePoll>()
@@ -50,12 +47,12 @@ fn frame_systems_always_find_the_stream_while_the_service_holds_it_between_frame
     for _ in 0..3 {
         app.update();
         assert!(
-            app.world().resource::<ClientWorld>().stream.is_none(),
+            app.world().resource::<ClientWorld>().session.is_none(),
             "the service holds the stream between frames"
         );
         assert!(
             app.world()
-                .resource::<WorldServiceSlot>()
+                .resource::<WorldServiceSlot<WorldSession>>()
                 .service
                 .is_servicing()
         );
@@ -68,5 +65,5 @@ fn frame_systems_always_find_the_stream_while_the_service_holds_it_between_frame
 fn without_a_service_the_stream_stays_home_between_frames() {
     let mut app = serviced_app(None);
     app.update();
-    assert!(app.world().resource::<ClientWorld>().stream.is_some());
+    assert!(app.world().resource::<ClientWorld>().session.is_some());
 }

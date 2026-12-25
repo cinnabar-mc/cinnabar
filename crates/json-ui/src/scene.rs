@@ -324,10 +324,6 @@ impl<K: Copy + PartialEq> ScreenNav<K> {
             .sum()
     }
 
-    pub fn has_scheduled(&self) -> bool {
-        !self.scheduled.is_empty()
-    }
-
     /// Applies the scheduled operations in order.
     pub fn update(&mut self) {
         while let Some(op) = self.scheduled.pop_front() {

@@ -456,7 +456,7 @@ impl<'a> Canvas<'a> {
     ) -> Result<Arc<ui::TextLayout>, PaintError> {
         let mut request = self.text_request(value, layout_width(width, 1.0), style)?;
         let pitch = (request.line_height_64 as f32 * request.scale.get()
-            + request.wrap.line_padding_64 as f32)
+            + request.wrap.line_padding_65536 as f32 / 1_024.0)
             .max(1.0);
         request.wrap.align = ui::TextLineAlign::Center;
         request.wrap.max_lines = Some(

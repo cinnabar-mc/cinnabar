@@ -71,8 +71,6 @@ pub(in super::super) struct TouchControls {
     /// a build that paints neither leaves none.
     frame: Option<EngineFrame>,
     pub(super) hud: Option<EngineFrame>,
-    /// Session that produced the retained HUD input geometry.
-    pub(super) hud_session: Option<u64>,
     /// The stick knob's drag key and size from the last overlay paint.
     knob: Option<(String, [f64; 2])>,
     /// Held contacts, which press their controls and move the stick's knob.
@@ -99,7 +97,6 @@ impl TouchControls {
     pub(super) fn begin_frame(&mut self) {
         self.frame = None;
         self.hud = None;
-        self.hud_session = None;
     }
 }
 
@@ -153,8 +150,13 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) {
+    /// Replaces the held contacts. Whether any was added, lifted or moved.
+    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) -> bool {
+        if self.screens.touch.contacts == contacts {
+            return false;
+        }
         self.screens.touch.contacts = contacts;
+        true
     }
 
     /// The control under a normalized `position` in a `window` of logical pixels: a hotbar slot,
@@ -264,7 +266,7 @@ impl UiPresentationRuntime {
         );
         data.set_global(
             "#touch_debug_overlay_active",
-            Scalar::Bool(self.debug_lines.is_some()),
+            Scalar::Bool(self.debug.debug_lines.is_some()),
         );
         data.set_global(
             "#touch_player_list_active",
@@ -290,15 +292,16 @@ impl UiPresentationRuntime {
         let translate = |key: &str| runtime.translation(key);
         let language = runtime.text_generation();
         let mut paint = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
             language,
-            now: self.clock.seconds(),
+            // The layout has no animations, so it paints alike until an input changes.
+            now: 0.0,
             nodes,
             next,
             renderers: &mut [],

@@ -6,20 +6,18 @@ pub(super) fn update_without_atlas(
     stream: Option<&chunk_pipeline::WorldStream>,
     partial_tick: f32,
     camera: Option<Vec3>,
+    entity_distance: render_api::EntityDistance,
     scene: &mut render_model::BlockEntityScene,
     frame: &mut render_model::BlockEntityFrame,
 ) {
     let mut submissions = Vec::new();
     if let Some(stream) = stream {
-        submit(
-            &mut submissions,
-            stream.authority().dragon_death_rays(partial_tick),
-            camera,
-            |runtime, position| {
-                let actor = stream.authority().actor(runtime)?;
-                stream.solved_light_at(actor.brightness_sample_position(position))
-            },
-        );
+        let mut rays = stream.authority().dragon_death_rays(partial_tick);
+        rays.retain(|ray| super::owner_is_near(ray.owner_position, camera, entity_distance));
+        submit(&mut submissions, rays, camera, |runtime, position| {
+            let actor = stream.authority().actor(runtime)?;
+            stream.solved_light_at(actor.brightness_sample_position(position))
+        });
     }
     *frame = scene
         .update(render_model::SceneClock::default(), &[], &submissions)

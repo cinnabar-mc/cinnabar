@@ -48,8 +48,8 @@ fn planting_fixture(crop: &str) -> (World, client_session::CapturedPackets) {
         .into(),
     };
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         assert!(stream.seed_item_registry(registry.clone()));
         let sequence = stream.committed_sequence() + 1;
         let soil = (3..=5)
@@ -106,8 +106,8 @@ fn planting_fixture(crop: &str) -> (World, client_session::CapturedPackets) {
 
 /// Reads the primary block the local client currently shows at `position`.
 fn cell(world: &World, position: [i32; 3]) -> u32 {
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
     sim::PaletteWorld::new(
         stream.collision_store(),
         world

@@ -1,10 +1,7 @@
 use super::{NetworkLocalPlayerState, PackReload, bootstrap_timing, session::NetworkControlEvent};
-use crate::runtime::{shutdown::record_fatal_error, world::AppWorldState};
+use crate::runtime::world::AppWorldState;
 #[cfg(feature = "acceptance")]
-use acceptance::{
-    AcceptanceRun, committed_control::acceptance_surface_anchor,
-    movement_evidence::MovementEvidenceEventKind,
-};
+use acceptance::{AcceptanceRun, committed_control::acceptance_surface_anchor};
 use bevy::{
     log::{debug, info},
     prelude::Mut,
@@ -19,6 +16,7 @@ use client_state::PlayerRuntime;
 use client_world::SAFE_SERVER_HEIGHT;
 use pack_runtime::{BootstrapGenerationDisposition, classify_bootstrap_generation};
 use render_scene::{BlockEntitySceneResource, ChunkTextureAssets, ChunkUploadAcknowledgements};
+use session_world::record_fatal_error;
 use simulation_clock::identity::SessionGeneration;
 use std::time::Duration;
 
@@ -76,8 +74,6 @@ pub(super) fn apply(
         settings,
         frame,
         interaction,
-        #[cfg(feature = "acceptance")]
-        evidence,
         authority: physics_authority,
         auto_fly,
     } = local_player;
@@ -160,8 +156,6 @@ pub(super) fn apply(
     acknowledgements.clear();
     frame.reset(LocalPlayerFrameReset::Session);
     interaction.invalidate();
-    #[cfg(feature = "acceptance")]
-    evidence.note_event(MovementEvidenceEventKind::Session);
     let mut timings = bootstrap_timing::BootstrapTimings::start();
     info!(
         runtime_id = bootstrap.local_player_runtime_id,
@@ -224,7 +218,7 @@ pub(super) fn apply(
         ]
     };
     timings.mark(bootstrap_timing::BootstrapPhase::Session);
-    let stream = super::bootstrap_world::build(
+    let session = super::bootstrap_world::build(
         super::bootstrap_world::StreamBootstrap {
             world: bootstrap,
             custom_blocks: &custom_blocks,
@@ -233,6 +227,7 @@ pub(super) fn apply(
             player_game_mode_uses_world_default,
             terrain_before_spawn,
             overworld_range,
+            level_identity,
         },
         &packs,
         registries,
@@ -248,7 +243,7 @@ pub(super) fn apply(
         },
         &mut timings,
     );
-    let resolved = stream.resolved_server_position();
+    let resolved = session.stream.resolved_server_position();
     #[cfg(feature = "acceptance")]
     if acceptance.enabled() {
         acceptance.set_mutation_surface_anchor(acceptance_surface_anchor(resolved.position));
@@ -261,7 +256,7 @@ pub(super) fn apply(
         view,
         avatar,
     );
-    view.set_rotation(crate::runtime::telemetry::bedrock_camera_rotation(
+    view.set_rotation(session_world::bedrock_camera_rotation(
         player_rotation[1],
         player_rotation[0],
     ));
@@ -280,9 +275,9 @@ pub(super) fn apply(
             format!("local Physics authority failed closed: {fault:?}"),
         );
     }
-    client_world.pending_surface_spawn = resolved.surface_anchor;
-    client_world.level_identity = level_identity;
-    client_world.stream = Some(stream);
+    if let Some(replaced) = client_world.session.replace(session) {
+        client_runtime::session::release_off_frame(replaced);
+    }
     timings.mark(bootstrap_timing::BootstrapPhase::WorldStream);
     if !super::equipment::publish_bootstrap_equipment(
         &mut player_runtime,
@@ -306,7 +301,7 @@ pub(super) fn apply(
         server_authoritative_block_breaking,
         fatal_error.0.is_none(),
     );
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         player_runtime.facts.bind_local_abilities(
             session_generation,
             stream.biome_tint_identity().stream(),

@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Admitted primary-block properties for secondary water and neighbouring liquids.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockLiquidFacts {
     pub air: bool,
     pub water: bool,
@@ -24,29 +24,27 @@ pub struct BlockLiquidFacts {
 pub fn pinned_facts(mode: NetworkIdMode, runtime_id: u32) -> Option<BlockLiquidFacts> {
     static FACTS: OnceLock<Box<[Option<BlockLiquidFacts>]>> = OnceLock::new();
     let facts = FACTS.get_or_init(|| {
-        crate::read_registry_for_protocol(
-            crate::pinned_block_registry_bytes(),
-            crate::active_content_registry_protocol(),
-        )
-        .expect("validated pinned block registry")
-        .iter()
-        .map(|record| {
-            (record.name.as_ref() != crate::facts::block::RESERVED_BLOCK_NAME).then(|| {
-                let water = record.traits.contains(BlockTraits::WATER);
-                BlockLiquidFacts {
-                    air: record.traits.contains(BlockTraits::AIR),
-                    water,
-                    water_source: water
-                        && record.property(BlockProperty::LiquidDepth) == Some(&StateValue::Int(0)),
-                    can_contain_liquid_source: record
-                        .traits
-                        .contains(BlockTraits::CAN_CONTAIN_LIQUID_SOURCE),
-                    full_cell_barrier: (record.name.as_ref() == PackBlock::Beacon.identifier())
-                        .then_some(true),
-                }
+        crate::registry::pinned_block_identities()
+            .iter()
+            .map(|record| {
+                (record.name != crate::facts::block::RESERVED_BLOCK_NAME).then(|| {
+                    let water = record.traits.contains(BlockTraits::WATER);
+                    BlockLiquidFacts {
+                        air: record.traits.contains(BlockTraits::AIR),
+                        water,
+                        water_source: water
+                            && super::decode(record.canonical_state)
+                                .expect("validated pinned block state")
+                                .contains(&(BlockProperty::LiquidDepth, StateValue::Int(0))),
+                        can_contain_liquid_source: record
+                            .traits
+                            .contains(BlockTraits::CAN_CONTAIN_LIQUID_SOURCE),
+                        full_cell_barrier: (record.name == PackBlock::Beacon.identifier())
+                            .then_some(true),
+                    }
+                })
             })
-        })
-        .collect()
+            .collect()
     });
     let id = match mode {
         NetworkIdMode::Sequential => runtime_id,

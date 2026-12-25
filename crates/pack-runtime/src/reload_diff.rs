@@ -268,9 +268,10 @@ fn layer_fingerprint(
                         path,
                     }),
             ),
+            // Later reads ignore case, so other spellings of the prefix count too.
             PackDependency::Contents(prefix) => {
                 parts.extend(
-                    pack.files_under(prefix)
+                    pack.files_under_any_case(prefix)
                         .into_vec()
                         .into_iter()
                         .map(Part::Contents),

@@ -281,6 +281,7 @@ fn interaction_ray_enforces_pick_context_instead_of_movement_occupancy() {
                     is_solid: false,
                     blocked_faces: 0,
                     allowed_faces: 0x3f,
+                    stairs: false,
                     liquid_depth: Some(depth),
                 });
             }
@@ -293,6 +294,7 @@ fn interaction_ray_enforces_pick_context_instead_of_movement_occupancy() {
                         is_solid: false,
                         blocked_faces: 0,
                         allowed_faces: 0x3f,
+                        stairs: false,
                         liquid_depth: Some(depth),
                     },
                 );

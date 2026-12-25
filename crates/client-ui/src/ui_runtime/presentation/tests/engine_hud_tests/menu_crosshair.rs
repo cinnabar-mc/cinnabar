@@ -82,6 +82,7 @@ fn runtime(cursor: Cursor) -> UiRuntime {
 /// Detects the cursor's own painted output, without inspecting its authored tree.
 fn has_cursor(presentation: &UiPresentationRuntime, cursor: Cursor) -> bool {
     presentation
+        .publication
         .last_frame
         .as_ref()
         .unwrap()
@@ -122,9 +123,9 @@ fn cursor_diagnostics(
     let paint = hud_layout::capture_hud_paint(
         player,
         runtime,
-        &presentation.hud_frame,
+        &presentation.hud.hud_frame,
         &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
-        presentation.hud_textures.as_ref(),
+        presentation.hud.hud_textures.as_ref(),
         &launcher::menu::settings_options::SettingsOptions::default(),
     );
     format!(
@@ -132,9 +133,10 @@ fn cursor_diagnostics(
         stack.scenes(),
         stack.visible(false),
         stack.input_targets(),
-        presentation.hud_frame.first_person,
+        presentation.hud.hud_frame.first_person,
         paint.crosshair,
         presentation
+            .publication
             .last_frame
             .as_ref()
             .unwrap()
@@ -164,7 +166,7 @@ fn crosshair_is_first_person_only_and_mode_gated() {
             runtime,
             presentation.hud_frame(),
             &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
-            presentation.hud_textures.as_ref(),
+            presentation.hud.hud_textures.as_ref(),
             &Default::default(),
         )
     };
@@ -232,7 +234,7 @@ fn crosshair_menu_input_ownership_hides_every_style_and_restores_after_nested_cl
             !has_any_cursor(&presentation),
             "chat owns input: {cursor:?}"
         );
-        assert!(presentation.last_frame.as_ref().unwrap().nodes.iter().any(|node| {
+        assert!(presentation.publication.last_frame.as_ref().unwrap().nodes.iter().any(|node| {
             matches!(node.visual(), ui::UiVisual::Text { color, .. } if *color == [0,255,0,255])
         }));
         // Closing the personal panel cannot uncover a cursor while chat still owns input.

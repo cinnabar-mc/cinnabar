@@ -122,6 +122,7 @@ pub fn uses_liquid_pick(item: &VerifiedNetworkItemStack, identifier: Option<&str
                         assets::facts::EMPTY_BUCKET_IDENTIFIER,
                         assets::facts::FROG_SPAWN_IDENTIFIER,
                         assets::facts::GLASS_BOTTLE_IDENTIFIER,
+                        assets::facts::LILY_PAD_IDENTIFIER,
                     ]
                     .contains(&identifier)
         })
@@ -162,8 +163,9 @@ impl UseSurroundings {
     /// The cell a placement fills: the clicked block when it is replaceable,
     /// otherwise the neighbor across the clicked face.
     pub fn destination(&self, clicked: [i32; 3], face: u8) -> ([i32; 3], bool) {
-        // Frogspawn needs the air cell above a water source.
-        if self.held.placement == R::FrogSpawn && self.clicked.traits.intersects(T::WATER | T::LAVA)
+        // Frogspawn and lily pads need the air cell above a water source.
+        if self.held.placement == R::WaterSurface
+            && self.clicked.traits.intersects(T::WATER | T::LAVA)
         {
             if face == 1 && self.clicked.support == SupportKind::WaterSource {
                 let cell = placement_cell(clicked, face);
@@ -589,13 +591,14 @@ pub fn repeats_while_held(
         || (!bucket && (local_use != LocalUse::Nothing || passive_crop_use))
 }
 
-/// The cell and state a switch use predicts within the observed world.
+/// The cell and state a switch use predicts within the observed world for a player facing `yaw`.
 pub fn predicted_toggle(
     collisions: &PhysicsCollisionRegistries,
     mode: assets::NetworkIdMode,
     world: &sim::PaletteWorld<'_>,
     position: [i32; 3],
     clicked: u32,
+    yaw: f32,
 ) -> Option<([i32; 3], u32)> {
     if world.primary_runtime_id(position).ok()? != clicked {
         return None;
@@ -603,6 +606,9 @@ pub fn predicted_toggle(
     let fact = collisions.block_facts(mode, clicked);
     if fact.family == ModelFamily::Door {
         return predicted_door_toggle(collisions, mode, world, position, clicked);
+    }
+    if fact.family == ModelFamily::Gate {
+        return clicked::toggled_gate(collisions, mode, clicked, yaw).map(|gate| (position, gate));
     }
     let states = toggled_states(fact, collisions.block_canonical_state(mode, clicked)?)?;
     let block = collisions.block_state_runtime_id(
@@ -667,7 +673,7 @@ fn toggle_bit(
 
 /// Trapdoors and levers flip `open_bit`; an unpressed button presses.
 /// Door use needs the paired world cells and is resolved by `predicted_toggle`.
-/// Fence gates still wait for the server's facing update.
+/// Fence gates may turn toward the player and are resolved there too.
 pub fn toggled_states(
     fact: BlockFact,
     canonical_state: &str,
@@ -776,11 +782,22 @@ pub use packets::HeldPlacementInventory;
 
 mod stopping;
 
+mod surroundings;
+pub use surroundings::UsePose;
+
 mod pick;
 pub use pick::{BlockPick, PickResult};
 
+mod clicked;
+mod vessel;
+pub(crate) use clicked::{candle_cake, eaten_cake};
+pub(crate) use vessel::{VesselUse, VesselWorld};
+
 mod seed;
-pub use seed::seed_planting_cell;
+use seed::seed_planting_cell;
 
 mod paired_item;
-pub use paired_item::{paired_item_block, paired_item_fits};
+use paired_item::{paired_item_block, paired_item_fits};
+
+mod plan;
+pub use plan::{UseFacts, UsePlan, UseScene};

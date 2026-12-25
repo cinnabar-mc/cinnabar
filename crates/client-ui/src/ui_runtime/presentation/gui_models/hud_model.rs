@@ -49,6 +49,7 @@ pub(in crate::ui_runtime::presentation) struct HudModel {
     fire_batches: Vec<UiMeshBatch>,
     /// Controls drawing this model's mesh in the current frame.
     scopes: Vec<u32>,
+    admitted: [bool; 2], // hands the last admitted mesh kept
 }
 
 impl HudModel {
@@ -352,6 +353,7 @@ impl HudModel {
                 UiMesh::check_size(indices, indices, batches).is_ok()
                     && admit(self, *mask, indices, batches)
             })?;
+        self.admitted = mask;
         for source in &mut self.sources {
             let visible = source.hand.is_none_or(|hand| mask[hand]);
             self.dirty |= source.visible != visible;

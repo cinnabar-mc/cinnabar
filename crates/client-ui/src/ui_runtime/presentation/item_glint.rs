@@ -13,10 +13,11 @@ pub(super) struct ItemGlintTextures {
 impl super::UiPresentationRuntime {
     /// Borrows the active pack's item glint, falling back to the startup carrier.
     pub fn item_glint_texture(&self) -> Option<&Arc<UiTexturePage>> {
-        self.item_glint
+        self.images
+            .item_glint
             .overlay
             .as_ref()
-            .or(self.item_glint.base.as_ref())
+            .or(self.images.item_glint.base.as_ref())
     }
 }
 
@@ -67,7 +68,7 @@ mod tests {
         let upper = Arc::new(
             UiTexturePage::owned([1, 2], Arc::from([200, 0, 0, 255, 0, 200, 0, 255])).unwrap(),
         );
-        presentation.item_glint.base = Some(base.clone());
+        presentation.images.item_glint.base = Some(base.clone());
         presentation.set_server_ui_pack(&super::super::ServerUiPack {
             item_glint: Some(upper.clone()),
             ..Default::default()

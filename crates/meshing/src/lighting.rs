@@ -562,6 +562,8 @@ pub fn bake_template_lighting_with_sampler<S: MeshLightSampler + ?Sized>(
     .then_some(lighting)
 }
 
+/// Appends one record per template quad. A quad outside `visible` is never drawn, so its record
+/// only keeps the later quads at their index.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal helper extends template parameters with the caller's reusable output vector"
@@ -602,7 +604,11 @@ pub(crate) fn bake_template<I: LightingInputs + ?Sized>(
     }
     let base = output.len();
     output.reserve(quads.len());
-    for quad in quads {
+    for (index, quad) in quads.iter().enumerate() {
+        if !detail::quad_is_drawn(visible, index) {
+            output.push(PackedQuadLighting::default());
+            continue;
+        }
         output.push(model_quad_face(*quad, rotation).map_or_else(
             || lighting_at(inputs.sample(block)),
             |face| {
@@ -852,6 +858,9 @@ mod detail;
 #[cfg(test)]
 #[path = "lighting/flat_tests.rs"]
 mod flat_tests;
+#[cfg(test)]
+#[path = "lighting/hidden_quad_tests.rs"]
+mod hidden_quad_tests;
 #[cfg(test)]
 #[path = "lighting/native_planes.rs"]
 mod native_planes;

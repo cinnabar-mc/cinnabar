@@ -34,8 +34,9 @@ pickup notification. One transaction stays one FIFO inventory event. Its
 ordered slot updates write authoritative backing and then refold once, retaining
 any newer absolute sparse predictions. Identical player writes still advance
 the per-slot authority epoch that invalidates local crossbow predictions.
-HUD, equipment/selected-stack views, crafting FIFO/quota/observation and use-on
-identity evidence consume the same slot-update surface. Crafting replaces all
+The inventory ledger applies these slot updates. HUD, equipment and
+selected-stack views read the resulting cells, and the crafting FIFO takes the
+personal writes the ledger admitted, within its quota. Crafting replaces all
 affected grid/cursor cells in one committed revision, without synthetic sequence
 numbers or a partially published batch on credit refusal.
 

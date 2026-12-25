@@ -32,6 +32,14 @@ pub(super) fn inherit_detail_lighting(
     }
 }
 
+/// Whether the visibility mask `visible` draws the template quad at `index`.
+pub(super) fn quad_is_drawn(visible: u32, index: usize) -> bool {
+    u32::try_from(index)
+        .ok()
+        .and_then(|index| 1_u32.checked_shl(index))
+        .is_some_and(|bit| visible & bit != 0)
+}
+
 /// Faces in the order native cuboid tessellation draws them.
 const NATIVE_FACE_ORDER: [Face; 6] = [
     Face::NegativeY,
@@ -62,11 +70,9 @@ fn last_drawn_face_sample(
             break;
         }
         seen |= face_bit;
-        let drawn = u32::try_from(index)
-            .ok()
-            .and_then(|index| 1_u32.checked_shl(index))
-            .is_some_and(|bit| visible & bit != 0);
-        let Some(face) = super::model_quad_face(*quad, rotation).filter(|_| drawn) else {
+        let Some(face) =
+            super::model_quad_face(*quad, rotation).filter(|_| quad_is_drawn(visible, index))
+        else {
             continue;
         };
         let order = NATIVE_FACE_ORDER

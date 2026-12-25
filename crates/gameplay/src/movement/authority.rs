@@ -68,8 +68,6 @@ pub struct PhysicsAuthorityFaultRecord {
     pub pending_count: usize,
 }
 
-pub use protocol::PhysicsSendIdentity;
-
 impl PhysicsAuthorityGate {
     pub const fn authorize(
         self,

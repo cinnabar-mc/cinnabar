@@ -46,8 +46,8 @@ allowed_dependencies = []
 [[markers]]
 literal = "CINNABAR_READY"
 kind = "parsed"
-producer = "app/src/acceptance/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
+producer = "app/src/markers.rs"
+consumer = "scripts/Markers.ps1"
 "#,
     );
     policy
@@ -71,11 +71,11 @@ fn rejects_each_structural_policy_violation_with_sorted_diagnostics() {
         "pub use hidden::*;\npub fn exposed_for_test() {}\npub fn for_test() {}\nuse crate::*;\ninclude!(\"fragment.rs\");\ninclude!(concat!(env!(\"OUT_DIR\"), \"/generated.rs\"));\n",
     );
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\nconst B: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
     write(&root.join("app/captured.png"), "not really an image");
@@ -121,7 +121,12 @@ fn rejects_each_structural_policy_violation_with_sorted_diagnostics() {
             .iter()
             .any(|line| line.contains("missing ownership record"))
     );
-    assert!(!diagnostics.iter().any(|line| line.contains("wgpu")));
+    // The engine is denied by default, so a development dependency counts too.
+    assert!(
+        diagnostics
+            .iter()
+            .any(|line| line == "alpha: forbidden dependency path `alpha -> wgpu`")
+    );
     assert!(
         diagnostics
             .iter()
@@ -178,11 +183,11 @@ fn resolves_inherited_workspace_dependencies_before_enforcing_edges() {
     );
     write(&root.join("crates/alpha/src/lib.rs"), "pub fn api() {}\n");
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
     write(
@@ -222,11 +227,11 @@ fn permits_declared_vendor_and_log_only_markers() {
     );
     write(&root.join("crates/alpha/src/lib.rs"), "pub fn api() {}\n");
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
 
@@ -260,11 +265,11 @@ fn grandfathered_line_baseline_allows_only_the_recorded_size() {
         &"// line\n".repeat(8),
     );
     write(
-        &root.join("app/src/acceptance/markers.rs"),
+        &root.join("app/src/markers.rs"),
         "const A: &str = \"CINNABAR_READY\";\n",
     );
     write(
-        &root.join("scripts/acceptance/Markers.ps1"),
+        &root.join("scripts/Markers.ps1"),
         "$marker = 'CINNABAR_READY'\n",
     );
     write(
@@ -285,4 +290,55 @@ fn grandfathered_line_baseline_allows_only_the_recorded_size() {
     assert!(diagnostics.iter().any(|line| {
         line.contains("crates/alpha/tests/large.rs: 9 lines exceeds grandfathered baseline 8")
     }));
+}
+
+/// Runs the gate on `alpha -> beta -> bevy_ecs` under the given engine allowlist.
+fn engine_diagnostics(engine_crates: &str) -> Vec<String> {
+    let temp = tempfile::tempdir().expect("fixture root");
+    let root = temp.path();
+    write(
+        &root.join("Cargo.toml"),
+        "[workspace]\nmembers=['alpha','beta','gamma']\n",
+    );
+    for (name, dependencies) in [
+        ("alpha", "beta={path='../beta'}"),
+        ("beta", "engine={package='bevy_ecs',version='1'}"),
+        ("gamma", "serde='1'"),
+    ] {
+        write(
+            &root.join(name).join("Cargo.toml"),
+            &format!("[package]\nname='{name}'\nversion='0.1.0'\n[dependencies]\n{dependencies}\n"),
+        );
+    }
+    let policy = root.join("policy.toml");
+    write(
+        &policy,
+        &format!(
+            "production_rust_max=5\nmodule_root_max=5\npowershell_max=5\ntest_max=5\nengine_crates={engine_crates}\n[[crates]]\nname='alpha'\npath='alpha'\nallowed_dependencies=['beta']\n[[crates]]\nname='beta'\npath='beta'\n[[crates]]\nname='gamma'\npath='gamma'\n"
+        ),
+    );
+    check_repository(root, &policy).expect("run checker")
+}
+
+#[test]
+fn the_engine_is_denied_to_every_crate_outside_the_allowlist() {
+    assert_eq!(engine_diagnostics("['alpha','beta']"), [""; 0]);
+    assert_eq!(
+        engine_diagnostics("['beta']"),
+        [
+            "alpha: forbidden dependency path `alpha -> beta -> bevy_ecs`",
+            "alpha: only crates listed in `engine_crates` may reach Bevy or wgpu",
+        ]
+    );
+}
+
+#[test]
+fn engine_allowlist_entries_must_still_reach_the_engine() {
+    assert_eq!(
+        engine_diagnostics("['alpha','beta','gamma','delta']"),
+        [
+            "engine_crates: `delta` has no crate rule",
+            "engine_crates: `gamma` no longer reaches Bevy or wgpu; remove it",
+        ]
+    );
 }

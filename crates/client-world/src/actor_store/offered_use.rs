@@ -87,7 +87,8 @@ impl ActorStore {
             offhand: self.hand_item(equipment.offhand),
             equipment_enchantments: equipment.enchantments,
         };
-        self.entity_assets
+        self.facts
+            .entity_assets
             .as_deref()
             .and_then(|assets| assets.offered_use_for(identifier))
             .map_or(OfferedUse::Unresolved, |definition| {
