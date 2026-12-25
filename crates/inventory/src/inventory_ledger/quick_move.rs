@@ -419,6 +419,7 @@ impl PlayerInventoryLedger {
         };
         match kind {
             WindowKind::Storage
+            | WindowKind::VirtualContainer
             | WindowKind::Dispenser
             | WindowKind::Dropper
             | WindowKind::Hopper

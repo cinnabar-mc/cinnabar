@@ -296,3 +296,20 @@ fn authored_head_bob_flag_survives_both_schemas_and_inheritance() {
         );
     }
 }
+
+#[test]
+fn skin_animations_reads_named_clips_and_skips_what_it_cannot_use() {
+    let patch = r#"{"geometry":{"default":"geometry.npc"},"animations":{
+        "riding.arms":"animation.player.riding.arms.zombie",
+        "holding":3,
+        "move.arms":"animation.player.move.arms.zombie"}}"#;
+    let pairs: [(Box<str>, Box<str>); 2] = [
+        ("move.arms", "animation.player.move.arms.zombie"),
+        ("riding.arms", "animation.player.riding.arms.zombie"),
+    ]
+    .map(|(alias, animation)| (alias.into(), animation.into()));
+    assert_eq!(skin_animations(patch), pairs);
+    for patch in [PATCH, "", "{", r#"{"animations":["move.arms"]}"#] {
+        assert!(skin_animations(patch).is_empty(), "{patch}");
+    }
+}

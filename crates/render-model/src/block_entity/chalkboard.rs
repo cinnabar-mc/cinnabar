@@ -63,6 +63,19 @@ fn part_model(geometry: &assets::EntityGeometry, part: &str) -> Option<HeadModel
 }
 
 impl ChalkboardModels {
+    /// Every box a board of `size` may draw, including the ground legs.
+    pub(super) fn boxes(
+        &self,
+        size: ChalkboardSize,
+    ) -> impl Iterator<Item = &assets::block_entity_geometry::heads::HeadBox> {
+        let geometry = &self.sizes[size.index()];
+        geometry
+            .body
+            .iter()
+            .chain(geometry.legs.iter().flatten())
+            .flat_map(|part| &part.boxes)
+    }
+
     /// Replaces supplied sizes while preserving startup models omitted by the active stack.
     pub(super) fn overlay(&self, assets: &RuntimeEntityAssets) -> Self {
         let mut models = self.clone();
@@ -108,7 +121,7 @@ impl ChalkboardModels {
 
 impl ChalkboardModel {
     /// Maps the pack's mirrored-X authoring frame into this board's world frame.
-    fn matrix(self, block: [i32; 3]) -> Mat4 {
+    pub(super) fn world_from_model(self, block: [i32; 3]) -> Mat4 {
         let step = if self.on_ground && self.size == ChalkboardSize::Small {
             22.5_f32
         } else {
@@ -146,7 +159,7 @@ pub(super) fn emit(
     model: &ChalkboardModel,
 ) {
     let geometry = &models.sizes[model.size.index()];
-    let matrix = model.matrix(block);
+    let matrix = model.world_from_model(block);
     for part in geometry
         .body
         .iter()
@@ -293,7 +306,7 @@ mod tests {
                     direction: 0,
                     on_ground: true,
                 };
-                let matrix = model.matrix([0; 3]);
+                let matrix = model.world_from_model([0; 3]);
                 let mut mesh = MeshBuilder::new(atlas.size());
                 mesh.actor_light = render_api::ACTOR_LIGHT_WORLD;
                 emit(&mut mesh, &atlas, &models, [0; 3], &model);
@@ -457,7 +470,7 @@ mod tests {
             };
             assert!(
                 model
-                    .matrix([0; 3])
+                    .world_from_model([0; 3])
                     .transform_point3(Vec3::ZERO)
                     .abs_diff_eq(Vec3::from_array(expected), 1.0e-5)
             );
@@ -472,7 +485,10 @@ mod tests {
             on_ground: true,
         };
         let center = Vec3::new(0.5, 0.0, 0.5);
-        let turned = small.matrix([0; 3]).transform_point3(Vec3::X * 16.0) - center;
+        let turned = small
+            .world_from_model([0; 3])
+            .transform_point3(Vec3::X * 16.0)
+            - center;
         let angle = 22.5_f32.to_radians();
         assert!(turned.abs_diff_eq(
             Vec3::new(
@@ -489,7 +505,7 @@ mod tests {
         };
         assert!(
             medium
-                .matrix([0; 3])
+                .world_from_model([0; 3])
                 .transform_point3(Vec3::ZERO)
                 .abs_diff_eq(Vec3::new(1.0, 0.0, 0.5), 1.0e-5)
         );

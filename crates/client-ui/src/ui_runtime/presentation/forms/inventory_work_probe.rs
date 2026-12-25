@@ -211,7 +211,10 @@ fn inventory_work_probe() {
                 .build(&player, &runtime, now, [1280, 720], dpi)
                 .unwrap();
         }
-        let (builds, redrawn) = (presentation.tree_builds, presentation.redrawn_nodes);
+        let (builds, redrawn) = (
+            presentation.publication.tree_builds,
+            presentation.publication.redrawn_nodes,
+        );
         let mut total = 0;
         let mut vertices = 0;
         for _ in 0..20 {
@@ -229,8 +232,8 @@ fn inventory_work_probe() {
             blocks.len(),
             runtime.book_recipes(&player, 0, usize::MAX).len(),
             total / 20,
-            presentation.tree_builds - builds,
-            presentation.redrawn_nodes - redrawn
+            presentation.publication.tree_builds - builds,
+            presentation.publication.redrawn_nodes - redrawn
         );
     }
 }

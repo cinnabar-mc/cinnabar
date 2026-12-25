@@ -91,11 +91,7 @@ fn measured(
 fn large_conditional_search_bounds_actual_preparation_on_warm_and_dirty_owner_inputs() {
     let owner = crate::tests::actor_with_metadata(HashMap::new());
     for mutating in [false, true] {
-        let (assets, catalog) = fixture(
-            assets::MAX_EQUIPMENT_BINDINGS - 1,
-            assets::MAX_MOLANG_EXPRESSIONS / 4,
-            mutating,
-        );
+        let (assets, catalog) = fixture(assets::MAX_EQUIPMENT_BINDINGS - 1, 16_384, mutating);
         let layout = VariableLayout::new(&assets);
         let mut values = layout.fresh(1);
         let variables = assets

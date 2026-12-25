@@ -1,5 +1,5 @@
 //! Actor authority driving the animation runtime, from packets and ticks through to rigs.
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use protocol::{ActorKind, ActorMetadataValue};
 

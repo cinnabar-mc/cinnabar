@@ -9,21 +9,20 @@ impl WorldStream {
         self.stats.normalization_errors = self.stats.normalization_errors.saturating_add(1);
         self.stats.normalization_reasons.record(reason);
     }
-    /// Commits prepared block mutations and invalidates what they changed.
+    /// Commits block mutations prepared from the current terrain and invalidates what they changed.
     pub(super) fn commit_block_mutations(
         &mut self,
         prepared: Vec<PreparedSubChunkMutation>,
     ) -> bool {
         let relight = prepared
             .iter()
-            .filter(|mutation| mutation.changed())
             .filter_map(|mutation| {
-                self.block_light_semantics_changed(
+                self.block_mutation_changes_light(
                     self.authority
                         .terrain()
                         .sub_chunk(mutation.key())
                         .as_deref(),
-                    mutation.replacement(),
+                    mutation,
                 )
                 .then_some(mutation.key())
             })
@@ -38,7 +37,6 @@ impl WorldStream {
         prepared: Vec<PreparedSubChunkMutation>,
         relight: &BTreeSet<SubChunkKey>,
     ) -> bool {
-        self.diagnose_light_mutations(&prepared, relight);
         let mesh_neutral = self.mesh_neutral_mutations(&prepared, relight);
         let mut reach = BTreeMap::<SubChunkKey, (NeighbourReach, Vec<BlockPos>)>::new();
         for mutation in &prepared {
@@ -54,7 +52,6 @@ impl WorldStream {
         let now = Instant::now();
         for key in changed {
             self.reconcile_block_crack_column(key.chunk());
-            self.refresh_block_entity_visuals_for_sub_chunk(key);
             self.sync_resident(key);
             if mesh_neutral.contains(&key) {
                 self.mark_mesh_neutral_block_change(key);
@@ -121,8 +118,18 @@ impl WorldStream {
                     .difference(&stored_keys)
                     .copied()
                     .collect::<BTreeSet<_>>();
-                let old_keys = self.resident.column(key).copied().collect::<BTreeSet<_>>();
-                let old_air = self.known_air.column(key).copied().collect::<BTreeSet<_>>();
+                let old_keys = self
+                    .residency
+                    .resident
+                    .column(key)
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                let old_air = self
+                    .residency
+                    .known_air
+                    .column(key)
+                    .copied()
+                    .collect::<BTreeSet<_>>();
                 // A summary holds only while the section it compared is still the resident one.
                 let light_neutral = if light_neutral.is_empty() {
                     BTreeSet::new()
@@ -149,11 +156,13 @@ impl WorldStream {
                 };
                 self.diagnose_inline_column(&event, &stored_keys);
                 self.reconcile_block_crack_column(key);
-                self.loaded_columns.insert(key);
+                self.residency.loaded_columns.insert(key);
                 self.requests.purge_columns(&BTreeSet::from([key]));
-                self.resident.replace_column(key, new_keys.iter().copied());
+                self.residency
+                    .resident
+                    .replace_column(key, new_keys.iter().copied());
                 for old in &old_air {
-                    self.known_air.remove(old);
+                    self.residency.known_air.remove(old);
                 }
                 for stale in old_keys.difference(&new_keys) {
                     self.set_connectivity(*stale, None);
@@ -164,7 +173,6 @@ impl WorldStream {
                 for air in air_keys {
                     self.record_known_air(air);
                 }
-                self.refresh_block_entity_visuals_for_chunk(key);
                 let now = Instant::now();
                 let preexpanded_dirty = applied.dirty;
                 let mut changed_sources = applied.changed.into_iter().collect::<BTreeSet<_>>();
@@ -292,17 +300,14 @@ impl WorldStream {
                                 .block_entity(key)
                                 .is_some_and(|previous| previous.cell_overlays().is_some());
                         match self.authority.commit_block_entity_update(key, nbt) {
-                            Ok(true) => {
-                                self.refresh_block_entity_visual(key);
-                                if remesh {
-                                    self.mark_dirty_exact_with_priority(
-                                        key.sub_chunk(),
-                                        Instant::now(),
-                                        true,
-                                    );
-                                }
+                            Ok(true) if remesh => {
+                                self.mark_dirty_exact_with_priority(
+                                    key.sub_chunk(),
+                                    Instant::now(),
+                                    true,
+                                );
                             }
-                            Ok(false) => {}
+                            Ok(_) => {}
                             Err(_) => {
                                 self.stats.decode_errors =
                                     self.stats.decode_errors.saturating_add(1);
@@ -441,7 +446,7 @@ impl WorldStream {
         };
         if committed {
             self.diagnose_sub_chunk_commit(key, arrival_source);
-            self.record_sub_chunk_arrival(key, Instant::now());
+            self.record_column_arrival(key.chunk(), Instant::now());
             self.stats.publication_stages.subchunks_committed = self
                 .stats
                 .publication_stages
@@ -449,7 +454,6 @@ impl WorldStream {
                 .saturating_add(1);
         }
         if committed {
-            self.refresh_block_entity_visuals_for_sub_chunk(key);
             self.reconcile_block_crack_column(key.chunk());
         }
         if completed {
@@ -493,6 +497,7 @@ impl WorldStream {
                         .requested_sub_chunks
                         .unwrap_or(range.sub_chunk_count)
                         .min(range.sub_chunk_count);
+                    self.requests.purge_columns(&BTreeSet::from([key]));
                     self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
                 }
             }
@@ -507,12 +512,11 @@ impl WorldStream {
                     self.record_normalization_error(NormalizationErrorReason::InvalidChunkRadius);
                     return;
                 }
-                self.chunk_radius = Some(radius.min(MAX_VIEW_RADIUS_CHUNKS));
+                self.retention.chunk_radius = Some(radius.min(MAX_VIEW_RADIUS_CHUNKS));
                 self.reserve_connectivity_for_view();
                 self.reevaluate_chunk_retention();
             }
             WorldEvent::PublisherUpdate(update) => {
-                let consumes_local_reset = self.publisher.provisional_rebase;
                 self.publisher.center = Some(update.center);
                 self.publisher.radius_blocks = Some(update.radius_blocks);
                 let cohort = ViewCohort::from_publisher(
@@ -541,10 +545,6 @@ impl WorldStream {
                 }
                 self.publisher.cohort = Some(cohort);
                 self.prune_column_deadlines();
-                if consumes_local_reset {
-                    self.publisher.local_reset.consumed =
-                        self.publisher.local_reset.consumed.saturating_add(1);
-                }
                 self.publisher.provisional_rebase = false;
             }
             WorldEvent::OpenSign(event) => self.consume_open_sign(event),
@@ -556,27 +556,19 @@ impl WorldStream {
             }
             WorldEvent::ChangeDimension(change) => {
                 let sequence = sequence.expect("sequenced dimension changes commit through submit");
-                self.dimension_transfer_priority = None;
+                self.priority.dimension_transfer_priority = None;
                 self.actor_block_syncs = actor_block_sync::ActorBlockSyncs::default();
                 self.replace_block_crack_dimension(sequence);
                 self.clear_block_events();
                 self.evict_all_resident();
                 self.reset_far_terrain_dimension();
-                self.block_entity_visuals.clear();
-                self.biome_records = None;
-                self.authority.reset_dimension(sequence, change.dimension);
-                let resolved = self.authority.resolve_position(sequence, change.position);
-                self.local_player_chunk = None;
+                self.mesh_inputs.biome_records = None;
+                let resolved = self.authority.commit_dimension_change(sequence, change);
+                self.retention.local_player_chunk = None;
                 self.publisher
                     .reset_for_dimension(resolved.position.map(floor_to_i32));
-                self.last_retention_center = None;
-                self.last_retention_radius = None;
-                self.authority
-                    .push_committed_control(CommittedControlEvent::ChangeDimension {
-                        sequence,
-                        change,
-                        resolved,
-                    });
+                self.retention.last_retention_center = None;
+                self.retention.last_retention_radius = None;
             }
             WorldEvent::DimensionChangeAck { .. } => {
                 // Native selects the session's local player by subclient and
@@ -590,22 +582,12 @@ impl WorldStream {
             }
             WorldEvent::Respawn(respawn) => {
                 let sequence = sequence.expect("sequenced respawns commit through submit");
-                let resolved = if respawn.ready_to_spawn() {
-                    self.authority.commit_local_respawn_ready(sequence);
-                    let resolved = self.authority.resolve_position(sequence, respawn.position);
-                    self.local_player_chunk = None;
+                let resolved = self.authority.commit_respawn(sequence, respawn);
+                if respawn.ready_to_spawn() {
+                    self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
-                    resolved
-                } else {
-                    self.authority.resolved_server_position()
-                };
-                self.authority
-                    .push_committed_control(CommittedControlEvent::Respawn {
-                        sequence,
-                        respawn,
-                        resolved,
-                    });
+                }
             }
             WorldEvent::MovePlayer(movement) => {
                 let sequence = sequence.expect("sequenced MovePlayer commits through submit");
@@ -613,59 +595,16 @@ impl WorldStream {
                 if movement.runtime_id != self.authority.local_player_runtime_id() {
                     return;
                 }
-                let riding_actor_resolved = movement.riding_runtime_id != 0
-                    && self.authority.actor(movement.riding_runtime_id).is_some();
                 let source_cohort = self.publisher.cohort;
-                if self.publisher.source_capture_sequence == Some(sequence) {
-                    self.capture_source_columns();
-                    self.publisher.source_capture_sequence = None;
-                }
-                let resolved = self.authority.resolve_position(sequence, movement.position);
+                let resolved =
+                    self.authority
+                        .commit_local_player_move(sequence, movement, source_cohort);
                 // Unmarked moves reconcile like corrections against a past tick; only teleports recenter.
                 if movement.mode.is_teleport() {
-                    self.local_player_chunk = None;
+                    self.retention.local_player_chunk = None;
                     self.provisionally_rebase_for_local_teleport(resolved.position);
                     self.reevaluate_chunk_retention();
                 }
-                self.authority
-                    .push_committed_control(CommittedControlEvent::MovePlayer {
-                        sequence,
-                        movement,
-                        riding_actor_resolved,
-                        resolved,
-                        source_cohort,
-                    });
-            }
-            WorldEvent::PlayerMovementCorrection(correction) => {
-                let sequence =
-                    sequence.expect("sequenced movement corrections commit through submit");
-                // A vehicle correction names the predicted vehicle's position, so it stays out
-                // of the player's position resolution, retention and correction-tick guard.
-                if correction.subject.is_vehicle() {
-                    self.authority
-                        .commit_vehicle_correction(sequence, correction);
-                    return;
-                }
-                if !correction.subject.is_player() {
-                    return;
-                }
-                if !self
-                    .authority
-                    .accept_movement_correction_tick(correction.tick)
-                {
-                    return;
-                }
-                // A correction names a past tick; retention waits for physics to reconcile it.
-                let resolved = self
-                    .authority
-                    .resolve_position(sequence, correction.position);
-                self.authority.push_committed_control(
-                    CommittedControlEvent::PlayerMovementCorrection {
-                        sequence,
-                        correction,
-                        resolved,
-                    },
-                );
             }
             WorldEvent::Particle(mut event) => {
                 self.remap_particle_block_ids(&mut event);
@@ -719,21 +658,16 @@ impl WorldStream {
         };
         self.record_required_level_chunk(&event);
         self.record_column_arrival(key, Instant::now());
-        let (count, has_authoritative_upper_air) = match event.mode {
-            LevelChunkMode::LimitedRequests { highest } => {
-                (usize::from(highest).min(range.sub_chunk_count), true)
-            }
-            LevelChunkMode::LimitlessRequests => (range.sub_chunk_count, false),
-            LevelChunkMode::Inline { .. } => {
-                unreachable!("inline LevelChunk packets are prepared on workers")
-            }
-        };
+        let (count, has_authoritative_upper_air) = event
+            .mode
+            .requests(range.sub_chunk_count)
+            .expect("inline LevelChunk packets are prepared on workers");
         let (biomes, block_entities) = decoded;
         let biome_dirty = {
             #[cfg(feature = "tracy")]
             let _zone = tracing::info_span!("stream.request_column_replace").entered();
             if self.authority.terrain().biome_column_matches(key, &biomes) {
-                self.loaded_columns.remove(&key);
+                self.unload_column(key);
                 self.requests.collision_failures.remove(&key);
                 self.requests.purge_columns(&BTreeSet::from([key]));
             } else {
@@ -744,7 +678,8 @@ impl WorldStream {
         };
         let now = Instant::now();
         for dirty in biome_dirty {
-            if self.resident.contains(&dirty) && self.authority.terrain().sub_chunk(dirty).is_some()
+            if self.residency.resident.contains(&dirty)
+                && self.authority.terrain().sub_chunk(dirty).is_some()
             {
                 self.mark_dirty_exact(dirty, now);
             }
@@ -757,7 +692,6 @@ impl WorldStream {
             self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
             return;
         }
-        self.refresh_block_entity_visuals_for_chunk(key);
         self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
         if has_authoritative_upper_air {
             let first_air_y = range
@@ -783,9 +717,6 @@ impl WorldStream {
                 let removed = removed.is_some();
                 let became_known = self.record_known_air(air);
                 self.diagnose_request_air_commit(air);
-                if removed {
-                    self.refresh_block_entity_visuals_for_sub_chunk(air);
-                }
                 if removed || became_known {
                     changed.insert(air);
                 }

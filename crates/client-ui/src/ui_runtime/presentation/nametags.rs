@@ -69,6 +69,8 @@ pub struct NametagAnchor {
     pub(super) runtime_id: u64,
     /// Head anchor, before the world-Y multiline lift.
     pub(super) position: Vec3,
+    /// What 32-bit rounding took from `position`, for drawing only.
+    pub(super) position_remainder: Vec3,
     pub(super) lines: Arc<[Arc<str>]>,
     pub(super) depth_tested: bool,
     pub(super) sneaking: bool,
@@ -86,6 +88,13 @@ impl NametagAnchor {
     pub fn set_annotation(&mut self, annotation: Option<Arc<ui::mod_presentation::Spans>>) {
         self.annotation = annotation;
     }
+
+    /// Completes a tag placed for `view` at given feet with what rounding took from them.
+    pub fn set_position_remainder(&mut self, remainder: Vec3, view: NametagView) {
+        self.view_depth += view.camera_forward.dot(remainder - self.position_remainder);
+        self.position_remainder = remainder;
+    }
+
     /// Native actor identity for presentation filters against retained world facts.
     pub const fn runtime_id(&self) -> u64 {
         self.runtime_id
@@ -293,7 +302,11 @@ fn nametag_geometry(
     picked_actor: Option<u64>,
     partial_tick: f32,
 ) -> Option<(Vec3, f32)> {
-    let feet = Vec3::from_array(actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?);
+    let feet = Vec3::from_array(
+        actor
+            .interpolated_position(partial_tick.clamp(0.0, 1.0))?
+            .into_inner(),
+    );
     nametag_geometry_at_feet(actor, camera_position, picked_actor, feet)
 }
 
@@ -319,19 +332,15 @@ fn nametag_geometry_at_feet(
     Some((position, distance_squared))
 }
 
-/// Keeps only the nonempty line prefix that the scene and text layout can consume.
+/// Keeps only the nonempty line prefix that the scene can consume.
 fn nametag_lines(text: &str) -> Arc<[Arc<str>]> {
-    // A glyph needs at least one byte; each additional styled span needs a code and a glyph.
-    let line_bytes = ui::UiLimits::MAX_TEXT_BYTES
-        .min(ui::MAX_GLYPHS_PER_LAYOUT)
-        .min(ui::MAX_TEXT_SPANS.saturating_mul("§aA".len()));
     // A tag holds several formatted lines, so it is bounded as the metadata string it came from
     // rather than as one line of presented text.
     bounded_text(text, protocol::MAX_ACTOR_METADATA_STRING_BYTES)
         .split('\n')
         .filter(|line| !line.is_empty())
         .take(MAX_NAMETAG_LINES)
-        .map(|line| Arc::from(bounded_text(line, line_bytes)))
+        .map(|line| Arc::from(bounded_text(line, ui::UiLimits::MAX_TEXT_BYTES)))
         .collect::<Vec<_>>()
         .into()
 }
@@ -354,6 +363,7 @@ fn nametag_with_lines(
     Some(NametagAnchor {
         runtime_id: actor.runtime_id,
         position,
+        position_remainder: Vec3::ZERO,
         lines,
         sneaking,
         depth_tested: sneaking || actor_flag(actor, ActorFlag::NameplateDepthTested.wire_value()),
@@ -374,7 +384,11 @@ pub fn extract_nametag(
     scoreboards: &ui::ScoreboardStore,
     partial_tick: f32,
 ) -> Option<NametagAnchor> {
-    let feet = Vec3::from_array(actor.interpolated_position(partial_tick.clamp(0.0, 1.0))?);
+    let feet = Vec3::from_array(
+        actor
+            .interpolated_position(partial_tick.clamp(0.0, 1.0))?
+            .into_inner(),
+    );
     extract_nametag_at_feet(actor, view, picked_actor, name, Some(scoreboards), feet)
 }
 
@@ -503,6 +517,9 @@ pub fn project_nametags(
         ) else {
             continue;
         };
+        let alpha = partial_tick.clamp(0.0, 1.0);
+        let remainder = actor.interpolated_position_remainder(alpha).into();
+        anchor.set_position_remainder(remainder, view);
         if !admit(&mut anchor) {
             continue;
         }
@@ -637,6 +654,7 @@ pub fn build_nametag_scene<'p>(
         // that extend above the published actor bounds. Sneaking names still test depth.
         let common = NametagRecord {
             anchor: anchor.position.to_array(),
+            anchor_remainder: anchor.position_remainder.to_array(),
             runtime_id: anchor.runtime_id,
             line_lift: EXTRA_LINE_LIFT
                 * (placed.len() + usize::from(separate)).saturating_sub(1) as f32,

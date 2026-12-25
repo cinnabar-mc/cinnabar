@@ -15,12 +15,20 @@
     "type": "panel",
     "anchor_from": "bottom_middle",
     "anchor_to": "bottom_middle",
-    "size": [ 182, 22 ],
+    "$cinnabar_bottom_width": "$cinnabar_hotbar_width",
+    "size": [ "$cinnabar_bottom_width", 22 ],
     "$cinnabar_hotbar_lift": 0,
-    "variables": [{
-      "requires": "$cinnabar_bedrock_hotbar",
-      "$cinnabar_hotbar_lift": "$cinnabar_bedrock_hotbar_lift"
-    }],
+    "variables": [
+      {
+        "requires": "$cinnabar_bedrock_hotbar",
+        "$cinnabar_hotbar_lift": "$cinnabar_bedrock_hotbar_lift"
+      },
+      // As vanilla's touch layout does, the status rows and bars span the inventory button too.
+      {
+        "requires": "$cinnabar_touch_hotbar",
+        "$cinnabar_bottom_width": "$cinnabar_touch_hotbar_width"
+      }
+    ],
     "offset": [ 0, "$cinnabar_hotbar_lift" ],
     "controls": [
       {
@@ -112,7 +120,7 @@
     ]
   },
 
-  // The 182x5 bar sits 29 GUI px above the bottom edge.
+  // The bar spans the hotbar, 5 GUI px tall and 29 above the bottom edge.
   "java_exp_bar": {
     "type": "panel",
     "size": "$cinnabar_progress_bar_size",
@@ -424,12 +432,15 @@
           "anims": [ "@hud.anim_chat_bg_wait" ],
           "controls": [
             {
+              // Labels paint 1 px below their top, so capitals keep 1 px above and below in the
+              // 9 px row. The spacing setting adds 0.001, which would round rows up into the next;
+              // expressions read 1.001 as 1, so it is taken off on its own.
               "chat_text@hud.chat_label": {
                 "anchor_from": "top_left",
                 "anchor_to": "top_left",
-                "offset": [ 4, -1 ],
+                "offset": [ 4, 0 ],
                 "size": [ "100% - 8px", "default" ],
-                "line_padding": "($chat_line_spacing - 1)"
+                "line_padding": "(($chat_line_spacing - 1) - .001)"
               }
             }
           ]

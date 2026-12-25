@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::inventory::recipes::decode::decode_with_credits;
-use bedrock_protocol_1_26_60::{
+use bedrock_protocol_1_26_70::{
     packets::CraftingData,
     types::{
         NetworkItemInstanceDescriptorSerializedData, RecipeIngredientSerializedData, RecipeNetID,
@@ -76,6 +76,26 @@ fn station_only_catalogs_hold_batch_credit_until_the_last_snapshot_drops() {
     drop(old);
     assert_eq!(owner.used(), 0);
     assert!(batch.upgrade().is_none());
+}
+
+#[test]
+fn station_batches_reach_the_record_limit_with_a_live_snapshot() {
+    let owner = Credits::isolated(RECIPE_OWNED_BYTES);
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    let ids: Vec<_> = (1..=MAX_RECORDS as u32).collect();
+    for (index, chunk) in ids.chunks(25_000).enumerate() {
+        let update = stations(&owner, index == 0, chunk, "stonecutter");
+        assert!(!update.is_unavailable());
+        let previous = catalog.clone();
+        assert!(catalog.apply_with_credits(1, index as u64 + 1, &update, &owner));
+        assert_eq!(
+            catalog.screen_recipe_entries().len(),
+            previous.screen_recipe_entries().len() + chunk.len()
+        );
+    }
+    assert!(catalog.screen_recipe(1).is_some());
+    assert!(catalog.screen_recipe(MAX_RECORDS as u32).is_some());
 }
 
 #[test]
@@ -169,7 +189,7 @@ fn numeric_tombstones_retire_station_entries_but_keep_named_batch_credit() {
         assert!(current.apply_with_credits(1, 2, &replacement, &owner));
         assert!(current.screen_recipe_entries().is_empty());
         assert!(current.recipe_identities().any(|identity| {
-            identity.identifier() == "test:station"
+            identity.identifier() == Some("test:station")
                 && identity.tag() == "stonecutter"
                 && identity.network_id() == 5
         }));
@@ -183,4 +203,83 @@ fn numeric_tombstones_retire_station_entries_but_keep_named_batch_credit() {
         drop(current);
         assert_eq!(owner.used(), 0);
     }
+}
+
+#[test]
+fn distinct_smithing_batches_preserve_earlier_matches() {
+    use bedrock_protocol_1_26_70::types::SmithingTransformRecipe;
+    let owner = Credits::isolated(RECIPE_OWNED_BYTES);
+    let mut catalog = RecipeCatalog::default();
+    catalog.begin_session(1);
+    let ingredient = |name: &str| RecipeIngredientSerializedData {
+        descriptor: vec![("name".into(), name.into())],
+        aux_value: wire::ZigZag32(0),
+        stack_size: wire::ZigZag32(1),
+    };
+    let data = crate::edit_item_extra(
+        &[],
+        &crate::ItemNbtEdit {
+            custom_name: Some(Some("Stone axe".into())),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    for generation in 0..2u32 {
+        let snapshot = catalog.clone();
+        let mut queued = Vec::new();
+        for batch in 0..4u32 {
+            let body = CraftingData {
+                smithing_transform_recipes: (1..=12_000)
+                    .map(|offset| {
+                        let id = batch * 12_000 + offset;
+                        SmithingTransformRecipe {
+                            recipe_id: format!("test:smith_{id}").into(),
+                            template_ingredient: ingredient("minecraft:template"),
+                            base_ingredient: ingredient("minecraft:iron_sword"),
+                            addition_ingredient: ingredient("minecraft:netherite_ingot"),
+                            result: NetworkItemInstanceDescriptorSerializedData {
+                                id: wire::ZigZag32(11),
+                                stack_size: wire::U16LE(1),
+                                user_data_buffer: data.to_vec().into(),
+                                ..Default::default()
+                            },
+                            tag: "smithing_table".into(),
+                            net_id: RecipeNetID(id),
+                        }
+                    })
+                    .collect(),
+                clear_recipes: batch == 0,
+                ..Default::default()
+            }
+            .encode_to_vec()
+            .unwrap();
+            let update = decode_with_credits(&body, &owner).unwrap();
+            assert!(!update.is_unavailable());
+            queued.push(update);
+        }
+        for (batch, update) in queued.into_iter().enumerate() {
+            let sequence = generation * 4 + batch as u32 + 1;
+            assert!(catalog.apply_with_credits(1, u64::from(sequence), &update, &owner));
+            assert_eq!(catalog.screen_recipe_entries().len(), (batch + 1) * 12_000);
+        }
+        assert_eq!(
+            snapshot.screen_recipe_entries().len(),
+            generation as usize * 48_000
+        );
+    }
+    assert_eq!(catalog.screen_recipe(1).unwrap().ingredients.len(), 3);
+}
+
+/// Full overlapping refreshes reserve both indexes before dropping duplicate IDs.
+#[test]
+fn a_queued_refresh_has_space_for_all_three_pre_deduplication_views() {
+    let owner = Credits::isolated(RECIPE_OWNED_BYTES);
+    let _updates = owner.reserve(8 * MAX_UPDATE_BYTES).unwrap();
+    let entries = MAX_RECORDS * 2;
+    let view = entries * (size_of::<Entry>() + size_of::<RecipeIdentityHandle>())
+        + MAX_RECORDS * size_of::<ScreenRecipe>()
+        + MERGE_METADATA_BYTES;
+    let _snapshot = owner.reserve(view).unwrap();
+    let _partial = owner.reserve(view).unwrap();
+    assert!(owner.reserve(view).is_some());
 }

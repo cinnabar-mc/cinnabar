@@ -76,6 +76,7 @@ fn dressing_room_character_fits_its_stage_through_rotation_head_look_and_idle() 
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     presentation.set_player_preview_skin(None, Default::default());
     presentation
+        .preview
         .menu_preview
         .begin_frame(Some(MenuScreen::DressingRoom));
     let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), Some(2));
@@ -88,9 +89,9 @@ fn dressing_room_character_fits_its_stage_through_rotation_head_look_and_idle() 
                 point(10_000.0, 10_000.0),
             ] {
                 for seconds in [0.0, 1.0] {
-                    presentation.menu_preview.rotations[2] = rotation;
-                    presentation.menu_preview.pointer = pointer;
-                    presentation.menu_seconds = seconds;
+                    presentation.preview.menu_preview.rotations[2] = rotation;
+                    presentation.preview.menu_preview.pointer = pointer;
+                    presentation.set_menu_seconds(seconds);
                     let mut nodes = Vec::new();
                     let mut next = 1;
                     presentation
@@ -122,9 +123,9 @@ fn dressing_room_character_fits_its_stage_through_rotation_head_look_and_idle() 
                     }
                     let model = geometry::mesh(
                         Default::default(),
-                        presentation.player_preview_view,
-                        presentation.player_preview_bob,
-                        presentation.player_preview_icon.unwrap(),
+                        presentation.preview.player_preview_view,
+                        presentation.preview.player_preview_bob,
+                        presentation.preview.player_preview_icon.unwrap(),
                         &Default::default(),
                         [None; 4],
                         [None; 2],
@@ -215,6 +216,7 @@ fn a_scrolled_character_only_captures_visible_pixels_and_keeps_its_full_centre()
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     presentation.set_player_preview_skin(None, Default::default());
     presentation
+        .preview
         .menu_preview
         .begin_frame(Some(MenuScreen::DressingRoom));
     presentation.menu_player_preview_pointer(
@@ -254,6 +256,7 @@ fn a_scrolled_character_only_captures_visible_pixels_and_keeps_its_full_centre()
     );
 
     presentation
+        .preview
         .menu_preview
         .begin_frame(Some(MenuScreen::DressingRoom));
     presentation
@@ -280,6 +283,7 @@ fn safe_area_and_dpi_keep_the_pointer_aligned_with_the_character_centre() {
         presentation.set_safe_area(ui::SafeArea::new(17.0, 19.0, 0.0, 0.0).unwrap());
         presentation.set_player_preview_skin(None, Default::default());
         presentation
+            .preview
             .menu_preview
             .begin_frame(Some(MenuScreen::DressingRoom));
         presentation.menu_player_preview_pointer(
@@ -326,6 +330,7 @@ fn fitted_dressing_room_look_origin_tracks_the_displayed_head_pivot() {
         presentation.set_safe_area(safe_area);
         presentation.set_player_preview_skin(None, Default::default());
         presentation
+            .preview
             .menu_preview
             .begin_frame(Some(MenuScreen::DressingRoom));
         let metrics =
@@ -440,12 +445,13 @@ fn an_attached_cape_stays_inside_the_fitted_stage_when_the_character_turns() {
     presentation.set_player_preview_skin(None, Default::default());
     assert!(presentation.set_menu_preview_skin(&skin));
     presentation
+        .preview
         .menu_preview
         .begin_frame(Some(MenuScreen::DressingRoom));
     let control = [100.0, 100.0, 300.0, 490.0];
     let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), Some(2));
     for rotation in [0.0, 90.0, 180.0, 270.0] {
-        presentation.menu_preview.rotations[2] = rotation;
+        presentation.preview.menu_preview.rotations[2] = rotation;
         let mut nodes = Vec::new();
         let mut next = 1;
         presentation
@@ -469,8 +475,8 @@ fn an_attached_cape_stays_inside_the_fitted_stage_when_the_character_turns() {
         let frame = layout.bounds(UiNodeId::new(next - 1)).unwrap();
         let rig = Rig::new(
             Default::default(),
-            presentation.player_preview_view,
-            presentation.player_preview_bob,
+            presentation.preview.player_preview_view,
+            presentation.preview.player_preview_bob,
             [false; 2],
         );
         for original in cape::rest_vertices() {

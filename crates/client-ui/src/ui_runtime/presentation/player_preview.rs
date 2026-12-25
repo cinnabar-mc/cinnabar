@@ -13,6 +13,8 @@ use {super::UiPresentationRuntime, ui::IconRef};
 
 pub(super) mod cape;
 pub(super) mod controller;
+pub(super) mod dress_reuse;
+pub use dress_reuse::DressUnchanged;
 pub(in crate::ui_runtime::presentation) mod equipment;
 mod fitting;
 pub mod geometry;
@@ -34,7 +36,7 @@ impl UiPresentationRuntime {
     /// Retain the CPU quad. Only exact current-render coverage may omit it in
     /// the overlay pass; a previous completion alone cannot remove this carrier.
     pub fn cpu_empty_hand_fallback(&self) -> Option<IconRef> {
-        self.hud_frame.right_hand
+        self.hud.hud_frame.right_hand
     }
 
     /// [`Self::set_player_preview_skin`] that defers a pose change while no raster showing it is
@@ -49,24 +51,25 @@ impl UiPresentationRuntime {
     ) {
         // The model sways only while a renderer shows it.
         if preview_shown {
-            self.player_preview_bob = bob_degrees(seconds);
+            self.preview.player_preview_bob = bob_degrees(seconds);
         }
-        let hands_changed = self.player_preview_raster_pose.is_none_or(|drawn| {
+        let hands_changed = self.preview.player_preview_raster_pose.is_none_or(|drawn| {
             drawn.pitch_degrees != pose.pitch_degrees || drawn.sneaking != pose.sneaking
         });
-        let wanted =
-            preview_shown || (hands_shown && hands_changed) || self.player_preview_pixels.is_none();
+        let wanted = preview_shown
+            || (hands_shown && hands_changed)
+            || self.preview.player_preview_pixels.is_none();
         // A skin change still redraws, at the pose already drawn.
-        let model = match self.player_preview_pose {
+        let model = match self.preview.player_preview_pose {
             Some(drawn) if !wanted => drawn,
             _ => pose,
         };
         // Model geometry draws the preview itself, leaving the rasters only the hands, which
         // follow the pose only while they show.
-        let raster = match self.player_preview_raster_pose {
+        let raster = match self.preview.player_preview_raster_pose {
             Some(drawn)
                 if self.gui_models.enabled
-                    && self.player_preview_pixels.is_some()
+                    && self.preview.player_preview_pixels.is_some()
                     && !(hands_shown && hands_changed) =>
             {
                 drawn
@@ -80,10 +83,12 @@ impl UiPresentationRuntime {
     pub fn set_equipment_catalog(&mut self, catalog: Option<Arc<RuntimeEquipmentCatalog>>) {
         self.gui_models.clear_selected_hands();
         self.gui_models.trim_icons.clear();
-        self.equipment_catalog = catalog;
+        self.preview.equipment_catalog = catalog;
     }
 
-    /// Dresses the model using each stack's admitted identity, grip and intrinsic shine.
+    /// Dresses the model using each stack's admitted identity, grip and intrinsic shine. Returns
+    /// whether anything a frame draws without the model changed; the model's own state advances
+    /// [`Self::player_model_revision`].
     pub fn dress_player_preview(
         &mut self,
         player_runtime: &player_state::PlayerState,
@@ -91,9 +96,14 @@ impl UiPresentationRuntime {
         world: Option<client_world::ui_read::InventoryUi<'_>>,
         input: actor_animation::AttachableAnimationInput<'_>,
         resolve: impl Fn(&protocol::NetworkItemStack) -> Option<client_world::CanonicalItemStack>,
-    ) {
-        super::dynamic_textures::observe_session(self, runtime.session_id());
-        super::publish::prepare_shield_art(player_runtime, runtime, self, world, &resolve);
+    ) -> bool {
+        let mut changed = super::dynamic_textures::observe_session(self, runtime.session_id());
+        // Held items read the session's wearable slots before this frame's dressing and capture.
+        self.gui_models
+            .trim_icons
+            .observe_session_items(runtime.session_items());
+        changed |=
+            super::publish::prepare_shield_art(player_runtime, runtime, self, world, &resolve);
         use inventory::inventory_ledger::InventoryTarget;
         let ledger = runtime.inventory_ledger(player_runtime);
         let named = |stack: Option<&protocol::NetworkItemStack>| {
@@ -169,14 +179,15 @@ impl UiPresentationRuntime {
             hands,
             owner,
         );
-        self.player_preview_gear.armor_glint = armor.each_ref().map(|worn| {
+        self.preview.player_preview_gear.armor_glint = armor.each_ref().map(|worn| {
             worn.as_ref()
                 .is_some_and(|(_, stack, item)| runtime.item_glint(stack, item.glint))
         });
         // A helmet with no armor model is a block or sprite worn on the head.
-        if self.player_preview_gear.armor[assets::ArmorSlot::Helmet as usize].is_none() {
-            self.player_preview_gear.head = armor[assets::ArmorSlot::Helmet as usize].as_ref().map(
-                |(identifier, stack, item)| PreviewHandItem {
+        if self.preview.player_preview_gear.armor[assets::ArmorSlot::Helmet as usize].is_none() {
+            self.preview.player_preview_gear.head = armor[assets::ArmorSlot::Helmet as usize]
+                .as_ref()
+                .map(|(identifier, stack, item)| PreviewHandItem {
                     shield_pattern: None,
                     grip: None,
                     glint: Some(runtime.item_glint(stack, item.glint)),
@@ -184,15 +195,24 @@ impl UiPresentationRuntime {
                     metadata: stack.metadata,
                     use_animation: item.use_animation,
                     charged_projectile: item.charged_projectile_role,
-                },
-            );
+                });
         }
+        self.note_player_model_change();
+        let textures = Arc::as_ptr(&self.images.textures);
         self.finish_trim_art();
+        // Held shields share the inventory's shield pages.
+        changed
+            | !std::ptr::eq(textures, Arc::as_ptr(&self.images.textures))
+            | self.gui_models.shield_icons.dirty()
     }
 
     /// Chooses between server-pack hand models and their ordinary item sprites in previews.
-    pub fn set_player_preview_custom_item_models(&mut self, enabled: bool) {
-        self.player_preview_gear.show_custom_item_models = enabled;
+    /// Whether the choice changed.
+    pub fn set_player_preview_custom_item_models(&mut self, enabled: bool) -> bool {
+        std::mem::replace(
+            &mut self.preview.player_preview_gear.show_custom_item_models,
+            enabled,
+        ) != enabled
     }
 
     /// Dresses armor and held items using session attachables first, then the base catalog.
@@ -216,14 +236,15 @@ impl UiPresentationRuntime {
         hands: [Option<(PreviewHandItem, bool)>; 2],
         owner: Option<PreviewEquipmentOwner<'_>>,
     ) {
+        // Gear set any other way leaves no dressing to repeat.
+        self.gui_models.dress_record = None;
         let pack = self.gui_models.pack_equipment.source.clone();
-        let base = self.equipment_catalog.clone();
-        let show_custom_item_models = self.player_preview_gear.show_custom_item_models;
-        self.gui_models.wearing_elytra = false;
+        let base = self.preview.equipment_catalog.clone();
+        let show_custom_item_models = self.preview.player_preview_gear.show_custom_item_models;
         let selected: [_; 4] = std::array::from_fn(|slot| {
             let (identifier, _, enchanted, _) = armor[slot]?;
             let mut budget = actor_animation::MAX_MOLANG_OPS_PER_ACTOR_TICK;
-            self.preview_equipment_selection.binding(
+            self.preview.preview_equipment_selection.binding(
                 base.as_deref(),
                 pack.as_deref(),
                 identifier,
@@ -253,6 +274,7 @@ impl UiPresentationRuntime {
                 Some(*texture)
             }),
         );
+        let mut elytra = None;
         let armor = std::array::from_fn(|slot| {
             let selection = selected[slot].as_ref()?;
             // A supplied image that could not fit the GUI atlas retains base artwork.
@@ -271,9 +293,9 @@ impl UiPresentationRuntime {
                 let (binding, preview, path) = resolved[slot].as_ref()?;
                 (*binding, preview.clone(), *path)
             };
-            if slot == assets::ArmorSlot::Chestplate as usize {
-                self.gui_models.wearing_elytra =
-                    binding.category == assets::EquipmentCategory::Elytra;
+            if let Some(worn) = equipment::PreviewElytra::worn(slot, binding, selection) {
+                elytra = Some(worn);
+                return None;
             }
             let (identifier, _, _, trim) = armor[slot]?;
             Some(
@@ -293,15 +315,22 @@ impl UiPresentationRuntime {
             }
             let identifier = hand.identifier.as_ref();
             let metadata = hand.metadata;
-            if let Some(sprite) = self.session_icons.sprite(identifier, metadata) {
+            if let Some(sprite) = self.images.session_icons.sprite(identifier, metadata) {
                 return Some(PreviewTexture {
-                    rgba: self.session_icons.sprite_pixels(identifier, metadata)?,
+                    rgba: self
+                        .images
+                        .session_icons
+                        .sprite_pixels(identifier, metadata)?,
                     width: sprite.width.try_into().ok()?,
                     height: sprite.height.try_into().ok()?,
                     tint: None,
                 });
             }
-            let sprite = self.icon_catalog.as_ref()?.lookup(identifier, metadata)?;
+            let sprite = self
+                .images
+                .icon_catalog
+                .as_ref()?
+                .lookup(identifier, metadata)?;
             Some(PreviewTexture {
                 rgba: Arc::clone(&sprite.rgba8),
                 width: sprite.width,
@@ -309,8 +338,9 @@ impl UiPresentationRuntime {
                 tint: None,
             })
         });
-        self.player_preview_gear = PreviewEquipment {
+        self.preview.player_preview_gear = PreviewEquipment {
             armor,
+            elytra,
             armor_glint: [false; 4],
             held,
             hands: hands.map(|hand| hand.map(|(hand, _)| hand)),
@@ -322,7 +352,8 @@ impl UiPresentationRuntime {
     /// The current model raster's RGBA pixels, empty before the first.
     #[cfg(test)]
     pub fn player_preview_raster(&self) -> Vec<u8> {
-        self.player_preview_pixels
+        self.preview
+            .player_preview_pixels
             .as_ref()
             .map_or_else(Vec::new, |rasters| rasters.preview.clone())
     }

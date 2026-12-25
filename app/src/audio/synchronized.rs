@@ -1,18 +1,17 @@
-use bevy::prelude::*;
-
-use crate::runtime::world::ClientWorld;
+use bevy::prelude::{App, IntoScheduleConfigs, MessageWriter, Res, ResMut, Update};
 use client_audio::audio_ingress::SequencedAudioEvent;
+use session_world::ClientWorld;
 
 pub(super) fn configure(app: &mut App) {
     app.add_systems(
         Update,
         drain_actor_audio
             .after(client_state::ClientFrameSet::ActorPreparation)
-            .before(crate::named_audio::drain_live_named_audio),
+            .before(super::systems::ingest_audio_events),
     );
 }
 
-fn drain_actor_audio(
+pub(crate) fn drain_actor_audio(
     mut world: ResMut<ClientWorld>,
     mut messages: MessageWriter<SequencedAudioEvent>,
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
@@ -20,7 +19,7 @@ fn drain_actor_audio(
     let _timer = profiler
         .as_deref()
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));
-    if let Some(stream) = world.stream.as_mut() {
+    if let Some(stream) = world.stream_mut() {
         client_audio::audio_ingress::drain_committed_audio(stream, |event| {
             messages.write(event);
         });

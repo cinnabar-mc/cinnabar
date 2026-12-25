@@ -11,7 +11,6 @@ fn configure_diagnostics() {
         gameplay::movement::diagnostics_config::MovementDiagnostics {
             movement_trace: diagnostics::markers::MOVEMENT_TRACE,
             teleport_ack: diagnostics::markers::TELEPORT_ACK,
-            anchor_probe: diagnostics::markers::ANCHOR_PROBE,
         },
     );
 }
@@ -194,7 +193,6 @@ impl PhysicsCollisionRegistries {
 }
 
 pub mod fault_observation;
-pub mod world_view;
 
 #[cfg(test)]
 mod local_facts_owner_tests;

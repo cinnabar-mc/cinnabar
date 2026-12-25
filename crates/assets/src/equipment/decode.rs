@@ -73,6 +73,7 @@ impl RuntimeEquipmentCatalog {
         Self {
             source_manifest_sha256: payload.source_manifest_sha256,
             entity_blob_sha256: payload.entity_blob_sha256,
+            items: item_index::ItemIndex::new(&payload.bindings),
             bindings: Arc::from(payload.bindings),
             item_use_overlays: Arc::from(payload.item_use_overlays),
             item_use: Arc::from(payload.item_use),

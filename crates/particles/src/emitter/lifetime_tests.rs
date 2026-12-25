@@ -195,7 +195,7 @@ fn bound_looping_emitter_restarts_until_owner_disappears_then_drains() {
     assert!(!system.emitters_mut()[0].done);
     let count = system.live_particles();
     assert!(count > 0);
-    system.update_bound_emitters(|_, _| None);
+    system.update_bound_emitters(|_| None);
     assert!(system.emitters_mut()[0].done);
     assert_eq!(system.live_particles(), count);
     for _ in 0..9 {
@@ -239,7 +239,7 @@ fn persistent_actor_emitter_stays_bounded_and_finishes_on_actor_removal() {
     }
     assert_eq!(system.emitter_count(), crate::system::MAX_EMITTERS);
     assert!(system.live_particles() > 0);
-    system.update_bound_emitters(|_, _| None);
+    system.update_bound_emitters(|_| None);
     assert!(system.bound_emitters().is_empty());
     assert!(system.live_particles() > 0);
     for _ in 0..9 {
@@ -267,7 +267,10 @@ fn controller_initialization_uses_emitter_values_and_runs_once_before_particles(
         initialization: Some(Arc::new(initialization)),
         queries: crate::Queries {
             actor: Some(Arc::new(std::collections::BTreeMap::from([(
-                "variant".into(),
+                crate::ActorQuery {
+                    name: "variant".into(),
+                    arguments: Box::default(),
+                },
                 3.0,
             )]))),
             ..Default::default()

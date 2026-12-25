@@ -45,6 +45,38 @@ fn the_next_block_starts_on_the_destroy_deadline_tick() {
     );
 }
 
+/// Standing on the ground reports a downward velocity but no displacement, so a held
+/// Creative destroy waits out only the delay instead of a block of travel.
+#[test]
+fn standing_still_mines_with_the_displacement_not_the_velocity() {
+    let mut ticker = crate::test_support::survival_mining::ticker_with_ticks(0);
+    let mut standing = crate::test_support::survival_mining::completed(101);
+    standing.velocity = [0.0, -0.0784, 0.0];
+    ticker.enqueue_completed_physics(standing).unwrap();
+    let ticks = ticker.unstepped_interaction_ticks(None);
+    assert_eq!(ticks.len(), 1);
+    assert_eq!(ticks[0].1.moved, 0.0, "standing still moves nowhere");
+
+    let instant = |position| DestroyTarget {
+        instant: true,
+        ..target(position, "minecraft:stone", None)
+    };
+    let mut machine = DestroyMachine::default();
+    held(&mut machine, &instant([0, 0, 0]), Server);
+    let next = instant([0, -1, 0]);
+    let repeated = (1u32..=40)
+        .find(|_| {
+            !machine
+                .step(DestroyInput::Held(Some(&next)), ticks[0].1, Server)
+                .is_empty()
+        })
+        .expect("the held Creative destroy repeats");
+    assert_eq!(
+        simulation_clock::TICK_DURATION * (repeated - 1),
+        DESTROY_DELAY
+    );
+}
+
 /// A tick that lands still mines at the airborne rate: its destroy step precedes movement.
 #[test]
 fn a_landing_tick_mines_at_the_airborne_rate() {
@@ -56,4 +88,70 @@ fn a_landing_tick_mines_at_the_airborne_rate() {
     let ticks = ticker.unstepped_interaction_ticks(None);
     assert_eq!(ticks.len(), 1);
     assert!(!ticks[0].1.on_ground, "the landing tick mines airborne");
+}
+
+/// The block is gone before the tick that finishes it moves, and that tick carries the break.
+#[test]
+fn a_held_break_precedes_the_movement_of_its_tick() {
+    let mut mining = SurvivalMiningRuntime::default();
+    let mut ticker = crate::test_support::survival_mining::ticker_with_ticks(0);
+    let dirt = target([0, 0, 0], "minecraft:dirt", None);
+    let input = DestroyInput::Held(Some(&dirt));
+    let mut tick = 100;
+    let broken = loop {
+        tick += 1;
+        assert!(tick < 200, "the block never broke");
+        let broken = mining.predict_held(&ticker, input, true, Server);
+        ticker
+            .enqueue_completed_physics(crate::test_support::survival_mining::completed(tick))
+            .unwrap();
+        let mut late = Vec::new();
+        mining.step_ticks(
+            &mut ticker,
+            input,
+            Server,
+            |_| {},
+            |_, _| None,
+            |position| late.push(position),
+        );
+        assert_eq!(
+            late,
+            [] as [[i32; 3]; 0],
+            "tick {tick} moved before its break"
+        );
+        if broken.is_some() {
+            break broken;
+        }
+    };
+    assert_eq!(broken, Some([0, 0, 0]));
+    let mut carried = Vec::new();
+    crate::movement::flush_player_auth_inputs(
+        &mut ticker,
+        crate::movement::OUTBOX_CAPACITY,
+        Some(crate::test_support::survival_mining::evidence()),
+        |_, packet| {
+            carried.push(packet);
+            Ok::<_, ()>(())
+        },
+    )
+    .unwrap();
+    let carrier = carried.last().unwrap();
+    let sample = protocol::player_auth_input_trace_sample(carrier).unwrap();
+    assert_eq!(sample.tick, tick);
+    let breaks = protocol::test_support::packets::predicted_block_breaks(carrier);
+    assert_eq!(breaks, [[0, 0, 0]]);
+}
+
+/// A click after the frame's tick breaks for the next tick, the first to move without the block.
+#[test]
+fn an_instant_press_after_a_tick_rides_the_next_one() {
+    let mut mining = SurvivalMiningRuntime::default();
+    let ticker = crate::test_support::survival_mining::ticker_with_ticks(1);
+    let block = DestroyTarget {
+        instant: true,
+        ..target([0, 0, 0], "minecraft:stone", None)
+    };
+    let (tick, payload) = mining.predict_press(&ticker, &block, Server).unwrap();
+    assert_eq!(tick, 102);
+    assert_eq!(payload.broken, Some([0, 0, 0]));
 }

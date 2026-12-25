@@ -145,7 +145,7 @@ fn fixture_export_preserves_bytes_and_existing_evidence() {
     export(&path).unwrap();
     assert_eq!(
         format!("{:x}", Sha256::digest(capture())),
-        "3bdfe0ce5b964051e551325ab3a979c0d0e484d53ae2499527f2119e69e3f921"
+        "e534332db462a04b40dd1848486c3f4a9b1db3d75644dbd1c32bbff8e350045b"
     );
     assert_eq!(std::fs::read(&path).unwrap(), capture());
     assert_eq!(

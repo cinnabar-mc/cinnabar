@@ -13,12 +13,33 @@ pub(super) const EXPERIENCE_HOLD_MILLIS: u64 = 5_000;
 pub(super) struct LocatorState {
     players: BTreeMap<i64, ([f32; 3], i32)>,
     waypoints: BTreeMap<uuid::Uuid, LocatorWaypointUpdate>,
-    actor_positions: BTreeMap<i64, ([f32; 3], i32)>,
+    /// World sequence of the last dimension change.
+    dimension_epoch: u64,
     experience_until: u64,
     pub skipped: u64,
 }
 
 impl LocatorState {
+    /// Applies one packet's events, dropping player locations sent before the last dimension
+    /// change.
+    pub fn apply_packet(&mut self, sequence: u64, events: Vec<LocatorEvent>) {
+        let left_dimension = sequence < self.dimension_epoch;
+        for event in events {
+            if !(left_dimension && matches!(event, LocatorEvent::Player { .. })) {
+                self.apply(event);
+            }
+        }
+    }
+
+    /// Hides every player location at a new dimension change. Vanilla leaves waypoints to the
+    /// server, which hides them itself.
+    fn synchronize_epoch(&mut self, dimension_epoch: u64) {
+        if self.dimension_epoch != dimension_epoch {
+            self.dimension_epoch = dimension_epoch;
+            self.players.clear();
+        }
+    }
+
     /// Applies partial waypoint updates and removals without synthesizing hidden players.
     pub fn apply(&mut self, event: LocatorEvent) {
         match event {
@@ -34,10 +55,14 @@ impl LocatorState {
                 position: Some(position),
                 dimension,
             } => {
-                if position.iter().all(|value| value.is_finite()) {
-                    self.players.insert(actor_unique_id, (position, dimension));
-                } else {
+                let has_waypoint = self
+                    .waypoints
+                    .values()
+                    .any(|point| point.actor_unique_id == Some(actor_unique_id));
+                if !position.iter().all(|value| value.is_finite()) {
                     self.skipped = self.skipped.saturating_add(1);
+                } else if !has_waypoint {
+                    self.players.insert(actor_unique_id, (position, dimension));
                 }
             }
             LocatorEvent::Waypoint {
@@ -53,10 +78,13 @@ impl LocatorState {
                 self.skipped = self
                     .skipped
                     .saturating_add(u64::from(update.skipped_fields));
-                let target = self.waypoints.entry(id).or_default();
                 if replace {
-                    *target = LocatorWaypointUpdate::default();
+                    self.waypoints.insert(id, LocatorWaypointUpdate::default());
                 }
+                // Vanilla ignores updates to a waypoint that was never added or is already removed.
+                let Some(target) = self.waypoints.get_mut(&id) else {
+                    return;
+                };
                 macro_rules! merge { ($($field:ident),+) => {$(
                     if update.$field.is_some() { target.$field = update.$field; }
                 )+}; }
@@ -81,6 +109,10 @@ impl LocatorState {
                         self.skipped = self.skipped.saturating_add(1);
                     }
                 }
+                // Official servers also send this player's location, updated less often.
+                if let Some(actor_unique_id) = target.actor_unique_id {
+                    self.players.remove(&actor_unique_id);
+                }
             }
         }
     }
@@ -90,47 +122,54 @@ impl LocatorState {
         self.experience_until = now.saturating_add(EXPERIENCE_HOLD_MILLIS);
     }
 
-    /// Samples only actors explicitly authorized by the server's waypoint updates.
+    /// Moves waypoints to the live actors the server lets the client track. One whose actor does
+    /// not resolve keeps its last position. Whether any position changed.
     pub fn observe_actors(
         &mut self,
         dimension: i32,
         mut resolve: impl FnMut(i64) -> Option<[f32; 3]>,
-    ) {
-        self.actor_positions.clear();
-        for point in self.waypoints.values().filter(|point| {
+    ) -> bool {
+        let mut changed = false;
+        for point in self.waypoints.values_mut().filter(|point| {
             point.visible != Some(false) && point.client_position_authority == Some(true)
         }) {
-            if let Some(id) = point.actor_unique_id
-                && let Some(position) = resolve(id)
+            if let Some(position) = point.actor_unique_id.and_then(&mut resolve)
                 && position.iter().all(|value| value.is_finite())
             {
-                self.actor_positions.insert(id, (position, dimension));
+                let live = Some((position, dimension));
+                changed |= point.position != live;
+                point.position = live;
             }
         }
+        changed
     }
 
-    /// Resolves client-position authority before falling back to a supplied server position.
-    fn waypoint_position(&self, point: &LocatorWaypointUpdate) -> Option<([f32; 3], i32)> {
-        if point.client_position_authority == Some(true)
-            && let Some(position) = point
-                .actor_unique_id
-                .and_then(|id| self.actor_positions.get(&id))
-        {
-            return Some(*position);
-        }
-        point.position
-    }
-
-    /// Whether any received location belongs on the current dimension's locator.
+    /// Whether the locator bar shows in `dimension` at `now`.
+    #[cfg(test)]
     pub fn visible(&self, dimension: i32, now: u64) -> bool {
-        now >= self.experience_until
-            && (self.players.values().any(|(_, dim)| *dim == dimension)
-                || self.waypoints.values().any(|point| {
-                    point.visible != Some(false)
-                        && self
-                            .waypoint_position(point)
-                            .is_some_and(|(_, dim)| dim == dimension)
-                }))
+        self.visible_at(
+            dimension,
+            &super::presentation::frame_clock::FrameClock::new(now),
+        )
+    }
+
+    /// Whether any received location belongs on the current dimension's locator, at a frame
+    /// build's clock, which records when the answer changes.
+    pub fn visible_at(
+        &self,
+        dimension: i32,
+        clock: &super::presentation::frame_clock::FrameClock,
+    ) -> bool {
+        self.has_markers(dimension) && !clock.before(self.experience_until)
+    }
+
+    /// Whether `dimension` has markers, including ones an experience change covers for now.
+    fn has_markers(&self, dimension: i32) -> bool {
+        self.players.values().any(|(_, dim)| *dim == dimension)
+            || self.waypoints.values().any(|point| {
+                point.visible != Some(false)
+                    && point.position.is_some_and(|(_, dim)| dim == dimension)
+            })
     }
 
     /// Captures only explicitly supplied locations; ordinary actor observations do not reveal players.
@@ -148,7 +187,7 @@ impl LocatorState {
             })
             .collect();
         markers.extend(self.waypoints.values().filter_map(|point| {
-            let (position, dim) = self.waypoint_position(point)?;
+            let (position, dim) = point.position?;
             (point.visible != Some(false) && dim == dimension).then(|| LocatorMarker {
                 position,
                 color: point.color.unwrap_or([255; 4]),
@@ -161,13 +200,38 @@ impl LocatorState {
 }
 
 impl super::UiRuntime {
+    /// The view from `camera`, sampled only while `dimension` has markers to project, so other
+    /// camera motion changes no HUD input. Call after [`Self::observe_locator_actors`].
+    pub fn locator_view(
+        &self,
+        dimension: i32,
+        camera: impl FnOnce() -> Option<LocatorView>,
+    ) -> Option<LocatorView> {
+        self.session
+            .locator
+            .has_markers(dimension)
+            .then(camera)
+            .flatten()
+    }
+
+    /// Whether [`Self::synchronize_locator_epoch`] with `dimension_epoch` would change nothing.
+    pub fn locator_epoch_synchronized(&self, dimension_epoch: u64) -> bool {
+        self.session.locator.dimension_epoch == dimension_epoch
+    }
+
+    /// Hides player locations from before the dimension change at `dimension_epoch`. Call before
+    /// applying the UI events drained with it.
+    pub fn synchronize_locator_epoch(&mut self, dimension_epoch: u64) {
+        self.session.locator.synchronize_epoch(dimension_epoch);
+    }
+
     /// Updates explicitly tracked waypoint actors from the current presentation sample.
     pub fn observe_locator_actors(
         &mut self,
         dimension: i32,
         resolve: impl FnMut(i64) -> Option<[f32; 3]>,
-    ) {
-        self.session.locator.observe_actors(dimension, resolve);
+    ) -> bool {
+        self.session.locator.observe_actors(dimension, resolve)
     }
 }
 

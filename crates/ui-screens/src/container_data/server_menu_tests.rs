@@ -128,3 +128,38 @@ fn classic_trade_selection_keeps_an_occupied_second_payment_slot_visible() {
         );
     }
 }
+
+#[test]
+fn virtual_container_collection_matches_admitted_slot_count() {
+    let mut source = super::banner_tests::loom_fixture();
+    let kind = crate::container_kinds::window_kind(WindowKind::VirtualContainer)
+        .expect("virtual container kind");
+    assert_eq!(
+        kind.screen,
+        json_ui::vanilla::Reference::VirtualContainerVirtualContainerScreen.as_str()
+    );
+    let collection = json_ui::vanilla::Collection::VirtualContainerItems.as_str();
+    let capacity = kind.collections[0].1.len();
+    assert_eq!(capacity, protocol::MAX_VIRTUAL_CONTAINER_SLOTS);
+    for (session_id, count) in [1usize, 9, 10, 27, 45, 54].into_iter().enumerate() {
+        source
+            .player
+            .inventory
+            .ledger_mut()
+            .apply(&protocol::InventoryEvent::VirtualOpen(
+                protocol::VirtualContainerOpenEvent {
+                    container: protocol::ContainerIdentity::window(3),
+                    session_id: (session_id + 1) as u64,
+                    title: std::sync::Arc::from("Virtual Shop"),
+                    slots: vec![protocol::NetworkItemStack::empty(); count].into(),
+                },
+            ));
+        let shown = collection_len(&source.player, collection, capacity);
+        assert_eq!(shown, count);
+        assert_eq!(
+            kind.cell(collection, shown - 1),
+            Some(crate::container_kinds::Cell::Storage((count - 1) as u16))
+        );
+    }
+    assert_eq!(kind.cell(collection, capacity), None);
+}

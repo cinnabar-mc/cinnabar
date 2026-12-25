@@ -215,6 +215,10 @@ fn duplicate_admission_preserves_an_already_current_guests_state() {
     apply(&mut world, vec![entry.clone()], vec![change(first)]);
     {
         let mut runtime = world.resource_mut::<ModRuntime>();
+        // A wall-clock budget could suspend the guest's callback on a slow runner.
+        runtime
+            .hosts
+            .use_scheduling_clock(|| std::time::Duration::ZERO);
         runtime.hosts.begin_frame();
         runtime.hosts.host_mut(0).frame(true).unwrap();
     }

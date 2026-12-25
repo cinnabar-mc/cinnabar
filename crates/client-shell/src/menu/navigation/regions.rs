@@ -322,14 +322,19 @@ impl MenuRuntime {
         axis: SettingsFocusAxis,
         direction: i32,
     ) -> bool {
-        if self.navigation_focus.regions.screen != Some(self.screen) {
+        if self.nav.navigation_focus.regions.screen != Some(self.nav.screen) {
             return false;
         }
         let actions = self.focus_actions();
-        let Some(current) = actions.get(self.focused).copied() else {
+        let Some(current) = actions.get(self.nav.focused).copied() else {
             return false;
         };
-        let next = match self.navigation_focus.regions.step(current, axis, direction) {
+        let next = match self
+            .nav
+            .navigation_focus
+            .regions
+            .step(current, axis, direction)
+        {
             Step::Pass => return false,
             Step::Hold => return true,
             Step::Move(next) => next,
@@ -338,9 +343,9 @@ impl MenuRuntime {
             .iter()
             .position(|action| same_control(*action, next))
         {
-            self.focused = index;
-            self.field = None;
-            self.navigation_focus.record_input(Some(next));
+            self.nav.focused = index;
+            self.text.field = None;
+            self.nav.navigation_focus.record_input(Some(next));
         }
         true
     }

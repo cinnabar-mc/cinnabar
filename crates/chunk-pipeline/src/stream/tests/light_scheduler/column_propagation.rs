@@ -13,13 +13,14 @@ fn original_column_lighting_waits_for_the_loaded_three_by_three_context() {
                 .insert(ChunkKey::new(1, key.x + dx, key.z + dz));
         }
     }
-    stream.loaded_columns.insert(key.chunk());
+    stream.residency.loaded_columns.insert(key.chunk());
     stream.mark_changed(key, Instant::now());
 
     assert_eq!(stream.dispatch_light_jobs([72.0, 8.0, 104.0], 1), 0);
     for dx in -1..=1 {
         for dz in -1..=1 {
             stream
+                .residency
                 .loaded_columns
                 .insert(ChunkKey::new(1, key.x + dx, key.z + dz));
         }
@@ -34,7 +35,7 @@ fn original_column_lighting_treats_unrequested_neighbours_as_the_view_boundary()
     let key = SubChunkKey::new(1, 4, 0, 6);
     stream.record_known_air(key);
     stream.publisher.required_columns.insert(key.chunk());
-    stream.loaded_columns.insert(key.chunk());
+    stream.residency.loaded_columns.insert(key.chunk());
     stream.mark_changed(key, Instant::now());
 
     assert_eq!(stream.dispatch_light_jobs([72.0, 8.0, 104.0], 1), 1);
@@ -70,7 +71,7 @@ fn limited_empty_column_propagates_direct_sky_into_the_mesh_light_sidecar() {
             .get(LightChannel::Sky, 0, 0, 0),
         Some(15)
     );
-    assert!(stream.lighting.direct_sky[&bottom].mask.get(0, 0, 0));
+    assert!(stream.lighting.sections.sky(bottom).mask.get(0, 0, 0));
     let halo = stream
         .mesh_light_halo(bottom)
         .expect("settled implicit air exposes a current mesh-light sidecar");
@@ -95,7 +96,7 @@ fn nether_and_end_never_seed_sky() {
                 .get(LightChannel::Sky, 0, 15, 0),
             Some(0)
         );
-        assert!(!stream.lighting.direct_sky[&key].mask.get(0, 15, 0));
+        assert!(!stream.lighting.sections.sky(key).mask.get(0, 15, 0));
     }
 }
 
@@ -124,7 +125,7 @@ fn mixed_vertical_batches_propagate_emission_into_air_above() {
             .authority
             .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
             .unwrap();
-        stream.resident.insert(emitter);
+        stream.residency.resident.insert(emitter);
         stream.record_known_air(middle);
         stream.record_known_air(top);
         stream.mark_light_changed_sources([emitter, middle, top]);
@@ -143,6 +144,6 @@ fn mixed_vertical_batches_propagate_emission_into_air_above() {
             Some(expected_sky),
             "dimension {dimension}"
         );
-        assert!(stream.lighting.waiters.is_empty());
+        assert!(stream.lighting.waiters.inputs().is_empty());
     }
 }

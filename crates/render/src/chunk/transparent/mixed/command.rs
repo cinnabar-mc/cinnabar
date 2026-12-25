@@ -5,11 +5,7 @@ use render_scene::TransparentSortMetrics;
 
 pub(in crate::chunk) type DrawMixedTerrainCommands = crate::gpu_timing::GpuDrawSpan<
     { render_scene::RuntimeStage::GpuTerrainTransparent as usize },
-    (
-        crate::lighting::SetWorldLightmap,
-        crate::enhanced::SetEnhancedViewBindGroup<2>,
-        DrawMixedTerrain,
-    ),
+    (crate::lighting::SetWorldLightmap, DrawMixedTerrain),
 >;
 
 pub(in crate::chunk) struct DrawMixedTerrain;

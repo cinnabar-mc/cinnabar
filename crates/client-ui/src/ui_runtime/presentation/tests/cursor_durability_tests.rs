@@ -1,4 +1,4 @@
-//! A picked-up stack keeps its corrected wear in publication and both inventory painters.
+//! A picked-up stack keeps its corrected wear in publication and on the drawn inventory.
 
 use super::*;
 use crate::ui_runtime::presentation::publish::capture_hud_frame;
@@ -113,7 +113,7 @@ fn cursor_durability_follows_predicted_pickup_and_server_corrections() {
             runtime,
             presentation,
             Some(stream.authority().inventory_ui()),
-            semantic_input::PerspectiveMode::FirstPerson,
+            true,
             0,
             Default::default(),
         );

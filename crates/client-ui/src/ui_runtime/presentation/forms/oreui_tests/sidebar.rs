@@ -15,7 +15,7 @@ fn section_index(name: &str) -> u8 {
 
 fn presentation() -> (UiPresentationRuntime, u16) {
     let mut runtime = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let page = runtime.textures.dynamic_start() as u16 + 1;
+    let page = runtime.images.textures.dynamic_start() as u16 + 1;
     runtime
         .enable_oreui_originals(oreui::test_support::settings_icon_images())
         .unwrap();
@@ -33,7 +33,7 @@ fn frame(
     view.settings.section = section;
     let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), Some(2));
     let (mut nodes, mut next) = (Vec::new(), 1);
-    runtime.menu_seconds = seconds;
+    runtime.set_menu_seconds(seconds);
     runtime
         .append_oreui_screen(
             &view,

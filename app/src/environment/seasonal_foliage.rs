@@ -4,14 +4,14 @@ use bevy::prelude::{Res, ResMut};
 use client_presentation::environment::weather::WeatherTickFrame;
 use render_scene::ChunkBiomeTints;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 pub(crate) fn update_seasonal_foliage(
     ticks: Res<WeatherTickFrame>,
     mut client_world: ResMut<ClientWorld>,
     mut active: ResMut<ChunkBiomeTints>,
 ) {
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     if ticks.dimension != stream.current_dimension() {

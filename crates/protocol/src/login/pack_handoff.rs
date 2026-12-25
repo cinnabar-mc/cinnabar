@@ -2,6 +2,8 @@
 
 use zeroize::Zeroize;
 
+use crate::session_wire::HandoffArchive;
+
 /// A content-encryption key retained only while its archive is in memory; zeroed on drop.
 pub struct ResourcePackContentKey(Vec<u8>);
 
@@ -24,7 +26,7 @@ pub struct ResourcePackArchive {
     pub pack_id: uuid::Uuid,
     pub version: String,
     pub sub_pack_name: String,
-    pub archive: Vec<u8>,
+    pub archive: HandoffArchive,
     pub content_key: ResourcePackContentKey,
 }
 
@@ -34,7 +36,7 @@ impl ResourcePackArchive {
         pack_id: uuid::Uuid,
         version: String,
         sub_pack_name: String,
-        archive: Vec<u8>,
+        archive: impl Into<HandoffArchive>,
     ) -> Self {
         Self::with_content_key(pack_id, version, sub_pack_name, archive, Vec::new())
     }
@@ -44,14 +46,14 @@ impl ResourcePackArchive {
         pack_id: uuid::Uuid,
         version: String,
         sub_pack_name: String,
-        archive: Vec<u8>,
+        archive: impl Into<HandoffArchive>,
         key: Vec<u8>,
     ) -> Self {
         Self {
             pack_id,
             version,
             sub_pack_name,
-            archive,
+            archive: archive.into(),
             content_key: ResourcePackContentKey(key),
         }
     }

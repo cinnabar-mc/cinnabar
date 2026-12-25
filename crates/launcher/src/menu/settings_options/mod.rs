@@ -7,6 +7,7 @@ pub mod command_macros;
 pub mod control_bindings;
 pub mod definitions;
 pub mod emotes;
+mod favorites;
 pub mod graphics_api;
 mod input_placeholders;
 pub mod keybindings;
@@ -20,6 +21,7 @@ pub mod reset;
 pub mod runtime;
 pub mod touch_control_mode;
 pub mod touch_layout;
+pub mod transfer;
 pub mod video_presets;
 pub use chat::{CHAT_INPUT_OPTION, CHAT_POSITION_OPTION};
 pub use reset::SettingsGroup;
@@ -39,7 +41,7 @@ pub use command_macros::{
     COMMAND_MACRO_COUNT, MAX_COMMAND_MACRO_BYTES, macro_message, macro_row, macro_row_index,
     macro_title,
 };
-pub use control_bindings::{GAMEPAD_OFFSET, control_emoticon, gamepad_icon};
+pub use control_bindings::{GAMEPAD_OFFSET, control_emoticon};
 pub use definitions::{
     ANIMATION_CHOICES, ANIMATIONS_OPTION, AUTO_UPDATE_OPTION, BEDROCK_HOTBAR_OPTION,
     CINNABAR_VISIBILITY_OPTION, DISCORD_ALLOW_JOINS_OPTION, DISCORD_PARTY_SIZE_OPTION,
@@ -58,7 +60,7 @@ pub use keybindings::{
     PLAYER_LIST_KEY, custom_key_label, key_name,
 };
 pub use persistence::{SETTINGS_FILE, SETTINGS_SCHEMA};
-pub use runtime::{frame_rate_label, frame_rate_limit};
+pub use runtime::{frame_rate_label, frame_rate_limit, full_detail_label};
 
 /// Persisted toggle shared by the new UI's sizing and settings controls.
 pub const EXTRA_LARGE_UI: &str = SettingId::GuiAccessibilityScaling.name();
@@ -87,12 +89,17 @@ pub struct SettingsOptions {
     #[serde(default = "persistence::legacy_schema")]
     schema: u32,
     values: BTreeMap<String, i32>,
+    #[serde(skip_serializing_if = "favorites::Favorites::is_empty")]
+    favorites: favorites::Favorites,
     /// Increments on Graphics API selections so choosing Auto can reset crash recovery.
     graphics_api_revision: u64,
     #[serde(skip)]
     anti_aliasing_support: ui::AntiAliasingSupport,
     #[serde(skip)]
     render_distance_defaults: ui::RenderDistanceDefaults,
+    /// The device and window's world resolution; `None` means the platform default.
+    #[serde(skip)]
+    render_resolution_default: Option<u8>,
     keys: BTreeMap<String, u16>,
     /// Layout labels observed this session, independent of persisted bindings.
     #[serde(skip)]
@@ -104,6 +111,8 @@ pub struct SettingsOptions {
     emote_slots: Option<[Option<String>; EMOTE_SLOT_COUNT]>,
     server_list: super::server_list::ServerListPreferences,
     touch_layout: touch_layout::TouchLayout,
+    #[serde(skip)]
+    detected_hardware: video_presets::DetectedHardware,
 }
 
 impl Default for SettingsOptions {
@@ -111,9 +120,11 @@ impl Default for SettingsOptions {
         Self {
             schema: SETTINGS_SCHEMA,
             values: BTreeMap::new(),
+            favorites: Default::default(),
             graphics_api_revision: 0,
             anti_aliasing_support: ui::AntiAliasingSupport::default(),
             render_distance_defaults: ui::RenderDistanceDefaults::default(),
+            render_resolution_default: None,
             keys: BTreeMap::new(),
             key_labels: BTreeMap::new(),
             language: None,
@@ -121,6 +132,7 @@ impl Default for SettingsOptions {
             emote_slots: None,
             server_list: super::server_list::ServerListPreferences::default(),
             touch_layout: Default::default(),
+            detected_hardware: Default::default(),
         }
     }
 }
@@ -165,6 +177,14 @@ impl SettingsOptions {
         self.server_list.apply(action)
     }
 
+    /// Toggles a featured or creator server without changing the catalog order.
+    pub fn toggle_catalog_pin(&mut self, address: &str) {
+        let pins = &mut self.server_list.pinned_catalog;
+        if !pins.remove(address) {
+            pins.insert(address.to_owned());
+        }
+    }
+
     pub fn exact_server_ping(&self) -> bool {
         self.value(SettingId::ShowExactServerPing) != 0
     }
@@ -199,11 +219,7 @@ impl SettingsOptions {
         let Some(definition) = SETTINGS_OPTIONS.get(index) else {
             return 0;
         };
-        let value = self
-            .values
-            .get(definition.name)
-            .copied()
-            .unwrap_or_else(|| self.option_default(definition));
+        let value = self.saved_or_default(definition);
         if definition.id == SettingId::GraphicsApi
             && !graphics_api::visible(value as usize, crate::graphics_backend::Platform::current())
         {
@@ -216,6 +232,14 @@ impl SettingsOptions {
         }
     }
 
+    /// Returns the saved choice before device limits, or the live default without one.
+    fn saved_or_default(&self, definition: &SettingDefinition) -> i32 {
+        self.values
+            .get(definition.name)
+            .copied()
+            .unwrap_or_else(|| self.option_default(definition))
+    }
+
     /// Reads a registered runtime setting without a fallible name lookup.
     ///
     /// ```compile_fail
@@ -226,7 +250,8 @@ impl SettingsOptions {
         self.get(id.index())
     }
 
-    /// Validates and snaps a UI or persisted value to its declared range.
+    /// Saves a choice snapped to its declared range and returns whether the saved choice changed.
+    /// A choice equal to the current default is saved too, so it outlives a change of default.
     pub fn set(&mut self, index: usize, value: i32) -> bool {
         let Some(definition) = SETTINGS_OPTIONS.get(index) else {
             return false;
@@ -244,27 +269,12 @@ impl SettingsOptions {
         } else {
             value
         };
+        let changed = self.values.insert(definition.name.to_owned(), value) != Some(value);
         if definition.id == SettingId::GraphicsApi {
             self.graphics_api_revision = self.graphics_api_revision.wrapping_add(1);
-            self.values.insert(definition.name.to_owned(), value);
             return true;
         }
-        if self
-            .values
-            .get(definition.name)
-            .copied()
-            .unwrap_or_else(|| self.option_default(definition))
-            == value
-            && (self.values.contains_key(definition.name)
-                || !matches!(
-                    definition.id,
-                    SettingId::RenderDistance | SettingId::RenderResolution
-                ))
-        {
-            return false;
-        }
-        self.values.insert(definition.name.to_owned(), value);
-        true
+        changed
     }
 }
 

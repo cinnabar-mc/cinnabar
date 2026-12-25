@@ -1,6 +1,7 @@
 //! Immutable skin models shared across actors with identical admitted appearance sources.
+use hashbrown::HashMap;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     hash::{BuildHasher, Hash, Hasher},
     sync::{Arc, Mutex, PoisonError},
 };
@@ -8,7 +9,13 @@ use std::{
 use assets::{RuntimeEntityAssets, SkinGeometry, parse_skin_geometry};
 use render_api::SkinGeometrySource;
 
-use super::super::{BoneTransform, RuntimeBone, compose_pose, skeleton, skin_layers};
+use super::{
+    super::{BoneTransform, RuntimeBone, compose_pose, skeleton, skin_layers},
+    clips::SkinAliases,
+};
+
+/// A source's model, whether the source was rejected, and the animations it replaces.
+pub(crate) type Outcome = (Option<Arc<PreparedSkin>>, bool, SkinAliases);
 
 #[derive(Debug)]
 pub(crate) struct PreparedSkin {
@@ -62,7 +69,7 @@ impl Hash for SourceKey {
 /// Session-local immutable preparation; each actor retains its own driver map and pose history.
 #[derive(Debug, Default)]
 pub(crate) struct SkinPreparationCache {
-    entries: HashMap<SourceKey, (Option<Arc<PreparedSkin>>, bool)>,
+    entries: HashMap<SourceKey, Outcome>,
     order: VecDeque<SourceKey>,
     source_bytes: usize,
     mesh_bytes: usize,
@@ -79,7 +86,7 @@ impl SkinPreparationCache {
         cache: &Mutex<Self>,
         source: &Arc<SkinGeometrySource>,
         assets: &RuntimeEntityAssets,
-    ) -> (Option<Arc<PreparedSkin>>, bool) {
+    ) -> Outcome {
         let lock = || cache.lock().unwrap_or_else(PoisonError::into_inner);
         let hasher = lock().entries.hasher().clone();
         let mut hash = hasher.build_hasher();
@@ -109,11 +116,7 @@ impl SkinPreparationCache {
     }
 
     /// Shares successful and rejected preparation without retaining more source bytes than actor admission.
-    fn insert(
-        &mut self,
-        key: SourceKey,
-        prepared: (Option<Arc<PreparedSkin>>, bool),
-    ) -> (Option<Arc<PreparedSkin>>, bool) {
+    fn insert(&mut self, key: SourceKey, prepared: Outcome) -> Outcome {
         // An overlapping batch may have prepared equal content first; keep sharing its result.
         if let Some(existing) = self.entries.get(&key) {
             return existing.clone();
@@ -136,7 +139,7 @@ impl SkinPreparationCache {
                 break;
             };
             self.source_bytes -= oldest.source.byte_len();
-            if let Some((Some(prepared), _)) = self.entries.remove(&oldest) {
+            if let Some((Some(prepared), ..)) = self.entries.remove(&oldest) {
                 self.mesh_bytes -= prepared.mesh_bytes();
             }
         }
@@ -153,8 +156,15 @@ pub(super) fn uses_catalog_model(source: &SkinGeometrySource) -> bool {
     source.animations.is_empty() && matches!(source.geometry_data.trim(), "" | "null")
 }
 
+/// Reads everything a source's skin changes about its wearer.
+fn prepare(source: &SkinGeometrySource, assets: &RuntimeEntityAssets) -> Outcome {
+    let (model, rejected) = prepare_model(source, assets);
+    let aliases = assets::skin_animations(&source.resource_patch);
+    (model, rejected, aliases.into())
+}
+
 /// Resolves a source against the store's immutable vanilla catalog and composes its rest pose once.
-fn prepare(
+fn prepare_model(
     source: &SkinGeometrySource,
     assets: &RuntimeEntityAssets,
 ) -> (Option<Arc<PreparedSkin>>, bool) {

@@ -2,6 +2,7 @@ use thiserror::Error;
 
 use crate::{
     BLOCKS_PER_SUB_CHUNK, LightChannel, LightStorageError, LightStoreSnapshot, SubChunkKey,
+    SubChunkLight,
 };
 
 #[cfg(test)]
@@ -14,6 +15,16 @@ thread_local! {
 pub(super) fn take_dense_index_calls() -> usize {
     DENSE_INDEX_CALLS.replace(0)
 }
+
+/// Offsets to the six face neighbours: each axis' lower side, then its upper.
+pub(super) const NEIGHBOURS: [[i32; 3]; 6] = [
+    [-1, 0, 0],
+    [1, 0, 0],
+    [0, -1, 0],
+    [0, 1, 0],
+    [0, 0, -1],
+    [0, 0, 1],
+];
 
 /// Global block coordinate used by the dependency-free light solver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -109,6 +120,12 @@ pub trait LightBlockAccess {
         self.sample(position) != LightBlockSample::Unknown
     }
 
+    /// Whether every block of sub-chunk `key` is known or none is, as [`Self::is_known`] would
+    /// answer for each. Sources that cannot tell for a whole section return `None`.
+    fn is_section_known(&self, _key: SubChunkKey) -> Option<bool> {
+        None
+    }
+
     /// Explicit sky seed at this coordinate. Unknown cells are always ignored.
     fn sky_seed(&self, _position: BlockPos) -> u8 {
         0
@@ -202,54 +219,12 @@ impl LightBounds {
     }
 
     /// Every cell in dense order: `x` outermost, then `y`, then `z`.
-    pub(super) fn positions(self) -> Positions {
-        Positions {
-            bounds: self,
-            next: Some(self.min),
-            surface_only: false,
-        }
-    }
-
-    /// The cells on the bounds' six faces, in the same dense order as [`Self::positions`].
-    pub(super) fn surface_positions(self) -> Positions {
-        Positions {
-            bounds: self,
-            next: Some(self.min),
-            surface_only: true,
-        }
-    }
-}
-
-/// Walks validated bounds in dense order, optionally skipping interior cells.
-pub(super) struct Positions {
-    bounds: LightBounds,
-    next: Option<BlockPos>,
-    surface_only: bool,
-}
-
-impl Iterator for Positions {
-    type Item = BlockPos;
-
-    #[inline]
-    fn next(&mut self) -> Option<BlockPos> {
-        let current = self.next?;
-        let (min, max) = (self.bounds.min, self.bounds.max);
-        let interior_row = self.surface_only
-            && current.x != min.x
-            && current.x != max.x
-            && current.y != min.y
-            && current.y != max.y;
-        self.next = if current.z < max.z {
-            let z = if interior_row { max.z } else { current.z + 1 };
-            Some(BlockPos::new(current.x, current.y, z))
-        } else if current.y < max.y {
-            Some(BlockPos::new(current.x, current.y + 1, min.z))
-        } else if current.x < max.x {
-            Some(BlockPos::new(current.x + 1, min.y, min.z))
-        } else {
-            None
-        };
-        Some(current)
+    #[cfg(test)]
+    pub(super) fn positions(self) -> impl Iterator<Item = BlockPos> {
+        (self.min.x..=self.max.x).flat_map(move |x| {
+            (self.min.y..=self.max.y)
+                .flat_map(move |y| (self.min.z..=self.max.z).map(move |z| BlockPos::new(x, y, z)))
+        })
     }
 }
 
@@ -331,6 +306,50 @@ impl BoundaryLightSample {
     }
 }
 
+/// One sub-chunk's [`LightReadAccess::boundary_light`] answers, resolved together.
+#[derive(Debug, Clone, Copy)]
+pub enum BoundaryLightSection<'a> {
+    Unknown,
+    Untrusted,
+    Trusted {
+        light: &'a SubChunkLight,
+        /// One bit per block with direct-sky provenance, indexed `x << 8 | z << 4 | y` in section
+        /// coordinates; `None` when no block has any.
+        direct_sky: Option<&'a [u64; BLOCKS_PER_SUB_CHUNK / 64]>,
+    },
+}
+
+impl BoundaryLightSection<'_> {
+    /// The sample of the block at section index `x << 8 | z << 4 | y`.
+    #[inline]
+    #[must_use]
+    pub fn sample(self, channel: LightChannel, index: usize) -> BoundaryLightSample {
+        match self {
+            Self::Unknown => BoundaryLightSample::unknown(),
+            Self::Untrusted => BoundaryLightSample::untrusted(),
+            Self::Trusted { light, direct_sky } => BoundaryLightSample {
+                state: BoundaryLightState::Trusted {
+                    level: light.channel(channel).get(index).unwrap_or(0),
+                    direct_sky: channel == LightChannel::Sky
+                        && direct_sky
+                            .is_some_and(|words| words[index / 64] & (1 << (index % 64)) != 0),
+                },
+            },
+        }
+    }
+
+    /// Whether no block of the section sends trusted light to a neighbour.
+    pub(super) fn is_dark(self) -> bool {
+        match self {
+            Self::Unknown | Self::Untrusted => true,
+            Self::Trusted { light, .. } => [LightChannel::Block, LightChannel::Sky]
+                .into_iter()
+                .map(|channel| light.channel(channel))
+                .all(|levels| levels.is_uniform() && levels.get(0) == Some(0)),
+        }
+    }
+}
+
 /// Read-only old-light contract, implemented by store snapshots and solve output.
 ///
 /// `read_light` and `has_direct_sky_provenance` are called only inside the
@@ -354,6 +373,12 @@ pub trait LightReadAccess {
         _channel: LightChannel,
     ) -> BoundaryLightSample {
         BoundaryLightSample::unknown()
+    }
+
+    /// Returns every [`Self::boundary_light`] answer in sub-chunk `key` at once, or `None` from
+    /// sources that must be asked for each block.
+    fn boundary_section(&self, _key: SubChunkKey) -> Option<BoundaryLightSection<'_>> {
+        None
     }
 }
 
@@ -379,10 +404,22 @@ impl LightReadAccess for LightStoreSnapshot {
 /// Queue-work counters used by deterministic and live budget checks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LightSolveStats {
-    pub darken_seeded: usize,
-    pub darken_dequeued: usize,
     pub increase_dequeued: usize,
     pub queue_peak: usize,
+}
+
+/// Counts `amount` more queued cells, failing once `total` passes `max`.
+pub(super) fn enqueue_counted(
+    total: &mut usize,
+    amount: usize,
+    max: usize,
+) -> Result<(), LightSolveError> {
+    *total = total.saturating_add(amount);
+    if *total > max {
+        Err(LightSolveError::QueueLimitExceeded { max })
+    } else {
+        Ok(())
+    }
 }
 
 pub(super) fn light_axis_len(min: i32, max: i32) -> usize {
@@ -430,32 +467,4 @@ pub(super) fn split_position(dimension: i32, position: BlockPos) -> (SubChunkKey
         position.z.rem_euclid(16) as u8,
     ];
     (key, local)
-}
-
-#[cfg(test)]
-mod position_tests {
-    use super::*;
-
-    #[test]
-    fn surface_positions_are_the_face_cells_of_positions_in_dense_order() {
-        for (min, max) in [
-            ([0, 0, 0], [3, 4, 5]),
-            ([-2, 7, 1], [-2, 9, 1]),
-            ([5, 5, 5], [5, 5, 5]),
-            ([0, 0, 0], [2, 2, 0]),
-        ] {
-            let bounds = LightBounds::new(0, min.into(), max.into()).unwrap();
-            let on_face = |p: &BlockPos| {
-                p.x == min[0]
-                    || p.x == max[0]
-                    || p.y == min[1]
-                    || p.y == max[1]
-                    || p.z == min[2]
-                    || p.z == max[2]
-            };
-            let expected = bounds.positions().filter(on_face).collect::<Vec<_>>();
-            assert_eq!(bounds.surface_positions().collect::<Vec<_>>(), expected);
-            assert_eq!(bounds.positions().count(), bounds.volume().unwrap());
-        }
-    }
 }

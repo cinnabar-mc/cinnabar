@@ -47,6 +47,47 @@ fn forced_sneak_does_not_invent_sneak_request_lanes() {
     assert_eq!(bits & requests.bits(), 0);
 }
 
+#[test]
+fn slow_flight_controls_report_their_own_and_raw_lanes() {
+    let held = ActionPhase {
+        pressed: true,
+        held: true,
+        released: false,
+    };
+    let lanes = PlayerInputFlags::WANT_UP
+        | PlayerInputFlags::WANT_DOWN
+        | PlayerInputFlags::WANT_UP_SLOW
+        | PlayerInputFlags::WANT_DOWN_SLOW
+        | PlayerInputFlags::JUMP_DOWN
+        | PlayerInputFlags::SNEAK_DOWN
+        | PlayerInputFlags::JUMP_CURRENT_RAW
+        | PlayerInputFlags::JUMP_PRESSED_RAW
+        | PlayerInputFlags::JUMP_RELEASED_RAW
+        | PlayerInputFlags::SNEAK_CURRENT_RAW
+        | PlayerInputFlags::SNEAK_PRESSED_RAW
+        | PlayerInputFlags::SNEAK_RELEASED_RAW;
+
+    let mut climbing = settle_tests::settled_sample(41, [0.0; 3]);
+    climbing.input.fly_up_slow = held;
+    assert_eq!(
+        flags(&climbing) & lanes.bits(),
+        (PlayerInputFlags::WANT_UP_SLOW
+            | PlayerInputFlags::JUMP_CURRENT_RAW
+            | PlayerInputFlags::JUMP_PRESSED_RAW)
+            .bits()
+    );
+
+    let mut descending = settle_tests::settled_sample(41, [0.0; 3]);
+    descending.input.fly_down_slow = held;
+    assert_eq!(
+        flags(&descending) & lanes.bits(),
+        (PlayerInputFlags::WANT_DOWN_SLOW
+            | PlayerInputFlags::SNEAK_CURRENT_RAW
+            | PlayerInputFlags::SNEAK_PRESSED_RAW)
+            .bits()
+    );
+}
+
 /// Sneak actions compare with the actor state left by metadata before this tick.
 #[test]
 fn sneak_actions_follow_metadata_before_local_stance_changes() {

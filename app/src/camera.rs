@@ -3,6 +3,7 @@ use crate::local_player::resolve_camera_pose;
 use bevy::prelude::*;
 use client_state::ClientFrameSet;
 use client_state::RuntimeSettings;
+use session_scope::SessionScopeExt;
 use {
     crate::semantic_controls::{
         PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
@@ -16,11 +17,14 @@ use client_presentation::camera::{
 use client_presentation::camera::{antialiasing, motion_blur, overlay_publish};
 pub(crate) mod aim_assist;
 pub(crate) mod aim_highlight;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod dynamic_resolution;
 mod facts;
 mod focus;
 pub(crate) mod freeform_pick;
 mod presentation;
 mod render_scale;
+mod spectator;
 
 /// Spawns and drives one [`Camera3d`] fly camera.
 pub struct FlyCameraPlugin {
@@ -59,7 +63,7 @@ impl Plugin for FlyCameraPlugin {
             auto_fly: self.auto_fly,
             capture_on_start: self.capture_on_start,
         })
-        .init_resource::<client_presentation::aim_assist::ServerAimAssist>()
+        .init_session_resource::<client_presentation::aim_assist::ServerAimAssist>()
         .init_resource::<client_presentation::aim_assist::AimAssistFrame>()
         .init_resource::<SemanticInputRuntime>()
         .init_resource::<SemanticInputSnapshot>()
@@ -67,9 +71,10 @@ impl Plugin for FlyCameraPlugin {
         .init_resource::<client_state::GameplayScreenControls>()
         .init_resource::<PendingDeviceFrame>()
         .init_resource::<SemanticRouteState>()
-        .init_resource::<SemanticTouchTargets>()
+        .init_session_resource::<SemanticTouchTargets>()
         .init_resource::<freeform_pick::FreeformPickPoint>()
         .init_resource::<RuntimeSettings>()
+        .init_resource::<client_presentation::camera::SpectatorCamera>()
         .init_resource::<client_presentation::camera::LocalPlayerDeath>()
         .add_systems(
             Startup,
@@ -107,6 +112,9 @@ impl Plugin for FlyCameraPlugin {
                     update_camera_fov,
                     presentation::apply_actor_damage_camera_rotation
                         .in_set(client_presentation::camera::actor_effects::ActorCameraEffects),
+                    spectator::present
+                        .before(crate::runtime::world::camera_environment::update_camera_medium),
+                    motion_blur::apply_camera_motion_blur,
                     overlay_publish::publish_screen_overlays,
                 )
                     .chain()
@@ -114,11 +122,14 @@ impl Plugin for FlyCameraPlugin {
                     .after(ClientFrameSet::Camera)
                     .after(ClientFrameSet::ActorPreparation)
                     .before(ClientFrameSet::UiPreparation),
+                spectator::select
+                    .after(ClientFrameSet::WorldPublication)
+                    .before(ClientFrameSet::ActorPreparation),
                 #[cfg(not(target_arch = "wasm32"))]
                 update_cursor_capture
                     .before(client_interaction::camera::update_perspective)
                     .in_set(FlyCameraUpdateSet),
-                publish_local_player_death
+                publish_server_camera_facts
                     .after(ClientFrameSet::SemanticFinalize)
                     .before(FlyCameraUpdateSet),
                 (
@@ -131,9 +142,6 @@ impl Plugin for FlyCameraPlugin {
                     .chain()
                     .after(resolve_camera_pose)
                     .in_set(ClientFrameSet::Camera),
-                motion_blur::apply_camera_motion_blur
-                    .after(ClientFrameSet::Camera)
-                    .before(ClientFrameSet::Interaction),
             ),
         );
     }
@@ -160,15 +168,28 @@ fn axis(positive: bool, negative: bool) -> f32 {
 #[cfg(test)]
 mod tests;
 
-/// Publishes whether the local player is dead, for the camera's death view.
-fn publish_local_player_death(
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+/// Publishes the connected world's camera facts: whether the local player is dead, for the
+/// death view, and whether the server denies Freelook. Both clear when there is no connection.
+fn publish_server_camera_facts(
+    world: Option<Res<session_world::ClientWorld>>,
     mut death: ResMut<client_presentation::camera::LocalPlayerDeath>,
+    mut settings: ResMut<client_presentation::camera::CameraSettingsAuthority>,
 ) {
-    let dead = world
+    let authority = world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
-        .and_then(|stream| stream.authority().actor(stream.local_player_runtime_id()))
+        .and_then(|world| world.stream())
+        .map(|stream| (stream.authority(), stream.local_player_runtime_id()));
+    let dead = authority
+        .and_then(|(authority, local_player)| authority.actor(local_player))
         .is_some_and(|actor| actor.status.dead);
     death.set_if_neq(client_presentation::camera::LocalPlayerDeath(dead));
+    let denied = authority.is_some_and(|(authority, _)| {
+        authority
+            .server_policy()
+            .disabled_features
+            .contains(client_presentation::camera::FREELOOK_FEATURE)
+    });
+    if settings.freelook_denied() != denied {
+        settings.set_freelook_denied(denied);
+    }
 }

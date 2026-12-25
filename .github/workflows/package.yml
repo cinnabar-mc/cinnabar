@@ -37,6 +37,8 @@ defaults:
 
 env:
   UPDATE_TRUSTED_KEYS: ${{ vars.UPDATE_TRUSTED_KEYS }}
+  # Cinnabar's Microsoft app registration; unset leaves account ownership checks out of the build.
+  CINNABAR_MSA_CLIENT_ID: ${{ vars.CINNABAR_MSA_CLIENT_ID }}
   # The build cache saves target/; keep compiler intermediates there, not in the shared build-dir.
   CARGO_BUILD_BUILD_DIR: "{workspace-root}/target"
   CARGO_TERM_COLOR: always
@@ -61,6 +63,7 @@ jobs:
       version: ${{ steps.release.outputs.version }}
       ref: ${{ steps.release.outputs.ref }}
       commit: ${{ steps.release.outputs.commit }}
+      ios_runner: ${{ steps.release.outputs.ios_runner }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -148,6 +151,16 @@ jobs:
           store: artifact
       - name: Install icon renderer
         run: brew install librsvg
+      - name: Build the binaries
+        run: |
+          bin="$PWD/target/$CARGO_BUILD_TARGET/release"
+          # Older source branches still build this helper; keep its cross-build output in bin.
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            DIST_CORE="$bin/bedrock-core" LOCAL_SERVER_OUT="$bin/bedrock-local-server" > "$RUNNER_TEMP/cargo-units.jsonl"
+          # The runtime table packaging stages from, plus the prep-kit compiler.
+          while read -r binary; do
+            lipo "$bin/$binary" -verify_arch "${{ matrix.arch }}"
+          done < <(awk '{print $1} END {print "assetc"}' packaging/common/runtime-binaries.txt)
       - name: Detect signing credentials
         id: signing
         env:
@@ -184,12 +197,6 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           bin="$PWD/target/$CARGO_BUILD_TARGET/release"
-          # Older source branches still build this helper; keep its cross-build output in bin.
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings DIST_CORE="$bin/bedrock-core" LOCAL_SERVER_OUT="$bin/bedrock-local-server"
-          # The runtime table packaging stages from, plus the prep-kit compiler.
-          while read -r binary; do
-            lipo "$bin/$binary" -verify_arch "${{ matrix.arch }}"
-          done < <(awk '{print $1} END {print "assetc"}' packaging/common/runtime-binaries.txt)
           tools="$GITHUB_WORKSPACE/release-tools/packaging/macos"
           CLIENT="$bin/cinnabar" CORE="$bin/bedrock-core" \
             ASSETC="$bin/assetc" bash "$tools/build-app.sh"
@@ -215,7 +222,7 @@ jobs:
           hdiutil detach "$mount"
           exit "$status"
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -228,8 +235,10 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -257,6 +266,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-macos-${{ matrix.arch }}
@@ -323,14 +334,18 @@ jobs:
           Add-Content $env:GITHUB_PATH $magick.FullName
           Add-Content $env:GITHUB_PATH "$env:USERPROFILE\.dotnet\tools"
           Add-Content $env:GITHUB_PATH "$env:ProgramData\chocolatey\bin"
+      - name: Build the binaries
+        run: |
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            > "$RUNNER_TEMP/cargo-units.jsonl"
       - name: Package and sign
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings
           pwsh -NoProfile -File "$GITHUB_WORKSPACE/release-tools/packaging/windows/build-installer.ps1" -Root "$CINNABAR_SOURCE_ROOT"
           mv .local/dist/windows-release/Cinnabar-*-x64.msi "$RUNNER_TEMP/$AUXILIARY_ASSET"
+          mv .local/dist/windows-release/Cinnabar-*-x64-machine.msi "$RUNNER_TEMP/$MACHINE_ASSET"
           mv .local/dist/windows-release/Cinnabar-*-x64-setup.exe "$RUNNER_TEMP/$RELEASE_ASSET"
       - name: Collect release symbols
         id: symbols
@@ -339,14 +354,19 @@ jobs:
           python "$GITHUB_WORKSPACE/release-tools/packaging/release-symbols.py" collect windows x86_64 \
             --version "${{ needs.prepare.outputs.version }}" --commit "${{ needs.prepare.outputs.commit }}" \
             --binaries target/release --out "$RUNNER_TEMP/$SYMBOLS_ASSET"
-      - name: Extract the MSI
+      - name: Extract the MSIs
         shell: pwsh
         run: |
-          $image = Join-Path $env:RUNNER_TEMP "msi-image"
-          $msi = Join-Path $env:RUNNER_TEMP $env:AUXILIARY_ASSET
-          & "$env:GITHUB_WORKSPACE/release-tools/packaging/windows/extract-msi.ps1" -Msi $msi -Out $image
-      - name: Check the MSI against the payload allowlist
-        run: bash "$GITHUB_WORKSPACE/release-tools/packaging/check-payload.sh" windows "$(cygpath -u "$RUNNER_TEMP")/msi-image"
+          foreach ($package in @(@{ Msi = $env:AUXILIARY_ASSET; Image = "msi-image" },
+                                 @{ Msi = $env:MACHINE_ASSET; Image = "machine-msi-image" })) {
+            & "$env:GITHUB_WORKSPACE/release-tools/packaging/windows/extract-msi.ps1" `
+              -Msi (Join-Path $env:RUNNER_TEMP $package.Msi) -Out (Join-Path $env:RUNNER_TEMP $package.Image)
+          }
+      - name: Check the MSIs against the payload allowlist
+        run: |
+          for image in msi-image machine-msi-image; do
+            bash "$GITHUB_WORKSPACE/release-tools/packaging/check-payload.sh" windows "$(cygpath -u "$RUNNER_TEMP")/$image"
+          done
       - name: Check the setup embeds the verified MSI
         shell: pwsh
         run: |
@@ -362,7 +382,7 @@ jobs:
             '/quiet', '/norestart', '/log', ('"' + $log + '"')) -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { Get-Content $log; throw "Setup layout failed: $($process.ExitCode)" }
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -375,8 +395,10 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -395,6 +417,7 @@ jobs:
           name: windows-x64
           path: |
             ${{ runner.temp }}/${{ env.AUXILIARY_ASSET }}
+            ${{ runner.temp }}/${{ env.MACHINE_ASSET }}
             ${{ runner.temp }}/${{ env.RELEASE_ASSET }}
           if-no-files-found: error
       - if: steps.symbols.outputs.archived == 'true'
@@ -406,6 +429,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-windows-x64
@@ -503,7 +528,8 @@ jobs:
           echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime" >> "$GITHUB_ENV"
       - name: Package
         run: |
-          make package-binaries PACKAGE_CARGO_FLAGS=--timings
+          make package-binaries PACKAGE_CARGO_FLAGS="--timings --message-format json-render-diagnostics" \
+            > "$RUNNER_TEMP/cargo-units.jsonl"
           # The AppImage stages the stripped copies; their .debug files go only to the symbol archive.
           shipped="$RUNNER_TEMP/release-binaries"
           python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-symbols.py" split target/release "$shipped"
@@ -521,7 +547,7 @@ jobs:
           "./$RELEASE_ASSET" --appimage-extract > /dev/null
           bash "$GITHUB_WORKSPACE/release-tools/packaging/check-payload.sh" linux "$RUNNER_TEMP/squashfs-root"
       - name: Save Rust release build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -534,8 +560,10 @@ jobs:
           bucket: ${{ steps.rust-cache.outputs.bucket }}
           paths: ${{ steps.rust-cache.outputs.paths }}
           prefix: ${{ steps.rust-cache.outputs.prefix }}
+          # Names every unit this build used, so the save leaves superseded ones out.
+          cargo-messages: ${{ runner.temp }}/cargo-units.jsonl
       - name: Save Go build cache
-        if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+        if: ${{ !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         # A cache problem, reported as an annotation, must not stop the release.
         continue-on-error: true
         uses: ./release-tools/.github/actions/build-cache
@@ -563,18 +591,21 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-linux-${{ matrix.arch }}
           path: source/target/cargo-timings/cargo-timing.html
           if-no-files-found: warn
 
-  android:
-    name: Android arm64 APK
+  android-build:
+    name: Android arm64 build
     needs: prepare
-    environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     env:
       CINNABAR_RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
       CINNABAR_ANDROID_PROFILE: release
@@ -586,13 +617,6 @@ jobs:
           ref: ${{ needs.prepare.outputs.ref }}
           persist-credentials: false
           path: source
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: release-tools
-          persist-credentials: false
-      - name: Resolve the downloadable artifact name
-        run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" env android arm64 --version "${{ needs.prepare.outputs.version }}" >> "$GITHUB_ENV"
       - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install
@@ -617,7 +641,44 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends librsvg2-bin cmake ninja-build gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
-      - name: Build and sign the release APK
+      # The script signs its own output with a test key; only its aligned, unsigned APK is kept.
+      - name: Build the release APK
+        run: bash packaging/android/build-apk.sh
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: unsigned-android-arm64
+          path: source/target/android/aligned.apk
+          if-no-files-found: error
+
+  # A separate runner, so nothing the build ran shares a machine with the release keystore.
+  android:
+    name: Android arm64 APK
+    needs: [prepare, android-build]
+    environment: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: release-tools
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.android-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Resolve the downloadable artifact name
+        run: python3 packaging/release-downloads.py env android arm64 --version "${{ needs.prepare.outputs.version }}" >> "$GITHUB_ENV"
+      - name: Install the pinned Android build tools
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("packaging/android/runtime.json"))["build_tools"])')"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;$version" >/dev/null
+          echo "APKSIGNER=$ANDROID_HOME/build-tools/$version/apksigner" >> "$GITHUB_ENV"
+      - name: Sign the release APK
         env:
           CINNABAR_ANDROID_KEYSTORE_BASE64: ${{ secrets.CINNABAR_ANDROID_KEYSTORE_BASE64 }}
           CINNABAR_ANDROID_KEY_ALIAS: ${{ secrets.CINNABAR_ANDROID_KEY_ALIAS }}
@@ -633,9 +694,10 @@ jobs:
           keystore="$(mktemp "$RUNNER_TEMP/android-release.XXXXXX.keystore")"
           trap 'rm -f "$keystore"' EXIT
           printf '%s' "$CINNABAR_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          export CINNABAR_ANDROID_KEYSTORE="$keystore"
-          bash packaging/android/build-apk.sh
-          mv target/android/*-arm64-v8a.apk "$RUNNER_TEMP/$RELEASE_ASSET"
+          "$APKSIGNER" sign --ks "$keystore" --ks-key-alias "$CINNABAR_ANDROID_KEY_ALIAS" \
+            --ks-pass env:CINNABAR_ANDROID_STORE_PASSWORD --key-pass env:CINNABAR_ANDROID_KEY_PASSWORD \
+            --out "$RUNNER_TEMP/$RELEASE_ASSET" "$RUNNER_TEMP/unsigned/aligned.apk"
+          "$APKSIGNER" verify "$RUNNER_TEMP/$RELEASE_ASSET"
       - uses: actions/upload-artifact@v7
         with:
           name: android-arm64
@@ -645,7 +707,7 @@ jobs:
   ios:
     name: iOS arm64 IPA
     needs: prepare
-    runs-on: macos-26
+    runs-on: ${{ needs.prepare.outputs.ios_runner }}
     timeout-minutes: 180
     env:
       CINNABAR_RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
@@ -685,10 +747,39 @@ jobs:
           path: ${{ runner.temp }}/${{ env.RELEASE_ASSET }}
           if-no-files-found: error
 
+  # Built on its own runner, so the publish job and its token never compile anything.
+  update-signer:
+    name: Update manifest signer
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    defaults:
+      run:
+        working-directory: release-tools
+    steps:
+      # The signer comes from the workflow revision, so older source branches still sign.
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-tools
+          persist-credentials: false
+      - name: Build the update manifest signer
+        run: |
+          rustup toolchain install
+          cargo build --quiet --locked -p release-manifest
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: update-signer
+          path: release-tools/target/debug/release-manifest
+          if-no-files-found: error
+
   release:
     name: Publish
-    needs: [prepare, macos, windows, linux, android, ios]
-    if: ${{ github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/tags/v') }}
+    needs: [prepare, macos, windows, linux, android, ios, update-signer]
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v') }}
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -699,7 +790,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       MACOS_SIGNED: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.CODESIGN_IDENTITY != '' }}
       WINDOWS_SIGNED: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
-      UPDATE_SIGNED: ${{ secrets.CINNABAR_UPDATE_SIGNING_KEY != '' }}
       RELEASE_CHANNEL: ${{ needs.prepare.outputs.channel }}
       RELEASE_TRACK: ${{ needs.prepare.outputs.track }}
       RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
@@ -726,10 +816,15 @@ jobs:
         run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" env --channel "$RELEASE_CHANNEL" --tag "$RELEASE_TAG" >> "$GITHUB_ENV"
       - name: Add the standalone Linux installer
         run: python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" install-script --output "dist/$INSTALL_SCRIPT"
-      - name: Install the release tooling Rust toolchain
-        if: env.UPDATE_SIGNED == 'true'
-        working-directory: release-tools
-        run: rustup toolchain install
+      - uses: actions/download-artifact@v7
+        with:
+          artifact-ids: ${{ needs.update-signer.outputs.artifact_id }}
+          path: ${{ runner.temp }}/update-signer
+      - name: Install the update manifest signer
+        run: |
+          signer="$RUNNER_TEMP/update-signer/release-manifest"
+          chmod +x "$signer"
+          echo "UPDATE_SIGNER=$signer" >> "$GITHUB_ENV"
       - name: Sign the update manifest
         env:
           CINNABAR_UPDATE_SIGNING_KEY: ${{ secrets.CINNABAR_UPDATE_SIGNING_KEY }}
@@ -745,11 +840,9 @@ jobs:
           while IFS= read -r spec; do
             args+=(-artifact "$spec")
           done < <(python3 "$GITHUB_WORKSPACE/release-tools/packaging/release-downloads.py" update-payloads \
-            "$base" "$GITHUB_WORKSPACE/source/dist" "$RUNNER_TEMP/update-payloads")
-          # The signer comes from the workflow revision, so older source branches still sign.
+            --source "$GITHUB_WORKSPACE/source" "$base" "$GITHUB_WORKSPACE/source/dist" "$RUNNER_TEMP/update-payloads")
           # Packaged clients bake in this run number, which orders successive builds of one version.
-          (cd "$GITHUB_WORKSPACE/release-tools" && cargo run --quiet --locked -p release-manifest -- \
-            sign -version "$RELEASE_VERSION" -channel "$RELEASE_CHANNEL" -build-number "$GITHUB_RUN_NUMBER" "${args[@]}") \
+          "$UPDATE_SIGNER" sign -version "$RELEASE_VERSION" -channel "$RELEASE_CHANNEL" -build-number "$GITHUB_RUN_NUMBER" "${args[@]}" \
             > "$RUNNER_TEMP/$UPDATE_MANIFEST.partial"
           mv "$RUNNER_TEMP/$UPDATE_MANIFEST.partial" "$RUNNER_TEMP/$UPDATE_MANIFEST"
       - name: Verify all downloads and checksum the release
@@ -807,8 +900,7 @@ jobs:
           prune=false
           if grep -Fxq "$UPDATE_MANIFEST" "$RUNNER_TEMP/published-assets"; then
             gh release download "$UPDATE_MANIFEST_TAG" --pattern "$UPDATE_MANIFEST" --dir "$previous" --clobber
-            if (cd "$GITHUB_WORKSPACE/release-tools" && cargo run --quiet --locked -p release-manifest -- \
-              payload-names "$previous/$UPDATE_MANIFEST") > "$RUNNER_TEMP/retained-payloads"; then
+            if "$UPDATE_SIGNER" payload-names "$previous/$UPDATE_MANIFEST" > "$RUNNER_TEMP/retained-payloads"; then
               prune=true
             else
               echo "::notice::Cannot read the preceding manifest; retain all earlier payloads"

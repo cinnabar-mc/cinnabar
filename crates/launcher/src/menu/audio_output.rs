@@ -32,7 +32,10 @@ pub const UNAVAILABLE_MESSAGE: &str = concat!(
 );
 
 /// The player guide with step-by-step fixes for every platform.
-pub const HELP_URL: &str = concat!(repository_url!(), "/blob/dev/docs/audio-troubleshooting.md");
+pub const HELP_URL: &str = concat!(
+    repository_url!(),
+    "/blob/main/docs/audio-troubleshooting.md"
+);
 
 /// Raises one toast per sustained output outage.
 #[derive(Debug, Default)]
@@ -76,8 +79,8 @@ mod tests {
     fn the_help_link_points_at_the_guide_in_this_repository() {
         let guide = HELP_URL
             .strip_prefix(crate::REPOSITORY_URL)
-            .and_then(|path| path.strip_prefix("/blob/dev/"))
-            .expect("the guide lives on the dev branch of this repository");
+            .and_then(|path| path.strip_prefix("/blob/main/"))
+            .expect("the guide lives on the main branch of this repository");
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../..")
             .join(guide);

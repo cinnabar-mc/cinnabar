@@ -49,8 +49,8 @@ impl ModHost {
     pub fn queue_touch_press(&mut self, id: &str) -> bool {
         self.instance.queue_touch_press(id)
     }
-    /// Complete movement input from the last frame callback completed in its frame.
-    pub fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Movement override from the last frame callback completed in its frame.
+    pub fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.instance.movement_input()
     }
     /// Sprint and sneak held as if bound, from the last frame callback completed in its frame.
@@ -154,6 +154,12 @@ impl ModHost {
         if !unchanged {
             self.instance.set_food_catalog(catalog.cloned());
         }
+    }
+
+    /// Supplies the effects that show nothing to `facts.read-invisible-effects`, as IDs in
+    /// any order.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.instance.set_invisible_effects(effects);
     }
 
     /// Returns the committed visual override without entering the guest.

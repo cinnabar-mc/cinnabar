@@ -183,6 +183,7 @@ fn lobby_ui_publication_cost() {
         .map(|index| NametagAnchor {
             runtime_id: index + 10,
             position: glam::Vec3::new(index as f32 * 0.7, 66.0, 4.0 + index as f32),
+            position_remainder: glam::Vec3::ZERO,
             lines: vec![
                 Arc::from(format!("§a[Member] §fPlayer{index}")),
                 Arc::from(format!("§c{} ❤", 20 - index % 20)),
@@ -238,7 +239,15 @@ fn lobby_ui_publication_cost() {
             dpi_scale: DpiScale::new(2.0).unwrap(),
         };
         let captured = started.elapsed();
-        let input = render_prepared_ui(&player, &mut runtime, &mut presentation, prepared).unwrap();
+        let input = render_prepared_ui(
+            &player,
+            &mut runtime,
+            &mut presentation,
+            prepared,
+            render_model::UiRebuildCause::UiRuntime.into(),
+        )
+        .unwrap()
+        .expect("a changed frame builds");
         let built = started.elapsed();
         presentation.set_nametag_anchors(anchors.clone());
         let _tags = presentation.nametag_scene();
@@ -321,8 +330,15 @@ fn lobby_ui_publication_cost() {
                 dpi_scale: DpiScale::new(2.0).unwrap(),
             };
             let started = Instant::now();
-            let input =
-                render_prepared_ui(&player, &mut runtime, &mut presentation, prepared).unwrap();
+            let input = render_prepared_ui(
+                &player,
+                &mut runtime,
+                &mut presentation,
+                prepared,
+                render_model::UiRebuildCause::UiRuntime.into(),
+            )
+            .unwrap()
+            .expect("a changed frame builds");
             if update > 0 {
                 builds.push(started.elapsed());
             }

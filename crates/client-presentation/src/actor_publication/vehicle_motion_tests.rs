@@ -30,6 +30,7 @@ fn rider() -> LocalPlayerFeed {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         main_hand_metadata: 0,
         main_hand_slot: 0,
@@ -112,6 +113,7 @@ fn picks_read_the_steered_boat_this_frame_predicts() {
         &mut state,
         Some(&mut stream),
         std::time::Duration::from_millis(60),
+        None,
         Some(LocalVehicleFeed {
             runtime_id: BOAT,
             revision: VehicleRevision::default(),
@@ -125,6 +127,7 @@ fn picks_read_the_steered_boat_this_frame_predicts() {
     let authority = stream.authority();
     let (min, max) = authority
         .pick_hit_boxes(authority.actor(BOAT).unwrap())
+        .into_inner()
         .next()
         .unwrap();
     assert!(((min[0] + max[0]) / 2.0 - moved[0]).abs() < 1.0e-3);

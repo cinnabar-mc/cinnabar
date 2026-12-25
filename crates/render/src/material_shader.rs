@@ -7,6 +7,8 @@ pub(crate) const NATIVE_LEAF_TEXTURE_BINDINGS: [u32; assets::MAX_TEXTURE_PAGES] 
     [16, 17, 22, 23, 24];
 pub(crate) const NATIVE_LEAF_SAMPLER_BINDING: u32 = 25;
 pub(crate) const BIOME_QUERY_TABLES_BINDING: u32 = 26;
+/// Opaque terrain's per-quad blended tint cache; see `chunk/gpu/tint_cache.rs`.
+pub(crate) const TERRAIN_TINT_CACHE_BINDING: u32 = 27;
 pub(crate) const CHUNK_SAMPLER_COUNT: u32 = 2;
 pub(crate) const CHUNK_SAMPLED_TEXTURE_BINDINGS: u32 =
     (assets::MAX_TEXTURE_PAGES + NATIVE_LEAF_TEXTURE_BINDINGS.len()) as u32;
@@ -129,11 +131,22 @@ pub(crate) fn source(source: &str) -> String {
         .replace("ACTOR_COMPACT_CURRENT_BONE_BASE", &format!("{}u", render_model::actor::MAX_ACTOR_POSE_BONES))
         .replace("TERRAIN_UNIT_QUADS", &format!("{}u", render_model::terrain_units::QUADS_PER_UNIT))
         .replace("TERRAIN_UNITS_PER_INSTANCE", &format!("{}u", render_model::terrain_units::UNITS_PER_INSTANCE))
+        .replace("FAR_TERRAIN_HANDOFF_DEPTH_SHIFT", &format!("{}u", far_terrain::HANDOFF_DEPTH_SHIFT))
+        .replace("FAR_TERRAIN_HANDOFF_RANK_BLOCKS", &format!("{:?}", far_terrain::HANDOFF_RANK_BLOCKS))
+        .replace("FAR_TERRAIN_HANDOFF_STEPS", &format!("{}u", far_terrain::HANDOFF_STEPS))
+        .replace("FAR_TERRAIN_HANDOFF_OVER_NEAR", &format!("{}u", far_terrain::HANDOFF_OVER_NEAR))
+        .replace("FAR_TERRAIN_HANDOFF_YIELDS", &format!("{}u", far_terrain::HANDOFF_YIELDS))
         .replace("FAR_TERRAIN_TILE_CELLS", &format!("{}u", far_terrain::config::TILE_CELLS))
         .replace("FAR_TERRAIN_FACE_POSITIVE_X", &format!("{}u", far_terrain::FACE_POSITIVE_X))
         .replace("FAR_TERRAIN_FACE_NEGATIVE_X", &format!("{}u", far_terrain::FACE_NEGATIVE_X))
         .replace("FAR_TERRAIN_FACE_POSITIVE_Z", &format!("{}u", far_terrain::FACE_POSITIVE_Z))
         .replace("FAR_TERRAIN_FACE_NEGATIVE_Z", &format!("{}u", far_terrain::FACE_NEGATIVE_Z))
+        .replace("FAR_TERRAIN_FACE_DOWN", &format!("{}u", far_terrain::FACE_DOWN))
+        .replace("FAR_TERRAIN_QUAD_CELL_BITS", &format!("{}u", far_terrain::QUAD_CELL_BITS))
+        .replace("FAR_TERRAIN_QUAD_FACE_BITS", &format!("{}u", far_terrain::QUAD_FACE_BITS))
+        .replace("FAR_TERRAIN_QUAD_HEIGHT_BITS", &format!("{}u", far_terrain::QUAD_HEIGHT_BITS))
+        .replace("FAR_TERRAIN_QUAD_OPACITY_BITS", &format!("{}u", far_terrain::QUAD_OPACITY_BITS))
+        .replace("FAR_TERRAIN_QUAD_TRANSLUCENT_CELL_BITS", &format!("{}u", far_terrain::QUAD_TRANSLUCENT_CELL_BITS))
         .replace("// STEM_COLOURS", &stem_colours_source())
         .replace("MATERIAL_STEM_FLAG", &format!("{}u", assets::stem::MATERIAL_FLAG))
         .replace("ITEM_GLINT_UV_SCALE", &format!("{:?}", render_model::ITEM_GLINT_UV_SCALE))
@@ -183,12 +196,13 @@ pub(crate) fn source(source: &str) -> String {
         .replace("SURFACE_QUAD_INDEX_MASK", &format!("{}u", meshing::surface::QUAD_INDEX_MASK))
         .replace("SURFACE_TILE_SHIFT", &format!("{}u", meshing::surface::TILE_SHIFT))
         .replace("SURFACE_TILE_MASK", &format!("{}u", meshing::surface::TILE_MASK))
-        .replace("SURFACE_TILE_COUNT", &format!("{}u", meshing::surface::TILE_COUNT))
         .replace("SURFACE_BORDER_SHIFT", &format!("{}u", meshing::surface::BORDER_SHIFT))
+        .replace("SURFACE_BORDER_MASK", &format!("{}u", meshing::surface::BORDER_MASK))
+        .replace("SURFACE_SPAN_SHIFT", &format!("{}u", meshing::surface::SPAN_SHIFT))
         .replace("SURFACE_DRAW_WORD_MASK", &format!("{}u", meshing::surface::DRAW_WORD_MASK))
-        .replace("SURFACE_BORDER_REL_SHIFT", &format!("{}u", meshing::surface::BORDER_SHIFT - meshing::surface::TILE_SHIFT))
         .replace("MODEL_RANDOM_OFFSET_FLAG", &format!("{}u", meshing::MODEL_REF_FLAG_RANDOM_OFFSET))
         .replace("MODEL_SHADE_FACE_SHIFT", &format!("{}u", meshing::LIGHT_SAMPLE_SHADE_FACE_SHIFT))
+        .replace("MODEL_DARKNESS_SHIFT", &format!("{}u", meshing::LIGHT_SAMPLE_DARKNESS_SHIFT))
         .replace("MODEL_BAMBOO_FLAG", &format!("{}u", assets::MODEL_TEMPLATE_FLAG_BAMBOO))
         .replace("BAMBOO_STEM_SIDE_QUAD_MASK", &format!("{}u", assets::bamboo::STEM_SIDE_QUAD_MASK))
         .replace("BAMBOO_POSITIVE_X_LEAF_QUAD", &format!("{}u", assets::bamboo::POSITIVE_X_LEAF_QUAD))
@@ -203,6 +217,7 @@ pub(crate) fn source(source: &str) -> String {
         .replace("MODEL_LILY_PAD_FLAG", &format!("{}u", assets::MODEL_TEMPLATE_FLAG_LILY_PAD))
         .replace("MODEL_WORLD_ALIGNED_UV_FLAG", &format!("{}u", assets::MODEL_QUAD_FLAG_WORLD_ALIGNED_UV))
         .replace("MATERIAL_DISABLE_AO_FLAG", &format!("{}u", assets::MATERIAL_FLAG_DISABLE_AO))
+        .replace("MATERIAL_NORMAL_DIMMING_FLAG", &format!("{}u", assets::MATERIAL_FLAG_NORMAL_DIMMING))
         .replace("MATERIAL_DISABLE_FACE_DIMMING_FLAG", &format!("{}u", assets::MATERIAL_FLAG_DISABLE_FACE_DIMMING))
         .replace("MATERIAL_CAULDRON_WATER_FLAG", &format!("{}u", assets::MATERIAL_FLAG_CAULDRON_WATER))
         .replace("CAULDRON_WATER_COLOUR", &format!("vec4<f32>({}) / 255.0", assets::CAULDRON_WATER_COLOUR.map(|c| format!("{c}.0")).join(", ")))
@@ -270,6 +285,10 @@ pub(crate) fn source(source: &str) -> String {
         .replace(
             "NATIVE_LEAF_SAMPLER_BINDING",
             &NATIVE_LEAF_SAMPLER_BINDING.to_string(),
+        )
+        .replace(
+            "TERRAIN_TINT_CACHE_BINDING",
+            &TERRAIN_TINT_CACHE_BINDING.to_string(),
         )
 }
 

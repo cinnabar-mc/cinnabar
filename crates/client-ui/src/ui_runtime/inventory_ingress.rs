@@ -43,12 +43,13 @@ impl UiRuntime {
         player_runtime.inventory.pop_inventory_event()
     }
 
+    /// Follows the stream's committed crafting frontier; whether anything changed.
     pub fn synchronize_crafting_frontier(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
         session: u64,
         identity: Option<(u64, u64, Option<u64>)>,
-    ) {
+    ) -> bool {
         player_runtime
             .inventory
             .synchronize_crafting_frontier(session, identity)
@@ -86,7 +87,7 @@ impl UiRuntime {
         player_runtime.inventory.crafting_match()
     }
 
-    /// Crafts the grid's unique recipe once into the cursor.
+    /// Crafts the grid's matching recipe once into the cursor.
     pub fn begin_crafting(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
@@ -94,7 +95,7 @@ impl UiRuntime {
         player_runtime.inventory.begin_crafting()
     }
 
-    /// Crafts the grid's unique recipe once into `sink`.
+    /// Crafts the grid's matching recipe once into `sink`.
     pub fn begin_crafting_into(
         &mut self,
         player_runtime: &mut player_state::PlayerState,
@@ -103,7 +104,7 @@ impl UiRuntime {
         player_runtime.inventory.begin_crafting_into(sink)
     }
 
-    /// Crafts the grid's unique recipe as many times as it fits, shift-click style.
+    /// Crafts the grid's matching recipe as many times as it fits, shift-click style.
     pub fn begin_crafting_all(
         &mut self,
         player_runtime: &mut player_state::PlayerState,

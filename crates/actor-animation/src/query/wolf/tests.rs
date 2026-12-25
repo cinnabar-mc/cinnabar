@@ -3,9 +3,10 @@ use crate::{
     ActorTickContext, ActorTickInput, evaluation::MolangValue, query::QueryInputs,
     test_actor::TestActor, tests::actor_with_metadata,
 };
+use hashbrown::HashMap;
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue};
 use protocol_ids::ActorFlag;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 fn wolf(flags: u64, health: Option<(f32, f32)>) -> TestActor {
     let mut actor = actor_with_metadata(HashMap::from([(0, ActorMetadataValue::Flags(flags))]));
@@ -41,6 +42,7 @@ fn read_tail(actor: &TestActor, ticks: u64) -> f32 {
         life_tick: ticks,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };

@@ -48,6 +48,11 @@ pub struct ShaderPackCompilerExecutable(pub PathBuf);
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShaderPackWarnings(pub String);
 
+/// Whether the ready pack asks for far terrain over its finished frame; every other pack runs
+/// without any. Means nothing unless [`ShaderPackStatus`] is `Ready`.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaderPackFarTerrain(pub bool);
+
 /// Load state of the requested pack, written by the render host.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub enum ShaderPackStatus {
@@ -96,7 +101,7 @@ impl ShaderPackLoadProgress {
     /// Stops publishing a completed or cancelled load, leaving late worker updates detached.
     pub fn finish(&mut self) {
         if let Some(counter) = self.counter.take() {
-            counter.cancelled.store(true, Ordering::Relaxed);
+            counter.cancel();
         }
     }
 
@@ -157,6 +162,11 @@ impl LoadProgress {
         self.pipelines.fetch_add(1 << 32, Ordering::Relaxed);
     }
 
+    /// Signals a retired worker to stop.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
     /// Whether the host has completed or replaced this load and the worker should stop.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
@@ -194,6 +204,9 @@ pub struct ShaderPackDrawnCategories {
     /// Terrain: a section the pack has not expanded yet shows nothing, as Iris draws no
     /// unbuilt section, rather than Vanilla-lit terrain or far-terrain tiles.
     pub terrain: bool,
+    /// Far terrain: left out of the pack's cameras, unless the pack opts into having it drawn
+    /// over its finished frame ([`ShaderPackFarTerrain`]).
+    pub far_terrain: bool,
     pub actors: bool,
     pub block_entities: bool,
     pub hand: bool,

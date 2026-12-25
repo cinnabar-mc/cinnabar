@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use bevy::{
-    prelude::{App, IntoScheduleConfigs, ResMut, Time, Update},
+    prelude::{App, IntoScheduleConfigs, Res, ResMut, Time, Update},
     time::Real,
 };
 use render_api::PublicationServiceConfig;
-use render_scene::{ChunkRenderApplySet, ChunkRenderQueue, ChunkUploadBudget};
+use render_scene::{ChunkRenderApplySet, ChunkRenderQueue, ChunkTextureReload, ChunkUploadBudget};
 
 use crate::publication::{
     PublicationController, PublicationFrameWork, begin_publication_frame,
@@ -278,7 +278,7 @@ fn pressure_recovers_only_after_healthy_frames_without_self_funded_bursts() {
     );
     assert_eq!(
         controller.budget().max_zero_byte_operations_per_frame,
-        reduced_zero + 1
+        reduced_zero * 2
     );
     assert_eq!(controller.diagnostics().multiplicative_decreases, 1);
     assert_eq!(controller.diagnostics().additive_increases, 1);
@@ -441,4 +441,133 @@ fn renderer_budget_carries_the_preparation_time_allowance() {
     assert_eq!(controller.budget().max_preparation_time, allowance);
     controller.begin_frame(Duration::from_millis(16));
     assert_eq!(controller.budget().max_preparation_time, allowance);
+}
+
+/// The budget is extracted whenever it counts as changed, so only a new value may mark it.
+#[test]
+fn the_budget_counts_as_changed_only_when_its_value_changes() {
+    use bevy::prelude::DetectChanges;
+    #[derive(bevy::prelude::Resource, Default)]
+    struct Seen(Vec<(bool, ChunkUploadBudget)>);
+    let mut app = App::new();
+    app.init_resource::<Time<Real>>()
+        .init_resource::<ChunkUploadBudget>()
+        .init_resource::<ChunkRenderQueue>()
+        .init_resource::<PublicationController>()
+        .init_resource::<Seen>();
+    configure_publication_frame(&mut app);
+    app.add_systems(
+        Update,
+        (|budget: bevy::prelude::Res<ChunkUploadBudget>, mut seen: ResMut<Seen>| {
+            seen.0.push((budget.is_changed(), *budget));
+        })
+        .after(begin_publication_frame),
+    );
+    for _ in 0..6 {
+        app.update();
+    }
+    let seen = &app.world().resource::<Seen>().0;
+    assert!(seen[0].0, "insertion counts as a change");
+    for pair in seen.windows(2) {
+        assert_eq!(pair[1].0, pair[1].1 != pair[0].1, "{seen:?}");
+    }
+    assert!(
+        seen.windows(2).any(|pair| pair[1].1 == pair[0].1),
+        "a steady budget must occur for this test to cover anything: {seen:?}"
+    );
+}
+
+/// Loading gets more preparation time; the frame that reveals the world is paced again.
+#[test]
+fn only_a_covered_world_gets_the_larger_preparation_time() {
+    let config = PublicationServiceConfig::DEFAULT;
+    let frame = Duration::from_millis(16);
+    assert!(config.covered_frame_preparation_time > config.maximum_frame_preparation_time);
+    assert!(config.covered_frame_preparation_time < frame);
+
+    let mut controller = PublicationController::new(config);
+    controller.begin_frame(frame);
+    let visible = controller.budget();
+    controller.set_world_covered(true);
+    let covered = visible.with_preparation_time(config.covered_frame_preparation_time);
+    assert_eq!(controller.budget(), covered);
+    controller.begin_frame(frame);
+    assert_eq!(
+        controller.budget().max_preparation_time,
+        config.covered_frame_preparation_time
+    );
+    controller.set_world_covered(false);
+    assert_eq!(
+        controller.budget().max_preparation_time,
+        config.maximum_frame_preparation_time
+    );
+}
+
+/// A queue frozen by a pack reload is not GPU pressure, so its release starts at full caps.
+#[test]
+fn a_held_pack_reload_leaves_the_caps_ready_for_its_release() {
+    let config = PublicationServiceConfig::DEFAULT;
+    let mut app = App::new();
+    app.init_resource::<Time<Real>>()
+        .init_resource::<ChunkUploadBudget>()
+        .init_resource::<ChunkTextureReload>()
+        .init_resource::<PublicationController>();
+    configure_publication_frame(&mut app);
+    // The renderer keeps a full queue while the reload holds geometry and applies it afterwards.
+    app.add_systems(
+        Update,
+        (move |mut controller: ResMut<PublicationController>, reload: Res<ChunkTextureReload>| {
+            let held = usize::from(reload.geometry_pending());
+            controller.finish_frame(PublicationFrameWork {
+                upload_queue_items: held * config.maximum_frame_items,
+                ..PublicationFrameWork::default()
+            });
+        })
+        .in_set(ChunkRenderApplySet),
+    );
+    let reload = app.world().resource::<ChunkTextureReload>().clone();
+    reload.hold_geometry(reload.geometry_epoch());
+    for _ in 0..24 {
+        app.update();
+    }
+    reload.discard_geometry();
+    for _ in 0..2 {
+        app.update();
+    }
+
+    let controller = app.world().resource::<PublicationController>();
+    assert_eq!(controller.diagnostics().multiplicative_decreases, 0);
+    assert_eq!(
+        controller.item_operations_per_frame,
+        config.maximum_frame_items
+    );
+    assert_eq!(
+        controller.zero_byte_operations_per_frame,
+        config.maximum_zero_byte_operations_per_frame
+    );
+}
+
+/// Removals recover from real pressure as fast as geometry instead of one per step.
+#[test]
+fn removal_caps_recover_from_the_floor_alongside_geometry() {
+    let config = PublicationServiceConfig::DEFAULT;
+    let mut controller = PublicationController::default();
+    for _ in 0..24 {
+        controller.finish_frame(PublicationFrameWork {
+            upload_queue_items: config.maximum_frame_items,
+            ..PublicationFrameWork::default()
+        });
+        controller.begin_frame(Duration::from_millis(8));
+    }
+    assert_eq!(controller.zero_byte_operations_per_frame, 8);
+    let mut frames = 0;
+    while controller.item_operations_per_frame < config.maximum_frame_items {
+        controller.begin_frame(Duration::from_millis(8));
+        frames += 1;
+        assert!(frames <= 6 * super::RECOVERY_STREAK_FRAMES);
+    }
+    assert_eq!(
+        controller.zero_byte_operations_per_frame,
+        config.maximum_zero_byte_operations_per_frame
+    );
 }

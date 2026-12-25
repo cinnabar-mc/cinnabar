@@ -40,6 +40,13 @@ pub(super) const STATES: &[State] = &[
     },
     #[cfg(feature = "test-support")]
     State {
+        name: "npc-dialogue-rawtext",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || Fixture::NpcDialogue,
+    },
+    #[cfg(feature = "test-support")]
+    State {
         name: "form-control-locked",
         size: [1280, 960],
         gui_scale: GUI_SCALE,

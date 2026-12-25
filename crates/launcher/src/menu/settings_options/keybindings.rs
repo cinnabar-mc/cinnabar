@@ -22,6 +22,12 @@ pub fn custom_key_label(name: &str) -> Option<&'static str> {
     BindingId::from_name(name)?.definition().label
 }
 
+/// Whether the row saved as `name` may hold `control`. Menus act on Menu Cancel before they
+/// hit-test a press, so on the left button it would leave nothing clickable.
+pub(super) fn row_accepts(name: &str, control: PhysicalControl) -> bool {
+    name != BindingId::MenuCancel.name() || control != PhysicalControl::MouseButton(1)
+}
+
 /// An edit to one action's keyboard and mouse row, as the Controls settings make it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KeyBindingChange {
@@ -194,19 +200,22 @@ impl SettingsOptions {
             .and_then(|code| decode_control(*code))
             .filter(|control| is_gamepad(*control) == (index >= GAMEPAD_OFFSET))
             .or(fallback)
-            .or_else(|| {
-                ControlSettings::builtin()
-                    .bindings()
-                    .iter()
-                    .find(|binding| {
-                        binding.context == InputContext::Gameplay
-                            && Some(binding.action) == action
-                            && is_gamepad(binding.chord.control) == (index >= GAMEPAD_OFFSET)
-                            && !matches!(binding.chord.control, PhysicalControl::MouseAxis(_))
-                    })
-                    .map(|binding| binding.chord.control)
-            })
+            .or_else(|| default_controls(index, action).next())
             .map(|control| self.swap_gamepad_control(control))
+    }
+
+    /// Compares the whole device row before applying global button swaps.
+    pub fn key_modified(&self, index: usize) -> bool {
+        let Some((name, action, fallback)) = self.binding(index) else {
+            return false;
+        };
+        let mut defaults = default_controls(index, action);
+        let primary = fallback.or_else(|| defaults.next());
+        self.key_control(index) != primary.map(|control| self.swap_gamepad_control(control))
+            || self.keys.contains_key(name)
+                && (BindingId::from_name(name)
+                    .is_some_and(|id| id.definition().secondary.is_some())
+                    || defaults.any(|control| Some(control) != primary))
     }
 
     /// Reads a registered UI action through the settings grid's remapping table.
@@ -241,7 +250,7 @@ impl SettingsOptions {
         let Some((name, _, _)) = self.binding(index) else {
             return false;
         };
-        if is_gamepad(control) != (index >= GAMEPAD_OFFSET) {
+        if is_gamepad(control) != (index >= GAMEPAD_OFFSET) || !row_accepts(name, control) {
             return false;
         }
         let Some(code) = encode_control(self.swap_gamepad_control(control)) else {
@@ -377,14 +386,7 @@ impl SettingsOptions {
             }
             let mut replaced = false;
             bindings.retain_mut(|binding| {
-                if binding.action != action
-                    || binding.context != InputContext::Gameplay
-                    || is_gamepad(binding.chord.control) != (index >= GAMEPAD_OFFSET)
-                    || matches!(
-                        binding.chord.control,
-                        PhysicalControl::MouseAxis(_) | PhysicalControl::TouchControl(_)
-                    )
-                {
+                if !belongs_to_row(binding, index, Some(action)) {
                     return true;
                 }
                 let Some(control) = control else {
@@ -422,6 +424,26 @@ impl SettingsOptions {
             original.gamepad_look_deadzone,
         )
     }
+}
+
+/// Matches only the gameplay bindings replaced by an edit of this device row.
+fn belongs_to_row(binding: &ActionBinding, index: usize, action: Option<Action>) -> bool {
+    binding.context == InputContext::Gameplay
+        && Some(binding.action) == action
+        && is_gamepad(binding.chord.control) == (index >= GAMEPAD_OFFSET)
+        && !matches!(
+            binding.chord.control,
+            PhysicalControl::MouseAxis(_) | PhysicalControl::TouchControl(_)
+        )
+}
+
+/// Yields the primary and alternate controls supplied by the input router.
+fn default_controls(index: usize, action: Option<Action>) -> impl Iterator<Item = PhysicalControl> {
+    ControlSettings::builtin()
+        .bindings()
+        .iter()
+        .filter(move |binding| belongs_to_row(binding, index, action))
+        .map(|binding| binding.chord.control)
 }
 
 /// Persisted names of the gamepad rows, `gamepad:` before each row's name, in row order.

@@ -99,6 +99,11 @@ pub(super) struct VariableLayout {
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
 pub(super) struct PresentationReads {
     pub frame: bool,
+    /// The part of `frame` that advances even for an actor standing still.
+    pub time: bool,
+    /// The parts of `frame` that move only while the actor walks or turns.
+    pub walk: bool,
+    pub rotation: bool,
     pub camera: bool,
     pub swing: bool,
 }
@@ -146,6 +151,7 @@ pub(super) struct EngineSlots {
     pub(super) left_arm_swim_amount: Option<usize>,
     pub(super) right_arm_swim_amount: Option<usize>,
     pub(super) has_target: Option<usize>,
+    pub(super) has_trim: Option<usize>,
     pub(super) fish_animation_amount: Option<usize>,
     pub(super) fish_animation_amount_previous: Option<usize>,
     pub(super) tropical_fish_base: Option<usize>,
@@ -269,6 +275,7 @@ impl VariableLayout {
                 left_arm_swim_amount: slot(V::LeftArmSwimAmount.name()),
                 right_arm_swim_amount: slot(V::RightArmSwimAmount.name()),
                 has_target: slot(V::HasTarget.name()),
+                has_trim: slot(V::HasTrim.name()),
                 fish_animation_amount: slot(V::Animationamount.name()),
                 fish_animation_amount_previous: slot(V::Animationamountprev.name()),
                 tropical_fish_base: slot(V::TropicalfishBase.name()),
@@ -329,7 +336,10 @@ pub struct ActorAnimationVariables<'a> {
     anim_tick: u64,
     input: Option<ActorTickInput>,
     item_context: Option<&'a ActorTickContext>,
-    complete_spear: bool,
+    /// The owner's rig and its catalog layout, which sample its spear pose between ticks.
+    rig: Option<(&'a VariableLayout, &'a ActorRigState)>,
+    /// Where the owner's tick scripts started; absent for a rig that samples no frames.
+    tick_start: Option<&'a render_frame::motion_endpoint::MotionEndpointState>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -385,6 +395,14 @@ impl VariableLayout {
         }
     }
 
+    /// The persistent variable slot `symbol` names, if it is a variable of this layout.
+    pub(crate) fn variable_slot(&self, symbol: u32) -> Option<usize> {
+        match self.place(symbol) {
+            Some(Place::Variable(slot)) => Some(slot),
+            _ => None,
+        }
+    }
+
     fn place(&self, symbol: u32) -> Option<Place> {
         let symbol = symbol as usize;
         if let Some(slot) = symbol.checked_sub(self.variable_base)
@@ -420,9 +438,13 @@ pub(super) struct Evaluator<'a> {
     pub(super) finished: (bool, bool),
     /// Seconds since the controller state being evaluated was entered.
     pub(super) state_time: f32,
+    /// Rest pivots that replace the posed skeleton's.
+    pub(super) rest_pivots: Option<&'a rest_pivots::RestPivots>,
     /// The posed skeleton's bones and lowercase names, for bone queries.
     pub(super) bones: &'a [RuntimeBone],
     pub(super) bone_names: &'a [Box<str>],
+    /// Set when an expression reads the camera, for callers that reuse results across frames.
+    pub(super) camera_read: Option<&'a std::cell::Cell<bool>>,
 }
 
 impl Evaluator<'_> {
@@ -559,6 +581,11 @@ impl Evaluator<'_> {
         let Some(binding) = binding else {
             return MolangValue::Number(0.0);
         };
+        if let Some(read) = self.camera_read
+            && binding.descriptor().sampling == assets::MolangQuerySampling::Camera
+        {
+            read.set(true);
+        }
         let inputs = query::QueryInputs {
             actor: self.actor,
             input: self.input,
@@ -569,6 +596,7 @@ impl Evaluator<'_> {
             life_tick: self.life_tick,
             finished: self.finished,
             state_time: self.state_time,
+            rest_pivots: self.rest_pivots,
             bones: self.bones,
             bone_names: self.bone_names,
         };

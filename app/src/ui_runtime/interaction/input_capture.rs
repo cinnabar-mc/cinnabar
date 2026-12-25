@@ -15,22 +15,34 @@ mod cancel_tests;
 /// with the physical keys: observed edges still update them, and when input is unavailable
 /// (an unfocused window) every modifier counts as released.
 pub(super) fn discard_keyboard(
-    runtime: &mut UiRuntime,
+    runtime: &mut bevy::prelude::ResMut<client_shell::ui_resources::UiRuntimeResource>,
     keyboard_messages: &mut MessageReader<KeyboardInput>,
     input_available: bool,
 ) {
-    let inventory_keys = runtime.inventory_keys_mut();
     if input_available {
         for input in keyboard_messages.read() {
-            inventory_keys.track_modifier(
-                keyboard_key(input.key_code),
-                input.state == ButtonState::Pressed,
-            );
+            track_modifier(runtime, input);
         }
     } else {
         keyboard_messages.clear();
-        inventory_keys.release_modifiers();
+        if !runtime.inventory_keys().modifiers_released() {
+            runtime.inventory_keys_mut().release_modifiers();
+        }
     }
+}
+
+/// Follows one key for the inventory's modifiers, marking the runtime changed only when a
+/// modifier moved: a held movement key repeats many times a second.
+pub(super) fn track_modifier(
+    runtime: &mut bevy::prelude::ResMut<client_shell::ui_resources::UiRuntimeResource>,
+    input: &KeyboardInput,
+) {
+    client_shell::ui_resources::update(runtime, |runtime| {
+        runtime.inventory_keys_mut().track_modifier(
+            keyboard_key(input.key_code),
+            input.state == ButtonState::Pressed,
+        )
+    });
 }
 
 pub(crate) fn suppress_gameplay_input_for_inventory(

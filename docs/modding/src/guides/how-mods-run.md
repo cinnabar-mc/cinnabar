@@ -17,6 +17,52 @@ A mod targeting the `player-mod` world gets optional event callbacks on top of `
 
 Input edges expire, while the latest layout and session changes wait for a callback lane. That is, a key press is a fact about one frame, but a screen layout change is delivered when there is budget to deliver it rather than dropped.
 
+## Server policy
+
+A server can turn things off for its own connection. It sends complete snapshots; each newer one replaces the last, so anything it no longer lists is allowed again. A dimension change keeps the snapshot, and disconnecting or transferring to another server clears it. A policy only ever turns things off, and your mod's settings file, grants and registration are never changed by it.
+
+A snapshot has three lists, and each is enforced differently:
+
+| List | Who applies it |
+| --- | --- |
+| Whole mods, by mod ID | The client. It stops the mod before its next frame callback and removes its HUD, drawing, camera, environment and input output, its event handlers and the input it held. |
+| Modules, by mod ID and module ID | Your mod. The host only passes on the entries listed under your mod's own ID. |
+| Features, by shared ID | The client for its own `cinnabar:freelook`, which stops even while its key is held and keeps its binding. Your mod for every feature it implements itself. |
+
+When the server allows a stopped mod again, the host starts a fresh guest: memory resets, `init` runs again, and the settings file is the one the player left. A mod the player disabled or that a trap quarantined stays that way.
+
+Follow the two lists your mod applies with the ungated [`server-policy`](../reference/server-policy.md) interface. Compare the revision each frame and read the lists only when it changes:
+
+```rust
+use mod_api::bindings::cinnabar::extension::server_policy;
+
+let revision = server_policy::revision();
+if revision != self.policy_revision {
+    self.policy_revision = revision;
+    let policy = server_policy::read();
+    self.zoom_denied = policy.disabled_modules.iter().any(|id| id == "zoom")
+        || policy.disabled_features.iter().any(|id| id == "cinnabar:zoom");
+}
+```
+
+Treat a denial as a separate condition next to the player's own setting, as above, and check it where the module acts. Do not save it: the module then returns by itself when the denial ends. Shared feature IDs such as `cinnabar:freelook`, `cinnabar:snaplook` and `cinnabar:zoom` name a behavior whichever mod provides it. Module IDs are yours to choose; publish them with your mod's ID so servers can use them.
+
+### Your mod's ID
+
+Servers address a mod by one stable ID, never by its file name or display name. The first of these that exists is used:
+
+1. the marketplace slug of a signed release;
+2. the `id` in a directory package's `mod.toml`;
+3. the ID the component declares: the official client mod's package name, or the `cinnabar:extension/mod-id@1` section described in [Single-file resources](../appendix/personal-mods.md#single-file-resources).
+
+A mod with none of these cannot be stopped by ID and always reads an empty module list. It still reads the shared features.
+
+### What a policy does not guarantee
+
+A policy is cooperation between a server, an unmodified client and honest mods. It is not an anticheat. A locally imported component declares its own ID, so it can omit it or change it, and a mod can ignore the module and feature lists. The client does not report which mods are installed, running or stopped. Server-side checks remain necessary.
+
+[Packet mods](packet-mods.md#server-policy) follow different timing.
+
 ## Suspension and publication
 
 Frame callbacks without decision exports run cooperatively. The host checks elapsed time between roughly 25,000-fuel slices, sharing a soft target of about 1 ms across runnable mods. Mandatory synchronous callbacks count against that total. Owners receive equal shares, carry overshoot debt across frames, and pass unused shares to other runnable owners. A host import or one fuel slice can overshoot the target.
@@ -25,7 +71,7 @@ Frame callbacks without decision exports run cooperatively. The host checks elap
 
 Input, session data, local time and elapsed time are frozen when the invocation starts. Changes observed while it is suspended belong to a later invocation. Reads can see the invocation's staged writes, including saved settings, without publishing them. Writes and drawing handle changes are staged as deltas against committed state. Resource allocation and retirement stay with one owner; frozen read views cannot duplicate them. The last completed HUD, panel and drawing remain visible while work is suspended. Frame-only movement and camera overrides expire normally.
 
-A callback completed after its starting frame can publish retained presentation and settings. Its movement, interaction, jump and use pulses, commands, cues, inventory requests, packet-delay changes, pointer placement, panel-open requests and text-focus edge are dropped. Publication checks current grants, session, input ownership and screen identity. A changed screen or native edit prevents stale UI output from replacing the current UI. Observed actor handles, actor mask members and anchored drawings survive temporary candidate culling; only a confirmed despawn removes an actor reference. Explicit mod removals still apply.
+A callback completed after its starting frame can publish retained presentation and settings. Its movement, interaction, jump and use pulses, commands, cues, inventory requests, pointer placement, panel-open requests and text-focus edge are dropped. Publication checks current grants, session, input ownership and screen identity. A changed screen or native edit prevents stale UI output from replacing the current UI. Observed actor handles, actor mask members and anchored drawings survive temporary candidate culling; only a confirmed despawn removes an actor reference. Explicit mod removals still apply.
 
 The host never re-enters a suspended instance for an event. It coalesces lifecycle changes and keeps at most the latest text per declared control, with separately bounded native edit queues. Click, key, scroll and touch edges received during suspension expire. World or session changes, grant revocation and unload cancel the continuation without a fault. The partial guest is discarded and, when still authorized, rebuilt through the loading lane. A failed hot reload keeps the old continuation; a successful replacement cancels it atomically.
 

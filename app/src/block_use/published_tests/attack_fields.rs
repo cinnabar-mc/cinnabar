@@ -45,15 +45,14 @@ fn attack_fields_use_the_pose_before_catchup_and_precede_its_inputs() {
         attack(&mut world);
         flush_movement(&mut world, gameplay::movement::OUTBOX_CAPACITY);
         let packets = captured.drain();
-        let tx = packets
-            .first()
-            .and_then(observe_transaction)
-            .expect("attack before catch-up inputs");
+        let tx = observe_transaction(&packets[1]).expect("attack before catch-up inputs");
         assert_eq!(tx.actor_use().unwrap().from_position, [4.5, 2.620_01, 8.5]);
-        assert_eq!(
-            packets[1].kind(),
-            protocol::swing_arm_packet(42, protocol::SwingSource::Attack).kind()
-        );
+        for swing in [0, 2] {
+            assert_eq!(
+                packets[swing].kind(),
+                protocol::swing_arm_packet(42, protocol::SwingSource::Attack).kind()
+            );
+        }
         let inputs: Vec<_> = packets
             .iter()
             .filter_map(protocol::player_auth_input_trace_sample)
@@ -89,9 +88,9 @@ fn attack_fields_do_not_overtake_movement_from_an_older_frame() {
     let packets = captured.drain();
     let tx = packets.iter().find_map(observe_transaction).unwrap();
     assert_eq!(tx.actor_use().unwrap().from_position, [5.25, 2.620_01, 8.5]);
-    assert_eq!(packets.len(), 4);
+    assert_eq!(packets.len(), 5);
     assert!(protocol::player_auth_input_trace_sample(&packets[1]).is_some());
-    assert!(observe_transaction(&packets[2]).is_some());
+    assert!(observe_transaction(&packets[3]).is_some());
 }
 
 #[test]
@@ -141,7 +140,7 @@ fn attack_fields_sample_the_current_slot_and_full_held_descriptor() {
     });
     attack(&mut world);
     let packets = captured.drain();
-    let encoded = protocol::encode(&packets[0]).unwrap();
+    let encoded = protocol::encode(&packets[1]).unwrap();
     let decoded = protocol::decode_batch(encoded).unwrap();
     let tx = decoded.iter().find_map(observe_transaction).unwrap();
     let actor = tx.actor_use().unwrap();

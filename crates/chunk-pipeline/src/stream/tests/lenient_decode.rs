@@ -73,7 +73,7 @@ fn malformed_chunk_content_never_stalls_or_fatals_the_stream() {
     // A truncated storage still stores its slot; everything unsent lights as air.
     for (x, first_air) in [(0, -4), (1, -3)] {
         let chunk = ChunkKey::new(0, x, 0);
-        assert!(stream.loaded_columns.contains(&chunk));
+        assert!(stream.residency.loaded_columns.contains(&chunk));
         assert_eq!(
             stream
                 .authority
@@ -84,6 +84,7 @@ fn malformed_chunk_content_never_stalls_or_fatals_the_stream() {
         );
         assert!((first_air..20).all(|y| {
             stream
+                .residency
                 .known_air
                 .contains(&SubChunkKey::from_chunk(chunk, y))
         }));
@@ -121,8 +122,11 @@ fn malformed_sub_chunk_payload_completes_without_retry() {
 
     assert!(stream.take_fatal_error().is_none());
     assert!(stream.take_requests().is_empty());
-    assert!(stream.loaded_columns.contains(&keys[0].chunk()));
-    assert!(keys.iter().all(|key| stream.known_air.contains(key)));
+    assert!(stream.residency.loaded_columns.contains(&keys[0].chunk()));
+    assert!(
+        keys.iter()
+            .all(|key| stream.residency.known_air.contains(key))
+    );
 }
 
 #[test]
@@ -172,14 +176,14 @@ fn inline_level_chunk_records_every_unsent_slot_as_known_air() {
 
     let stored = SubChunkKey::from_chunk(chunk, -4);
     assert!(stream.authority.terrain().sub_chunk(stored).is_some());
-    assert!(!stream.known_air.contains(&stored));
+    assert!(!stream.residency.known_air.contains(&stored));
     for y in -3..20 {
         let key = SubChunkKey::from_chunk(chunk, y);
         assert!(
-            stream.known_air.contains(&key),
+            stream.residency.known_air.contains(&key),
             "slot {y} must light as air"
         );
-        assert!(stream.resident.contains(&key));
+        assert!(stream.residency.resident.contains(&key));
     }
 }
 
@@ -198,7 +202,7 @@ fn inline_count_above_dimension_slots_still_loads_the_column() {
 
     complete_pending_decode_jobs(&mut stream);
 
-    assert!(stream.loaded_columns.contains(&chunk));
+    assert!(stream.residency.loaded_columns.contains(&chunk));
     assert_eq!(stream.stats().normalization_errors, 0);
     let stored = SubChunkKey::from_chunk(chunk, -4);
     assert!(stream.authority.terrain().sub_chunk(stored).is_some());

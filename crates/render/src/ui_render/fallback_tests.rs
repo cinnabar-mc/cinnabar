@@ -38,7 +38,7 @@ fn bilinear_keeps_native_ui_available_while_either_fsr_stage_is_pending() {
     let world = app.sub_app_mut(RenderApp).world_mut();
     let entity = view(world, [16, 16], [4, 4]);
     ready_pipelines(world);
-    world.insert_resource(crate::render_scale::RenderScaleSharpen(Some(0.0)));
+    world.insert_resource(RenderScaleUpscaling(UpscalingMode::Fsr1Sharp));
     let stages = world.get::<NativeUiTarget>(entity).unwrap().seed_pipelines;
     let pending = {
         let cache = world.resource::<PipelineCache>();
