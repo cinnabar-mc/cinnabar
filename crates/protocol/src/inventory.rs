@@ -42,8 +42,9 @@ pub use furnace_options::{
 mod client_packets;
 mod legacy;
 pub use legacy::{
-    NormalInventoryChange, NormalInventorySource, inventory_drop_transaction_packet,
-    is_legacy_request_id, next_legacy_request_id, normal_inventory_transaction_packet,
+    CREATIVE_CREATE_SLOT, CREATIVE_DELETE_SLOT, NormalInventoryChange, NormalInventorySource,
+    inventory_drop_transaction_packet, is_legacy_request_id, next_legacy_request_id,
+    normal_inventory_transaction_packet,
 };
 mod raw_scan;
 pub mod recipes;
@@ -88,9 +89,9 @@ pub use windows::{
     WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE, WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER,
     WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN, WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE,
     WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE, WINDOW_TYPE_VIRTUAL_CONTAINER,
-    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, is_chest_like_name, is_open_window_name,
-    is_result_preview_name, open_cell_request, open_name_first_cell, ui_slot_container_name,
-    ui_slot_for_name, ui_slot_request_container,
+    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, is_chest_like_name, is_complete_ui_content,
+    is_open_window_name, is_result_preview_name, open_cell_request, open_name_first_cell,
+    ui_slot_container_name, ui_slot_for_name, ui_slot_request_container,
 };
 mod registry_snapshot;
 pub use registry_snapshot::{RecipeRegistryError, RecipeRegistrySnapshot};

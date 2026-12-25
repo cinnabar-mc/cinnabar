@@ -161,7 +161,12 @@ pub(crate) fn prepare_melee(
             capture: picked.capture,
             snapshot: gameplay::entity_hover::HoverSnapshot {
                 actor: picked.hover,
-                held_item: hover::held_item_key(&player_runtime, &context.client_world),
+                held_item: context.client_world.stream().map_or((0, 0), |stream| {
+                    gameplay::entity_hover::held_item_key(
+                        player_runtime.selected_stack(),
+                        stream.authority(),
+                    )
+                }),
             },
         });
     }

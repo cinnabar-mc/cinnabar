@@ -47,6 +47,8 @@ pub struct RasterState {
     pub clear_color: wgpu::Color,
     /// Optional production actor fragment selected by the actor raster fixture.
     pub actor_fragment: Option<&'static str>,
+    /// Optional separate module holding the fragment entry point.
+    pub fragment_source: Option<String>,
     /// Optional dissolve companion, rendered with its independent coverage parameter.
     pub actor_companion: Option<render_model::ActorMaterial>,
     /// Optional material class words for the actor raster fixture; zeros bind when absent.
@@ -83,6 +85,7 @@ impl Default for RasterState {
         Self {
             clear_color: CLEAR_COLOR,
             actor_fragment: None,
+            fragment_source: None,
             actor_companion: None,
             actor_class: None,
             depth_target: None,
@@ -616,6 +619,7 @@ impl Gpu {
             let bias = state.depth_biases.get(index).copied().unwrap_or_default();
             let create = || {
                 let shader = module(source);
+                let fragment = state.fragment_source.as_deref().map(module);
                 self.device
                     .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: None,
@@ -636,7 +640,7 @@ impl Gpu {
                         }),
                         multisample: state.multisample,
                         fragment: Some(wgpu::FragmentState {
-                            module: &shader,
+                            module: fragment.as_ref().unwrap_or(&shader),
                             entry_point: Some(draw.fragment),
                             compilation_options: Default::default(),
                             targets: &[Some(wgpu::ColorTargetState {
@@ -649,8 +653,8 @@ impl Gpu {
                         cache: None,
                     })
             };
-            // An explicit layout has no comparable key, so those pipelines aren't cached.
-            let pipeline = if state.layout.is_some() {
+            // The cache key holds neither an explicit layout nor a separate fragment module.
+            let pipeline = if state.layout.is_some() || state.fragment_source.is_some() {
                 create()
             } else {
                 let key = format!(
@@ -783,11 +787,45 @@ pub fn save(name: &str, pixels: &[u8]) {
     }
 }
 
-/// Packs the minimal imported View layout used by standalone shader validation.
+/// Packs the minimal imported View layout used by standalone shader validation. `matrix` projects
+/// world positions for a view whose axes are the world's.
 pub fn view(matrix: bevy::math::Mat4, eye: bevy::math::Vec3) -> Vec<f32> {
-    let mut words = matrix.to_cols_array().to_vec();
-    for _ in 0..5 {
-        words.extend(bevy::math::Mat4::IDENTITY.to_cols_array());
+    let clip_from_view = matrix.as_dmat4() * bevy::math::DMat4::from_translation(eye.as_dvec3());
+    pack_view(matrix, clip_from_view.as_mat4(), eye)
+}
+
+/// As [`view`] for an eye between two 32-bit positions, with the projection offset by what rounding
+/// took from it, as the renderer does. `matrix` projects offsets from the eye.
+pub fn exact_view(matrix: bevy::math::Mat4, eye: bevy::math::DVec3) -> Vec<f32> {
+    let rounded = eye.as_vec3();
+    let from = |origin: bevy::math::DVec3| {
+        (matrix.as_dmat4() * bevy::math::DMat4::from_translation(-origin)).as_mat4()
+    };
+    pack_view(
+        from(rounded.as_dvec3()),
+        from(eye - rounded.as_dvec3()),
+        rounded,
+    )
+}
+
+fn pack_view(
+    clip_from_world: bevy::math::Mat4,
+    clip_from_view: bevy::math::Mat4,
+    eye: bevy::math::Vec3,
+) -> Vec<f32> {
+    use bevy::math::{Mat4, Vec4};
+    // Sky rays cross the view plane one block ahead at their clip position.
+    let view_from_clip = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::W, Vec4::Z);
+    let mut words = Vec::new();
+    for matrix in [
+        clip_from_world,
+        Mat4::IDENTITY,
+        Mat4::IDENTITY,
+        Mat4::IDENTITY,
+        clip_from_view,
+        view_from_clip,
+    ] {
+        words.extend(matrix.to_cols_array());
     }
     words.extend([
         eye.x,

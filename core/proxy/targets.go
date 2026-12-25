@@ -130,11 +130,14 @@ type resolvedUpstreamTarget struct {
 	network         minecraft.Network
 	relay           *joinRelay              // signed-in relay config for addressed NetherNet joins and transfers
 	clientData      func(*login.ClientData) // applies a joined session's login fields
+	loginTokens     service.TokenSource     // account used by the last login hop, nil for offline
 	friend          interface{ Close() error }
 	xbox            interface{ Close() error }
 	local           interface{ Close() error }
 	offline         bool // explicit own-world offline login, never an authentication fallback
 	keylessFallback bool // same-device server may admit an offline login when account services are unavailable
+	hostOffline     bool // offline only because this host accepts no online login; transfers log in online
+	lanFallback     bool // a LAN host that also admits self-signed login when account services fail
 	realm           bool // vanilla words a failed Realm join as its own
 }
 

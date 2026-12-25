@@ -106,11 +106,13 @@ live ticks and correction replay.
 ## Head sensing and standing fit
 
 Head sensing samples the pose-adjusted eye anchor at interpolation zero and
-requires the primary water material. Its strict eye comparison uses
+requires the water material from the liquid lookup: the extra block unless it is
+air, else the primary block. A head among seagrass, kelp or another waterlogged
+block is therefore in water. Its strict eye comparison uses
 `block_y + 1 - (level / 9 + offset)`, where `level = depth + 1` below depth
 eight and one otherwise, and the offset is negative one-ninth. Source-water
 head sensing therefore reaches the top of the cell, even though its rendered
-surface is lower. It does not accept secondary-layer water as the head material.
+surface is lower.
 
 PREG records store `(8 - depth) / 9` below depth eight and one otherwise
 (`crates/asset-compiler/src/registry_policy/movement.rs::liquid_height`). The shared
@@ -143,10 +145,10 @@ justify changing the network feet anchor.
 | `0.00999999978` | Fit probe lower-face inset |
 | `-0.00999999978` | Fit probe upper-face inset |
 
-The focused regressions cover source/flowing head heights, primary-layer
-sensing, captured pose height, surface angle, backward/sideways continuation,
-input and hunger stops, retained swim under a low ceiling, and current-position
-contact. Touch sprint state, the complete stalled-entry state, mounted sensing,
+The focused regressions cover source/flowing head heights, sensing in
+waterlogged plants, captured pose height, surface angle, backward/sideways
+continuation, input and hunger stops, retained swim under a low ceiling, and
+current-position contact. Touch sprint state, the complete stalled-entry state, mounted sensing,
 rotation interpolation during trigger evaluation and replay of eye-offset
 transitions remain incomplete. Bare synthetic collision worlds can omit primary
 material identity; their optional air query cannot close a material parity gate.

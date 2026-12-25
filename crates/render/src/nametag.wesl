@@ -1,5 +1,6 @@
 import bevy_render::view::View;
 import render::lighting::{tint_to_gamma, tint_to_linear};
+import render::world_projection::camera_offset_clip;
 
 struct Record {
     anchor: vec3<f32>,
@@ -11,6 +12,8 @@ struct Record {
     depth_tested: u32,
     padding1: u32,
     padding2: u32,
+    anchor_remainder: vec3<f32>,
+    padding3: u32,
 }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -48,12 +51,13 @@ fn nametag_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let right = normalize(view.world_from_view[0].xyz);
     let up = normalize(view.world_from_view[1].xyz);
     let local = mix(record.rect.xy, record.rect.zw, at);
-    let anchor = record.anchor + vec3(0.0, record.line_lift, 0.0);
-    let world = anchor + (right * local.x - up * local.y) * BLOCKS_PER_FONT_PIXEL;
+    let anchor = record.anchor - view.world_position + record.anchor_remainder
+        + vec3(0.0, record.line_lift, 0.0);
+    let offset = anchor + (right * local.x - up * local.y) * BLOCKS_PER_FONT_PIXEL;
     var out: VertexOutput;
-    out.position = view.clip_from_world * vec4(world, 1.0);
+    out.position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], offset);
     // A facing quad has one depth. Corner rounding must not pit shadows against glyphs.
-    let plane = view.clip_from_world * vec4(anchor, 1.0);
+    let plane = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], anchor);
     out.position.z = plane.z;
     out.position.w = plane.w;
     out.uv = mix(record.uv.xy, record.uv.zw, at);

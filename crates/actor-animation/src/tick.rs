@@ -8,7 +8,7 @@ pub(super) mod equip;
 pub(super) mod scale;
 pub(super) mod selection;
 use controller::ControllerWalk;
-pub use equip::StackVariant;
+pub use equip::{SlotItems, StackVariant, WornArmor};
 mod weighted;
 pub(super) use weighted::{ControllerBlend, WeightedClip};
 
@@ -87,14 +87,20 @@ pub struct ActorTickContext {
     pub is_in_ui: bool,
     /// The actor is drawn by a paper-doll renderer, independently of its screen context.
     pub is_paperdoll: bool,
+    /// The actor is drawn as a menu portrait, facing forward and standing still.
+    pub is_portrait: bool,
     /// `[pitch, yaw]` of the view in degrees, for camera-facing billboards.
     pub camera_rotation: [f32; 2],
     /// World position of the view, for camera-relative queries.
     pub camera_position: [f32; 3],
+    /// The level's day time in ticks, or `None` before the server states one.
+    pub world_time: Option<i64>,
     /// Worn stacks in helmet, chestplate, leggings, boots, body order.
     pub armor: [Option<WornArmor>; 5],
     /// Nonempty worn slots, including stacks whose item identity is not yet resolved.
     pub equipment_count: u8,
+    /// The local player's own slots; other actors only show what they hold and wear.
+    pub slot_items: Option<Arc<SlotItems>>,
     /// The player's skin carries a cape image.
     pub has_cape: bool,
     /// The player's skin model inputs, when it may name its own geometry.
@@ -106,14 +112,6 @@ pub struct ActorTickContext {
     /// The session's wire runtime id for air, which an empty-handed enderman syncs as its
     /// carried block.
     pub air_block_network_id: Option<u32>,
-}
-
-/// One worn armor stack as the armor queries read it.
-#[derive(Clone, Debug)]
-pub struct WornArmor {
-    pub item: Arc<str>,
-    pub fact: assets::facts::ItemFact,
-    pub dye_rgb: Option<u32>,
 }
 
 // Fraction of full swim posture gained or lost per tick; needs independent measurement.
@@ -444,7 +442,7 @@ pub(super) fn evaluate_state(
     let observed = state.history.back().copied().ok_or(EvalError::Invalid)?;
     // The first-person draw zeroes the actor's rotations, so the view-following target, body
     // and head rotation queries read 0 there; the camera placement carries the view instead.
-    let input = evaluation_input(observed, context);
+    let input = observed.evaluated_in(context);
     let motion = state.motion;
     let evaluator = Evaluator {
         assets,
@@ -462,6 +460,7 @@ pub(super) fn evaluate_state(
         life_tick,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: Some(&state.layer_models.rest_pivots),
         bones: state.posed_bones(),
         bone_names: state.posed_bone_names(),
         camera_read: None,
@@ -489,7 +488,8 @@ pub(super) fn evaluate_state(
             .variables
             .copy_to(assets, layout, &mut variables);
         inheritance.variables.sample_spear_to(
-            &engine.spear,
+            assets,
+            layout,
             &mut variables,
             actor,
             &input,
@@ -620,6 +620,7 @@ pub(super) fn evaluate_state(
         selection::Input {
             clocks: previous_clocks,
             geometry: state.geometry_binding,
+            skin: &state.skin.clips,
             blink: blink_controller,
             journal: &mut journal,
             replay: false,
@@ -769,7 +770,7 @@ pub(super) fn evaluate_state(
                 .ok_or(EvalError::Invalid)?
                 .geometry,
             bone_names: state.posed_bone_names(),
-            skeletons: &state.layer_skeletons,
+            skeletons: &state.layer_models.skeletons,
         },
         &weighted_clips,
         samples_motion.then_some(&mut motion_layers),
@@ -809,6 +810,7 @@ pub(super) fn evaluate_state(
         frame.motion_layers = motion_layers
             .into_iter()
             .map(|(geometry, local)| {
+                let skeleton = state.layer_models.skeletons[&geometry].as_ref().unwrap();
                 (
                     geometry,
                     super::render_frame::MotionPoses {
@@ -817,7 +819,7 @@ pub(super) fn evaluate_state(
                         current: local,
                         mask: state.motion_sampling.as_ref().unwrap().mask(
                             assets,
-                            &state.layer_skeletons[&geometry].as_ref().unwrap().names,
+                            &skeleton.names,
                             None,
                             weighted_clips.iter().copied(),
                             Some(geometry),
@@ -977,21 +979,4 @@ fn blend_weight(
     };
     // A non-finite weight propagates, as in vanilla, and fails the pose closed.
     Ok(parent * weight)
-}
-/// Uses neutral owner rotations for view-following queries in the camera-space hand.
-pub(super) fn evaluation_input(
-    input: ActorTickInput,
-    context: &ActorTickContext,
-) -> ActorTickInput {
-    if context.is_local_first_person {
-        ActorTickInput {
-            body_yaw: 0.0,
-            yaw: 0.0,
-            head_yaw: 0.0,
-            pitch: 0.0,
-            ..input
-        }
-    } else {
-        input
-    }
 }

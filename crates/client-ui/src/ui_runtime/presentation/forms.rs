@@ -348,7 +348,11 @@ impl UiPresentationRuntime {
                 .as_ref()
                 .and_then(ui_engine::prepared::take_textures)
                 .as_deref(),
-        );
+        )
+        .with_blank_images(pack.blank_effect_icons.iter().filter_map(|&id| {
+            let path = assets::effect_descriptor(id)?.icon_path?;
+            Some(ui_engine::textures::texture_key(path).to_owned())
+        }));
         tracing::info!(
             layers = pack.ui_layers.len(),
             ui_files = pack.ui_layers.iter().map(Vec::len).sum::<usize>(),
@@ -684,6 +688,7 @@ impl UiPresentationRuntime {
             oreui_slider_tracks,
             ..FrameProjections::default()
         };
+        self.gui_models.npc_portrait.placed = None;
         self.screens.mod_ui.begin_mod_screens_frame();
         self.screens.touch.begin_frame();
     }

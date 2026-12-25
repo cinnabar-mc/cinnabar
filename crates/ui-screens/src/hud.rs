@@ -7,7 +7,10 @@
 use json_ui::vanilla::Reference;
 use std::{collections::BTreeMap, sync::Arc};
 
-use json_ui::{Catalog, Context, DataSource, HudBindings, HudChanges, HudModel, hud_clocks};
+use json_ui::{
+    Catalog, Context, DataSource, HitRegion, HudBindings, HudChanges, HudModel, ViewState,
+    hud_clocks,
+};
 use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef};
 use ui_engine::{
     cached_screen::CachedScreen,
@@ -42,10 +45,15 @@ mod scoreboard;
 #[cfg(test)]
 mod scoreboard_tests;
 mod titles;
+mod touch;
+#[cfg(test)]
+mod touch_tests;
 #[cfg(test)]
 mod vignette_tests;
 #[cfg(test)]
 mod visibility_tests;
+
+pub use touch::{HudAction, HudContact, HudTouchPhase, HudTouched, press_target};
 
 /// The built-in Java-styled HUD pack: `(pack path, namespace, bytes)`, layered
 /// under every server pack.
@@ -146,6 +154,8 @@ pub struct HudScreens {
     hud_paint: RetainedHud,
     /// The crosshair overlay's last paint.
     crosshair_paint: RetainedHud,
+    /// What touches did to the HUD screen's controls.
+    touch: touch::HudTouch,
 }
 
 /// One HUD screen's retained paint and the HUD state it was painted from.
@@ -233,6 +243,17 @@ impl HudScreens {
     pub fn restart_bindings(&mut self) {
         self.hud.restart_bindings();
         self.crosshair.restart_bindings();
+        self.touch = touch::HudTouch::default();
+    }
+
+    /// Passes a finger's step to the HUD screen's controls, as last laid out in `hits`.
+    pub fn touch(&mut self, hits: &[HitRegion], contact: HudContact) -> HudTouched {
+        self.touch.apply(hits, contact)
+    }
+
+    /// Lets go of a held HUD press without completing it. Whether the HUD now draws differently.
+    pub fn cancel_touch(&mut self) -> bool {
+        self.touch.cancel()
     }
 
     /// The HUD screens' context: `base` with the HUD flags and `placement`'s chat and hotbar.
@@ -272,14 +293,14 @@ impl HudScreens {
                     self.model_clocks = hud_clocks(model);
                 }
                 self.clocks.clone_from(&self.model_clocks);
-                let mut data = self.bindings.update(model, changes);
+                // Only the last step's handle is kept, so none of them copies the data to write it.
+                drop(self.bindings.update(model, changes));
                 if changes.status || self.opacity != Some(opacity) {
                     // A status refresh restores the default alpha binding.
-                    drop(data);
-                    data = self.bindings.set_opacity(opacity);
+                    drop(self.bindings.set_opacity(opacity));
                     self.opacity = Some(opacity);
                 }
-                data
+                self.bindings.set_components(&self.touch.view.components)
             }
         };
         self.clocks.extend(
@@ -355,10 +376,11 @@ impl HudScreens {
             ..ScreenArt::default()
         };
         let mut items = ItemRenderer { icons, id_aux: &[] };
-        let (screen, retained) = if crosshair {
-            (&mut self.crosshair, &mut self.crosshair_paint)
+        let untouched = ViewState::default();
+        let (screen, retained, view) = if crosshair {
+            (&mut self.crosshair, &mut self.crosshair_paint, &untouched)
         } else {
-            (&mut self.hud, &mut self.hud_paint)
+            (&mut self.hud, &mut self.hud_paint, &self.touch.view)
         };
         screen.keeps_bindings = true;
         screen.tree_hook = (!crosshair).then_some(pack_cursor::drop_fixed);
@@ -389,7 +411,8 @@ impl HudScreens {
                 art,
                 &mut paint_frame,
                 |env, root| {
-                    screen.render(reference, catalog, context, data, (root, px, language), env)?;
+                    let at = (root, px, language);
+                    screen.render_shared_with(reference, catalog, context, data, at, env, view)?;
                     let mut animator = engine.animator();
                     // `art` scales no opacity, so a fade's painted alpha is all it changes.
                     animator.hold_fades();

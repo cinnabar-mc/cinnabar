@@ -735,6 +735,7 @@ mod tests {
                 [0.0, 1.0, 0.0, 0.0],
                 [0.0, 0.0, 1.0, 0.0],
             ],
+            position_remainder: [0.0; 3],
             texture_layer: 0,
             route: ActorRigRoute::Compiled,
             tint: 0,

@@ -174,6 +174,7 @@ impl MenuRuntime {
                 ping_targets: Default::default(),
                 realms: initial.realms,
                 friends: initial.friends,
+                lan_worlds: Default::default(),
                 catalog_message: initial.catalog_message,
                 catalog_started: false,
                 catalog: launcher_host::catalog::Catalog::new(

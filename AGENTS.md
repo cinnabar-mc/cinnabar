@@ -1,6 +1,6 @@
 # Repository agent instructions
 
-Cinnabar is a Rust Bedrock client with a Go core, written as original code. Base Bedrock behavior on identified references, never memory or Java Edition assumptions. Label provisional approximations incomplete in `plan.md`; they close no parity gate. Preserve accurate license notices and attribution.
+Cinnabar is a Rust Bedrock client with a Go core, written as original code. Base Bedrock behavior on identified references, never memory or Java Edition assumptions. Record provisional approximations as `[[gap]]` entries in the owning `docs/evidence/gates/<domain>.toml`; they close no parity gate. Preserve accurate license notices and attribution.
 
 ## Maintainer setup
 
@@ -38,11 +38,11 @@ Internal notes and agent reports stay in the private checkout; implementation, t
 
 ## Tests and documentation
 
-Before marking new or changed Bedrock behavior complete, run the same scenario on the version-matched retail client and Cinnabar. Compare deterministic packet bodies byte for byte, and packet order and timing separately. Report the evidence in the PR; mark missing or inconclusive comparisons unverified there and in `plan.md`.
+Before marking new or changed Bedrock behavior complete, run the same scenario on the version-matched retail client and Cinnabar. Compare deterministic packet bodies byte for byte, and packet order and timing separately. Report the evidence in the PR; mark missing or inconclusive comparisons unverified there and as `unverified` gaps in the domain ledger.
 
 Reproduce bugs, with their regression test, in the smallest owning crate. Assert behavior, not source text, schedule names, wall-clock timing or exact layout trees. Domain code takes `now` from its caller; only edge code reads the clock. Tests never sleep: wait with `test_time::eventually` (Rust) or `testwait`/`testing/synctest` (Go). Tests missing local carriers or fixtures skip with a named missing-fixture message, never `#[ignore]`.
 
-Write short, clear docs and comments. Give helpers doc comments that explain their contract. No comment repeats a signature or carries process notes such as PR numbers or phase names. Keep `plan.md` and the completion ledger (`docs/evidence/gates.toml`) consistent with the implementation, separating implemented behavior, confirmed gaps and missing acceptance evidence. Update the existing section, never append a PR diary; details live with the code or reference docs. The architecture gate caps this file, `plan.md` and the ledger: shorten text, never raise a cap. Change history comes from PR titles and the release notes linked in `CHANGELOG.md`.
+Write short, clear docs and comments. Give helpers doc comments that explain their contract. No comment repeats a signature or carries process notes such as PR numbers or phase names. Keep the domain ledgers (`docs/evidence/gates/<domain>.toml`) consistent with the implementation: a PR adds a one-sentence `[[gap]]` for each defect, approximation or missing acceptance it leaves and deletes those it closes, never appending a PR diary; details live with the code or reference docs. Edit `docs/roadmap.md`, which defines the fields, only when priorities, phases or release scope change. The architecture gate validates the ledgers and caps this file and the roadmap: shorten text, never raise a cap. Change history comes from PR titles and the release notes linked in `CHANGELOG.md`.
 
 ## Branches and verification
 

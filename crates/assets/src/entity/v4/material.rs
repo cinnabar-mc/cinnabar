@@ -9,6 +9,23 @@ use render_api::render_state::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::EntityRenderMaterialState;
+
+/// Shading of vanilla's `elytra` material, which derives `entity_alphatest`, for wings whose
+/// carrier resolves no material. [`UNAUTHORED_RENDER_STATE`] is its double-sided raster.
+pub const ELYTRA_MATERIAL_STATE: EntityRenderMaterialState = EntityRenderMaterialState {
+    alpha_test: true,
+    emissive: false,
+    only_emissive: false,
+    disable_overlay: false,
+    color_mask: false,
+    multitexture: false,
+    glint: false,
+    texture_tint: false,
+    texture_mask: false,
+    color_second_texture: false,
+};
+
 /// Raster state of an actor layer that names no material: double-sided, opaque and
 /// depth-tested.
 pub const UNAUTHORED_RENDER_STATE: RenderState = RenderState {

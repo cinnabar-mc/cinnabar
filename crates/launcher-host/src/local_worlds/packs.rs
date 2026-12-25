@@ -58,6 +58,13 @@ fn files(kind: PackKind) -> Files {
     }
 }
 
+/// Whether `path`, relative to a world folder, lies in one of its pack folders.
+pub(super) fn is_pack_path(path: &Path) -> bool {
+    PackKind::ALL
+        .into_iter()
+        .any(|kind| path.starts_with(files(kind).folder))
+}
+
 /// A pack folder and what its manifest declares.
 #[derive(Clone)]
 struct Installed {

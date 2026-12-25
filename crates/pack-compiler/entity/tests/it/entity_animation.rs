@@ -14,6 +14,7 @@ mod legacy_scales;
 mod partial_roots;
 mod player_attack;
 mod render_visibility;
+mod skin_animations;
 
 const MANIFEST: &[u8] = include_bytes!("../../../../../assets/vanilla-source.json");
 

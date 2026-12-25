@@ -45,7 +45,7 @@ impl BoundBones {
         let geometries: BTreeSet<u32> = candidates
             .iter()
             .map(|candidate| candidate.geometry)
-            .chain(rig.layer_skeletons.keys().copied())
+            .chain(rig.layer_models.skeletons.keys().copied())
             .collect();
         let mut named = Vec::new();
         for geometry in geometries {

@@ -231,11 +231,11 @@ fn recipe_identity_stays_with_its_record_and_unlocks_do_not_spread_between_varia
     let catalog = session.crafting_catalog_snapshot().unwrap();
     assert_eq!(
         catalog.recipe(3).unwrap().identity().unwrap().identifier(),
-        "test:other"
+        Some("test:other")
     );
     assert_eq!(
         catalog.recipe(9).unwrap().identity().unwrap().identifier(),
-        "test:locked"
+        Some("test:locked")
     );
     let stale = catalog.recipe(9).unwrap();
     commit(

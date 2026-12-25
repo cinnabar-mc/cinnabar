@@ -48,6 +48,8 @@ impl Instance {
         );
         let previous = std::mem::replace(&mut self.store, placeholder);
         self.store = Store::new(self.pre.engine(), previous.into_data());
+        // The new guest's `init` runs before its first frame, when the list must be unknown.
+        let invisible_effects = self.store.data_mut().facts.invisible_effects.take();
         let initialized = Self::initialize(&self.pre, &mut self.store);
         self.charge_callback_time(timing);
         match initialized {
@@ -63,6 +65,7 @@ impl Instance {
                 return Err(error.context("mod quarantined after frame fuel recovery failed"));
             }
         }
+        self.store.data_mut().facts.invisible_effects = invisible_effects;
         self.store.data_mut().controls.open_order = open_order;
         self.store.data_mut().controls.open_requested = open_requested;
         self.set_panel_open(open);
@@ -93,9 +96,6 @@ impl State {
             camera_writes,
             pending_camera: _,
             camera_delta: _,
-            packet_delay_ms: _,
-            pending_packet_delay: _,
-            packet_delay_writes,
             gameplay_facts: _,
             controls,
             world: _,
@@ -124,7 +124,6 @@ impl State {
         *writes = 0;
         *gameplay_reads = 0;
         *camera_writes = 0;
-        *packet_delay_writes = 0;
         *calls = 0;
         *output = 0;
         hud.rollback();

@@ -24,7 +24,6 @@ pub(super) struct ModObservation<'w, 's> {
     module_observer: Local<'s, module_observations::ModuleObserver>,
     terrain: Local<'s, terrain::TerrainSampling>,
     actor_style: Option<ResMut<'w, client_presentation::actor_publication::ActorPresentationStyle>>,
-    relayed: Option<Res<'w, packet_delay::RealPositionSnapshot>>,
     /// The damage shake that `read-damage-shake` reports.
     damage_shake: Option<Res<'w, client_presentation::camera::actor_effects::PresentedDamageShake>>,
     native_camera: Local<'s, native_camera::NativeCamera>,
@@ -70,7 +69,6 @@ pub(super) fn drive_mod(
         mut module_observer,
         mut terrain,
         mut actor_style,
-        relayed,
         damage_shake,
         mut native_camera,
         mut bindings,
@@ -258,6 +256,8 @@ pub(super) fn drive_mod(
     for host in extension.hosts.iter_mut() {
         host.observe_container_screen(container, pointer_available);
     }
+    let invisible_effects: Vec<_> = ui.invisible_effects(&presentation).collect();
+    extension.hosts.set_invisible_effects(&invisible_effects);
     client_shell::ui_resources::update(&mut presentation, |presentation| {
         screens::drive(
             &mut extension,
@@ -387,10 +387,6 @@ pub(super) fn drive_mod(
             gameplay_facts: gameplay.facts(
                 captured && !absorbed,
                 cameras.single().ok().map(|(camera, _)| camera),
-                world_observation
-                    .as_ref()
-                    .and(relayed.as_deref())
-                    .and_then(|relayed| relayed.position),
                 world_observation
                     .as_ref()
                     .and(damage_shake.as_deref())

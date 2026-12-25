@@ -447,6 +447,7 @@ const UNRESOLVED_SURVIVAL_IDENTIFIERS: &[&str] = &[
     "minecraft:pale_moss_carpet",
     "minecraft:hanging_roots",
     "minecraft:nether_sprouts",
+    "minecraft:icicle",
     "minecraft:pointed_dripstone",
     "minecraft:small_dripleaf_block",
     "minecraft:big_dripleaf",

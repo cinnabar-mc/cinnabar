@@ -1243,7 +1243,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1258,7 +1258,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1273,7 +1273,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1288,7 +1288,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1303,7 +1303,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1318,7 +1318,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1333,7 +1333,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "unresolved-use",
+            "id": "leash-knot-use",
             "field": "/members"
           }
         },
@@ -1348,7 +1348,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1363,7 +1363,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1378,7 +1378,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },
@@ -1393,7 +1393,7 @@
         "location": {
           "rule": {
             "collection": "entity_rules",
-            "id": "component-use",
+            "id": "base-use",
             "field": "/members"
           }
         },

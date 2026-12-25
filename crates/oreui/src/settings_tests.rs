@@ -568,6 +568,7 @@ fn settings_choice_rows_select_their_own_values() {
     for (section, name) in [
         ("video_forced_index", "graphics_mode"),
         ("video_forced_index", "third_person"),
+        ("video_forced_index", "render_scale_sharpen"),
         ("accessibility_forced_index", "toast_notification_duration"),
         ("cinnabar_chat_index", "chat_message_duration"),
         ("keyboard_and_mouse_forced_index", "macro_modifier"),

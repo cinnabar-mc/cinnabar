@@ -13,7 +13,9 @@ use bevy::{
 };
 use chunk_pipeline::WorldStream;
 use client_world::{BlockEntityKind, RopeKind};
-use render_model::{DroppedItemBlock, DroppedItemCube, DroppedItemSprite};
+use render_model::{
+    DroppedItemBlock, DroppedItemCube, DroppedItemSprite, dropped_item::material_tile,
+};
 use {
     render_model::{
         ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DynamicLightRun,
@@ -195,8 +197,10 @@ fn block_cube(assets: &RuntimeAssets, mode: NetworkIdMode, id: u32) -> Option<Dr
             return None;
         }
         let start = material.texture.layer() as usize * bytes;
-        faces.push(Arc::from(mip.rgba8.get(start..start + bytes)?));
-        tints[index] = tint_rgba(material.flags);
+        let texels = mip.rgba8.get(start..start + bytes)?;
+        let (pixels, tint) = material_tile(texels, tint_rgba(material.flags), material.flags);
+        faces.push(pixels);
+        tints[index] = tint;
     }
     Some(DroppedItemCube {
         tile: tile_size?,
@@ -254,14 +258,17 @@ fn template_model(
                     return None;
                 }
                 let first = material.texture.layer() as usize * bytes;
+                let texels = mip.rgba8.get(first..first + bytes)?;
+                let tint = tint_rgba(material.flags);
+                let (rgba8, tint) = material_tile(texels, tint, material.flags);
                 let index = materials.len() as u32;
                 materials.push((
                     DroppedItemSprite {
                         width: size,
                         height: size,
-                        rgba8: Arc::from(mip.rgba8.get(first..first + bytes)?),
+                        rgba8,
                     },
-                    tint_rgba(material.flags),
+                    tint,
                 ));
                 material_indices.insert(quad.material, index);
                 index
@@ -750,26 +757,14 @@ impl DroppedItemPublisher<'_, '_> {
                     {
                         continue;
                     }
-                    let rows = match &cache.models[model as usize] {
-                        DroppedItemModel::Block(_)
-                            if placement.identifier.as_ref()
-                                == assets::gui_item::SHIELD_IDENTIFIER =>
-                        {
-                            render_model::equipment::shield::framed_transform(
-                                placement.world_from_item,
-                            )
-                        }
-                        DroppedItemModel::Block(_) | DroppedItemModel::Cube(_) => placement
-                            .world_from_block
-                            .unwrap_or(placement.world_from_item),
-                        _ => placement.world_from_item,
-                    };
+                    let rows = special::held_rows(&cache.models[model as usize], placement);
                     let (block_level, sky_level) = placement.light.unwrap_or_else(|| {
                         stream.light_level_at([rows[0][3], rows[1][3], rows[2][3]])
                     });
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: rows,
+                        position_remainder: [0.0; 3],
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,
@@ -819,6 +814,7 @@ impl DroppedItemPublisher<'_, '_> {
                             0.0,
                             base_scale * view.scale,
                         ),
+                        position_remainder: view.center_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: if view.flash {
@@ -864,6 +860,7 @@ impl DroppedItemPublisher<'_, '_> {
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: carried.world_from_block,
+                        position_remainder: carried.position_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,

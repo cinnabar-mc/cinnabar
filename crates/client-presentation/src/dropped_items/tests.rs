@@ -390,6 +390,106 @@ fn falling_component_blocks_shade_tilted_faces_by_their_corners() {
     );
 }
 
+// A grass side's alpha marks where its tint applies, so reading it as coverage hides the dirt.
+#[test]
+fn falling_overlay_masked_blocks_are_solid_while_cutout_blocks_keep_their_holes() {
+    let side = assets::TILE_SIZE;
+    let tile = |fringe: [u8; 4], rest: [u8; 4]| {
+        let fringe_texels = (side * 3) as usize;
+        let rest_texels = (side * side) as usize - fringe_texels;
+        [fringe.repeat(fringe_texels), rest.repeat(rest_texels)].concat()
+    };
+    let plain = [100_u8, 150, 200];
+    let grass = std::array::from_fn(|axis| {
+        (f32::from(plain[axis]) * f32::from(GRASS_TINT_RGB[axis]) / 255.0).round() as u8
+    });
+    let texel = |[red, green, blue]: [u8; 3], alpha: u8| [red, green, blue, alpha];
+    let authored = tile(texel(plain, 255), texel(plain, 0));
+    let grass_side = tile(texel(grass, 255), texel(plain, 255));
+    let snowed_side = tile(texel(plain, 255), texel(plain, 255));
+
+    let leaves = assets::MATERIAL_FLAG_FOLIAGE_TINT | assets::MATERIAL_FLAG_ALPHA_CUTOUT;
+    let materials = [
+        MATERIAL_FLAG_GRASS_TINT | assets::MATERIAL_FLAG_OVERLAY_MASK,
+        assets::MATERIAL_FLAG_OVERLAY_MASK,
+        leaves,
+    ]
+    .map(|flags| assets::Material {
+        texture: assets::TextureRef::new(1, 0).unwrap(),
+        flags,
+        ..assets::Material::unvaried()
+    });
+    let cube = |material: u32| assets::BlockVisual {
+        faces: [material; 6],
+        kind: VisualKind::Cube,
+        support: assets::VisualSupport::Exact,
+        ..assets::BlockVisual::diagnostic(
+            assets::BlockFlags::CUBE_GEOMETRY,
+            assets::ContributorRole::Primary,
+        )
+    };
+    let model = assets::BlockVisual {
+        kind: VisualKind::Model,
+        flags: assets::BlockFlags::empty(),
+        model_template: 0,
+        ..cube(0)
+    };
+    let overlay = assets::BlockOverlay {
+        visuals: vec![cube(0), cube(1), cube(2), model],
+        light_properties: vec![assets::LightProperties::default(); 4],
+        materials: materials.to_vec(),
+        model_templates: vec![assets::ModelTemplate {
+            quad_start: 0,
+            quad_count: 1,
+            flags: 0,
+        }],
+        model_quads: vec![assets::ModelQuad {
+            positions: [[0, 0, 0], [0, 256, 0], [256, 256, 0], [256, 0, 0]],
+            uvs: [[0, 4096], [0, 0], [4096, 0], [4096, 4096]],
+            material: 0,
+            flags: BlockFace::North.model_quad_face_id(),
+        }],
+        textures: vec![assets::TextureArray {
+            layers: 1,
+            mips: assets::build_texture_mip_chain(authored.clone().into(), side)
+                .unwrap()
+                .into(),
+        }],
+        ..assets::BlockOverlay::default()
+    };
+    let runtime = RuntimeAssets::diagnostic()
+        .with_block_overlay(1, &overlay)
+        .unwrap();
+    let mut cache = ModelCache::default();
+    cache.begin_frame();
+    cache.finish_demand();
+    let mut falling = |id| {
+        let mode = NetworkIdMode::Sequential;
+        let model = DroppedItemPublisher::block_model(&mut cache, &runtime, mode, id).unwrap();
+        cache.models[model as usize].clone()
+    };
+    let white = render_model::OPAQUE_WHITE;
+    for (id, pixels, tint) in [
+        (1, &grass_side, white),
+        (2, &snowed_side, white),
+        (3, &authored, tint_rgba(leaves)),
+    ] {
+        let DroppedItemModel::Cube(cube) = falling(id) else {
+            panic!("full cubes fall as cubes");
+        };
+        for face in &cube.faces {
+            assert_eq!(face.as_ref(), pixels.as_slice(), "block {id}");
+        }
+        assert_eq!(cube.tints, [tint; 6], "block {id}");
+    }
+    let DroppedItemModel::Block(block) = falling(4) else {
+        panic!("templates fall as their model");
+    };
+    let (sprite, tint) = &block.materials[0];
+    assert_eq!(sprite.rgba8.as_ref(), grass_side.as_slice());
+    assert_eq!(*tint, white);
+}
+
 use assets::{CompiledAssets, RegistryRecord};
 use std::fs;
 /// Compiles real barrel selectors with original opaque sprite artwork for held-consumer checks.

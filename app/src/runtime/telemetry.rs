@@ -121,7 +121,7 @@ pub(crate) fn send_player_auth_inputs(
     mut item_use: Option<ResMut<client_interaction::item_use::ItemUseRuntime>>,
     target: Option<Res<crate::melee::MeleeTarget>>,
     mut hover: Local<crate::melee::hover::HoverSender>,
-    client_world: Res<ClientWorld>,
+    mut client_world: ResMut<ClientWorld>,
     mut fatal_error: ResMut<FatalError>,
     real_time: Option<Res<Time<Real>>>,
 ) {
@@ -231,9 +231,16 @@ pub(crate) fn send_player_auth_inputs(
                     |packet| network.send_inventory_packet(packet),
                 )?;
             }
-            hover.send_tick(identity, target.as_deref(), &client_world, |packet| {
-                network.send_inventory_packet(packet)
-            })?;
+            let hovered =
+                hover.send_tick(identity, target.as_deref(), &client_world, |packet| {
+                    network.send_inventory_packet(packet)
+                })?;
+            if let Some(hovered) = hovered
+                && hovered.actor.is_none()
+                && let Some(stream) = client_world.stream_mut()
+            {
+                stream.refresh_interact_text(hovered.held_item.0);
+            }
             if held_equipment.mainhand_due(identity.tick.get())
                 && let Some((slot, packet)) = equipment.as_ref()
             {

@@ -57,7 +57,7 @@ impl ActorAnimationStore {
         let completed = || ActorRenderLayers {
             render: Cow::Borrowed(state.render.as_slice()),
             visibility: state.visibility,
-            skin: Cow::Borrowed(state.skin_layers.as_slice()),
+            skin: Cow::Borrowed(state.skin.layers.as_slice()),
             held_item_scale: state.held_item_scale,
             head_rotation: state.head_rotation,
         };
@@ -180,6 +180,7 @@ impl ActorAnimationStore {
             life_tick: self.completed_tick.saturating_sub(state.lifetime_epoch),
             finished: (false, false),
             state_time: 0.0,
+            rest_pivots: Some(&state.layer_models.rest_pivots),
             bones: state.posed_bones(),
             bone_names: state.posed_bone_names(),
             camera_read: Some(&camera_read),
@@ -523,7 +524,7 @@ impl ActorAnimationStore {
             binding: state.rig_binding,
             geometry,
             bone_names: state.posed_bone_names(),
-            skeletons: &state.layer_skeletons,
+            skeletons: &state.layer_models.skeletons,
         };
         let Ok(rendered) = render::evaluate_render_cached(
             &evaluator,
@@ -628,14 +629,15 @@ impl ActorAnimationStore {
                         let Ok(mut local) = render::sample_layer_local(
                             layer_evaluator,
                             layer_variables,
-                            &state.layer_skeletons,
+                            &state.layer_models.skeletons,
                             clips,
                             geometry,
                             &mut budget,
                         ) else {
                             return Some(fallback());
                         };
-                        let Some(Some(skeleton)) = state.layer_skeletons.get(&geometry) else {
+                        let Some(Some(skeleton)) = state.layer_models.skeletons.get(&geometry)
+                        else {
                             return Some(fallback());
                         };
                         let sampled_mask = (sampled_clips.is_some() || layer_endpoints.is_some())
@@ -657,7 +659,7 @@ impl ActorAnimationStore {
                             let Ok(sampled_previous) = render::sample_layer_local(
                                 previous.0,
                                 &mut *previous.1,
-                                &state.layer_skeletons,
+                                &state.layer_models.skeletons,
                                 previous_clips,
                                 geometry,
                                 &mut budget,
@@ -730,7 +732,7 @@ impl ActorAnimationStore {
             }
         }
         let skin = match sampled_local.as_deref().filter(|_| sample_skin) {
-            Some(local) if !state.skin_layers.is_empty() => skin_layers::sample(
+            Some(local) if !state.skin.layers.is_empty() => skin_layers::sample(
                 state,
                 &evaluator,
                 &variables,
@@ -739,10 +741,10 @@ impl ActorAnimationStore {
                 &mut budget,
             )
             .map(Cow::Owned),
-            _ if sample_skin && !state.skin_layers.is_empty() => {
+            _ if sample_skin && !state.skin.layers.is_empty() => {
                 skin_layers::refresh(state, &evaluator, &variables, &layers, &mut budget)
             }
-            _ => Ok(Cow::Borrowed(state.skin_layers.as_slice())),
+            _ => Ok(Cow::Borrowed(state.skin.layers.as_slice())),
         };
         // An unsampled body draws its tick pose, so the head keeps its tick angles too.
         let head_rotation = state.head_rotation.map(|tick| {
@@ -759,7 +761,7 @@ impl ActorAnimationStore {
                 .unwrap_or(tick)
         });
         let complete = skin.is_ok();
-        let skin = skin.unwrap_or(Cow::Borrowed(state.skin_layers.as_slice()));
+        let skin = skin.unwrap_or(Cow::Borrowed(state.skin.layers.as_slice()));
         if complete && let Some(retained) = retained {
             retained.store(
                 &layers,

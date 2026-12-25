@@ -33,10 +33,10 @@ pub use profile::{
 };
 pub use view::{
     ButtonArt, CatalogFile, CatalogFriend, CatalogServer, EXPERIENCE_ADDRESS_PREFIX,
-    FRIEND_ADDRESS_PREFIX, InboxItem, JoinKind, JoinProgress, JoinStage, LocalWorldCard, MenuCaret,
-    MenuFeeds, MenuFriendCard, MenuGameCard, MenuHome, MenuProfile, MenuRealmCard, MenuServerCard,
-    MenuView, PingInfo, REALM_ADDRESS_PREFIX, SavedServer, ServerDetails, ServerTrustPrompt,
-    is_nethernet_target, joined_realm, pingable,
+    FRIEND_ADDRESS_PREFIX, InboxItem, JoinKind, JoinProgress, JoinStage, LAN_ADDRESS_PREFIX,
+    LocalWorldCard, MenuCaret, MenuFeeds, MenuFriendCard, MenuGameCard, MenuHome, MenuLanCard,
+    MenuProfile, MenuRealmCard, MenuServerCard, MenuView, PingInfo, REALM_ADDRESS_PREFIX,
+    SavedServer, ServerDetails, ServerTrustPrompt, is_nethernet_target, joined_realm, pingable,
 };
 pub use worlds_tab::{LocalWorldAction, civil_date, file_size};
 
@@ -163,6 +163,7 @@ pub enum MenuAction {
     /// Leaves the joined Realm with this service id after the player confirmed.
     ConfirmLeaveRealm(u32),
     PlayFriend(usize),
+    PlayLan(usize),
     ToggleFavorite(usize),
     ToggleCatalogPin(usize),
     RemoveSavedDialog(usize),

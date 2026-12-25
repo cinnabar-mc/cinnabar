@@ -48,6 +48,7 @@ pub(crate) const PRIMITIVE_DISTANCE: f32 = f32::MAX / 2.0;
 
 pub(super) fn install(app: &mut App) {
     crate::pipeline_warmup::register::<PrimitivePipeline>(app);
+    crate::world_projection::install_shader(app);
     load_internal_asset!(
         app,
         PRIMITIVE_SHADER,

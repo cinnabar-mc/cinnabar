@@ -45,6 +45,7 @@ mod fire;
 pub use fire::{FIRE_FADE_TICKS, default_on_fire_color};
 pub mod consumables;
 mod properties;
+mod rest_pivots;
 mod rig_plans;
 pub use properties::{PropertyDefinition, PropertyKind};
 mod head_rotation;
@@ -88,12 +89,16 @@ pub use java::retarget::JavaRetargetCache;
 pub use java::{JavaHeldItem, JavaMotion, java_mounted_body_yaw, java_walked_distance};
 mod motion;
 mod particles;
+mod portrait;
+pub use portrait::ActorPortraitPose;
 mod pose;
 pub use particles::{ActorParticleController, ActorParticleQueries, ActorQueryArgument};
 mod query;
 mod render;
 mod render_frame;
-pub use render_frame::{ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork};
+pub use render_frame::{
+    ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork, SharedRenderLayers,
+};
 mod brandish;
 mod brush;
 mod replay;
@@ -121,7 +126,7 @@ pub use pose::MODEL_PART_ORIGIN_Y;
 use pose::compose_pose;
 pub use render::{ControllerActivity, RenderTextureLayer, RenderVisibility};
 pub use skin_layers::SkinRenderLayer;
-pub use tick::{ActorTickContext, StackVariant, WornArmor};
+pub use tick::{ActorTickContext, SlotItems, StackVariant, WornArmor};
 use tick::{advance_motion, evaluate_state};
 pub use view::{ActorAnimationView, actor_culling_bounds};
 

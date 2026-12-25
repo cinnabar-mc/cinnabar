@@ -292,6 +292,7 @@ impl Session {
                         items: Items::new(player),
                         item_registry,
                         overworld: overworld_range,
+                        base_game_version,
                         packs,
                         blocks: registration,
                         custom_blocks: &custom_blocks,

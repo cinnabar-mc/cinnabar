@@ -30,6 +30,7 @@ pub mod controller_cursor;
 mod food;
 mod furnace_options;
 mod inventory_options;
+mod invisible_effects;
 mod item_activation;
 pub mod item_facts;
 pub mod json_ui_assets;
@@ -677,9 +678,12 @@ impl UiRuntime {
                                     .and_then(|mount| world.container_actor(mount))
                             });
                         let ledger = player_runtime.inventory.ledger_mut();
-                        ledger.request_personal_open(
-                            mount.map_or(runtime_id, |mount| mount.runtime_id),
-                        )
+                        match mount {
+                            Some(mount) => {
+                                ledger.request_mount_open(mount.runtime_id, mount.unique_id)
+                            }
+                            None => ledger.request_personal_open(runtime_id),
+                        }
                     });
         }
         self.session.screen.inventory = None;
@@ -850,7 +854,7 @@ impl UiRuntime {
         let open = self.inventory_open();
         let screen = &mut self.session.screen;
         screen.end_gestures();
-        screen.hover = None;
+        screen.set_hover(None);
         if !open {
             screen.book = None;
             screen.controller = Default::default();

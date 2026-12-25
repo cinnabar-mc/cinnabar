@@ -730,6 +730,7 @@ fn coverage_only_suffix_leaves_only_the_visible_main_pass_drawn() {
                     [0., 1., 0., 0.],
                     [0., 0., 1., layer as f32],
                 ],
+                position_remainder: [0.0; 3],
                 texture_layer: 0,
                 route: ActorRigRoute::Compiled,
                 tint: 0,

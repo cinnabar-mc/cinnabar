@@ -614,6 +614,7 @@ pub(super) fn carrier_v4_fixture() -> CompiledEntityAssetsV4 {
         controller_animations: vec![EntityControllerAnimation {
             target: assets::EntityControllerAnimationTarget::Clip(0),
             weight: Some(0),
+            alias: None,
         }]
         .into_boxed_slice(),
         controller_transitions: vec![EntityControllerTransition {

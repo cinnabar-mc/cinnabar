@@ -51,6 +51,7 @@ fn instance(model: u32, x: f32) -> DroppedItemInstance {
     DroppedItemInstance {
         model,
         world_from_item: dropped_item_transform([x, 64.0, 0.5], 0.0, 0.5),
+        position_remainder: [0.0; 3],
         block_level: 3,
         sky_level: 12,
         overlay_rgba8: 0,
@@ -204,10 +205,13 @@ fn settled_items_upload_once_and_every_change_reaches_its_own_frame() {
         glint_scale: [0.0; 2],
     };
     let run = |end, block| DynamicLightRun { end, block, sky: 0 };
-    let changes: [Change; 21] = [
+    let changes: [Change; 22] = [
         ("block light", &|f| f.instances[1].block_level = 9),
         ("sky light", &|f| f.instances[2].sky_level = 0),
         ("pose", &|f| f.instances[0].world_from_item[1][3] += 1.0),
+        ("remainder", &|f| {
+            f.instances[0].position_remainder[0] = 0.004
+        }),
         ("mirrored pose", &|f| {
             f.instances[0].world_from_item[0][0] *= -1.0;
         }),

@@ -11,6 +11,7 @@ use super::progress::{self, Progress};
 use super::prompt::{DOCKER_URL, Prompt, PromptButton, PromptFor, PromptKind};
 use super::tab::Tab;
 use super::view::WorldsView;
+use export::AfterSave;
 
 const FALLBACK_ERROR: &str = "The local world could not be started";
 
@@ -33,6 +34,7 @@ pub enum Screen {
     BackendPrompt,
     /// Copying picked or dropped world files into the saved worlds.
     Importing,
+    ExportSucceeded,
     Error,
 }
 
@@ -68,6 +70,8 @@ pub enum Input {
     Prompt(PromptButton),
     /// Picks world files to import.
     Import,
+    /// Exports the selected world to a .mcworld file.
+    Export,
     /// Imports dropped world files.
     ImportFiles(Vec<PathBuf>),
     /// Picks a pack file and adds it to the edited world's list of this kind.
@@ -148,6 +152,8 @@ pub enum Effect {
     AcceptEula,
     /// Imports world files; `None` asks the file picker for one first.
     Import(Option<Vec<PathBuf>>),
+    /// Exports a world by its ID.
+    Export(String),
     /// Handled by the embedding resource, not the world worker.
     OpenUrl(&'static str),
 }
@@ -188,6 +194,8 @@ pub enum Event {
     Prefs(Prefs, WorldStatus),
     EulaRequired,
     EulaAccepted,
+    /// Where an export was saved, or `None` when the dialog was cancelled.
+    Exported(Option<PathBuf>),
     /// The imported worlds and why any file was refused; both empty when the picker was cancelled.
     Imported {
         worlds: Vec<World>,
@@ -216,7 +224,7 @@ pub struct WorldsMenu {
     tab: Tab,
     create: CreateForm,
     edit: Option<EditForm>,
-    play_after_update: bool,
+    after_save: AfterSave,
     form_error: Option<&'static str>,
     /// Numeric fields' text as typed, kept until a new form opens.
     option_text: std::collections::BTreeMap<super::options::WorldOption, String>,
@@ -233,6 +241,8 @@ pub struct WorldsMenu {
     /// A Docker probe is in flight behind the modal, which offers only Cancel meanwhile.
     checking: bool,
     eula_for: Option<String>,
+    /// Where the last export was saved, while [`Screen::ExportSucceeded`] is up.
+    exported: Option<PathBuf>,
     /// The open world whose running server missed an in-game change this session.
     missed_live: Option<String>,
     in_world: super::in_world::Edits,
@@ -277,6 +287,7 @@ impl WorldsMenu {
             busy: self.busy,
             bds_can_run: self.bds_can_run(),
             bds_unavailable: self.unavailable,
+            exported: self.exported.clone(),
         }
     }
 
@@ -630,11 +641,11 @@ impl WorldsMenu {
                 Vec::new()
             }
             Input::SubmitEdit if self.screen == Screen::Edit => {
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 self.submit_edit()
             }
             Input::PlayFromEdit if self.screen == Screen::Edit => {
-                self.play_after_update = true;
+                self.after_save = AfterSave::Play;
                 self.submit_edit()
             }
             Input::RequestDelete if self.screen == Screen::Edit => {
@@ -657,6 +668,7 @@ impl WorldsMenu {
                 vec![Effect::AcceptEula]
             }
             Input::OpenEulaLink => vec![Effect::OpenUrl(EULA_URL)],
+            Input::Export if self.screen == Screen::Edit => self.begin_export(),
             Input::Import if self.screen == Screen::List => self.begin_import(None),
             Input::ImportFiles(files) if self.screen == Screen::List && !files.is_empty() => {
                 self.begin_import(Some(files))
@@ -688,6 +700,8 @@ impl WorldsMenu {
         };
         let name = match validate_name(&edit.name) {
             Ok(name) => name,
+            // An imported name may exceed this form's limit; only a new one has to fit it.
+            Err(_) if edit.name == saved.name => saved.name.clone(),
             Err(error) => {
                 self.form_error = Some(error.message());
                 return Vec::new();
@@ -696,9 +710,7 @@ impl WorldsMenu {
         let update = edit.changes_from(saved, name);
         self.form_error = None;
         if update == WorldUpdate::default() {
-            self.edit = None;
-            self.screen = Screen::List;
-            return self.play_edited();
+            return self.edit_saved();
         }
         self.busy = true;
         self.mutation_pending = true;
@@ -731,20 +743,12 @@ impl WorldsMenu {
         effect.into_iter().collect()
     }
 
-    /// Opens the world whose settings were just saved, when the edit screen's Play asked for it.
-    fn play_edited(&mut self) -> Vec<Effect> {
-        if std::mem::take(&mut self.play_after_update) {
-            self.gate(Pending::Play)
-        } else {
-            Vec::new()
-        }
-    }
-
     fn back(&mut self) -> Vec<Effect> {
         self.checking = false;
         match self.screen {
+            Screen::Edit if self.exporting() => Vec::new(),
             Screen::Edit => {
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 if self.busy {
                     Vec::new()
                 } else {
@@ -763,6 +767,7 @@ impl WorldsMenu {
                 self.screen = Screen::List;
                 vec![Effect::Close]
             }
+            Screen::ExportSucceeded => self.close_export(),
             Screen::ConfirmDelete => {
                 self.busy = self.mutation_pending;
                 self.screen = Screen::Edit;
@@ -785,7 +790,7 @@ impl WorldsMenu {
                 self.eula_for = None;
                 self.edit = None;
                 self.packs.clear();
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 self.busy = self.mutation_pending;
                 self.screen = Screen::List;
                 Vec::new()
@@ -838,10 +843,8 @@ impl WorldsMenu {
                         ..world
                     };
                 }
-                self.edit = None;
                 self.busy = false;
-                self.screen = Screen::List;
-                self.play_edited()
+                self.edit_saved()
             }
             Event::Applied { revision, applied } => {
                 if applied.missed {
@@ -917,6 +920,7 @@ impl WorldsMenu {
                     }
                 }
             }
+            Event::Exported(path) => self.finish_export(path),
             Event::Imported { worlds, errors } => {
                 self.mutation_pending = false;
                 self.busy = false;
@@ -938,7 +942,7 @@ impl WorldsMenu {
             }
             Event::Failed(message) | Event::FailedPrefs(message) => {
                 self.mutation_pending = false;
-                self.play_after_update = false;
+                self.after_save = AfterSave::Close;
                 self.opening = None;
                 self.fail(message);
                 Vec::new()
@@ -980,5 +984,6 @@ impl WorldsMenu {
     }
 }
 
+mod export;
 #[cfg(test)]
 mod tests;

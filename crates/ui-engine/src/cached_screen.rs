@@ -312,7 +312,7 @@ impl CachedScreen {
 
     /// The screen just rendered under `env`, with its size and offset animations applied to
     /// layout at `now`. It lays out once more only when one changed a length. A screen whose
-    /// owner never calls this moves those controls at paint, without their siblings or hits.
+    /// owner never calls this moves those controls at paint, without their siblings.
     pub fn animate(
         &mut self,
         env: &json_ui::LayoutEnv,

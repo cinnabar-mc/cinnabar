@@ -72,7 +72,8 @@ impl SettingsOptions {
             render_api::VrrPreference::from_value(self.value(super::VRR_OPTION.id));
         settings.video.anti_aliasing_samples = self.value(SettingId::Msaa) as u32;
         settings.video.render_scale_percent = self.value(SettingId::RenderResolution) as u8;
-        settings.video.render_scale_sharpen = self.value(SettingId::RenderScaleSharpen) != 0;
+        settings.video.upscaling =
+            render_api::UpscalingMode::from_value(self.value(SettingId::Upscaling));
         settings.video.dynamic_resolution = self.value(SettingId::DynamicResolution) != 0;
         settings.video.motion_blur =
             ui::MotionBlurQuality::from_index(self.value(MOTION_BLUR_OPTION.id));

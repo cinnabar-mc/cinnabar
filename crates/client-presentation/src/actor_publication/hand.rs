@@ -310,11 +310,13 @@ impl HandSource {
             .map(|(paper, camera)| {
                 let mut paper = paper.clone();
                 paper.world_from_actor = camera_space_rows(self.motion * *camera);
+                paper.position_remainder = [0.0; 3];
                 paper
             })
             .chain(self.submissions().into_iter().flatten())
             .chain(self.skins.iter().map(move |skin| ActorRigSubmission {
                 world_from_actor: self.rig_placement(),
+                position_remainder: [0.0; 3],
                 texture_layer: 0,
                 ..skin.clone()
             }))
@@ -332,6 +334,7 @@ impl HandSource {
             body.world_from_actor = self
                 .body_camera
                 .map_or(placement, |camera| camera_space_rows(self.motion * camera));
+            body.position_remainder = [0.0; 3];
             body.texture_layer = 0;
             body
         });
@@ -343,6 +346,7 @@ impl HandSource {
                 None if layer.camera_space => camera_space_rows(self.motion),
                 None => placement,
             };
+            item.position_remainder = [0.0; 3];
             item.texture_layer = layer.presentation.location.layer()
                 | render_model::HAND_ITEM_LAYER_FLAG
                 | layer.alpha_mode.texture_layer_flag()
@@ -433,7 +437,7 @@ pub(super) fn vanilla_hand_source(
         && stream
             .authority()
             .actor(runtime_id)
-            .is_some_and(|actor| rig.animation_variables.uses_legacy_swing(actor));
+            .is_some_and(|actor| rig.animation_variables.uses_legacy_hand(actor));
     let bare = legacy && inputs.equipment_input.main.is_none();
     let unposed = !java_mode
         && main_selection.is_none()

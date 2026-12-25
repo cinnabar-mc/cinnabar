@@ -9,7 +9,7 @@ use assets::gui_item::{
 };
 use assets::{
     BlockFace, BlockOverlay, BlockVisualId, IconSprite, Material, ModelQuad, ModelTemplate,
-    NO_MODEL_TEMPLATE, NetworkIdMode, RuntimeAssets, TexturePage, VisualKind,
+    NO_MODEL_TEMPLATE, NetworkIdMode, RuntimeAssets, VisualKind,
 };
 
 use super::cube::Reject;
@@ -64,8 +64,8 @@ struct Tile<'a> {
 /// Where a visual's material tiles live.
 #[derive(Clone, Copy)]
 enum Textures<'a> {
-    /// World carrier pages, indexed by each material's page.
-    World(&'a [TexturePage]),
+    /// A world carrier's pages, including those a session overlay appended.
+    World(&'a RuntimeAssets),
     /// A session overlay's shards, addressed after its reserved base pages.
     Overlay(&'a BlockOverlay, Option<&'a RuntimeAssets>),
 }
@@ -152,7 +152,7 @@ impl<'a> Model<'a> {
             materials: world.materials(),
             templates: world.model_templates(),
             quads: world.model_quads(),
-            textures: Textures::World(world.texture_pages()),
+            textures: Textures::World(world),
             tint: None,
         };
         let faces = BlockFace::ALL.map(|face| block.face(face).material_id());
@@ -378,7 +378,10 @@ fn tile(parts: Parts<'_>, id: u32) -> Result<Tile<'_>, Reject> {
     let (tile, side, blend) =
         material_tile(&[Material::unvaried(), sampled], 1, |page| {
             match parts.textures {
-                Textures::World(pages) => pages.get(page as usize).map(|page| &page.texture),
+                Textures::World(world) => world
+                    .texture_pages()
+                    .get(page as usize)
+                    .map(|page| &page.texture),
                 Textures::Overlay(overlay, base) => overlay.texture_page(page, base),
             }
         })
@@ -392,7 +395,7 @@ fn tile(parts: Parts<'_>, id: u32) -> Result<Tile<'_>, Reject> {
         None => Pixels::Borrowed(tile),
     };
     let grid = match parts.textures {
-        Textures::World(_) => 0,
+        Textures::World(world) => world.texture_source_grid(material.texture),
         Textures::Overlay(overlay, _) => overlay
             .flat_texture_layer(material.texture)
             .and_then(|flat| overlay.texture_source_grids.get(flat))

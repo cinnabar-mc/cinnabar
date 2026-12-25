@@ -502,6 +502,8 @@ pub struct Canvas<'a> {
     now: f64,
     /// The whole content area, the clip for unclipped tooltips.
     screen: [f32; 4],
+    /// The whole window in content coordinates: `screen` grown by the safe-area insets.
+    window: [f32; 4],
     layouts: &'a mut TextLayoutCache,
     font: &'a RuntimeFontCatalog,
     metrics: TextMetrics,
@@ -714,6 +716,29 @@ impl Canvas<'_> {
             )
             .with_visual(visual),
         );
+        Ok(())
+    }
+
+    /// Push `visual` over the whole window, past the safe area its screen lays out in. A clipping
+    /// ancestor still cuts it, except along the content area's own edges.
+    pub fn push_over_window(&mut self, visual: UiVisual) -> Result<(), PaintError> {
+        /// Logical px a clip rounded through GUI px may miss the content edge by.
+        const EDGE_ROUNDING: f32 = 0.01;
+        let Some((clip, _)) = self.clip else {
+            return Ok(());
+        };
+        let (screen, window) = (self.screen, self.window);
+        // A viewport clip is absolute, so it counts from the window's corner.
+        let [left, top, right, bottom]: [f32; 4] = std::array::from_fn(|edge| {
+            let unclipped = (clip[edge] - screen[edge]).abs() < EDGE_ROUNDING;
+            let bound = if unclipped { window[edge] } else { clip[edge] };
+            bound - window[edge % 2]
+        });
+        let clip = rect(left, top, right, bottom)?;
+        self.push(visual, window)?;
+        if let Some(node) = self.nodes.pop() {
+            self.nodes.push(node.with_viewport_clip(clip));
+        }
         Ok(())
     }
 

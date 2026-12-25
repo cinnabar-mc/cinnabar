@@ -95,7 +95,7 @@ pub(super) fn player_slot_point(presentation: &UiPresentationRuntime, index: u8)
 }
 
 /// Publishes a physical edge to the ordered window stream and inventory release reader.
-fn edge(app: &mut App, window: Entity, state: ButtonState) {
+pub(super) fn edge(app: &mut App, window: Entity, state: ButtonState) {
     let event = MouseButtonInput {
         button: MouseButton::Right,
         state,
@@ -112,7 +112,7 @@ fn edge(app: &mut App, window: Entity, state: ButtonState) {
 }
 
 /// Moves the inventory pointer to another player cell without pressing a button.
-fn point_at(app: &mut App, window: Entity, slot: u8) {
+pub(super) fn point_at(app: &mut App, window: Entity, slot: u8) {
     let at = player_slot_point(&app.world().resource::<UiPresentationResource>().0, slot);
     app.world_mut()
         .get_mut::<Window>(window)

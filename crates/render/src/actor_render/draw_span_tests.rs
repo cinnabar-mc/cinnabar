@@ -317,14 +317,16 @@ fn merged_distinct_rigs_match_separate_draw_pixels() {
                 draws,
             },
             actor_raster::RasterScene {
-                clip_from_world: Mat4::from_cols(
-                    Vec4::new(2.0, 0.0, 0.0, 0.0),
-                    Vec4::ZERO,
-                    Vec4::new(0.0, -2.0, 0.0, 0.0),
-                    Vec4::new(0.0, 0.0, 0.5, 1.0),
+                view: &gpu_snapshot::view(
+                    Mat4::from_cols(
+                        Vec4::new(2.0, 0.0, 0.0, 0.0),
+                        Vec4::ZERO,
+                        Vec4::new(0.0, -2.0, 0.0, 0.0),
+                        Vec4::new(0.0, 0.0, 0.5, 1.0),
+                    ),
+                    Vec3::ZERO,
                 ),
                 world_from_actor,
-                camera_position: Vec3::ZERO,
                 texture_size: [2, 1],
                 texels: &[[220, 0, 0, 255], [0, 220, 0, 255]],
             },
