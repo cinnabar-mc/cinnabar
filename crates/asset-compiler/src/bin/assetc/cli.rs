@@ -146,13 +146,6 @@ pub(super) enum Command {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Compile the optional hardcore-heart sprite carrier.
-    HudExtrasAssets {
-        #[arg(long)]
-        pack: PathBuf,
-        #[arg(long)]
-        out: PathBuf,
-    },
     HudAssets {
         #[arg(long)]
         pack: PathBuf,

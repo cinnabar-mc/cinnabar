@@ -9,21 +9,15 @@ use std::num::NonZeroU64;
 use crate::semantic_controls::{
     SemanticInputAuthorityFrame, SemanticInputRuntime, SemanticTouchTargets,
 };
-use bevy::math::Mat4;
 use client_presentation::camera::{CameraSettingsAuthority, perspective_pose};
 use client_presentation::local_player::{
     CameraPose, InteractionOriginSnapshot, LocalAvatarPresentation, LocalAvatarVisibilityCarrier,
     LocalPlayerFrameCarrier, LocalPlayerFrameReset, LocalPlayerFrameSample, LocalViewPose,
 };
 use client_ui::ui_runtime::UiRuntime;
-use render_model::MAX_RENDERED_PLAYERS;
 use semantic_input::{
     Action, ControlSettings, ControllerFrame, DeviceFrame, InputContext, KeyboardMouseFrame,
     ReleaseReason, TouchContact,
-};
-use {
-    render_model::ActorCullView,
-    render_scene::{ActorRenderScene, ActorRenderSource},
 };
 
 fn frozen_collision_identity() -> sim::WorldCollisionIdentity {

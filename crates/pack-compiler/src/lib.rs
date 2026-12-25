@@ -12,7 +12,6 @@ mod biome;
 pub mod block_geometry;
 mod compiler;
 mod hud;
-mod hud_extras;
 mod lang;
 mod oreui_icons;
 mod particle;
@@ -39,7 +38,6 @@ pub use compiler::{
     inspect_animation_inventory,
 };
 pub use hud::{CompiledHudCarrier, HudCompileError, HudCompileReport, compile_hud_assets};
-pub use hud_extras::compile_hud_extras_to_file;
 pub use lang::{
     CompiledLangCarrier, LangCompileError, LangCompileReport, compile_lang_assets,
     compile_language, vanilla_language_codes,

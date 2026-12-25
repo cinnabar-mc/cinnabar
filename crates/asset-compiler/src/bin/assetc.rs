@@ -311,10 +311,6 @@ fn run(command: Command) -> Result<(), Box<dyn std::error::Error>> {
             let count = pack_compiler::compile_oreui_icons_to_file(&source_manifest, &out)?;
             println!("compiled {count} OreUI images to {}", out.display());
         }
-        Command::HudExtrasAssets { pack, out } => {
-            pack_compiler::compile_hud_extras_to_file(&pack, &out)?;
-            println!("compiled HUD extras to {}", out.display());
-        }
         Command::StarterSkinAssets { pack, out } => {
             pack_entity_compiler::compile_starter_skins_to_file(&pack, &out)?;
             println!("compiled starter skins to {}", out.display());

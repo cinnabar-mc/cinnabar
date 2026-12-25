@@ -14,7 +14,6 @@ use protocol::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::{ActorEventIdentity, ActorSourceTick};
 use actor_animation::ActorLifetimeId;
 
 mod armour;
@@ -88,6 +87,21 @@ pub struct CanonicalItemRegistryRecord {
     /// Compiled facts after applying the current registry's component payload.
     pub armour: assets::item::armour::ItemArmour,
     pub durability: assets::item::durability::ItemDurability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActorSourceTick {
+    Packet(i64),
+    IngressSequence(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ActorEventIdentity {
+    pub session_id: u64,
+    pub dimension: i32,
+    pub actor_lifetime: u64,
+    pub ingress_sequence: u64,
+    pub source_tick: ActorSourceTick,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

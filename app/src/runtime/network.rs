@@ -149,16 +149,12 @@ pub(crate) fn receive_network_events(
     );
 }
 
-#[cfg(test)]
-mod actor_test_support;
 mod bootstrap;
 mod bootstrap_presentation;
 mod bootstrap_world;
 mod controls;
 pub(crate) mod equipment;
 mod world_ingress;
-#[cfg(test)]
-pub(crate) use actor_test_support::{actor_render_source, update_actor_render_scene};
 
 mod actor_geometry_budget;
 mod actor_publication;

@@ -686,18 +686,6 @@ impl WorldAuthority {
     pub fn actor_armor(&self, runtime_id: u64) -> Option<&ActorArmorSnapshot> {
         self.actors.armor(runtime_id)
     }
-    /// Borrows this actor’s current remote action.
-    pub fn actor_action(&self, runtime_id: u64) -> Option<&RemoteActionSnapshot> {
-        self.actors.action(runtime_id)
-    }
-    /// Borrows the bounded remote action history for this actor.
-    pub fn actor_action_history(&self, runtime_id: u64) -> &[RemoteActionSnapshot] {
-        self.actors.action_history(runtime_id)
-    }
-    /// Returns counters from remote action processing.
-    pub const fn actor_action_stats(&self) -> RemoteActionStats {
-        self.actors.action_stats()
-    }
     /// Counts item stacks still waiting for their registry identity.
     pub fn pending_item_resolution_count(&self) -> usize {
         self.actors.pending_item_resolution_count()
