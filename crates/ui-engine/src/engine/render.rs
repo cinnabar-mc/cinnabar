@@ -209,6 +209,12 @@ fn paint(
         art,
         now: frame.now,
         screen: [0.0, 0.0, frame.content[0], frame.content[1]],
+        window: [
+            -frame.safe_area.left(),
+            -frame.safe_area.top(),
+            frame.content[0] + frame.safe_area.right(),
+            frame.content[1] + frame.safe_area.bottom(),
+        ],
         layouts,
         font: frame.font,
         metrics: frame.metrics,
