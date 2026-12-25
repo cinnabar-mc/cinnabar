@@ -162,7 +162,10 @@ fn final_publication_resamples_mod_swing_speed_in_both_animation_modes() {
             for tick in 1..=16_u64 {
                 let mut ticker = client_interaction::movement::MovementTicker::default();
                 *ticker = gameplay::test_support::survival_mining::ticker_with_ticks(tick);
-                let authority = ticker.interaction_authority_identity();
+                let (authority, completed_tick) = (
+                    ticker.interaction_authority_identity(),
+                    ticker.completed_tick(),
+                );
                 world.insert_resource(ticker);
                 let mut effects = world
                     .resource_mut::<client_interaction::movement::LocalMovementEffectTimeline>();
@@ -177,11 +180,11 @@ fn final_publication_resamples_mod_swing_speed_in_both_animation_modes() {
                         world.resource_mut::<client_interaction::melee::SwingTracker>();
                     tracker.sync_ticks_for_item(
                         authority,
-                        tick,
+                        completed_tick,
                         &Default::default(),
                         Some(authored_ticks),
                     );
-                    assert!(tracker.try_swing(tick, authored_ticks as i32));
+                    assert!(tracker.try_swing(completed_tick, authored_ticks as i32));
                 }
                 world.run_system_cached(prepare_actor_render_frame).unwrap();
                 let alpha = world
