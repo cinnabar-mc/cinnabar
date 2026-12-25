@@ -335,6 +335,14 @@ to newest. Adding capabilities appends their stable revision while retaining old
 supported entries. Breaking changes remove revisions that can no longer run.
 Local installation still admits binaries through the native compatibility checks.
 
+## Removed packet delay
+
+Updates no longer accept API revisions that exposed `gameplay.set-packet-delay`
+and `gameplay.read-relayed-position`. Mods that import either function or request
+the `packet_delay` grant fail to load. Remove those imports and the grant from the
+mod and rebuild against the current WIT. Saved mod lists discard only the retired
+grant and keep the player's other permissions.
+
 ## Removed observation reads
 
 Three reads that duplicated other imports were removed, retiring earlier revisions.
