@@ -784,8 +784,8 @@ Chat and HUD text:
     always reads LB / RB rather than the connected controller's own glyph.
   - Menu Cancel: vanilla unassigns duplicates from every row in the layout on both remap and row
     reset, while Cinnabar's other rows can still share a control or refuse the reset. Vanilla's
-    handling of a keyboard Menu Cancel inside text boxes is unverified. Open: cross-platform device
-    acceptance.
+    handling of a keyboard Menu Cancel inside text boxes is unverified. Open: closing containers
+    with a physical controller, compared with vanilla, and cross-platform device acceptance.
   - Controller Start: physical controller acceptance and vanilla's handling of a rebound Start are
     unverified.
   - Screen input goes to the scene on top when the frame began. That is Cinnabar's choice: where the
