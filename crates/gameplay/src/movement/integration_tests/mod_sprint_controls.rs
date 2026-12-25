@@ -2,7 +2,7 @@ use super::*;
 
 /// One local player driven through whole gameplay frames.
 pub(super) struct Player {
-    pub(super) physics: LocalPhysicsController,
+    physics: LocalPhysicsController,
     pub(super) ticker: MovementTicker,
     pub(super) locals: super::super::LocomotionState,
     effects: super::super::LocalMovementEffectTimeline,

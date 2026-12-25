@@ -6,9 +6,10 @@ use semantic_input::{
 };
 
 const VIEWPORT: [f32; 2] = [1024.0, 512.0];
-/// A stick finger 60 degrees off forward: walking stays below the sprint threshold.
-const WALKING: [f32; 2] = [0.840_997_04, 0.541_039_7];
-const STEERED: [f32; 2] = [0.656_344_95, 0.754_461];
+/// The packet's left-positive main vector, limited to unit length, then the raw and analogue one,
+/// for a stick finger 60 degrees off forward. Walking stays below the sprint threshold.
+const WALKING: [[f32; 2]; 2] = [[-0.840_997_04, 0.541_039_7], [-0.880_638, 0.566_541_97]];
+const STEERED: [[f32; 2]; 2] = [[-0.656_344_95, 0.754_461], [-0.869_952_14, 1.0]];
 
 /// A phone player whose fingers pass through capture, shaping, routing and movement each frame.
 struct TouchPlayer {
@@ -50,8 +51,8 @@ impl TouchPlayer {
         assert!(self.fingers.begin(2, [0.8, 0.5], 1, Some(button)));
     }
 
-    /// Runs one frame of one tick and returns its movement vector, sprint-down flag and sprint.
-    fn step(&mut self, always_sprint: bool) -> ([f32; 2], bool, bool) {
+    /// Runs one frame of one tick and returns its packet vectors, sprint-down flag and sprint.
+    fn step(&mut self, always_sprint: bool) -> ([[f32; 2]; 2], bool, bool) {
         self.frames += 1;
         let sprint_button = self.player.locals.sprint_button_down();
         let mut touches = self.fingers.sample();
@@ -86,9 +87,9 @@ impl TouchPlayer {
             .back()
             .expect("the tick queued its input")
             .snapshot;
-        let sample = self.player.physics.sample_at(packet.tick).unwrap();
+        assert_eq!(packet.raw_move_vector, packet.analogue_move_vector);
         (
-            sample.move_vector,
+            [packet.move_vector, packet.raw_move_vector],
             packet.flags.bits() & PlayerInputFlags::SPRINT_DOWN.bits() != 0,
             sprinting,
         )

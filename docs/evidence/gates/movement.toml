@@ -424,8 +424,8 @@ closes_when = "Both follow vanilla."
 id = "movement-touch-stick-acceptance"
 kind = "unverified"
 gate = "P3.4-INPUT-CAMERA"
-paths = ["crates/input/src/touch_controls.rs", "crates/input/src/router.rs"]
-summary = "Stick movement and sprint steering lack a retail phone packet comparison, the stick cannot float to the finger, and a second normalization can change a vector's last bit."
+paths = ["crates/input/src/touch_controls.rs", "crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/movement/encoding.rs"]
+summary = "Stick movement and sprint steering lack a retail phone packet comparison. Known differences: the stick cannot float to the finger; a new drag's first moving frame is already steered, where vanilla's is not; finger positions keep fractions of a pixel, where vanilla reads whole pixels; the sprint button does not steer while Always Sprint is on; and the packet encoder normalizes the main vector again, which can change its last bit."
 closes_when = "Matched drags on a retail phone send the same vectors and flags."
 
 [[gap]]

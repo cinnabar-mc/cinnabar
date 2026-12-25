@@ -461,60 +461,60 @@ fn route_stick(offset: [f32; 2], sprint_button: bool) -> crate::ActionSnapshot {
     router.finalize().unwrap()
 }
 
-/// The exact movement sent for a drag, without and with the sprint button: a dead zone, a curved
-/// response, and a full forward or backward axis while sprinting.
+/// The exact vectors sent for a drag, without and with the sprint button: a dead zone, a curved
+/// response, and a full forward or backward axis while sprinting. The raw and analogue vectors
+/// keep the whole curve; only the main one is limited to unit length.
 #[test]
 fn stick_drags_send_vanilla_movement_with_and_without_the_sprint_button() {
     const DIAGONAL: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let within = |vector: [f32; 2]| [vector, vector];
+    // Each side lists the raw and analogue vector, then the main one.
     for (offset, walking, sprinting) in [
-        ([0.0, 25.0], [0.0, 0.0], [0.0, 0.0]),
-        ([15.0, 20.0], [0.0, 0.0], [0.0, 0.0]),
-        ([0.0, 26.0], [0.0, 0.306_796_13], [0.0, 1.0]),
-        ([0.0, 64.0], [0.0, 0.565_048_6], [0.0, 1.0]),
-        ([0.0, 128.0], [0.0, 1.0], [0.0, 1.0]),
-        ([0.0, 200.0], [0.0, 1.0], [0.0, 1.0]),
+        ([0.0, 25.0], within([0.0, 0.0]), within([0.0, 0.0])),
+        ([15.0, 20.0], within([0.0, 0.0]), within([0.0, 0.0])),
+        ([0.0, 26.0], within([0.0, 0.306_796_13]), within([0.0, 1.0])),
+        ([0.0, 64.0], within([0.0, 0.565_048_6]), within([0.0, 1.0])),
+        ([0.0, 128.0], within([0.0, 1.0]), within([0.0, 1.0])),
+        ([0.0, 200.0], within([0.0, 1.0]), within([0.0, 1.0])),
         (
             [60.0, 45.0],
-            [0.535_145_64, 0.418_834_98],
-            [0.413_977_2, 0.910_287_2],
+            within([0.535_145_64, 0.418_834_98]),
+            [[0.454_776_47, 1.0], [0.413_977_2, 0.910_287_2]],
         ),
         (
             [90.0, 90.0],
-            [DIAGONAL, DIAGONAL],
-            [0.601_789_83, 0.798_654_44],
+            [[0.765_340_2, 0.765_340_2], [DIAGONAL, DIAGONAL]],
+            [[0.753_504_63, 1.0], [0.601_789_83, 0.798_654_44]],
         ),
         (
             [108.0, 63.0],
-            [0.840_997_04, 0.541_039_7],
-            [0.656_344_95, 0.754_461],
+            [[0.880_638, 0.566_541_97], [0.840_997_04, 0.541_039_7]],
+            [[0.869_952_14, 1.0], [0.656_344_95, 0.754_461]],
         ),
         (
             [-120.0, 32.0],
-            [-0.950_664_1, 0.306_258],
-            [-0.686_730_8, 0.726_911_8],
+            within([-0.950_664_1, 0.306_258]),
+            [[-0.944_723_67, 1.0], [-0.686_730_8, 0.726_911_8]],
         ),
         (
             [127.0, 1.0],
-            [0.993_209_06, 0.010_141_341],
-            [0.704_385_34, 0.709_817_77],
+            within([0.993_209_06, 0.010_141_341]),
+            [[0.992_346_7, 1.0], [0.704_385_34, 0.709_817_77]],
         ),
-        ([128.0, 0.0], [1.0, 0.0], [1.0, 0.0]),
+        ([128.0, 0.0], within([1.0, 0.0]), within([1.0, 0.0])),
         (
             [108.0, -63.0],
-            [0.840_997_04, -0.541_039_7],
-            [0.656_344_95, -0.754_461],
+            [[0.880_638, -0.566_541_97], [0.840_997_04, -0.541_039_7]],
+            [[0.869_952_14, -1.0], [0.656_344_95, -0.754_461]],
         ),
-        ([0.0, -128.0], [0.0, -1.0], [0.0, -1.0]),
+        ([0.0, -128.0], within([0.0, -1.0]), within([0.0, -1.0])),
     ] {
-        for (sprint_button, expected) in [(false, walking), (true, sprinting)] {
+        for (sprint_button, [curve, movement]) in [(false, walking), (true, sprinting)] {
             let routed = route_stick(offset, sprint_button);
-            for vector in [
-                routed.movement,
-                routed.raw_movement,
-                routed.analogue_movement,
-            ] {
-                assert_eq!(vector, expected, "{offset:?} sprint button {sprint_button}");
-            }
+            let drag = format!("{offset:?} sprint button {sprint_button}");
+            assert_eq!(routed.raw_movement, curve, "raw, {drag}");
+            assert_eq!(routed.analogue_movement, curve, "analogue, {drag}");
+            assert_eq!(routed.movement, movement, "main, {drag}");
         }
     }
 }
