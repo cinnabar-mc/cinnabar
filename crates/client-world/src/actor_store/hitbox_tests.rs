@@ -5,6 +5,7 @@ use protocol::{ActorEvent, ActorMetadata, ActorMetadataUpdateEvent, ActorMetadat
 use world::{NbtCompound, NbtValue};
 
 use super::{ActorApplyResult, ActorStore, tests::spawn};
+use crate::timing::Presented;
 
 mod budget;
 
@@ -304,7 +305,12 @@ fn predicted_custom_boxes_match_live_interpolation_without_rotating() {
     for ticks in [1, 2, 3] {
         store.predict_remote_motion(ticks);
         let position = store.pick_pose(8).unwrap().position;
-        let predicted: Vec<_> = store.get(8).unwrap().hit_boxes_at(position).collect();
+        let predicted: Vec<_> = store
+            .get(8)
+            .unwrap()
+            .hit_boxes_at(Presented::new(position))
+            .into_inner()
+            .collect();
         assert_boxes_near(
             &predicted,
             &[(
@@ -319,6 +325,21 @@ fn predicted_custom_boxes_match_live_interpolation_without_rotating() {
             assert_ne!(old, position);
         }
     }
+}
+
+/// A pick reading smoothed boxes would trail the pose a server expects.
+#[test]
+fn pick_boxes_hold_the_completed_pose_while_presented_boxes_trail_it() {
+    let store = store_with(0.0, vec![hitbox_compound(&[RAISED])]);
+    let mut actor = store.get(8).unwrap().clone();
+    actor.previous_pose.position = actor.position;
+    actor.position[0] += 2.0;
+    let observed: Vec<_> = actor.pick_hit_boxes().into_inner().collect();
+    assert_eq!(observed, actor.hit_boxes().collect::<Vec<_>>());
+    assert_boxes_near(&observed, &[([11.5, 67.0, 20.5], [12.5, 69.0, 21.5])]);
+    let feet = actor.interpolated_position(0.5).unwrap();
+    let presented: Vec<_> = actor.hit_boxes_at(feet).into_inner().collect();
+    assert_boxes_near(&presented, &[([10.5, 67.0, 20.5], [11.5, 69.0, 21.5])]);
 }
 
 #[test]

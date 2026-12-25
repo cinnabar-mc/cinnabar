@@ -24,12 +24,16 @@ use wgpu::{CommandEncoder, Device, Queue, TextureView};
 pub(crate) trait TerrainDraws {
     /// Records `category` into `pass`, which holds the draw's pipeline and bind groups:
     /// the camera's visible sections, or every resident section for the shadow pass.
-    /// Returns the draws issued.
+    /// `reads_draw_indices` is the program's [`GeometryDraw::reads_draw_indices`]. Returns the
+    /// draws issued.
+    ///
+    /// [`GeometryDraw::reads_draw_indices`]: super::draws::GeometryDraw::reads_draw_indices
     fn draw<'w>(
         &'w self,
         pass: &mut TrackedRenderPass<'w>,
         category: GeometryCategory,
         shadow: bool,
+        reads_draw_indices: bool,
     ) -> u32;
 
     /// Visits the same triangle streams for compute expansion before their raster draws.
@@ -268,7 +272,12 @@ fn record_kind(
     }
     match kind.category() {
         Some(category) => {
-            geometry.terrain.draw(&mut tracked, category, kind.shadow());
+            geometry.terrain.draw(
+                &mut tracked,
+                category,
+                kind.shadow(),
+                pack.draws[index].reads_draw_indices,
+            );
         }
         None => {
             let (Some(sky), Some(buffer)) = (sky, state.targets.sky.as_ref()) else {
@@ -355,7 +364,9 @@ fn record_depth_prepass(
             raw.set_bind_group(i as u32, group, &[]);
         }
     }
-    geometry.terrain.draw(&mut tracked, category, false);
+    geometry
+        .terrain
+        .draw(&mut tracked, category, false, draw.reads_draw_indices);
 }
 
 /// Copies a depth attachment into float targets with the host's copy pipeline.

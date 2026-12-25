@@ -137,6 +137,7 @@ type ExitHook = Arc<dyn Fn() + Send + Sync>;
 
 /// A registry of unreaped children.
 pub struct Children {
+    escalation: Mutex<()>,
     live: Mutex<Registry>,
 }
 
@@ -146,6 +147,7 @@ struct Registry {
     shutting_down: bool,
     hooks: Vec<(u64, ExitHook)>,
     next_hook: u64,
+    finalizers: Vec<(crossbeam_channel::Receiver<()>, Duration)>,
 }
 
 /// Unregisters its exit hook when dropped.
@@ -169,11 +171,13 @@ pub struct Spawned(Entry);
 impl Children {
     pub const fn new() -> Self {
         Self {
+            escalation: Mutex::new(()),
             live: Mutex::new(Registry {
                 entries: Vec::new(),
                 shutting_down: false,
                 hooks: Vec::new(),
                 next_hook: 0,
+                finalizers: Vec::new(),
             }),
         }
     }
@@ -243,9 +247,29 @@ impl Children {
         ExitHookGuard { children: self, id }
     }
 
+    /// A reaper disconnects this channel after publishing its result, even on unwind.
+    fn track_finalizer(&self, done: crossbeam_channel::Receiver<()>, budget: Duration) {
+        let mut live = lock(&self.live);
+        live.finalizers
+            .retain(|(rx, _)| matches!(rx.try_recv(), Err(crossbeam_channel::TryRecvError::Empty)));
+        live.finalizers.push((done, budget));
+    }
+
     /// Ends every tracked child except those that outlive this process: run the exit hooks,
     /// close stdin and wait `graceful`, then SIGTERM, then SIGKILL.
     pub fn stop_all(&self, graceful: Duration) {
+        self.stop_all_with_clock(graceful, Instant::now, |done, deadline| {
+            let _ = done.recv_deadline(deadline);
+        });
+    }
+
+    /// Samples both ends of escalation to preserve the remaining save budget.
+    fn stop_all_with_clock(
+        &self,
+        graceful: Duration,
+        mut now: impl FnMut() -> Instant,
+        mut wait: impl FnMut(crossbeam_channel::Receiver<()>, Instant),
+    ) {
         let hooks: Vec<ExitHook> = {
             let mut live = lock(&self.live);
             live.shutting_down = true;
@@ -255,16 +279,28 @@ impl Children {
         for hook in hooks {
             hook();
         }
-        let mut live = lock(&self.live);
-        let stopping: Vec<Entry> = live
+        let started = now();
+        let sweep = lock(&self.escalation);
+        // A server still starting must be able to register its stop command during escalation.
+        let stopping: Vec<Entry> = lock(&self.live)
             .entries
             .iter()
             .filter(|entry| !entry.outlives)
             .cloned()
             .collect();
         escalate(&stopping, graceful);
+        let mut live = lock(&self.live);
         live.entries
             .retain(|entry| running(&mut lock(&entry.child)));
+        // Every sweep observes the same completions, including a concurrent watchdog.
+        let finalizers = live.finalizers.clone();
+        drop(live);
+        drop(sweep);
+        // Even a save that used its entire budget gets a grace period for its seal.
+        let reaped = now();
+        for (done, budget) in finalizers {
+            wait(done, seal_deadline(started, budget, reaped));
+        }
     }
 
     /// Allows an installer handoff only after every owned worker has actually exited.
@@ -287,6 +323,11 @@ impl Children {
     }
 }
 
+/// Keep unused save time without charging the producer budget twice.
+fn seal_deadline(started: Instant, budget: Duration, reaped: Instant) -> Instant {
+    (reaped + EXIT_GRACE).max(started + budget)
+}
+
 impl Default for Children {
     fn default() -> Self {
         Self::new()
@@ -307,7 +348,14 @@ pub fn spawn(command: &mut Command) -> io::Result<Spawned> {
 
 /// [`spawn`] for a child that saves after its stop request: exit sweeps wait up to `save_budget`
 /// for it to exit before signalling it.
-pub fn spawn_saving(command: &mut Command, save_budget: Duration) -> io::Result<Spawned> {
+pub fn spawn_saving(
+    command: &mut Command,
+    save_budget: Duration,
+    finalizer: Option<crossbeam_channel::Receiver<()>>,
+) -> io::Result<Spawned> {
+    if let Some(done) = finalizer {
+        CHILDREN.track_finalizer(done, save_budget);
+    }
     command.env(PARENT_ENV, std::process::id().to_string());
     CHILDREN.spawn(command, save_budget, false)
 }
@@ -837,6 +885,62 @@ mod tests {
             Some(7)
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn sealing_keeps_its_grace_when_the_save_exhausts_its_budget() {
+        let start = Instant::now();
+        let budget = EXIT_GRACE * 4;
+        let deadline = start + budget;
+        assert_eq!(seal_deadline(start, budget, start), deadline);
+        assert_eq!(
+            seal_deadline(start, budget, deadline),
+            deadline + EXIT_GRACE
+        );
+    }
+
+    #[test]
+    fn saving_child_is_reaped_before_the_seal_grace_starts() {
+        let children = Children::new();
+        let child = children.track_with(holds_stdin(), EXIT_GRACE);
+        let (_tx, rx) = crossbeam_channel::bounded(0);
+        children.track_finalizer(rx.clone(), EXIT_GRACE);
+        let started = Instant::now();
+        let mut samples = 0;
+        let mut deadlines = Vec::new();
+        children.stop_all_with_clock(
+            EXIT_GRACE,
+            || {
+                samples += 1;
+                if samples == 1 {
+                    assert!(child.try_wait().unwrap().is_none());
+                    return started;
+                }
+                assert!(child.try_wait().unwrap().is_some());
+                started + EXIT_GRACE
+            },
+            |done, deadline| {
+                assert!(done.same_channel(&rx));
+                deadlines.push(deadline);
+            },
+        );
+        assert_eq!(deadlines, [started + 2 * EXIT_GRACE]);
+    }
+
+    #[test]
+    fn overlapping_sweeps_both_wait_for_finalization() {
+        let children = Children::new();
+        let (tx, rx) = crossbeam_channel::bounded(0);
+        children.track_finalizer(rx, EXIT_GRACE);
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| children.stop_all(Duration::ZERO));
+            let second = scope.spawn(|| children.stop_all(Duration::ZERO));
+            for _ in 0..2 {
+                tx.send_timeout((), EXIT_GRACE).unwrap();
+            }
+            first.join().unwrap();
+            second.join().unwrap();
+        });
     }
 
     #[test]

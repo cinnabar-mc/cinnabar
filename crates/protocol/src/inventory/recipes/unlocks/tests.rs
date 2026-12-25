@@ -283,7 +283,7 @@ fn malformed_refused_and_unknown_operations_preserve_the_boundary() {
     );
     drop(occupied);
     let mut oversized = vec![1, 0, 0, 0];
-    oversized.extend([0x81, 0x40]);
+    oversized.extend([0x81, 0x80, 0x04]);
     assert!(
         wire::decode_with_credits(&oversized, &credits)
             .unwrap()
@@ -334,7 +334,7 @@ fn invalid_utf8_never_aliases_the_empty_identifier() {
 
 #[test]
 fn membership_cardinality_is_bounded_across_catalog_replacements() {
-    let credits = Credits::isolated(super::super::budget::RECIPE_OWNED_BYTES);
+    let credits = Credits::isolated(256 * 1024 * 1024);
     let mut catalog = RecipeCatalog::default();
     catalog.begin_session(1);
     install(&mut catalog, 1, vec![recipe("test:old", 1)], true, &credits);
@@ -344,12 +344,21 @@ fn membership_cardinality_is_bounded_across_catalog_replacements() {
     let names: Vec<_> = (0..super::super::budget::MAX_RECORDS)
         .map(|index| format!("test:next_{index}"))
         .collect();
-    let recipes = names
-        .iter()
-        .enumerate()
-        .map(|(index, name)| recipe(name, index as u32 + 1))
-        .collect();
-    install(&mut catalog, 2, recipes, true, &credits);
+    // A full catalog spans several updates; each one stays under the update byte charge.
+    for (chunk, start) in (0..names.len()).step_by(8192).enumerate() {
+        let recipes = names[start..(start + 8192).min(names.len())]
+            .iter()
+            .enumerate()
+            .map(|(index, name)| recipe(name, (start + index) as u32 + 1))
+            .collect();
+        install(
+            &mut catalog,
+            chunk as u64 + 2,
+            recipes,
+            chunk == 0,
+            &credits,
+        );
+    }
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     state.apply_with_credits(&catalog, &update(1, &names, &credits), &credits);
     assert!(!state.contains("test:old"));

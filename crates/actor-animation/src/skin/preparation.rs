@@ -1,6 +1,7 @@
 //! Immutable skin models shared across actors with identical admitted appearance sources.
+use hashbrown::HashMap;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     hash::{BuildHasher, Hash, Hasher},
     sync::{Arc, Mutex, PoisonError},
 };

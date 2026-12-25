@@ -1039,3 +1039,18 @@ fn an_actor_without_an_offering_leaves_the_press_for_default_item_use() {
     );
     assert!(!runtime.press_pending());
 }
+
+#[test]
+fn a_finger_pick_is_trimmed_by_its_intercept() {
+    let reach = crate::mining::survival_reach(protocol::PlayerInputMode::Touch);
+    let mut observed = crate::interaction_authority::FrozenBlockObservation::fixture(
+        [2, 71, 6],
+        0,
+        verified(network_item(5, 1)),
+    );
+    observed.target.hit_world = [2.0, 71.62, 6.0];
+    let position = [0.0, 71.62, 0.0];
+    assert!(!observed.in_pick_range(position, reach));
+    observed.ray.freeform = true;
+    assert!(observed.in_pick_range(position, reach));
+}

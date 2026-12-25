@@ -3,28 +3,6 @@
   "entries": [
     {
       "reference": {
-        "file": "block-item-routes-v1001.json",
-        "location": {
-          "pointer": "/routes/11/identifier"
-        },
-        "domain": "item",
-        "identifier": "minecraft:air"
-      },
-      "reason": "Generated block-state route without a corresponding pack item; retain the placeholder route."
-    },
-    {
-      "reference": {
-        "file": "block-item-routes-v1001.json",
-        "location": {
-          "pointer": "/routes/368/identifier"
-        },
-        "domain": "item",
-        "identifier": "minecraft:invisible_bedrock"
-      },
-      "reason": "Generated block-state route without a corresponding pack item; retain the placeholder route."
-    },
-    {
-      "reference": {
         "file": "block-item-routes-v2259.json",
         "location": {
           "pointer": "/routes/14/identifier"
@@ -1434,6 +1412,17 @@
         "identifier": "minecraft:disc_press"
       },
       "reason": "The current catalog declares this block, but the pack vocabulary omits it and its carrier states remain reserved until geometry is verified."
+    },
+    {
+      "reference": {
+        "file": "entity-material-states.json",
+        "location": {
+          "pointer": "/water_hole"
+        },
+        "domain": "entity_material",
+        "identifier": "water_hole"
+      },
+      "reason": "The native boat renderer selects this material itself, so no client entity file names it; the generated boat model draws it."
     }
   ]
 }

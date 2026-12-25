@@ -16,7 +16,7 @@ use assets::{
 
 use pack_compile_input::image::decode_texture;
 use pack_compile_input::pack::{
-    PackSources, read_pack, resolve_carried_down_key, resolve_carried_face_key,
+    PackSources, read_pack_for_registry, resolve_carried_down_key, resolve_carried_face_key,
     resolve_carried_fallback_key, resolve_texture_key,
 };
 use pack_compile_input::static_texture_path;
@@ -38,6 +38,8 @@ const FLAT_FAMILIES: [ModelFamily; 10] = [
 /// Blocks whose vanilla block shape the item renderer cannot tessellate, so their items show
 /// the carried texture flat: barrier and the light blocks.
 const FLAT_TRAITS: BlockTraits = BlockTraits::INVISIBLE.union(BlockTraits::LIGHT_BLOCK);
+
+type CompiledFace<'a> = dyn Fn(BlockVisualId, BlockFace) -> Option<([u32; 2], Box<[u8]>)> + 'a;
 
 pub(super) struct IconBlocks {
     records: Box<[RegistryRecord]>,
@@ -78,17 +80,17 @@ impl IconBlocks {
         ) {
             return Ok(None);
         }
-        self.tiles(root, visual, true, true)
+        self.tiles(root, visual, true, true, None)
     }
 
     pub(super) fn read(root: &Path) -> Result<Self, AssetError> {
         let records = read_registry_for_protocol(assets::pinned_block_registry_bytes(), 2259)?;
         let has_catalogs = root.join("blocks.json").is_file()
             && root.join("textures/terrain_texture.json").is_file();
-        Ok(Self {
-            records,
-            pack: has_catalogs.then(|| read_pack(root)).transpose()?,
-        })
+        let pack = has_catalogs
+            .then(|| read_pack_for_registry(root, &records))
+            .transpose()?;
+        Ok(Self { records, pack })
     }
 
     pub(super) fn is_flat(&self, world: &RuntimeAssets, visual: BlockVisualId) -> bool {
@@ -308,8 +310,9 @@ impl IconBlocks {
         &self,
         root: &Path,
         visual: BlockVisualId,
+        compiled: Option<&CompiledFace<'_>>,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
-        self.tiles(root, self.icon_state(visual), true, true)
+        self.tiles(root, self.icon_state(visual), true, true, compiled)
     }
 
     /// Loads cube artwork for the GUI independently of the held sheet.
@@ -368,7 +371,7 @@ impl IconBlocks {
         root: &Path,
         visual: BlockVisualId,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
-        self.tiles(root, visual, false, true)
+        self.tiles(root, visual, false, true, None)
     }
 
     /// Resolves the placed face artwork without replacing it with carried-only attachments.
@@ -377,7 +380,7 @@ impl IconBlocks {
         root: &Path,
         visual: BlockVisualId,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
-        self.tiles(root, visual, true, false)
+        self.tiles(root, visual, true, false, None)
     }
 
     fn tiles(
@@ -386,6 +389,7 @@ impl IconBlocks {
         visual: BlockVisualId,
         world_fallback: bool,
         carried: bool,
+        compiled: Option<&CompiledFace<'_>>,
     ) -> Result<Option<[IconSprite; 6]>, AssetError> {
         let (Some(pack), Some(record)) = (self.pack.as_ref(), self.records.get(visual.0 as usize))
         else {
@@ -457,6 +461,25 @@ impl IconBlocks {
             else {
                 return Ok(None);
             };
+            // Behavior-only materials live in the compiled world, outside blocks.json.
+            if key.as_ref() == pack_compile_input::pack::MISSING_TILE_TEXTURE_KEY
+                && let Some(texels) = compiled
+                && resolve_carried_fallback_key(&pack.blocks, record, source_face).is_none()
+                && resolve_carried_face_key(&pack.blocks, record, source_face).is_none()
+                && let Some(([width, height], pixels)) = texels(visual, face)
+                && width == height
+            {
+                tiles.push(IconSprite {
+                    width: assets::BLOCK_ITEM_FACE_SIDE,
+                    height: assets::BLOCK_ITEM_FACE_SIDE,
+                    rgba8: Arc::from(pack_compile_input::image::normalize_texture_tile(
+                        pixels,
+                        width,
+                        &record.name,
+                    )?),
+                });
+                continue;
+            }
             let Some((path, overlay)) = pack.terrain.get_clamped_carried(&key, variant) else {
                 return Ok(None);
             };
@@ -716,21 +739,7 @@ impl IconBlocks {
         if !file.is_file() {
             return Ok(None);
         }
-        // Bound the size before decoding, whose allocation limit only fits carrier-sized art.
-        let oversized =
-            |(width, height): (u32, u32)| width.max(height) > crate::block_entity::MAX_TEXTURE_SIDE;
-        if image::image_dimensions(&file).is_ok_and(oversized) {
-            return Ok(None);
-        }
-        let decoded = decode_texture(&file, path)?;
-        if oversized((decoded.width, decoded.height)) {
-            return Ok(None);
-        }
-        Ok(Some(IconSprite {
-            width: decoded.width as u16,
-            height: decoded.height as u16,
-            rgba8: decoded.rgba8.into(),
-        }))
+        crate::block_entity::model_sprite(&file, path)
     }
 }
 

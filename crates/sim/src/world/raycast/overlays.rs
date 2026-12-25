@@ -4,9 +4,9 @@
 //! over the higher.
 
 use block_transform::overlay_face::FaceTurn;
-use world::{BlockEntityKey, OverlayLook};
+use world::{BlockEntityKey, Chunk, OverlayLook};
 
-use super::{Candidate, PaletteWorld, WorldQueryError, candidate_precedes, ray_box};
+use super::{Candidate, FloatRay, PaletteWorld, WorldQueryError, candidate_precedes, ray_box};
 use crate::{Aabb, Vec3};
 
 /// The cell overlay a [`super::BlockHit`] met: its slot, and its turned selection box in world
@@ -18,19 +18,20 @@ pub struct OverlayHit {
 }
 
 impl PaletteWorld<'_> {
-    /// Offers the ray's hits on the overlays of the overlay host at `block` as candidates.
+    /// Offers the ray's hits on the overlays of the overlay host at `block`, whose column is
+    /// `column`, as candidates.
     pub(super) fn inspect_overlays(
         &self,
         block: [i32; 3],
-        (origin, direction, max_distance): (Vec3, Vec3, f64),
+        column: &Chunk,
+        (ray, direction): (FloatRay, Vec3),
         best: &mut Option<Candidate>,
     ) -> Result<(), WorldQueryError> {
         let Some(ids) = self.overlay_ids else {
             return Ok(());
         };
         let key = BlockEntityKey::new(self.dimension, block[0], block[1], block[2]);
-        let Some(overlays) = self
-            .store
+        let Some(overlays) = column
             .block_entity(key)
             .and_then(|nbt| nbt.cell_overlays().cloned())
         else {
@@ -61,8 +62,7 @@ impl PaletteWorld<'_> {
             let shapes = physics.pick_shapes.as_deref().unwrap_or(&physics.shapes);
             for (shape_index, shape) in shapes.iter().enumerate() {
                 let outline = turned(*shape, turn).translated(offset);
-                let Some((fraction, distance, face, point)) =
-                    ray_box(origin, direction, max_distance, outline)
+                let Some((fraction, distance, face, point)) = ray_box(ray, direction, outline)
                 else {
                     continue;
                 };

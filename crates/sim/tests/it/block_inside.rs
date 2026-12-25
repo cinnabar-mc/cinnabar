@@ -11,6 +11,7 @@ use sim::{
 struct Cells {
     boxes: Vec<Aabb>,
     facts: BTreeMap<[i32; 3], BlockPhysicsFacts>,
+    unloaded_below: Option<i32>,
 }
 
 /// Bubble contact changes velocity even when the teleport tick has no travel request.
@@ -141,6 +142,11 @@ impl CollisionWorld for Cells {
     }
 
     fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+        if self.unloaded_below.is_some_and(|bottom| block[1] < bottom) {
+            return Err(WorldQueryError::UnloadedChunk(world::ChunkKey::new(
+                0, 0, 0,
+            )));
+        }
         let air = facts(BlockPhysicsFlags::PASSABLE, SurfaceResponse::None);
         Ok(BlockPhysicsSample {
             layers: Box::new([self.facts.get(&block).copied().unwrap_or(air)]),
@@ -191,6 +197,25 @@ fn honey_under_the_feet_scales_the_jump_power() {
         tick(&aligned, &mut state, jump()).movement.y as f32,
         0.42_f32 * 0.6
     );
+}
+
+#[test]
+fn a_carpet_does_not_shield_the_jump_from_honey_below() {
+    let honey = facts(BlockPhysicsFlags::default(), SurfaceResponse::Honey);
+    for (cover, expected) in [
+        (SurfaceResponse::Carpet, 0.42_f32 * 0.6),
+        (SurfaceResponse::None, 0.42_f32),
+    ] {
+        let world = Cells::floor(1.0625)
+            .with([0, 0, 0], honey)
+            .with([0, 1, 0], facts(BlockPhysicsFlags::default(), cover));
+        let mut state = grounded(Vec3::new(0.5, 1.0625, 0.5));
+        assert_eq!(
+            tick(&world, &mut state, jump()).movement.y as f32,
+            expected,
+            "{cover:?}"
+        );
+    }
 }
 
 /// Honey the body merely touches beside it leaves the ordinary jump.
@@ -422,4 +447,243 @@ fn soul_sand_acceleration_reads_the_friction_probe_block() {
     let covered = tick(&covered, &mut on_cover, forward());
     let plain = tick(&Cells::floor(1.125), &mut on_plain, forward());
     assert_eq!(covered.movement, plain.movement);
+}
+
+#[test]
+fn a_swimmer_resting_on_slime_feels_its_damping() {
+    let rest = |response| {
+        let world = Cells::floor(1.0)
+            .with([0, 0, 0], facts(BlockPhysicsFlags::default(), response))
+            .with([0, 1, 0], water(SurfaceResponse::None));
+        let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+        state.swim_pose_active = true;
+        state.swim_amount = 1.0;
+        state.velocity = Vec3::new(0.2, 0.0, 0.0);
+        let input = MovementInput {
+            mode: MovementMode::Swimming,
+            ..MovementInput::default()
+        };
+        tick(&world, &mut state, input);
+        state.velocity
+    };
+    let (damped, free) = (rest(SurfaceResponse::Slime), rest(SurfaceResponse::None));
+    assert_eq!(damped.y, free.y);
+    let factor = (damped.y as f32).abs() * 0.2 + 0.4;
+    assert_eq!(damped.x as f32, free.x as f32 * factor);
+}
+
+#[test]
+fn honey_contact_damps_velocity_before_the_floor_does() {
+    let honey = facts(BlockPhysicsFlags::default(), SurfaceResponse::Honey);
+    let plain = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
+    let sticky = Cells::floor(1.0)
+        .with([0, 0, 0], honey)
+        .with([0, 1, 0], honey);
+    let free = Cells::floor(1.0).with([0, 0, 0], plain);
+    for step in 1..100_u8 {
+        let run = |world: &Cells| {
+            let mut state = grounded(Vec3::new(0.5, 1.0, 0.5));
+            state.velocity.x = f64::from(f32::from(step) * 0.001);
+            tick(world, &mut state, MovementInput::default());
+            state.velocity
+        };
+        let (damped, free) = (run(&sticky), run(&free));
+        let floor = (free.y as f32).abs() * 0.2 + 0.4;
+        assert_eq!(damped.x as f32, free.x as f32 * 0.4 * floor, "step {step}");
+    }
+}
+
+#[test]
+fn weaving_eases_only_a_web_without_another_slowing_block() {
+    let web = slowing(BlockPhysicsFlags::COBWEB, 0.25, 0.05);
+    let bush = slowing(BlockPhysicsFlags::PASSABLE, 0.8, 0.75);
+    let snow = slowing(BlockPhysicsFlags::POWDER_SNOW, 0.9, 1.5);
+    let moved = |world: &Cells| {
+        let mut state = PlayerState::new(Vec3::new(0.5, 4.2, 0.5));
+        state.velocity = Vec3::new(0.4, -0.4, 0.4);
+        let mut input = MovementInput::default();
+        input.effects.weaving = true;
+        let movement = tick(world, &mut state, input).movement;
+        [movement.x as f32, movement.y as f32]
+    };
+    let webbed = || Cells::default().with([0, 4, 0], web);
+    assert_eq!(moved(&webbed()), [0.4_f32 * 0.5, -0.4_f32 * 0.25]);
+    for other in [bush, snow] {
+        assert_eq!(
+            moved(&webbed().with([0, 5, 0], other)),
+            [0.4_f32 * 0.25, -0.4_f32 * 0.05]
+        );
+    }
+}
+
+fn source_water() -> BlockPhysicsFacts {
+    BlockPhysicsFacts {
+        fluid_height_blocks: 8.0 / 9.0,
+        ..water(SurfaceResponse::None)
+    }
+}
+
+/// An erupting vent at y 0 under `depth` source water blocks.
+fn geyser(depth: i32) -> Cells {
+    let vent = facts(BlockPhysicsFlags::default(), SurfaceResponse::Geyser);
+    (1..=depth).fold(Cells::default().with([0, 0, 0], vent), |world, y| {
+        world.with([0, y, 0], source_water())
+    })
+}
+
+/// The vertical velocity a tick over `world` adds to the same tick over open air.
+fn geyser_lift(world: &Cells, feet: f64, vertical: f64, input: MovementInput) -> f32 {
+    let after = |world: &Cells| {
+        let mut state = PlayerState::new(Vec3::new(0.5, feet, 0.5));
+        state.velocity.y = vertical;
+        tick(world, &mut state, input).velocity.y as f32
+    };
+    after(world) - after(&Cells::default())
+}
+
+fn boosted() -> MovementInput {
+    let mut input = MovementInput::default();
+    input.effects.geyser_boost = true;
+    input
+}
+
+#[test]
+fn a_geyser_lifts_boosted_bodies_inside_its_plume() {
+    for depth in 1..=4 {
+        let world = geyser(depth);
+        let top = f64::from(6 * depth + 1);
+        for (feet, lifted) in [
+            (f64::from(depth) + 1.5, true),
+            (top - 0.5, true),
+            (top + 0.5, false),
+        ] {
+            let lift = geyser_lift(&world, feet, 0.0, boosted());
+            assert_eq!((lift - 0.2).abs() < 1e-6, lifted, "{depth} {feet}: {lift}");
+            let unboosted = geyser_lift(&world, feet, 0.0, MovementInput::default());
+            assert_eq!(unboosted, 0.0, "{depth} {feet}");
+        }
+    }
+}
+
+/// The boost reaches one block less than the lift, from any overlap with the vent's column.
+#[test]
+fn a_geyser_boosts_bodies_overlapping_its_plume() {
+    let input = MovementInput::default();
+    let boosts = |world: &Cells, x: f64, feet: f64| {
+        PlayerState::new(Vec3::new(x, feet, 0.5)).in_geyser_plume(&input, world)
+    };
+    let stone = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
+    for depth in 1..=4 {
+        let world = geyser(depth);
+        let top = f64::from(6 * depth);
+        for (feet, inside) in [
+            (top, false),
+            (top - 0.01, true),
+            (1.0, true),
+            (-1.79, true),
+            (-1.81, false),
+        ] {
+            assert_eq!(boosts(&world, 0.5, feet), inside, "{depth} {feet}");
+        }
+        assert!(boosts(&world, 1.29, top - 0.01) && !boosts(&world, 1.31, top - 0.01));
+        // A block between the vent and the body stops the lift, not the boost.
+        let roofed = geyser(depth).with([0, depth + 2, 0], stone);
+        assert!(boosts(&roofed, 0.5, top - 0.01), "{depth}");
+    }
+    assert!(!boosts(&geyser(0), 0.5, 2.0) && !boosts(&geyser(5), 0.5, 7.0));
+}
+
+#[test]
+fn a_deeper_vent_lifts_faster_bodies() {
+    // A tick turns the first velocity of each pair into one below the depth's limit and the
+    // second into one above it.
+    for (depth, below, above) in [
+        (1, 0.45, 0.5),
+        (2, 0.55, 0.65),
+        (3, 0.65, 0.75),
+        (4, 0.75, 0.85),
+    ] {
+        let world = geyser(depth);
+        let feet = f64::from(depth) + 1.5;
+        let lift = |vertical| geyser_lift(&world, feet, vertical, boosted());
+        assert!((lift(below) - 0.2).abs() < 1e-6, "{depth}");
+        assert_eq!(lift(above), 0.0, "{depth}");
+    }
+}
+
+#[test]
+fn a_covered_drowned_or_dry_vent_throws_no_plume() {
+    let stone = facts(BlockPhysicsFlags::default(), SurfaceResponse::None);
+    for world in [geyser(0), geyser(5), geyser(2).with([0, 3, 0], stone)] {
+        assert_eq!(geyser_lift(&world, 6.5, 0.0, boosted()), 0.0);
+    }
+}
+
+/// Any liquid above the column stops the plume, not only its sources.
+#[test]
+fn moving_liquid_over_the_column_stops_the_plume() {
+    for liquid in [BlockPhysicsFlags::WATER, BlockPhysicsFlags::LAVA] {
+        let flags = liquid.bits() | BlockPhysicsFlags::PASSABLE.bits();
+        let flags = BlockPhysicsFlags::from_bits(flags).unwrap();
+        // A flowing level, then a falling liquid's full height.
+        for fluid_height_blocks in [4.0 / 9.0, 1.0] {
+            let world = geyser(2).with(
+                [0, 3, 0],
+                BlockPhysicsFacts {
+                    fluid_height_blocks,
+                    ..facts(flags, SurfaceResponse::None)
+                },
+            );
+            let lift = geyser_lift(&world, 6.5, 0.0, boosted());
+            assert_eq!(lift, 0.0, "{flags:?} {fluid_height_blocks}");
+            let state = PlayerState::new(Vec3::new(0.5, 6.5, 0.5));
+            assert!(!state.in_geyser_plume(&boosted(), &world));
+        }
+    }
+}
+
+#[test]
+fn flying_players_ignore_geysers() {
+    let flying = MovementInput {
+        mode: MovementMode::Flying,
+        ..boosted()
+    };
+    assert_eq!(geyser_lift(&geyser(2), 5.5, 0.0, flying), 0.0);
+}
+
+#[test]
+fn unloaded_cells_below_the_body_hold_no_geyser() {
+    let world = Cells {
+        unloaded_below: Some(0),
+        ..Cells::default()
+    };
+    assert_eq!(geyser_lift(&world, 6.5, 0.0, boosted()), 0.0);
+    let state = PlayerState::new(Vec3::new(0.5, 6.5, 0.5));
+    assert!(!state.in_geyser_plume(&boosted(), &world));
+}
+
+/// The slowdown belongs to the block touched after the previous move, so replacing a web between
+/// two ticks still slows one move and a web placed there slows only the one after next.
+#[test]
+fn a_web_replaced_between_ticks_slows_one_more_move() {
+    let web = slowing(BlockPhysicsFlags::COBWEB, 0.25, 0.05);
+    let with_web = Cells::floor(1.0).with([0, 1, 0], web);
+    let without = Cells::floor(1.0);
+    let feet = Vec3::new(0.5, 1.0, 0.5);
+    let step = |state: &mut PlayerState, world: &Cells| tick(world, state, forward()).movement.z;
+
+    let mut free = grounded(feet);
+    step(&mut free, &without);
+    let full = step(&mut free, &without);
+
+    let mut leaving = grounded(feet);
+    step(&mut leaving, &with_web);
+    let slowed = step(&mut leaving, &without);
+    let released = step(&mut leaving, &without);
+    assert!(slowed < released * 0.3, "{slowed} then {released}");
+
+    let mut entering = grounded(feet);
+    step(&mut entering, &without);
+    assert_eq!(step(&mut entering, &with_web), full);
+    assert!(step(&mut entering, &with_web) < full * 0.5);
 }

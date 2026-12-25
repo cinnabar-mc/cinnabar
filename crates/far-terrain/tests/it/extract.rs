@@ -1,8 +1,9 @@
-use far_terrain::{SurfaceCell, SurfaceContext, summarise_column};
+use far_terrain::{SurfaceColumn, SurfaceContext, summarise_column};
 
 use crate::fixture::{
     AIR, CAPPED, FLOWER, FOLIAGE_TINT, GRASS, GRASS_TINT, LEAF_RGB, LEAVES, NUB, SAND, SAND_RGB,
-    SEASONAL_LEAVES, SEASONAL_MATERIAL, SLAB, TORCH, WATER, column, context, section, tints,
+    SEASONAL_LEAVES, SEASONAL_MATERIAL, SLAB, TORCH, WATER, WATER_RGB, WATER_TINT, column, context,
+    section, surface, tints,
 };
 
 fn srgb(linear: f32) -> f32 {
@@ -24,36 +25,42 @@ fn grass_top_is_tinted_and_plants_above_are_seen_through() {
         4 => [FLOWER, AIR],
         _ => [AIR, AIR],
     });
-    let summary = summarise_column(&context(), &column([(4, ground)]));
-    let cell = summary.cell(5, 9);
+    let summary = surface(&context(), &column([(4, ground)]));
+    let cell = summary.cell(5, 9)[0];
     assert_eq!(cell.height, 4 * 16 + 4);
-    assert_eq!(cell.water_depth, 0);
+    assert!(summary.translucent(5, 9).is_empty());
     assert_eq!(cell.rgb, tinted([255; 3], GRASS_TINT));
 }
 
 #[test]
 fn leaves_average_only_their_opaque_texels() {
     let canopy = section(|_, y, _| if y == 7 { [LEAVES, AIR] } else { [AIR, AIR] });
-    let summary = summarise_column(&context(), &column([(0, canopy)]));
-    assert_eq!(summary.cell(0, 0).height, 8);
-    assert_eq!(summary.cell(0, 0).rgb, tinted(LEAF_RGB, FOLIAGE_TINT));
+    let summary = surface(&context(), &column([(0, canopy)]));
+    assert_eq!(summary.cell(0, 0)[0].height, 8);
+    assert_eq!(summary.cell(0, 0)[0].rgb, tinted(LEAF_RGB, FOLIAGE_TINT));
 }
 
+/// Water is tinted by its biome and stands clear over its floor, which keeps its own colour.
 #[test]
-fn water_records_its_depth_and_blends_toward_the_floor() {
+fn water_and_its_floor_are_drawn_apart() {
     let lake = section(|_, y, _| match y {
         0..=4 => [SAND, AIR],
         5..=7 => [WATER, AIR],
         _ => [AIR, AIR],
     });
     let open = section(|_, _, _| [WATER, AIR]);
-    let summary = summarise_column(&context(), &column([(0, lake), (-1, open)]));
-    let shallow = summary.cell(3, 3);
-    assert_eq!((shallow.height, shallow.water_depth), (8, 3));
-    assert_ne!(shallow.rgb, SAND_RGB);
-
-    let deep = summarise_column(&context(), &column([(0, section(|_, _, _| [WATER, AIR]))]));
-    assert_eq!(deep.cell(0, 0).water_depth, 16);
+    let summary = surface(&context(), &column([(0, lake), (-1, open)]));
+    let [floor] = summary.cell(3, 3) else {
+        panic!("one floor");
+    };
+    assert_eq!((floor.height, floor.bottom, floor.rgb), (5, 0, SAND_RGB));
+    let [shallow, below] = summary.translucent(3, 3) else {
+        panic!("the lake and the water under its floor");
+    };
+    assert_eq!((shallow.height, shallow.bottom), (8, 5));
+    assert_eq!((below.height, below.bottom), (0, -16));
+    assert_eq!(shallow.rgb, tinted(WATER_RGB, WATER_TINT));
+    assert!(shallow.opacity < below.opacity);
 }
 
 #[test]
@@ -63,8 +70,10 @@ fn waterlogged_plants_read_as_water() {
         1 => [FLOWER, WATER],
         _ => [AIR, AIR],
     });
-    let cell = summarise_column(&context(), &column([(0, pond)])).cell(15, 15);
-    assert_eq!((cell.height, cell.water_depth), (2, 1));
+    let surface = surface(&context(), &column([(0, pond)]));
+    assert_eq!(surface.cell(15, 15)[0].height, 1);
+    let water = surface.translucent(15, 15)[0];
+    assert_eq!((water.height, water.bottom), (2, 1));
 }
 
 #[test]
@@ -77,15 +86,14 @@ fn highest_section_wins_and_empty_columns_stay_empty() {
             [AIR, AIR]
         }
     });
-    let summary = summarise_column(&context(), &column([(0, low), (3, high)]));
-    assert_eq!(summary.cell(0, 4).height, 3 * 16 + 3);
-    assert_eq!(summary.cell(1, 4).height, 16);
-    assert_eq!(summary.cell(1, 4).rgb, SAND_RGB);
+    let summary = surface(&context(), &column([(0, low), (3, high)]));
+    assert_eq!(summary.cell(0, 4)[0].height, 3 * 16 + 3);
+    assert_eq!(summary.cell(1, 4)[0].height, 16);
+    assert_eq!(summary.cell(1, 4)[0].rgb, SAND_RGB);
 
     let air = section(|_, _, _| [AIR, AIR]);
-    let empty = summarise_column(&context(), &column([(0, air)]));
-    assert!(empty.is_empty());
-    assert_eq!(empty.cell(0, 0), SurfaceCell::EMPTY);
+    let empty = surface(&context(), &column([(0, air)]));
+    assert_eq!(empty, SurfaceColumn::default());
 }
 
 /// Slabs and stairs are floors seen from above; torches are looked through.
@@ -97,9 +105,13 @@ fn models_count_as_surface_only_when_their_tops_cover_the_block() {
         (1, 1) => [TORCH, AIR],
         _ => [AIR, AIR],
     });
-    let summary = summarise_column(&context(), &column([(0, floor)]));
-    assert_eq!(summary.cell(0, 0).height, 2, "the slab is the surface");
-    assert_eq!(summary.cell(1, 0).height, 1, "the torch is looked through");
+    let summary = surface(&context(), &column([(0, floor)]));
+    assert_eq!(summary.cell(0, 0)[0].height, 2, "the slab is the surface");
+    assert_eq!(
+        summary.cell(1, 0)[0].height,
+        1,
+        "the torch is looked through"
+    );
 }
 
 /// Downward faces are not seen from above, so a small floating cube is looked through.
@@ -110,8 +122,8 @@ fn downward_model_faces_do_not_count_as_cover() {
         (0, 1) => [NUB, AIR],
         _ => [AIR, AIR],
     });
-    let summary = summarise_column(&context(), &column([(0, floor)]));
-    assert_eq!(summary.cell(0, 0).height, 1);
+    let summary = surface(&context(), &column([(0, floor)]));
+    assert_eq!(summary.cell(0, 0)[0].height, 1);
 }
 
 /// Snow or another solid block on layer 1 under a plant is the surface.
@@ -122,7 +134,7 @@ fn solid_second_layer_under_a_plant_is_the_surface() {
         1 => [FLOWER, SAND],
         _ => [AIR, AIR],
     });
-    let cell = summarise_column(&context(), &column([(0, ground)])).cell(3, 3);
+    let cell = surface(&context(), &column([(0, ground)])).cell(3, 3)[0];
     assert_eq!((cell.height, cell.rgb), (2, SAND_RGB));
 }
 
@@ -138,7 +150,7 @@ fn session_air_unknown_to_the_assets_is_seen_through() {
         air: SESSION_AIR,
         ..context()
     };
-    let cell = summarise_column(&context, &column([(0, ground)])).cell(5, 5);
+    let cell = surface(&context, &column([(0, ground)])).cell(5, 5)[0];
     assert_eq!((cell.height, cell.rgb), (1, SAND_RGB));
 }
 
@@ -149,7 +161,7 @@ fn models_take_their_top_material() {
         0 => [CAPPED, AIR],
         _ => [AIR, AIR],
     });
-    let cell = summarise_column(&context(), &column([(0, ground)])).cell(2, 2);
+    let cell = surface(&context(), &column([(0, ground)])).cell(2, 2)[0];
     assert_eq!((cell.height, cell.rgb), (1, SAND_RGB));
 }
 
@@ -180,11 +192,11 @@ fn surface_seasonal_leaves_use_their_exposed_material() {
         0 => [SEASONAL_LEAVES, AIR],
         _ => [AIR, AIR],
     });
-    let cell = summarise_column(&context(), &column([(0, canopy)])).cell(4, 4);
+    let cell = surface(&context(), &column([(0, canopy)])).cell(4, 4)[0];
     assert_eq!((cell.height, cell.rgb), (1, SAND_RGB));
 }
 
-/// Sliced extraction preserves synchronous bytes for tinted ground, plants, models and water.
+/// Sliced extraction preserves synchronous bytes for ground, plants, models, water and light.
 #[test]
 fn bounded_slices_match_full_extraction() {
     use far_terrain::{SurfaceScan, SurfaceSlice};
@@ -205,6 +217,12 @@ fn bounded_slices_match_full_extraction() {
             }),
         )
     }));
+    let mut torchlit = world::SubChunkLight::uniform(3, 12, 0).unwrap();
+    torchlit
+        .set(world::LightChannel::Block, 4, 0, 4, 11)
+        .unwrap();
+    let torchlit = std::sync::Arc::new(torchlit);
+    let source = source.with_light((-16..-13).map(|y| (y, torchlit.clone())).collect());
     let expected = summarise_column(&context, &source).encode();
     let mut scan = SurfaceScan::default();
     let mut cursor = None;

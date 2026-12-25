@@ -333,6 +333,7 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
         | WorldEvent::SetTime(_)
         | WorldEvent::WorldSpawn(_)
         | WorldEvent::ServerFog(_)
+        | WorldEvent::ServerPolicy(_)
         | WorldEvent::WorldClocks(_)
         | WorldEvent::Weather(_) => Footprint::session(C::CONTROLS),
         WorldEvent::GameRules(rules) => {
@@ -360,6 +361,7 @@ fn classify_event(event: &WorldEvent, context: LaneContext) -> Footprint {
         // Camera switches, targets and attachments resolve actors when consumed.
         WorldEvent::Camera(_) => Footprint::session(C::CAMERA.with(C::AUDIO).with(C::ACTORS)),
         WorldEvent::PrimitiveShapes(_) => Footprint::session(C::SHAPES),
+        WorldEvent::ItemCooldown(_) => Footprint::session(C::CONTROLS),
         WorldEvent::Actor(event) => Footprint::session(actor_consumers(event, context)),
         WorldEvent::ActorEffect(event) if local(event.actor_runtime_id) => {
             Footprint::session(C::CONTROLS.with(C::UI))

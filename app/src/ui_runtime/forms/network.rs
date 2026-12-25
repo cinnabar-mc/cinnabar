@@ -1,6 +1,6 @@
 use super::{FormTransportError, flush_form_response};
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::{Res, ResMut};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_session::PacketSendError;
 use client_shell::ui_resources::UiRuntimeResource;
@@ -10,7 +10,7 @@ pub(crate) fn flush_server_form_network(
     player: Res<client_state::PlayerRuntime>,
     network: Res<NetworkHandle<PackApplication>>,
     menu: Option<Res<client_shell::menu::MenuRuntime>>,
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
 ) {
     let session = runtime.session_id();
     // Terminal controls retire the session before another enqueue attempt.
@@ -74,7 +74,7 @@ pub(crate) fn flush_server_form_network(
         |actor| {
             world
                 .as_ref()
-                .and_then(|world| world.stream.as_ref())
+                .and_then(|world| world.stream())
                 .is_some_and(|stream| {
                     stream.authority().actor_lifetime(actor.runtime_id) == Some(actor)
                 })

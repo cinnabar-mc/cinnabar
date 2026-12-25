@@ -164,7 +164,7 @@ impl WorldActorFlames {
             let Some(feet) = local
                 .filter(|local| local.identity == body.input.identity)
                 .map(|local| local.feet)
-                .or_else(|| actor.interpolated_position(partial_tick))
+                .or_else(|| Some(actor.interpolated_position(partial_tick)?.into_inner()))
             else {
                 continue;
             };

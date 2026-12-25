@@ -1,5 +1,6 @@
 //! Actor facts that animation reads, derived from packets and local feeds.
-use std::{collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::sync::Arc;
 
 use protocol::{ActorKind, ActorMetadataValue};
 

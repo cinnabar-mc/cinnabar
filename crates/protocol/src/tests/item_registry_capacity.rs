@@ -201,34 +201,45 @@ fn creative_category_survives_registry_admission_with_its_typed_default() {
 
 #[test]
 fn repeated_registry_declaration_retains_its_populated_definition() {
+    let builtin = "minecraft:netherite_boots";
+    let mut named_empty = registry_entry(
+        Nbt(compound_tag(builtin, &[]).into()),
+        false,
+        ItemVersion::None,
+    );
+    named_empty.item_name = builtin.into();
     let populated = capacity_component(16);
     let digest: [u8; 32] = Sha256::digest(&populated.0).into();
-    for (first, last) in [
-        (empty_compound(), populated.clone()),
-        (populated, empty_compound()),
+    for empty in [
+        registry_entry(empty_compound(), true, ItemVersion::DataDriven),
+        named_empty,
     ] {
-        let packet = ItemRegistryPacket {
-            item_data: vec![
-                registry_entry(first, true, ItemVersion::DataDriven),
-                registry_entry(last, true, ItemVersion::DataDriven),
-            ],
+        let populated = ItemData {
+            item_component_data: populated.clone(),
+            ..empty.clone()
         };
-        let WorldEvent::ItemActor(ItemActorEvent::Registry(registry)) =
-            into_world_event(protocol::Packet::new(packet), 0)
-                .unwrap()
-                .unwrap()
-        else {
-            panic!("expected item registry")
-        };
-        assert_eq!(registry.entries.len(), 1);
-        assert_eq!(registry.entries[0].negotiated_max_stack_size, Some(16));
-        assert_eq!(registry.entries[0].component_digest, digest);
-        assert!(!registry.entries[0].canonical_empty_component_data);
+        for item_data in [
+            vec![empty.clone(), populated.clone()],
+            vec![populated, empty],
+        ] {
+            let packet = ItemRegistryPacket { item_data };
+            let WorldEvent::ItemActor(ItemActorEvent::Registry(registry)) =
+                into_world_event(protocol::Packet::new(packet), 0)
+                    .unwrap()
+                    .unwrap()
+            else {
+                panic!("expected item registry")
+            };
+            assert_eq!(registry.entries.len(), 1);
+            assert_eq!(registry.entries[0].negotiated_max_stack_size, Some(16));
+            assert_eq!(registry.entries[0].component_digest, digest);
+            assert!(!registry.entries[0].canonical_empty_component_data);
+        }
     }
 }
 
 #[test]
-fn canonical_empty_component_data_is_exact_not_semantic() {
+fn empty_component_data_is_canonical() {
     let canonical =
         normalize(registry_entry(empty_compound(), false, ItemVersion::Legacy)).unwrap();
     assert!(canonical.canonical_empty_component_data);
@@ -240,7 +251,7 @@ fn canonical_empty_component_data_is_exact_not_semantic() {
         ItemVersion::Legacy,
     ))
     .unwrap();
-    assert!(!named_empty_root.canonical_empty_component_data);
+    assert!(named_empty_root.canonical_empty_component_data);
     assert_eq!(named_empty_root.negotiated_max_stack_size, None);
 
     let builtins = vanilla_item_registry();
@@ -251,6 +262,44 @@ fn canonical_empty_component_data_is_exact_not_semantic() {
             .all(|entry| entry.canonical_empty_component_data
                 && entry.negotiated_max_stack_size.is_none())
     );
+}
+
+/// The root name must not make an empty definition look declared, nor hide real content.
+#[test]
+fn only_root_entries_make_a_definition_nonempty() {
+    let builtin = "minecraft:arrow";
+    let named_compound = |name: &str, fields: &[Vec<u8>]| Nbt(compound_tag(name, fields).into());
+    for (item_name, root_name) in [
+        (builtin, builtin),
+        (builtin, "other"),
+        ("test:custom", "test:custom"),
+    ] {
+        for component_based in [false, true] {
+            for version in [
+                ItemVersion::None,
+                ItemVersion::Legacy,
+                ItemVersion::DataDriven,
+                ItemVersion::Unknown(9),
+            ] {
+                let item = |component_data| ItemData {
+                    item_name: item_name.into(),
+                    ..registry_entry(component_data, component_based, version)
+                };
+                let empty = named_compound(root_name, &[]);
+                let digest: [u8; 32] = Sha256::digest(&empty.0).into();
+                let entry = normalize(item(empty)).unwrap();
+                assert!(entry.canonical_empty_component_data, "{entry:?}");
+                assert_eq!(entry.component_digest, digest);
+                assert!(entry.components.is_none());
+                assert_eq!(entry.negotiated_max_stack_size, None);
+
+                for content in [int_tag("unrelated", 1), compound_tag("components", &[])] {
+                    let entry = normalize(item(named_compound(root_name, &[content]))).unwrap();
+                    assert!(!entry.canonical_empty_component_data, "{entry:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

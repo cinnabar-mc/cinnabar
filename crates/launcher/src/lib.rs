@@ -52,6 +52,7 @@ pub mod minecraft_import;
 pub mod mods;
 pub mod ownership;
 pub mod pending_sign_in;
+pub mod replays;
 pub mod shader_options;
 pub mod skin_import;
 pub mod startup;

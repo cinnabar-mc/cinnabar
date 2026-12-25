@@ -13,6 +13,7 @@ mod inventory;
 mod macos;
 mod materials;
 mod scoreboards;
+mod screen_samples;
 mod state;
 mod surface;
 
@@ -109,16 +110,24 @@ pub(crate) fn configure(app: &mut App) {
         }
     };
     info!("developer control listening; endpoint {}", path.display());
-    app.insert_resource(Control { server });
     input::configure(app);
     camera::configure(app);
     capture::configure(app);
+    configure_dispatch(app, server);
+}
+
+fn configure_dispatch(app: &mut App, server: ControlServer) {
+    app.insert_resource(Control { server });
     state::configure(app);
     app.add_systems(First, dispatch);
 }
 
 fn dispatch(world: &mut World) {
-    let pending: Vec<Pending> = world.resource::<Control>().server.drain().collect();
+    let pending = world.resource::<Control>().server.drain().collect();
+    dispatch_pending(world, pending);
+}
+
+fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
     for Pending { command, reply } in pending {
         let outcome = match command {
             Command::Connect {
@@ -185,16 +194,35 @@ fn dispatch(world: &mut World) {
             Command::InventoryClose => inventory::close(world),
             Command::InventoryClick(click) => inventory::click(world, click),
             Command::Inventory => Ok(inventory::snapshot(world)),
+            Command::FormRespond { .. } => {
+                Err("only the renderer-free client takes form answers; click the form".into())
+            }
             Command::BenchmarkState => benchmark::snapshot(world),
             Command::WaitFor {
                 condition,
                 timeout_ms,
+                max_ticks,
             } => {
+                if max_ticks.is_some() || condition.renderer_free_only() {
+                    reply.send(Err(
+                        "only the renderer-free client evaluates this wait".into()
+                    ));
+                    continue;
+                }
                 state::wait(world, condition, timeout_ms, reply);
                 continue;
             }
             Command::Screenshot { path } => {
                 capture::screenshot(world, path, reply);
+                continue;
+            }
+            Command::SampleScreen {
+                rect,
+                min_delta,
+                ticks,
+                input,
+            } => {
+                screen_samples::start(world, rect, min_delta, ticks, input.as_ref(), reply);
                 continue;
             }
             Command::RecordStart(settings) => capture::start(world, &settings),
@@ -241,13 +269,13 @@ fn global_packs(
         .get_resource_mut::<client_shell::menu::MenuRuntime>()
         .ok_or("the launcher menu is unavailable")?;
     if let Some(action) = action {
-        menu.global_resource_actions.push(match action {
+        menu.content.global_resource_actions.push(match action {
             GlobalPackAction::Activate { index } => Action::Activate(index),
             GlobalPackAction::Deactivate { index } => Action::Deactivate(index),
             GlobalPackAction::Apply => Action::Apply,
         });
     }
-    let snapshot = &menu.global_resources;
+    let snapshot = &menu.content.global_resources;
     let names = |packs: &[resource_pack::InstalledPack]| {
         packs
             .iter()

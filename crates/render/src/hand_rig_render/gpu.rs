@@ -1,7 +1,7 @@
 //! Retained GPU resources, uploads and pipeline variants for the camera-local hand.
 
 use {
-    render_model::{ActorGpuInstance, ActorRigGeometrySpan, HandRigLight},
+    render_model::{ActorGpuInstance, ActorRigGeometrySpan, HandItemAtlas, HandRigLight},
     render_scene::HandRigScene,
 };
 
@@ -29,6 +29,82 @@ pub(super) struct HandRigAtlas {
     pub(super) pixels: render_model::PagePixels,
     pub(super) size: [u32; 3],
     pub(super) raw_views: ArtworkRawViews,
+}
+
+/// Item textures kept after leaving the hand, enough for a hotbar.
+pub(super) const MAX_IDLE_ATLASES: usize = 9;
+/// Bytes those textures may hold; oversized pack artwork is uploaded again instead.
+pub(super) const MAX_IDLE_ATLAS_BYTES: usize = 16 * 1024 * 1024;
+
+impl HandRigAtlas {
+    /// Uploads `atlas` to a texture of its own.
+    fn upload(
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        atlas: &HandItemAtlas,
+        format: TextureFormat,
+        raw_views: ArtworkRawViews,
+    ) -> Self {
+        let size = atlas_size(atlas);
+        let texture = device.create_texture_with_data(
+            queue,
+            &TextureDescriptor {
+                label: Some("first-person item atlas"),
+                size: Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: size[2],
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: TextureDimension::D2,
+                format,
+                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                view_formats: if format.is_srgb() {
+                    raw_views.view_formats()
+                } else {
+                    &[]
+                },
+            },
+            TextureDataOrder::LayerMajor,
+            &atlas.rgba8.joined(),
+        );
+        let view = texture.create_view(&TextureViewDescriptor {
+            label: Some("first-person item atlas layers"),
+            dimension: Some(TextureViewDimension::D2Array),
+            ..default()
+        });
+        Self {
+            _texture: texture,
+            view,
+            pixels: atlas.rgba8.clone(),
+            size,
+            raw_views,
+        }
+    }
+
+    /// Whether this texture shows `atlas` as a new upload would. Shared pixels match by storage;
+    /// only different storage is compared, up to its first different byte.
+    fn holds(
+        &self,
+        atlas: &HandItemAtlas,
+        format: TextureFormat,
+        raw_views: ArtworkRawViews,
+    ) -> bool {
+        self.raw_views == raw_views
+            && self._texture.format() == format
+            && self.size == atlas_size(atlas)
+            && (self.pixels.ptr_eq(&atlas.rgba8) || self.pixels.parts() == atlas.rgba8.parts())
+    }
+}
+
+/// An atlas's width, height and layer count.
+fn atlas_size(atlas: &HandItemAtlas) -> [u32; 3] {
+    [
+        u32::from(atlas.width),
+        u32::from(atlas.height),
+        atlas.layers,
+    ]
 }
 
 /// The uploaded held-item glint, retained while its pixels are unchanged.
@@ -73,6 +149,8 @@ pub(super) struct HandRigGpu {
     compact_pose: Vec<u8>,
     pub(super) skin: Option<HandRigSkin>,
     pub(super) atlases: [Option<HandRigAtlas>; 3],
+    /// Artwork that recently left `atlases`, oldest first, so switching back uploads nothing.
+    pub(super) idle_atlases: Vec<HandRigAtlas>,
     /// The raw-view setting new artwork textures are created with; artwork created under
     /// another setting is replaced.
     pub(super) raw_views: ArtworkRawViews,
@@ -146,6 +224,7 @@ pub(super) fn init_gpu(
         compact_pose: Vec::new(),
         skin: None,
         atlases: [None, None, None],
+        idle_atlases: Vec::new(),
         raw_views: ArtworkRawViews::default(),
         glint_sampler: device.create_sampler(&SamplerDescriptor {
             label: Some("first-person repeat glint sampler"),
@@ -380,7 +459,7 @@ pub(super) fn upload_skin(
     gpu.bind_group = None;
 }
 
-/// Retains each hand atlas until its dimensions or artwork changes.
+/// Binds each hand's atlas, uploading only artwork neither bound nor recently held.
 pub(super) fn upload_atlas(
     gpu: &mut HandRigGpu,
     device: &RenderDevice,
@@ -389,77 +468,38 @@ pub(super) fn upload_atlas(
 ) {
     let raw_views = gpu.raw_views;
     let format = bindings::hand_artwork_format(&frame.light);
+    let limits = device.limits();
     for (slot, atlas) in gpu.atlases.iter_mut().zip(&frame.item_atlases) {
-        let Some(atlas) = atlas else {
-            if slot.take().is_some() {
-                gpu.bind_group = None;
+        let atlas = atlas.as_ref().filter(|atlas| {
+            let fits = u32::from(atlas.width) <= limits.max_texture_dimension_2d
+                && u32::from(atlas.height) <= limits.max_texture_dimension_2d
+                && atlas.layers <= limits.max_texture_array_layers;
+            if !fits {
+                bevy::log::warn!("first-person item atlas exceeds device texture limits");
             }
-            continue;
+            fits
+        });
+        let unchanged = match (slot.as_ref(), atlas) {
+            (Some(current), Some(atlas)) => current.holds(atlas, format, raw_views),
+            (None, None) => true,
+            _ => false,
         };
-        let limits = device.limits();
-        if u32::from(atlas.width) > limits.max_texture_dimension_2d
-            || u32::from(atlas.height) > limits.max_texture_dimension_2d
-            || atlas.layers > limits.max_texture_array_layers
-        {
-            if slot.take().is_some() {
-                gpu.bind_group = None;
-            }
-            bevy::log::warn!("first-person item atlas exceeds device texture limits");
+        if unchanged {
             continue;
         }
-        if slot.as_ref().is_some_and(|current| {
-            current.pixels.ptr_eq(&atlas.rgba8)
-                && current.raw_views == raw_views
-                && current._texture.format() == format
-                && current.size
-                    == [
-                        u32::from(atlas.width),
-                        u32::from(atlas.height),
-                        atlas.layers,
-                    ]
-        }) {
-            continue;
-        }
-        let texture = device.create_texture_with_data(
-            queue,
-            &TextureDescriptor {
-                label: Some("first-person item atlas"),
-                size: Extent3d {
-                    width: u32::from(atlas.width),
-                    height: u32::from(atlas.height),
-                    depth_or_array_layers: atlas.layers,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: TextureDimension::D2,
-                format,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-                view_formats: if format.is_srgb() {
-                    raw_views.view_formats()
-                } else {
-                    &[]
-                },
-            },
-            TextureDataOrder::LayerMajor,
-            &atlas.rgba8.joined(),
-        );
-        let view = texture.create_view(&TextureViewDescriptor {
-            label: Some("first-person item atlas layers"),
-            dimension: Some(TextureViewDimension::D2Array),
-            ..default()
+        let next = atlas.map(|atlas| {
+            gpu.idle_atlases
+                .iter()
+                .position(|idle| idle.holds(atlas, format, raw_views))
+                .map(|index| gpu.idle_atlases.remove(index))
+                .unwrap_or_else(|| HandRigAtlas::upload(device, queue, atlas, format, raw_views))
         });
-        *slot = Some(HandRigAtlas {
-            _texture: texture,
-            view,
-            pixels: atlas.rgba8.clone(),
-            size: [
-                u32::from(atlas.width),
-                u32::from(atlas.height),
-                atlas.layers,
-            ],
-            raw_views,
-        });
+        gpu.idle_atlases.extend(std::mem::replace(slot, next));
         gpu.bind_group = None;
+    }
+    let mut bytes: usize = gpu.idle_atlases.iter().map(|idle| idle.pixels.len()).sum();
+    while gpu.idle_atlases.len() > MAX_IDLE_ATLASES || bytes > MAX_IDLE_ATLAS_BYTES {
+        bytes -= gpu.idle_atlases.remove(0).pixels.len();
     }
 }
 

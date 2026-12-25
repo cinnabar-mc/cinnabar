@@ -89,6 +89,7 @@ impl Bench {
     fn hits(&self) -> Vec<MenuAction> {
         let mut actions: Vec<_> = self
             .presentation
+            .menu
             .menu_hit_targets
             .iter()
             .map(|(action, _)| *action)
@@ -226,9 +227,6 @@ fn real_art(view: &mut MenuView) -> Option<()> {
         view.feeds.details.insert(server.address.clone(), details);
     }
     view.feeds.home.persona_head = next.next().unwrap();
-    if let Some(event) = view.feeds.home.live_event.as_mut() {
-        event.badge_path = next.next().unwrap();
-    }
     Some(())
 }
 

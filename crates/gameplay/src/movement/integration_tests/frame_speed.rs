@@ -23,6 +23,8 @@ fn speed_frame(sprint: semantic_input::ActionPhase) -> super::PhysicsFrameInput 
         sneak: Default::default(),
         toggle_sprint: false,
         always_sprint: false,
+        fly_up_slow: Default::default(),
+        fly_down_slow: Default::default(),
         toggle_sneak: false,
         facts: Default::default(),
         item_use_modifier: None,
@@ -307,7 +309,7 @@ fn always_sprint_keeps_request_flags_while_actor_sprint_is_gated() {
             &mut speed,
             &VersionedFloor(1)
         ));
-        let packet = &ticker.outbox.back().unwrap().snapshot;
+        let packet = &ticker.queues.outbox.back().unwrap().snapshot;
         assert_eq!(
             packet.flags.bits() & PlayerInputFlags::SPRINTING.bits() != 0,
             enabled,
@@ -437,7 +439,7 @@ fn outbound_yaw_and_head_yaw_use_vanilla_ranges() {
         (0.0, 0.0),
         (540.0, -180.0),
     ] {
-        assert_eq!(super::wire_yaw(degrees), yaw, "{degrees}");
+        assert_eq!(sim::wrap_degrees(degrees), yaw, "{degrees}");
     }
     for (yaw, head) in [(135.0, -225.0), (90.0, 90.0), (-170.0, -170.0)] {
         assert_eq!(super::wire_head_yaw(yaw), head, "{yaw}");
@@ -483,6 +485,28 @@ fn stalled_render_frame_runs_two_ticks_and_leaves_no_backlog() {
     }
     assert_eq!(physics.tick_alpha(), 0.0);
     assert_eq!(physics.dropped_tick_count(), 0);
+}
+
+/// A remainder just short of a tick must not reach other actors as a whole tick.
+#[test]
+fn shared_tick_remainder_stays_below_one_tick() {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = super::LocomotionState::default();
+    let mut speed = super::LocalMovementSpeedAuthority::default();
+    let mut effects = super::LocalMovementEffectTimeline::default();
+    let mut frame = speed_frame(Default::default());
+    frame.delta = Duration::from_nanos(49_999_999);
+    assert!(locals.advance(
+        frame,
+        &mut physics,
+        &mut ticker,
+        &mut effects,
+        &mut speed,
+        &VersionedFloor(1),
+    ));
+    let (ticks, remainder) = effects.simulation_step().unwrap();
+    assert_eq!(ticks, 0);
+    assert!(remainder < simulation_clock::TICK_DURATION, "{remainder:?}");
 }
 
 /// The default item-use slowdown sends the forward axis scaled by 0.35 squared.
@@ -560,30 +584,62 @@ fn a_held_sprint_into_a_wall_keeps_walk_speed_between_ticks() {
 /// Opt-in sprint changes admission and speed while preserving the player's movement lanes.
 #[test]
 fn movement_override_preserves_direction_and_releases_with_the_override() {
-    for direction in [[1.0, 0.0], [-1.0, 0.0], [0.0, -1.0], [0.8, -0.8], [0.0, 0.0]] {
+    for direction in [
+        [1.0, 0.0],
+        [-1.0, 0.0],
+        [0.0, -1.0],
+        [0.8, -0.8],
+        [0.0, 0.0],
+    ] {
         let (mut physics, mut ticker) = walked_physics(0);
         let mut locals = super::LocomotionState::default();
         let mut speed = super::LocalMovementSpeedAuthority::default();
         speed.begin_session(7, 0);
         let walk_speed = 0.12_f32;
         assert!(speed.apply(7, 1, 0, attribute(f64::from(walk_speed), walk_speed, None)));
+        let mut ended_speed = crate::test_support::joined_speed(walk_speed);
         let mut effects = super::LocalMovementEffectTimeline::default();
         for enabled in [false, true, true, false] {
-            let mut frame = speed_frame(semantic_input::ActionPhase { held: true, ..Default::default() });
+            let mut frame = speed_frame(semantic_input::ActionPhase {
+                held: true,
+                ..Default::default()
+            });
             frame.resolved_movement = true;
             frame.movement_override = enabled;
             frame.movement = direction;
             frame.raw_movement = direction;
             frame.analogue_movement = direction;
-            assert!(locals.advance(frame, &mut physics, &mut ticker, &mut effects, &mut speed, &VersionedFloor(1)));
+            assert!(locals.advance(
+                frame,
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                &VersionedFloor(1)
+            ));
             let sample = physics.sample_at(ticker.completed_tick()).unwrap();
-            assert_eq!(sample.processed.sprinting, enabled && direction != [0.0; 2], "{direction:?}, enabled={enabled}");
+            assert_eq!(
+                sample.processed.sprinting,
+                enabled && direction != [0.0; 2],
+                "{direction:?}, enabled={enabled}"
+            );
             let expected_speed = if sample.processed.sprinting {
-                walk_speed * sim::SPRINT_SPEED_MULTIPLIER as f32
-            } else { walk_speed };
-            assert_eq!(speed.current(), Some(f64::from(expected_speed)));
-            assert_eq!(sample.move_vector[0].partial_cmp(&0.0), direction[0].partial_cmp(&0.0));
-            assert_eq!(sample.move_vector[1].partial_cmp(&0.0), direction[1].partial_cmp(&0.0));
+                f64::from(walk_speed * sim::SPRINT_SPEED_MULTIPLIER as f32)
+            } else {
+                ended_speed
+            };
+            assert_eq!(speed.current(), Some(expected_speed));
+            if sample.processed.sprinting {
+                ended_speed = f64::from(walk_speed);
+            }
+            assert_eq!(
+                sample.move_vector[0].partial_cmp(&0.0),
+                direction[0].partial_cmp(&0.0)
+            );
+            assert_eq!(
+                sample.move_vector[1].partial_cmp(&0.0),
+                direction[1].partial_cmp(&0.0)
+            );
         }
     }
 }
@@ -596,13 +652,29 @@ fn movement_override_keeps_ordinary_admission_restrictions() {
         let mut locals = super::LocomotionState::default();
         let mut speed = super::LocalMovementSpeedAuthority::default();
         let mut effects = super::LocalMovementEffectTimeline::default();
-        let mut frame = speed_frame(semantic_input::ActionPhase { held: true, ..Default::default() });
+        let mut frame = speed_frame(semantic_input::ActionPhase {
+            held: true,
+            ..Default::default()
+        });
         frame.resolved_movement = true;
         frame.movement_override = true;
         frame.movement = [0.0, -1.0];
         frame.facts.sprint_blocked = !item_use;
         frame.facts.sprint_start_blocked = item_use;
-        assert!(locals.advance(frame, &mut physics, &mut ticker, &mut effects, &mut speed, &VersionedFloor(1)));
-        assert!(!physics.sample_at(ticker.completed_tick()).unwrap().processed.sprinting);
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1)
+        ));
+        assert!(
+            !physics
+                .sample_at(ticker.completed_tick())
+                .unwrap()
+                .processed
+                .sprinting
+        );
     }
 }

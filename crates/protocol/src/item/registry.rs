@@ -25,7 +25,7 @@ pub struct ItemRegistryEntry {
     /// This is evidence only: it neither supplies a fallback nor binds a later
     /// inventory decision to the registry or session generation.
     pub negotiated_max_stack_size: Option<u8>,
-    /// Whether the component payload is the exact canonical empty compound.
+    /// Whether the payload is an empty root compound, whatever its name.
     pub canonical_empty_component_data: bool,
     /// Item tags a component-based entry declares for itself.
     pub item_tags: Arc<[Arc<str>]>,

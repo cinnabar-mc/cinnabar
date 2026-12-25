@@ -38,11 +38,11 @@ pub use forms::{
     NpcActorDialogue, NpcButton, NpcDialogueForm, NpcRequestKind, ServerFormModel, TextMenuForm,
     UnsupportedForm, custom_form_submit_response, modal_form_busy_response,
     modal_form_cancel_response, modal_form_submit_response, npc_request_packet,
-    server_settings_request_packet,
+    server_settings_request_packet, slider_grid_value,
 };
 pub(crate) use forms::{normalize_form, normalize_npc_dialogue, normalize_server_settings};
 pub use text::{RawTextEvent, TextCategory, TextEvent, TextKind, TitleAction, TitleEvent};
-pub(crate) use text::{normalize_text, normalize_title};
+pub(crate) use text::{normalize_chat, normalize_text, normalize_title};
 
 pub const MAX_UI_TEXT_BYTES: usize = 16_384;
 /// Text message and filtered-message schema bound, checked against the generated codec in tests.

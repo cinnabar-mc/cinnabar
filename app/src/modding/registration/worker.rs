@@ -74,6 +74,7 @@ pub(super) fn capture(
         if capped != entry.grants {
             return Err("Marketplace authority changed while source bytes were checked.".into());
         }
+        snapshot.signed_id = Some(manifest.slug.into());
     }
     snapshot.drawing = fences.get(&entry.component).cloned();
     Ok(snapshot)

@@ -1,6 +1,5 @@
 //! Per-actor walk cycle, arm swing, fish phase, and body rotation that vanilla animations read through
 //! queries. Player walk cycles use horizontal movement; body turns remain independent.
-//! The jumping walk multiplier remains incomplete.
 use super::query::wrap_degrees;
 
 /// Ticks one arm swing takes without haste or fatigue.
@@ -10,8 +9,10 @@ const WALK_STEP_TARGET_MAX: f32 = 0.4;
 const WALK_TURN_GAIN: f32 = 0.02;
 const WALK_TURN_TARGET_MAX: f32 = 0.2;
 const WALK_SPEED_RETAIN: f32 = 0.6;
-/// Burning actors walk their limb cycle half again as fast.
-const WALK_ON_FIRE_SCALE: f32 = 1.5;
+/// Hurt or burning actors swing their limbs half again as hard; both at once count once.
+const WALK_HURT_SCALE: f32 = 1.5;
+/// Holding jump outside flight shortens the stride, on the ground as well as in the air.
+const WALK_JUMPING_SCALE: f32 = 0.35;
 const PLAYER_FACING_STEP: f32 = 0.05;
 const PLAYER_BODY_FOLLOW: f32 = 0.3;
 const PLAYER_HEAD_LIMIT: f32 = 75.0;
@@ -88,7 +89,8 @@ pub(super) struct MotionInput {
     pub(super) player: bool,
     pub(super) yaw: f32,
     pub(super) head_yaw: f32,
-    pub(super) on_fire: bool,
+    pub(super) hurt_or_burning: bool,
+    pub(super) jumping: bool,
     /// Local players advance their walk cycle from completed physics ticks instead.
     pub(super) actor_walk: bool,
 }
@@ -229,14 +231,18 @@ impl MotionState {
             self.speed = 0.0;
             return;
         }
+        // Vanilla settles a player's body turn before this step, so standing turns move no legs.
         let mut target = if step != 0.0 || input.player {
             (WALK_STEP_GAIN * step).min(WALK_STEP_TARGET_MAX)
         } else {
             let turn = wrap_degrees(self.body_yaw - self.previous_body_yaw).abs();
             (WALK_TURN_GAIN * turn).min(WALK_TURN_TARGET_MAX)
         };
-        if input.on_fire {
-            target *= WALK_ON_FIRE_SCALE;
+        if input.hurt_or_burning {
+            target *= WALK_HURT_SCALE;
+        }
+        if input.jumping {
+            target *= WALK_JUMPING_SCALE;
         }
         self.speed = WALK_SPEED_RETAIN * self.speed + target;
         self.distance += self.speed;
@@ -304,7 +310,8 @@ mod tests {
             player,
             yaw,
             head_yaw: yaw,
-            on_fire: false,
+            hurt_or_burning: false,
+            jumping: false,
             actor_walk: true,
         }
     }
@@ -325,19 +332,39 @@ mod tests {
         assert_eq!(motion.distance, distance);
     }
 
-    /// Burning walkers settle one and a half times faster through the limb cycle.
+    /// Every gait scale multiplies the whole stride, for players and mobs alike.
     #[test]
-    fn burning_walkers_advance_the_walk_cycle_half_again_as_fast() {
-        let (mut cool, mut burning) = (MotionState::default(), MotionState::default());
-        for _ in 0..40 {
-            cool.advance(&input([0.3, 0.0, 0.0], false, 0.0));
-            burning.advance(&MotionInput {
-                on_fire: true,
-                ..input([0.3, 0.0, 0.0], false, 0.0)
-            });
+    fn hurt_and_jumping_scale_the_walk_cycle() {
+        for player in [false, true] {
+            let walk = |hurt_or_burning, jumping| {
+                let mut motion = MotionState::default();
+                for _ in 0..40 {
+                    motion.advance(&MotionInput {
+                        hurt_or_burning,
+                        jumping,
+                        ..input([0.3, 0.0, 0.0], player, 0.0)
+                    });
+                }
+                motion
+            };
+            let steady = walk(false, false);
+            for (hurt_or_burning, jumping, scale) in
+                [(true, false, 1.5), (false, true, 0.35), (true, true, 0.525)]
+            {
+                let scaled = walk(hurt_or_burning, jumping);
+                let context = format!("player {player}, scale {scale}");
+                assert!(
+                    (scaled.speed - scale * steady.speed).abs() < 1.0e-3,
+                    "{context}: {}",
+                    scaled.speed
+                );
+                assert!(
+                    (scaled.distance - scale * steady.distance).abs() < 1.0e-3,
+                    "{context}: {}",
+                    scaled.distance
+                );
+            }
         }
-        assert!((burning.speed - 1.5 * cool.speed).abs() < 1.0e-3);
-        assert!((burning.distance - 1.5 * cool.distance).abs() < 1.0e-3);
     }
 
     #[test]

@@ -3,21 +3,20 @@ use bevy::{
     ecs::{change_detection::DetectChanges, system::SystemParam},
     prelude::*,
 };
-use gameplay::melee::{Crosshair, classify_block_hit, pick_actor};
+use gameplay::melee::{Crosshair, TargetRange, classify_block_hit, pick_actor};
 use render_model::{BlockSelectionTarget, CrackShape, crack_shape_for_block};
 use simulation_clock::identity::SessionGeneration;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::{
-        block_ray_cache::CachedPickWorld,
-        interaction_authority::ray_is_current,
-        runtime::{shutdown::FatalError, world::ClientWorld},
-    },
     client_interaction::movement::PhysicsCollisionRegistries,
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::{ClientFrameSet, RuntimeSettings, SemanticInputSnapshot},
     gameplay::mining::{creative_reach, protocol_input_mode, survival_reach},
+    session_world::{
+        ClientWorld, FatalError, block_ray_cache::CachedPickWorld,
+        interaction_authority::ray_is_current,
+    },
 };
 
 /// Actor selected by this frame's eye-origin gameplay ray after block occlusion.
@@ -92,7 +91,8 @@ fn target(
     if context.focus.menu_visible || context.focus.ui_focused || context.fatal_error.0.is_some() {
         return None;
     }
-    let stream = context.world.stream.as_ref()?;
+    let session = context.world.session.as_ref()?;
+    let stream = &session.stream;
     let ray = context.origin.outbound_ray()?;
     if !ray_is_current(ray, SessionGeneration::new(context.ui.session_id()), stream)
         || player_runtime.facts.player_game_mode() == Some(protocol::PlayerGameMode::Spectator)
@@ -111,12 +111,12 @@ fn target(
     };
     let overlay_ids = stream.authority().decode_ids(stream.current_dimension());
     let picks = CachedPickWorld::new(
-        &context.world.block_rays,
+        &session.block_rays,
         stream,
         context.collisions.registry(stream.network_id_mode()),
         context.collisions.last_changed(),
-        crate::interaction_authority::pick_context(
-            stream,
+        gameplay::interaction_authority::pick_context(
+            stream.authority(),
             &context.collisions,
             player_runtime.facts.player_game_mode(),
             player_runtime
@@ -132,16 +132,16 @@ fn target(
         .ok()?;
     let actor = pick_actor(
         stream.authority().pick_candidates(),
-        stream.authority().local_mount_unique_id(),
         ray.origin().to_array(),
         ray.direction().to_array(),
         reach,
     );
-    if let Crosshair::Actor(hit) =
-        classify_block_hit(actor, ray.origin().to_array(), direct.as_ref(), reach)
-    {
-        return Some((None, Some(hit.runtime_id)));
-    }
+    let range = TargetRange::for_player(player_runtime.facts.game_mode_capabilities(), mode);
+    let direct = match classify_block_hit(actor, ray.origin().to_array(), direct.as_ref(), range) {
+        Crosshair::Actor(hit) => return Some((None, Some(hit.runtime_id))),
+        Crosshair::Block => direct,
+        Crosshair::Miss => None,
+    };
     let hit = match direct {
         Some(hit) => hit,
         None => picks
@@ -153,7 +153,17 @@ fn target(
         .as_deref()
         .and_then(|physics| physics.network_position())
         .unwrap_or(ray.origin().to_array());
-    if !gameplay::interaction_authority::block_pick_in_range(hit.block_pos, position, reach) {
+    let in_range = if ray.freeform() {
+        let hit = hit.hit_world;
+        gameplay::interaction_authority::pick_point_in_range(
+            [hit.x as f32, hit.y as f32, hit.z as f32],
+            position,
+            reach,
+        )
+    } else {
+        gameplay::interaction_authority::block_pick_in_range(hit.block_pos, position, reach)
+    };
+    if !in_range {
         return None;
     }
     if !context.collisions.selection_overlay_visible(

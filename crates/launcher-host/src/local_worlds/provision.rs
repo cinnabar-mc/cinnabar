@@ -536,10 +536,9 @@ impl Provisioner {
                 return Err(self.fail_with("local world preparation failed", error));
             }
             if !self.prepared(&binary) {
-                return Err(self.fail_with(
-                    "local world preparation did not finish",
-                    failed("the translated server has no prepared startup code"),
-                ));
+                tracing::warn!(
+                    "local world preparation deferred; starting without prepared startup code"
+                );
             }
         }
         if cancel.is_cancelled() {

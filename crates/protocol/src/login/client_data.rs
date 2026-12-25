@@ -199,9 +199,12 @@ pub(crate) fn login_client_data(
     claims
 }
 
-/// Adds the default port to bare login hosts, preserving URLs and opaque service targets.
+/// Normalizes login hosts and leaves the resolved featured endpoint to the dialer.
 fn login_server_address(address: &str) -> Cow<'_, str> {
     let address = address.trim();
+    if address.starts_with(bridge::contract::GATHERING_TARGET_PREFIX) {
+        return Cow::Borrowed("");
+    }
     if address.is_empty() || address.contains('/') {
         return Cow::Borrowed(address);
     }
@@ -274,7 +277,6 @@ mod tests {
         .chain([
             format!("{}42", bridge::contract::REALM_TARGET_PREFIX),
             format!("{}42", bridge::contract::FRIEND_TARGET_PREFIX),
-            format!("{}42", bridge::contract::GATHERING_TARGET_PREFIX),
             format!("{}42", bridge::contract::NETHERNET_TARGET_PREFIX),
         ]) {
             let settings = LoginSettings {
@@ -285,6 +287,19 @@ mod tests {
                 login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
             assert_eq!(claims["ServerAddress"], address);
         }
+    }
+
+    #[test]
+    fn featured_login_leaves_the_server_address_for_the_dialer() {
+        let settings = LoginSettings {
+            server_address: format!(
+                " {}5b0f2bd4-8a8e-4a6e-9d3c-0a1b2c3d4e5f ",
+                bridge::contract::GATHERING_TARGET_PREFIX
+            ),
+            ..Default::default()
+        };
+        let claims = login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
+        assert_eq!(claims["ServerAddress"], "");
     }
 
     /// Join requests leave device-derived identity to the core and reuse the selected skin model ID.

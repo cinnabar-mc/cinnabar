@@ -2,7 +2,7 @@
 //! view the renderers draw from.
 
 mod settings;
-pub use settings::SettingsInteraction;
+pub use settings::{SettingsInteraction, VsyncView};
 
 use crate::download::DownloadTracker;
 use std::collections::HashMap;
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     MenuAction, MenuDialog, MenuField, MenuList, MenuScreen, MenuServerTab, auth::AuthState,
+    flow::MenuInputOwner,
 };
 use ui::IconRef;
 
@@ -228,9 +229,6 @@ pub struct MenuFeeds {
     pub selected_realm: Option<usize>,
     /// RakNet pongs keyed by the address the row joins.
     pub pings: HashMap<String, PingInfo>,
-    /// The info panel's description and news are expanded past "read more".
-    pub description_expanded: bool,
-    pub news_expanded: bool,
     pub home: MenuHome,
     /// The join the progress screen reports while connecting.
     pub join: JoinProgress,
@@ -355,14 +353,13 @@ impl JoinProgress {
 }
 
 /// The start screen's service data: messaging tile art, inbox and invite
-/// counts, the live event button and the rendered persona head.
+/// counts and the rendered persona head.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MenuHome {
     pub play_art: Option<ButtonArt>,
     pub inbox_unread: u32,
     pub inbox_counts: std::collections::BTreeMap<usize, u32>,
     pub realm_invites: u32,
-    pub live_event: Option<LiveEventCard>,
     pub persona_head: String,
     /// Inbox messages, newest first as the service lists them.
     pub inbox: Vec<InboxItem>,
@@ -393,25 +390,9 @@ pub struct ButtonArt {
     pub banner: String,
 }
 
-/// The live gathering the start screen's event button leads to.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct LiveEventCard {
-    pub button_text: String,
-    pub caption: String,
-    pub countdown: bool,
-    pub start_unix: i64,
-    pub badge_path: String,
-    pub address: String,
-    pub route_to_servers: bool,
-}
-
 impl MenuFeeds {
-    /// Show another featured server; its panel opens collapsed.
+    /// Show another featured server.
     pub fn select(&mut self, index: usize) {
-        if self.selected_featured != Some(index) {
-            self.description_expanded = false;
-            self.news_expanded = false;
-        }
         self.selected_featured = Some(index);
         self.selected_saved = None;
     }
@@ -420,13 +401,6 @@ impl MenuFeeds {
     pub fn select_saved(&mut self, index: usize) {
         self.selected_saved = Some(index);
         self.selected_featured = None;
-    }
-
-    pub fn toggle_read_more(&mut self, section: u8) {
-        match section {
-            0 => self.description_expanded = !self.description_expanded,
-            _ => self.news_expanded = !self.news_expanded,
-        }
     }
 }
 
@@ -496,6 +470,8 @@ pub struct MenuView {
     /// Ordinary death controls have completed their delay and may accept input.
     pub death_controls_visible: bool,
     pub gui_scale_offset: i8,
+    /// The unclamped modifier, or None while a fixed scale overrides it.
+    pub gui_scale_modifier: Option<i8>,
     pub gui_scale_choices: Vec<ui::DesktopGuiScaleChoice>,
     pub fullscreen: bool,
     pub render_mode: ui::RenderMode,
@@ -517,8 +493,7 @@ pub struct MenuView {
     pub renderer_issue: Option<super::shader_pack_status::PackIssue>,
     /// The render host is still loading the selected shader pack.
     pub shader_pack_loading: bool,
-    /// Session VSync forced by a launch flag; the saved toggle is shown locked to it.
-    pub vsync_override: Option<bool>,
+    pub vsync: VsyncView,
     pub display_name: String,
     pub servers: MenuList<SavedServer>,
     pub featured: MenuList<MenuServerCard>,
@@ -545,6 +520,7 @@ pub struct MenuView {
     /// The Shader Pack Settings screen in the Shaders tab, while open.
     pub shader_options: Option<std::sync::Arc<crate::shader_options::View>>,
     pub minecraft_import: std::sync::Arc<crate::minecraft_import::Snapshot>,
+    pub replays: std::sync::Arc<crate::replays::Library>,
     /// Why the last session ended, shown until acknowledged.
     pub disconnect_message: Option<String>,
     /// The failed remote destination can be retried by the current account.
@@ -706,11 +682,9 @@ impl MenuView {
 
     /// The oldest Discord join request's sender, asked in a popup once no other popup is up.
     pub fn join_request_prompt(&self) -> Option<&str> {
-        self.join_request.as_deref().filter(|_| {
-            self.dialog.is_none()
-                && !self.sign_in_prompt_open()
-                && self.server_trust_prompt().is_none()
-        })
+        self.join_request
+            .as_deref()
+            .filter(|_| self.input_owner() == MenuInputOwner::JoinRequest)
     }
 
     /// Whether Settings lists `section`: Server only over a world, Game only in the host's world.
@@ -728,27 +702,12 @@ impl MenuView {
 
     /// Whether a popup draws over the screen and takes its input.
     pub fn popup_open(&self) -> bool {
-        self.dialog.is_some()
-            || self.sign_in_prompt_open()
-            || self.server_trust_prompt().is_some()
-            || self.join_request.is_some()
-            || self.dressing_room.editor.is_some()
+        self.input_owner().is_popup() || self.dressing_room.editor.is_some()
     }
 
     /// The standalone sign-in prompt replaces the route until it finishes or is cancelled.
     pub fn sign_in_prompt_open(&self) -> bool {
-        self.dialog.is_none()
-            && !self.connecting
-            && self.local.progress.is_none()
-            && self.disconnect_message.is_none()
-            && (self.auth_state.awaiting_browser()
-                || (self.sign_in_requested
-                    && matches!(self.auth_state, AuthState::Checking | AuthState::Failed(_))))
-    }
-
-    /// Whether the launcher is waiting for Microsoft sign-in or Xbox signup in a browser.
-    pub fn auth_state_awaiting_browser(&self) -> bool {
-        self.auth_state.awaiting_browser()
+        self.input_owner() == MenuInputOwner::SignIn
     }
 
     /// Creates the empty home view used before host settings and service feeds are loaded.
@@ -787,6 +746,7 @@ impl MenuView {
             death_presentation: super::death::DeathPresentation::default(),
             death_controls_visible: true,
             gui_scale_offset: 0,
+            gui_scale_modifier: Some(0),
             gui_scale_choices: ui::DesktopGuiScale::for_window([1, 1]).choices().collect(),
             fullscreen: false,
             render_mode: ui::RenderMode::Vanilla,
@@ -799,7 +759,7 @@ impl MenuView {
             shader_options_available: false,
             renderer_issue: None,
             shader_pack_loading: false,
-            vsync_override: None,
+            vsync: VsyncView::default(),
             display_name,
             servers: MenuList::default(),
             featured: MenuList::default(),
@@ -823,6 +783,7 @@ impl MenuView {
             mods: Default::default(),
             shader_options: None,
             minecraft_import: Default::default(),
+            replays: Default::default(),
             disconnect_message: None,
             can_reconnect: false,
             editing: None,

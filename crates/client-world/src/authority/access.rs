@@ -27,41 +27,37 @@ impl WorldAuthority {
     /// The palette that resolves wire block ids now; see [`BlockPaletteIdentity`].
     pub fn block_palette_identity(&self) -> BlockPaletteIdentity {
         BlockPaletteIdentity {
-            mode: self.network_id_mode,
-            air: self.air_block_id,
-            custom_ids: self.custom_block_ids.clone(),
-            custom_identities: Arc::clone(&self.custom_block_identities),
-            remap: Arc::clone(&self.id_remap),
+            mode: self.blocks.network_id_mode,
+            air: self.blocks.air_block_id,
+            custom_ids: self.blocks.custom_block_ids.clone(),
+            custom_identities: Arc::clone(&self.blocks.custom_block_identities),
+            remap: Arc::clone(&self.blocks.id_remap),
         }
     }
 
-    /// Reports whether this session has committed a nondefault camera event.
-    pub const fn audio_nondefault_camera_observed(&self) -> bool {
-        self.audio_nondefault_camera_observed
-    }
     /// Reads the committed network id mode.
     pub const fn network_id_mode(&self) -> NetworkIdMode {
-        self.network_id_mode
+        self.blocks.network_id_mode
     }
     /// Returns the air identity selected once from this session's admitted registry.
     pub const fn air_block_id(&self) -> u32 {
-        self.air_block_id
+        self.blocks.air_block_id
     }
     /// Encodes a store identity for a block interaction in the current session.
     pub fn block_network_id(&self, internal_id: u32) -> Option<u32> {
-        let wire = match self.network_id_mode {
-            NetworkIdMode::Sequential => self.id_remap.to_wire(internal_id),
+        let wire = match self.blocks.network_id_mode {
+            NetworkIdMode::Sequential => self.blocks.id_remap.to_wire(internal_id),
             NetworkIdMode::Hashed => internal_id,
         };
-        (self.network_id_mode == NetworkIdMode::Hashed || wire != u32::MAX).then_some(wire)
+        (self.blocks.network_id_mode == NetworkIdMode::Hashed || wire != u32::MAX).then_some(wire)
     }
     /// Reads the committed biome tint stream id.
     pub const fn biome_tint_stream_id(&self) -> u64 {
-        self.biome_tint_stream_id
+        self.biomes.biome_tint_stream_id
     }
     /// Reads the committed biome tint revision.
     pub const fn biome_tint_revision(&self) -> u64 {
-        self.biome_tint_revision
+        self.biomes.biome_tint_revision
     }
     /// Reads the committed current dimension.
     pub const fn current_dimension(&self) -> i32 {
@@ -74,17 +70,24 @@ impl WorldAuthority {
     /// The fog identifiers the server last sent, lowest first. They draw above the biome fog
     /// for the rest of the session, until the server sends another stack.
     pub fn server_fog(&self) -> &std::sync::Arc<[std::sync::Arc<str>]> {
-        &self.server_fog
+        &self.server.server_fog
+    }
+    /// What the connected server disables, across every dimension. It is empty until the server
+    /// sends a snapshot.
+    pub const fn server_policy(&self) -> &protocol::ServerPolicy {
+        &self.server.server_policy
     }
     /// The bed the local player sleeps in and its sleep rotation in degrees, while the server
     /// says it sleeps. An unloaded bed reads 0 degrees, as the native rotation does.
     pub fn local_sleeping_bed(&self) -> Option<([i32; 3], f32)> {
-        self.actor(self.local_player_runtime_id)?.sleeping_bed()
+        self.actor(self.local.local_player_runtime_id)?
+            .sleeping_bed()
     }
     /// Borrows the local player's admitted actor state, including data the server sent
     /// before its presentation body exists.
     pub fn local_actor(&self) -> Option<&ActorSnapshot> {
-        self.actors.actor_authority(self.local_player_runtime_id)
+        self.actors
+            .actor_authority(self.local.local_player_runtime_id)
     }
     /// Reads the committed form dimension epoch.
     pub const fn form_dimension_epoch(&self) -> u64 {
@@ -92,11 +95,11 @@ impl WorldAuthority {
     }
     /// Reads the committed local player runtime id.
     pub const fn local_player_runtime_id(&self) -> u64 {
-        self.local_player_runtime_id
+        self.local.local_player_runtime_id
     }
     /// Reads the committed local movement speed.
     pub const fn local_movement_speed(&self) -> Option<f64> {
-        self.local_movement_speed
+        self.local.local_movement_speed
     }
     /// Reads the committed resolved server position.
     pub const fn resolved_server_position(&self) -> ResolvedServerPosition {
@@ -112,11 +115,11 @@ impl WorldAuthority {
     }
     /// Borrows the session biome definitions.
     pub fn biome_definitions(&self) -> &Arc<[BiomeDefinitionEvent]> {
-        &self.biome_definitions
+        &self.biomes.biome_definitions
     }
     /// Borrows the session resolved biome tints.
     pub fn resolved_biome_tints(&self) -> &Arc<ResolvedBiomeTints> {
-        &self.resolved_biome_tints
+        &self.biomes.resolved_biome_tints
     }
     /// Resolves and retains a server position using this session's existing anchor.
     pub fn resolve_position(
@@ -136,12 +139,13 @@ impl WorldAuthority {
     /// Accepts correction ticks in their original nondecreasing order.
     pub fn accept_movement_correction_tick(&mut self, tick: u64) -> bool {
         if self
+            .local
             .latest_movement_correction_tick
             .is_some_and(|latest| tick < latest)
         {
             return false;
         }
-        self.latest_movement_correction_tick = Some(tick);
+        self.local.latest_movement_correction_tick = Some(tick);
         true
     }
     /// Replaces the session's resource view without changing its network identity.
@@ -150,9 +154,9 @@ impl WorldAuthority {
     }
     /// Retains server-defined sequential block identities for palette decoding.
     pub fn set_custom_block_ids(&mut self, ids: std::ops::Range<u32>) {
-        self.custom_block_ids = ids;
-        self.custom_block_identities = Arc::default();
-        self.block_names.clear_custom();
+        self.blocks.custom_block_ids = ids;
+        self.blocks.custom_block_identities = Arc::default();
+        self.blocks.block_names.clear_custom();
     }
     /// Retains the single wire-to-internal sequential palette mapping.
     #[expect(
@@ -163,43 +167,43 @@ impl WorldAuthority {
         eprintln!(
             "SESSION_BLOCK_PALETTE session={} mode={:?} air={:#010x} wire_air={:#010x} visual_count={} block_registry_sha256={} custom_internal_ids={:?} sequential_id_remapped={}",
             self.actor_session_id,
-            self.network_id_mode,
-            self.air_block_id,
-            if self.network_id_mode == NetworkIdMode::Sequential {
-                remap.to_wire(self.air_block_id)
+            self.blocks.network_id_mode,
+            self.blocks.air_block_id,
+            if self.blocks.network_id_mode == NetworkIdMode::Sequential {
+                remap.to_wire(self.blocks.air_block_id)
             } else {
-                self.air_block_id
+                self.blocks.air_block_id
             },
             self.runtime_assets.visual_count(),
             crate::ingestion::block_registry_sha256(&self.runtime_assets),
-            self.custom_block_ids,
+            self.blocks.custom_block_ids,
             !remap.is_identity(),
         );
-        self.id_remap = Arc::new(remap);
+        self.blocks.id_remap = Arc::new(remap);
         self.actors
-            .set_air_block_network_id(self.block_network_id(self.air_block_id));
+            .set_air_block_network_id(self.block_network_id(self.blocks.air_block_id));
     }
     /// Captures the session registry view used by one admitted decode job.
     pub fn decode_ids(&self, dimension: i32) -> crate::ingestion::DecodeIds {
         crate::ingestion::DecodeIds {
             assets: Arc::clone(&self.runtime_assets),
-            custom_blocks: self.custom_block_ids.clone(),
-            custom_identities: Arc::clone(&self.custom_block_identities),
-            remap: Arc::clone(&self.id_remap),
+            custom_blocks: self.blocks.custom_block_ids.clone(),
+            custom_identities: Arc::clone(&self.blocks.custom_block_identities),
+            remap: Arc::clone(&self.blocks.id_remap),
             diagnostics: Arc::clone(&self.decode_diagnostics),
             session_id: self.actor_session_id,
-            mode: self.network_id_mode,
-            air: self.air_block_id,
-            biome_tints: Arc::clone(&self.resolved_biome_tints),
+            mode: self.blocks.network_id_mode,
+            air: self.blocks.air_block_id,
+            biome_tints: Arc::clone(&self.biomes.resolved_biome_tints),
             default_biome: crate::ingestion::default_biome_id(dimension),
         }
     }
     /// Counts retained audio events for bounded-work diagnostics.
     pub fn committed_audio_count(&self) -> usize {
-        self.committed_audio.len()
+        self.committed.committed_audio.len()
     }
     /// Counts retained camera events for bounded-work diagnostics.
     pub fn committed_camera_count(&self) -> usize {
-        self.committed_camera.len()
+        self.committed.committed_camera.len()
     }
 }

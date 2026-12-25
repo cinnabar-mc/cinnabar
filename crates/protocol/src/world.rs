@@ -66,9 +66,9 @@ pub use self::events::{
     ActorBlockSyncMessage, ActorMotionEvent, ActorPropertySyncEvent, BiomeDefinitionEvent,
     BiomeDefinitionsEvent, BlockEntityUpdateEvent, BlockEventEvent, BlockUpdateEvent,
     CLASSIC_OVERWORLD_RANGE, ChangeDimensionEvent, ChunkResyncEvent, DaylightCycleUpdateEvent,
-    DimensionRange, GameRulesEvent, LEGACY_OVERWORLD_RANGE, LevelChunkEvent, LevelChunkMode,
-    MAP_IMAGE_SIDE, MAX_ACTOR_PROPERTY_SYNC_BYTES, MODERN_OVERWORLD_RANGE, MapDataEvent,
-    MovePlayerEvent, MovePlayerMode, MovementCorrectionSubject, MovementEffectEvent,
+    DimensionRange, END_DIMENSION_ID, GameRulesEvent, LEGACY_OVERWORLD_RANGE, LevelChunkEvent,
+    LevelChunkMode, MAP_IMAGE_SIDE, MAX_ACTOR_PROPERTY_SYNC_BYTES, MODERN_OVERWORLD_RANGE,
+    MapDataEvent, MovePlayerEvent, MovePlayerMode, MovementCorrectionSubject, MovementEffectEvent,
     MovementEffectKind, NETHER_DIMENSION_ID, OVERWORLD_DIMENSION_ID, OpenCommandBlockEvent,
     OpenSignEvent, PLAYER_NETWORK_OFFSET, PlayerMovementCorrectionEvent, PublisherUpdateEvent,
     RespawnEvent, STANDING_PLAYER_EYE_HEIGHT, SetTimeEvent, SubChunkBatchEvent, SubChunkEntryEvent,
@@ -212,6 +212,9 @@ pub enum WorldPacketError {
         max: usize,
     },
 
+    #[error("malformed server policy")]
+    InvalidServerPolicy,
+
     #[error("unsupported LevelChunk sub-chunk count {0}")]
     InvalidSubChunkCount(i32),
 
@@ -347,12 +350,17 @@ world_packets! {
         if header.from_subclient != 0 || header.to_subclient != 0 {
             return Ok(None);
         }
-        return Ok(crate::experience::normalize(message).map(WorldEvent::Experience));
+        if message.message_id == crate::server_policy::SERVER_POLICY_CHANNEL {
+            WorldEvent::ServerPolicy(crate::ServerPolicy::parse(&message.message_value)?)
+        } else {
+            return Ok(crate::experience::normalize(message).map(WorldEvent::Experience));
+        }
     },
     UpdateAbilities(packet) => {
         WorldEvent::Abilities(crate::permissions::normalize_abilities(packet.data))
     },
     Text(packet) => WorldEvent::Ui(normalize_text(packet)?),
+    Chat(packet) => WorldEvent::Ui(crate::ui::normalize_chat(packet)?),
     DeathInfo(packet) => WorldEvent::Ui(crate::ui::normalize_death_info(packet)?),
     CommandOutput(packet) => WorldEvent::Ui(crate::ui::normalize_command_output(packet)?),
     SetTitle(packet) => WorldEvent::Ui(normalize_title(*packet)?),
@@ -691,6 +699,7 @@ world_packets! {
         };
         event
     },
+    PlayerStartItemCooldown(packet) => WorldEvent::ItemCooldown(packet.into()),
     PrimitiveShapes(packet) => {
         WorldEvent::PrimitiveShapes(crate::primitive_shapes::normalize(packet))
     },

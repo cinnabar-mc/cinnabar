@@ -130,17 +130,18 @@ fn presentation(catalog: &assets::RuntimeEntityAssets) -> UiPresentationRuntime 
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let encoded = assets::encode_icon_catalog(catalog.source_manifest_sha256(), &[], &[]).unwrap();
-    presentation.icon_catalog = Some(Arc::new(
+    presentation.images.icon_catalog = Some(Arc::new(
         assets::RuntimeIconCatalog::decode(&encoded).unwrap(),
     ));
-    presentation.icon_refs = Some(Box::new([]));
+    presentation.images.icon_refs = Some(Box::new([]));
     presentation
         .set_gui_models(&assets::RuntimeAssets::diagnostic(), catalog)
         .unwrap();
     presentation.set_player_preview_skin(None, Default::default());
-    presentation.player_preview_view = super::super::super::player_preview::PreviewView::Hud;
-    presentation.menu_preview_model.cape_key = Some("test-cape".into());
-    presentation.menu_artwork.refs.insert(
+    presentation.preview.player_preview_view =
+        super::super::super::player_preview::PreviewView::Hud;
+    presentation.preview.menu_preview_model.cape_key = Some("test-cape".into());
+    presentation.menu.menu_artwork.refs.insert(
         "test-cape".into(),
         ui::IconRef {
             color_mask: None,

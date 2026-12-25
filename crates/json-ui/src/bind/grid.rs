@@ -20,10 +20,14 @@ use crate::tree::{ControlRef, ResolvedControl};
 #[cfg(test)]
 mod tests;
 
+/// Most cells a grid reserves space for up front; a larger one grows as cells are built.
+const RESERVED_CELLS: usize = 256;
+
 impl Binder<'_> {
     /// One `grid_item_template` instance per cell the grid holds (columns × rows,
     /// or `maximum_grid_items` when rescaling), then the template itself, kept
     /// for layout to measure. A grid filling its extent holds one per item.
+    #[inline(never)]
     pub(super) fn expand_grid(
         &mut self,
         src: &Src,
@@ -34,8 +38,7 @@ impl Binder<'_> {
         let collection = collection_name(control);
         let key = collection.map(|name| self.collection_key(name, scope));
         let count = grid_capacity(src)
-            .unwrap_or_else(|| key.as_ref().map_or(0, |key| self.data.collection_len(key)))
-            .min(super::feed::MAX_FACTORY_ITEMS);
+            .unwrap_or_else(|| key.as_ref().map_or(0, |key| self.data.collection_len(key)));
         let Some(inner) = self.expansion_scope(scope, template) else {
             return Vec::new();
         };
@@ -52,7 +55,7 @@ impl Binder<'_> {
         let window = (self.state.virtualizes(collection) && count >= initial)
             .then(|| self.grid_window(scope.parent_key, &resolved, initial, clipped, margin_cells))
             .flatten();
-        let mut cells = Vec::with_capacity(count.min(self.remaining_nodes()));
+        let mut cells = Vec::with_capacity(count.min(self.remaining_nodes()).min(RESERVED_CELLS));
         for index in 0..count {
             if !self.can_create() {
                 break;
@@ -75,7 +78,7 @@ impl Binder<'_> {
                     let prior = self
                         .pool
                         .remove(&cached.key)
-                        .map(|placeholder| self.replace(placeholder).1);
+                        .and_then(|placeholder| self.replace(placeholder).1);
                     self.pool.insert(cached.key, cached);
                     prior
                 });
@@ -202,7 +205,7 @@ impl Binder<'_> {
                         .cache_grid_cell(grid_cell_cache_key(scope.parent_key, index), previous);
                     None
                 } else {
-                    Some(self.replace(previous).1)
+                    self.replace(previous).1
                 }
             }
             None => None,
@@ -219,6 +222,7 @@ impl Binder<'_> {
             bindings: Arc::default(),
             children: Vec::new(),
             deferred: None,
+            built_hidden: None,
             retained: false,
             scope: scope.clone(),
             track: super::reuse::Track::built(Default::default(), false, None, prior),
@@ -248,6 +252,7 @@ impl Binder<'_> {
             bindings: Arc::default(),
             children,
             deferred: None,
+            built_hidden: None,
             retained: false,
             scope: Scope::default(),
             track: super::reuse::Track::built(Default::default(), false, None, None),
@@ -288,7 +293,7 @@ fn binds_size(control: &ResolvedControl) -> bool {
 /// for layout: `maximum_grid_items` (a bound value already patched in, only an
 /// integer counting) when rescaling, else columns × rows.
 pub(super) fn grid_capacity(src: &Src) -> Option<usize> {
-    if src.get().control_type.as_deref() != Some("grid") {
+    if !src.get().is_grid() {
         return None;
     }
     let direction = |key: &str| {
@@ -326,9 +331,7 @@ pub(super) fn grid_awaits_views(control: &ResolvedControl, bindings: &[Binding])
 /// The column count of a collection grid that lists its cells as children.
 pub(super) fn static_grid_columns(src: &Src) -> Option<u64> {
     let control = src.get();
-    if control.control_type.as_deref() != Some("grid")
-        || !control.properties.contains_key("collection_name")
-    {
+    if !control.is_grid() || !control.properties.contains_key("collection_name") {
         return None;
     }
     src.prop("grid_dimensions")?
@@ -353,7 +356,7 @@ pub(super) fn grid_cell_index(control: &ResolvedControl, columns: u64) -> Option
 
 /// The `grid_item_template` of a `grid`.
 pub(crate) fn grid_template(control: &ResolvedControl) -> Option<ControlRef> {
-    if control.control_type.as_deref() != Some("grid") {
+    if !control.is_grid() {
         return None;
     }
     let template = control

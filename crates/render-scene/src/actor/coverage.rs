@@ -8,6 +8,12 @@ impl ActorRenderScene {
         self.set_mask_only_except(runtime_ids, &[])
     }
 
+    /// Records the actors riding an actor with a closing depth-only layer.
+    pub fn set_closing_mask_riders(&mut self, runtime_ids: Vec<u64>) -> &ActorRenderFrame {
+        self.frame.closing_mask_riders = runtime_ids.into();
+        &self.frame
+    }
+
     /// Keeps explicitly independent runtime/layer pairs in the main pass when their owner is masked.
     pub fn set_mask_only_except(
         &mut self,
@@ -49,15 +55,10 @@ impl ActorRenderScene {
                 entry
             })
             .collect();
-        frame.instances = order
-            .iter()
-            .map(|index| frame.instances[*index].clone())
-            .collect();
         frame.instance_pages = order
             .iter()
             .map(|index| frame.instance_pages[*index])
             .collect();
-        frame.instance_revision = frame.instance_revision.wrapping_add(1);
         frame
     }
 }
@@ -103,22 +104,11 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        scene.frame.instances = (0..3)
-            .map(|index| ActorRenderInstance {
-                runtime_id: 7,
-                position: [index as f32, 0.0, 0.0],
-                pitch_radians: 0.0,
-                yaw_radians: 0.0,
-                head_yaw_radians: 0.0,
-                skin_layer: index,
-            })
-            .collect();
         scene.frame.instance_pages = Arc::from([0, 1, 2]);
         let frame = scene.set_mask_only_except(vec![7], &[(7, companion)]);
         assert_eq!(frame.main_pass_instance_count, Some(1));
         assert_eq!(frame.rig.manifest[0].identity.layer, companion);
         assert_eq!(frame.rig.instances[0].texture_layer, 1);
-        assert_eq!(frame.instances[0].skin_layer, 1);
         assert_eq!(frame.instance_pages[0], 1);
         for (index, entry) in frame.rig.manifest.iter().enumerate() {
             assert_eq!(entry.instance_index, index as u32);

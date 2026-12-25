@@ -166,7 +166,7 @@ fn sample_one<'a>(sample: &mut Sample<'a>, frame: &ActorRenderFrame<'a>) {
         (frame.camera_rotation, frame.camera_position, frame.alpha),
         sample.id,
         &mut left,
-        true,
+        sample.request,
     );
     sample.used = allowance - left;
 }

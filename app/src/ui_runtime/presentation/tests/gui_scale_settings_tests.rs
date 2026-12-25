@@ -24,7 +24,7 @@ fn settings_app(visible: bool, preference: Option<u8>) -> App {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, apply_gui_scale_setting);
     app.world_mut().spawn((
         Window {
@@ -298,7 +298,7 @@ fn gui_scale_video_action_relayouts_cached_engine_hud_at_the_new_scale() {
         ..Default::default()
     };
     let mut app = settings_app(false, None);
-    app.insert_resource(UiPresentationResource(presentation));
+    app.insert_resource(UiPresentationResource(Box::new(presentation)));
     app.update();
 
     let runtime = UiRuntime::new(1);
@@ -387,7 +387,7 @@ fn gui_scale_minimum_on_high_dpi_relayouts_cached_native_hud() {
         ..Default::default()
     };
     let mut app = settings_app(false, None);
-    app.insert_resource(UiPresentationResource(presentation));
+    app.insert_resource(UiPresentationResource(Box::new(presentation)));
     let physical = [1280, 720];
     {
         let world = app.world_mut();

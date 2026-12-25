@@ -21,11 +21,11 @@ use semantic_input::PhysicalControl;
 use serde_json::{Value, json};
 
 use {
-    crate::runtime::telemetry::bedrock_camera_rotation,
     client_presentation::camera::FlyCameraUpdateSet, client_presentation::camera::PITCH_LIMIT,
     client_presentation::local_player::LocalPlayerFrameSet,
     client_presentation::local_player::LocalViewPose, client_shell::physical_input::DESKTOP_KEYS,
     client_shell::physical_input::mouse_button_code, client_state::DrivenInput,
+    session_world::bedrock_camera_rotation,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

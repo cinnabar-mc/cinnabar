@@ -21,8 +21,8 @@ fn ledge_fixture(pitch: f32) -> (World, client_session::CapturedPackets) {
     .unwrap()
     .sequential_id;
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(
                 4,
@@ -60,8 +60,8 @@ fn looking_past_a_ledge_places_on_the_forward_face_of_support() {
     assert_eq!(transaction.click_position[0], 0.5);
     assert_eq!(transaction.click_position[1], 1.0);
     assert!((transaction.click_position[2] - 0.1).abs() < 1.0e-5);
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
     let palette = sim::PaletteWorld::new(
         stream.collision_store(),
         world
@@ -268,8 +268,8 @@ fn an_indirect_interactive_block_takes_the_use_from_the_item() {
     .unwrap()
     .sequential_id;
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream
             .submit(
                 5,

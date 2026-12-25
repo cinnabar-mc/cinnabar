@@ -47,6 +47,15 @@ fn shrunk_section() -> Arc<SubChunk> {
     store.sub_chunk(key).unwrap()
 }
 
+/// Light whose channels both hold packed nibbles, their largest form.
+fn packed_light() -> SubChunkLight {
+    let mut light = SubChunkLight::dark(0);
+    for channel in [LightChannel::Block, LightChannel::Sky] {
+        light.set(channel, 0, 0, 0, 15).unwrap();
+    }
+    light
+}
+
 /// Recomputes a slice's reservation from its actual owned storage and section metadata.
 fn slice_reservation(slice: &SurfaceSlice) -> usize {
     size_of::<SurfaceSlice>()
@@ -65,6 +74,7 @@ fn slice_reservation(slice: &SurfaceSlice) -> usize {
                         .biome
                         .as_ref()
                         .map_or(0, BiomeStorage::retained_heap_bytes_bound)
+                    + section.light.heap_bytes()
             })
             .sum::<usize>()
 }
@@ -192,9 +202,15 @@ fn minimum_slice_progresses_with_maximum_edited_layers_and_materialized_caches()
             PalettedStorage::MAX_RETAINED_HEAP_BYTES
         );
     }
-    let source = ColumnSnapshot::new(Arc::new(BTreeMap::from([(0, section)])), Vec::new());
+    let light = Arc::new(packed_light());
+    let source = ColumnSnapshot::new(Arc::new(BTreeMap::from([(0, section)])), Vec::new())
+        .with_light(vec![(0, Arc::clone(&light)), (1, light)]);
     let slice = source.surface_slice(None, SurfaceSlice::MIN_BYTES);
     assert_eq!(slice.sections.len(), 1);
+    assert_eq!(
+        slice.sections[0].light.heap_bytes(),
+        SectionLight::MAX_HEAP_BYTES
+    );
     assert!(slice.next().is_none());
     assert_eq!(slice.retained_bytes(), slice_reservation(&slice));
     assert!(slice.retained_bytes() <= SurfaceSlice::MIN_BYTES);

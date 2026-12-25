@@ -9,7 +9,7 @@ fn first_reload_skips_unused_file_reads() {
             "extras/unused.bin",
             b"unconsumed server payload",
         )]);
-        let globals = super::super::pack_reload_tests::stack(&[(
+        let globals = super::super::pack_reload_tests::player_stack(&[(
             "extras/unused.bin",
             b"unconsumed global payload",
         )]);
@@ -34,16 +34,7 @@ fn first_reload_skips_unused_file_reads() {
             None,
             None,
         );
-        let prepared = reload
-            .pending
-            .as_ref()
-            .unwrap()
-            .result
-            .lock()
-            .unwrap()
-            .recv()
-            .unwrap()
-            .unwrap();
+        let prepared = reload.finish_compile();
         for source in [&server, &globals] {
             assert_eq!(
                 file_read_count(&source.packs()[0], "extras/unused.bin"),
@@ -60,14 +51,14 @@ fn first_reload_skips_unused_file_reads() {
 fn global_packs_only_recompile_subscribers_with_changed_reads() {
     let server = super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"server=value")]);
     let joined = resource_packs::prepare_validated_application(server, Arc::default());
-    let globals = super::super::pack_reload_tests::stack(&[
+    let globals = super::super::pack_reload_tests::player_stack(&[
         ("texts/en_US.lang", b"global=value"),
         ("extras/global.txt", b"global-only"),
     ]);
     let mut reload = PackReload::default();
     reload.request_globals(globals.clone());
     reload.begin_session(1, &joined);
-    let composed = ValidatedPackStack::compose(&globals, &reload.server).unwrap();
+    let composed = ValidatedPackStack::compose(&globals, &reload.scope.server()).unwrap();
     let changes = Changes::between(
         &composed,
         reload
@@ -95,6 +86,7 @@ fn global_packs_only_recompile_subscribers_with_changed_reads() {
         reload.kept,
         composed.clone(),
         joined.inputs.clone(),
+        &reload.entity_context,
         reload.previous.as_ref().map(|old| (old, changes)),
     );
     let fresh = resource_packs::prepare_validated_application(composed, joined.inputs.clone());
@@ -172,16 +164,7 @@ fn first_reload_still_prepares_biomes_and_environment() {
         None,
         None,
     );
-    let prepared = reload
-        .pending
-        .as_ref()
-        .unwrap()
-        .result
-        .lock()
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap();
+    let prepared = reload.finish_compile();
     assert_eq!(
         &prepared.assets.biome_assets().tint_maps_rgb8[..3],
         &[12, 34, 56]
@@ -247,7 +230,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
     let joined = resource_packs::prepare_validated_application(stack, Arc::default());
     let mut reload = PackReload::default();
     reload.begin_session(1, &joined);
-    let first = prepare_reload(&mut reload, &base);
+    let first = prepare_reload(&mut reload, &base, None);
     assert_eq!(
         &first.assets.biome_assets().tint_maps_rgb8[..3],
         &[12, 34, 56]
@@ -264,11 +247,12 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
         }
         reload.previous = Some(previous);
         reload.previous_assets = Some(first.assets.clone());
-        reload.request_globals(super::super::pack_reload_tests::stack(&[(
+        reload.request_globals(super::super::pack_reload_tests::player_stack(&[(
             "texts/en_US.lang",
             b"global=value",
         )]));
-        let composed = ValidatedPackStack::compose(&reload.globals, &reload.server).unwrap();
+        let composed =
+            ValidatedPackStack::compose(&reload.globals, &reload.scope.server()).unwrap();
         let changes = Changes::between(
             &composed,
             Some((
@@ -279,7 +263,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
         assert!(changes.language);
         assert!(!changes.blocks, "the reload changes only language inputs");
 
-        let next = prepare_reload(&mut reload, &base);
+        let next = prepare_reload(&mut reload, &base, None);
         assert_eq!(next.assets.biome_assets(), first.assets.biome_assets());
         assert_eq!(
             next.application.dependencies[&Subscriber::Blocks],
@@ -304,18 +288,54 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
 }
 
 /// Runs one reload worker to completion without publishing its result to a frame.
-fn prepare_reload(reload: &mut PackReload, base: &Arc<assets::RuntimeAssets>) -> Prepared {
-    reload.start(base.clone(), None, None, None, None);
-    reload
-        .pending
-        .take()
-        .unwrap()
-        .result
-        .into_inner()
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap()
+fn prepare_reload(
+    reload: &mut PackReload,
+    base: &Arc<assets::RuntimeAssets>,
+    catalog: Option<&Arc<json_ui::Catalog>>,
+) -> Prepared {
+    reload.start(base.clone(), catalog.cloned(), None, None, None);
+    reload.finish_compile()
+}
+
+/// Reloads resolve entities against the carriers installed on this owner.
+#[test]
+fn a_reload_compiles_entities_against_its_installed_context() {
+    let path = "textures/items/fixture_armor";
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(1, 1, image::Rgba([40, 50, 60, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut reload = PackReload::default();
+    reload.set_entity_context(CompileContext {
+        base_equipment: Some(Arc::new(
+            assets::RuntimeEquipmentCatalog::from_parts(
+                [1; 32],
+                Vec::new(),
+                vec![assets::EquipmentTexture {
+                    identifier: path.into(),
+                    width: 1,
+                    height: 1,
+                    rgba8: Arc::from([10, 20, 30, 255]),
+                }],
+            )
+            .unwrap(),
+        )),
+        ..Default::default()
+    });
+    let file = format!("{path}.png");
+    reload.request_globals(super::super::pack_reload_tests::player_stack(&[(
+        file.as_str(),
+        png.get_ref().as_slice(),
+    )]));
+    let base = Arc::new(assets::RuntimeAssets::diagnostic());
+    let application = prepare_reload(&mut reload, &base, None).application;
+    let entities = application.entities.expect("the raster forms a layer");
+    let texture = entities
+        .equipment
+        .as_ref()
+        .and_then(|catalog| catalog.texture(path))
+        .expect("the installed equipment names the overridden path");
+    assert_eq!(&texture.rgba8[..4], &[40, 50, 60, 255]);
 }
 
 /// Frame publication keeps dependency evidence shared instead of cloning every recorded read.
@@ -343,4 +363,117 @@ fn pack_application_clones_do_no_dependency_sized_work() {
             "frame copied {count} dependency records: {allocations:?}"
         );
     }
+}
+
+/// A join already shows the player's packs, so its reload has no UI to swap under titles the
+/// server sent in between.
+#[test]
+fn joining_compiles_the_players_packs_below_the_servers() {
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
+    use server_experience::policy::MARKER_PATH;
+
+    let catalog = Arc::new(
+        json_ui::Catalog::from_files([
+            ("ui/_global_variables.json", b"{}".as_slice()),
+            ("ui/_ui_defs.json", br#"{"ui_defs":[]}"#.as_slice()),
+        ])
+        .unwrap(),
+    );
+    let globals = super::super::pack_reload_tests::player_stack(&[
+        ("texts/en_US.lang", b"shared=player\nplayer=kept"),
+        ("textures/ui/player.png", b"player art"),
+        (MARKER_PATH, b"player marker"),
+    ]);
+    let server = super::super::pack_reload_tests::stack(&[
+        ("texts/en_US.lang", b"shared=server"),
+        ("ui/hud_screen.json", br#"{"namespace":"hud"}"#),
+        (MARKER_PATH, b"server marker"),
+    ]);
+    for has_server_packs in [true, false] {
+        let archives = server.packs().iter().filter(|_| has_server_packs);
+        let handoff = protocol::ResourcePackHandoff::from_archives(
+            archives
+                .map(|pack| {
+                    protocol::ResourcePackArchive::unencrypted(
+                        pack.pack_id(),
+                        "1.0.0".into(),
+                        String::new(),
+                        pack.archive_bytes().to_vec(),
+                    )
+                })
+                .collect(),
+        );
+        let game_data = protocol::GameData::default();
+        let joined = prepare_join(
+            &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
+            &game_data,
+            &CompileContext::default(),
+            &|| false,
+            JoinBases {
+                ui_catalog: Some(&catalog),
+                globals: Some(&globals),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let lang = joined.server_lang.as_ref().expect("the player's text");
+        assert_eq!(lang.lookup("player"), Some("kept"));
+        assert_eq!(
+            lang.lookup("shared"),
+            Some(if has_server_packs { "server" } else { "player" })
+        );
+        assert_eq!(
+            joined.extension_marker.as_deref(),
+            has_server_packs.then_some(b"server marker".as_slice()),
+            "only the server's packs may offer an experience"
+        );
+
+        let mut reload = PackReload::default();
+        reload.request_globals(globals.clone());
+        reload.begin_session(1, &joined);
+        assert_eq!(
+            reload.scope.server().packs().len(),
+            usize::from(has_server_packs)
+        );
+        let base = Arc::new(assets::RuntimeAssets::diagnostic());
+        let reloaded = prepare_reload(&mut reload, &base, Some(&catalog)).application;
+        assert!(Arc::ptr_eq(
+            joined.server_ui.as_ref().unwrap(),
+            reloaded.server_ui.as_ref().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            joined.server_lang.as_ref().unwrap(),
+            reloaded.server_lang.as_ref().unwrap()
+        ));
+    }
+}
+
+/// The player's working packs never stand in for a required server pack that failed.
+#[test]
+fn the_players_packs_do_not_satisfy_a_required_server_pack() {
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
+
+    let globals =
+        super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"player=kept".as_slice())]);
+    let broken = protocol::ResourcePackArchive::unencrypted(
+        globals.packs()[0].pack_id(),
+        "1.0.0".into(),
+        String::new(),
+        vec![0; 32],
+    );
+    let handoff = protocol::ResourcePackHandoff::from_archives(vec![broken]).with_required(true);
+    let game_data = protocol::GameData::default();
+    let joined = prepare_join(
+        &pack_runtime::prepare_session_packs(handoff, &game_data, u64::MAX),
+        &game_data,
+        &CompileContext::default(),
+        &|| false,
+        JoinBases {
+            globals: Some(&globals),
+            ..Default::default()
+        },
+    )
+    .expect("an uncancelled join completes");
+    assert!(joined.is_err());
 }

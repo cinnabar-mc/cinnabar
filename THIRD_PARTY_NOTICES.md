@@ -1,10 +1,8 @@
 # Third-party notices
 
-This repository uses pinned, non-Mojang data and implementation references while
-building the local protocol-1001 block catalog. Published source files stay
-under the ignored `.local/assets/block-data/` directory, and the verified
-download cache stays in the ignored sibling `.local/assets/block-data.downloads/`
-directory. This notice is checked in and is not rewritten by the acquisition script.
+The checked-in protocol-1001 block registry was derived from pinned, non-Mojang data:
+PMMP BedrockData and PrismarineJS minecraft-data, whose notices appear below. The source
+files are not distributed here.
 
 ## Android dedicated-server runtime
 
@@ -82,6 +80,12 @@ carry the notice “(c) Mojang AB. All rights reserved.” and are subject to th
   `cinnabar_badge.png`)
 - Provenance: original pixel art drawn for Cinnabar; not Mojang content.
 
+## Touch control icons
+
+- Files: `assets/touch/` (`cinnabar_touch_utilities.png`)
+- Provenance: original pixel art drawn for Cinnabar, with a button frame coloured to sit beside
+  the vanilla touch buttons; no Mojang pixels are copied.
+
 ## Window and installer icon
 
 - Files: `packaging/icons/cinnabar.svg`, `assets/branding/icon.png`
@@ -149,32 +153,6 @@ No license is asserted here for these faces.
 the OreUI face bundles. Portions of this software are copyright © 2024 The FreeType Project
 (www.freetype.org). All rights reserved. FreeType is used under the FreeType License (FTL);
 see https://freetype.org/license.html.
-
-## Optional outline-font fixtures
-
-The licenses below belong to the dormant `outline-font-assets` path and its explicit
-compatibility fixtures.
-
-- Source: https://github.com/IdreesInc/Monocraft
-- Commit: `e498bf70aeb25b4bdcff1e44d878fb2cb4f7c2a9`
-- License: OFL-1.1
-- Copyright: Copyright (c) 2022, Idrees Hassan
-- Upstream license SHA-256:
-  `f69c147003e052dbc9d96c40a9f73647e72766cfda95a597b94ed827fe25acb1`
-- Full license: `assets/licenses/Monocraft-OFL-1.1.txt`
-
-## Noto Sans CJK SC Regular
-
-- Source: https://github.com/notofonts/noto-cjk
-- Commit: `f8d157532fbfaeda587e826d4cd5b21a49186f7c`
-- Copyright: © 2014-2021 Adobe (http://www.adobe.com/).
-- License: OFL-1.1
-- Exact upstream license SHA-256:
-  `6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2`
-- Full license: `assets/licenses/NotoSansCJK-OFL-1.1.txt`
-- The optional outline-font carrier includes both source fonts' full licenses
-  and copyright notices when that path is used. Source fonts remain
-  unmodified in the local cache; upstream family names identify attribution.
 
 ## PMMP BedrockData
 
@@ -505,6 +483,15 @@ SOFTWARE.
 - Copyright: 2021 Christopher Berner.
 - Full selected license: `assets/licenses/redb-MIT.txt`, included in packaged resources.
 
+## mimalloc
+
+- Source: https://github.com/microsoft/mimalloc and https://github.com/purpleprotocol/mimalloc_rust
+- Dependencies: `mimalloc` and `libmimalloc-sys`, pinned in `Cargo.lock`; `cinnabar-headless`
+  allocates through them.
+- License: MIT.
+- Copyright: Copyright (c) 2018-2025 Microsoft Corporation, Daan Leijen; Copyright 2019 Octavian
+  Oncescu.
+
 ## tracing subscriber stack
 
 - Source: https://github.com/tokio-rs/tracing
@@ -582,6 +569,17 @@ SOFTWARE.
 - Font SHA-256: `4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf`
 
 Authored native panels may select Inter with `font_type: "mod_panel_sans"`.
+
+## Noto Sans
+
+- File: `assets/fonts/NotoSans-Regular.ttf`
+- Source: https://github.com/notofonts/noto-fonts, commit `ffebf8c1ee449e544955a7e813c54f9b73848eac`, path `hinted/ttf/NotoSans/NotoSans-Regular.ttf`
+- Copyright 2018 The Noto Project Authors (github.com/googlei18n/noto-fonts)
+- License: SIL Open Font License 1.1; full text in `assets/licenses/NotoSans-OFL-1.1.txt`.
+- Font SHA-256: `b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5`
+
+JSON-UI labels with `font_type: "smooth"` select this face; Bedrock's smooth
+font is Noto Sans. The pin lives in `assets/noto-sans-source.json`.
 The cosmetic regression geometry and textures in `crates/render-model/src/hats/` are original Cinnabar artwork, distributed under the repository license. Editable projects and production catalog assets are maintained in cinnabar-mc/cinnabar-api.
 
 ## pp-rs shader preprocessor
@@ -646,55 +644,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-
-## Frame interpolation backend
-
-- Source: [Horizon](https://github.com/horizon-rust/horizon), commit
-  `310da34c6d565ea4c506b3c08c23cc12645dd043`.
-- Files: `crates/render/src/frame_generation/`. The Rust orchestration, GPU kernels
-  and synthetic motion fixtures are adapted from Horizon's MIT-licensed optical flow
-  and frame interpolation implementation. The kernels derive from AMD FidelityFX
-  SDK 1.1.4 (FSR 3.1); this is not an unmodified AMD SDK integration.
-- Both copyright notices apply to the adapted implementation.
-
-MIT License
-
-Copyright (c) 2026 Ludovic Marie and the Horizon contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-Copyright (C) 2024 Advanced Micro Devices, Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.

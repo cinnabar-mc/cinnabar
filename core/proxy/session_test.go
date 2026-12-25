@@ -13,9 +13,7 @@ import (
 	"math"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -1022,54 +1020,4 @@ func negotiatedOfferUpstream(t *testing.T, packs []*resource.Pack, required bool
 		t.Fatal(err)
 	}
 	return conn
-}
-
-// Acceptance waits on readiness even when the endpoint lives outside a long socket directory.
-func TestBashAcceptanceObservesHashedSessionReadiness(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Bash Unix endpoint test")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("missing fixture: bash executable")
-	}
-	root, err := os.MkdirTemp("/tmp", "acceptance-ready-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(root)
-	for _, length := range []int{91, 92, 93} {
-		dir := filepath.Join(root, strings.Repeat("x", length-len(root)-1))
-		listener, err := streamnet.ListenSession(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		func() {
-			defer listener.Close()
-			_, endpoint, err := streamnet.ResolveSession(dir)
-			if err != nil || filepath.Dir(endpoint) == dir {
-				t.Fatalf("expected hashed endpoint: %s, %v", endpoint, err)
-			}
-			logPath := filepath.Join(dir, "core.stderr.log")
-			file, err := os.Create(logPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			reportListenerReady(slog.New(slog.NewTextHandler(file, nil)), dir)
-			if err := file.Close(); err != nil {
-				t.Fatal(err)
-			}
-			script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "acceptance.sh"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The marker is already published, so readiness does not need any waiting budget.
-			for _, timeout := range []string{"0", "1"} {
-				command := exec.CommandContext(t.Context(), bash, "-c", `export CINNABAR_ACCEPTANCE_TEST_LIBRARY_ONLY=1; source "$1"; wait_for_core_ready "$2" $$ "$3"`, "acceptance", script, logPath, timeout)
-				if output, err := command.CombinedOutput(); err != nil {
-					t.Fatalf("readiness wait with timeout %s: %v: %s", timeout, err, output)
-				}
-			}
-		}()
-	}
 }

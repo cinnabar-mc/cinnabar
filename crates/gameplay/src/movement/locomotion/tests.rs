@@ -738,9 +738,13 @@ fn sprint_starts_swimming_and_continuation_survives_sprint_clear() {
 }
 
 #[test]
-fn a_swimmer_retains_its_horizontal_pose_until_standing_fits() {
+fn a_stranded_swimmer_crawls_until_standing_fits() {
     let mut tracker = ModeTracker {
         mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
         ..ModeTracker::default()
     };
     let observed = ModeObservation {
@@ -751,7 +755,7 @@ fn a_swimmer_retains_its_horizontal_pose_until_standing_fits() {
     let low = tracker
         .select(ModeIntent::default(), observed, &Ceiling(Some(1.0)))
         .unwrap();
-    assert_eq!(low.mode, MovementMode::Swimming);
+    assert_eq!(low.mode, MovementMode::Crawling);
     let open = tracker
         .select(ModeIntent::default(), observed, &Ceiling(None))
         .unwrap();
@@ -789,23 +793,37 @@ fn a_gap_that_fits_a_sneak_but_not_a_stand_forces_the_sneak_pose() {
     assert!(choice.forced_sneak);
 }
 
-/// A level older than base game version 1.20.10 sneaks at standing height, so
-/// the same gap skips the sneak pose and crawls; resets keep that profile.
+/// A level older than 1.20.20 never crawls into a gap: the sneak control can start there but
+/// not end, and resets keep the rule.
 #[test]
-fn a_legacy_sneak_profile_crawls_where_the_current_one_forces_a_sneak() {
-    let mut tracker = ModeTracker::default();
-    tracker.set_sneak_profile(SneakProfile::Legacy);
-    tracker.reset();
+fn an_older_level_stays_upright_in_a_gap_only_a_crawl_fits() {
     let observed = ModeObservation {
         on_ground: true,
         feet: Vec3::new(0.0, 0.0, 0.0),
         ..airborne()
     };
+    for (version, ceiling) in [([1, 20, 19], 1.0), ([1, 19, 80], 1.6)] {
+        let mut tracker = ModeTracker::default();
+        tracker.set_base_game_version(Some(version));
+        tracker.reset();
+        for (held, sneaking) in [(false, false), (true, true), (false, true)] {
+            let observed = ModeObservation {
+                sneaking: held,
+                ..observed
+            };
+            let choice = tracker
+                .select(ModeIntent::default(), observed, &Ceiling(Some(ceiling)))
+                .unwrap();
+            assert_eq!(choice.mode, MovementMode::Walking);
+            assert_eq!(choice.sneaking, sneaking);
+        }
+    }
+    let mut tracker = ModeTracker::default();
+    tracker.set_base_game_version(Some([1, 20, 20]));
     let choice = tracker
-        .select(ModeIntent::default(), observed, &Ceiling(Some(1.6)))
+        .select(ModeIntent::default(), observed, &Ceiling(Some(1.0)))
         .unwrap();
     assert_eq!(choice.mode, MovementMode::Crawling);
-    assert!(!choice.forced_sneak);
 }
 
 /// Shallow water with the head above the surface never starts a swim; a swimmer keeps going.
@@ -826,6 +844,10 @@ fn a_swim_starts_only_with_the_head_in_water() {
 
     let mut swimmer = ModeTracker {
         mode: MovementMode::Swimming,
+        poses: crate::movement::PoseFlags {
+            swimming: true,
+            ..Default::default()
+        },
         ..ModeTracker::default()
     };
     let choice = swimmer

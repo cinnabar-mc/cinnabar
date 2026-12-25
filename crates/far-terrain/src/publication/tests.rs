@@ -251,3 +251,290 @@ fn empty_sections_and_session_replacement_use_current_publications_only() {
         .extend(column.keys.into_iter().map(|key| (key, 3)));
     column.frame();
 }
+
+/// Decides both drawers from every live, required and empty section, as `[near, suppressed]`.
+fn rebuild(
+    near: &HashSet<ChunkKey>,
+    receipts: &HashMap<SubChunkKey, u64>,
+    target: &TerrainTarget,
+    live: &HashMap<SubChunkKey, u64>,
+    far: impl Fn(ChunkKey) -> bool,
+) -> [HashSet<ChunkKey>; 2] {
+    let actual = |key: &SubChunkKey| {
+        let empty = receipts.get(key).filter(|_| target.retained.contains(key));
+        live.get(key).or(empty).copied()
+    };
+    let columns: HashSet<ChunkKey> = live
+        .keys()
+        .map(|key| key.chunk())
+        .chain(target.near.keys().copied())
+        .collect();
+    let (drawn, hidden): (HashSet<_>, HashSet<_>) = columns.into_iter().partition(|column| {
+        let required = target.near.get(column).filter(|keys| !keys.is_empty());
+        let meets = |test: fn(u64, u64) -> bool| {
+            required.is_some_and(|keys| {
+                keys.iter().all(|(key, generation)| {
+                    actual(key).is_some_and(|actual| actual != 0 && test(actual, *generation))
+                })
+            })
+        };
+        target.contains(*column)
+            && (meets(|actual, required| actual == required)
+                || (near.contains(column) && meets(|actual, required| actual <= required))
+                || !far(*column))
+    });
+    [drawn, hidden]
+}
+
+/// A publication told only which columns changed, checked against a whole rebuild every frame.
+struct Twin {
+    target: TerrainTarget,
+    live: HashMap<SubChunkKey, u64>,
+    receipts: HashMap<SubChunkKey, u64>,
+    far: HashSet<ChunkKey>,
+    state: TerrainPublication,
+    touched: HashSet<ChunkKey>,
+    far_changed: bool,
+    rebuilt_near: HashSet<ChunkKey>,
+}
+
+impl Twin {
+    /// Starts with nothing resident around the origin column.
+    fn new() -> Self {
+        Self {
+            target: TerrainTarget {
+                centre: ChunkKey::new(0, 0, 0),
+                horizon: 2,
+                near: Default::default(),
+                retained: Default::default(),
+                empty_far: Default::default(),
+            },
+            live: HashMap::new(),
+            receipts: HashMap::new(),
+            far: HashSet::new(),
+            state: TerrainPublication::default(),
+            touched: HashSet::new(),
+            far_changed: false,
+            rebuilt_near: HashSet::new(),
+        }
+    }
+
+    /// Publishes a mesh, which supersedes an older empty receipt.
+    fn upload(&mut self, key: SubChunkKey, generation: u64) {
+        self.live.insert(key, generation);
+        if self
+            .receipts
+            .get(&key)
+            .is_some_and(|empty| *empty <= generation)
+        {
+            self.receipts.remove(&key);
+        }
+        self.touched.insert(key.chunk());
+    }
+
+    /// Stops drawing a mesh, optionally because the section became empty at `generation`.
+    fn withdraw(&mut self, key: SubChunkKey, empty: Option<u64>) {
+        self.live.remove(&key);
+        self.touched.insert(key.chunk());
+        if let Some(generation) = empty {
+            self.receipts.insert(key, generation);
+        }
+    }
+
+    /// Changes whether a far tile covers `column`.
+    fn cover(&mut self, column: ChunkKey, covered: bool) {
+        place(&mut self.far, column, covered);
+        self.far_changed = true;
+    }
+
+    /// Requires `sections` of `column` at one generation; none hands the column to far terrain.
+    fn require(&mut self, column: ChunkKey, sections: std::ops::Range<i32>, generation: u64) {
+        let keys: HashMap<_, _> = sections
+            .map(|y| (SubChunkKey::from_chunk(column, y), generation))
+            .collect();
+        let mut target = self.target.clone();
+        Arc::make_mut(&mut target.retained).extend(keys.keys().copied());
+        let near = Arc::make_mut(&mut target.near);
+        if keys.is_empty() {
+            near.remove(&column);
+        } else {
+            near.insert(column, keys);
+        }
+        self.frame(target);
+    }
+
+    /// Publishes a frame without a new target.
+    fn settle(&mut self) {
+        self.frame(self.target.clone());
+    }
+
+    /// Decides only the changed columns and compares both drawers with the whole rebuild.
+    fn frame(&mut self, target: TerrainTarget) {
+        let far = |column: ChunkKey| self.far.contains(&column);
+        let mut columns = std::mem::take(&mut self.touched);
+        columns.extend(self.state.replace_empty(self.receipts.clone()));
+        let far_changed = std::mem::take(&mut self.far_changed);
+        if (target.centre, target.horizon) == (self.target.centre, self.target.horizon) {
+            columns.extend(self.state.retargeted(&self.target, &target));
+            if far_changed {
+                columns.extend(self.state.far_decided());
+            }
+            let live: HashMap<_, _> = self
+                .live
+                .iter()
+                .filter(|(key, _)| columns.contains(&key.chunk()))
+                .map(|(key, generation)| (*key, *generation))
+                .collect();
+            self.state.publish_columns(&target, &live, columns, far);
+        } else {
+            self.state.publish(&target, &self.live, far);
+        }
+        let [near, suppressed] =
+            rebuild(&self.rebuilt_near, &self.receipts, &target, &self.live, far);
+        assert_eq!(self.state.near, near);
+        assert_eq!(self.state.suppressed, suppressed);
+        self.rebuilt_near = near;
+        self.target = target;
+    }
+}
+
+/// Edits, removals, height changes, far changes and view moves each reach every column they
+/// affect, so no column is left without a drawer or with two.
+#[test]
+fn changed_columns_decide_like_a_whole_rebuild() {
+    let mut twin = Twin::new();
+    let columns: Vec<_> = (-2..=2).map(|x| ChunkKey::new(0, x, 0)).collect();
+    for &column in &columns {
+        twin.cover(column, true);
+        twin.require(column, 0..2, 1);
+        for y in 0..2 {
+            twin.upload(SubChunkKey::from_chunk(column, y), 1);
+            twin.settle();
+        }
+        assert!(twin.state.owns_near(column));
+    }
+    let edited = columns[1];
+    let section = SubChunkKey::from_chunk(edited, 1);
+
+    // A block edit replaces the target and then the mesh, both in one frame or apart.
+    twin.require(edited, 0..2, 2);
+    assert!(twin.state.owns_near(edited), "the older meshes stay drawn");
+    twin.upload(section, 2);
+    twin.upload(SubChunkKey::from_chunk(edited, 0), 2);
+    twin.require(edited, 0..2, 2);
+
+    // The column grows a section, then loses its top one to air.
+    twin.require(edited, 0..3, 3);
+    assert!(!twin.state.owns_near(edited), "a new section has no mesh");
+    for y in 0..3 {
+        twin.upload(SubChunkKey::from_chunk(edited, y), 3);
+    }
+    twin.settle();
+    twin.withdraw(SubChunkKey::from_chunk(edited, 2), Some(4));
+    twin.settle();
+    twin.require(edited, 0..3, 4);
+    twin.upload(SubChunkKey::from_chunk(edited, 0), 4);
+    twin.upload(section, 4);
+    twin.settle();
+    assert!(twin.state.owns_near(edited), "air needs only its receipt");
+
+    // Far terrain takes several columns at once and loses its own tile under one of them.
+    for &column in &columns[2..] {
+        twin.withdraw(SubChunkKey::from_chunk(column, 0), None);
+    }
+    twin.settle();
+    assert!(!twin.state.draws_near(columns[3]));
+    twin.cover(columns[3], false);
+    twin.settle();
+    assert!(twin.state.owns_near(columns[3]));
+    twin.require(columns[4], 0..0, 0);
+
+    // Moving the view or changing dimension decides every column again.
+    for (centre, horizon) in [
+        (ChunkKey::new(0, 3, 0), 2),
+        (ChunkKey::new(0, 3, 0), 1),
+        (ChunkKey::new(1, 3, 0), 2),
+        (ChunkKey::new(0, 0, 0), 2),
+    ] {
+        twin.frame(TerrainTarget {
+            centre,
+            horizon,
+            ..twin.target.clone()
+        });
+    }
+}
+
+/// Interleaved changes to every input never leave a stale drawer behind.
+#[test]
+fn random_changes_decide_like_a_whole_rebuild() {
+    let mut twin = Twin::new();
+    let mut state = 0x9e37_79b9_u32;
+    let mut next = |bound: u32| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state >> 8) % bound
+    };
+    for step in 1..=6_000_u64 {
+        let column = ChunkKey::new(0, next(5) as i32 - 2, next(3) as i32 - 1);
+        let key = SubChunkKey::from_chunk(column, next(3) as i32);
+        match next(12) {
+            0..=3 => twin.upload(key, step - u64::from(next(8)).min(step - 1)),
+            4 => twin.withdraw(key, None),
+            5 => twin.withdraw(key, Some(step)),
+            6 => twin.cover(column, next(3) != 0),
+            7 => twin.require(column, 0..next(4) as i32, step),
+            8 => {
+                // Requires exactly what is drawn now, as a finished remesh does.
+                let mut target = twin.target.clone();
+                let drawn: HashMap<_, _> = twin
+                    .live
+                    .iter()
+                    .chain(&twin.receipts)
+                    .filter(|(key, _)| key.chunk() == column)
+                    .map(|(key, generation)| (*key, *generation))
+                    .collect();
+                Arc::make_mut(&mut target.retained).extend(drawn.keys().copied());
+                Arc::make_mut(&mut target.near).insert(column, drawn);
+                twin.frame(target);
+            }
+            9 => {
+                let mut target = twin.target.clone();
+                Arc::make_mut(&mut target.retained).remove(&key);
+                twin.frame(target);
+            }
+            10 if next(8) == 0 => twin.frame(TerrainTarget {
+                centre: ChunkKey::new(next(2) as i32, next(3) as i32 - 1, 0),
+                horizon: 1 + next(2) as i32,
+                ..twin.target.clone()
+            }),
+            _ => twin.settle(),
+        }
+    }
+}
+
+/// One edited column is the only one a replaced target asks to decide again.
+#[test]
+fn a_replaced_target_reports_only_the_columns_it_changes() {
+    let mut twin = Twin::new();
+    for x in -2..=2 {
+        twin.require(ChunkKey::new(0, x, 0), 0..3, 1);
+    }
+    let old = twin.target.clone();
+    assert!(twin.state.retargeted(&old, &old.clone()).is_empty());
+    let mut copied = old.clone();
+    copied.near = Arc::new((*old.near).clone());
+    copied.retained = Arc::new((*old.retained).clone());
+    assert!(twin.state.retargeted(&old, &copied).is_empty());
+    let edited = ChunkKey::new(0, 1, 0);
+    let removed = ChunkKey::new(0, -1, 0);
+    let near = Arc::make_mut(&mut copied.near);
+    near.get_mut(&edited)
+        .unwrap()
+        .insert(SubChunkKey::from_chunk(edited, 2), 2);
+    near.remove(&removed);
+    assert_eq!(
+        twin.state.retargeted(&old, &copied),
+        HashSet::from([edited, removed])
+    );
+}

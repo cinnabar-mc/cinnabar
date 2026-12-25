@@ -201,7 +201,7 @@ fn json_ui_form_release_restores_capture_after_overlay_and_response_delivery() {
         .insert_resource(AutoFly::new(false))
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (
@@ -397,13 +397,13 @@ fn leave_bed_retains_return_until_server_wakes_player() {
     let centre = Vec2::new(point.x(), point.y());
     app.insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .init_resource::<Time<Real>>()
         .init_resource::<Touches>()
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
         .init_resource::<client_state::SemanticInputSnapshot>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .add_systems(
             Update,
             drive_chat_ui_actions.before(client_shell::menu::screen_focus::publish_screen_focus),
@@ -481,8 +481,8 @@ fn touch_resume_returns_capture_after_focus_loss() {
     app.insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(
             Update,
             drive_menu_input.before(client_shell::menu::screen_focus::publish_screen_focus),
@@ -577,10 +577,10 @@ fn sign_finish_retains_return_until_transport_accepts_edit() {
     use ui_engine::test_support::fixture_font;
     let (mut app, window) = focus_app();
     app.add_message::<KeyboardInput>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
-        .insert_resource(UiPresentationResource(
+        .init_resource::<session_world::ClientWorld>()
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(
             Update,
             drive_sign_editor.before(client_shell::menu::screen_focus::publish_screen_focus),
@@ -642,10 +642,10 @@ fn remapped_side_button_inventory_dismissal_returns_capture() {
         .init_resource::<Touches>()
         .add_message::<KeyboardInput>()
         .insert_resource(menu)
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(Update, drive_chat_keyboard_input.before(drive_menu_input))
         .add_systems(
             Update,
@@ -761,8 +761,8 @@ fn explicit_join_keeps_return_authorization_across_loading() {
         app.init_resource::<Touches>()
             .add_message::<KeyboardInput>()
             .insert_resource(menu)
-            .insert_resource(UiPresentationResource(presentation))
-            .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
+            .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
             .add_systems(
                 Update,
                 drive_menu_input.before(client_shell::menu::screen_focus::publish_screen_focus),
@@ -871,7 +871,7 @@ fn data_driven_app() -> (App, Entity) {
     app.add_message::<KeyboardInput>()
         .add_message::<MouseWheel>()
         .add_message::<WindowEvent>()
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (

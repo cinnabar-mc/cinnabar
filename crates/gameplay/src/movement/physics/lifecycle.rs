@@ -7,50 +7,50 @@ impl LocalPhysicsController {
     pub fn deactivate(&mut self) {
         self.prediction_sync.clear();
         self.vehicle.reset();
-        self.sync_state.reset();
-        self.sync_pending.clear();
+        self.posture.sync_state.reset();
+        self.posture.sync_pending.clear();
         self.state = None;
-        self.eye_offset = eye::LocalEyeOffset::default();
-        self.visual_correction = visual_correction::VisualCorrection::default();
-        self.accumulated_seconds = 0.0;
-        self.discard_next_elapsed = false;
+        self.view.eye_offset = eye::LocalEyeOffset::default();
+        self.view.visual_correction = visual_correction::VisualCorrection::default();
+        self.clock.accumulated_seconds = 0.0;
+        self.clock.discard_next_elapsed = false;
         self.skip_travel_pending = false;
-        self.previous_jump_held = false;
-        self.jump_edge_pending = false;
+        self.jump.previous_jump_held = false;
+        self.jump.jump_edge_pending = false;
         self.input_edges = Default::default();
-        self.jump_pulse_pending = false;
-        self.jump_pulse_held = false;
-        self.jump_pulse_scope = None;
-        self.processed_jump_arc_active = false;
-        self.last_world_identity = None;
-        self.sample_history.clear();
+        self.jump.jump_pulse_pending = false;
+        self.jump.jump_pulse_held = false;
+        self.jump.jump_pulse_scope = None;
+        self.jump.processed_jump_arc_active = false;
+        self.retained.last_world_identity = None;
+        self.retained.sample_history.clear();
         self.replayed_speed = None;
-        self.rewind_pending = None;
-        self.controller_history.clear();
-        self.live_climber = None;
-        self.pending_climber = Default::default();
-        self.motion_ticks.clear();
-        self.motion_anchor = self
+        self.retained.rewind_pending = None;
+        self.retained.controller_history.clear();
+        self.posture.live_climber = None;
+        self.posture.pending_climber = Default::default();
+        self.motion.motion_ticks.clear();
+        self.motion.motion_anchor = self
             .state
             .as_ref()
             .map(motion_ticks::CompletedMotionTick::anchor);
         self.server_motions.clear();
-        self.actor_position_pending = None;
-        self.server_ground_pending = None;
-        self.movement_lerp = None;
-        self.network_height = None;
-        self.eased_rotation = None;
-        self.deferred_corrections = Default::default();
-        self.server_control_flags = None;
-        self.live_posture = Default::default();
-        self.server_flags = Default::default();
+        self.corrections.actor_position_pending = None;
+        self.corrections.current_correction = None;
+        self.corrections.server_ground_pending = None;
+        self.easing.movement_lerp = None;
+        self.easing.network_height = None;
+        self.easing.eased_rotation = None;
+        self.corrections.deferred_corrections = Default::default();
+        self.posture.server_control_flags = None;
+        self.posture.live_posture = Default::default();
+        self.posture.server_flags = Default::default();
         self.riptide_pending = None;
         self.boosts.clear();
         self.modes.reset();
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
-        self.anchor_state.reset();
-        self.history = PredictionHistory::new(self.history_capacity)
+        self.retained.history = PredictionHistory::new(self.retained.history_capacity)
             .expect("local physics history capacity is non-zero");
     }
 
@@ -84,50 +84,47 @@ impl LocalPhysicsController {
         state.tick = tick;
         state.on_ground = on_ground;
         self.state = Some(state);
-        self.previous_position = feet;
-        self.eye_offset = eye::LocalEyeOffset::default();
-        self.visual_correction = visual_correction::VisualCorrection::default();
-        self.accumulated_seconds = 0.0;
-        self.discard_next_elapsed = false;
+        self.view.previous_position = feet;
+        self.view.eye_offset = eye::LocalEyeOffset::default();
+        self.view.visual_correction = visual_correction::VisualCorrection::default();
+        self.clock.accumulated_seconds = 0.0;
+        self.clock.discard_next_elapsed = false;
         self.skip_travel_pending = false;
-        self.previous_jump_held = false;
-        self.jump_edge_pending = false;
+        self.jump.previous_jump_held = false;
+        self.jump.jump_edge_pending = false;
         self.input_edges = Default::default();
-        self.jump_pulse_pending = false;
-        self.jump_pulse_held = false;
-        self.jump_pulse_scope = None;
-        self.processed_jump_arc_active = false;
-        self.dropped_tick_count = 0;
-        self.last_world_identity = None;
-        self.sample_history.clear();
+        self.jump.jump_pulse_pending = false;
+        self.jump.jump_pulse_held = false;
+        self.jump.jump_pulse_scope = None;
+        self.jump.processed_jump_arc_active = false;
+        self.clock.dropped_tick_count = 0;
+        self.retained.last_world_identity = None;
+        self.retained.sample_history.clear();
         self.replayed_speed = None;
-        self.rewind_pending = None;
-        self.controller_history.clear();
-        self.live_climber = None;
-        self.pending_climber = Default::default();
-        self.motion_ticks.clear();
-        self.motion_anchor = self
+        self.retained.rewind_pending = None;
+        self.retained.controller_history.clear();
+        self.posture.live_climber = None;
+        self.posture.pending_climber = Default::default();
+        self.motion.motion_ticks.clear();
+        self.motion.motion_anchor = self
             .state
             .as_ref()
             .map(motion_ticks::CompletedMotionTick::anchor);
         self.server_motions.clear();
-        self.server_flags.reset_history();
-        self.actor_position_pending = None;
-        self.server_ground_pending = None;
-        self.movement_lerp = None;
-        self.network_height = Some(movement_lerp::NetworkHeight::new(network_position[1]));
-        self.eased_rotation = None;
-        self.deferred_corrections = Default::default();
+        self.posture.server_flags.reset_history();
+        self.corrections.actor_position_pending = None;
+        self.corrections.current_correction = None;
+        self.corrections.server_ground_pending = None;
+        self.easing.movement_lerp = None;
+        self.easing.network_height = Some(movement_lerp::NetworkHeight::new(network_position[1]));
+        self.easing.eased_rotation = None;
+        self.corrections.deferred_corrections = Default::default();
         self.modes.reset();
-        self.live_posture = Default::default();
+        self.posture.live_posture = Default::default();
         self.riptide_pending = None;
         self.last_environment = sim::MovementEnvironment::default();
         self.dimension_waiting = false;
-        // Every hard anchor starts a fresh bounded probe epoch: the new
-        // position is probed before its first simulated tick, and any prior
-        // failure budget or frozen embedded-anchor hold is replaced.
-        self.anchor_state.note_hard_anchor();
-        self.history = PredictionHistory::new(self.history_capacity)
+        self.retained.history = PredictionHistory::new(self.retained.history_capacity)
             .expect("local physics history capacity is non-zero");
     }
 }

@@ -23,6 +23,7 @@ mod banner;
 mod block_items;
 pub(crate) use block_items::with_block_items;
 mod components;
+mod contents;
 mod digger;
 mod display;
 mod equipment;
@@ -44,9 +45,13 @@ mod registry_properties;
 mod user_data;
 
 pub use armor_trim::{CustomArmorTrim, TRIMMABLE_ARMORS_TAG};
-pub use attack::{ItemAttackCooldown, ItemAttackTiming, KineticWeaponTiming};
+pub use attack::{
+    ItemAttackCooldown, ItemAttackTiming, ItemCooldownEvent, KineticWeaponTiming, cooldown_category,
+};
 pub use banner::{item_banner_patterns, item_banner_type};
 pub use components::{FoodProperties, ItemComponents, ItemUseCooldown};
+use contents::item_contents;
+pub use contents::{ContainedItem, ContainedItems};
 pub use digger::{DiggerBlock, DiggerSpeed, DiggerStates, ItemDigger};
 pub use display::{
     ItemBook, ItemDisplay, MAX_BOOK_PAGES, item_book, item_bundle_id, item_display,
@@ -109,7 +114,7 @@ const EMPTY_NBT_DIGEST: [u8; 32] = [
     0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NetworkItemStack {
     pub network_id: i32,
     pub metadata: u32,
@@ -682,15 +687,16 @@ pub(crate) fn normalize_item_registry(
             ItemDataItemVersion::None => ItemRegistryVersion::None,
             ItemDataItemVersion::Unknown(value) => ItemRegistryVersion::Unknown(value),
         };
+        let identifier: Arc<str> = Arc::from(item.item_name.to_string_lossy());
         let canonical_empty_component_data =
-            component_bytes == registry_properties::CANONICAL_EMPTY_COMPONENT_DATA;
+            registry_properties::is_empty_root_compound(&component_bytes);
         let negotiated_max_stack_size = if matches!(version, ItemRegistryVersion::Unknown(_)) {
             None
         } else {
             registry_properties::negotiated_max_stack_size(&component_bytes)
         };
         let entry = ItemRegistryEntry {
-            identifier: Arc::from(item.item_name.to_string_lossy()),
+            identifier,
             network_id,
             component_based: item.is_component_based,
             version,
