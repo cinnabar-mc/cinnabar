@@ -87,6 +87,8 @@ pub struct Output {
     pub ids: crate::IdMaps,
     pub block_ids: Option<Vec<i32>>,
     pub options_warning: Option<String>,
+    /// Which dimensions, in [`JavaDimension::ALL`] order, share the translated folder. `None`
+    /// when they were not compared, so the output serves only the dimension it was built for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matching_dimensions: Option<[bool; JavaDimension::ALL.len()]>,
 }

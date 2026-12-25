@@ -76,6 +76,7 @@ impl Plugin for ShaderPackInputsPlugin {
                     publish_dimension
                         .after_ignore_deferred(update_atmosphere_frame)
                         .run_if(shader_work_pending.and_then(requested_pack_failed)),
+                    reset_dimension.run_if(dimension_outlived_request),
                     publish_actor_ids.run_if(shader_work_pending.and_then(actor_ids_published)),
                     mesh_like_java_for_shader_packs
                         .run_if(shader_work_pending.and_then(java_meshing_may_change)),
@@ -133,6 +134,21 @@ fn publish_dimension(client_world: Res<ClientWorld>, mut inputs: ResMut<ShaderPa
     if inputs.dimension != dimension {
         inputs.dimension = dimension;
     }
+}
+
+/// Whether shaders are off but the dimension retained for their last pack remains.
+fn dimension_outlived_request(
+    request: Option<Res<ShaderPackRequest>>,
+    inputs: Res<ShaderPackFrameInputs>,
+) -> bool {
+    inputs.dimension != ShaderPackFrameInputs::default().dimension
+        && request.is_none_or(|request| request.pack.is_none())
+}
+
+/// Forgets the retained dimension once, so a pack enabled later never builds for a world the
+/// player already left.
+fn reset_dimension(mut inputs: ResMut<ShaderPackFrameInputs>) {
+    inputs.dimension = ShaderPackFrameInputs::default().dimension;
 }
 
 /// Actor ids follow a loaded pack's maps, and clear once after it unloads.

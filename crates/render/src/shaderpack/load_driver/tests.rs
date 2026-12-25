@@ -83,6 +83,30 @@ fn replace_job_receiver(world: &mut World) -> mpsc::Sender<LoadResult> {
     send
 }
 
+/// Finishes the running build with `result` in place of its worker's.
+fn settle(world: &mut World, result: LoadResult) {
+    assert!(replace_job_receiver(world).send(result).is_ok());
+    drive(world);
+}
+
+/// A successful build that serves `dimensions`.
+fn built(dimensions: [bool; 3]) -> LoadResult {
+    let gpu = install_fixture_gpu(&mut World::new());
+    Ok(BuiltPack { gpu, dimensions })
+}
+
+fn worker(world: &World) -> Option<Arc<LoadProgress>> {
+    let job = world.resource::<Loader>().job.as_ref();
+    job.map(|job| Arc::clone(&job.progress))
+}
+
+/// Publishes vanilla textures told apart by `identity`.
+fn publish_textures(world: &mut World, identity: u8) {
+    world.insert_resource(
+        AtmosphereTextureAssets::default().with_skyboxes(Default::default(), [identity; 32]),
+    );
+}
+
 #[test]
 fn a_worker_that_exits_without_a_result_fails_its_load() {
     let (mut world, send) = running();
@@ -97,13 +121,7 @@ fn a_worker_that_exits_without_a_result_fails_its_load() {
 #[test]
 fn off_cancels_a_running_load_without_waiting_for_its_worker() {
     let (mut world, _send) = running();
-    let worker = world
-        .resource::<Loader>()
-        .job
-        .as_ref()
-        .unwrap()
-        .progress
-        .clone();
+    let worker = worker(&world).unwrap();
     world.resource_mut::<ShaderPackRequest>().pack = None;
     drive(&mut world);
     assert!(worker.is_cancelled());
@@ -159,13 +177,7 @@ fn returning_to_a_loaded_shader_dimension_reuses_its_gpu_pack() {
     let revision = world.resource::<ShaderPackLoadProgress>().revision();
 
     switch_dimension(&mut world, 1);
-    let worker = world
-        .resource::<Loader>()
-        .job
-        .as_ref()
-        .unwrap()
-        .progress
-        .clone();
+    let worker = worker(&world).unwrap();
     assert!(Arc::ptr_eq(shown(&world), &overworld));
     assert!(!world.resource::<ShaderPackLoadProgress>().is_loading());
     switch_dimension(&mut world, 0);
@@ -216,35 +228,54 @@ fn returning_to_a_loaded_shader_dimension_reuses_its_gpu_pack() {
 fn shader_dimension_failures_restore_vanilla_and_can_recover_in_another_dimension() {
     let (mut world, send) = running();
     complete_overworld(&mut world, send, [true, false, false]);
-    let overworld = shown(&world).clone();
     let revision = world.resource::<ShaderPackLoadProgress>().revision();
+    let failed = Some((PACK.into(), "bad Nether program".into()));
 
     switch_dimension(&mut world, 1);
-    assert!(
-        replace_job_receiver(&mut world)
-            .send(Err("bad Nether program".into()))
-            .is_ok()
-    );
-    drive(&mut world);
-    assert_eq!(
-        failure(&world),
-        Some((PACK.into(), "bad Nether program".into()))
-    );
+    settle(&mut world, Err("bad Nether program".into()));
+    assert_eq!(failure(&world), failed);
     assert!(world.resource::<LoadedShaderPack>().0.is_none());
     assert!(world.resource::<ShaderPackWarnings>().0.is_empty());
 
     switch_dimension(&mut world, 0);
-    assert!(Arc::ptr_eq(shown(&world), &overworld));
+    assert_eq!(failure(&world), failed, "Vanilla draws until the rebuild");
+    settle(&mut world, built([true, false, false]));
     assert!(world.resource::<ShaderPackStatus>().is_ready());
+    let overworld = shown(&world).clone();
+
     switch_dimension(&mut world, 1);
-    assert_eq!(
-        failure(&world),
-        Some((PACK.into(), "bad Nether program".into()))
+    assert!(
+        worker(&world).is_some(),
+        "the failed dimension builds again"
     );
-    assert!(world.resource::<Loader>().job.is_none());
+    assert!(Arc::ptr_eq(shown(&world), &overworld));
+    settle(&mut world, built([false, true, false]));
+    assert!(world.resource::<ShaderPackStatus>().is_ready());
     assert_eq!(
         world.resource::<ShaderPackLoadProgress>().revision(),
         revision
+    );
+}
+
+/// A build can fail for want of the memory idle packs hold, so none may outlive its failure.
+#[test]
+fn a_failed_dimension_build_frees_every_cached_pack_and_waits_for_the_next_switch() {
+    let (mut world, send) = running();
+    complete_overworld(&mut world, send, [true, false, false]);
+    let overworld = Arc::downgrade(shown(&world));
+    switch_dimension(&mut world, 2);
+    settle(&mut world, built([false, false, true]));
+    let end = Arc::downgrade(shown(&world));
+    assert!(overworld.upgrade().is_some());
+
+    switch_dimension(&mut world, 1);
+    settle(&mut world, Err("out of memory".into()));
+    assert!(overworld.upgrade().is_none());
+    assert!(end.upgrade().is_none());
+    drive(&mut world);
+    assert!(
+        worker(&world).is_none(),
+        "a failure must not retry in place"
     );
 }
 
@@ -261,13 +292,7 @@ fn shader_dimension_cache_expires_with_pack_options_revision_or_off() {
         complete_overworld(&mut world, send, [true, false, true]);
         let revision = world.resource::<ShaderPackLoadProgress>().revision();
         switch_dimension(&mut world, 1);
-        let worker = world
-            .resource::<Loader>()
-            .job
-            .as_ref()
-            .unwrap()
-            .progress
-            .clone();
+        let worker = worker(&world).unwrap();
 
         update(&mut world.resource_mut::<ShaderPackRequest>());
         switch_dimension(&mut world, 2);
@@ -289,6 +314,41 @@ fn shader_dimension_cache_expires_with_pack_options_revision_or_off() {
             assert!(!progress.is_loading());
         }
     }
+}
+
+/// Packs hold the vanilla textures they were built with, so no cached or running build may
+/// outlive a change to them.
+#[test]
+fn new_vanilla_textures_drop_cached_dimensions_and_restart_a_running_build() {
+    let (mut world, _running) = running();
+    install_fixture_gpu(&mut world);
+    let stale = worker(&world).unwrap();
+    publish_textures(&mut world, 1);
+    drive(&mut world);
+    assert!(stale.is_cancelled());
+    assert!(worker(&world).is_some_and(|worker| !worker.is_cancelled()));
+    assert!(world.resource::<ShaderPackLoadProgress>().is_loading());
+    settle(&mut world, built([true, false, true]));
+    let overworld = shown(&world).clone();
+    let revision = world.resource::<ShaderPackLoadProgress>().revision();
+
+    publish_textures(&mut world, 2);
+    drive(&mut world);
+    assert!(worker(&world).is_none(), "the shown pack is not rebuilt");
+    assert!(Arc::ptr_eq(shown(&world), &overworld));
+
+    switch_dimension(&mut world, 2);
+    let stale = worker(&world).expect("the alias builds with the new textures");
+    publish_textures(&mut world, 3);
+    drive(&mut world);
+    assert!(stale.is_cancelled());
+    assert!(worker(&world).is_some_and(|worker| !worker.is_cancelled()));
+    assert!(Arc::ptr_eq(shown(&world), &overworld));
+    assert_eq!(
+        world.resource::<ShaderPackLoadProgress>().revision(),
+        revision,
+        "dimension builds stay silent"
+    );
 }
 
 #[test]

@@ -1,8 +1,7 @@
 use super::*;
 
-/// Shader-only sampling follows the request, including before a pack becomes ready.
-#[test]
-fn world_sampling_stops_when_shaders_are_off() {
+/// The inputs plugin with every resource sampling reads, no world and no requested pack.
+fn inputs_app() -> App {
     let mut app = App::new();
     app.init_resource::<WorldClock>()
         .init_resource::<Time<Real>>()
@@ -19,6 +18,26 @@ fn world_sampling_stops_when_shaders_are_off() {
         )))
         .add_plugins(ShaderPackInputsPlugin)
         .insert_resource(FrameTimeCounterPin(Some(17.0)));
+    app
+}
+
+/// An empty world in `dimension`.
+fn stream_in(dimension: SkyKind) -> WorldStream {
+    WorldStream::new(protocol::WorldBootstrap {
+        local_player_unique_id: 1,
+        local_player_runtime_id: 1,
+        dimension: dimension as i32,
+        player_position: [0.0; 3],
+        world_spawn_position: [0; 3],
+        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
+        block_network_ids_are_hashes: false,
+    })
+}
+
+/// Shader-only sampling follows the request, including before a pack becomes ready.
+#[test]
+fn world_sampling_stops_when_shaders_are_off() {
+    let mut app = inputs_app();
     app.update();
     assert_eq!(
         app.world()
@@ -48,43 +67,15 @@ fn world_sampling_stops_when_shaders_are_off() {
 /// A failed pack renders Vanilla and keeps the active dimension available to the loader.
 #[test]
 fn failed_packs_track_only_the_dimension() {
-    let mut app = App::new();
-    app.init_resource::<WorldClock>()
-        .init_resource::<Time<Real>>()
-        .init_resource::<AtmosphereFrame>()
-        .init_resource::<WorldLighting>()
-        .init_resource::<CameraMediumState>()
-        .init_resource::<VisionEffects>()
-        .init_resource::<ClientWorld>()
-        .init_resource::<ActorRenderFrame>()
-        .insert_resource(ShaderPackRequest {
-            pack: Some("Dusk.zip".into()),
-            ..Default::default()
-        })
-        .insert_resource(ShaderPackStatus::Failed {
-            pack: "Dusk.zip".into(),
-            reason: "broken".into(),
-        })
-        .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
-        .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
-            1,
-        )))
-        .add_plugins(ShaderPackInputsPlugin)
-        .insert_resource(FrameTimeCounterPin(Some(17.0)));
-    let stream = |dimension: SkyKind| {
-        WorldStream::new(protocol::WorldBootstrap {
-            local_player_unique_id: 1,
-            local_player_runtime_id: 1,
-            dimension: dimension as i32,
-            player_position: [0.0; 3],
-            world_spawn_position: [0; 3],
-            air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
-            block_network_ids_are_hashes: false,
-        })
-    };
+    let mut app = inputs_app();
+    app.world_mut().resource_mut::<ShaderPackRequest>().pack = Some("Dusk.zip".into());
+    app.insert_resource(ShaderPackStatus::Failed {
+        pack: "Dusk.zip".into(),
+        reason: "broken".into(),
+    });
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .set_stream(stream(SkyKind::Nether));
+        .set_stream(stream_in(SkyKind::Nether));
     app.update();
     let inputs = app.world().resource::<ShaderPackFrameInputs>();
     assert_eq!(inputs.frame_time_counter, None, "no full sampling");
@@ -112,7 +103,7 @@ fn failed_packs_track_only_the_dimension() {
     }
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .set_stream(stream(SkyKind::End));
+        .set_stream(stream_in(SkyKind::End));
     app.update();
     assert_eq!(
         app.world().resource::<ShaderPackFrameInputs>().dimension,
@@ -136,6 +127,32 @@ fn failed_packs_track_only_the_dimension() {
             .resource::<ShaderPackFrameInputs>()
             .frame_time_counter,
         Some(23.0)
+    );
+}
+
+/// A pack enabled from the menu must not build for the world shaders were last on in.
+#[test]
+fn turning_shaders_off_forgets_the_retained_dimension() {
+    let mut app = inputs_app();
+    let request = |app: &mut App, pack: Option<&str>| {
+        app.world_mut().resource_mut::<ShaderPackRequest>().pack = pack.map(Into::into);
+        app.update();
+        app.world().resource::<ShaderPackFrameInputs>().dimension
+    };
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream_in(SkyKind::Nether));
+    assert_eq!(request(&mut app, Some("Dusk.zip")), SkyKind::Nether as i32);
+    request(&mut app, None);
+
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream_in(SkyKind::Overworld));
+    app.update();
+    drop(app.world_mut().resource_mut::<ClientWorld>().end_session());
+    assert_eq!(
+        request(&mut app, Some("Dusk.zip")),
+        SkyKind::Overworld as i32
     );
 }
 

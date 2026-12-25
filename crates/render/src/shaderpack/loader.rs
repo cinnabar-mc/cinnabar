@@ -272,6 +272,7 @@ fn check_cancelled(progress: &LoadProgress) -> Result<(), String> {
     }
 }
 
+/// A finished build with the built-in dimensions, in `JavaDimension::ALL` order, it serves.
 pub(super) struct BuiltPack {
     pub(super) gpu: PackGpu,
     pub(super) dimensions: [bool; assets::facts::java_mapping::JavaDimension::ALL.len()],

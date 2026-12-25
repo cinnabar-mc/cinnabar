@@ -10,9 +10,12 @@ use bevy::{
     prelude::*,
     render::renderer::{RenderAdapter, RenderDevice, RenderQueue},
 };
-use render_scene::shaderpack::{
-    LoadProgress, ShaderPackFarTerrain, ShaderPackFrameInputs, ShaderPackLoadProgress,
-    ShaderPackRequest, ShaderPackSettledRevision, ShaderPackStatus, ShaderPackWarnings,
+use render_scene::{
+    AtmosphereTextureAssets,
+    shaderpack::{
+        LoadProgress, ShaderPackFarTerrain, ShaderPackFrameInputs, ShaderPackLoadProgress,
+        ShaderPackRequest, ShaderPackSettledRevision, ShaderPackStatus, ShaderPackWarnings,
+    },
 };
 use std::{
     path::{Path, PathBuf},
@@ -20,14 +23,14 @@ use std::{
 };
 
 type LoadResult = Result<BuiltPack, String>;
-type CachedResult = Result<Arc<PackGpu>, String>;
 
 #[derive(Resource, Default)]
 pub(super) struct Loader {
     key: Option<PackKey>,
+    textures: Option<[u8; 32]>, // identity of the vanilla textures baked into the cache and job
     dimension: Option<usize>,
-    cache: [Option<CachedResult>; JavaDimension::ALL.len()],
-    foreground: bool,
+    cache: [Option<Arc<PackGpu>>; JavaDimension::ALL.len()],
+    foreground: bool, // the player asked for this load, so it reports progress
     job: Option<LoadJob>,
 }
 
@@ -61,9 +64,10 @@ impl Loader {
         self.key.is_some()
     }
 
+    /// Forgets a pack the renderer rejected in every dimension that shares it.
     pub(super) fn evict(&mut self, failed: &Arc<PackGpu>) {
         for entry in &mut self.cache {
-            if matches!(entry, Some(Ok(pack)) if Arc::ptr_eq(pack, failed)) {
+            if entry.as_ref().is_some_and(|pack| Arc::ptr_eq(pack, failed)) {
                 *entry = None;
             }
         }
@@ -75,13 +79,23 @@ impl Loader {
         }
     }
 
-    fn cache_result(&mut self, dimension: usize, path: &Path, outcome: LoadResult) -> CachedResult {
+    /// Cancels a running build so the current dimension is looked up or built again.
+    fn restart_job(&mut self, progress: &mut ResMut<ShaderPackLoadProgress>) {
+        if self.job.is_some() {
+            self.retire_job(progress);
+            self.dimension = None;
+        }
+    }
+
+    /// Shares a build with every dimension it serves. A failure may be temporary, so it frees
+    /// the idle packs and leaves its dimension to build again on the next switch to it.
+    fn cache_result(&mut self, path: &Path, outcome: LoadResult) -> Result<Arc<PackGpu>, String> {
         match outcome {
             Ok(BuiltPack { gpu, dimensions }) => {
                 let pack = Arc::new(gpu);
                 for (entry, matches) in self.cache.iter_mut().zip(dimensions) {
                     if matches {
-                        *entry = Some(Ok(Arc::clone(&pack)));
+                        *entry = Some(Arc::clone(&pack));
                     }
                 }
                 Ok(pack)
@@ -92,7 +106,7 @@ impl Loader {
                     pack = %path.display(),
                     "shader pack unavailable, rendering Vanilla: {reason}"
                 );
-                self.cache[dimension] = Some(Err(reason.clone()));
+                self.cache = default();
                 Err(reason)
             }
         }
@@ -106,7 +120,8 @@ type MainWorldGpu<'w> = (
 );
 
 /// Keeps the shown pack drawing while it reloads or another dimension builds. Each worker
-/// captures the current vanilla textures for its pack's `minecraft:` references at launch.
+/// captures the current vanilla textures for its pack's `minecraft:` references at launch, so
+/// new textures drop the cached packs and restart a running build.
 #[expect(
     clippy::too_many_arguments,
     reason = "a Bevy system reading each resource the load starts from and publishes to"
@@ -122,9 +137,10 @@ pub(super) fn drive_loader(
     mut progress: ResMut<ShaderPackLoadProgress>,
     mut loader: ResMut<Loader>,
     gpu: MainWorldGpu,
-    atmosphere: Option<Res<render_scene::AtmosphereTextureAssets>>,
+    atmosphere: Option<Res<AtmosphereTextureAssets>>,
     compiler: Option<Res<render_scene::shaderpack::ShaderPackCompilerExecutable>>,
 ) {
+    let textures = atmosphere.as_deref().map(AtmosphereTextureAssets::identity);
     let same_request = loader
         .key
         .as_ref()
@@ -137,6 +153,7 @@ pub(super) fn drive_loader(
                 options: request.options.clone(),
                 revision: request.revision,
             }),
+            textures,
             foreground: true,
             ..default()
         };
@@ -153,6 +170,10 @@ pub(super) fn drive_loader(
                     .map_or(ShaderPackStatus::Idle, ShaderPackStatus::Loading),
             );
         }
+    } else if loader.textures != textures {
+        loader.textures = textures;
+        loader.cache = default();
+        loader.restart_job(&mut progress);
     }
 
     let Some(path) = request.pack.as_ref() else {
@@ -176,15 +197,12 @@ pub(super) fn drive_loader(
             Err(mpsc::TryRecvError::Disconnected) => Err("the load worker stopped".to_owned()),
         };
         loader.retire_job(&mut progress);
-        loader.cache_result(dimension, path, result)
+        loader.cache_result(path, result)
     } else {
-        if loader.job.is_some() {
-            loader.retire_job(&mut progress);
-            loader.dimension = None;
-        }
-        if let Some(outcome) = loader.cache[dimension].clone() {
+        loader.restart_job(&mut progress);
+        if let Some(pack) = loader.cache[dimension].clone() {
             loader.dimension = Some(dimension);
-            outcome
+            Ok(pack)
         } else {
             let (Some(device), Some(queue), Some(adapter)) = gpu else {
                 return;
@@ -220,7 +238,7 @@ pub(super) fn drive_loader(
                     if loader.foreground {
                         progress.finish();
                     }
-                    loader.cache_result(dimension, path, Err(reason))
+                    loader.cache_result(path, Err(reason))
                 }
             }
         }
@@ -265,7 +283,7 @@ fn start_job(
     request: &ShaderPackRequest,
     dimension: &'static str,
     gpu: GpuContext,
-    atmosphere: Option<&render_scene::AtmosphereTextureAssets>,
+    atmosphere: Option<&AtmosphereTextureAssets>,
     compiler: Option<&render_scene::shaderpack::ShaderPackCompilerExecutable>,
     progress: Arc<LoadProgress>,
 ) -> Result<LoadJob, String> {
