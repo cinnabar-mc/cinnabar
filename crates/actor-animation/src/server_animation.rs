@@ -257,9 +257,7 @@ pub(super) fn select(
             } else {
                 None
             };
-            if let Some(next) = transition
-                && budget.take_transition()
-            {
+            if let Some(next) = transition {
                 let target = controller
                     .definitions
                     .iter()

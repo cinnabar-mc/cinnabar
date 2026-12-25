@@ -12,12 +12,10 @@ acceptance evidence; the [workspace map](docs/architecture/workspace.md) explain
 - Keep provisional behavior and missing evidence explicitly incomplete. `Open:` marks behavior,
   acceptance or evidence that is still incomplete. A merged PR, passing unit test or refactor does
   not by itself close a parity or performance gate.
-- Keep each phase requirement ID consistent with the completion ledger. The architecture check
-  requires each ID exactly once in its owning phase below and once in the ledger, whose header
-  explains its fields.
+- The architecture check requires each phase requirement ID exactly once in its owning phase below
+  and once in the completion ledger, whose header explains its fields.
 - `tools/architecture/policy.toml` caps this file's size: shorten or replace text to make room, and
-  add no PR diary or second changelog. [AGENTS.md](AGENTS.md) covers PR titles, labels and where
-  internal research goes.
+  add no PR diary or second changelog.
 
 ## Current priorities
 
@@ -26,20 +24,18 @@ acceptance evidence; the [workspace map](docs/architecture/workspace.md) explain
    amethyst-cluster twin; their retail rendering and interaction acceptance is incomplete. Brittle
    ice still needs a movement parity check.
 2. Qualify frame pacing, streaming, joining and retained memory on the reference hardware.
-   - Queue depths, frame-rate caps, input admission and Metal and DX12 GPU admission are
-     implemented; Vulkan has no GPU admission. Open on hardware: displayed cadence, input latency,
-     surface-reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence.
-   - The performance report and Video settings name a driver or display holding frames at the
-     refresh rate with VSync off. Detection is untested on hardware.
+   - Vulkan has no GPU admission, unlike Metal and DX12. Open on hardware: displayed cadence, input
+     latency, surface-reconfiguration stalls, macOS automatic VRR and fullscreen VSync-off cadence.
+   - Detecting a driver or display that holds frames at the refresh rate with VSync off is untested
+     on hardware.
    - Windowed DX12 with VSync off still hitches while DXGI holds the swap chain's latency handle.
      The cause is unconfirmed: PresentMon must show whether Windows or the GPU retired the two
      preceding presents late.
    - The frame-time effect of acquiring swap chain textures after frame preparation is unmeasured on
      Windows DX12, Vulkan and Metal hardware.
-   - `devtool startup` measures launch milestones with warm and cold driver caches and carriers.
-     Open: the effect of DX12's persistent shader bytecode on Windows hardware, other persistent
-     built-in shader caches, background compilation of remaining world pipelines and release
-     hardware qualification.
+   - Open for launch (`devtool startup`): the effect of DX12's persistent shader bytecode on Windows
+     hardware, other persistent built-in shader caches, background compilation of remaining world
+     pipelines and release hardware qualification.
 3. Verify complete session and input paths across supported platforms.
 4. Simplify existing subsystem ownership without adding unnecessary crates or adapter layers.
 
@@ -70,10 +66,9 @@ edits, moving the free camera by touch, opening and exporting on mobile, and dev
 
 ## Phase 1 — Core service
 
-The Go core and local stream boundary are implemented. The core owns authentication, encryption and
-upstream transports; Rust owns client behavior. Changes need current protocol conformance, bounded
-framing and lifecycle coverage. The pinned target comes from [the target
-manifest](assets/bedrock-target.json).
+The Go core owns authentication, encryption and upstream transports; Rust owns client behavior.
+Changes need current protocol conformance, bounded framing and lifecycle coverage. The pinned target
+comes from [the target manifest](assets/bedrock-target.json).
 
 - Batch intake has no packet-count cap. Open: live replay seek/teleport qualification and
   version-matched native batch-size acceptance.
@@ -91,36 +86,31 @@ manifest](assets/bedrock-target.json).
   catalog and needs current-version acceptance. Brittle ice, ice balls, ice crystals and icicles
   keep missing-item presentation until their pack routes are verified.
 - Open: live Windows acceptance of recovering invalid saved tokens through device sign-in.
-- Login claims report a compatible platform, hardware model and stable install ID. Linux claims
-  Windows desktop because Lifeboat rejects its Linux device claim; live Linux authentication through
-  StartGame is verified. Open: Linux full-client rendering and acceptance on other servers, native
-  Windows device authentication and other platform registrations (Xbox sign-in still uses the
-  Android OAuth registration), and live acceptance of native device claims across platforms.
-- Offline logins derive a stable UUID from the install device and persona spelling. Unusable
-  profiles stay ephemeral and earlier random UUIDs are not recovered. Open: rendered pause-menu
-  reconnect acceptance.
+- Linux login claims Windows desktop because Lifeboat rejects its Linux device claim; live Linux
+  authentication through StartGame is verified. Open: Linux full-client rendering and acceptance on
+  other servers, native Windows device authentication and other platform registrations (Xbox sign-in
+  still uses the Android OAuth registration), and live acceptance of native device claims across
+  platforms.
+- Offline logins: unusable profiles stay ephemeral and earlier random UUIDs are not recovered. Open:
+  rendered pause-menu reconnect acceptance.
 
 ## Phase 2 — World rendering
 
-Implemented: [terrain meshing](crates/meshing/src/lib.rs), [packed biome
-storage](crates/world/src/biome.rs), [biome tint preparation](crates/meshing/src/biome.rs), and
-[cloud](crates/render/src/cloud_render.rs) and [weather](crates/render/src/weather_render.rs)
+Implemented: terrain meshing, packed biome storage, biome tint preparation, and cloud and weather
 rendering.
 
-Render Resolution and Video presets sized by `HardwareTier` are implemented. Incomplete:
+Render Resolution and `HardwareTier`-sized Video presets, incomplete:
 
 - The tier budgets, the 50% floor and upscaling cost need frame-time and image checks on Low and Mid
   hardware, including fullscreen transitions and moves between displays. Preset sizes need
   frame-time and memory captures on Low, Mid and High hardware.
-- Dynamic Resolution is an opt-in option of the native Vanilla renderer with no Bedrock parity
-  claim. Missing hardware captures: the hitch of each step, HUD sharpness on the first step from
-  100%, and 5-minute GPU-bound and CPU-bound stability on DX12, Vulkan, Metal and one Android device
-  at 1x and 2x MSAA. iOS GPU timing is unverified.
+- Dynamic Resolution (opt-in, Vanilla renderer only, no Bedrock parity claim), missing hardware
+  captures: the hitch of each step, HUD sharpness on the first step from 100%, and 5-minute
+  GPU-bound and CPU-bound stability on DX12, Vulkan, Metal and one Android device at 1x and 2x MSAA.
+  iOS GPU timing is unverified.
 - Displayed surface recovery on Vulkan, DX12 and Wayland, oversized native-window resize,
   displayed-frame pacing and complete resize/platform acceptance.
-- Entity Distance hides far non-player entities and dropped items without affecting picks, hitboxes
-  or ticks; while a mod may outline actors, only dropped items follow it. Frame-time captures in a
-  mob farm are outstanding.
+- Entity Distance: frame-time captures in a mob farm are outstanding.
 
 ### Terrain, materials and biome acceptance
 
@@ -133,13 +123,11 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   terrain byte budget or page capacity (incomplete). They are dropped and their set draws colour
   only; that budget is an implementation limit, not a verified native one. No renderer reads
   these layers yet.
-- [ ] Render stencil state. Entity materials carry the complete stencil fields, but scene depth has
-  no stencil aspect, so tests and writes are not drawn. The stencil rows close only with a
-  stencil-capable scene depth target.
+- [ ] Render stencil state. Entity materials carry the stencil fields, but tests and writes are not
+  drawn; the stencil rows need a stencil-capable scene depth target.
 - [ ] Capture material performance. The join, streaming and frame-budget gates in
-  `docs/agents/live-testing.md` need release captures on the reference M3 Pro and low-end laptop
-  (pinned 30-player replay, three 120 s runs, cold and warm caches, Tracy with GPU timestamps); none
-  exists yet.
+  `docs/agents/live-testing.md` need release captures on the reference M3 Pro and low-end laptop;
+  none exists yet.
 - [ ] Close the opaque texture slice with matched native views, full-view remesh qualification, and
   fresh combined memory and steady-CPU measurements, plus furnace, blast furnace and smoker native
   visual comparison and runtime replacement-pack acceptance.
@@ -239,10 +227,10 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   fixed full brightness; model quads carry no fixed light, so only the first layer draws. Placed
   eyeblossoms and pitcher plants have no side-by-side native render yet.
 - [ ] Close all fixed slab/stair gallery poses with matched native views and a clean
-  mutation-to-visible/performance run. Isolate backend/presentation faults from geometry; do not
-  mask them with speculative renderer changes.
+  mutation-to-visible/performance run. Do not mask backend/presentation faults with speculative
+  renderer changes.
 - [ ] Close vine attachment-mask, neighbour, connectivity and texture/UV acceptance. Adjudicate glow
-  lichen and sculk vein separately rather than assuming identical rules.
+  lichen and sculk vein separately.
 - [ ] Close the exhaustive residual-family inventory for the pinned target. Every non-air state
   needs an authoritative accepted visual, with zero diagnostic/provisional-fallback counters and
   current resource-cost evidence. Open: leaf litter's matched native visual and replacement-pack
@@ -291,15 +279,14 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
 
 ### Lighting, atmosphere and publication
 
-- Terrain, far terrain, terrain markers, actors, dropped items and block entities read encoded fog
-  prepared once per atmosphere upload. Open: matched-output GPU timing, Metal acceptance, encoded
-  attachment output and material specialization.
-- Chunk occlusion culling is on by default. Indirect draws, Hi-Z cost calibration and opt-in Vulkan
-  raster occlusion (`CINNABAR_TERRAIN_RASTER_OCCLUSION=1`) are implemented. Open: DX12 hardware
-  frame-time and visual acceptance, matched-output frame-time and movement qualification, and
-  hardware cost calibration. Raster occlusion stays off by default pending hardware acceptance.
-- Terrain sections wholly past opaque fog over a flat fog-colour backdrop are not drawn. Matched
-  live captures and frame-time measurements are pending.
+- Shared encoded fog, open: matched-output GPU timing, Metal acceptance, encoded attachment output
+  and material specialization.
+- Chunk occlusion culling and indirect draws, open: DX12 hardware frame-time and visual acceptance,
+  matched-output frame-time and movement qualification, and hardware cost calibration. Vulkan raster
+  occlusion (`CINNABAR_TERRAIN_RASTER_OCCLUSION=1`) stays off by default pending hardware
+  acceptance.
+- Skipping terrain sections wholly past opaque fog: matched live captures and frame-time
+  measurements are pending.
 - Open: matched-scene encoding-time and target-GPU qualification of coalesced sorted water draws.
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud acceptance,
   together with the remaining terrain publication and remesh qualification.
@@ -331,12 +318,11 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   - On a cold first column, the one-shot loading completion can be sent after the recovery interval
     while presentation and movement wait for terrain. A stalled writer or reader can still
     initialize early. This timing is provisional and unverified.
-  - Sparse startup completes without a publisher update once decoded, streamed and rendered work
-    drains; empty-world initialization is verified. Open: complete server-form and gameplay
-    acceptance.
+  - Sparse startup without a publisher update is verified only for an empty world. Open: complete
+    server-form and gameplay acceptance.
   - Native low-memory recovery acceptance for failed terrain generations remains open.
-- [ ] Close far-terrain hardware and visual acceptance. The planned code is complete and Off by
-  default; no capture or profile exists yet.
+- [ ] Close far-terrain hardware and visual acceptance. It is Off by default; no capture or profile
+  exists yet.
   - Required: owner-approved captures of transitions, both layers and End islands; on/off profiles
     at 32+ chunks with quad counts, frame cost and tier budgets on UHD 620 and Metal; a flight at
     128 blocks per second without a hitch; a retail comparison in the Overworld and the End; and a
@@ -377,18 +363,15 @@ architecture](docs/architecture/chunk-pipeline.md).
 
 ## Phase 3 — Movement and the local player
 
-Implemented: [movement, collision and prediction](crates/sim/src/lib.rs), [semantic
-input](crates/input/src/lib.rs) and the [client interaction
-adapters](crates/client-interaction/src/lib.rs).
+Implemented: movement, collision and prediction, semantic input and the client interaction adapters.
 
 - [ ] `P3-MOVEMENT` — Close movement, collision, prediction/correction and live-server acceptance
   for the pinned target.
 - [ ] `P3.4-INPUT-CAMERA` — Close semantic input, camera and device-specific behavior. Touch remains
-  open even when an owner-deprioritized touch witness does not gate a narrower scenario verdict.
+  open even where a narrower scenario verdict does not require it.
 
 Inherited movement acceptance covers sprint/double-tap/toggle timing, forced sneak/crawl, mode
-entry/exit, flight, swimming/gliding, liquid correction and scaffolding descent. Reconcile each case
-with current code and evidence before calling it missing.
+entry/exit, flight, swimming/gliding, liquid correction and scaffolding descent.
 
 Evidence so far: local physics replays one recorded 1.26.70 session with identical positions, deltas
 and move vectors, covering flat walking and sprinting, sneaking, low openings, ledges, still water,
@@ -402,8 +385,8 @@ Movement and collision:
   sneak flags under a server input lock.
 - Auto-steps ignore ceilings above the starting head along the path. A retail packet comparison is
   outstanding.
-- Moves eject the player from overlapped blocks for two ticks, or push toward closest space under
-  the server's flag. Only a teleport into one block has a retail packet comparison.
+- Ejection and pushes out of overlapped blocks: only a teleport into one block has a retail packet
+  comparison.
 - Against BDS, retail enters a 1.5-block opening on the tick sneak is pressed, one tick before
   Cinnabar; what selects between the two orders is not identified. The riptide release tick, open
   flowing water and the tick powder snow and soul speed change the speed attribute also still draw
@@ -428,9 +411,9 @@ Movement and collision:
 
 Local presentation:
 
-- View Bobbing offers Off, Full and Minimal. Incomplete: the vanilla `third_person` preset's
-  `minecraft:camera_player_bob` component, which would also carry hurt and death camera motion, is
-  not confirmed. In-world rendered acceptance is outstanding.
+- View Bobbing, incomplete: the vanilla `third_person` preset's `minecraft:camera_player_bob`
+  component, which would also carry hurt and death camera motion, is not confirmed. In-world
+  rendered acceptance is outstanding.
 - Spectator camera: the view ends once the watched player leaves the server's tracking range.
   Real-GPU rendering, remote servers and sneaking, swimming or gliding targets are unverified.
 - Confirmed gap: the HUD paper doll draws an elytra as chest armor boxes, not the attachable's
@@ -440,9 +423,9 @@ Touch and aim:
 
 - Incomplete for the touch and classic control modes: picking from the camera origin in third
   person, the idle selection between touches and camera-actor substitution.
-- Mining drags turn the view from their first movement. Incomplete: other world fingers turn only
-  past a travel threshold and a use hold ends there, while vanilla turns from the first movement and
-  keeps either hold pressed until the finger lifts.
+- Incomplete: world fingers other than mining drags turn the view only past a travel threshold and a
+  use hold ends there, while vanilla turns from the first movement and keeps either hold pressed
+  until the finger lifts.
 - Incomplete: a touch control pressed twice within one frame presses once, as touch has no ordered
   event stream like desktop, and a control handed from one finger to another stays held instead of
   releasing as vanilla's does.
@@ -454,13 +437,13 @@ Touch and aim:
 
 Vehicles:
 
-- Boats are client-predicted; rendered BDS acceptance covers straight and turning rows. Whether
-  vanilla sends the paddling input flags from the keyboard, and how it handles server motion of a
-  predicted boat, are unverified. Open: horse prediction and boat-to-boat collision.
-- Boat hulls draw vanilla's depth-only water box. Incomplete: vanilla drops the box while the block
-  above the boat is liquid. A shader pack that draws water still shows it in the hull. Authored
-  hulls get no box, unverified against vanilla. Depth-tested mod highlights leave out the parts of
-  the hull and riders under the box.
+- Boats: rendered BDS acceptance covers straight and turning rows only. Whether vanilla sends the
+  paddling input flags from the keyboard, and how it handles server motion of a predicted boat, are
+  unverified. Open: horse prediction and boat-to-boat collision.
+- Boat hulls' depth-only water box, incomplete: vanilla drops it while the block above the boat is
+  liquid. A shader pack that draws water still shows it in the hull. Authored hulls get no box,
+  unverified against vanilla. Depth-tested mod highlights leave out the parts of the hull and riders
+  under the box.
 - The local player's passengers do not block its predicted movement: provisional and incomplete,
   because the native collision rule is unverified.
 - Deviation: vanilla drops a passenger link whose actor is missing at its tick and relies on
@@ -481,19 +464,18 @@ Corrections and server authority:
 - Incomplete: block-climber flags, custom collision definitions, transition-tick packet ordering,
   live-server evidence for server-driven gameplay pose, item-use and Riptide adoption, and broader
   live-server qualification.
-- Snapped corrections and teleports keep the local input tick when the server stamp is unretained or
-  ahead. Open: acceptance on servers that stamp their own clock.
+- Snapped corrections and teleports, open: acceptance on servers that stamp their own clock.
 - Eased local moves, incomplete: travel ordering, using collision-origin availability as terrain
   residency, the grounded interpolation adjustment, correction-path handling for mounted targets,
   broader exact-version confirmation and live acceptance.
-- Server item-use flags start and stop local use. Whether vanilla slows the tick on which an item
-  without a held use completes is unverified. Two further stack properties, including charged-item
-  state, remain unmapped in the retained item data used for release validation.
-- A held use repeats for items used over time, throwables, ender eyes, bundles and goat horns; armor
-  equips once per press. Incomplete: custom items with a short `minecraft:use_modifiers` duration act
+- Whether vanilla slows the tick on which an item without a held use completes is unverified. Two
+  further stack properties, including charged-item state, remain unmapped in the retained item data
+  used for release validation.
+- Held-use repeats, incomplete: custom items with a short `minecraft:use_modifiers` duration act
   once per press but should repeat, and firework rockets and food at full hunger repeat but should
-  not. A goat horn repeats during its own use instead of after it. Bundles, goat horns, ender eyes and
-  custom throws predict no swing, use or stack change. The packet cadence has no retail comparison.
+  not. A goat horn repeats during its own use instead of after it. Bundles, goat horns, ender eyes
+  and custom throws predict no swing, use or stack change. The packet cadence has no retail
+  comparison.
 - The tick on which a Riptide mob strike lands is unverified: a local dedicated server bounced the
   player about two ticks after the client did.
 - Open: live-server pickup, remote-player stance and remote movement acceptance.
@@ -505,15 +487,14 @@ speed](docs/reference/effective-movement-speed.md) and [camera behavior](docs/re
 
 ## Phase 4 — Entities and equipment
 
-Implemented: [actor rigs, Molang, controllers, attachables and pose
-evaluation](crates/actor-animation/src/lib.rs), with [client
-presentation](crates/client-presentation/src/lib.rs) and [rendering](crates/render/src/lib.rs).
+Implemented: actor rigs, Molang, controllers, attachables and pose evaluation, with client
+presentation and rendering.
 
 Crowds and mobs:
 
-- Bodies are admitted nearest first within texture and instance budgets, dropping whole far actors
-  on overflow. Open: hardware crowd captures, full temporal/visual and overlapping-player visual
-  qualification, and rendered and live performance qualification of body composition.
+- Texture and instance budgets drop whole far actors on overflow. Open: hardware crowd captures,
+  full temporal/visual and overlapping-player visual qualification, and rendered and live
+  performance qualification of body composition.
 - Open: matched snow-golem [arm geometry](docs/reference/snow-golem-rendering.md), turning, lighting
   and depth qualification, and ocelots' moving-state visuals (captures confirm the sitting pose).
 
@@ -547,51 +528,50 @@ Equipment and attachables:
   is counted, logged and left out until deferred loading exists.
 - Native's animation schema skips only an unmatched member; matching that for members other than
   timeline keys is incomplete.
-- Render controllers draw every passing controller's model. Incomplete: when only non-body models
-  pass, the player still draws its skin body, while native draws no default body; a player's body
-  layer draws before controller models listed ahead of it, unlike native list order where a blended
-  model overlaps the body; other entities choose their primary rig controller at compilation; the UI
-  paperdoll and first-person hand draw only the body. How native substitutes a skin's model for
-  controllers other than the body is unverified, and version-matched in-game acceptance is missing.
+- Render controllers, incomplete: when only non-body models pass, the player still draws its skin
+  body, while native draws no default body; a player's body layer draws before controller models
+  listed ahead of it, unlike native list order where a blended model overlaps the body; other
+  entities choose their primary rig controller at compilation; the UI paperdoll and first-person
+  hand draw only the body. How native substitutes a skin's model for controllers other than the body
+  is unverified, and version-matched in-game acceptance is missing.
 
 - [ ] `P4.3-RIGS` — Close bounded asset admission, Molang/controllers, protocol-driven poses,
   skeletal rendering and distinct tick/frame interpolation with native evidence.
   - Incomplete: the 65,536-symbol bound on an entity catalog (`MAX_ENTITY_ASSET_SYMBOLS`) is
     provisional and not checked against native behavior. A pack stack past it can lose its whole
     entity catalog.
-  - [Three animation tiers](crates/actor-animation/src/render_frame/schedule/lod.rs) sample distant
-    and crowded actors less often. Fixed ticks still evaluate every animated rig, and the optional
-    Java pose path is not paced. Open: full rig history and full rendered and hardware qualification
-    of animation publication. The visual cadence and frame time of a live crowded lobby are
-    unverified.
+  - Under the [three animation tiers](crates/actor-animation/src/render_frame/schedule/lod.rs),
+    fixed ticks still evaluate every animated rig, and the optional Java pose path is not paced.
+    Open: full rig history and full rendered and hardware qualification of animation publication.
+    The visual cadence and frame time of a live crowded lobby are unverified.
   - `poly_mesh`: the rig's vertex capacity skips a mesh that would pass it. No native limit was
     found in parse or compile, so that capacity is unverified parity work, as are the quad split
     diagonal, any native tessellator limit, and native behaviour on 1.26.60 and later (read only on
     26.30 and 1.26.50.26).
-  - Duplicate definitions with identical inheritance or content resolve as one; conflicting
-    animation definitions keep drawable geometry in a rest-pose fallback, which is not established
-    native behavior. Turtle animation (its two `move` controllers differ) and duplicate-definition
-    precedence are incomplete, because native file load order is unverified.
-  - Local leg cycles: Linux captures cover third-person running jumps in both modes, before held
-    jump and hurt scaled the Bedrock stride. Open: captures of those scales, other platforms,
-    matched native qualification, and whether a standing mob's turn moves its legs.
+  - Conflicting duplicate animation definitions keep drawable geometry in a rest-pose fallback,
+    which is not established native behavior. Turtle animation (its two `move` controllers differ)
+    and duplicate-definition precedence are incomplete, because native file load order is
+    unverified.
+  - Local leg cycles, open: captures of the held-jump and hurt stride scales and of platforms other
+    than Linux, matched native qualification, and whether a standing mob's turn moves its legs.
   - Held-item dip: Bedrock 1.12 dips on durability loss; latest Bedrock does so only for shields.
     Open: rendered comparison, 1.12's dip on a count change, and map and firework-star tags, compared
     whole here.
-  - Missing animation roots and unsupported root weights no longer disable other clips. Native
-    error-handling parity and confirmation against the reported server pack are incomplete; no live
-    replay was performed.
+  - Missing animation roots and unsupported root weights: native error-handling parity and
+    confirmation against the reported server pack are incomplete, with no live replay.
   - Shulkers: attach-position snapping, peek-dependent collision bounds and a rendered comparison
     against the vanilla client remain incomplete.
   - Open: rendered qualification of server-modified skins, including standard 64-pixel appearances,
     and matched post-change in-game qualification of received skin transparency.
+  - Incomplete, with no matched retail comparison: every reference to an animation controller shares
+    one state (native: one each), and a tick chains up to `MAX_CONTROLLER_TRANSITIONS_PER_TICK`
+    transitions until it re-enters a state (native: at most one per frame).
   - The graphics-mode, pack-setting and bone-orientation queries read their idle zero: there are no
     pack settings or bone transform readback yet. Loop-heavy scripts, rigs exceeding the shared
     world budget and hardware frame-work acceptance are incomplete. The large-script per-actor
     allowance is unverified against version-matched Bedrock behavior.
-  - Classic and slim skins derive from the fetched pack's custom geometry. The slim left leg drops
-    the fetched copy's mirror; public copies disagree on this flag, and the target version's own
-    `skin_packs/vanilla/geometry.json` is unverified.
+  - The slim skin's left leg drops the fetched geometry's mirror; public copies disagree on this
+    flag, and the target version's own `skin_packs/vanilla/geometry.json` is unverified.
   - Endermen's carried block: its hurt overlay, per-layer material, tint and invisible-carrier
     behavior are unverified. Snow golem pumpkins: hurt overlay, invisible-carrier behavior and which
     part they read under a controller's alternate geometry are unverified.
@@ -632,10 +612,9 @@ Equipment and attachables:
   inventory/held-item presentation, including the remaining special shapes.
   - Framed items: native's shape-specific framed scales and turns and data-driven block display
     transforms remain incomplete.
-  - Custom block stacks resolve through the `block_id` StartGame declares when the item registry
-    omits the block's item. A later mid-session registry drops those derived items; whether native
-    does is unverified. The held rotation of versioned full-block geometry is inferred from the
-    placed geometry, not a native carried-block comparison.
+  - A later mid-session item registry drops custom block items derived from StartGame's `block_id`;
+    whether native does is unverified. The held rotation of versioned full-block geometry is
+    inferred from the placed geometry, not a native carried-block comparison.
   - Custom blocks with server placing handlers are left to the server's updates. Matched native
     packet and rendered comparisons are incomplete.
   - A held repeat that fails locally sends at most one use per clicked block and face per tick;
@@ -678,8 +657,7 @@ Cosmetics:
   effects and performance qualification.
 - Ground effects, incomplete: exact foot-pose timing and broader terrain and remote runtime
   acceptance.
-- Paid selections use session ownership from the API database. Open: production rollout
-  qualification.
+- Paid selections, open: production rollout qualification.
 - Paper-doll emitters, open: catalog-wide, in-world interaction and performance qualification.
 
 Name tags:
@@ -743,9 +721,8 @@ ownership](docs/architecture/client-presentation.md).
 
 ## Phase 5 — Interaction, inventory and UI
 
-Implemented: [chat, HUD and scoreboard state](crates/ui/src/lib.rs), [UI runtime and server
-forms](crates/client-ui/src/ui_runtime.rs), [inventory prediction and
-crafting](crates/inventory/src/lib.rs), and [menus and settings](crates/client-shell/src/menu.rs).
+Implemented: chat, HUD and scoreboard state, UI runtime and server forms, inventory prediction and
+crafting, and menus and settings.
 
 Inventory sessions:
 
@@ -772,17 +749,16 @@ Chat and HUD text:
 - Popups, incomplete: the `ItemText` HUD element gate, the native popup and item-name background
   for server HUDs, matched native popup lifetime, selected-item precedence and simultaneous
   HUD-frame qualification.
-- Action-bar and tip-text inputs stay until an explicit clear so server controls without fade
-  animations keep their text. HUD binding state across a mid-session pack reload has no matched
-  retail comparison. Open: matched native controller timing and rendered server HUD qualification.
+- Action-bar and tip text: HUD binding state across a mid-session pack reload has no matched retail
+  comparison. Open: matched native controller timing and rendered server HUD qualification.
 - OS Alt-Tab acceptance of mouse recapture on macOS, Windows and Linux remains incomplete.
 
 - [ ] `P5.1-UI` — Close pack-driven UI, bounded text/draw work, formatting, scaling, safe areas,
   focus/navigation and keyboard/mouse/controller/touch acceptance. Prove stable retained resources
   and correct supported DPI/aspect behavior.
   - Open: broader text acceptance and matched native frames for [sliced
-    backgrounds](docs/reference/ui-sprite-seams.md). In-game comparisons confirm the HUD slice seam
-    is gone and oversized bitmap glyphs keep icon size, baselines and background height.
+    backgrounds](docs/reference/ui-sprite-seams.md). In-game comparisons confirm the HUD seam fix
+    and oversized bitmap glyph placement.
   - Glyph sheets: vanilla draws exact sixteenths of an uneven sheet, so drawn cells can shift by
     less than the leftover pixels. Matching that sampling and a native comparison are incomplete.
   - Glyph limits, logged and incomplete parity: a frame needing more glyphs than two 1024² atlases
@@ -802,18 +778,18 @@ Chat and HUD text:
     grids in mod panels, and tiled images, whose large-collection admission is also incomplete.
   - Play tabs: stopping at the first and last tab is unverified against native, and the bumper hint
     always reads LB / RB rather than the connected controller's own glyph.
-  - Menu Cancel is remappable and defaults to mouse Back. Vanilla unassigns duplicates from every
-    row in the layout on both remap and row reset, while Cinnabar's other rows can still share a
-    control or refuse the reset. Vanilla's handling of a keyboard Menu Cancel inside text boxes is
-    unverified. Open: cross-platform device acceptance.
-  - Controller Start pauses and resumes. Physical controller acceptance and vanilla's handling of a
-    rebound Start are unverified.
-  - Screen input goes to the scene on top when the frame began. Where the reference client's stack
-    update falls among a frame's input is unverified, so the closing-frame fence is Cinnabar's
-    choice. Incomplete: routing launcher menu input, mod panels, consent and modal input through the
-    scene owner instead of their own checks, touch and gamepad device acceptance of the owner, and
-    per-press ordering of modifier changes within a frame: an Alt release followed by Ctrl+V within
-    one frame types `v` instead of pasting.
+  - Menu Cancel: vanilla unassigns duplicates from every row in the layout on both remap and row
+    reset, while Cinnabar's other rows can still share a control or refuse the reset. Vanilla's
+    handling of a keyboard Menu Cancel inside text boxes is unverified. Open: cross-platform device
+    acceptance.
+  - Controller Start: physical controller acceptance and vanilla's handling of a rebound Start are
+    unverified.
+  - Screen input goes to the scene on top when the frame began. That is Cinnabar's choice: where the
+    reference client updates its stack within a frame's input is unverified. Incomplete: routing
+    launcher menu input, mod panels, consent and modal input through the scene owner instead of
+    their own checks, touch and gamepad device acceptance of the owner, and per-press ordering of
+    modifier changes within a frame: an Alt release followed by Ctrl+V within one frame types `v`
+    instead of pasting.
   - Open forms resolve again when the last-used device changes, while the reference client appears
     to choose the `$` variables only when it creates or reloads a screen; the retail comparison is
     unverified. `$pocket_screen` stays false because there is no UI profile option, gamepad presses
@@ -853,8 +829,7 @@ Chat and HUD text:
     `font/emoticons.json` (its code-point key is unverified), left-stick direction tokens, the
     light-variant tokens, touch icons (touch still names the keyboard bindings with text) and the
     vanilla key-name table.
-  - `font_type: "smooth"` labels use the Noto Sans carrier (`make font-smooth-assets`). Open: live
-    acceptance; sizing has no matched native capture.
+  - `font_type: "smooth"` labels, open: live acceptance; sizing has no matched native capture.
   - Label backup faces: for characters a kept face lacks, native draws `?` or a box and replaces
     controls; Cinnabar draws sheet or fallback glyphs and no controls. Shipped faces cover some
     characters the native ones lack. Spaces and line feeds in pack faces, blank sheet cells and the
@@ -873,7 +848,7 @@ Chat and HUD text:
 - [ ] `P5.3-CHAT` — Close history/autocomplete, formatting, bounded UTF-8 editing, clipboard,
   submission prefixes, command editing, rate limits, session/FIFO routing, and third-party
   receive/send and disconnect behavior. Bedrock Chat Input rests completions on the input bar
-  through a built-in pack override. The native grid rule that does this in vanilla's full-height
+  through a built-in pack override; vanilla's own grid rule in the full-height
   `chat.auto_complete_panel` is unidentified, so server-restyled chat screens still list completions
   from the top, and vanilla's `...` row for a truncated list is not drawn.
 - [ ] `P5.4-SCOREBOARD` — Close objective/score and boss-bar create/update/remove, ordering, display
@@ -948,9 +923,8 @@ Chat and HUD text:
 - [ ] `P5.6-FORMS` — Close modal/menu/custom form navigation, validation, cancellation and
   responses, including server-pack definitions, structured text, custom controls, scaling and
   image/layout behavior against matched native views.
-  - Animated layout: size and offset animations drive layout in server forms, the HUD, its crosshair
-    overlay and toasts. Anchored offsets, widget- and pointer-owned controls and everything under
-    them stay on the paint path; their layout composition is incomplete. Containers, other generic
+  - Animated layout: anchored offsets, widget- and pointer-owned controls and everything under them
+    stay on the paint path; their layout composition is incomplete. Containers, other generic
     screens, chat, menus and mod surfaces still animate size and offset at paint. Space freed by
     `destroy_at_end` is not given back to its stack. `%cm`/`%sm` and keyword endpoints, complex
     child/sibling dependencies and native-view acceptance are unverified. No retail or matching
@@ -985,17 +959,15 @@ Chat and HUD text:
   supported scales/aspects and devices, with bounded memory and stable frame work.
   - Recipe-book record and memory limits remain provisional pending comparison with matching Bedrock
     builds.
-  - Container changes splice unchanged controls from the last layout, but a screen whose scroll
-    content fits still lays out in full on each change. Open: hardware frame captures of drag
-    splits.
+  - A container screen whose scroll content fits still lays out in full on each change. Open:
+    hardware frame captures of drag splits.
   - Open: a retail comparison of reopened panels, and first-open and repeated-open hardware timing
     and combined-screen acceptance.
 - [ ] `P5.8-SETTINGS` — Close menu, control, video and persistence acceptance. Open for native
   parity beyond desktop wiring: language-specific scale dialogs, safe-zone handling,
   service-controlled spacing and touch/console behavior.
-  - An interrupted fullscreen entry resets only fullscreen on the next launch. X11 reports the
-    request before the window manager applies it, so its settle confirmation is incomplete. Open:
-    native compositor failure acceptance.
+  - Interrupted fullscreen entry: X11 reports the request before the window manager applies it, so
+    its settle confirmation is incomplete. Open: native compositor failure acceptance.
   - Storage: localized pack names use the English pack fallback. Open: live Windows input and
     matched native storage acceptance.
   - Open: desktop live input acceptance of Video tabs, settings search, favorites and individual
@@ -1018,16 +990,15 @@ qualification, other input modes and device-specific chords. Incomplete for bloc
 1.26.50 confirmation, the touch-option input remap and live client/server reach captures. The
 bounded burst/neutrality recovery policy is provisional.
 
-Hotbar changes coalesce into the next tick's equipment announcement; same-frame hand actions still
-announce their selection first, and matching their complete native packet order is incomplete.
-Confirmed gap: a press during an accepted item release still expires. A queued attack press takes
-the newer slot; native's order for that case and its mouse-wheel path are unverified.
+Matching the complete native packet order of coalesced hotbar announcements and same-frame hand
+actions is incomplete. Confirmed gap: a press during an accepted item release still expires. A
+queued attack press takes the newer slot; native's order for that case and its mouse-wheel path are
+unverified.
 
 ### Held block placement
 
-Held placement follows the [held-placement reference](docs/reference/held-block-placement.md);
-preserve that document's explicit incomplete scope. Open: live native-client and wider placement
-acceptance.
+The [held-placement reference](docs/reference/held-block-placement.md) lists the incomplete scope.
+Open: live native-client and wider placement acceptance.
 
 - Boat and raft use takes the liquid hit unless a block with a verified local use is hit first.
   Incomplete: other uses that depend on the held item or block state, such as a cauldron or dry
@@ -1035,9 +1006,8 @@ acceptance.
   boat use.
 - Direction/face/intercept retention, repeat timing and reset behavior across slot/item changes,
   unavailable selection and deferred presses still need confirmation.
-- Empty hands and hoes or pickaxes send due crop attempts even when local use fails. Other
-  unpredicted item-specific uses stay suspended to preserve success timing. Incomplete: bucket
-  repeat eligibility and prediction of item-specific uses on blocks.
+- Unpredicted item-specific uses other than crop attempts stay suspended to preserve success timing.
+  Incomplete: bucket repeat eligibility and prediction of item-specific uses on blocks.
 
 See [inventory ownership](docs/architecture/inventory.md), [launcher/UI
 ownership](docs/architecture/launcher-ui.md), [OreUI](docs/oreui.md) and [desktop settings
@@ -1045,17 +1015,16 @@ evidence](docs/evidence/desktop-video-settings.md).
 
 ## Phase 6 — Online product surface
 
-Online services are implemented. Open: complete acceptance of authenticated
-server/Realm/friend-world joins, transfers, reconnect/disconnect, account switching, presence,
-invites and required-pack failures. Preserve transport/session identity.
+Open: complete acceptance of authenticated server/Realm/friend-world joins, transfers,
+reconnect/disconnect, account switching, presence, invites and required-pack failures. Preserve
+transport/session identity.
 
 NetherNet:
 
 - NetherNet is the only transport. A server without HTTP signaling reads offline and cannot be joined,
   and a gathering assigned `DEFAULT` (RakNet) is refused; retail's handling of `DEFAULT` is unverified.
-- Joins gather ICE candidates through the account's relay config STUN URL, as vanilla does. A
-  refused relay request, or one past the unverified 10 s implementation bound, leaves the join on
-  local candidates.
+- A refused relay config request, or one past the unverified 10 s implementation bound, leaves a
+  join on local ICE candidates.
 - Confirmed gap: Cinnabar drops the relay config's TURN URL and never relays a join, while vanilla
   can relay when no direct path exists. The `lunar-bedrock/turn/v6` fork's 300 Try Alternate
   handling is unverified against live Xbox TURN allocation. Realm, friend and raw NetherNet joins
@@ -1071,21 +1040,19 @@ NetherNet:
 - Open: displayed-frame and reference-hardware leave latency (`CINNABAR_LEAVE`), live server latency
   impact and the complete transfer acceptance matrix.
 
-Realm membership: verified invitation codes, joined-Realm listing and Leave Realm are implemented;
-the leave endpoint follows community references, not a native capture. Incomplete: live remote
-acceptance and leave, pending-invitation acceptance, subscription creation, multiplayer permission
-admission, service-specific errors, the native confirm popup's button labels, and OreUI placement
-parity for Leave.
+Realm membership: the leave endpoint follows community references, not a native capture. Incomplete:
+live remote acceptance and leave, pending-invitation acceptance, subscription creation, multiplayer
+permission admission, service-specific errors, the native confirm popup's button labels, and OreUI
+placement parity for Leave.
 
 Server packs and featured servers:
 
-- Declared archive sizes, identity, digests and framing are validated without fixed quotas. Local
-  imports, decompression, UI/text expansion, language memory and other admission limits need
-  version-matched verification. Pack JSON whose value tree could need more than 1 GiB is refused
-  before parsing; that memory bound is an unverified limit.
-- On protocol 2259, a signed-in headless client joined Lifeboat through its featured catalog target,
-  completed pack negotiation and rendered its first world frame. Retail packet bodies and timing are
-  unverified.
+- Declared archive sizes have no fixed quota. Local imports, decompression, UI/text expansion,
+  language memory and other admission limits need version-matched verification. Pack JSON whose
+  value tree could need more than 1 GiB is refused before parsing; that memory bound is an
+  unverified limit.
+- On protocol 2259, a signed-in headless client joined Lifeboat from the featured catalog and
+  rendered its first world frame. Retail packet bodies and timing are unverified.
 - Open: complete featured-server, menu, gameplay and pack-content acceptance. Large-pack preparation
   can be slow or fail, and sparse startup terrain can leave loading open. Also open: native runtime
   and device acceptance for larger subpack lists, explicit subscriber limits, and large-content live
@@ -1096,13 +1063,12 @@ Server packs and featured servers:
   place. The core still downloads the server's copy unless an installed one, active or not, also
   matches its size. The retail comparison is missing.
 
-Java Edition resource packs import through `java-resource-pack`, a Cinnabar feature without a
-vanilla counterpart. Translation holds at most 1 GiB of pixels, an implementation bound.
+Java Edition resource pack import (`java-resource-pack`) has no vanilla counterpart. Translation
+holds at most 1 GiB of pixels, an implementation bound.
 
 - Compass and clock strips under the Java item name in a Bedrock pack are a provisional
   approximation and close no parity gate.
-- A fixture-gated test checks the name tables and flipbook list against the pinned sample pack; no
-  pinned Java source checks the Java side.
+- No pinned Java source checks the Java side of the name tables and flipbook list.
 - Incomplete: dye-masked TGA targets (leather armour and items, firework charges), whose alpha
   encoding has no Java equivalent, Java animation metadata, models, block states, fonts, sounds,
   languages, entity and GUI textures beyond armour and the HUD, and OptiFine features other than the
@@ -1127,9 +1093,8 @@ this does not establish full vanilla world-generation parity.
   native settings parity, and live acceptance of every option on supported platforms.
 - The offline Android join report still lacks a reproduced failure or session log.
 - Confirmed gap: without a non-loopback network interface native BDS offers no NetherNet route, so
-  offline play fails with an explanation instead of connecting. The Android translated runtime
-  supplies a loopback route and passes two consecutive offline transport, signed-out login and spawn
-  checks in an ordinary Android 15 emulator app sandbox.
+  offline play fails with an explanation instead of connecting. Android's translated runtime
+  supplies a loopback route.
 - Open: player-data continuity between account-backed and local identities, offline and lifecycle
   acceptance in the full APK, physical-phone retesting, battery cost, startup profiling and the
   ten-second join target.
@@ -1137,8 +1102,7 @@ this does not establish full vanilla world-generation parity.
 ## Phase 8 — Audio, polish and packaging
 
 Qualify audio admission, spatial playback, music and lifecycle behavior on supported platforms.
-Missing source music/ambience requires lawful local input or the documented fallback, never bundled
-game assets.
+Missing source music/ambience requires lawful local input or the documented fallback.
 
 Audio:
 
@@ -1162,19 +1126,19 @@ Audio:
   fallback remain incomplete.
 
 Complete clean-install, first-run asset preparation, update/install recovery, startup and crash
-diagnostics, packaging and platform acceptance. Non-authoritative camera movement requires
-developer-control or acceptance support; packaging builds reject `--freecam` and `--auto-fly`.
+diagnostics, packaging and platform acceptance. Packaging builds reject `--freecam` and
+`--auto-fly`, which need developer-control or acceptance support.
 
 First run and updates:
 
 - Open: packaged upgrade and rollback acceptance of source-pack reuse, and packaged channel-switch
   and downgrade acceptance on macOS, Linux and Windows.
-- Staged macOS and AppDir updates build carriers in the background; Windows MSI updates still
-  prepare at launch. Open: packaged update acceptance and frame-time captures of a game running
-  beside the background build.
-- Writable AppImages and extracted AppDirs update with verified extraction and startup rollback.
-  Open: packaged Linux update and rollback acceptance on a desktop, and end-to-end acceptance of
-  installing a retained manual download into an existing AppDir.
+- Windows MSI updates still prepare carriers at launch, not in the background like staged macOS and
+  AppDir updates. Open: packaged update acceptance and frame-time captures of a game running beside
+  the background build.
+- Writable AppImages and extracted AppDirs, open: packaged update and rollback acceptance on a
+  desktop, and end-to-end acceptance of installing a retained manual download into an existing
+  AppDir.
 - Open: clean-install and displayed-frame acceptance of the Raspberry Pi ARM64 AppImage across
   supported Pi models.
 - Open for the Linux x86-64 Flatpak: clean-install, login, rendering, local-world, import, Discord
@@ -1202,11 +1166,11 @@ whose pass lasts 30 days and is revoked only after two not-owned answers a day a
 
 Graphics startup:
 
-- Bootstrap windows initialize only the platform-preferred graphics API unless `WGPU_BACKEND`
-  overrides it. Open: affected Intel driver and dual-GPU acceptance.
-- Android Auto tries Vulkan before GLES 3.2. Startup, resume and terrain rendering on physical
-  Android devices remain unverified. On a Xiaomi Pad 6, recheck that the depth-writing liquid
-  pipeline compiles at startup and water renders in a world.
+- Bootstrap windows' platform-preferred graphics API, open: affected Intel driver and dual-GPU
+  acceptance.
+- Android startup, resume and terrain rendering on physical devices remain unverified. On a Xiaomi
+  Pad 6, recheck that the depth-writing liquid pipeline compiles at startup and water renders in a
+  world.
 - Adreno GLES skips robust buffer access to avoid a driver link assertion, and the wgpu GLES backend
   emits no shader bounds checks, so an out-of-range buffer index in vertex pulling or a shader pack
   is undefined behavior. Verify GLES startup and water and lava rendering on the device that
@@ -1215,18 +1179,17 @@ Graphics startup:
   s.
 - Opt-in Windows OpenGL is unverified on hardware, both presentation and in-world. [Linux
   OpenGL](https://github.com/cinnabar-mc/cinnabar/issues/3345) needs window surface recovery.
-- Failed particle atlas tile updates retry with backoff. Open: low-memory desktop GPU acceptance.
-- Confirmed device loss persists the failed API for the next launch's fallback. Open: native Windows
-  startup, update and crash-restart acceptance, including device-loss recovery on affected hardware.
+- Particle atlas tile update retries, open: low-memory desktop GPU acceptance.
+- Open: native Windows startup, update and crash-restart acceptance, including device-loss recovery
+  on affected hardware.
 
 Launch feedback:
 
 - Native launch latency and the first ten frames' hitch budgets still need hardware acceptance.
-- Android first-run setup is confirmed by an emulator fixture with scripted setup reports. Interface
-  and renderer preparation and the first frame still run while the UI thread waits on the game
-  thread, and Android reports the app as not responding after 5 s. Pending: moving them out of that
-  wait, a clean-install run with real downloads on a phone, and low-end-phone and broader device
-  acceptance.
+- Android first-run setup is confirmed only by a scripted emulator fixture. Interface and renderer
+  preparation and the first frame still run while the UI thread waits on the game thread, and
+  Android reports the app as not responding after 5 s. Pending: moving them out of that wait, a
+  clean-install run with real downloads on a phone, and low-end-phone and broader device acceptance.
 - Known setup issue: a setup activity waiting on the player at the consent or ownership prompt holds
   the process-wide setup lock, so a second setup activity opened in another task stays on its
   startup screen until the first is closed.
@@ -1249,31 +1212,26 @@ background work within the host's event-loop rules.
 
 Android GPU and driver acceptance:
 
-- GPU validation errors, exit reports and Android 15 tombstones carry driver, pipeline and shader
-  context but do not establish the cause of device-loss reports. Capture on an affected Adreno 730
-  is unverified.
-- Adreno 660 startup is confirmed after built-in shaders stopped forwarding matrix parameters. Open:
-  broader Android rendering acceptance, and a reduced failing shader and affected-device acceptance
-  for Qualcomm compiler startup faults.
-- Proprietary Adreno: pipeline and shader-module creation is serialized through one device lock
-  because v0.1.29 to v0.1.31 tombstones show two threads in its compiler. Builds with the lock still
-  stop on Adreno 619, 735 and 740 (drivers dated July to November 2025) shortly after the first menu
-  frame. Qualcomm's and Arm's proprietary drivers now get SPIR-V 1.3 without `OpCopyLogical`. No
-  affected phone has confirmed either change, so Adreno startup acceptance is incomplete.
-- Mali and PowerVR: adapters cull terrain on the CPU, because the compute cull lost the device on a
-  tested Mali phone, and serialize pipeline creation after a Galaxy A04 / PowerVR GE8320 tombstone.
-  Terrain structs carry no bools, because Arm's r51p0 offline compiler faults on merged bool
-  members. Neither PowerVR nor Mali phones have confirmed the fixes; these workarounds and
-  target-device visual acceptance are incomplete.
+- GPU error, exit and tombstone reports do not establish the cause of device-loss reports. Capture
+  on an affected Adreno 730 is unverified.
+- Adreno 660 startup is confirmed. Open: broader Android rendering acceptance, and a reduced failing
+  shader and affected-device acceptance for Qualcomm compiler startup faults.
+- Proprietary Adreno: one device lock serializes pipeline and shader-module creation, because
+  v0.1.29 to v0.1.31 tombstones show two threads in its compiler. Builds with it still stop on
+  Adreno 619, 735 and 740 (drivers dated July to November 2025) shortly after the first menu frame.
+  Qualcomm's and Arm's proprietary drivers now get SPIR-V 1.3 without `OpCopyLogical`. No affected
+  phone has confirmed either change, so Adreno startup acceptance is incomplete.
+- Mali and PowerVR cull terrain on the CPU (the compute cull lost the device on a tested Mali
+  phone), serialize pipeline creation (Galaxy A04 / PowerVR GE8320 tombstone) and use no bools in
+  terrain structs (Arm's r51p0 offline compiler faults). Neither family's phones have confirmed
+  these workarounds; they and target-device visual acceptance are incomplete.
 - Mali-G57, Mali-G78, Mali-G715 and PowerVR DXT fixture pipelines failed to compile before completed
   frames. Open: physical-device validation of the shader-translation fixes.
-- Proprietary Adreno Vulkan drivers use direct terrain draws after indirect draws produced empty
-  frames on Adreno 619 and 750. Both devices pass the coverage, occlusion and reupload fixtures with
-  this fallback; PowerVR GE8320 also passes.
-- Adreno 650: disabling batching is a regression (21.6 against 26.0 fps), and both paths trail
-  vanilla's 113 fps. Half resolution measures 52.7 fps, so parity needs cheaper terrain shading and
-  fixed passes, not another submission change. Which shader feature dominates is unverified
-  ([evidence](docs/evidence/android-terrain-draw-path.md)).
+- Proprietary Adreno Vulkan drivers use direct terrain draws, because indirect draws produced empty
+  frames on Adreno 619 and 750. Both pass the terrain fixtures this way, as does PowerVR GE8320.
+- Adreno 650: the batched path's 26.0 fps trails vanilla's 113. Half resolution measures 52.7 fps,
+  so parity needs cheaper terrain shading and fixed passes, not another submission change. Which
+  shader feature dominates is unverified ([evidence](docs/evidence/android-terrain-draw-path.md)).
 - The compact four-storage-buffer terrain table still needs paging when its combined sources exceed
   one storage binding.
 - Incomplete across physical devices: full-app terrain streaming, shader-pack compatibility and
@@ -1281,10 +1239,9 @@ Android GPU and driver acceptance:
 
 Windows adapters:
 
-- Intel DX12 drivers older than the `24.x` branch use direct terrain draws and FXC, after HD
-  Graphics 520 with driver `23.20.16.4905` faulted in counted GPU-cull draws and lost the device
-  under DXC. The version bound is from one report. Direct drawing is confirmed on that adapter;
-  automatic FXC selection has not run there, and its terrain stays far over the frame budget.
+- Intel DX12 drivers older than the `24.x` branch use direct terrain draws and FXC, a version bound
+  from one HD Graphics 520 report. Direct drawing is confirmed on that adapter; automatic FXC
+  selection has not run there, and its terrain stays far over the frame budget.
 - Auto avoids DX12 on Intel drivers below `31.0.101.3430`, the bound the 1.26.71.1 Windows client
   applies, but ranks a flagged driver ahead of WARP instead of rejecting it and ignores versions it
   cannot read. Auto also avoids Vulkan on NVIDIA drivers below 430, a provisional bound with no
@@ -1296,12 +1253,11 @@ Windows adapters:
 
 Android local-world runtime:
 
-- A packaged translator and pinned guest runtime run BDS; world create, save, stop, reopen, login
-  and spawn pass on an Android 15 VM, including two consecutive runs with all external interfaces
-  down. Earlier startup aborts leave reliability acceptance open. Incomplete: full APK,
-  physical-device, offline lifecycle, performance and 4/16 KB compatibility acceptance.
-- Legacy and reverse name lookups still use the native resolver; only `getaddrinfo` uses Android's
-  resolver.
+- World create, save, stop, reopen, login and spawn pass on an Android 15 VM, including two runs
+  with all external interfaces down. Earlier startup aborts leave reliability acceptance open.
+  Incomplete: full APK, physical-device, offline lifecycle, performance and 4/16 KB compatibility
+  acceptance.
+- Legacy and reverse name lookups still use the native resolver, not Android's.
 - Open: the exported certificate bundle's effect on service authentication and startup time, the
   unverified ten-second startup and join target, and physical-phone timing, shutdown, storage and
   executable-cache acceptance.
@@ -1321,25 +1277,24 @@ Mobile rendering and system integration:
 
 Touch, controller and text input:
 
-- A Control mode option offers Bedrock's three touch modes. Unverified and provisional: which action
-  each gesture performs on each target, crosshair visibility per mode, the turn threshold's
-  sensitivity factor, D-pad axis values and diagonal rule, down diagonals, and sneak and sprint in
-  the classic layout. Confirmed gap: the classic D-pad covers the start of bottom-left chat lines.
-- With the utility dropdown the HUD's status rows span the hotbar's full width, as the pinned
-  vanilla pack does; a matched native touch frame is outstanding.
+- Bedrock's three touch control modes, unverified and provisional: which action each gesture
+  performs on each target, crosshair visibility per mode, the turn threshold's sensitivity factor,
+  D-pad axis values and diagonal rule, down diagonals, and sneak and sprint in the classic layout.
+  Confirmed gap: the classic D-pad covers the start of bottom-left chat lines.
+- HUD status rows beside the utility dropdown span the hotbar's full width; a matched native touch
+  frame is outstanding.
 - Control resizing is a Cinnabar layout-editor feature with no verified Bedrock size range. The Use
   button's drag threshold and matched-device interaction and packet comparison are unverified. Open:
   the sensitivity curve, movement/action parity, remapping, cutout handling and physical-device
   layout acceptance.
-- Controller look follows vanilla's turn rate and curve at full deflection. Open: the stick dead
-  zone and partial-deflection response, a side-by-side comparison with the vanilla client and
-  physical controller acceptance.
+- Controller look, open: the stick dead zone and partial-deflection response, a side-by-side
+  comparison with the vanilla client and physical controller acceptance.
 - Open: native gesture calibration of finger-drag scrolling and full route/device acceptance.
 - Text entry, open: global people lookup, remaining gameplay text entry, Back during gameplay, chat
   IME composition, full composition support and device IME and Back acceptance.
-- Android switches between Touch and Keyboard & Mouse on device activity. Incomplete: phone, tablet
-  and ChromeOS acceptance with USB and Bluetooth devices, uncaptured mouse use in menus, and
-  touchpad and stylus classification.
+- Android switching between Touch and Keyboard & Mouse, incomplete: phone, tablet and ChromeOS
+  acceptance with USB and Bluetooth devices, uncaptured mouse use in menus, and touchpad and stylus
+  classification.
 
 iOS ([`docs/ios.md`](docs/ios.md)): menus, sign-in, joining servers and a Java shader pack work on
 an iPhone 18 Pro Max (iOS 27).
@@ -1359,19 +1314,16 @@ Mod host and server experiences:
   blur, route exits and current-world visual integration.
 - Dragonfly client-part helper, incomplete: cold-client bundle hosting, generated application Go
   message bindings and live multi-client transfer qualification.
-- Packet mods that read world data need complete chunks, so their connections disable the blob cache
-  on both login legs, and new packet grants take effect after reconnecting. Open: live server
-  qualification.
+- Packet mods that read world data disable the blob cache on both login legs, and new packet grants
+  need a reconnect. Open: live server qualification.
 - Server Experience helpers have a restricted launch on Linux only; macOS, Windows and Linux without
   delegated memory and pids controllers refuse it. CPU time stays unbounded where the cpu controller
   is not delegated, and path metadata, inotify and robust-list reads are a known information leak.
   The Linux launch awaits independent security review and the client does not call it, so production
   execution stays closed.
-- Mod callback scheduling, fuel accounting, overrun recovery and suspension are implemented.
-  Incomplete: execution of the new regressions, live overrun recovery, suspension pacing and
-  slow-device qualification.
-- Block destruction batches bypass local mining time, reach and obstruction by explicit request;
-  server acceptance and live qualification are unverified.
+- Mod callback scheduling, incomplete: execution of the new regressions, live overrun recovery,
+  suspension pacing and slow-device qualification.
+- Block destruction batches: server acceptance and live qualification are unverified.
 - Raw input: held lists truncate deterministically at 64 keys, so overflow can differ from native
   gates. Open: live input qualification, and physical-device and multi-platform acceptance of wheel
   observations and chord reservations.
@@ -1382,23 +1334,21 @@ Mod host and server experiences:
 - [Mod projects](docs/modding/src/appendix/paired-projects.md) (`devtool mod new/build/run`),
   incomplete: full rendered development-loop, complete server-helper delivery and personal-renderer
   port acceptance.
-- Server Experience worlds, transfers, timers and actors are implemented.
-  Incomplete: the shared-ID ship sample, live seat positions/link acceptance and mixed-client
-  rendering, client epoch receipt, rendered destination readiness, crash recovery and live transfer
-  acceptance. A block container's player-focus range is a provisional, incomplete value: native's
-  per-input and per-game-mode ranges are not yet known.
+- Server Experience worlds, transfers and actors, incomplete: the shared-ID ship sample, live seat
+  positions/link acceptance and mixed-client rendering, client epoch receipt, rendered destination
+  readiness, crash recovery and live transfer acceptance. A block container's player-focus range is
+  a provisional, incomplete value: native's per-input and per-game-mode ranges are not yet known.
 - Cell overlays: text overlays (AE2's monitor amounts) are not implemented.
   Outstanding: headless captures of overlays on the developer client, and vanilla-client
   confirmation that the unknown block entity and hidden palette entries leave the host drawn alone.
-- Server policy can stop personal mods, list modules to turn off and stop native freelook without
-  changing settings, grants or bindings. Incomplete: showing the policy and its reason to the
-  player, the official mod's use of the lists, an author command that embeds a mod ID and live
-  acceptance against a server.
+- Server policy over personal mods, incomplete: showing the policy and its reason to the player, the
+  official mod's use of the lists of modules to turn off, an author command that embeds a mod ID and
+  live acceptance against a server.
 
 Mod presentation:
 
-- `render_material` face-coverage rules are verified headless for activation, restoration, breaking
-  and outlines. Open: pack-reload and performance qualification.
+- `render_material` face-coverage rules are verified headless only. Open: pack-reload and
+  performance qualification.
 - `presentation` capability: tipped-arrow facts report the carried potion's durations until the
   native arrow duration is referenced, and displayed-client acceptance of the presentation
   parameters remains pending.
@@ -1412,29 +1362,24 @@ Mod presentation:
   cursor; other platforms are unverified.
 - Unverified in a displayed client: interactive flight, perspective release, teleport, tilt and
   hurt-view acceptance of packet-extension detached views and camera effects.
-- Packet-extension world drawing has headless camera, box/tracer and menu captures. Open: actor
-  silhouettes, coloured full-block highlights and broad platform / hardware-performance acceptance.
+- Packet-extension world drawing has headless captures only. Open: actor silhouettes, coloured
+  full-block highlights and broad platform / hardware-performance acceptance.
 - Pending: executed GPU checks and measured frame-budget acceptance of backdrop and element blur;
   fresh live acceptance of dimension transfers retaining guest memory and HUD surfaces; and executed
   checks and populated-world acceptance of server-day HUD rows.
 
-Experimental Java shader packs (Iris/OptiFine format) are built into every client channel and start
-Off. `shaderpack` translates packs and the render host runs Iris's frame.
+Experimental Java shader packs (Iris/OptiFine format) ship in every client channel and start Off.
 
 - Terrain expansion needs nine compute storage buffers, so shader packs cannot load on adapters
   limited to eight; reducing that requirement remains open.
-- Desktop and Android translate in a limited child process; iOS translates on a thread, as noted
-  under iOS.
-- DX12 uses integer-backed fused dot accumulation, after Windows CI's D3D12 adapter returned NaN for
-  a dot step with an infinite operand and flushed a subnormal addend, both of which WGSL permits.
-  Other non-finite samples on D3D12 are unchecked, and subnormal operands are only checked up to
-  flushing. Open: hardware DX12 pack acceptance.
-- Android can add only `.zip` packs, because its document picker selects files and folder packs need
-  a folder picker.
+- DX12 uses integer-backed fused dot accumulation. Non-finite samples on D3D12 are unchecked,
+  because its CI adapter returned NaN for an infinite operand, and subnormal operands are only
+  checked up to flushing. Open: hardware DX12 pack acceptance.
+- Android can add only `.zip` packs, because folder packs need a folder picker.
 - Zero-cost acceptance while Off is incomplete: matched feature-off versus feature-on/no-pack
   startup, frame-time, memory and visual acceptance on hardware Vulkan, Metal and DX12. A
-  software-Vulkan pair has identical world pixels and GPU allocation totals, but variable
-  startup/menu timings and unmatched menu-preview phases prevent acceptance.
+  software-Vulkan pair matches world pixels and GPU allocation totals, but not startup/menu timings
+  or menu-preview phases.
 - Vertex inputs: drivers may alias an implicitly located input onto another enabled array, which is
   not modelled; a fallback program drawing lines still leaves them unbound; and a core-profile stage
   that declares one and also reads its compatibility built-in still fails with duplicate locations.
@@ -1469,11 +1414,10 @@ provisional PBR texture-name table waits for a model-derived source.
 Runtime pack compatibility still includes custom texture inheritance/tints, authored geometry and
 block/item component behavior beyond the currently supported cases.
 
-Marketplace delivery is implemented, with its in-game entry points hidden until the marketplace
-launches publicly; see [marketplace installation](docs/marketplace.md). An initial website send
-whose compatibility check or installation fails after handoff to the library worker is not retried
-until an account change or restart. Incomplete: production deployment and real-domain/cross-platform
-interactive acceptance.
+Marketplace delivery is implemented; its in-game entry points stay hidden until public launch (see
+[marketplace installation](docs/marketplace.md)). An initial website send whose compatibility check
+or installation fails after handoff to the library worker is not retried until an account change or
+restart. Incomplete: production deployment and real-domain/cross-platform interactive acceptance.
 
 See [Android](docs/android.md), [iOS](docs/ios.md),
 [mods](docs/modding/src/appendix/paired-mods.md), [server experiences](docs/server-experiences.md)
