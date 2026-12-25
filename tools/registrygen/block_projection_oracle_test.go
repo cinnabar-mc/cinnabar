@@ -3,16 +3,10 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
-	"sort"
-
-	shared "github.com/cinnabar-mc/protocolgen/generated/data"
 )
 
 type v2259BlockProjectionManifest struct {
@@ -183,119 +177,6 @@ func writeV2259Fingerprint(hash io.Writer, identity Record, key string) {
 	hash.Write(raw[:])
 	hash.Write([]byte(key))
 	hash.Write([]byte{0})
-}
-
-func encodeResolvedLightRegistryForProtocol(protocol uint32, breg []byte, records []Record, properties []byte) ([]byte, error) {
-	if len(records) != len(properties) {
-		return nil, errors.New("light property count does not match BREG")
-	}
-	digest := sha256.Sum256(breg)
-	encoded := append([]byte(lightRegistryHeader), make([]byte, 0)...)
-	encoded = binary.LittleEndian.AppendUint32(encoded, protocol)
-	encoded = binary.LittleEndian.AppendUint32(encoded, uint32(len(records)))
-	encoded = append(encoded, digest[:]...)
-	encoded = append(encoded, properties...)
-	payloadDigest := sha256.Sum256(encoded)
-	return append(encoded, payloadDigest[:]...), nil
-}
-
-// writeV2259BlockProjection combines shared facts with the client's reviewed rendering and retail admission policy.
-func writeV2259BlockProjectionOracle(legacyBREGPath, allowlistPath, outputPath, lightOutputPath, manifestPath string) error {
-	if lightOutputPath == "" {
-		return errors.New("v2259 block projection requires -light-out")
-	}
-	source, err := v2259SourceRecords()
-	if err != nil {
-		return err
-	}
-	legacyBytes, err := os.ReadFile(legacyBREGPath)
-	if err != nil {
-		return fmt.Errorf("read legacy BREG: %w", err)
-	}
-	_, legacy, err := decodeBREGRecords(legacyBytes, registryProtocol)
-	if err != nil {
-		return err
-	}
-	allowed, err := parseV2259RetailItems(allowlistPath)
-	if err != nil {
-		return err
-	}
-	projection, stats, err := projectV2259Blocks(source, legacy, allowed)
-	if err != nil {
-		return err
-	}
-	if stats.additions != 0 {
-		return fmt.Errorf("v2259 projection has %d retail states without reviewed facts (fingerprint %s)", stats.additions, stats.additionFingerprint)
-	}
-	if stats.education != v2259EducationStateCount() {
-		return fmt.Errorf("Education construction palette contains %d states, want %d", stats.education, v2259EducationStateCount())
-	}
-	projected := projection.records
-	if err := applyBeaconTints(projected, source); err != nil {
-		return err
-	}
-	properties, err := applySharedBlockFacts(projected)
-	if err != nil {
-		return err
-	}
-	metadata := metadataForRecords(projected)
-	metadata.Protocol = v2259BlockProtocol
-	encoded, err := encodeWithMetadata(metadata, projected)
-	if err != nil {
-		return err
-	}
-
-	light, err := encodeResolvedLightRegistryForProtocol(v2259BlockProtocol, encoded, projected, properties)
-	if err != nil {
-		return err
-	}
-
-	twinNames := make([]string, 0, len(v2259Twins))
-	for name := range v2259Twins {
-		twinNames = append(twinNames, name)
-	}
-	sort.Strings(twinNames)
-	twinHash := sha256.New()
-	for _, name := range twinNames {
-		fmt.Fprintf(twinHash, "%s\x00%s\x00%s\x00", name, v2259Twins[name].twin, v2259Twins[name].item)
-	}
-	manifest := v2259BlockProjectionManifest{Schema: v2259BlockManifestSchema, GameVersion: v2259GameVersion, Protocol: v2259BlockProtocol}
-	manifest.Source.Module = shared.ModulePath
-	manifest.Source.SourceLockSHA256, manifest.Source.CloudburstRef = shared.SourceLockSHA256, shared.CloudburstRef
-	manifest.Allowlist.Path, manifest.Allowlist.SHA256 = v2259RetailItemsPath, v2259RetailItemsSHA256
-	manifest.Projection.States, manifest.Projection.LegacyExactStates = len(projected), stats.legacy
-	manifest.Projection.LegacyReducedStates, manifest.Projection.TwinStates = stats.reduced, stats.twins
-	manifest.Projection.TwinNames, manifest.Projection.TwinFingerprint = len(twinNames), fmt.Sprintf("%x", twinHash.Sum(nil))
-	manifest.Projection.UnresolvedRetail = append([]string{}, v2259UnresolvedRetail...)
-	manifest.Projection.DeniedCount, manifest.Projection.DeniedFingerprint = stats.denied, stats.deniedFingerprint
-	manifest.Projection.EducationStates = stats.education
-	manifest.Projection.AuthoredStates = stats.authored
-	manifest.Output.Format, manifest.Output.Path, manifest.Output.SHA256 = registryHeader, v2259BlockOutputPath, fmt.Sprintf("%x", sha256.Sum256(encoded))
-	manifest.Light.Format, manifest.Light.Path, manifest.Light.SHA256 = lightRegistryHeader, v2259LightOutputPath, fmt.Sprintf("%x", sha256.Sum256(light))
-	manifestBytes, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return err
-	}
-	manifestBytes = append(manifestBytes, '\n')
-
-	for _, path := range []string{outputPath, lightOutputPath, manifestPath} {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-	}
-	for _, output := range []struct {
-		path string
-		data []byte
-	}{{outputPath, encoded}, {lightOutputPath, light}} {
-		if err := os.WriteFile(output.path, output.data, 0o644); err != nil {
-			return err
-		}
-		checksum := fmt.Sprintf("%x  %s\n", sha256.Sum256(output.data), filepath.Base(output.path))
-		if err := os.WriteFile(output.path+".sha256", []byte(checksum), 0o644); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(manifestPath, manifestBytes, 0o644)
 }
 
 // v2259Twin names the protocol-1001 block whose identical state schema and

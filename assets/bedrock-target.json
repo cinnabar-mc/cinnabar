@@ -16,11 +16,11 @@
   "game_version": "1.26.70",
   "hashes": {
     "biome_registry": "ca51f064845d810c33226e4a50d438edd3e3f65bb3235247ea63de9b949e5992",
-    "block_item_routes": "36ca65ebd97b9aa424cfcbf64fba81ef06b3658013d64aea287e823f3b10b2bb",
-    "block_registry": "5bd7c0776f71b218fe47d052bdb3765d9f2dda6722f0c1a70a1ac58adb99fd9e",
+    "block_item_routes": "7effae007434c27268345364b3bacaae40a449d07a2b789242f7a9aedc8c57b1",
+    "block_registry": "0c73da72abf4cb1097c892872dfd8c949b86d20ea31c087b40307386cefab418",
     "fallback_inventory": "e05f09357cced864976db818b3243d7e25c5524ff68179095cd908a84e4c8e54",
-    "light_registry": "365a149c3349abbb0d28d8bc4f17680d56c04a1e3982415e5aa2f601eaa5ddbd",
-    "physics_registry": "01fa1cfb6798bbe9255fc1728b6ff998cce18c7f9bce35175d36e4adc186108c"
+    "light_registry": "775ff86aec4b56b8cea54de1b9a3abdf836c85a3b99123daa02fb575b3620bb1",
+    "physics_registry": "03f88f465ce9ae2438d52bf2e9a8ae79b568b86dbcf429493ff21108d35239fc"
   },
   "protocolgen_commit": "c88489e56a610df79aa1518c6a2bf1635047c107",
   "schema": "cinnabar.bedrock-target.v1",

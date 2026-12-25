@@ -16,7 +16,7 @@ use launcher::install_layout::InstallLayout;
 use launcher_host::local_worlds::{Host, Manager};
 
 use bevy::{
-    prelude::{App, Plugin, ResMut, Resource, Update},
+    prelude::{App, IntoScheduleConfigs, Plugin, ResMut, Resource, Update},
     window::WindowFocused,
 };
 
@@ -210,7 +210,11 @@ impl Plugin for LocalWorldsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<WindowFocused>()
             .init_resource::<LocalWorlds>()
-            .add_systems(Update, pump_local_worlds);
+            .add_systems(
+                Update,
+                // The menu reads this frame's worker events.
+                pump_local_worlds.before(client_state::ClientFrameSet::UiAuthority),
+            );
     }
 }
 

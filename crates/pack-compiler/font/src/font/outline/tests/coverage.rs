@@ -15,10 +15,10 @@ fn source(carrier: assets::carriers::Carrier) -> (std::path::PathBuf, Vec<u8>, F
 #[test]
 fn shipped_faces_keep_their_native_stem_coverage() {
     let (_, _, seven) = source(assets::carriers::FONT_SEVEN);
-    let glyph = rasterize(&seven, 'H', 20, GlyphAdvances::Source).unwrap();
+    let glyph = rasterize(&seven, 'H', 20).unwrap();
     assert!(glyph.alpha.iter().all(|&alpha| alpha == 0 || alpha == 255));
     let (_, _, ten) = source(assets::carriers::FONT_TEN);
-    let glyph = rasterize(&ten, 'H', 20, GlyphAdvances::Source).unwrap();
+    let glyph = rasterize(&ten, 'H', 20).unwrap();
     assert!(glyph.alpha.iter().any(|&alpha| alpha > 0 && alpha < 255));
 }
 
@@ -83,13 +83,7 @@ fn complete_carriers_keep_every_mapped_scalar_and_styled_motd_letters() {
         }
         if let Some(bearing) = face.ascii_bearing {
             for codepoint in ['A', 'I', ')', '}'] {
-                let original = rasterize(
-                    &font,
-                    codepoint,
-                    face.raster_em_pixels(),
-                    GlyphAdvances::Source,
-                )
-                .unwrap();
+                let original = rasterize(&font, codepoint, face.raster_em_pixels()).unwrap();
                 let adjusted = catalog.glyph(codepoint).unwrap();
                 assert_eq!(
                     adjusted.bearing[0],
@@ -100,14 +94,9 @@ fn complete_carriers_keep_every_mapped_scalar_and_styled_motd_letters() {
         }
         assert!(catalog.glyphs().len() >= font.chars().len());
         assert!(catalog.pages().len() > 1);
+        assert_latin_on_first_page(&catalog);
         for codepoint in ['A', 'é', 'Ω', 'Я'] {
-            let original = rasterize(
-                &font,
-                codepoint,
-                face.raster_em_pixels(),
-                GlyphAdvances::Source,
-            )
-            .unwrap();
+            let original = rasterize(&font, codepoint, face.raster_em_pixels()).unwrap();
             let glyph = catalog.glyph(codepoint).unwrap();
             let page = &catalog.pages()[usize::from(glyph.page)];
             let pixels: Vec<_> = (glyph.uv[1]..glyph.uv[3])
@@ -161,9 +150,39 @@ fn source_advances_retain_fractional_atlas_texels() {
         .unwrap()
         .raster_em_pixels();
     let metrics = font.metrics('A', em as f32);
-    let glyph = rasterize(&font, 'A', em, GlyphAdvances::Source).unwrap();
+    let glyph = rasterize(&font, 'A', em).unwrap();
     let quantum = 1.0 / FIXED_POINT_DENOMINATOR as f64;
     let advance = f64::from(glyph.advance_64) * quantum;
     assert!((advance - f64::from(metrics.advance_width)).abs() <= quantum / 2.0);
     assert_ne!(i64::from(glyph.advance_64) % FIXED_POINT_DENOMINATOR, 0);
+}
+
+/// Fails unless every printable ASCII and Latin-1 glyph is on page 0.
+fn assert_latin_on_first_page(catalog: &assets::RuntimeFontCatalog) {
+    for codepoint in (' '..='~').chain('\u{a0}'..='\u{ff}') {
+        let glyph = catalog.glyph(codepoint).unwrap();
+        assert_eq!(glyph.page, 0, "{codepoint:?}");
+    }
+}
+
+/// Height-only packing put tall and short letters of one word on different pages.
+#[test]
+fn latin_glyphs_share_the_first_page_of_a_split_atlas() {
+    let carrier = assets::carriers::FONT_SEVEN;
+    let (path, bytes, _) = source(carrier);
+    let manifest = assets::canonical_source_manifest_sha256(carrier.font_face.unwrap().manifest);
+    let compiled = compile_outline_font(
+        &path,
+        &bytes,
+        manifest,
+        OutlineFontConfig {
+            pixel_height: 20,
+            atlas_side: 256,
+            ..OutlineFontConfig::default()
+        },
+    )
+    .unwrap();
+    let catalog = assets::RuntimeFontCatalog::decode(&compiled.bytes, manifest).unwrap();
+    assert!(catalog.pages().len() > 1);
+    assert_latin_on_first_page(&catalog);
 }

@@ -30,6 +30,7 @@ fn fixture() -> CompiledBlockShapes {
             is_solid: false,
             blocked_faces: 3,
             allowed_faces: 12,
+            stairs: true,
             liquid_depth: Some(7),
         }),
         tags: Box::new(["test:first".into(), "test:second".into()]),

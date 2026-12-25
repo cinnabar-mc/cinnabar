@@ -3,10 +3,10 @@
 
 use crate::{
     BlockFace, MATERIAL_FLAG_ALPHA_BLEND, MATERIAL_FLAG_ALPHA_CUTOUT, MATERIAL_FLAG_DISABLE_AO,
-    MATERIAL_FLAG_DISABLE_FACE_DIMMING, MATERIAL_FLAG_ISOTROPIC, MODEL_TEMPLATE_FLAG_FENCE_NETHER,
-    MODEL_TEMPLATE_FLAG_FENCE_WOOD, MODEL_TEMPLATE_FLAG_GATE_AXIS_X,
-    MODEL_TEMPLATE_FLAG_GATE_AXIS_Z, MODEL_TEMPLATE_FLAG_WALL, Material, ModelQuad, ModelTemplate,
-    TextureArray, VisualKind,
+    MATERIAL_FLAG_DISABLE_FACE_DIMMING, MATERIAL_FLAG_ISOTROPIC, MATERIAL_FLAG_NORMAL_DIMMING,
+    MODEL_TEMPLATE_FLAG_FENCE_NETHER, MODEL_TEMPLATE_FLAG_FENCE_WOOD,
+    MODEL_TEMPLATE_FLAG_GATE_AXIS_X, MODEL_TEMPLATE_FLAG_GATE_AXIS_Z, MODEL_TEMPLATE_FLAG_WALL,
+    Material, ModelQuad, ModelTemplate, TextureArray, VisualKind,
 };
 
 use super::CUBE_FACES;
@@ -16,9 +16,6 @@ pub use bamboo_fence::carried_quads as carried_bamboo_fence_quads;
 mod plants;
 mod walls;
 pub use walls::carried_quads as carried_wall_quads;
-
-/// Largest material tile side drawn; session overlays resample to at most 128.
-pub const MAX_GUI_TILE_SIDE: usize = 128;
 
 /// Scale and design-pixel offset of the heavy core inventory preview.
 const HEAVY_CORE_GUI_TRANSFORM: (f32, [f32; 2]) = (1.55, [-4.0, -0.8]);
@@ -31,7 +28,8 @@ pub const GUI_BLOCK_MATERIAL_FLAGS: u32 = MATERIAL_FLAG_ALPHA_BLEND
     | MATERIAL_FLAG_ALPHA_CUTOUT
     | MATERIAL_FLAG_ISOTROPIC
     | MATERIAL_FLAG_DISABLE_AO
-    | MATERIAL_FLAG_DISABLE_FACE_DIMMING;
+    | MATERIAL_FLAG_DISABLE_FACE_DIMMING
+    | MATERIAL_FLAG_NORMAL_DIMMING;
 
 /// One textured quad of a block item, in block units with tile-relative UVs.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -537,6 +535,7 @@ fn carried_face_uvs(face: usize, [u0, v0, u1, v1]: [u16; 4]) -> [[f32; 2]; 4] {
 
 /// Reads a material's first-mip tile, side and alpha mode from its texture page.
 /// World isotropy and lighting metadata preserve isolated tiles; tints and rotated UVs do not.
+/// Every admitted page side is read: one HD texture enlarges all the tiles sharing its page.
 pub fn material_tile<'a>(
     materials: &[Material],
     id: u32,
@@ -552,7 +551,8 @@ pub fn material_tile<'a>(
     let array = array(material.texture.page()).ok_or(GuiBlockReject::Texture)?;
     let mip = array.mips.first().ok_or(GuiBlockReject::Texture)?;
     let side = mip.size as usize;
-    if side == 0 || side > MAX_GUI_TILE_SIDE || material.texture.layer() >= array.layers {
+    if side == 0 || side > crate::MAX_TILE_SIZE as usize || material.texture.layer() >= array.layers
+    {
         return Err(GuiBlockReject::Texture);
     }
     let bytes = side * side * 4;

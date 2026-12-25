@@ -37,29 +37,30 @@ impl ActorStore {
             })
             .collect();
         if !held.is_empty() {
-            self.pending_local_death = held;
+            self.vitals.pending_local_death = held;
         }
     }
 
     /// Holds last-death data the server sends while the local actor is absent.
     pub(super) fn merge_pending_local_death(&mut self, metadata: &[protocol::ActorMetadata]) {
         for entry in metadata.iter().filter(|entry| is_last_death_key(entry.key)) {
-            self.pending_local_death
+            self.vitals
+                .pending_local_death
                 .retain(|held| held.key != entry.key);
-            self.pending_local_death.push(entry.clone());
+            self.vitals.pending_local_death.push(entry.clone());
         }
     }
 
     /// Restores held last-death data once the local actor exists again, without replacing
     /// newer values it already received.
     pub(super) fn apply_pending_local_death(&mut self, runtime_id: u64) {
-        if self.pending_local_death.is_empty() {
+        if self.vitals.pending_local_death.is_empty() {
             return;
         }
         let Some(actor) = self.actors.get_mut(&runtime_id) else {
             return;
         };
-        for entry in std::mem::take(&mut self.pending_local_death) {
+        for entry in std::mem::take(&mut self.vitals.pending_local_death) {
             actor.metadata.entry(entry.key).or_insert(entry.value);
         }
     }

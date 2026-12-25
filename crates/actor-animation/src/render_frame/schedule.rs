@@ -1,6 +1,7 @@
 //! Ordered frame-budget reservations over disjoint actor samples.
 use super::*;
 
+pub(super) mod lod;
 mod workers;
 
 /// Minimum costly samples before dispatching to the shared pool.
@@ -50,16 +51,30 @@ impl<'a> ActorRenderFrame<'a> {
         }
         let mut samples = Vec::with_capacity(runtime_ids.len());
         for &id in runtime_ids {
-            if let std::collections::hash_map::Entry::Vacant(entry) = self.sampled_layers.entry(id)
-            {
-                entry.insert(None);
+            if self.sampled_layers.contains_key(&id) {
+                continue;
+            }
+            let request = self.pace(id, request(id));
+            // A reused pose spends no budget and needs no worker.
+            let layers = if request == layers::Request::Held {
+                Self::sample(
+                    self.store,
+                    self.actors,
+                    (self.camera_rotation, self.camera_position, self.alpha),
+                    id,
+                    &mut self.remaining_ops,
+                    request,
+                )
+            } else {
                 samples.push(Sample {
                     id,
-                    request: request(id),
+                    request,
                     layers: None,
                     used: 0,
                 });
-            }
+                None
+            };
+            self.sampled_layers.insert(id, layers.map(Arc::new));
         }
         let mut next = 0;
         while next < samples.len() {
@@ -100,7 +115,8 @@ impl<'a> ActorRenderFrame<'a> {
             }
         }
         for sample in samples {
-            self.sampled_layers.insert(sample.id, sample.layers);
+            self.sampled_layers
+                .insert(sample.id, sample.layers.map(Arc::new));
         }
     }
 
@@ -133,7 +149,7 @@ impl<'a> ActorRenderFrame<'a> {
                 .filter(|state| !state.reset_pending)
                 .is_some_and(|state| {
                     state.render_frame.as_ref().is_some_and(|frame| {
-                        state.samples_render_frames
+                        state.samples_layers(actor)
                             || state.samples_swing_poses
                             || frame.needs_swell_sampling(actor)
                             || frame.needs_rotation_sampling()

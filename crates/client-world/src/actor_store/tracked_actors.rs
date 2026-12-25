@@ -1,6 +1,5 @@
 //! Live actors, stamping an actor's presentation revision whenever it may change.
-use super::{ActorSnapshot, FastHashMap};
-use std::collections::HashMap;
+use super::{ActorSnapshot, HashMap};
 
 /// Actors by runtime id. Reads go through `Deref`; every mutable access gives the actor a new
 /// presentation revision, so a reader holding an older revision knows the actor may differ.
@@ -8,7 +7,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct TrackedActors {
     actors: HashMap<u64, ActorSnapshot>,
-    revisions: FastHashMap<u64, u64>,
+    revisions: HashMap<u64, u64>,
 }
 
 /// A process-wide stamp for when the camera frame samples read last changed. Debug output omits

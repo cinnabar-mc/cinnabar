@@ -85,7 +85,7 @@ fn line_capacity_uses_layout_rounding_and_padding_only_between_lines() {
                         scale: UiScale::new_display(scale).unwrap(),
                         font: &font,
                         wrap: TextWrap {
-                            line_padding_64: padding,
+                            line_padding_65536: padding * 1_024,
                             device_scale_65536: device,
                             ..Default::default()
                         },
@@ -239,7 +239,7 @@ abc", 9, wrap,
 #[test]
 fn line_padding_spaces_lines() {
     let wrap = TextWrap {
-        line_padding_64: 4 * 64,
+        line_padding_65536: 4 * 65_536,
         ..TextWrap::default()
     };
     let padded = layout("a\nb", 64, wrap).unwrap();
@@ -336,4 +336,152 @@ fn glyph_sources_survive_format_codes_wrapping_and_generated_punctuation() {
             .take(3)
             .all(|(glyph, index)| glyph.codepoint == '.' && index.is_none())
     );
+}
+
+#[test]
+fn a_trailing_newline_ends_the_last_label_line_without_starting_another() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        ..TextWrap::default()
+    };
+    for (text, expected) in [
+        ("a", 1),
+        ("a\n", 1),
+        ("a\n\n", 2),
+        ("a\n\nb", 3),
+        ("\n", 1),
+        ("", 1),
+    ] {
+        assert_eq!(
+            layout(text, 20, wrap).unwrap().line_count(),
+            expected,
+            "{text:?}"
+        );
+        let exact = TextWrap {
+            max_lines: Some(expected),
+            ..wrap
+        };
+        assert!(
+            !layout(text, 20, exact).unwrap().ellipsized(),
+            "{text:?} fits {expected} lines"
+        );
+    }
+    assert_eq!(
+        layout("a\n", 20, TextWrap::default()).unwrap().line_count(),
+        2,
+        "edited text keeps the line its caret moves to"
+    );
+}
+
+#[test]
+fn a_space_that_overflows_after_a_space_stays_with_its_line() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        ..TextWrap::default()
+    };
+    let wrapped = |text| lines(&layout(text, 8, wrap).unwrap());
+    assert_eq!(wrapped("a       b"), ["a  ", "   b"]);
+    assert_eq!(wrapped("a    \nb"), ["a  ", "b"]);
+}
+
+#[test]
+fn a_space_that_overflows_at_the_end_of_a_label_adds_no_line() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        ..TextWrap::default()
+    };
+    let wrapped = |text| lines(&layout(text, 8, wrap).unwrap());
+    assert_eq!(wrapped("abcd "), ["abcd"]);
+    assert_eq!(wrapped("ab a "), ["ab a"]);
+    assert_eq!(wrapped("abcd ab"), ["abcd", "ab"]);
+}
+
+#[test]
+fn a_newline_behind_an_overflowing_space_goes_with_its_line() {
+    let wrapped = |text| lines(&layout(text, 8, label(WordChop::Hyphen)).unwrap());
+    for (text, expected) in [
+        ("abcd \n", &["abcd"][..]),
+        ("ab a \n", &["ab a"]),
+        ("abcd \n\n", &["abcd", ""]),
+        ("ab a \n\n", &["ab a", ""]),
+        ("abcd \nab\n", &["abcd", "ab"]),
+        ("ab a \nab", &["ab a", "ab"]),
+    ] {
+        assert_eq!(wrapped(text), expected, "{text:?}");
+        let exact = TextWrap {
+            max_lines: Some(expected.len() as u16),
+            ..label(WordChop::Hyphen)
+        };
+        assert!(
+            !layout(text, 8, exact).unwrap().ellipsized(),
+            "{text:?} fits its own height"
+        );
+    }
+}
+
+#[test]
+fn a_doubled_space_adds_no_line_when_its_first_space_overflows() {
+    let wrapped = |text| lines(&layout(text, 8, label(WordChop::Hyphen)).unwrap());
+    assert_eq!(wrapped("ab a  ab"), ["ab a", " ab"]);
+    assert_eq!(wrapped("abcd  ab"), ["abcd", " ab"]);
+    assert_eq!(wrapped("abc  ab"), ["abc", "ab"]);
+}
+
+#[test]
+fn a_single_space_that_overflows_keeps_the_word_before_it() {
+    let wrapped = |text| lines(&layout(text, 8, label(WordChop::Hyphen)).unwrap());
+    assert_eq!(wrapped("ab a ab"), ["ab a", "ab"]);
+    assert_eq!(wrapped("abc ab a"), ["abc", "ab a"]);
+}
+
+#[test]
+fn a_formatting_code_after_the_last_break_keeps_its_line() {
+    for (text, expected) in [("a\n§r", 2), ("abcd §r", 2), ("a§r\n", 1), ("a\n§r\n", 2)] {
+        assert_eq!(
+            layout(text, 8, label(WordChop::Hyphen))
+                .unwrap()
+                .line_count(),
+            expected,
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_newline_directly_behind_an_overflowing_space_goes_with_it() {
+    let wrapped = |text| lines(&layout(text, 8, label(WordChop::Hyphen)).unwrap());
+    for (text, expected) in [
+        ("abcd \nb", &["abcd", "b"][..]),
+        ("abcd §r\nb", &["abcd", "", "b"]),
+        ("ab a §r\nb", &["ab a", "", "b"]),
+        ("abcd §r\n", &["abcd", ""]),
+        ("abcd§r \nb", &["abcd", "b"]),
+    ] {
+        assert_eq!(wrapped(text), expected, "{text:?}");
+    }
+}
+
+#[test]
+fn a_caret_line_follows_a_last_break() {
+    let wrap = TextWrap {
+        chop: WordChop::Hyphen,
+        caret_line: true,
+        ..TextWrap::default()
+    };
+    for (text, expected) in [
+        ("a", 1),
+        ("a ", 1),
+        ("a\n", 2),
+        ("abcd ", 2),
+        ("ab a ", 2),
+        ("a       ", 2),
+        ("abcd \n", 2),
+        ("ab a \n", 2),
+    ] {
+        assert_eq!(
+            layout(text, 8, wrap).unwrap().line_count(),
+            expected,
+            "{text:?}"
+        );
+    }
 }

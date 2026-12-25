@@ -8,9 +8,11 @@ pub(crate) struct Input<'a> {
     pub journal: &'a mut super::controller::ControllerJournal,
     pub replay: bool,
     pub record: bool,
+    /// Clips the previous selection held, so an unchanged one fills its list without growing.
+    pub expected: usize,
 }
 
-/// Collects authored weights; a zero transition budget preserves every controller's completed state.
+/// Collects authored weights for a tick, advancing the controllers it reaches.
 pub(crate) fn select(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,
@@ -59,9 +61,10 @@ fn select_with(
         journal,
         replay,
         record,
+        expected,
     } = input;
     let assets = evaluator.assets;
-    let mut weighted_clips = Vec::new();
+    let mut weighted_clips = Vec::with_capacity(expected);
     let candidate = assets
         .rig_geometries()
         .get(geometry_binding)
@@ -101,6 +104,7 @@ fn select_with(
                     started_tick: 0,
                     clock: super::super::clock::Basis::Direct,
                     time: 0.0,
+                    loop_ends: 0.0,
                     blend: None,
                 });
             }

@@ -32,15 +32,15 @@ impl UiPresentationRuntime {
         let translate = |key: &str| runtime.translation(key);
         let rollback = (nodes.len(), *next);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.clock.seconds(),
+            now: self.time.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],
@@ -49,7 +49,7 @@ impl UiPresentationRuntime {
             renderer,
             &resolved,
             view,
-            &self.scene_clock,
+            &self.time.scene_clock,
             &mut paint_frame,
         ) {
             Ok(Some(frame)) => {

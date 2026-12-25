@@ -221,6 +221,7 @@ fn released_jump_clears_wire_jumping_while_the_simulated_arc_continues() {
         forced_sneak: false,
         ride: None,
         flight_request: None,
+        refused_sprint: false,
         vehicle: None,
     };
     let mut released = settled_sample(42, [0.0, 64.9, 0.0]);
@@ -1131,4 +1132,18 @@ fn airborne_jump_press_sends_held_and_raw_flags_without_start_jumping() {
     ] {
         assert_ne!(flags.bits() & bit.bits(), 0, "missing {bit:?}");
     }
+}
+
+/// The stride scale follows held jump on the ground and in the air, but never ability flight.
+#[test]
+fn held_jump_is_the_jumping_state_except_in_flight() {
+    let mut sample = settled_sample(1, [0.0; 3]);
+    assert!(!sample.jumping_state());
+    sample.jumping = true;
+    for grounded in [true, false] {
+        sample.grounded_after_tick = grounded;
+        assert!(sample.jumping_state(), "grounded {grounded}");
+    }
+    sample.processed.mode = sim::MovementMode::Flying;
+    assert!(!sample.jumping_state());
 }

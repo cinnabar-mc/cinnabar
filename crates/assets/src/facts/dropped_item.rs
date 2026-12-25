@@ -180,10 +180,7 @@ carried_sprites! {
             && render.flat_icon
             && record.name.as_ref() != "minecraft:spore_blossom"
     } => [
-        "minecraft:closed_eyeblossom",
         "minecraft:icicle",
-        "minecraft:open_eyeblossom",
-        "minecraft:pitcher_plant",
         "minecraft:pointed_dripstone",
         "minecraft:sulfur_spike",
         "minecraft:frog_spawn",

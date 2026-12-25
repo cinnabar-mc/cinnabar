@@ -1,7 +1,8 @@
 use actor_animation::{test_support::CompositionFixture, *};
 use assets::*;
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use std::{collections::HashMap, hint::black_box, sync::Arc, time::Duration};
+use hashbrown::HashMap;
+use std::{hint::black_box, sync::Arc, time::Duration};
 
 const MODES: [&str; 5] = ["idle", "walk", "swing", "named_walk", "named_swing"];
 

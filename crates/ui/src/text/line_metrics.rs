@@ -20,7 +20,7 @@ impl LineMetrics {
             request.font.line_metrics().is_some(),
         );
         let height_64 = units.texels(i64::from(request.line_height_64))?;
-        let padding_64 = units.output_to_layout(i64::from(request.wrap.line_padding_64))?;
+        let padding_64 = units.fine_output_to_layout(i64::from(request.wrap.line_padding_65536))?;
         Ok(Self {
             units,
             height_64,

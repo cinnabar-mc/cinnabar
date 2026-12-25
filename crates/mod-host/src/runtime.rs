@@ -930,8 +930,8 @@ impl Instance {
         self.last_fuel
     }
 
-    /// Returns the granted complete movement input from the last callback completed in its frame.
-    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Returns the granted movement override from the last callback completed in its frame.
+    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.store
             .data()
             .world

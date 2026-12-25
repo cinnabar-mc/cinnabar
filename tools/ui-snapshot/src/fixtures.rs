@@ -14,6 +14,7 @@ mod minecraft_import;
 mod mods;
 mod out_of_game;
 mod registry;
+mod replays;
 mod roster;
 mod server_forms;
 mod settings_screens;
@@ -49,20 +50,9 @@ pub enum Fixture {
     ArmorTrims {
         trimmed: bool,
     },
-    /// Unequal mask edges and high-resolution sprite minification.
-    MaskRegression,
     /// Opaque black-backed cursor art on contrasting backgrounds.
     CrosshairCoverage {
         fixed: bool,
-    },
-    /// Original sprite samples before and after alpha-only outline shading.
-    SpriteOutline {
-        outline: bool,
-    },
-    /// Adjacent sparse saturation masks before and after overlap-aware exclusion.
-    SaturationOverlap {
-        crop: bool,
-        source_alpha: u8,
     },
     /// A label whose unavailable primary face selects its installed backup.
     BackupFont,
@@ -113,6 +103,8 @@ pub enum Fixture {
     TabList(Vec<RosterRow>, &'static str),
     /// Two original custom-form inputs after selection moves from the first to the second.
     EditSelection,
+    /// The offline replay editor's controls without the scene behind them.
+    ReplayEditor(Box<launcher::replays::Editor>),
     /// An externally supplied bounded mod panel, the same mod's HUD surface it may embed
     /// controls of, and the local player's portrait.
     ModPanel(
@@ -142,9 +134,11 @@ pub enum Fixture {
     /// Retained Add Server focus after a simulated keyboard reduces the visible height.
     #[cfg(feature = "test-support")]
     MenuKeyboard,
-    /// A damaged stack picked up from the survival inventory.
+    /// A damaged stack picked up from the survival inventory by the mouse or a controller.
     #[cfg(feature = "test-support")]
-    CursorDurability,
+    CursorDurability {
+        controller: bool,
+    },
     /// Survival recipe-book inputs admitted by the inventory session and wire decoder.
     #[cfg(feature = "test-support")]
     CraftOverlap {
@@ -181,6 +175,7 @@ pub fn states() -> impl Iterator<Item = &'static State> {
         .chain(audio_output::STATES)
         .chain(social_settings::STATES)
         .chain(settings_screens::SEARCH_STATES)
+        .chain(settings_screens::FAR_TERRAIN_STATES)
         .chain(settings_screens::WORLD_STATES)
         .chain(settings_screens::PAGE_STATES)
         .chain(server_forms::STATES)

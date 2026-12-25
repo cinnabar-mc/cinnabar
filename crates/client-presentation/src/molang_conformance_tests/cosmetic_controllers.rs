@@ -1,7 +1,6 @@
 //! A player pack that lists conditional cosmetic controllers before the body controller.
 use super::*;
 use actor_animation::{ActorAnimationStore, ActorAnimationView, ActorTickContext};
-use std::collections::HashMap;
 
 /// An original player pack: a hat controller picks its model from an array by
 /// `query.variant`, ahead of the plain body controller, as cosmetic server packs do.
@@ -113,7 +112,7 @@ fn tick_player_in(
     };
     let mut store = ActorAnimationStore::with_assets(Arc::clone(&entities));
     store.insert(1, 0, &actor);
-    let actors = HashMap::from([(5, actor)]);
+    let actors = [(5, actor)].into_iter().collect();
     for _ in 0..2 {
         store.advance_tick(&actors, view, None, true, false, |_| {
             ActorTickContext::default()

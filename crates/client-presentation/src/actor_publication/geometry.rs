@@ -116,9 +116,9 @@ fn apply_session_geometry(
     drop(geometry_timer);
 }
 
-/// Registers new skin models and item meshes in both rig catalogs with one rebuild each; if a
-/// batch is refused, each is tried alone so a rejected mesh only leaves that model undrawn.
-pub(super) fn register_geometries(
+/// Registers new skin models and item meshes in both rig catalogs. A rejected mesh leaves its id
+/// undrawn, because skin and session ids are reused with new artwork.
+pub(crate) fn register_geometries(
     hand: &mut ActorRigFrameBuilder,
     scene: &mut ActorRenderScene,
     geometries: Vec<render_model::ActorRigGeometry>,
@@ -128,16 +128,8 @@ pub(super) fn register_geometries(
     if geometries.is_empty() {
         return;
     }
-    if hand.insert_geometries(geometries.clone()).is_err() {
-        for geometry in geometries.iter().cloned() {
-            let _ = hand.insert_geometry(geometry);
-        }
-    }
-    if scene.insert_geometries(geometries.clone()).is_err() {
-        for geometry in geometries {
-            let _ = scene.insert_geometry(geometry);
-        }
-    }
+    hand.replace_geometries(geometries.clone());
+    scene.replace_geometries(geometries);
 }
 
 impl HandRigBuilder {

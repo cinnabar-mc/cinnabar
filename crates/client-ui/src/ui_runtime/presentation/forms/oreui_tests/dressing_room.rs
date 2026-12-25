@@ -48,6 +48,7 @@ fn keyboard_focus_reveals_an_offscreen_skin_without_losing_the_library() {
         );
         assert!(
             presentation
+                .menu
                 .menu_scrolls
                 .offsets()
                 .values()
@@ -68,7 +69,10 @@ fn cosmetic_filter_owns_focus_pointer_and_character_input() {
     Arc::make_mut(&mut view.dressing_room).section = DressingRoomSection::Cosmetics;
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
     presentation.set_player_preview_skin(None, Default::default());
-    presentation.menu_preview.begin_frame(Some(view.screen));
+    presentation
+        .preview
+        .menu_preview
+        .begin_frame(Some(view.screen));
     append(&mut presentation, &view, [1280.0, 720.0]);
     assert!(presentation.menu_player_preview_bounds().is_some());
     Arc::make_mut(&mut view.dressing_room).cosmetic_filter_open = true;
@@ -92,11 +96,11 @@ fn cosmetic_filter_owns_focus_pointer_and_character_input() {
                 || *action == command(Action::ToggleCosmeticFilter))
     );
     assert!(presentation.menu_player_preview_bounds().is_none());
-    assert!(
-        !presentation
-            .menu_scrolls
-            .wheel(ui::UiPoint::new(640.0, 360.0).unwrap(), -1.0, false)
-    );
+    assert!(!presentation.menu.menu_scrolls.wheel(
+        ui::UiPoint::new(640.0, 360.0).unwrap(),
+        -1.0,
+        false
+    ));
 }
 
 #[test]
@@ -107,7 +111,10 @@ fn management_modals_own_all_click_focus_and_character_input() {
             add_capes(&mut view);
             let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
             presentation.set_player_preview_skin(None, Default::default());
-            presentation.menu_preview.begin_frame(Some(view.screen));
+            presentation
+                .preview
+                .menu_preview
+                .begin_frame(Some(view.screen));
             append(&mut presentation, &view, [1280.0, 720.0]);
             let stage = presentation
                 .menu_player_preview_bounds()
@@ -183,7 +190,7 @@ fn management_modals_own_all_click_focus_and_character_input() {
                 ),
                 "the covered character cannot capture a new press"
             );
-            assert!(!presentation.menu_scrolls.wheel(point, -1.0, false));
+            assert!(!presentation.menu.menu_scrolls.wheel(point, -1.0, false));
         }
     }
 }

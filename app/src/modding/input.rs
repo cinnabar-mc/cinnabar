@@ -90,12 +90,22 @@ fn native_editor_shortcut(
             ui.mod_panel_key("Paste", Some(&text));
         }
     } else if !selection.is_empty() {
-        clipboard.write_text(selection.to_owned());
+        let _ = clipboard.write_text(selection.to_owned());
         if key == "KeyX" {
             ui.mod_panel_key("Delete", None);
         }
     }
     true
+}
+
+/// The mod UI, for routing input to its panel. Marks the presentation changed only while the panel
+/// draws: a hidden panel draws nothing, and routing never opens one.
+fn panel_ui<'a>(presentation: &'a mut ResMut<UiPresentationResource>) -> &'a mut mod_ui::ModUi {
+    if presentation.mod_ui().mod_panel_painting() {
+        presentation.mod_ui_mut()
+    } else {
+        presentation.bypass_change_detection().mod_ui_mut()
+    }
 }
 
 #[allow(
@@ -149,7 +159,9 @@ pub(super) fn prepare_mod_input(
             .and_then(|packets| packets.panel_open_order())
             .is_none_or(|packet| order > packet)
     {
-        super::drive::present_frame_panel(extension, &mut presentation);
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            super::drive::present_frame_panel(extension, presentation)
+        });
     }
     let viewport = windows
         .single()
@@ -331,15 +343,15 @@ pub(super) fn prepare_mod_input(
             Vec::new()
         };
         if !focused {
-            presentation.mod_ui_mut().cancel_mod_panel_pointer_input();
+            panel_ui(&mut presentation).cancel_mod_panel_pointer_input();
         }
         if absorbed {
-            presentation.mod_ui_mut().cancel_mod_panel_edit();
+            panel_ui(&mut presentation).cancel_mod_panel_edit();
             open = false;
         }
         for sample in panel_keys {
             let Some((key, text, _, modifiers)) =
-                field::route_sample(sample, presentation.mod_ui_mut(), focused && !absorbed)
+                field::route_sample(sample, panel_ui(&mut presentation), focused && !absorbed)
             else {
                 continue;
             };
@@ -349,7 +361,7 @@ pub(super) fn prepare_mod_input(
             if editing {
                 if (modifiers.control || modifiers.super_key)
                     && native_editor_shortcut(
-                        presentation.mod_ui_mut(),
+                        panel_ui(&mut presentation),
                         clipboard.as_deref_mut(),
                         &key,
                     )
@@ -361,11 +373,8 @@ pub(super) fn prepare_mod_input(
                 } else {
                     text.as_deref()
                 };
-                events.extend(
-                    presentation
-                        .mod_ui_mut()
-                        .mod_panel_field_key(&key, text, modifiers),
-                );
+                events
+                    .extend(panel_ui(&mut presentation).mod_panel_field_key(&key, text, modifiers));
             } else if key == "Escape" && !capture {
                 open = false;
             }
@@ -373,26 +382,26 @@ pub(super) fn prepare_mod_input(
         field::sync_ime(
             &mut physical,
             &mut window,
-            presentation.mod_ui_mut(),
+            panel_ui(&mut presentation),
             focused && !absorbed,
         );
-        presentation.mod_ui_mut().set_mod_panel_open(open);
+        panel_ui(&mut presentation).set_mod_panel_open(open);
         if open && focused {
             if let Some(position) = window.cursor_position() {
-                events.extend(presentation.mod_ui_mut().mod_panel_events(
+                events.extend(panel_ui(&mut presentation).mod_panel_events(
                     position.to_array(),
                     primary_pressed,
                     physical.left_held,
                 ));
                 if let Some(scroll) = scroll.as_ref() {
-                    presentation.mod_ui_mut().scroll_mod_panel(
+                    panel_ui(&mut presentation).scroll_mod_panel(
                         position.to_array(),
                         f64::from(scroll.delta.y),
                         scroll.unit == MouseScrollUnit::Pixel,
                     );
                 }
             } else {
-                presentation.mod_ui_mut().cancel_mod_panel_pointer_input();
+                panel_ui(&mut presentation).cancel_mod_panel_pointer_input();
             }
         }
         open = presentation.mod_ui().mod_panel_open();
@@ -419,7 +428,7 @@ pub(super) fn prepare_mod_input(
             fields: packets
                 .panel
                 .owner
-                .map(|owner| presentation.mod_ui_mut().take_mod_panel_field_events(owner))
+                .map(|owner| panel_ui(&mut presentation).take_mod_panel_field_events(owner))
                 .unwrap_or_default()
                 .into_iter()
                 .filter_map(|event| serde_json::to_value(event).ok())
@@ -487,7 +496,12 @@ pub(super) fn prepare_mod_input(
         return;
     }
     let Some(mut extension) = extension else {
-        field::sync_ime(&mut physical, &mut window, presentation.mod_ui_mut(), false);
+        field::sync_ime(
+            &mut physical,
+            &mut window,
+            panel_ui(&mut presentation),
+            false,
+        );
         let absorbed = menu.as_deref().map_or_else(
             || ui.ui_focused(&player),
             |menu| presentation.base_absorbs_gameplay_input(&player, &ui, menu),
@@ -516,16 +530,16 @@ pub(super) fn prepare_mod_input(
         extension.hosts.host(owner).panel_open() && presentation.mod_ui().mod_panel_open();
     let editing = open && presentation.mod_ui().mod_panel_editing();
     if !focused {
-        presentation.mod_ui_mut().cancel_mod_panel_pointer_input();
+        panel_ui(&mut presentation).cancel_mod_panel_pointer_input();
     }
     if absorbed {
-        presentation.mod_ui_mut().cancel_mod_panel_edit();
+        panel_ui(&mut presentation).cancel_mod_panel_edit();
     }
     let mut pressed = pointer_pressed;
     let mut events = Vec::new();
     for sample in panel_keys {
         let Some((key, text, repeat, modifiers)) =
-            field::route_sample(sample, presentation.mod_ui_mut(), focused && !absorbed)
+            field::route_sample(sample, panel_ui(&mut presentation), focused && !absorbed)
         else {
             continue;
         };
@@ -534,7 +548,11 @@ pub(super) fn prepare_mod_input(
         }
         if open && focused && !absorbed && editing {
             if (modifiers.control || modifiers.super_key)
-                && native_editor_shortcut(presentation.mod_ui_mut(), clipboard.as_deref_mut(), &key)
+                && native_editor_shortcut(
+                    panel_ui(&mut presentation),
+                    clipboard.as_deref_mut(),
+                    &key,
+                )
             {
                 continue;
             }
@@ -544,11 +562,7 @@ pub(super) fn prepare_mod_input(
             } else {
                 text.as_deref()
             };
-            events.extend(
-                presentation
-                    .mod_ui_mut()
-                    .mod_panel_field_key(&key, text, modifiers),
-            );
+            events.extend(panel_ui(&mut presentation).mod_panel_field_key(&key, text, modifiers));
         } else if key != TEXT_INPUT && !repeat {
             pressed.push(key);
         }
@@ -566,20 +580,20 @@ pub(super) fn prepare_mod_input(
         open = false;
     }
     extension.hosts.host_mut(owner).set_panel_open(open);
-    presentation.mod_ui_mut().set_mod_panel_open(open);
+    panel_ui(&mut presentation).set_mod_panel_open(open);
     let before_pointer_open = open;
     let was_held = mouse
         .as_ref()
         .is_some_and(|buttons| buttons.just_pressed(MouseButton::Left));
     if open && focused {
         if let Some(position) = window.cursor_position() {
-            events.extend(presentation.mod_ui_mut().mod_panel_events(
+            events.extend(panel_ui(&mut presentation).mod_panel_events(
                 position.to_array(),
                 was_held,
                 physical.left_held,
             ));
             if let Some(scroll) = scroll.as_ref() {
-                presentation.mod_ui_mut().scroll_mod_panel(
+                panel_ui(&mut presentation).scroll_mod_panel(
                     position.to_array(),
                     f64::from(scroll.delta.y),
                     scroll.unit == MouseScrollUnit::Pixel,
@@ -587,12 +601,16 @@ pub(super) fn prepare_mod_input(
             }
         } else if !physical.left_held {
             // A release outside the window must end capture before a later pointer re-entry.
-            presentation.mod_ui_mut().cancel_mod_panel_pointer_input();
+            panel_ui(&mut presentation).cancel_mod_panel_pointer_input();
         }
     }
     // Chat clicks go to the chat-action owner, which need not own the panel.
-    extension.chat_events = presentation
-        .take_chat_extension_actions()
+    let mut chat_actions = Vec::new();
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        chat_actions = presentation.take_chat_extension_actions();
+        !chat_actions.is_empty()
+    });
+    extension.chat_events = chat_actions
         .into_iter()
         .take(ui::mod_panel::MAX_PANEL_EVENTS)
         .map(|id| mod_host::ControlEvent { id, value: 1. })
@@ -689,12 +707,11 @@ pub(super) fn prepare_mod_input(
     field::sync_ime(
         &mut physical,
         &mut window,
-        presentation.mod_ui_mut(),
+        panel_ui(&mut presentation),
         focused && !absorbed,
     );
-    let text_events = presentation
-        .mod_ui_mut()
-        .take_mod_panel_text_events(extension.panel_ui_owner(owner));
+    let text_events =
+        panel_ui(&mut presentation).take_mod_panel_text_events(extension.panel_ui_owner(owner));
     if focused
         && !absorbed
         && !text_events.is_empty()
@@ -705,9 +722,8 @@ pub(super) fn prepare_mod_input(
     {
         warn!(%error,"native mod text edit rejected");
     }
-    let field_events = presentation
-        .mod_ui_mut()
-        .take_mod_panel_field_events(extension.panel_ui_owner(owner));
+    let field_events =
+        panel_ui(&mut presentation).take_mod_panel_field_events(extension.panel_ui_owner(owner));
     if focused
         && !absorbed
         && !field_events.is_empty()
@@ -814,7 +830,7 @@ fn consume_reserved(
 }
 
 #[cfg(test)]
-mod focus_tests;
+pub(super) mod focus_tests;
 
 #[cfg(test)]
 mod tests;

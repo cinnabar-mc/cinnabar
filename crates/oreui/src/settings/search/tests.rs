@@ -28,6 +28,18 @@ fn rendered_actions(view: &MenuView, translate: Translate<'_>) -> Vec<MenuAction
     hits.into_iter().map(|(action, _)| action).collect()
 }
 
+/// Lists the search links offered for a query, in displayed order.
+fn located(view: &mut MenuView, query: &str) -> Vec<(SettingPanel, SettingId)> {
+    view.settings_query = query.to_owned();
+    rendered_actions(view, &|_| None)
+        .into_iter()
+        .filter_map(|action| match action {
+            MenuAction::SettingsLocate(panel, id) => Some((panel, id)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn search_finds_controls_across_categories_and_deduplicates_shared_rows() {
     for query in ["vsync", "  VSYNC  "] {
@@ -74,6 +86,24 @@ fn no_matches_keeps_the_editor_and_clear_action_without_unrelated_controls() {
         action,
         MenuAction::SettingsOption(..) | MenuAction::SettingsKey(_)
     )));
+}
+
+#[test]
+fn search_offers_recording_only_where_replays_can_open() {
+    let mut view = settings_view("general_forced_index");
+    view.settings_query = "background recording".into();
+    for available in [false, true] {
+        view.replays = launcher::replays::Library {
+            available,
+            ..Default::default()
+        }
+        .into();
+        let offered = rendered_actions(&view, &|_| None).iter().any(|action| {
+            matches!(action, MenuAction::SettingsOption(index, _)
+                if usize::from(*index) == SettingId::RecordReplays.index())
+        });
+        assert_eq!(offered, available);
+    }
 }
 
 #[test]
@@ -160,6 +190,19 @@ fn aliases_link_to_the_detailed_tab_once() {
                 .count(),
             1
         );
+    }
+}
+
+#[test]
+fn dynamic_resolution_is_found_by_name_alias_and_french_text() {
+    let row = (SettingPanel::VideoPerformance, SettingId::DynamicResolution);
+    let mut view = settings_view("accessibility_forced_index");
+    for query in ["dynamic resolution", "drs", "adaptive", "restores it"] {
+        assert!(located(&mut view, query).contains(&row), "{query}");
+    }
+    assert!(std::sync::Arc::make_mut(&mut view.settings_options).set_language("fr_FR"));
+    for query in ["résolution dynamique", "carte graphique"] {
+        assert!(located(&mut view, query).contains(&row), "{query}");
     }
 }
 
@@ -526,4 +569,112 @@ fn wrapped_macro_jump_includes_the_label_and_the_key() {
     let key = hits.iter().find(|(a, _)| *a == action).unwrap().1;
     assert!(highlight.min().y() < key.min().y());
     assert!(highlight.max().y() > key.max().y());
+}
+
+#[test]
+fn choice_labels_find_the_setting_in_its_tab() {
+    let mut view = settings_view("accessibility_forced_index");
+    let animations = (SettingPanel::VideoCamera, SettingId::Animations);
+    for query in [
+        "java",
+        "Java 1.7",
+        "1.7",
+        "bedrock",
+        "Bedrock 1.12",
+        "Latest Bedrock",
+        "camera java",
+        "video java",
+    ] {
+        assert!(located(&mut view, query).contains(&animations), "{query}");
+    }
+    assert!(!located(&mut view, "sound java").contains(&animations));
+}
+
+#[test]
+fn translated_choice_labels_are_searchable() {
+    let actions = actions("détaillés", &|key| {
+        (key == "options.graphicsMode.fancy").then(|| "Graphismes détaillés".into())
+    });
+    assert!(actions.contains(&MenuAction::SettingsLocate(
+        SettingPanel::VideoGraphics,
+        SettingId::GraphicsMode
+    )));
+}
+
+#[test]
+fn hidden_choice_labels_do_not_match() {
+    use launcher::graphics_backend::{Backend, Platform};
+    use launcher::menu::updates;
+    let mut view = settings_view("video_forced_index");
+    for published in [false, true] {
+        view.updates = updates::View::with_publications(|_| published);
+        assert_eq!(
+            located(&mut view, "nightly")
+                .contains(&(SettingPanel::Updates, SettingId::UpdateChannel)),
+            published
+        );
+    }
+    let platform = Platform::current();
+    let offered = platform.backends();
+    for &backend in Backend::ALL {
+        assert_eq!(
+            located(&mut view, backend.label(platform))
+                .contains(&(SettingPanel::VideoAdvanced, SettingId::GraphicsApi)),
+            offered.len() > 1 && offered.contains(&backend),
+            "{backend:?}"
+        );
+    }
+}
+
+#[test]
+fn panel_headings_find_their_settings() {
+    let mut view = settings_view("accessibility_forced_index");
+    let perspective = located(&mut view, "perspective");
+    for option in SettingPanel::VideoCamera.options() {
+        assert!(
+            perspective.contains(&(SettingPanel::VideoCamera, option.id)),
+            "{:?}",
+            option.id
+        );
+    }
+    assert!(
+        located(&mut view, "sky").contains(&(SettingPanel::VideoClouds, SettingId::CloudDistance))
+    );
+    let advanced = located(&mut view, "advanced");
+    assert!(advanced.contains(&(SettingPanel::GeneralAdvanced, SettingId::VerboseLogging)));
+    // Only platforms with several graphics APIs show the Video row.
+    assert_eq!(
+        advanced.contains(&(SettingPanel::VideoAdvanced, SettingId::GraphicsApi)),
+        launcher::graphics_backend::Platform::current()
+            .backends()
+            .len()
+            > 1
+    );
+}
+
+/// A row placed only in Overview would be unreachable because search skips that panel.
+#[test]
+fn every_displayed_video_row_is_searchable_outside_overview() {
+    use launcher::menu::settings_options::layout::VideoTab;
+    let mut view = settings_view("video_forced_index");
+    view.touch_input = true;
+    view.settings.advanced_graphics = true;
+    for tab in VideoTab::ALL {
+        view.settings.video_tab = tab;
+        view.settings_query.clear();
+        for action in rendered_actions(&view, &|_| None) {
+            let MenuAction::SettingsFavorite(id) = action else {
+                continue;
+            };
+            let query = id.name().replace('_', " ");
+            let panel = located(&mut view, &query)
+                .into_iter()
+                .find_map(|(panel, found)| (found == id).then_some(panel));
+            assert!(
+                panel.is_some_and(|panel| panel != SettingPanel::VideoOverview
+                    && id.definition().section.iter().any(|(p, _)| *p == panel)),
+                "{id:?} on {tab:?}: {panel:?}"
+            );
+        }
+    }
 }

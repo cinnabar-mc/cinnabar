@@ -101,7 +101,7 @@ fn with_packages<T>(read: impl FnOnce(&mut Jni<'_, '_>) -> T) -> jni::errors::Re
 }
 
 /// Runs `probe` with an attached environment and the application context.
-fn with_context<T>(
+pub(crate) fn with_context<T>(
     probe: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> jni::errors::Result<T>,
 ) -> jni::errors::Result<T> {
     if let Some((vm, context)) = CONTEXT.get() {
@@ -112,6 +112,7 @@ fn with_context<T>(
     // SAFETY: android-activity publishes the process's live VM and Application here.
     let vm = unsafe { JavaVM::from_raw(context.vm().cast())? };
     let mut env = vm.attach_current_thread()?;
+    // SAFETY: As above, the Application is a live global reference.
     let application = unsafe { JObject::from_raw(context.context().cast()) };
     clearing(&mut *env, |env| probe(env, &application))
 }

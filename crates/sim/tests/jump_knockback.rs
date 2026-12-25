@@ -125,7 +125,10 @@ fn skipped_flight_travel_preserves_controls_while_descending() {
         .unwrap();
     assert_eq!(skipped.controls, expected.controls);
     assert_eq!(skipped.tick_result.position, target);
-    assert_eq!(skipped.tick_result.velocity, Vec3::ZERO);
+    assert_eq!(
+        skipped.tick_result.velocity,
+        Vec3::new(0.0, f64::from(-0.22_f32), 0.0)
+    );
 }
 
 /// The vehicle still owns motion and jumping during a skipped mounted tick.

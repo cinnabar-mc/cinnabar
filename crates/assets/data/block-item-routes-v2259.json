@@ -5,7 +5,7 @@
   "dragonfly_module": "github.com/df-mc/dragonfly",
   "dragonfly_version": "v0.11.5",
   "dragonfly_module_sum": "h1:amqepXVBRBi/e5j1K2H8GjNFgpMs6FP1RQgNH0Myfn0=",
-  "breg_sha256": "5bd7c0776f71b218fe47d052bdb3765d9f2dda6722f0c1a70a1ac58adb99fd9e",
+  "breg_sha256": "0c73da72abf4cb1097c892872dfd8c949b86d20ea31c087b40307386cefab418",
   "routes": [
     {
       "identifier": "minecraft:acacia_button",

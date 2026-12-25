@@ -23,11 +23,12 @@ pub const MAX_ENTITY_CONTROLLERS: usize = 65_536;
 pub const MAX_ENTITY_CONTROLLER_STATES: usize = 262_144;
 pub const MAX_ENTITY_CONTROLLER_TRANSITIONS: usize = 524_288;
 pub const MAX_ENTITY_CONTROLLER_ANIMATIONS: usize = 524_288;
-pub const MAX_MOLANG_EXPRESSIONS: usize = 65_536;
+pub const MAX_MOLANG_EXPRESSIONS: usize = 262_144;
 /// Expression lengths and jump targets are stored as `u16`; large authored scripts use all of it.
 pub const MAX_MOLANG_OPS_PER_EXPRESSION: usize = u16::MAX as usize;
 pub const MAX_MOLANG_OPS: usize = 1_048_576;
-pub const MAX_MOLANG_STACK_DEPTH: u8 = 32;
+/// Leaves room for the longest query call's arguments beside the values under it.
+pub const MAX_MOLANG_STACK_DEPTH: u8 = 254;
 pub const MAX_MOLANG_COLLECTION_ITEMS: usize = 32;
 pub const MAX_MOLANG_COLLECTIONS: usize = 16_384;
 pub const MAX_MOLANG_COLLECTION_ITEMS_TOTAL: usize =
@@ -49,14 +50,18 @@ mod render;
 use render::validate_render_payload;
 pub use render::{
     ENTITY_ALPHA_TEST_THRESHOLD, EntityMaterialMasks, EntityRenderCandidate, EntityRenderData,
-    EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
-    EntityRenderMaterialState, EntityRenderSlot, EntityRenderVisibility,
-    MAX_ENTITY_RENDER_CANDIDATES, MAX_ENTITY_RENDER_LAYERS, MAX_ENTITY_RENDER_PATTERN_BYTES,
-    MAX_ENTITY_RENDER_SLOTS, MAX_ENTITY_RENDER_VISIBILITY, entity_render_pattern_matches,
+    EntityRenderExpressions, EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial,
+    EntityRenderMaterialSelection, EntityRenderMaterialState, EntityRenderSlot,
+    EntityRenderVisibility, MAX_ENTITY_RENDER_CANDIDATES, MAX_ENTITY_RENDER_LAYERS,
+    MAX_ENTITY_RENDER_PATTERN_BYTES, MAX_ENTITY_RENDER_SLOTS, MAX_ENTITY_RENDER_VISIBILITY,
+    entity_render_pattern_matches,
 };
 #[path = "v4/rig.rs"]
 mod rig;
 use rig::{validate_controller_nesting, validate_rig_payload};
+#[path = "v4/schedule.rs"]
+mod schedule;
+pub use schedule::{EntityClipEvent, EntityClipSchedule, EntityOffscreenUpdate, timeline_key_time};
 #[path = "v4/molang.rs"]
 mod molang;
 #[path = "v4/molang_math.rs"]
@@ -273,11 +278,14 @@ pub struct EntityRigBinding {
     /// Optional held-item visibility expression, evaluated in the actor render context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hide_held_items: Option<u32>,
+    /// What the description keeps updating while it is out of view.
+    #[serde(default, skip_serializing_if = "EntityOffscreenUpdate::holds")]
+    pub offscreen: EntityOffscreenUpdate,
 }
 
 impl EntityRigBinding {
     /// Every description expression reference, with exhaustive field classification.
-    fn expressions(self) -> impl Iterator<Item = u32> {
+    pub(super) fn expressions(self) -> impl Iterator<Item = u32> {
         let Self {
             placement_frame: _,
             entity_symbol: _,
@@ -286,6 +294,7 @@ impl EntityRigBinding {
             geometry_count: _,
             fallback: _,
             scale: _,
+            offscreen: _,
             initialize,
             pre_animation,
             item_condition,
@@ -470,6 +479,11 @@ impl RuntimeEntityAssets {
     }
 
     #[must_use]
+    pub fn clip_schedules(&self) -> &[EntityClipSchedule] {
+        &self.clip_schedules
+    }
+
+    #[must_use]
     pub fn rig_controllers(&self) -> &[EntityRigControllerBinding] {
         &self.rig_controllers
     }
@@ -489,6 +503,18 @@ impl RuntimeEntityAssets {
         let start = layers.partition_point(|layer| layer.rig < rig);
         let length = layers[start..].partition_point(|layer| layer.rig == rig);
         &layers[start..start + length]
+    }
+
+    /// Whether any material a rig's layers can select may draw behind terrain.
+    #[must_use]
+    pub fn may_draw_behind_terrain(&self, rig_binding: usize) -> bool {
+        self.render_layers(rig_binding)
+            .iter()
+            .flat_map(|layer| self.render.materials(layer))
+            .any(|(_, _, definition)| {
+                definition
+                    .is_some_and(|definition| definition.render_state().may_pass_behind_terrain())
+            })
     }
 
     #[must_use]
@@ -541,6 +567,7 @@ pub(super) fn validate_extended_payload(compiled: &CompiledEntityAssets) -> Resu
     crate::item::fuel::validate(&compiled.item_visuals, &compiled.sources)?;
     super::seats::validate(compiled)?;
     validate_animation_payload(compiled)?;
+    schedule::validate(compiled)?;
     validate_molang_payload(compiled)?;
     validate_controller_payload(compiled)?;
     validate_rig_payload(compiled)?;

@@ -30,15 +30,6 @@ inside `flatpak-builder` does not. The generated manifest downloads the exact Ru
 toolchain declared in `rust-toolchain.toml`, using the Rust distribution's component
 checksums. Build tools are removed from the installed payload.
 
-The **Flatpak** GitHub workflow builds x86-64 packages for packaging PRs and manual
-runs. Its artifact contains an installable `.flatpak`, the manifest and the source
-archive. Add the Flathub remote above before installing the bundle so Flatpak can
-resolve its runtime:
-
-```sh
-flatpak install --user Cinnabar-x86_64.flatpak
-```
-
 ## Permissions and acceptance
 
 The package requests network, GPU, controller, audio, Wayland and fallback X11 access.

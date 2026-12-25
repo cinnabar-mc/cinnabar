@@ -75,9 +75,9 @@ fn idle_wait_identifies_the_reclaim_wake_on_entry() {
         wake.try_recv().is_err(),
         "the observed wake is consumed so it cannot cut later waits short"
     );
-    assert!(stream.decode_rx.is_empty());
+    assert!(stream.decode.decode_rx.is_empty());
     assert!(stream.lighting.rx.is_empty());
-    assert!(stream.mesh_rx.is_empty());
+    assert!(stream.mesh.mesh_rx.is_empty());
 }
 
 /// A service slice exports its loan's handoff identity.

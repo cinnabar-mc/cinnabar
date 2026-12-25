@@ -16,8 +16,8 @@ fn chunk_grid_retention_follows_player_outside_the_publisher_scope() {
     // Two columns loaded within the grid around the origin.
     let near = ChunkKey::new(0, 2, 0);
     let slack_edge = ChunkKey::new(0, 10, 0);
-    stream.loaded_columns.insert(near);
-    stream.loaded_columns.insert(slack_edge);
+    stream.residency.loaded_columns.insert(near);
+    stream.residency.loaded_columns.insert(slack_edge);
 
     // A publisher update never drives retention by itself: both loaded columns
     // survive it even though its tiny active radius sits thousands of blocks away.
@@ -74,8 +74,8 @@ fn retention_keeps_publisher_scope_columns_the_server_will_not_resend() {
     let stale = ChunkKey::new(0, -20, 10);
     assert!(!chunk_in_view(12, [published.x, published.z], [8, -1]));
     assert!(stream.column_is_active(published));
-    stream.loaded_columns.insert(published);
-    stream.loaded_columns.insert(stale);
+    stream.residency.loaded_columns.insert(published);
+    stream.residency.loaded_columns.insert(stale);
 
     assert!(stream.retain_local([128.5, 70.0, -15.9]));
     assert!(stream.tracked_columns().contains(&published));
@@ -103,7 +103,7 @@ fn retention_keeps_publisher_scope_requests_before_the_flush() {
             }),
         )
         .unwrap();
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
 
     let published = ChunkKey::new(0, 2, 0);
     let dropped = ChunkKey::new(0, 10, 10);
@@ -130,8 +130,8 @@ fn shrinking_confirmed_radius_evicts_columns_that_leave_the_grid() {
 
     let inner = ChunkKey::new(0, 3, 0);
     let outer = ChunkKey::new(0, 9, 0);
-    stream.loaded_columns.insert(inner);
-    stream.loaded_columns.insert(outer);
+    stream.residency.loaded_columns.insert(inner);
+    stream.residency.loaded_columns.insert(outer);
 
     // A newly confirmed, smaller radius re-evaluates retention around the player.
     // The grid view distance becomes 3, so columns survive to Chebyshev radius +

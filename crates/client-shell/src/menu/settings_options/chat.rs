@@ -8,13 +8,14 @@ use launcher::menu::settings_options::{SettingsGroup, SettingsOptions};
 impl MenuRuntime {
     /// Supplies a cheap settings snapshot even while the launcher menu is hidden.
     pub fn settings_snapshot(&self) -> (Arc<SettingsOptions>, Option<u16>) {
-        (Arc::clone(&self.settings_options), self.settings.dropdown)
+        (
+            Arc::clone(&self.preferences.settings_options),
+            self.preferences.settings.dropdown,
+        )
     }
 
     /// Restores the chat popup's registered options without changing other sections.
     pub(in crate::menu) fn reset_chat_settings(&mut self) {
-        for option in SettingsGroup::Chat.options() {
-            self.set_option(option.id.index() as u16, option.default);
-        }
+        self.clear_settings_group(SettingsGroup::Chat);
     }
 }

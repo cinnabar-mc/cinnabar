@@ -1,5 +1,5 @@
 //! The sole FIFO committed-UI drain, before frame input authority.
-use super::{ClientWorld, FatalError, WorldClock, record_fatal_error};
+use super::WorldClock;
 use bevy::prelude::DetectChangesMut;
 use bevy::{
     prelude::{Res, ResMut, Time},
@@ -10,6 +10,7 @@ use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::block_cracks::consume_committed_block_crack;
 use client_ui::ui_runtime::{SequencedLocalAttributes, SequencedUiEvent, UiRuntime};
 use client_world::{CommittedControlEvent, CommittedUiEvent};
+use session_world::{ClientWorld, FatalError, record_fatal_error};
 
 pub(crate) fn drain_committed_ui_before_authority(
     mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
@@ -21,11 +22,10 @@ pub(crate) fn drain_committed_ui_before_authority(
 ) {
     let session = clock.session_generation();
     let ability_stream = client_world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|stream| {
             fatal_error.0.is_none()
-                && client_world.transfer_notice.is_none()
+                && client_world.connection.transfer_notice.is_none()
                 && stream.inventory_committed_through().is_some()
         })
         .map(|stream| stream.biome_tint_identity().stream());
@@ -40,8 +40,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             .synchronize_local_abilities(session, ability_stream);
     }
     let craft_identity = client_world
-        .stream
-        .as_ref()
+        .stream()
         .filter(|_| fatal_error.0.is_none())
         .map(|stream| {
             (
@@ -55,7 +54,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             .bypass_change_detection()
             .synchronize_crafting_frontier(player, session, craft_identity)
     });
-    let Some(stream) = client_world.stream.as_mut() else {
+    let Some(stream) = client_world.stream_mut() else {
         return;
     };
     let authority = stream.authority();
@@ -94,16 +93,7 @@ pub(crate) fn drain_committed_ui_before_authority(
     if !committed_ui.is_empty() {
         // Rawtext score owners and selectors resolve against the stream's
         // authoritative actor names and player list as of this drain.
-        let known_player_names = stream.authority().player_list_usernames();
-        ui_runtime.refresh_raw_text_identities(
-            |unique_id| stream.authority().actor_display_name(unique_id),
-            known_player_names,
-        );
-        ui_runtime
-            .session
-            .player_roster
-            .set_entries(stream.authority().player_list_roster());
-        refresh_roster_skins(stream, &mut ui_runtime);
+        client_shell::ui_resources::update(&mut ui_runtime, |ui| refresh_identities(stream, ui));
     }
     for committed in committed_ui {
         let result = match committed {
@@ -148,7 +138,7 @@ pub(crate) fn drain_committed_ui_before_authority(
                 };
                 // Authority may already include actors spawned after this form.
                 let npc_actor = npc_unique_id.and_then(|unique_id| {
-                    let authority = client_world.stream.as_ref().unwrap().authority();
+                    let authority = client_world.stream().unwrap().authority();
                     let snapshot = authority.actor_by_unique_id(unique_id)?;
                     let actor = authority
                         .actor_lifetime(snapshot.runtime_id)
@@ -196,7 +186,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             } => continue,
             CommittedUiEvent::Ui { sequence, event } => {
                 if let protocol::UiEvent::Boss(boss) = &event {
-                    let authority = client_world.stream.as_ref().unwrap().authority();
+                    let authority = client_world.stream().unwrap().authority();
                     let actor_present = authority
                         .actor_by_unique_id(boss.target_entity_id)
                         .is_some();
@@ -235,29 +225,37 @@ pub(crate) fn drain_committed_ui_before_authority(
                     bevy::log::debug!(
                         target: "cinnabar::runtime::world::dimension",
                         sequence,
-                        transfer_active = client_world.dimension_transfer.active(),
+                        transfer_active = client_world.dimension_transfer_active(),
                         "player spawn readiness received"
                     );
                 }
-                ui_runtime
-                    .apply(
-                        &mut player_runtime,
-                        SequencedUiEvent {
-                            session_id: clock.session_generation(),
-                            fifo_sequence: sequence,
-                            local_millis,
-                            server_tick: None,
-                            event,
-                        },
-                    )
-                    .map(|_| ())
+                if UiRuntime::event_writes_player(&event) {
+                    player_runtime.set_changed();
+                }
+                let restated = matches!(&event, protocol::UiEvent::Score(scores)
+                    if ui_runtime.restates_scores(scores));
+                let applied = ui_runtime.bypass_change_detection().apply(
+                    player_runtime.bypass_change_detection(),
+                    SequencedUiEvent {
+                        session_id: clock.session_generation(),
+                        fifo_sequence: sequence,
+                        local_millis,
+                        server_tick: None,
+                        event,
+                    },
+                );
+                if !restated {
+                    ui_runtime.set_changed();
+                }
+                applied.map(|_| ())
             }
             CommittedUiEvent::BlockCrack {
                 sequence,
                 dimension,
                 event,
             } => consume_committed_block_crack(
-                &mut ui_runtime,
+                // Cracks draw in the world, and this only advances their sequence.
+                ui_runtime.bypass_change_detection(),
                 clock.session_generation(),
                 sequence,
                 dimension,
@@ -274,8 +272,11 @@ pub(crate) fn drain_committed_ui_before_authority(
                     server_tick,
                     &attributes,
                 );
-                ui_runtime.apply_local_attributes(
-                    &mut player_runtime,
+                let before = ui_runtime.local_display();
+                // The only player fact among them.
+                let hunger = player_runtime.facts.hunger();
+                let applied = ui_runtime.bypass_change_detection().apply_local_attributes(
+                    player_runtime.bypass_change_detection(),
                     SequencedLocalAttributes {
                         session_id: clock.session_generation(),
                         fifo_sequence: sequence,
@@ -283,15 +284,29 @@ pub(crate) fn drain_committed_ui_before_authority(
                         server_tick,
                         attributes,
                     },
-                )
+                );
+                if ui_runtime.local_display() != before {
+                    ui_runtime.set_changed();
+                }
+                if player_runtime.facts.hunger() != hunger {
+                    player_runtime.set_changed();
+                }
+                applied
             }
             CommittedUiEvent::LocalMetadata {
                 sequence, metadata, ..
-            } => ui_runtime.apply_local_metadata(
-                clock.session_generation(),
-                sequence,
-                metadata.as_ref(),
-            ),
+            } => {
+                let before = ui_runtime.local_display();
+                let applied = ui_runtime.bypass_change_detection().apply_local_metadata(
+                    clock.session_generation(),
+                    sequence,
+                    metadata.as_ref(),
+                );
+                if ui_runtime.local_display() != before {
+                    ui_runtime.set_changed();
+                }
+                applied
+            }
             CommittedUiEvent::LocalEffect { sequence, event } => ui_runtime.apply_local_effect(
                 clock.session_generation(),
                 sequence,
@@ -341,7 +356,7 @@ pub(crate) fn drain_committed_ui_before_authority(
             return;
         }
     }
-    if let Some(stream) = client_world.stream.as_ref() {
+    if let Some(stream) = client_world.stream() {
         let has_actor = |id| stream.authority().actor_by_unique_id(id).is_some();
         if !ui_runtime.boss_bars().retains_all(has_actor) {
             ui_runtime.retain_boss_actors(has_actor);
@@ -350,41 +365,45 @@ pub(crate) fn drain_committed_ui_before_authority(
 }
 
 /// Refreshes Tab/rawtext identity state when a committed player-list marker
-/// reports that the authoritative roster changed without a UI packet.
+/// reports that the authoritative roster changed without a UI packet. Whether anything the UI
+/// keeps changed.
 pub(super) fn refresh_player_list_cache_for_controls(
     stream: &WorldStream,
     ui_runtime: &mut UiRuntime,
     controls: &[CommittedControlEvent],
-) {
-    if !player_list_changed(controls) {
-        return;
-    }
+) -> bool {
+    player_list_changed(controls) && refresh_identities(stream, ui_runtime)
+}
+
+/// Copies the authoritative score owners, player list and roster skins; whether any changed.
+fn refresh_identities(stream: &WorldStream, ui_runtime: &mut UiRuntime) -> bool {
+    let authority = stream.authority();
     ui_runtime.refresh_raw_text_identities(
-        |unique_id| stream.authority().actor_display_name(unique_id),
-        stream.authority().player_list_usernames(),
-    );
-    ui_runtime
+        |unique_id| authority.actor_display_name(unique_id),
+        authority.player_list_usernames(),
+    ) | ui_runtime
         .session
         .player_roster
-        .set_entries(stream.authority().player_list_roster());
-    refresh_roster_skins(stream, ui_runtime);
+        .set_entries(authority.player_list_roster())
+        | refresh_roster_skins(stream, ui_runtime)
 }
 
 /// Whether `controls` report that the authoritative roster changed.
-pub(super) fn player_list_changed(controls: &[CommittedControlEvent]) -> bool {
+fn player_list_changed(controls: &[CommittedControlEvent]) -> bool {
     controls
         .iter()
         .any(|control| matches!(control, CommittedControlEvent::PlayerListChanged { .. }))
 }
 
-/// Copies admitted skin handles from the roster, without requiring a spawned actor.
-fn refresh_roster_skins(stream: &WorldStream, ui_runtime: &mut UiRuntime) {
+/// Copies admitted skin handles from the roster, without requiring a spawned actor; whether any
+/// changed.
+fn refresh_roster_skins(stream: &WorldStream, ui_runtime: &mut UiRuntime) -> bool {
     ui_runtime.session.player_roster.set_skins(|uuid| {
         match stream.authority().player_list_skin(uuid) {
             Some(protocol::PlayerSkin::Standard(skin)) => Some(skin.clone()),
             _ => None,
         }
-    });
+    })
 }
 
 #[cfg(test)]

@@ -6,11 +6,10 @@ How the client, the Go core and their libraries fit together, and what each crat
 
 ```text
 cinnabar (Rust)  ── local socket ──  bedrock-core (Go, gophertunnel)
-                                             ├─ go-raknet ──── servers and BDS
-                                             └─ go-nethernet ─ Realms and friend worlds
+                                             └─ go-nethernet ─ servers, BDS, Realms and friend worlds
 ```
 
-Rust never implements Xbox authentication, encryption, RakNet or NetherNet; the core owns those
+Rust never implements Xbox authentication, encryption or NetherNet; the core owns those
 and relays packets over a local stream.
 
 | Library | Used for |
@@ -18,8 +17,7 @@ and relays packets over a local stream.
 | [protocolgen](https://github.com/cinnabar-mc/protocolgen) | Generates the Bedrock packet codec vendored in `crates/protocol/vendor`. |
 | [Axolotl Stack](https://github.com/axolotl-stack/axolotl-stack) | Jolyne (client session library), whose raw packet entries and spawn sequence `crates/protocol` adapts. MIT; see `THIRD_PARTY_NOTICES.md`. |
 | [gophertunnel](https://github.com/Sandertv/gophertunnel) | Bedrock login, encryption, resource packs and the packet relay. |
-| [go-raknet](https://github.com/Sandertv/go-raknet) | RakNet transport to servers, plus server-list pings. |
-| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for Realms and friend worlds. |
+| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for servers, Realms and friend worlds. |
 | [go-xsapi](https://github.com/df-mc/go-xsapi) | Xbox Live identity, friends, presence and signaling. |
 | [go-playfab](https://github.com/df-mc/go-playfab) | PlayFab sign-in and the menu catalog (featured servers). |
 | [dragonfly](https://github.com/df-mc/dragonfly) | Checkout-only server and mod development tools in `tools/localserver`; player worlds use BDS. |
@@ -51,6 +49,8 @@ coordinates work that crosses these owners.
 | `packaging/android/client` | `cinnabar-android` | Android NativeActivity entry and setup-activity natives; build it with `packaging/android/build-apk.sh`. | `cinnabar` runs the client; `launcher` owns the Android install layout; `first-run` prepares carriers. |
 | `packaging/ios/client` | `cinnabar-ios` | iOS app executable: resolves the bundle and container layout, then runs the client with the Go core linked in; build it with `packaging/ios/build-ipa.sh`. | `cinnabar` runs the client; `launcher` owns the iOS install layout; `launcher-host` runs cores in-process. |
 | `crates/client-state` | `client-state` | Shared ECS resource wrappers, frame sets and observations; use these contracts to connect plugins. | Domain crates own transitions; the other `client-*` crates own systems. |
+| `crates/session-scope` | `session-scope` | Registry of resources that restart with each session; implement `SessionScoped` and install with `init_session_resource` or `insert_session_resource`. | `cinnabar` triggers the restart when a session ends; `client-runtime` frees the ended values off the frame. |
+| `crates/session-world` | `session-world` | The live world, its connection facts and fatal error, and what adapters read from them: cave visibility, cached block rays and collision views; borrow `ClientWorld` instead of keeping a second world. | `cinnabar` polls the world and ends its session; `chunk-pipeline` and `client-world` own world work. |
 | `crates/client-runtime` | `client-runtime` | Transport resources, world servicing and session lifecycle adapters; use its runtime plugin and ingress/publication APIs. | `client-session` owns transport; `client-world` and `chunk-pipeline` own world work. |
 | `crates/client-session` | `client-session` | Session transport, join bootstrap and separate bounded control/world FIFOs; use its network handle and sequenced events. | `pack-runtime` prepares packs; presentation owners interpret the opaque prepared payload. |
 | `crates/client-shell` | `client-shell` | Menu input, launcher services and desktop settings; install its shell plugin. | `launcher-host` owns services; `launcher` owns models; screen crates draw the menus. |
@@ -58,22 +58,23 @@ coordinates work that crosses these owners.
 | `crates/client-ui` | `client-ui` | Retained client UI state, input routing and frame publication; call its UI runtime with borrowed `client-world::ui_read` contracts from client adapters. | `ui-screens`, `oreui` and `mod-ui` draw screen families; `ui-engine` retains their nodes. |
 | `crates/client-presentation` | `client-presentation` | Camera, actor, equipment and environment frame preparation; use its plugin, environment state and borrowed observation inputs. | `actor-animation` evaluates poses; `render-model` defines CPU data; `render` submits it. |
 | `crates/client-audio` | `client-audio` | Sound admission, playback and local audio cues; install its audio plugin. | `assets` supplies sound data; interaction and session adapters publish observations. |
+| `crates/client-packs` | `client-packs` | One session's compiled resource packs: icons, glyphs, UI, environment, block registries and kept stacks, for joins and live reloads; use `prepare_join`, `prepare_diffed_application` and the carrier installers. | `block-overlay` and `pack-runtime` compile blocks and entities; `cinnabar` schedules reloads and publishes the result; `client-runtime` queues the browser's pack jobs. |
 | `crates/client-extensions` | `client-extensions` | Local mod and server Experience adapters, including consent input; install its extension plugin. | `mod-host` executes guests; `server-experience` negotiates them; `mod-ui` draws their surfaces. |
+| `crates/render-mode` | `render-mode` | Native render-mode setting, the per-camera shader-pack opt-in, and the shader-pack library and options host; install `RenderModePlugin`. | `render` draws the modes; `shaderpack` loads packs; `client-shell` owns the menu requests; `cinnabar` publishes shader-pack frame inputs. |
 
 ### Game state and input
 
 | Workspace member | Package | Ownership and caller guidance | Related owners |
 | --- | --- | --- | --- |
 | `crates/world` | `world` | Palette-native chunks and world storage; use its block, chunk and coordinate types. | `client-world` admits network state; `meshing` produces geometry. |
-| `crates/client-world` | `client-world` | Authoritative world, actor and local-player facts, decoding and ordered commits; use its ingestion, committed views and narrow UI reads. | `world` owns storage; `inventory` admits numeric session item facts; `chunk-pipeline` schedules terrain; `player-state` joins player authorities. |
+| `crates/client-world` | `client-world` | Authoritative world, actor and local-player facts, decoding, ordered commits and terrain request packing; use its ingestion, committed views and narrow UI reads. | `world` owns storage; `inventory` admits numeric session item facts; `chunk-pipeline` schedules terrain; `player-state` joins player authorities. |
 | `crates/chunk-pipeline` | `chunk-pipeline` | Bounded terrain residency, worker scheduling and publication; use its world stream and publication snapshots. | `client-world` owns admitted state; `render-api` owns shared request bounds and receipts; the app encodes outbound requests through `protocol`; `meshing` builds geometry; `render` consumes publications. |
-| `crates/far-terrain` | `far-terrain` | Far-terrain level of detail from received terrain: per-column surface summaries, their caches and bounds; use its summaries and config. | `chunk-pipeline` extracts summaries on its workers; `render` draws the far pass. |
+| `crates/far-terrain` | `far-terrain` | Far-terrain level of detail from received terrain: per-column vertical summaries of spans, material identities and light, the palette that colours them, tile meshes of every span in a solid and a translucent layer, their caches and bounds; use its summaries and config. | `chunk-pipeline` extracts summaries and builds tile meshes on its workers; `render` draws the far pass. |
 | `crates/inventory` | `inventory` | Inventory authority, prediction, crafting and commands; use its session, ledger and router APIs. | `player-state` shares it with gameplay and UI; `protocol` defines wire requests. |
 | `crates/player-state` | `player-state` | Shared inventory and local-player authority; use `PlayerState` to keep both on one session generation. | `inventory` owns stacks and crafting; `client-world` owns player facts. |
 | `crates/gameplay` | `gameplay` | Local interaction decisions, prediction and ordered admission; use its mining, placement, item-use and movement APIs. | `sim` owns physics; `client-interaction` binds decisions to ECS; `client-session` sends packets. |
 | `crates/sim` | `sim` | Deterministic movement, collision and prediction; use its simulator with caller-supplied world queries. | `gameplay` chooses actions; `client-interaction` drives ticks; `world` supplies block state. |
 | `crates/input` | `semantic-input` | Device-independent actions, bindings and finalized input; use semantic snapshots instead of raw device events. | `client-shell` reads devices; `client-interaction` consumes actions; UI owns modal input routing. |
-| `crates/env-compat` | `env-compat` | Reads `CINNABAR_*` environment variables, accepting their pre-rename `RUST_MCBE_*` spelling with a one-time warning; use its `var` and `var_os` for those variables. | Each variable's name stays a constant with its owner, such as `diagnostics::markers`. |
 | `crates/simulation-clock` | `simulation-clock` | Shared simulation tick values and duration conversion; use its tick constants and conversion function. | Callers supply elapsed time; world and gameplay owners advance their own state. |
 | `crates/block-transform` | `block-transform` | Position-dependent block offsets and rotations; use its transforms for consistent geometry and queries. | `assets` describes blocks; `meshing` and `sim` consume their transformed shapes. |
 | `crates/actor-animation` | `actor-animation` | Actor rigs, Molang evaluation, controllers and poses; use its animation evaluation over actor observations. | `client-world` owns actor authority; `client-presentation` prepares frames. |
@@ -99,6 +100,7 @@ coordinates work that crosses these owners.
 | `crates/pack-compiler/font` | `pack-font-compiler` | Bitmap and outline font compilation, including native rasterization; use its font APIs from offline tools. | `assets` owns font carrier formats; `asset-compiler` owns the CLI. |
 | `crates/asset-compiler` | `asset-compiler` | The `assetc` executable for runtime carrier preparation; use its CLI from asset setup. | the pack compiler owners implement compilation; `protocol-ids` validates generated event routes; `first-run` coordinates initial preparation. |
 | `crates/pack-runtime` | `pack-runtime` | Runtime pack admission, compilation cache and reload dependencies; use its pack preparation and reload APIs. | `resource-pack` admits archives; `pack-entity-compiler` compiles entities; client adapters install the results. |
+| `crates/block-overlay` | `block-overlay` | Server block models, materials, textures and texture-set surfaces compiled into one overlay on the vanilla carrier; use its world and inventory compile functions. | `pack-compiler` owns geometry and PBR rules; `pack-runtime` decodes pack textures and stores compiled overlays; `app` installs them and draws item icons. |
 
 `assets` owns `crates/assets/data/item-facts-v2259.bin`, generated by `registryc` from
 the pinned item tables and typed rules. It contains identifiers and behavior metadata,
@@ -196,16 +198,18 @@ the SDK for their own host contract; they do not import client runtime authority
 
 | Workspace member | Package | Ownership and caller guidance | Related owners |
 | --- | --- | --- | --- |
-| `crates/diagnostics` | `diagnostics` | Runtime metrics, the process `tracing` subscriber and log categories, the ordered console writer, bounded per-session log files and shared diagnostic markers; install logging through it before anything logs. | `acceptance` evaluates evidence; subsystem owners produce observations; `app` adds Bevy-only profiler layers. |
+| `crates/diagnostics` | `diagnostics` | Runtime metrics, the process `tracing` subscriber and log categories, the ordered console writer, bounded per-session log files, the redacted performance report text and shared diagnostic markers; install logging through it before anything logs. | `acceptance` evaluates evidence; subsystem owners produce observations; `app` adds Bevy-only profiler layers. |
 | `crates/crash-report` | `crash-report` | Crash report schema, `crashes/<UTC time>-<id>/` folder layout, session log sections and retention; write, read, list and prune reports through it with caller-supplied time. | `launcher-host` installs the crash handlers that write reports; `devtool` bundles them; `diagnostics` owns the session identity. |
-| `crates/acceptance` | `acceptance` | Optional acceptance evidence over committed runtime observations; use its control and witness adapters. | `diagnostics` owns marker contracts; world and render owners publish committed observations. |
-| `crates/headless` | `cinnabar-headless` | Renderer-free local fixture client for simulation, input, inventory and reconnect testing. | `client-session` runs the transport, `pack-runtime` admits packs and `gameplay` binds collision data. |
+| `crates/acceptance` | `acceptance` | Optional timed runs, their world-ready gate and metrics output over committed runtime observations. | `diagnostics` owns marker contracts; world and render owners publish committed observations. |
+| `crates/headless` | `cinnabar-headless` | Renderer-free local fixture client for simulation, input, interaction, inventory, form, transfer and reconnect testing. | `client-session` runs the transport, `client-world` packs terrain requests, `client-world` and `gameplay` own dimension and respawn handshakes, `gameplay` owns interactions and collision data, `player-state` owns player facts and `pack-runtime` admits packs. |
+| `crates/video-encode` | `video-encode` | Desktop FFmpeg discovery and raw-frame encoder arguments; use it wherever the client writes video. | `app` and `developer-control` own capture, frame pacing and the encoder process. |
 | `crates/developer-control` | `developer-control` | Authenticated loopback control protocol, client/server and recording primitives; use it to drive developer builds. | `app` applies commands; `cinnabar-mcp` exposes them as tools. |
 | `crates/test-time` | `test-time` | Test-only manual clocks and bounded eventual waits; use these instead of sleeping in tests. | Domain owners accept caller time; edge owners read real clocks. |
 | `crates/test-alloc` | `test-alloc` | Per-thread allocation request counting for tests, benchmarks and opt-in runtime diagnostics; optional process totals compose with the chosen allocator. | Owning crates define allocation contracts for their own hot paths. |
+| `crates/test-instructions` | `test-instructions` | Callgrind-counted regions and work counters for `instruction_budget_*` tests; `devtool instruction-budgets` checks them against committed budgets. | Owning crates write budget tests for their own hot paths; `devtool` measures and checks them. |
 | `tools/architecture` | `architecture` | Repository gate for boundaries, ownership docs, source limits and declarations; run its `check` command. | `policy.toml` defines rules; `workspace-declarations` shares metadata with `devtool`. |
 | `tools/devtool` | `devtool` | Affected verification, CI planning, captures, worktree tools and offline crash symbolication; use its commands for scoped checks and artifacts. | `architecture` enforces boundaries; `workspace-declarations` supplies metadata and path matching; `crash-report` owns the crash folders `symbolicate` reads. |
-| `tools/mod-docs` | `mod-docs` | Generate and check the standalone modding API book. | `mod-api`, `mod-host`, `server-experience`, `ui` |
+| `tools/mod-docs` | `mod-docs` | Generate and check the standalone modding API book. | `mod-api`, `mod-host`, `semantic-input`, `server-experience`, `ui` |
 | `tools/workspace-declarations` | `workspace-declarations` | Shared Cargo metadata keys and repository path matching; use these declarations in gates and CI selection. | `architecture` validates metadata; `devtool` selects affected packages. |
 | `tools/dist` | `dist-local` | Distribution staging, layout and hashes; use its CLI to assemble distributable bundles. | `launcher` owns install layout; `release-manifest` signs the published update manifest. |
 | `tools/release-manifest` | `release-manifest` | Release key generation and manifest signing; use its CLI in release publishing. | `update-manifest` owns the format and verification; `dist-local` stages artifacts. |
@@ -232,5 +236,5 @@ explicit dependency imports where external globs could supply an exported name.
 The architecture gate also rejects glob re-exports with restricted visibility and
 executable file headers regardless of extension. Files marked `binary` in Git
 need a named ownership record; executable files cannot use that exemption.
-Temporary, individually named protocol and session forwarding APIs are tracked
-in `tools/architecture/policy.toml` for removal with #532.
+The few named exceptions and their reasons are the `reexport_allowances` in
+`tools/architecture/policy.toml`.

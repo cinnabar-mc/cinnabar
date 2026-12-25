@@ -28,8 +28,14 @@ zeroize = "1"
 zip-footer = { path = "../zip-footer" }
 
 [dev-dependencies]
+criterion.workspace = true
 image.workspace = true
 zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[[bench]]
+name = "pack_join"
+harness = false
+required-features = ["handoff"]
 
 [lints]
 workspace = true

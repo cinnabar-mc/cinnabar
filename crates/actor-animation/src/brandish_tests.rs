@@ -1,8 +1,8 @@
 use super::super::{test_actor::TestActor, tests::actor_with_metadata, tick};
 use super::*;
+use hashbrown::HashMap;
 use protocol::{ActorKind, ActorMetadataValue};
 use protocol_ids::ActorFlag;
-use std::collections::HashMap;
 
 const TRIDENT: &str = "minecraft:trident";
 

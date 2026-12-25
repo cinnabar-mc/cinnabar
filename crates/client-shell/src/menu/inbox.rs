@@ -4,7 +4,7 @@ use launcher::menu::inbox::*;
 impl super::MenuRuntime {
     /// Applies an inbox action before the account worker collects its queued reports.
     pub(super) fn activate_inbox(&mut self, action: Action) {
-        self.feeds.activate_inbox(action);
+        self.catalog.feeds.activate_inbox(action);
     }
 }
 
@@ -17,8 +17,8 @@ mod tests {
     fn inbox_settings_focus_excludes_the_hidden_category_list() {
         use launcher::menu::{MenuAction, MenuScreen};
         let mut menu = MenuRuntime::new(true, 2, "Test".into());
-        menu.screen = MenuScreen::Inbox;
-        menu.feeds.inbox_state.filters = true;
+        menu.nav.screen = MenuScreen::Inbox;
+        menu.catalog.feeds.inbox_state.filters = true;
         let actions = menu.focus_actions();
         assert!(!actions.iter().any(|action| matches!(
             action,
@@ -47,13 +47,16 @@ mod tests {
     fn expired_opened_message_restores_inbox_keyboard_navigation() {
         use launcher::menu::{MenuAction, MenuScreen};
         let mut menu = MenuRuntime::new(true, 2, "Test".into());
-        menu.screen = MenuScreen::Inbox;
-        menu.feeds.home = partial_feed();
+        menu.nav.screen = MenuScreen::Inbox;
+        menu.catalog.feeds.home = partial_feed();
         menu.activate_inbox(Action::Open(0));
         assert_eq!(menu.focus_actions(), [MenuAction::Inbox(Action::Cancel)]);
-        menu.feeds.home.inbox.clear();
-        menu.feeds.inbox_state.reconcile(&mut menu.feeds.home);
-        assert!(menu.feeds.inbox_state.opened.is_none());
+        menu.catalog.feeds.home.inbox.clear();
+        menu.catalog
+            .feeds
+            .inbox_state
+            .reconcile(&mut menu.catalog.feeds.home);
+        assert!(menu.catalog.feeds.inbox_state.opened.is_none());
         assert!(
             menu.focus_actions()
                 .contains(&MenuAction::Inbox(Action::Category(0)))

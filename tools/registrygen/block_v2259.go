@@ -2,13 +2,11 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strings"
 
@@ -22,13 +20,11 @@ import (
 )
 
 const (
-	v2259BlockProtocol       = shared.ProtocolVersion
-	v2259GameVersion         = shared.MinecraftVersion
-	v2259RetailItemsPath     = "crates/protocol/data/retail_items_1_26_70.tsv"
-	v2259RetailItemsSHA256   = "360ce4ceddea9cc33cfd5cd35c95e7ddd03a8779917c101b5eaade44a75be418"
-	v2259BlockOutputPath     = "crates/assets/data/block-registry-v2259.bin"
-	v2259LightOutputPath     = "crates/assets/data/block-light-registry-v2259.bin"
-	v2259BlockManifestSchema = "cinnabar.block-projection.v2"
+	v2259BlockProtocol   = shared.ProtocolVersion
+	v2259GameVersion     = shared.MinecraftVersion
+	v2259RetailItemsPath = "crates/protocol/data/retail_items_1_26_70.tsv"
+	v2259BlockOutputPath = "crates/assets/data/block-registry-v2259.bin"
+	v2259LightOutputPath = "crates/assets/data/block-light-registry-v2259.bin"
 )
 
 var v2259BlockStateCount = sharedblock.StateCount()
@@ -175,28 +171,6 @@ func v2259NetworkBlockHash(name string, properties map[string]any) (uint32, erro
 	return fnv1a.HashBytes32(data), nil
 }
 
-func parseV2259RetailItems(path string) (map[string]struct{}, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read retail item allowlist: %w", err)
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(data)) != v2259RetailItemsSHA256 {
-		return nil, errors.New("retail item allowlist identity does not match")
-	}
-	allowed := make(map[string]struct{})
-	for index, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		fields := strings.Split(strings.TrimSuffix(line, "\r"), "\t")
-		if len(fields) != 2 || !strings.HasPrefix(fields[1], "minecraft:") {
-			return nil, fmt.Errorf("retail item allowlist row %d is malformed", index)
-		}
-		if _, exists := allowed[fields[1]]; exists {
-			return nil, fmt.Errorf("retail item allowlist row %d duplicates an identifier", index)
-		}
-		allowed[fields[1]] = struct{}{}
-	}
-	return allowed, nil
-}
-
 // v2259IsConnectionProperty identifies neighbour-derived keys removed for the legacy fact join.
 func v2259IsConnectionProperty(name string) bool {
 	switch name {
@@ -280,20 +254,4 @@ func decodeBREGRecords(data []byte, expectedProtocol uint32) (RegistryMetadata, 
 		return RegistryMetadata{}, nil, fmt.Errorf("BREG has %d trailing bytes", len(data)-cursor)
 	}
 	return metadata, records, nil
-}
-
-func decodeLREGProperties(data, breg []byte, expectedProtocol uint32, expectedCount int) ([]byte, error) {
-	if expectedCount > maxRecordCount || len(data) != 48+expectedCount+sha256.Size || string(data[:8]) != lightRegistryHeader || binary.LittleEndian.Uint32(data[8:12]) != expectedProtocol || int(binary.LittleEndian.Uint32(data[12:16])) != expectedCount {
-		return nil, fmt.Errorf("input is not protocol-%d LREG1001 with %d records", expectedProtocol, expectedCount)
-	}
-	bregDigest := sha256.Sum256(breg)
-	if !bytes.Equal(data[16:48], bregDigest[:]) {
-		return nil, errors.New("LREG BREG binding mismatch")
-	}
-	payloadEnd := 48 + expectedCount
-	payloadDigest := sha256.Sum256(data[:payloadEnd])
-	if !bytes.Equal(data[payloadEnd:], payloadDigest[:]) {
-		return nil, errors.New("LREG payload digest mismatch")
-	}
-	return append([]byte(nil), data[48:payloadEnd]...), nil
 }

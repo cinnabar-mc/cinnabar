@@ -98,3 +98,29 @@ fn v2259_decoders_reject_trailing_truncated_and_malformed_carriers() {
     let records = read_registry_for_protocol(BREG, 2259).expect("v2259 BREG");
     assert!(read_light_registry_for_protocol(&malformed_light, BREG, records.len(), 2259).is_err());
 }
+
+/// A client without a world carrier must still tell registered ids from unknown ones.
+#[test]
+fn registry_only_assets_know_exactly_the_pinned_ids() {
+    let runtime = assets::RuntimeAssets::registry_only();
+    let records = read_registry_for_protocol(BREG, 2259).expect("v2259 BREG");
+    let air = records
+        .iter()
+        .find(|record| record.name.as_ref() == "minecraft:air")
+        .expect("canonical air");
+    for (mode, air_id) in [
+        (assets::NetworkIdMode::Sequential, air.sequential_id),
+        (assets::NetworkIdMode::Hashed, air.network_hash),
+    ] {
+        assert_eq!(runtime.air_network_id(mode), Some(air_id));
+        assert!(!runtime.is_known(mode, u32::MAX));
+    }
+    for record in &records {
+        assert!(runtime.is_known(assets::NetworkIdMode::Sequential, record.sequential_id));
+        assert_eq!(
+            runtime.sequential_id_for_hash(record.network_hash),
+            Some(record.sequential_id)
+        );
+    }
+    assert!(!runtime.is_known(assets::NetworkIdMode::Sequential, records.len() as u32));
+}

@@ -29,6 +29,10 @@ pub enum AirUse {
     Swing,
     /// A gliding rocket swings without starting a held use or consuming a stack locally.
     GlideRocket,
+    /// A use left to the server, with nothing predicted beyond its held repeat.
+    ServerRepeat {
+        cooldown: Option<Cooldown>,
+    },
     Instant {
         unloaded: CrossbowUse,
     },
@@ -39,7 +43,9 @@ impl AirUse {
     pub const fn cooldown(self) -> Option<Cooldown> {
         match self {
             Self::Swing | Self::GlideRocket => None,
-            Self::Throw { cooldown } | Self::Hold { cooldown, .. } => cooldown,
+            Self::Throw { cooldown }
+            | Self::ServerRepeat { cooldown }
+            | Self::Hold { cooldown, .. } => cooldown,
             Self::Instant { unloaded } => unloaded.cooldown,
         }
     }
@@ -86,8 +92,10 @@ impl AirUse {
 
 /// Applies only stack-sensitive charge facts to an already resolved item definition.
 pub fn classify(profile: EffectiveItemUse, charged: bool, quick_charge: u8) -> Option<AirUse> {
-    match profile.kind? {
-        ItemUseKind::None => None,
+    match profile.kind.unwrap_or(ItemUseKind::None) {
+        ItemUseKind::None => profile.server_repeat.then_some(AirUse::ServerRepeat {
+            cooldown: profile.cooldown,
+        }),
         ItemUseKind::Swing => Some(AirUse::Swing),
         ItemUseKind::Throw => Some(AirUse::Throw {
             cooldown: profile.cooldown,

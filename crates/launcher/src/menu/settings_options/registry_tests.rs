@@ -96,6 +96,48 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
     );
 }
 
+/// Keeps the outer range, optional drawer and near-detail radius beside each other.
+#[test]
+fn far_terrain_distance_controls_are_adjacent() {
+    let rows: Vec<_> = SettingPanel::VideoPerformance
+        .options()
+        .map(|row| row.id)
+        .collect();
+    let at = rows
+        .iter()
+        .position(|id| *id == SettingId::RenderDistance)
+        .unwrap();
+    assert_eq!(
+        &rows[at..at + 3],
+        &[
+            SettingId::RenderDistance,
+            SettingId::FarTerrain,
+            SettingId::FullDetailDistance
+        ]
+    );
+}
+
+/// The controls that size and rebuild the world image stay together.
+#[test]
+fn resolution_controls_are_adjacent() {
+    let rows: Vec<_> = SettingPanel::VideoPerformance
+        .options()
+        .map(|row| row.id)
+        .collect();
+    let at = rows
+        .iter()
+        .position(|id| *id == SettingId::RenderResolution)
+        .unwrap();
+    assert_eq!(
+        &rows[at..at + 3],
+        &[
+            SettingId::RenderResolution,
+            SettingId::RenderScaleSharpen,
+            SettingId::DynamicResolution
+        ]
+    );
+}
+
 #[test]
 fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
     for group in [
@@ -308,18 +350,23 @@ fn saved_schema_snapshot_keeps_active_setting_and_binding_keys() {
     let stored: serde_json::Value = serde_json::from_slice(fixture).unwrap();
     let options = SettingsOptions::decode(fixture).unwrap();
     let encoded = serde_json::to_value(&options).unwrap();
+    let mut expected: Vec<_> = stored["values"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !RETIRED.contains(name))
+        .collect();
+    // Loading an older file also saves the resolution its player already had.
+    expected.push(SettingId::RenderResolution.name());
+    expected.sort_unstable();
     assert_eq!(
         encoded["values"]
             .as_object()
             .unwrap()
             .keys()
             .collect::<Vec<_>>(),
-        stored["values"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|name| !RETIRED.contains(&name.as_str()))
-            .collect::<Vec<_>>()
+        expected
     );
     assert_eq!(encoded["keys"], stored["keys"]);
     for retired in RETIRED {

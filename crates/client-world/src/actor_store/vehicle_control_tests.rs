@@ -565,7 +565,10 @@ fn a_predicted_boat_shows_its_render_pose_on_the_rider_s_clock() {
     store.advance_interpolation_ticks(2);
     let boat = store.snapshot_by_unique(BOAT).unwrap();
     for alpha in [0.0, 0.4, 1.0] {
-        assert_eq!(boat.interpolated_position(alpha), Some([11.9, 5.0, 10.0]));
+        assert_eq!(
+            boat.interpolated_position(alpha).unwrap().into_inner(),
+            [11.9, 5.0, 10.0]
+        );
     }
     assert_eq!(boat.yaw, 25.0);
     assert_eq!(boat.status.predicted_render_yaw, Some(25.0));
@@ -708,7 +711,8 @@ fn passengers_ride_the_predicted_boat_between_ticks() {
             .snapshot_by_unique(OTHER_PLAYER)
             .unwrap()
             .interpolated_position(0.5)
-            .unwrap()[0]
+            .unwrap()
+            .into_inner()[0]
     };
     let before = seated(&store);
     // A frame without an actor tick still carries the passenger with the boat.

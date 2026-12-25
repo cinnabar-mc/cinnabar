@@ -80,7 +80,7 @@ impl UiPresentationRuntime {
         &mut self,
         nodes: &[UiNode],
     ) {
-        let player_shown = self.player_preview_icon.is_some_and(|icon| {
+        let player_shown = self.preview.player_preview_icon.is_some_and(|icon| {
             nodes.iter().any(|node| {
                 matches!(node.visual(), UiVisual::Sprite {texture_page, uv, ..}
                 if (*texture_page, *uv) == (icon.page, icon.uv))
@@ -88,7 +88,8 @@ impl UiPresentationRuntime {
         });
         self.sync_cosmetic_previews(
             player_shown
-                && self.player_preview_view != super::super::player_preview::PreviewView::Hud,
+                && self.preview.player_preview_view
+                    != super::super::player_preview::PreviewView::Hud,
         );
         self.sync_player_particles(player_shown);
     }
@@ -98,13 +99,14 @@ impl UiPresentationRuntime {
         let mut active = std::mem::take(&mut self.gui_models.cosmetics.active);
         active.clear();
         active.extend(
-            self.menu_preview_model
+            self.preview
+                .menu_preview_model
                 .cosmetics
                 .iter()
                 .filter(|_| player_shown)
                 .map(|&item| (item, None)),
         );
-        let gallery = self.menu_view.as_ref().is_some_and(|view| {
+        let gallery = self.menu.menu_view.as_ref().is_some_and(|view| {
             view.visible
                 && view.screen == launcher::menu::MenuScreen::DressingRoom
                 && view.dressing_room.section
@@ -121,7 +123,7 @@ impl UiPresentationRuntime {
                 previews.catalog = Some((generation, Item::all()));
             }
             let items = &previews.catalog.as_ref().expect("current catalog").1;
-            for &index in &self.menu_cosmetic_thumbnail_indices {
+            for &index in &self.menu.menu_cosmetic_thumbnail_indices {
                 let Some(&item) = items.get(index) else {
                     continue;
                 };
@@ -129,7 +131,7 @@ impl UiPresentationRuntime {
                     || std::borrow::Cow::Owned(item.texture_key()),
                     |preview| std::borrow::Cow::Borrowed(preview.texture_key.as_str()),
                 );
-                let icon = self.menu_artwork.refs.get(key.as_ref()).copied();
+                let icon = self.menu.menu_artwork.refs.get(key.as_ref()).copied();
                 if let Some((_, old)) = active.iter_mut().find(|(active, _)| *active == item) {
                     *old = icon;
                 } else {
@@ -141,7 +143,7 @@ impl UiPresentationRuntime {
         let now = if active.is_empty() {
             0.0
         } else {
-            self.clock.seconds()
+            self.time.clock.seconds()
         };
         self.gui_models.cosmetics.sync(&active, now);
         self.gui_models.cosmetics.active = active;

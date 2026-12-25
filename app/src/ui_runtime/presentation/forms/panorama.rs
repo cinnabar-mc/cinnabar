@@ -172,7 +172,7 @@ mod tests {
             .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
                 1,
             )))
-            .insert_resource(UiPresentationResource(panorama_presentation()))
+            .insert_resource(UiPresentationResource(Box::new(panorama_presentation())))
             .init_resource::<PanoramaScene>()
             .add_systems(Update, drive_menu_panorama);
         app.update();
@@ -214,7 +214,7 @@ mod tests {
             .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
                 1,
             )))
-            .insert_resource(UiPresentationResource(panorama_presentation()))
+            .insert_resource(UiPresentationResource(Box::new(panorama_presentation())))
             .init_resource::<PanoramaScene>()
             .init_resource::<Seen>()
             .add_systems(

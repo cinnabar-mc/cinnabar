@@ -1,11 +1,10 @@
 //! Controller initialization programs share emitter-local values by their compiled names.
-use crate::molang::{Interner, Program, Queries, Rng};
+use crate::molang::{ActorQuery, Interner, Program, Queries, Rng};
 
 #[derive(Clone, Debug)]
 pub struct ActorInitialization {
     program: Program,
     names: Interner,
-    queries: Box<[Box<str>]>,
 }
 
 impl ActorInitialization {
@@ -15,17 +14,13 @@ impl ActorInitialization {
             return None;
         }
         let mut names = Interner::with_builtins();
-        let (program, queries) = Program::parse_with_actor_queries(source, &mut names)?;
-        Some(Self {
-            program,
-            names,
-            queries,
-        })
+        let program = Program::parse_supported(source, &mut names)?;
+        Some(Self { program, names })
     }
 
-    /// Named actor queries the host must sample without inheriting owner variables.
-    pub fn query_names(&self) -> impl Iterator<Item = &str> {
-        self.queries.iter().map(AsRef::as_ref)
+    /// Actor queries the host must sample without inheriting owner variables.
+    pub fn queries(&self) -> impl Iterator<Item = &ActorQuery> {
+        self.names.actor_queries().iter()
     }
 
     /// Evaluates once after emitter creation; matching names read and write the emitter's own map.

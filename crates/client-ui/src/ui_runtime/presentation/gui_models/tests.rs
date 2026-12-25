@@ -249,16 +249,16 @@ fn live_pose_changes_only_geometry_and_original_skin_keeps_its_density() {
     let mut skin = vec![255; 128 * 128 * 4];
     skin[4..8].copy_from_slice(&[12, 34, 56, 255]);
     presentation.set_player_preview_skin(Some(&skin), Default::default());
-    let textures = Arc::clone(&presentation.textures);
+    let textures = Arc::clone(&presentation.images.textures);
     let source = &textures.pages()[textures.dynamic_start() + SKIN_PAGE];
     assert_eq!(source.dimensions(), [128; 2]);
     assert_eq!(source.pixels(), skin);
-    presentation.player_preview_view = player_preview::PreviewView::Live {
+    presentation.preview.player_preview_view = player_preview::PreviewView::Live {
         offset: [13.123, -7.321],
     };
-    presentation.player_preview_bob = 2.345;
+    presentation.preview.player_preview_bob = 2.345;
     presentation.set_player_preview_skin(Some(&skin), Default::default());
-    assert!(Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
     let mesh = presentation.gui_player_mesh().unwrap();
     assert!(mesh.indices().len() > 6);
     assert!(
@@ -268,12 +268,14 @@ fn live_pose_changes_only_geometry_and_original_skin_keeps_its_density() {
     );
     // Equal allocations reuse the frame; changed bytes at the same address refresh it.
     presentation.set_player_preview_skin(Some(&skin.clone()), Default::default());
-    assert!(Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
     skin[4..8].copy_from_slice(&[65, 43, 21, 255]);
     presentation.set_player_preview_skin(Some(&skin), Default::default());
-    assert!(!Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(!Arc::ptr_eq(&textures, &presentation.images.textures));
     assert_eq!(
-        presentation.textures.pages()[presentation.textures.dynamic_start() + SKIN_PAGE].pixels(),
+        presentation.images.textures.pages()
+            [presentation.images.textures.dynamic_start() + SKIN_PAGE]
+            .pixels(),
         skin
     );
     super::super::dynamic_textures::observe_session(&mut presentation, 1);

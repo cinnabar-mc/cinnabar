@@ -2,10 +2,14 @@
 //!
 //! Each tick the rider's move input paddles the boat locally and the rider sits on its seat
 //! at the predicted pose. Inputs then report the boat's position and rotation. A server
-//! correction of the vehicle restarts prediction from the corrected state, as a teleport does;
-//! vanilla instead rewinds and replays its recorded inputs, which is not implemented.
+//! correction of a retained tick rewinds the boat to it and replays the later inputs. A
+//! correction of any other tick restarts prediction from the corrected state.
 
-use sim::{BoatBody, BoatBuoyancy, BoatState, CollisionWorld, WorldQueryError};
+use std::collections::VecDeque;
+
+use sim::{BoatBody, BoatBuoyancy, BoatFloat, BoatState, CollisionWorld, Vec3, WorldQueryError};
+
+use super::physics::visual_correction::VisualCorrection;
 
 /// The boat the local player steers from its controlling seat.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -68,6 +72,15 @@ pub struct VehicleCorrection {
     pub on_ground: bool,
 }
 
+/// Where a corrected boat seats its rider.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CorrectedSeat {
+    /// Seat feet on the boat's latest tick.
+    pub seat: [f32; 3],
+    /// Seat feet one tick before it, which rendering eases from.
+    pub previous: [f32; 3],
+}
+
 /// Identifies one prediction session: the steered boat and the pose revision it started from.
 /// A change of owner starts a new session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +104,25 @@ struct Session {
     /// Corrections at or before this tick belong to an earlier session or are already
     /// applied; `None` until the session's first tick completes.
     stale_through: Option<u64>,
+    /// Eases corrections of the drawn position. The heading has no such offset.
+    visual_correction: VisualCorrection,
+}
+
+/// What one boat tick consumed besides the preceding state.
+#[derive(Debug, Clone, Copy)]
+struct BoatInput {
+    paddle_power: [f32; 2],
+    /// Server motion that replaced the boat's velocity before the tick.
+    motion: Option<[f32; 3]>,
+    float: BoatFloat,
+}
+
+/// A committed boat tick, kept so a correction can rewind to it.
+#[derive(Debug, Clone, Copy)]
+struct RecordedTick {
+    tick: u64,
+    input: BoatInput,
+    state: BoatState,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -99,7 +131,9 @@ pub(super) struct VehiclePrediction {
     session: Option<Session>,
     /// The session as the current tick stepped it, installed only when the tick commits, so a
     /// failed tick leaves the committed session as it was.
-    pending: Option<Session>,
+    pending: Option<(Session, BoatInput)>,
+    /// The session's latest committed ticks, oldest first.
+    history: VecDeque<RecordedTick>,
     /// Xorshift state for the wave's big-wave draws.
     wave_seed: u32,
 }
@@ -117,7 +151,7 @@ impl VehiclePrediction {
     ) -> Result<Option<[f32; 3]>, WorldQueryError> {
         self.pending = None;
         let Some(vehicle) = vehicle else {
-            self.session = None;
+            self.reset();
             return Ok(None);
         };
         let owner = SessionOwner {
@@ -129,6 +163,7 @@ impl VehiclePrediction {
             .session
             .as_ref()
             .is_some_and(|session| session.owner == owner);
+        let mut motion = None;
         let mut session = match &self.session {
             Some(session) if session.owner == owner => {
                 let mut session = session.clone();
@@ -136,29 +171,34 @@ impl VehiclePrediction {
                 if session.motion_revision != vehicle.revision.motion {
                     session.motion_revision = vehicle.revision.motion;
                     session.state.velocity = vehicle.velocity;
+                    motion = Some(vehicle.velocity);
                 }
                 session
             }
             _ => Session {
                 owner,
                 seat: vehicle.seat,
-                state: BoatState {
-                    velocity: vehicle.velocity,
-                    ..BoatState::at_rest(vehicle.body, vehicle.position, vehicle.yaw)
+                state: {
+                    let mut state = BoatState::at_rest(vehicle.body, vehicle.position, vehicle.yaw);
+                    state.velocity = vehicle.velocity;
+                    state
                 },
                 motion_revision: vehicle.revision.motion,
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: None,
+                visual_correction: VisualCorrection::default(),
             },
         };
+        session.visual_correction.tick();
         session.seat = vehicle.seat;
         session.state.body = vehicle.body;
         let wave_draw = next_draw(&mut self.wave_seed);
+        let paddle_power = sim::boat_paddle_power(move_vector);
         let tick = sim::tick_boat(
             world,
             &session.state,
-            sim::boat_paddle_power(move_vector),
+            paddle_power,
             BoatBuoyancy::Live { wave_draw },
         )?;
         // A continued session renders from its last tick. A new one renders at its first
@@ -172,14 +212,35 @@ impl VehiclePrediction {
         session.previous_position = from.position;
         session.state = tick.state;
         let seat = seat_feet(&session.state, session.seat);
-        self.pending = Some(session);
+        let input = BoatInput {
+            paddle_power,
+            motion,
+            float: tick.float,
+        };
+        self.pending = Some((session, input));
         Ok(Some(seat))
     }
 
-    /// Installs the stepped session as the state of the completed input tick.
-    pub(super) fn commit(&mut self, tick: u64) -> Option<PredictedVehicleSample> {
-        let mut session = self.pending.take()?;
+    /// Installs the stepped session as the state of the completed input tick and retains the
+    /// latest `history_capacity` ticks for corrections.
+    pub(super) fn commit(
+        &mut self,
+        tick: u64,
+        history_capacity: usize,
+    ) -> Option<PredictedVehicleSample> {
+        let (mut session, input) = self.pending.take()?;
+        if session.stale_through.is_none() {
+            self.history.clear();
+        }
         session.stale_through.get_or_insert(tick.saturating_sub(1));
+        while self.history.len() >= history_capacity.max(1) {
+            self.history.pop_front();
+        }
+        self.history.push_back(RecordedTick {
+            tick,
+            input,
+            state: session.state,
+        });
         let sample = predicted_sample(session.owner.unique_id, &session.state);
         self.session = Some(session);
         Some(sample)
@@ -190,6 +251,7 @@ impl VehiclePrediction {
         if let Some(session) = &mut self.session {
             session.previous_yaw = session.state.yaw;
             session.previous_position = session.state.position;
+            session.visual_correction.finish_interpolation();
         }
     }
 
@@ -203,7 +265,7 @@ impl VehiclePrediction {
     pub(super) fn continued(&self) -> bool {
         matches!(
             (&self.pending, &self.session),
-            (Some(pending), Some(session)) if pending.owner == session.owner
+            (Some((pending, _)), Some(session)) if pending.owner == session.owner
         )
     }
 
@@ -216,6 +278,7 @@ impl VehiclePrediction {
     pub(super) fn reset(&mut self) {
         self.session = None;
         self.pending = None;
+        self.history.clear();
     }
 
     /// The predicted boat's yaw `alpha` of the way through the current tick.
@@ -226,6 +289,14 @@ impl VehiclePrediction {
             .filter(|session| session.stale_through.is_some())?;
         let turn = (session.state.yaw - session.previous_yaw + 180.0).rem_euclid(360.0) - 180.0;
         Some(session.previous_yaw + turn * alpha.clamp(0.0, 1.0))
+    }
+
+    /// The correction offset the boat draws with, which also carries its rider; zero without a
+    /// boat.
+    pub(super) fn visual_offset(&self, alpha: f32) -> Vec3 {
+        self.session.as_ref().map_or(Vec3::ZERO, |session| {
+            session.visual_correction.offset(alpha)
+        })
     }
 
     /// The predicted boat's latest pose for the actor store, and where it renders `alpha` of
@@ -243,9 +314,10 @@ impl VehiclePrediction {
             ]
         };
         let alpha = alpha.clamp(0.0, 1.0);
+        let offset = session.visual_correction.offset(alpha);
         let shown = std::array::from_fn(|axis| {
             let from = session.previous_position[axis];
-            from + (session.state.position[axis] - from) * alpha
+            from + (session.state.position[axis] - from) * alpha + offset[axis] as f32
         });
         Some(client_world::LocalVehicleFeed {
             runtime_id: session.owner.runtime_id,
@@ -261,10 +333,17 @@ impl VehiclePrediction {
         })
     }
 
-    /// Continues the session from a server correction's vehicle state and returns the rider's
-    /// seat feet on it. A correction of another vehicle, from before this session or its
-    /// revision, no newer than one already applied, or with non-finite state is ignored.
-    pub(super) fn correct(&mut self, correction: &VehicleCorrection) -> Option<[f32; 3]> {
+    /// Corrects the boat at the correction's tick, replays the retained ticks after it and
+    /// returns the rider's seat feet on the result. An unretained tick, or terrain missing
+    /// from the replay, continues from the corrected state instead. The drawn position eases
+    /// onto the result; the heading takes it at once. A correction of another vehicle, from
+    /// before this session or its revision, no newer than one already applied, or with
+    /// non-finite state is ignored.
+    pub(super) fn correct(
+        &mut self,
+        correction: &VehicleCorrection,
+        world: &impl CollisionWorld,
+    ) -> Option<CorrectedSeat> {
         let session = self.session.as_mut()?;
         let finite = correction
             .position
@@ -285,21 +364,87 @@ impl VehiclePrediction {
         session.owner.pose_revision = correction.revision.pose;
         session.motion_revision = correction.revision.motion;
         session.stale_through = Some(correction.tick);
-        session.previous_yaw = correction.rotation[1];
-        session.previous_position = correction.position;
-        session.state = BoatState {
-            position: correction.position,
-            velocity: correction.velocity,
-            yaw: correction.rotation[1],
-            angular_velocity: correction
-                .angular_velocity
-                .unwrap_or(session.state.angular_velocity),
-            on_ground: correction.on_ground,
-            ..session.state
-        };
+        let [drawn, drawn_previous] = [session.state.position, session.previous_position].map(vec3);
         self.pending = None;
-        Some(seat_feet(&session.state, session.seat))
+        while self
+            .history
+            .front()
+            .is_some_and(|record| record.tick < correction.tick)
+        {
+            self.history.pop_front();
+        }
+        let retained = self
+            .history
+            .front_mut()
+            .filter(|record| record.tick == correction.tick);
+        let corrected = if let Some(record) = retained {
+            correction.apply(&mut record.state);
+            record.state
+        } else {
+            self.history.clear();
+            correction.apply(&mut session.state);
+            session.state
+        };
+        let [previous, latest] = if replay(&mut self.history, world).is_ok() {
+            let mut latest = self.history.iter().rev().map(|record| record.state);
+            let last = latest.next().unwrap_or(corrected);
+            [latest.next().unwrap_or(last), last]
+        } else {
+            self.history.clear();
+            [corrected; 2]
+        };
+        session.previous_yaw = previous.yaw;
+        session.previous_position = previous.position;
+        session.state = latest;
+        session.visual_correction.correct(
+            drawn - vec3(latest.position),
+            drawn_previous - vec3(previous.position),
+            vec3(latest.velocity),
+        );
+        Some(CorrectedSeat {
+            seat: seat_feet(&latest, session.seat),
+            previous: seat_feet(&previous, session.seat),
+        })
     }
+}
+
+impl VehicleCorrection {
+    fn apply(&self, state: &mut BoatState) {
+        state.position = self.position;
+        state.velocity = self.velocity;
+        state.yaw = self.rotation[1];
+        if let Some(angular_velocity) = self.angular_velocity {
+            state.angular_velocity = angular_velocity;
+        }
+        state.on_ground = self.on_ground;
+    }
+}
+
+/// Steps every tick after the first again from the state the first now holds. Each keeps its
+/// recorded float decision and wave, which do not depend on the correction.
+fn replay(
+    history: &mut VecDeque<RecordedTick>,
+    world: &impl CollisionWorld,
+) -> Result<(), WorldQueryError> {
+    let mut records = history.iter_mut();
+    let Some(mut state) = records.next().map(|record| record.state) else {
+        return Ok(());
+    };
+    for record in records {
+        if let Some(motion) = record.input.motion {
+            state.velocity = motion;
+        }
+        state.wave_timer = record.state.wave_timer;
+        state = sim::tick_boat(
+            world,
+            &state,
+            record.input.paddle_power,
+            BoatBuoyancy::Replay(record.input.float),
+        )?
+        .state;
+        record.state = state;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -319,6 +464,7 @@ impl VehiclePrediction {
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: Some(completed),
+                visual_correction: VisualCorrection::default(),
             }),
             ..Self::default()
         }
@@ -339,6 +485,10 @@ fn seat_feet(state: &BoatState, seat: [f32; 3]) -> [f32; 3] {
     let offset = client_world::seat_world_offset(seat, state.yaw);
     let [x, _, z] = state.position;
     [x + offset[0], state.feet_y() + offset[1], z + offset[2]]
+}
+
+fn vec3([x, y, z]: [f32; 3]) -> Vec3 {
+    Vec3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
 /// A uniform draw in `[0, 1)` for the wave's big-wave chance.

@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 mod device;
 mod guarded;
 mod selection;
+pub(crate) use guarded::RendererSelection;
 
 use bevy::{
     render::settings::WgpuSettings,

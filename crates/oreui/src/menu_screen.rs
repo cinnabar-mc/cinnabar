@@ -43,6 +43,7 @@ pub fn draws_menu(view: &MenuView) -> bool {
                     | MenuScreen::Profile
                     | MenuScreen::Inbox
                     | MenuScreen::Friends
+                    | MenuScreen::Replays
                     | MenuScreen::Play
                     | MenuScreen::Social
                     | MenuScreen::Servers
@@ -309,8 +310,7 @@ impl Screen for OreUiScreen {
                     canvas.capture_focus = true;
                     let rollback = (canvas.nodes.len(), *canvas.next);
                     for attempt in 0..2 {
-                        character_preview =
-                            home::draw(&mut canvas, view, size, portrait, translate)?;
+                        character_preview = home::draw(&mut canvas, view, size, portrait)?;
                         if !scroll_focus::reveal(&mut canvas, scrolls, view) || attempt == 1 {
                             break;
                         }
@@ -359,6 +359,11 @@ impl Screen for OreUiScreen {
                         canvas.scrolls.clear();
                     }
                     focus = Some(focus_actions(&canvas));
+                }
+                MenuScreen::Replays => {
+                    focus = Some(paint_revealing(&mut canvas, scrolls, view, |canvas| {
+                        super::replays::draw(canvas, view, size)
+                    })?);
                 }
                 MenuScreen::Settings => {
                     let section = SettingSection::from_index(view.settings.section)
