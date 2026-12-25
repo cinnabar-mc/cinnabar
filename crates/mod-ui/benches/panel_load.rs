@@ -5,7 +5,7 @@ use std::{hint::black_box, sync::Arc};
 use criterion::{Criterion, criterion_group, criterion_main};
 use mod_ui::PreparedPanelUi;
 use serde_json::{Value, json};
-use ui::mod_panel::PanelBundle;
+use ui::mod_panel::{PanelBundle, ValidPanelBundle};
 
 const ROUTES: usize = 48;
 const ROWS: usize = 60;
@@ -50,16 +50,24 @@ fn bundle() -> String {
         .to_string()
 }
 
+/// Parses and validates like a first load; `PanelBundle::parse` validates the same text once.
+fn load(json: &str) -> ValidPanelBundle {
+    serde_json::from_str::<PanelBundle>(json)
+        .unwrap()
+        .validated()
+        .unwrap()
+}
+
 fn panel_load(c: &mut Criterion) {
     let json = bundle();
     let mut group = c.benchmark_group("panel_load");
     group.sample_size(10);
     group.bench_function("parse", |b| {
-        b.iter(|| black_box(PanelBundle::parse(&json).unwrap()));
+        b.iter(|| black_box(load(&json)));
     });
     group.bench_function("parse_and_prepare", |b| {
         b.iter(|| {
-            let bundle = PanelBundle::parse(&json).unwrap();
+            let bundle = load(&json);
             black_box(PreparedPanelUi::prepare(Arc::new(bundle)).unwrap())
         });
     });
