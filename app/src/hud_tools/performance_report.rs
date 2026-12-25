@@ -2,8 +2,13 @@
 
 use super::debug_overlay::top_gpu_passes;
 use crate::camera::dynamic_resolution;
-use bevy::{prelude::*, time::Real, window::PrimaryWindow};
+use bevy::{
+    prelude::*,
+    time::Real,
+    window::{PrimaryWindow, WindowMode},
+};
 use client_shell::{
+    fullscreen::NativeFullscreen,
     menu::{MenuClipboard, MenuRuntime},
     ui_resources::UiRuntimeResource,
 };
@@ -120,7 +125,7 @@ fn adapter(info: &wgpu::AdapterInfo) -> Adapter {
 }
 
 fn display(world: &mut World) -> Display {
-    use bevy::window::{PresentMode, WindowMode};
+    use bevy::window::PresentMode;
     let vrr = world
         .get_resource::<client_state::RuntimeSettings>()
         .map(|settings| settings.user_settings_update().1.video.vrr)
@@ -140,17 +145,18 @@ fn display(world: &mut World) -> Display {
             PresentMode::Fifo | PresentMode::FifoRelaxed | PresentMode::AutoVsync
         )
     });
+    let native = world.get_resource::<NativeFullscreen>();
     Display {
         refresh_hz: timing
             .refresh
             .map(|rate| f64::from(rate.millihertz()) / 1e3),
         resolution: window.map(|window| [window.physical_width(), window.physical_height()]),
-        window_mode: match window.map(|window| window.mode) {
-            Some(WindowMode::Windowed) => "windowed",
-            Some(WindowMode::BorderlessFullscreen(_)) => "borderless fullscreen",
-            Some(WindowMode::Fullscreen(..)) => "exclusive fullscreen",
-            None => "no window",
-        }
+        window_mode: window_mode(
+            window.map(|window| window.mode),
+            native.is_some_and(NativeFullscreen::borderless),
+            native.is_some_and(NativeFullscreen::space),
+            cfg!(target_os = "macos"),
+        )
         .to_owned(),
         present_mode: window
             .map_or_else(String::new, |window| format!("{:?}", window.present_mode)),
@@ -168,6 +174,25 @@ fn display(world: &mut World) -> Display {
         held_at_refresh: world
             .get_resource::<crate::frame_pacing::refresh_cap::RefreshCapWatch>()
             .is_some_and(crate::frame_pacing::refresh_cap::RefreshCapWatch::held),
+    }
+}
+
+/// Names the mode as Settings does. On macOS, Bevy's borderless mode opens a native Space, while
+/// in-place `borderless` and a `space` entered from the title bar leave Bevy reporting Windowed.
+fn window_mode(
+    mode: Option<WindowMode>,
+    borderless: bool,
+    space: bool,
+    macos: bool,
+) -> &'static str {
+    match mode {
+        None => "no window",
+        Some(_) if macos && borderless => "borderless fullscreen",
+        Some(WindowMode::Fullscreen(..)) => "exclusive fullscreen",
+        Some(WindowMode::BorderlessFullscreen(_)) if macos => "fullscreen",
+        Some(WindowMode::BorderlessFullscreen(_)) => "borderless fullscreen",
+        Some(WindowMode::Windowed) if macos && space => "fullscreen",
+        Some(WindowMode::Windowed) => "windowed",
     }
 }
 
@@ -366,6 +391,51 @@ mod tests {
             messages[0].message.as_ref(),
             "[Debug] Performance report copied to the clipboard"
         );
+    }
+
+    /// Bevy's mode alone mislabels both macOS fullscreen settings.
+    #[test]
+    fn the_window_mode_follows_native_state_only_on_macos() {
+        use bevy::window::{MonitorSelection, VideoModeSelection};
+        let monitor = MonitorSelection::Current;
+        let windowed = Some(WindowMode::Windowed);
+        let borderless = Some(WindowMode::BorderlessFullscreen(monitor));
+        let exclusive = Some(WindowMode::Fullscreen(monitor, VideoModeSelection::Current));
+        for (mode, in_place, space, macos, elsewhere) in [
+            (None, false, false, "no window", "no window"),
+            (windowed, false, false, "windowed", "windowed"),
+            (windowed, true, false, "borderless fullscreen", "windowed"),
+            (windowed, false, true, "fullscreen", "windowed"),
+            (
+                borderless,
+                false,
+                false,
+                "fullscreen",
+                "borderless fullscreen",
+            ),
+            (
+                borderless,
+                false,
+                true,
+                "fullscreen",
+                "borderless fullscreen",
+            ),
+            (
+                exclusive,
+                false,
+                true,
+                "exclusive fullscreen",
+                "exclusive fullscreen",
+            ),
+        ] {
+            for (is_macos, expected) in [(true, macos), (false, elsewhere)] {
+                assert_eq!(
+                    window_mode(mode, in_place, space, is_macos),
+                    expected,
+                    "{mode:?}, in place {in_place}, space {space}, macOS {is_macos}"
+                );
+            }
+        }
     }
 
     /// A report must name the size actually drawn, not only the saved maximum.
