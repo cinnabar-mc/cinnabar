@@ -352,7 +352,7 @@ pub(super) fn apply_inventory_pointer(
         // A cancelled touch withdraws the pointer, so its release closes nothing.
         runtime.set_inventory_pointer_gui(None);
         let state = runtime.screen_state_mut();
-        state.hover = None;
+        state.set_hover(None);
         state.end_gestures();
         return;
     };
@@ -397,7 +397,9 @@ pub(super) fn apply_inventory_pointer(
         }
         return;
     }
-    runtime.screen_state_mut().hover = hit;
+    runtime.screen_state_mut().set_hover(hit);
+    // A list under the bundle still scrolls too.
+    runtime.scroll_bundle(player_runtime, notches.iter().map(|(turn, _)| *turn));
     if primary_pressed || primary_released {
         // The book title, for example, is an edit box without a slot or button action.
         let book_field = !mod_owned

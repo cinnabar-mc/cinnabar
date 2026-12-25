@@ -22,6 +22,10 @@ const MAX_BUNDLES: usize = 64;
 const MAX_BUNDLE_SLOTS: usize = 64;
 /// What a full stack weighs, and what a bundle that declares no limit holds.
 const FULL_STACK_WEIGHT: u32 = 64;
+/// Stacks a tooltip lists for a bundle that declares no number.
+const DEFAULT_VIEWABLE_SLOTS: u32 = 12;
+/// The fewest columns a bundle's tooltip has.
+const MIN_TOOLTIP_COLUMNS: usize = 4;
 
 /// One bundle's contents as an unanswered request leaves them.
 #[derive(Debug, Clone)]
@@ -60,6 +64,28 @@ fn add_items(into: &mut NetworkItemStack, item: &NetworkItemStack, amount: u16, 
     };
     into.count = held + amount;
     into.stack_network_id = request_id;
+}
+
+/// The columns in the tooltip of a bundle holding `stacks`, and how many of them it shows. Once
+/// `viewable` cannot fit them all, the last cell counts the rest and the first row is partly blank.
+fn tooltip_grid(stacks: usize, viewable: usize) -> (usize, usize) {
+    let listed = stacks.min(viewable);
+    // Vanilla's rows are the square root of 6/11 of the listed stacks, rounded up.
+    let mut rows = 0;
+    while 11 * rows * rows < 6 * listed {
+        rows += 1;
+    }
+    let mut columns = listed.div_ceil(rows.max(1));
+    if columns < MIN_TOOLTIP_COLUMNS {
+        columns = MIN_TOOLTIP_COLUMNS;
+        rows = listed.div_ceil(columns);
+    }
+    let shown = if rows * columns < stacks {
+        rows.saturating_sub(1) * columns + (stacks - 1) % columns
+    } else {
+        stacks
+    };
+    (columns, shown)
 }
 
 impl PlayerInventoryLedger {
@@ -187,6 +213,65 @@ impl PlayerInventoryLedger {
             }
         }
         true
+    }
+
+    /// Every slot of the bundle item `bundle`; none when it is no bundle or its contents are unknown.
+    fn slots_in(&self, bundle: &NetworkItemStack) -> &[NetworkItemStack] {
+        item_bundle_id(&bundle.extra_data)
+            .and_then(|id| self.bundle_slots(id))
+            .unwrap_or_default()
+    }
+
+    /// The tooltip cells of `bundle` that show a stack, each with its contents slot. Cells run
+    /// from the newest stack to the oldest and start after the blanks of a partly filled first row.
+    fn bundle_cells(&self, bundle: &NetworkItemStack) -> Vec<(usize, usize)> {
+        let slots = self.slots_in(bundle);
+        let filled: Vec<usize> = (0..slots.len())
+            .rev()
+            .filter(|slot| !slots[*slot].is_empty())
+            .collect();
+        let viewable = self
+            .negotiated_item_entry(bundle.network_id)
+            .and_then(|entry| entry.components.as_ref()?.storage_viewable_slots)
+            .unwrap_or(DEFAULT_VIEWABLE_SLOTS)
+            .max(1);
+        let (columns, shown) = tooltip_grid(filled.len(), viewable as usize);
+        let blanks = (columns - filled.len() % columns) % columns;
+        (blanks..).zip(filled).take(shown).collect()
+    }
+
+    /// The stacks the tooltip of `bundle` shows, newest first, each with the cell that
+    /// [`Self::step_bundle_cell`] and [`Self::begin_bundle_extract`] name it by.
+    pub fn bundle_tooltip(
+        &self,
+        bundle: &NetworkItemStack,
+    ) -> impl Iterator<Item = (usize, &NetworkItemStack)> {
+        let slots = self.slots_in(bundle);
+        self.bundle_cells(bundle)
+            .into_iter()
+            .map(move |(cell, slot)| (cell, &slots[slot]))
+    }
+
+    /// The tooltip cell after or before `cell` in the bundle in `bundle`, wrapping at both ends.
+    /// With nothing selected, the next is the newest stack and the previous the oldest shown.
+    #[must_use]
+    pub fn step_bundle_cell(
+        &self,
+        bundle: InventoryTarget,
+        cell: Option<usize>,
+        next: bool,
+    ) -> Option<usize> {
+        let cells = self.bundle_cells(self.target_stack(bundle)?);
+        let (first, last) = (cells.first()?.0, cells.last()?.0);
+        cell.and_then(|cell| {
+            if next {
+                cell.checked_add(1)
+            } else {
+                cell.checked_sub(1)
+            }
+        })
+        .filter(|cell| (first..=last).contains(cell))
+        .or(Some(if next { first } else { last }))
     }
 
     /// The dynamic container id of the bundle in `target`, if it holds one.
@@ -415,10 +500,12 @@ impl PlayerInventoryLedger {
         self.submit_bundle(id, contents, actions, vec![shrink], personal_generation)
     }
 
-    /// Takes the newest item out of the bundle in `bundle` into an empty cursor.
+    /// Takes the stack in tooltip cell `cell`, or else the newest, out of the bundle in `bundle`
+    /// into an empty cursor. The stacks after it then move down one slot each, up to the next gap.
     pub fn begin_bundle_extract(
         &mut self,
         bundle: InventoryTarget,
+        cell: Option<usize>,
     ) -> Result<i32, InventoryGestureError> {
         let personal_generation = self.gesture_preflight(true)?;
         let id = self
@@ -429,18 +516,37 @@ impl PlayerInventoryLedger {
             return Err(InventoryGestureError::InvalidRequest);
         }
         let mut contents = self.bundle_slots(id).unwrap_or_default().to_vec();
-        let slot = contents
-            .iter()
-            .rposition(|stack| !stack.is_empty())
-            .ok_or(InventoryGestureError::EmptyGesture)?;
+        let mut slot = match cell {
+            None => contents.iter().rposition(|stack| !stack.is_empty()),
+            Some(cell) => self
+                .target_stack(bundle)
+                .and_then(|bundle| {
+                    self.bundle_cells(bundle)
+                        .into_iter()
+                        .find(|(at, _)| *at == cell)
+                })
+                .map(|(_, slot)| slot),
+        }
+        .ok_or(InventoryGestureError::EmptyGesture)?;
+        let request_id = self.peek_request_id()?;
         let stack = contents[slot].clone();
-        let action = StackRequestAction::Take {
+        let mut actions = vec![StackRequestAction::Take {
             amount: action_amount(stack.count)?,
             source: dynamic_slot(id, slot, self.contents_id(&stack)?),
             destination: request_slot(Cell::Cursor, 0, None)?,
-        };
+        }];
+        while let Some(next) = contents.get(slot + 1).filter(|next| !next.is_empty()) {
+            actions.push(StackRequestAction::Take {
+                amount: action_amount(next.count)?,
+                source: dynamic_slot(id, slot + 1, self.contents_id(next)?),
+                destination: dynamic_slot(id, slot, request_id),
+            });
+            contents.swap(slot, slot + 1);
+            contents[slot].stack_network_id = request_id;
+            slot += 1;
+        }
         contents[slot].count = 0;
-        contents[slot].stack_network_id = self.peek_request_id()?;
+        contents[slot].stack_network_id = request_id;
         let set = DeltaGroup::Set {
             cell: Cell::Cursor,
             held: Held {
@@ -451,6 +557,6 @@ impl PlayerInventoryLedger {
                 acknowledged_request_id: None,
             },
         };
-        self.submit_bundle(id, contents, vec![action], vec![set], personal_generation)
+        self.submit_bundle(id, contents, actions, vec![set], personal_generation)
     }
 }

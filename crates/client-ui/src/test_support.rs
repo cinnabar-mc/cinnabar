@@ -320,6 +320,92 @@ pub fn inventory_session(player_runtime: &mut player_state::PlayerState) -> UiRu
     runtime
 }
 
+/// Opens the personal inventory over a bundle in the first hotbar slot. It holds one stack of
+/// stones for each of `counts`, oldest first.
+pub fn bundle_session(player_runtime: &mut player_state::PlayerState, counts: &[u16]) -> UiRuntime {
+    use protocol::{
+        ContainerIdentity, InventoryContentEvent, InventoryEvent, ItemComponents,
+        ItemRegistryEntry, ItemRegistryVersion, NetworkItemStack,
+    };
+    const BUNDLE: i32 = 9000;
+    const STONE: i32 = 9001;
+    const CONTENTS: u32 = 7;
+
+    let entry = |identifier: &str, network_id, components: Option<ItemComponents>| {
+        let canonical_empty_component_data = components.is_none();
+        ItemRegistryEntry {
+            components: components.map(Arc::new),
+            identifier: identifier.into(),
+            network_id,
+            component_based: false,
+            version: ItemRegistryVersion::Legacy,
+            component_digest: [0; 32],
+            negotiated_max_stack_size: Some(64),
+            canonical_empty_component_data,
+            item_tags: Arc::from([]),
+        }
+    };
+    let stack = |network_id, stack_network_id, count| NetworkItemStack {
+        network_id,
+        stack_network_id,
+        count,
+        ..NetworkItemStack::empty()
+    };
+    let mut extra_data = vec![255, 255, 1, 10, 0, 0, 3, 9, 0];
+    extra_data.extend(b"bundle_id");
+    extra_data.extend(CONTENTS.to_le_bytes());
+    extra_data.push(0);
+    let bundle = NetworkItemStack {
+        extra_data: extra_data.into(),
+        ..stack(BUNDLE, 90, 1)
+    };
+    let mut slots = vec![NetworkItemStack::empty(); protocol::PLAYER_INVENTORY_SLOTS as usize];
+    slots[0] = bundle.clone();
+
+    let mut runtime = inventory_session(player_runtime);
+    let ledger = runtime.inventory_ledger_mut(player_runtime);
+    ledger.apply_registry(&protocol::ItemRegistryEvent {
+        entries: Arc::from([
+            entry(
+                "fixture:bundle",
+                BUNDLE,
+                Some(ItemComponents {
+                    storage_container: true,
+                    ..ItemComponents::default()
+                }),
+            ),
+            entry("fixture:stone", STONE, None),
+        ]),
+    });
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(0),
+        slots: slots.into(),
+        storage_item: NetworkItemStack::empty(),
+    }));
+    runtime.toggle_inventory(player_runtime, None);
+    let ledger = runtime.inventory_ledger_mut(player_runtime);
+    assert!(ledger.mark_transport_enqueued(0));
+    ledger.apply(&InventoryEvent::Open(protocol::ContainerOpenEvent {
+        container: ContainerIdentity::window(2),
+        window_type: inventory::inventory_ledger::PERSONAL_INVENTORY_WINDOW_TYPE,
+        position: [0, 0, 0],
+        runtime_entity_id: -1,
+    }));
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity {
+            window_id: Some(protocol::DYNAMIC_STORAGE_WINDOW_ID),
+            slot_type: Some(protocol::CONTAINER_NAME_DYNAMIC),
+            dynamic_id: Some(CONTENTS),
+        },
+        slots: (100..)
+            .zip(counts)
+            .map(|(id, count)| stack(STONE, id, *count))
+            .collect(),
+        storage_item: bundle,
+    }));
+    runtime
+}
+
 /// Creates a creative inventory with a deterministic grouped catalog.
 pub fn creative_with(player_runtime: &mut player_state::PlayerState, count: u32) -> UiRuntime {
     use protocol::{CreativeCategory, CreativeContentEvent, CreativeGroup, CreativeItem};
