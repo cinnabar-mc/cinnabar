@@ -539,6 +539,41 @@ fn a_sprint_stop_stamped_before_the_wait_ends_the_held_sprint() {
     }
 }
 
+/// A respawn lets go of the sprint held at death, and a correction does not bring it back.
+#[test]
+fn corrections_keep_the_sprint_a_respawn_let_go() {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+    let (mut input, mut context) = walking(0.0);
+    input.sprinting = true;
+    context.input.sprint_down = true;
+    for _ in 0..5 {
+        let alive = tick(&mut physics, (input, context), &world).unwrap();
+        assert!(alive.processed.sprinting);
+    }
+    physics.release_held_controls();
+    world.missing.set(true);
+    let respawn = crate::movement::PhysicsAnchor {
+        network_position: [8.5, 4.0 + PLAYER_NETWORK_OFFSET, 8.5],
+        tick: 105,
+        on_ground: false,
+        velocity: None,
+    };
+    physics
+        .apply_correction(respawn, PhysicsCorrectionMode::Snap, None, &world)
+        .unwrap();
+    // The first frame after a snap runs no tick.
+    assert!(tick(&mut physics, (input, context), &world).is_none());
+    for _ in 0..3 {
+        let waited = tick(&mut physics, (input, context), &world).unwrap();
+        assert!(!waited.processed.sprinting);
+    }
+    assert_correction_keeps_posture(&mut physics, 106, &world);
+    let waited = tick(&mut physics, (input, context), &world).unwrap();
+    assert!(!waited.processed.sprinting);
+}
+
 /// A server move's ease and the turn it brings wait for terrain, live and in a replay.
 #[test]
 fn a_server_ease_waits_for_terrain() {

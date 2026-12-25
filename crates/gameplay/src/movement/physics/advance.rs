@@ -305,6 +305,11 @@ impl LocalPhysicsController {
                 (input.yaw_degrees, input.pitch_degrees, context) = unturned;
                 self.modes = previous_modes;
                 movement_speed = previous_speed;
+                // A respawn or reanchor changes only one of the tracker and the held controls.
+                // Replays read the tracker, so it takes the sprint this tick reports.
+                self.modes
+                    .restore_controls(held.input.sprinting, self.modes.sneaking());
+                movement_speed.set_sprinting(held.input.sprinting);
                 start_sprinting = false;
                 refused_sprint = false;
                 flight_request = None;
