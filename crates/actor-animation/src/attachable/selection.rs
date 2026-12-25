@@ -230,7 +230,8 @@ impl AttachablesRuntime {
         rig.animation_variables
             .copy_to(&self.assets, &self.layout, &mut self.selection_variables);
         rig.animation_variables.sample_spear_to(
-            &self.layout.engine.spear,
+            &self.assets,
+            &self.layout,
             &mut self.selection_variables,
             owner,
             &tick_input,

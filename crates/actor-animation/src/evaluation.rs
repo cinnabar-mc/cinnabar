@@ -336,7 +336,10 @@ pub struct ActorAnimationVariables<'a> {
     anim_tick: u64,
     input: Option<ActorTickInput>,
     item_context: Option<&'a ActorTickContext>,
-    complete_spear: bool,
+    /// The owner's rig and its catalog layout, which sample its spear pose between ticks.
+    rig: Option<(&'a VariableLayout, &'a ActorRigState)>,
+    /// Where the owner's tick scripts started; absent for a rig that samples no frames.
+    tick_start: Option<&'a render_frame::motion_endpoint::MotionEndpointState>,
 }
 
 #[derive(Clone, Copy, Debug)]
