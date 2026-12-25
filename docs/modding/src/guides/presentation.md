@@ -79,7 +79,7 @@ All in `mod_api::presentation`. An empty span list leaves that surface native, s
 presentation::set_gui_scale(Some(2.5))?;
 ```
 
-The scale holds until your next `frame` completes, so a deferred or suspended callback does not make the interface jump. A completed frame that omits it restores the player's scale, as does passing none, unloading or quarantining the mod. Dimension changes and loading screens leave it alone.
+The scale holds until your next `frame` completes, so a deferred or suspended callback does not make the interface jump. A completed frame that omits it restores the player's scale, as does passing none, unloading or quarantining the mod. Dimension changes and loading screens leave it alone. `init` can set it too; calls from other callbacks are dropped.
 
 ## Chat actions
 

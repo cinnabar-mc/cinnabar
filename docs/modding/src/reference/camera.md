@@ -81,11 +81,11 @@ record damage-shake {
 
 ### `hand-motion`
 
-Local first-person hand presentation. `sway` scales the hand trailing the look and `bob`
-the hand's walking bob and airborne tilt, each 0..1; `swing-speed` multiplies how fast the
-local arm swing animation plays, `MIN_HAND_SWING_SPEED`..`MAX_HAND_SWING_SPEED`. Swing
-timing sent to the server, attacks, the camera's own view bob and other players' views are
-unchanged. Each field takes the earliest mod's value for it; none keeps native.
+Local hand presentation. `sway` scales the first-person hand trailing the look and `bob` its
+walking bob and airborne tilt, each 0..1; `swing-speed` multiplies how fast the player's own
+arm swing plays, in first and third person, `MIN_HAND_SWING_SPEED`..`MAX_HAND_SWING_SPEED`.
+Swing timing sent to the server, attacks, the camera's own view bob and other players' views
+are unchanged. Each field takes the earliest mod's value for it; none keeps native.
 
 ```wit
 record hand-motion {

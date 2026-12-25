@@ -89,6 +89,13 @@ summary = "One-shot mod sounds and their interaction with built-in cues and soun
 closes_when = "A live client plays granted sounds alongside UI cues and suppresses cancelled requests."
 
 [[gap]]
+id = "mod-api-hand-item-gui-scales"
+kind = "unverified"
+paths = ["crates/mod-host/src/presentation_host.rs", "crates/mod-host/src/camera.rs"]
+summary = "Mod hand motion, dropped-item sizes and the GUI scale lack a live client run and rendered captures."
+closes_when = "Captures show each in a populated world, the swing in both perspectives and the scale in the HUD and menus."
+
+[[gap]]
 id = "mod-api-face-coverage-rules"
 kind = "unverified"
 paths = ["crates/mod-render/src/material.rs"]

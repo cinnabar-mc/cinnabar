@@ -409,7 +409,7 @@ Physical pixels per GUI unit for every HUD and menu, `MIN_GUI_SCALE` to `MAX_GUI
 whole or fractional. The client lowers a scale above 1 to fit the window, and the player's
 saved setting is unchanged. Holds until the next completed `frame` callback, in or out of a
 world, so renew it in each one. None, omission, unload and quarantine restore the player's
-scale. `init` can set it too; other callbacks cannot.
+scale. `init` can set it too; calls from other callbacks are dropped.
 
 <a id="set-chat-actions"></a>
 
