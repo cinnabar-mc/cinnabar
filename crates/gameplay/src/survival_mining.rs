@@ -534,16 +534,12 @@ fn worn_damage(target: &DestroyTarget) -> Option<i32> {
         .map(|wear| wear.current_damage.saturating_add(wear.break_damage))
 }
 
-/// Wall-clock spacing between block-diagnostic lines while an attack is held.
-const BLOCKED_MINING_LOG_THROTTLE_MILLIS: u64 = 2000;
-
 /// Destroy sequencing bound to the current position authority.
 #[derive(Debug, Default)]
 pub struct SurvivalMiningRuntime {
     machine: DestroyMachine,
     last_stepped_tick: Option<u64>,
     position_authority: Option<(SessionGeneration, PositionAuthorityGeneration)>,
-    last_blocked_log_millis: Option<u64>,
     break_cues: Vec<BlockBreakCue>,
     /// A break already applied to the world, waiting for the tick that carries it.
     predicted: Option<(u64, SurvivalTickPayload)>,
@@ -785,31 +781,6 @@ impl SurvivalMiningRuntime {
         }
         self.position_authority = Some(identity);
     }
-
-    /// Emits one throttled line naming the gate that blocked a held-attack break.
-    pub fn log_blocked_mining(
-        &mut self,
-        now_millis: u64,
-        reason: &'static str,
-        caps: Option<GameModeCapabilities>,
-        authority: Option<BlockBreakingAuthority>,
-    ) {
-        let due = self.last_blocked_log_millis.is_none_or(|last| {
-            now_millis.saturating_sub(last) >= BLOCKED_MINING_LOG_THROTTLE_MILLIS
-        });
-        if !due {
-            return;
-        }
-        self.last_blocked_log_millis = Some(now_millis);
-        tracing::debug!(
-            target: "cinnabar::survival_mining",
-            reason,
-            game_mode_known = caps.is_some(),
-            can_mine = caps.is_some_and(|caps| caps.can_mine),
-            authority = ?authority,
-            "held attack produced no block break",
-        );
-    }
 }
 
 /// Whether held-mining should look for a destroy target this frame. The
@@ -821,25 +792,6 @@ pub fn mining_active(
     snapshot_present: bool,
 ) -> bool {
     focused && snapshot_present && caps.is_some_and(|caps| caps.can_mine)
-}
-
-/// Why a held attack yielded no destroy target, for the throttled diagnostic.
-pub fn blocked_mining_reason(
-    caps: Option<GameModeCapabilities>,
-    focused: bool,
-    snapshot_present: bool,
-    actor_in_front: bool,
-    target_found: bool,
-) -> Option<&'static str> {
-    match caps {
-        None => Some("game mode unknown"),
-        Some(caps) if !caps.can_mine => Some("can_mine=false for this game mode"),
-        _ if !focused => Some("window or menu not focused"),
-        _ if !snapshot_present => Some("no input snapshot yet"),
-        _ if actor_in_front => Some("an actor in front owns the press"),
-        _ if !target_found => Some("no breakable block in reach"),
-        _ => None,
-    }
 }
 
 /// Admitted attack items block local creative destroy prediction.

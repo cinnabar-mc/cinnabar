@@ -96,7 +96,7 @@ fn equipment_fixture_with_bow_override(
     entries.sort_by(|a, b| a.identifier.cmp(&b.identifier));
     let icons = Arc::new(
         assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 entities.source_manifest_sha256(),
                 &[sprite, sheet],
                 &entries,
@@ -104,6 +104,9 @@ fn equipment_fixture_with_bow_override(
                     visual: assets::BlockVisualId(0),
                     sprite: 1,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )

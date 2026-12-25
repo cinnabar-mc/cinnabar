@@ -116,7 +116,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         }
         "Dynamic Resolution" => "Résolution dynamique",
         "Dynamic Resolution.description" => {
-            "Réduit la résolution du monde quand votre carte graphique n'atteint pas votre fréquence d'images, puis la rétablit. La résolution de rendu est le maximum. Non utilisé avec les packs de shaders ni le mode Enhanced."
+            "Réduit la résolution du monde quand votre carte graphique n'atteint pas votre fréquence d'images, puis la rétablit. La résolution de rendu est le maximum. Non utilisé avec les packs de shaders."
         }
         "Chat Position" => "Position du chat",
         "Chat Position.description" => "Positionner le chat en bas ou en haut de l'écran",
@@ -567,7 +567,7 @@ pub(super) fn fallback(key: &str) -> &str {
             "Display nametag, score, badges, and status overhead on your own player in third-person view."
         }
         "Dynamic Resolution.description" => {
-            "Lowers world resolution when your graphics hardware can't reach your frame rate, then restores it. Render Resolution is the maximum. Not used with shader packs or Enhanced."
+            "Lowers world resolution when your graphics hardware can't reach your frame rate, then restores it. Render Resolution is the maximum. Not used with shader packs."
         }
         "Chat Position" => "Chat Position",
         "Chat Position.description" => "Position the chat HUD at the bottom or top of the screen",

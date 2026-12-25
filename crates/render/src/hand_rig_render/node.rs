@@ -14,7 +14,6 @@ type HandRigViewQuery = (
     &'static ViewTarget,
     &'static crate::scene_target::SceneTarget,
     &'static Msaa,
-    Has<render_scene::EnhancedRendering>,
     Has<render_scene::shaderpack::ShaderPackRendering>,
     Option<&'static ExtractedCamera>,
     Option<&'static ViewUniformOffset>,
@@ -32,7 +31,7 @@ pub(crate) fn hand_rig<const AFTER_PACK: bool>(
     if !crate::shaderpack::native_pass_enabled(world, view_entity, AFTER_PACK) {
         return Ok(());
     }
-    let (target, scene_target, msaa, enhanced, pack_view, camera, offset) = query.into_inner();
+    let (target, scene_target, msaa, pack_view, camera, offset) = query.into_inner();
     let pack_hand = pack_view
         && coverage.hand(view_entity)
         && world
@@ -60,7 +59,7 @@ pub(crate) fn hand_rig<const AFTER_PACK: bool>(
             &mut context,
             (gpu, depth),
             (target, scene_target),
-            (*msaa, enhanced),
+            *msaa,
             layers.is_some(),
         );
     if let Some((layers, (camera, offset))) = layers {
@@ -72,7 +71,6 @@ pub(crate) fn hand_rig<const AFTER_PACK: bool>(
                 scene_target,
                 msaa: *msaa,
                 hdr: camera.hdr,
-                enhanced,
                 offset: offset.offset,
                 depth: &depth.view,
             },
@@ -90,7 +88,7 @@ fn draw_rig(
     context: &mut RenderContext,
     (gpu, depth): (&HandRigGpu, &super::gpu::HandRigDepth),
     (target, scene_target): (&ViewTarget, &crate::scene_target::SceneTarget),
-    (msaa, enhanced): (Msaa, bool),
+    msaa: Msaa,
     layered: bool,
 ) -> bool {
     let (Some(cache), Some(lightmap), Some(binding)) = (
@@ -109,10 +107,7 @@ fn draw_rig(
     let encoded = gpu.uniforms.as_ref().is_some_and(|(_, light)| {
         super::bindings::hand_uses_encoded_color(light, !scene_target.format().is_srgb())
     });
-    let final_world_draw = !layered
-        && !encoded
-        && !(render_model::enhanced_rendering_enabled() && enhanced)
-        && msaa.samples() > 1;
+    let final_world_draw = !layered && !encoded && msaa.samples() > 1;
     // While the erase pipeline compiles, the attachment is cleared and discarded as before.
     let erase = gpu
         .erase_pipeline

@@ -214,7 +214,6 @@ fn leather_tga_atlas_sources_keep_their_opaque_untinted_trim() {
     assert_eq!(sprite.rgba8[7], 255);
     let raw = icons
         .sources()
-        .unwrap()
         .iter()
         .find(|source| source.path.as_ref() == "textures/items/leather_helmet.tga")
         .map(|source| &icons.sprites()[source.sprite as usize])
@@ -663,7 +662,6 @@ fn legacy_icon_routes_bind_identifiers_to_their_atlas_variants() {
             .unwrap();
     let donor = icons
         .sources()
-        .unwrap()
         .iter()
         .find(|source| source.path.as_ref() == "textures/items/sword_4.png")
         .map(|source| &icons.sprites()[source.sprite as usize])

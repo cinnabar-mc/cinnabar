@@ -8,6 +8,7 @@ use syn::{spanned::Spanned, visit::Visit};
 
 use crate::{
     ArchitectureError,
+    parallel::Parsed,
     paths::relative_slash,
     policy::Policy,
     read,
@@ -19,11 +20,32 @@ use crate::{
 const SLEEP_HELP: &str = "tests wait with `test_time::eventually` (Rust) or `testwait` or `testing/synctest` (Go), never sleep";
 const CLOCK_HELP: &str = "domain code takes `now` from its caller; only edge code reads the clock";
 
+/// The timing calls of one source, or why it does not parse.
+pub(super) struct TimingScan(Result<RustScan, String>);
+
+impl TimingScan {
+    pub(super) fn of(source: &Parsed, test_features: &BTreeSet<String>) -> Self {
+        let relative = source.relative;
+        Self(match source.file {
+            Ok(file) => {
+                let mut scan = RustScan::new(source.path, is_rust_test(relative), test_features);
+                scan.visit_file(file);
+                Ok(scan)
+            }
+            Err(error) => Err(format!(
+                "{relative}:{}: cannot parse Rust for timing check: {error}",
+                error.span().start().line
+            )),
+        })
+    }
+}
+
 /// Rejects sleeps in tests and clock reads in clock-free crates' `src/`, except listed exceptions.
-pub(super) fn check_timing(
+pub(super) fn check_timing<'a>(
     root: &Path,
     policy: &Policy,
     files: &[PathBuf],
+    sources: impl Iterator<Item = (&'a PathBuf, String, TimingScan)>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), ArchitectureError> {
     let rules = &policy.timing;
@@ -36,11 +58,6 @@ pub(super) fn check_timing(
         }
     }
     let mut used = vec![false; rules.sleep_exceptions.len()];
-    let test_features: BTreeSet<String> = policy
-        .crate_rules
-        .iter()
-        .flat_map(|rule| rule.test_support_features.iter().cloned())
-        .collect();
     let mut scans = BTreeMap::new();
     for path in files {
         let relative = relative_slash(root, path);
@@ -55,21 +72,17 @@ pub(super) fn check_timing(
                     report_sleep(&relative, index + 1, policy, &mut used, diagnostics);
                 }
             }
-        } else if relative.ends_with(".rs") {
-            match syn::parse_file(&read(path)?) {
-                Ok(file) => {
-                    let mut scan = RustScan::new(path, is_rust_test(&relative), &test_features);
-                    scan.visit_file(&file);
-                    scans.insert(
-                        path.canonicalize().unwrap_or_else(|_| path.clone()),
-                        (relative, scan),
-                    );
-                }
-                Err(error) => diagnostics.push(format!(
-                    "{relative}:{}: cannot parse Rust for timing check: {error}",
-                    error.span().start().line
-                )),
+        }
+    }
+    for (path, relative, scan) in sources {
+        match scan.0 {
+            Ok(scan) => {
+                scans.insert(
+                    path.canonicalize().unwrap_or_else(|_| path.clone()),
+                    (relative, scan),
+                );
             }
+            Err(error) => diagnostics.push(error),
         }
     }
     let test_files = inherited_test_files(
@@ -346,6 +359,7 @@ impl<'ast> Visit<'ast> for RustScan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{parallel::scan_sources, paths::is_rust, rust_scope::support_features};
 
     /// Runs the timing gate on a temporary repository with a clock-free fixture crate.
     fn diagnostics(sources: &[(&str, &str)]) -> Vec<String> {
@@ -362,8 +376,16 @@ mod tests {
         let policy = toml::from_str::<Policy>(
             "production_rust_max = 1000\nmodule_root_max = 1000\npowershell_max = 1000\ntest_max = 1000\n[[crates]]\nname = 'a'\npath = 'crates/a'\ntest_support_features = ['test-support']\n[timing]\nclock_free_crates = ['crates/a']"
         ).unwrap();
+        let rust: Vec<_> = files.iter().filter(|path| is_rust(path)).collect();
+        let scans = scan_sources(root.path(), &rust, |source| {
+            let scan = TimingScan::of(source, &support_features(&policy));
+            (source.relative.to_owned(), scan)
+        })
+        .unwrap();
+        let sources = rust.into_iter().zip(scans);
+        let sources = sources.map(|(path, (relative, scan))| (path, relative, scan));
         let mut diagnostics = Vec::new();
-        check_timing(root.path(), &policy, &files, &mut diagnostics).unwrap();
+        check_timing(root.path(), &policy, &files, sources, &mut diagnostics).unwrap();
         diagnostics.sort();
         diagnostics
     }

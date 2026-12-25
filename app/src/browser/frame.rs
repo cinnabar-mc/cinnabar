@@ -137,13 +137,4 @@ pub(super) fn configure(app: &mut App) {
             .after(ClientFrameSet::UiAuthority)
             .before(ClientFrameSet::UiPreparation),
     );
-    app.add_systems(
-        Update,
-        (
-            crate::session_audio::drain_sequenced_audio_into_session,
-            crate::named_audio::drain_live_named_audio,
-        )
-            .after(world::reconcile_world_stream_before_physics)
-            .after(world::publication::drive_world_stream),
-    );
 }

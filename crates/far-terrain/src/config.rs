@@ -1,6 +1,6 @@
 //! Every far-terrain bound and default; consumers read these instead of repeating values.
 
-/// Compressed column summaries kept in memory before the least recently used are dropped.
+/// Compressed column summaries kept in memory before the farthest are dropped.
 pub const DEFAULT_MEMORY_BUDGET_BYTES: usize = 32 << 20;
 
 /// The farthest horizon far terrain is drawn to, in chunks.
@@ -47,8 +47,11 @@ pub const WORLD_PROBE_EPOCHS: usize = 3;
 /// Columns held while the world's cache namespace is being resolved.
 pub const MAX_UNRESOLVED_COLUMNS: usize = 4096;
 /// Total retained writeback regions, including commands awaiting acknowledgement.
-/// Repeated edits coalesce within one owner; excess optional persistence is omitted.
+/// Repeated edits coalesce within one owner; further regions wait as refused ones.
 pub const MAX_PENDING_WRITE_REGIONS: usize = 32;
+/// Regions whose refused writes are remembered, by column version only: their payloads stay in
+/// the budgeted summary store.
+pub const MAX_REFUSED_REGIONS: usize = 256;
 
 /// A world that has not shown enough non-empty columns to probe by now resolves with the
 /// probes it has, so sparse worlds are still persisted.
@@ -116,7 +119,7 @@ pub const SOLID_SHARE: usize = 4;
 /// A tile whose columns changed is rebuilt at most this often.
 pub const TILE_REBUILD_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 
-/// Tile meshes built concurrently on worker threads.
+/// Most tile meshes built at once; fewer where the executor has few workers.
 pub const MAX_TILE_BUILDS: usize = 4;
 
 /// Columns gathered for new tile builds per update, bounding the owner thread's share.

@@ -238,7 +238,6 @@ pub(super) fn snapshot(world: &World) -> Value {
         "available": true,
         "frame_generation": rig.frame_generation,
         "geometry_revision": rig.geometry_revision,
-        "instance_revision": frame.instance_revision,
         "skin_revision": frame.skin_revision,
         "artwork_identity": frame.artwork_pages().identity(),
         "total_frame_instances": rig.instances.len(),

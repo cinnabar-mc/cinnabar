@@ -113,7 +113,7 @@ pub fn drive_window_ime(
     let Ok((entity, mut window)) = windows.single_mut() else {
         return;
     };
-    let view = presentation.as_ref().map(|view| &view.0);
+    let view = presentation.as_ref().map(|view| &*view.0);
     let ui = runtime.as_ref().map(|ui| &ui.0);
     let scene = match (player.as_deref(), ui) {
         (Some(player), Some(ui)) => ui.input_scene(player, SceneHost::of(Some(&*menu), ui)),

@@ -19,11 +19,36 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      # A scheduled build of a commit that already built would only repeat it.
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          build=true
+          if [ "$EVENT" = schedule ]; then
+            build=$(gh api "repos/$REPO/actions/workflows/android.yml/runs?head_sha=$SHA&status=success&per_page=100" \
+              --jq '[.workflow_runs[] | select(.event != "pull_request")] | length == 0')
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   apk:
     name: Build arm64 APK
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:

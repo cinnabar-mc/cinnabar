@@ -591,7 +591,7 @@ impl EquipmentRuntime {
                 for (index, pose) in poses.iter_mut().enumerate() {
                     if selected.layer.hidden_bones.contains(&(index as u32)) {
                         *pose = hidden_bone();
-                    } else if map[index].is_none()
+                    } else if (map[index].is_none() || selected.off_body.contains(&(index as u32)))
                         && let Some(authored) = selected.pose.get(index)
                     {
                         *pose = *authored;
@@ -736,6 +736,18 @@ impl EquipmentRuntime {
             debug_assert_eq!(map.len(), evaluated.bone_names.len());
             map.get(index).is_some_and(Option::is_some)
         };
+        let owner_skeleton = actor_animation::attachment::OwnerSkeleton::body(
+            &body.input.previous_bones,
+            &body.input.current_bones,
+            &bones.names,
+        )
+        .with_layers(animation.rig);
+        let off_body: Vec<u32> = (0..local.len())
+            .filter(|&index| {
+                from_pack && evaluated.leaves_body(geometry_index, index, owner_skeleton)
+            })
+            .map(|index| index as u32)
+            .collect();
         let pose = self
             .poses
             .attachments
@@ -766,7 +778,9 @@ impl EquipmentRuntime {
                 |_, index| {
                     let local = &local[index];
                     if layer.hidden_bones.contains(&(index as u32))
-                        || (geometry_index == evaluated.geometry && body_has(index))
+                        || (geometry_index == evaluated.geometry
+                            && !off_body.contains(&(index as u32))
+                            && body_has(index))
                     {
                         return Some(Placed::Fixed(hidden_bone()));
                     }
@@ -774,12 +788,7 @@ impl EquipmentRuntime {
                         return Some(Placed::Fixed(hidden_bone()));
                     };
                     let Some(parent) = actor_animation::attachment::parent_for_root(
-                        actor_animation::attachment::OwnerSkeleton::body(
-                            &body.input.previous_bones,
-                            &body.input.current_bones,
-                            &bones.names,
-                        )
-                        .with_layers(animation.rig),
+                        owner_skeleton,
                         input,
                         root,
                         evaluated.axis_scale.map(|axis| axis * evaluated.scale),
@@ -799,6 +808,7 @@ impl EquipmentRuntime {
             geometry: geometry_index,
             layer: layer.clone(),
             pose,
+            off_body,
             assets,
         };
         // A draw whose catalog cannot name its model or texture falls back to the binding's own.

@@ -154,14 +154,13 @@ pub use inventory::{
     is_legacy_request_id, item_stack_request_batch, item_stack_request_packet,
     item_stack_request_packet_filtered, next_legacy_request_id,
     normal_inventory_transaction_packet, normalize_authority, open_inventory_packet,
-    personal_craft_content_indices, personal_craft_slot_index, project_container_cell,
-    repeated_container_open_warning_packet, validate_item_nbt_size, virtual_container_close_packet,
+    personal_craft_slot_index, project_container_cell, repeated_container_open_warning_packet,
+    validate_item_nbt_size, virtual_container_close_packet,
 };
 pub use inventory::{
-    EnchantOption, EnchantOptionsEvent, IngredientObservation, InventoryLayout, InventoryOptions,
-    InventoryRightTab, InventoryTab, MAX_ENCHANT_OPTIONS, MAX_GENERIC_STORAGE_SLOTS,
-    MAX_RECIPE_OBSERVATIONS, MineBlockRequest, MineBlockRequestError, OpenCells, RecipeObservation,
-    RecipeObservations, RecipeRegistryError, RecipeRegistrySnapshot, UI_SLOT_COUNT,
+    EnchantOption, EnchantOptionsEvent, InventoryLayout, InventoryOptions, InventoryRightTab,
+    InventoryTab, MAX_ENCHANT_OPTIONS, MAX_GENERIC_STORAGE_SLOTS, MineBlockRequest,
+    MineBlockRequestError, OpenCells, RecipeRegistryError, RecipeRegistrySnapshot, UI_SLOT_COUNT,
     WINDOW_TYPE_ANVIL, WINDOW_TYPE_BEACON, WINDOW_TYPE_BLAST_FURNACE, WINDOW_TYPE_BREWING_STAND,
     WINDOW_TYPE_CARTOGRAPHY, WINDOW_TYPE_COMMAND_BLOCK, WINDOW_TYPE_CONTAINER, WINDOW_TYPE_CRAFTER,
     WINDOW_TYPE_DISPENSER, WINDOW_TYPE_DROPPER, WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE,
@@ -199,10 +198,10 @@ pub use server_policy::{ServerPolicy, is_server_policy_id};
 
 pub use login::{
     BaseGameVersion, ClientCape, ClientRandomId, ClientSkin, ClientSkinGeometry, GAME_VERSION,
-    GameData, JoinPreparation, LoginSequence, LoginSettings, PROTOCOL_VERSION,
-    PacketIdTraceSnapshot, PlayOutbound, PlaySession, ResourcePackArchive, ResourcePackContentKey,
-    ResourcePackHandoff, SessionIo, SessionLogin, StartupItems, StartupSettings,
-    WRITE_FAILURE_DRAIN, WebSessionReader, login_memory_tier, network_stack_latency_reply,
+    GameData, JoinPreparation, LoginSequence, LoginSettings, PROTOCOL_VERSION, PlayOutbound,
+    PlaySession, ResourcePackArchive, ResourcePackContentKey, ResourcePackHandoff, SessionIo,
+    SessionLogin, StartupItems, StartupSettings, WRITE_FAILURE_DRAIN, WebSessionReader,
+    login_memory_tier, network_stack_latency_reply,
 };
 pub use movement::{
     BlockAction, BlockActionKind, BlockActions, BlockItemInteraction, InteractionEncodeError,

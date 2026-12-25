@@ -163,7 +163,6 @@ pub(crate) struct HandLayerView<'a> {
     pub scene_target: &'a crate::scene_target::SceneTarget,
     pub msaa: Msaa,
     pub hdr: bool,
-    pub enhanced: bool,
     pub offset: u32,
     pub depth: &'a TextureView,
 }
@@ -204,12 +203,8 @@ impl HandLayers {
             if spans().next().is_none() {
                 continue;
             }
-            let encoded = sorted
-                && crate::chunk::transparent::gamma_pass::admitted(
-                    view.hdr,
-                    view.msaa,
-                    view.enhanced,
-                );
+            let encoded =
+                sorted && crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa);
             let mut pass = context.begin_tracked_render_pass(RenderPassDescriptor {
                 label: Some("first-person model layers"),
                 color_attachments: &[Some(
@@ -239,13 +234,7 @@ impl HandLayers {
                     continue;
                 };
                 let Some(variant) = pipeline
-                    .draw_variant(
-                        view.msaa,
-                        view.hdr,
-                        view.enhanced,
-                        span.material,
-                        span.raster,
-                    )
+                    .draw_variant(view.msaa, view.hdr, span.material, span.raster)
                     .and_then(|id| cache.get_render_pipeline(id))
                 else {
                     continue;

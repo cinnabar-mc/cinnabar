@@ -22,10 +22,8 @@ mod menu_keyboard;
 #[cfg(feature = "test-support")]
 mod npc_dialogue;
 mod panorama;
-mod saturation_overlap;
 #[cfg(feature = "test-support")]
 mod settings_draft;
-mod sprite_outline;
 mod tiled_image;
 #[cfg(feature = "test-support")]
 mod touch_editor;
@@ -143,15 +141,6 @@ fn png_fixture(
     if let Fixture::CrosshairCoverage { fixed } = &fixture {
         return crosshair_coverage::png(state.size, *fixed, resource_pack);
     }
-    if let Fixture::MaskRegression = &fixture {
-        return saturation_overlap::regression_png(state.size);
-    }
-    if let Fixture::SpriteOutline { outline } = &fixture {
-        return sprite_outline::png(state.size, *outline);
-    }
-    if let Fixture::SaturationOverlap { crop, source_alpha } = &fixture {
-        return saturation_overlap::png(state.size, *crop, *source_alpha);
-    }
     if let Fixture::TiledImage { scale } = &fixture {
         return tiled_image::png(state.size, *scale);
     }
@@ -215,9 +204,6 @@ fn png_fixture(
         | Fixture::EditSelection
         | Fixture::ReplayEditor(_)
         | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::SpriteOutline { .. }
         | Fixture::Toast { .. }
         | Fixture::BackupFont
         | Fixture::CreativeCatalogDelete
@@ -282,11 +268,7 @@ fn png_fixture(
             let engine = json_engine(&carriers)?;
             backup_font::paint(&engine, &mut frame)?;
         }
-        Fixture::SpriteOutline { .. }
-        | Fixture::CrosshairCoverage { .. }
-        | Fixture::MaskRegression
-        | Fixture::SaturationOverlap { .. }
-        | Fixture::TiledImage { .. } => {
+        Fixture::CrosshairCoverage { .. } | Fixture::TiledImage { .. } => {
             unreachable!("asset-free capture returned above")
         }
         #[cfg(feature = "test-support")]

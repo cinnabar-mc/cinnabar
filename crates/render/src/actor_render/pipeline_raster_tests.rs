@@ -19,7 +19,6 @@ fn specialize(msaa: Msaa, raster: api::RenderState) -> RenderPipelineDescriptor 
             ActorPipelineKey {
                 msaa,
                 hdr: false,
-                enhanced: false,
                 material: assets::EntityRenderMaterial::Default as u32,
                 raster,
             },
@@ -31,7 +30,7 @@ fn specialize(msaa: Msaa, raster: api::RenderState) -> RenderPipelineDescriptor 
 
 #[test]
 fn every_built_in_flag_combination_specializes_its_raster() {
-    for bits in 0..512u32 {
+    for bits in 0..1024u32 {
         let state = crate::actor::test_material::TestMaterial {
             alpha_test: bits & 1 != 0,
             cull: bits & 2 != 0,
@@ -42,6 +41,7 @@ fn every_built_in_flag_combination_specializes_its_raster() {
             additive_alpha: bits & 64 != 0,
             disable_overlay: bits & 128 != 0,
             depth_always: bits & 256 != 0,
+            depth_less_equal: bits & 512 != 0,
             ..Default::default()
         };
         let material = state.word(assets::EntityRenderMaterial::Default);
@@ -49,7 +49,6 @@ fn every_built_in_flag_combination_specializes_its_raster() {
             let key = ActorPipelineKey {
                 msaa,
                 hdr: false,
-                enhanced: false,
                 material,
                 raster: state.raster(),
             };
@@ -72,8 +71,10 @@ fn every_built_in_flag_combination_specializes_its_raster() {
                 depth.depth_compare,
                 Some(if state.depth_always {
                     CompareFunction::Always
-                } else {
+                } else if state.depth_less_equal {
                     CompareFunction::GreaterEqual
+                } else {
+                    CompareFunction::Greater
                 }),
                 "{state:?}"
             );
@@ -224,7 +225,6 @@ fn states_differing_only_in_unlowered_stencil_or_bias_share_a_contract() {
     let key = |raster| ActorPipelineKey {
         msaa: Msaa::Off,
         hdr: false,
-        enhanced: false,
         material: assets::EntityRenderMaterial::Default as u32,
         raster,
     };
