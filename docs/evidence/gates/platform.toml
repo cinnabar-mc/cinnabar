@@ -56,9 +56,30 @@ closes_when = "Each works on a phone."
 [[gap]]
 id = "platform-ios-support"
 kind = "defect"
-paths = ["docs/ios.md", "crates/client-shell/src/ios_scene.rs"]
-summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), safe-area insets and a render-scale option; shader faults can terminate the app, and 120 Hz, Game Mode, input and the device-code page lack device evidence."
+paths = ["docs/ios.md"]
+summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), render scaling, recovery from shader faults and device evidence for 120 Hz, Game Mode, input and the device-code page."
 closes_when = "Each works on a device."
+
+[[gap]]
+id = "platform-mobile-safe-area"
+kind = "unverified"
+paths = ["crates/client-shell/src/ios_scene.rs", "packaging/android/WindowGeometry.java", "crates/client-ui/src/ui_runtime/presentation/frame.rs"]
+summary = "Insets from the hidden iOS UIWindow and menu rendering around Android 12+ rounded corners remain unverified on physical devices."
+closes_when = "Phone captures show inset controls and edge-to-edge backdrops at launch, after rotation and after iOS scene reconnection."
+
+[[gap]]
+id = "platform-touch-layout-sharing"
+kind = "unverified"
+paths = ["crates/client-shell/src/menu/touch_layout.rs", "crates/oreui/src/touch_layout_preview.rs", "packaging/android/CinnabarActivity.java"]
+summary = "Touch layout slots, typed share codes, sharing by screenshot, the Android clipboard and four simultaneous contacts are unverified on physical phones."
+closes_when = "A layout shared from one phone is previewed, applied and played with on an Android phone and an iPhone."
+
+[[gap]]
+id = "platform-touch-layout-preview"
+kind = "defect"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/touch_controls/preview.rs"]
+summary = "The import preview leaves out the hotbar and mod buttons, so it cannot warn when an imported control covers them."
+closes_when = "The preview checks imported controls against both."
 
 [[gap]]
 id = "platform-android-display"

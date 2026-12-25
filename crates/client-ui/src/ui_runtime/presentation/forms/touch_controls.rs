@@ -18,6 +18,7 @@ use crate::ui_runtime::UiRuntime;
 
 mod editor;
 mod mod_buttons;
+mod preview;
 mod utilities;
 
 const SCREEN: &str = "cinnabar_touch.screen";
@@ -76,6 +77,8 @@ pub(in super::super) struct TouchControls {
     knob: Option<(String, [f64; 2])>,
     /// Held contacts, which press their controls and move the stick's knob.
     contacts: Vec<TouchContact>,
+    sprint_toggled: bool,
+    sneak_toggled: bool,
     /// Presented mod buttons in load order; a button's index is its slot.
     mod_buttons: Vec<ui::mod_touch::TouchButton>,
     /// Owner token of each presented slot.
@@ -200,6 +203,17 @@ impl UiPresentationRuntime {
         true
     }
 
+    /// Updates the pressed artwork after movement resolves this frame's toggles.
+    pub fn set_touch_toggles(&mut self, (sprint, sneak): (bool, bool)) -> bool {
+        let state = &mut self.screens.touch;
+        if state.sprint_toggled == sprint && state.sneak_toggled == sneak {
+            return false;
+        }
+        state.sprint_toggled = sprint;
+        state.sneak_toggled = sneak;
+        true
+    }
+
     /// Passes one finger's step at a normalized `position` to the HUD's own controls, which show
     /// the press, flip toggles and play their sounds. Whether the HUD now draws differently.
     pub fn touch_hud(
@@ -315,7 +329,24 @@ impl UiPresentationRuntime {
         metrics: TextMetrics,
         content: [f32; 2],
     ) -> Result<(), UiPresentationError> {
-        let state = &mut self.screens.touch;
+        self.paint_touch_controls(runtime, nodes, next, metrics, content, None)
+    }
+
+    fn paint_touch_controls(
+        &mut self,
+        runtime: &UiRuntime,
+        nodes: &mut Vec<UiNode>,
+        next: &mut u32,
+        metrics: TextMetrics,
+        content: [f32; 2],
+        preview_safe_area: Option<ui::SafeArea>,
+    ) -> Result<(), UiPresentationError> {
+        let safe_area = preview_safe_area.unwrap_or(self.safe_area);
+        let state = if preview_safe_area.is_some() {
+            &mut self.screens.touch_preview
+        } else {
+            &mut self.screens.touch
+        };
         if !state.enabled && state.editor.is_none() {
             return Ok(());
         }
@@ -371,7 +402,15 @@ impl UiPresentationRuntime {
                 .contacts
                 .iter()
                 .any(|contact| contact.hit_id == Some(id));
-            data.set_global(format!("#touch_{name}_pressed"), Scalar::Bool(held));
+            let toggled = match id {
+                touch::SPRINT => state.sprint_toggled,
+                touch::SNEAK => state.sneak_toggled,
+                _ => false,
+            };
+            data.set_global(
+                format!("#touch_{name}_pressed"),
+                Scalar::Bool(held || (toggled && state.editor.is_none())),
+            );
         }
         for (slot, button) in state.mod_buttons.iter().enumerate() {
             data.set_global(
@@ -389,7 +428,7 @@ impl UiPresentationRuntime {
             font: &self.text.font,
             metrics,
             solid_page: self.images.solid_texture_page,
-            safe_area: self.safe_area,
+            safe_area,
             content,
             translate: &translate,
             language,
@@ -401,7 +440,7 @@ impl UiPresentationRuntime {
         };
         let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let screen = &mut state.screen;
-        let viewport_key = (content, px, self.safe_area);
+        let viewport_key = (content, px, safe_area);
         if state.base_viewport != Some(viewport_key) {
             let rollback = (paint.nodes.len(), *paint.next);
             let base_view = ViewState::default();

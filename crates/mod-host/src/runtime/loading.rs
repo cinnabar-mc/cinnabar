@@ -151,6 +151,7 @@ impl Instance {
             frame_owner: crate::FrameOwner::new(),
             filter_identity: super::action_filter::next_identity(),
             consecutive_frame_overruns: 0,
+            handler_error: None,
             world_entry: Default::default(),
             continuation: None,
             ui_generation: 0,
@@ -187,8 +188,7 @@ impl Instance {
         }
         crate::execution::complete(init.call_async(&mut *store, ()))?;
         crate::execution::complete(init.post_return_async(&mut *store))?;
-        // Recovery keeps the state, and `init` cannot renew the movement output it retains.
-        store.data_mut().world.hold_movement();
+        store.data_mut().world.prepare_init_commit();
         commit(store);
         let last_fuel = armed - store.get_fuel().unwrap_or(0).min(armed)
             + if exports.loads_session() {

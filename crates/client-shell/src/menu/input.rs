@@ -92,50 +92,6 @@ impl MenuRuntime {
         self.text.field.is_some()
     }
 
-    fn editor(&self, field: MenuField) -> &ChatEditor {
-        match field {
-            MenuField::FriendQuery => &self.text.friend_query,
-            MenuField::SettingsQuery => &self.text.settings_query,
-            MenuField::StorageQuery => &self.text.storage_query,
-            MenuField::RealmCode => &self.catalog.realm_membership.code,
-            MenuField::Name => &self.text.name,
-            MenuField::Address => &self.text.address,
-            MenuField::Port => &self.text.port,
-            MenuField::WorldName => &self.worlds.local_ui.name,
-            MenuField::WorldSeed => &self.worlds.local_ui.seed,
-            MenuField::WorldOption(id) => &self.worlds.local_ui.options[&id],
-            MenuField::SkinName => &self.text.skin_name,
-            MenuField::MacroCommand(slot) => &self.text.macro_commands[slot],
-        }
-    }
-
-    fn editor_mut(&mut self, field: MenuField) -> &mut ChatEditor {
-        match field {
-            MenuField::FriendQuery => &mut self.text.friend_query,
-            MenuField::SettingsQuery => &mut self.text.settings_query,
-            MenuField::StorageQuery => &mut self.text.storage_query,
-            MenuField::RealmCode => &mut self.catalog.realm_membership.code,
-            MenuField::Name => &mut self.text.name,
-            MenuField::Address => &mut self.text.address,
-            MenuField::Port => &mut self.text.port,
-            MenuField::WorldName => &mut self.worlds.local_ui.name,
-            MenuField::WorldSeed => &mut self.worlds.local_ui.seed,
-            MenuField::WorldOption(id) => self
-                .worlds
-                .local_ui
-                .options
-                .get_mut(&id)
-                .expect("numeric world option"),
-            MenuField::SkinName => &mut self.text.skin_name,
-            MenuField::MacroCommand(slot) => &mut self.text.macro_commands[slot],
-        }
-    }
-
-    /// `field`'s current text.
-    pub fn field_text(&self, field: MenuField) -> &str {
-        self.editor(field).as_str()
-    }
-
     pub(super) fn caret(&self) -> MenuCaret {
         MenuCaret {
             byte: self
@@ -182,7 +138,7 @@ impl MenuRuntime {
         self.edit_field(|editor| editor.place_cursor(byte));
     }
 
-    fn select_all_text(&mut self) {
+    pub(super) fn select_all_text(&mut self) {
         self.edit_field(|editor| {
             editor.move_home(false);
             editor.move_end(true);
@@ -459,10 +415,15 @@ pub fn drive_menu_input(
         crate::physical_input::release_cursor(&mut cursor);
         return;
     }
-    menu.nav.touch_editor_open = false;
-    crate::ui_resources::update(&mut presentation, |presentation| {
-        presentation.close_touch_editor()
-    });
+    if !menu.touch_editor_shown() {
+        menu.nav.touch_editor_open = false;
+        crate::ui_resources::update(&mut presentation, |presentation| {
+            presentation.close_touch_editor()
+        });
+    } else if gui_scale_drag.editor_mode {
+        // A popup covers the draft: end its gesture and keep the edits beneath.
+        gui_scale_drag.cancel_pointer(&mut menu, &mut presentation);
+    }
     gui_scale_drag.editor_touch = None;
     gui_scale_drag.editor_mode = false;
     if !menu.is_visible()
@@ -897,6 +858,13 @@ pub fn drive_menu_input(
             }
             KeyCode::BracketRight if !input.repeat && !menu.has_focused_field() => {
                 menu.step_play_tab(1)
+            }
+            KeyCode::Enter | KeyCode::NumpadEnter
+                if menu.text.field == Some(MenuField::TouchLayoutCode) =>
+            {
+                menu.activate(launcher::menu::MenuAction::TouchLayout(
+                    launcher::menu::settings_options::touch_layout::TouchLayoutAction::PreviewCode,
+                ));
             }
             KeyCode::Enter | KeyCode::NumpadEnter
                 if menu.text.field == Some(MenuField::SkinName) =>

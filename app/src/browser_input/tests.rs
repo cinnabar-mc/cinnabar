@@ -10,6 +10,8 @@ fn browser_canvas_capture_gates_raw_hotbar_scroll() {
         .init_resource::<semantic_controls::PendingDeviceFrame>()
         .init_resource::<client_state::GameplayScreenControls>()
         .init_resource::<client_state::ScreenFocus>()
+        .init_resource::<client_state::RuntimeSettings>()
+        .init_resource::<Time<Real>>()
         .init_resource::<client_state::SemanticInputSnapshot>()
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
         .insert_resource(UiPresentationResource(Box::new(

@@ -438,7 +438,7 @@ macro_rules! settings {
 
 settings! {
     MacroModifier => "macro_modifier", dropdown("Macro Modifier", super::macro_modifier::MacroModifier::CHOICES, super::macro_modifier::MacroModifier::Alt as i32),
-        [(SettingPanel::Keyboard, 4)], [], None, None;
+        [(SettingPanel::Keyboard, 5)], [], None, None;
     CinnabarChatPosition => "cinnabar_chat_position", dropdown("Chat Position", super::chat::CHAT_POSITIONS, 0),
         [(SettingPanel::Chat, 5)], [SettingsGroup::Chat], None, None;
     CinnabarChatInput => "cinnabar_chat_input", dropdown("Chat Input", super::chat::CHAT_INPUTS, 0),
@@ -451,7 +451,7 @@ settings! {
         [(SettingPanel::Controller, 0)], [], None, Some("options.controller.sensitivity.name");
     SpyglassGamepadDampening => "spyglass_gamepad_dampening", slider("options.spyglassdampen", 0, 100, 50),
         [(SettingPanel::Controller, 1)], [], None, Some("options.spyglassdampen.name");
-    HudTextBackgroundOpacity => "hud_text_background_opacity", slider("options.hudTextBackgroundOpacity", 0, 100, 50),
+    HudTextBackgroundOpacity => "hud_text_background_opacity", slider("options.hudTextBackgroundOpacity", 0, 100, 60),
         [(SettingPanel::AccessibilityUi, 0)], [SettingsGroup::Accessibility], None, None;
     ChatBackgroundOpacity => "chat_background_opacity", slider("options.chatBackgroundOpacity", 0, 100, 50),
         [(SettingPanel::Chat, 1)], [SettingsGroup::Chat], None, None;
@@ -609,6 +609,8 @@ settings! {
         [(SettingPanel::Chat, 3)], [SettingsGroup::Chat], None, None;
     AlwaysSprint => "always_sprint", toggle("Always Sprint", false),
         [(SettingPanel::Keyboard, 3)], [], None, None;
+    MouseWheelHotbarScrolling => "mouse_wheel_hotbar_scrolling", toggle("mouse_wheel_hotbar_scrolling", ui::DEFAULT_MOUSE_WHEEL_HOTBAR_SCROLLING),
+        [(SettingPanel::Keyboard, 4)], [], None, None;
     ShowExactServerPing => "show_exact_server_ping", toggle("options.showExactServerPing", false),
         [(SettingPanel::VideoHud, 7)], [SettingsGroup::Video], None, None;
     OreuiDarkMode => "oreui_dark_mode", toggle("options.oreuiDarkMode", false),
@@ -663,5 +665,9 @@ settings! {
         [(SettingPanel::VideoDisplay, 1)], [SettingsGroup::Video], None, None;
     OpenPlainInventory => "open_plain_inventory", toggle("Open Plain Inventory", false),
         [(SettingPanel::AccessibilityGameplay, 5)], [SettingsGroup::Accessibility], None, None;
+    TouchToggleSprint => "touch_toggle_sprint", toggle("Tap to toggle sprint", false),
+        [(SettingPanel::Touch, 3)], [], None, None;
+    TouchToggleSneak => "touch_toggle_sneak", toggle("Tap to toggle crouch", false),
+        [(SettingPanel::Touch, 4)], [], None, None;
 
 }

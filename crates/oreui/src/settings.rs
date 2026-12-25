@@ -16,6 +16,7 @@ mod resources;
 mod search;
 mod sections;
 mod services;
+mod shader_catalog;
 mod shader_options;
 mod sidebar;
 mod tools;
@@ -66,7 +67,9 @@ pub(super) struct State {
 
 fn page_key(view: &MenuView, section: SettingSection) -> String {
     let selector = section.definition().name;
-    if section == SettingSection::Video {
+    if section == SettingSection::Shaders {
+        format!("oreui_settings/{selector}/{:?}", view.shader_catalog.page)
+    } else if section == SettingSection::Video {
         format!("oreui_settings/{selector}/{:?}", view.settings.video_tab)
     } else {
         format!("oreui_settings/{selector}")
@@ -118,6 +121,12 @@ pub(super) fn draw(
     gamerpic: Option<IconRef>,
     description: &mut State,
 ) -> Result<(), PaintError> {
+    if let Some(preview) = view.shader_catalog.preview
+        && preview.revision == view.shader_packs_revision
+        && view.shader_packs.get(usize::from(preview.index)).is_some()
+    {
+        return shader_catalog::preview(canvas, view, size, preview);
+    }
     let [width, height] = if view.settings_options.extra_large_ui() {
         [36.0, 28.0]
     } else {
@@ -239,7 +248,7 @@ fn draw_fitted(
             canvas.scrolls.len(),
             canvas.focus_hits.len(),
             canvas.focus_targets.len(),
-            canvas.focus_landmarks.len(),
+            canvas.landmarks.regions.len(),
             canvas.slider_tracks.len(),
         );
         let content_right = panel[2] - canvas.r(EDGE);
@@ -297,7 +306,7 @@ fn draw_fitted(
         canvas.scrolls.truncate(rollback.3);
         canvas.focus_hits.truncate(rollback.4);
         canvas.focus_targets.truncate(rollback.5);
-        canvas.focus_landmarks.truncate(rollback.6);
+        canvas.landmarks.regions.truncate(rollback.6);
         canvas.slider_tracks.truncate(rollback.7);
         canvas.offsets.insert(key.clone(), max);
     }

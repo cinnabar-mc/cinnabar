@@ -128,10 +128,12 @@ impl SemanticHud {
             self.world_text = world_text;
             changes.world_text = true;
         }
-        changes.world_text |= replace(
+        let background_changed = replace(
             &mut self.model.text_background_alpha,
             f64::from(settings.value(SettingId::HudTextBackgroundOpacity)) / 100.0,
         );
+        changes.world_text |= background_changed;
+        changes.text |= background_changed;
         #[cfg(test)]
         for (count, changed) in self.constructions.iter_mut().zip(changes.components()) {
             *count += usize::from(changed);
@@ -550,7 +552,6 @@ fn refresh_title(
         fade_in,
         stay,
         fade_out,
-        background_alpha: 0.0,
         born,
     });
     true

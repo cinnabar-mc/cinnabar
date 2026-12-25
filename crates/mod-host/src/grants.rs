@@ -8,7 +8,8 @@ pub struct Capability {
     pub description: &'static str,
     /// Short name shown in permission controls.
     pub label: &'static str,
-    /// Whether this capability can change combat, movement or gameplay input.
+    /// Whether this capability can change combat, movement or gameplay input, or read what the
+    /// player sends.
     pub sensitive: bool,
     /// Whether this permission belongs exclusively to packet runtimes.
     pub packet_only: bool,
@@ -117,7 +118,7 @@ macro_rules! grants {
 }
 
 grants! {
-    /// Allows bounded read-only regions and resolved block properties.
+    /// Allows reading loaded blocks, biomes and block entities at any distance from the player.
     #[permission("Terrain", false)]
     pub terrain: bool,
     /// Allows read-only current-session local inventory and status effect snapshots.
@@ -183,6 +184,9 @@ grants! {
     /// Command names this instance may request; empty denies command requests.
     #[permission("Commands", true)]
     pub commands: Vec<String>,
+    /// Allows reading and stopping the chat messages and commands the player sends.
+    #[permission("Chat", true)]
+    pub chat: bool,
     /// Allows a package's overlay and view beside the container screens.
     #[permission("Screens", false)]
     pub screen: bool,
@@ -204,8 +208,8 @@ grants! {
     /// Allows retained local fullbright lighting, without altering server light data.
     #[permission("Fullbright", false)]
     pub fullbright: bool,
-    /// Allows sound handlers that observe and cancel local sound playback requests.
-    #[permission("Sound filtering", false)]
+    /// Allows observing and cancelling local sounds and requesting one-shot playback.
+    #[permission("Sound", false)]
     pub audio: bool,
     /// Lets a trusted packet mod see and change every session packet, and add resource packs.
     #[permission("Session packets", true, true)]
@@ -373,6 +377,7 @@ mod tests {
             "controls",
             "movement",
             "commands",
+            "chat",
             "keys",
             "inventory",
         ] {

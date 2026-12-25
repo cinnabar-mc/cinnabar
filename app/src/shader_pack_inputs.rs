@@ -136,13 +136,14 @@ fn publish_dimension(client_world: Res<ClientWorld>, mut inputs: ResMut<ShaderPa
     }
 }
 
-/// Whether shaders are off but the dimension retained for their last pack remains.
+/// Whether shaders are off but the dimension retained for their last pack remains. A comparison
+/// showing Vanilla still holds packs built for it.
 fn dimension_outlived_request(
     request: Option<Res<ShaderPackRequest>>,
     inputs: Res<ShaderPackFrameInputs>,
 ) -> bool {
     inputs.dimension != ShaderPackFrameInputs::default().dimension
-        && request.is_none_or(|request| request.pack.is_none())
+        && request.is_none_or(|request| request.pack.is_none() && !request.preview)
 }
 
 /// Forgets the retained dimension once, so a pack enabled later never builds for a world the

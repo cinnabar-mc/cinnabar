@@ -919,3 +919,42 @@ fn a_tick_waiting_for_collision_data_keeps_the_rider_seated() {
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
     assert_eq!(rider.sent.len(), 1);
 }
+
+/// The tap that gets off with touch's crouch toggle on leaves the player standing, even though
+/// the client takes them off before it reads that tap's controls.
+#[test]
+fn getting_off_does_not_toggle_touch_crouch() {
+    let touch = |mut frame: super::PhysicsFrameInput| {
+        frame.input_mode = PlayerInputMode::Touch;
+        frame.toggle_sneak = true;
+        frame
+    };
+    let tap = || touch(sneak_press(speed_frame(Default::default()).delta));
+    for server_owns_dismount in [false, true] {
+        let mut rider = Rider::new();
+        rider.advance(touch(boat_frame(server_owns_dismount)));
+        assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
+        rider.flush_movement();
+        let mut press = tap();
+        press.facts = boat_frame(server_owns_dismount).facts;
+        rider.advance(press);
+        assert_eq!(rider.left_on_client, !server_owns_dismount);
+        assert_eq!(rider.locals.latched_buttons(), (false, false));
+        let sent = |rider: &Rider, flag: PlayerInputFlags| {
+            let flags = rider.ticker.pending_snapshots().last().unwrap().flags;
+            flags.bits() & flag.bits() != 0
+        };
+        assert!(!sent(&rider, PlayerInputFlags::SNEAK_TOGGLE_DOWN));
+
+        // The server's own dismount reaches the client as a frame without a mount.
+        rider.left_on_client = true;
+        let mut landed = tap();
+        landed.sneak.pressed = false;
+        rider.advance(landed);
+        assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
+        assert!(!sent(&rider, PlayerInputFlags::SNEAK_DOWN));
+
+        rider.advance(tap());
+        assert_eq!(rider.locals.latched_buttons(), (false, true));
+    }
+}

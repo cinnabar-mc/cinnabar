@@ -66,6 +66,7 @@ impl MenuRuntime {
 
     /// Defers a section change until the option editor has closed successfully.
     pub(super) fn activate_settings_section(&mut self, section: u8) {
+        self.clear_shader_preview();
         let Some(view) = &self.renderer.shader_options.view else {
             self.activate_settings(launcher::menu::MenuAction::SettingsSection(section));
             return;

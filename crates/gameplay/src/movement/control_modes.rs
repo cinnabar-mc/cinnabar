@@ -33,6 +33,10 @@ pub struct ControlObservation {
     pub sprint_start_blocked: bool,
     /// Ability flight is active, where sneak means descend and never latches.
     pub flying: bool,
+    /// In water or swimming, where touch's crouch button sinks while held and never latches.
+    pub in_water: bool,
+    /// Riding, or got off this frame: touch's crouch button gets off and leaves the latch alone.
+    pub mounted: bool,
     /// Vanilla cannot stop an existing sprint while the previous
     /// swimming pose has current body-water contact.
     pub retain_sprint: bool,
@@ -46,10 +50,14 @@ pub struct ControlOutput {
     pub sprint_down: bool,
     pub stop_sprinting: bool,
     pub sneaking: bool,
+    /// The sneak control is the toggle control here, whether or not it is held.
+    pub sneak_toggles: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ControlModes {
+    /// Touch's stick finger steered the player last frame.
+    touch_steering: bool,
     sprinting: bool,
     sprint_toggled: bool,
     was_always_sprint: bool,
@@ -60,6 +68,20 @@ pub struct ControlModes {
 }
 
 impl ControlModes {
+    /// Sprint and sneak toggles, which outlive the tap that set them.
+    pub(super) fn latched_buttons(&self) -> (bool, bool) {
+        (self.sprint_toggled, self.sneak_toggled)
+    }
+
+    /// Ends touch's sprint toggle when the steering finger lifts or a screen takes its input;
+    /// sneak keeps its toggle through both.
+    pub(super) fn observe_touch(&mut self, steering: bool, input_released: bool) {
+        let lifted = std::mem::replace(&mut self.touch_steering, steering) && !steering;
+        if lifted || input_released {
+            self.sprint_toggled = false;
+        }
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -93,11 +115,17 @@ impl ControlModes {
     pub fn update(&mut self, observed: ControlObservation) -> ControlOutput {
         let always_sprint = observed.always_sprint && !observed.resolved_movement;
         let moving_forward = observed.forward >= SPRINT_THRESHOLD;
+        // Touch swaps its crouch button for another control on a mount, in flight and in water.
+        let sneak_toggles = observed.toggle_sneak
+            && !(observed.touch_input
+                && (observed.mounted || observed.flying || observed.in_water));
         let sneaking = if observed.hold_sneak {
             self.sneaking
         } else if observed.resolved_movement {
             observed.sneak_held
-        } else if observed.toggle_sneak && !observed.flying {
+        } else if observed.toggle_sneak && observed.touch_input && observed.mounted {
+            self.sneak_toggled
+        } else if sneak_toggles && !observed.flying {
             if observed.sneak_pressed {
                 self.sneak_toggled = !self.sneak_toggled;
             }
@@ -165,6 +193,7 @@ impl ControlModes {
             sprint_down,
             stop_sprinting: self.stop_sprinting,
             sneaking,
+            sneak_toggles,
         }
     }
 }
@@ -495,6 +524,69 @@ mod tests {
         };
         assert!(!modes.update(flying).sneaking);
         assert!(!modes.update(released).sneaking);
+    }
+
+    /// Touch's crouch button is held in flight and in water, which also end a crouch toggled on
+    /// land.
+    #[test]
+    fn touch_sneak_never_toggles_in_flight_or_water() {
+        let touch = ControlObservation {
+            touch_input: true,
+            toggle_sneak: true,
+            ..Default::default()
+        };
+        let press = |observed| ControlObservation {
+            sneak_pressed: true,
+            sneak_held: true,
+            ..observed
+        };
+        for away in [
+            ControlObservation {
+                flying: true,
+                ..touch
+            },
+            ControlObservation {
+                in_water: true,
+                ..touch
+            },
+        ] {
+            let mut modes = ControlModes::default();
+            let toggled = modes.update(press(touch));
+            assert!(toggled.sneaking && toggled.sneak_toggles);
+            for observed in [away, press(away), away] {
+                let output = modes.update(observed);
+                assert_eq!(output.sneaking, observed.sneak_held, "{observed:?}");
+                assert!(!output.sneak_toggles, "{observed:?}");
+                assert_eq!(modes.latched_buttons(), (false, false));
+            }
+            assert!(!modes.update(touch).sneaking);
+        }
+    }
+
+    /// Touch's crouch button gets off a mount, so it neither sets nor clears the toggle there.
+    #[test]
+    fn touch_sneak_on_a_mount_leaves_the_toggle_alone() {
+        for toggled in [false, true] {
+            let mut modes = ControlModes::default();
+            let on_foot = ControlObservation {
+                touch_input: true,
+                toggle_sneak: true,
+                ..Default::default()
+            };
+            modes.update(ControlObservation {
+                sneak_pressed: toggled,
+                ..on_foot
+            });
+            let output = modes.update(ControlObservation {
+                mounted: true,
+                sneak_pressed: true,
+                sneak_held: true,
+                ..on_foot
+            });
+            assert_eq!(output.sneaking, toggled);
+            assert!(!output.sneak_toggles);
+            assert_eq!(modes.update(on_foot).sneaking, toggled);
+        }
     }
 
     #[test]
