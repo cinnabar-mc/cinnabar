@@ -263,6 +263,9 @@ impl MenuRuntime {
         if screen != MenuScreen::Settings {
             self.apply_global_resources_on_leave();
         }
+        if screen != MenuScreen::Settings || self.scene() != Some(MenuScreen::Settings) {
+            self.preferences.transfer.abandon();
+        }
         self.close_realm_membership();
         if screen == MenuScreen::Death
             && self.nav.screen != MenuScreen::Death

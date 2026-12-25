@@ -1,5 +1,5 @@
 //! Saved server addresses preserve IPv6 literals and explicit ports.
-use super::*;
+use crate::menu::*;
 
 #[test]
 fn raw_nethernet_targets_are_recognised_in_any_case() {
