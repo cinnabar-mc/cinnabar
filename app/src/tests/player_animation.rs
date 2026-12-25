@@ -448,7 +448,7 @@ fn player_list_with(skin: u8, cape: Option<u8>, geometry: Option<(&str, &str)>) 
     }))
 }
 
-fn local_feed(main_hand: Option<&str>) -> LocalPlayerFeed {
+pub(super) fn local_feed(main_hand: Option<&str>) -> LocalPlayerFeed {
     LocalPlayerFeed {
         game_mode: None,
         uuid: [5; 16],

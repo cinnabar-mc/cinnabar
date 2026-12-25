@@ -129,6 +129,7 @@ impl ActorParticleQueries<'_> {
             life_tick: self.life_tick,
             finished: (false, false),
             state_time: self.state_time,
+            rest_pivots: None,
             bones: &[],
             bone_names: self.bone_names,
         };

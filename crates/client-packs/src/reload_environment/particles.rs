@@ -84,11 +84,13 @@ pub(super) fn prepare_particles(
         || Sha256::digest(b"Cinnabar optional particle layer").into(),
         RuntimeParticleAssets::source_manifest_sha256,
     );
+    let materials = particle_materials(view);
     match assets::encode_particle_catalog(identity, &textures, &effects)
         .and_then(|bytes| RuntimeParticleAssets::decode(&bytes))
     {
         Ok(assets) => {
-            let mut system = ::particles::ParticleSystem::from_assets(&assets);
+            let mut system =
+                ::particles::ParticleSystem::from_assets_with_materials(&assets, materials);
             // Choosing among vanilla's versions would make every manifest a reload dependency, so
             // an entity no layer changes keeps the names of all of them.
             for version in vanilla
@@ -120,12 +122,23 @@ pub(super) fn prepare_particles(
         }
         Err(error) => {
             bevy::log::warn!(%error, "optional particle layers ignored");
-            base.map_or_else(
-                ::particles::ParticleSystem::default,
-                ::particles::ParticleSystem::from_assets,
-            )
+            match base {
+                Some(base) => {
+                    ::particles::ParticleSystem::from_assets_with_materials(base, materials)
+                }
+                None => ::particles::ParticleSystem::default().with_materials(materials),
+            }
         }
     }
+}
+
+/// Resolves the particle materials the active packs declare.
+fn particle_materials(view: &LayeredPackView) -> ::particles::ParticleMaterials {
+    ::particles::ParticleMaterials::from_files(
+        view.read_layers(::particles::PARTICLE_MATERIAL_PATH)
+            .iter()
+            .filter_map(|bytes| parse_pack_json(bytes)),
+    )
 }
 
 /// Checks effect admission against the retained texture payload.
@@ -199,6 +212,7 @@ fn prepare_textures(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use assets::entity::material::EntityMaterialBlendFactor as Factor;
 
     #[test]
     fn pack_animations_schedule_their_effects() {
@@ -357,6 +371,90 @@ mod tests {
         }
         let restored = prepare_particles(&super::super::tests::view(&[]), Some(&base), None);
         assert_eq!(restored.atlas().placement(path).unwrap().width, 16);
+    }
+
+    /// One particle drawn with the pack-declared material `tint`.
+    const TINTED: &str = r#"{"particle_effect":{"description":{"identifier":"test:tint","basic_render_parameters":{"material":"tint","texture":"textures/none"}},"components":{"minecraft:emitter_lifetime_once":{"active_time":1},"minecraft:emitter_rate_instant":{"num_particles":1},"minecraft:emitter_shape_point":{},"minecraft:particle_lifetime_expression":{"max_lifetime":1},"minecraft:particle_appearance_billboard":{"size":[1,1]}}}}"#;
+
+    /// Spawns [`TINTED`] and returns the pack-chosen blends it draws with.
+    fn tinted_blends(
+        mut system: ::particles::ParticleSystem,
+    ) -> Vec<(::particles::ParticleBlend, u32)> {
+        let spawned = system.spawn(&::particles::SpawnRequest {
+            effect: "test:tint".into(),
+            position: [0.0, 0.0, -5.0],
+            ..Default::default()
+        });
+        assert!(spawned.is_some());
+        system.tick(0.02, &::particles::EmptyWorld);
+        let view = ::particles::ParticleView {
+            position: [0.0; 3],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+            forward: [0.0, 0.0, -1.0],
+            half_diagonal: 1.0,
+        };
+        system
+            .build_draw(&view, &::particles::EmptyWorld)
+            .custom_blends
+    }
+
+    /// The drawn factors need the lower pack's source and the higher pack's destination.
+    #[test]
+    fn a_higher_packs_particle_material_merges_over_a_lower_packs() {
+        let path = ::particles::PARTICLE_MATERIAL_PATH;
+        let lower = br#"{"materials":{"version":"1.0.0","tint:particles_blend":{"blendSrc":"DestColor","blendDst":"Zero"}}}"#;
+        let higher = br#"{"materials":{"version":"1.0.0","tint:particles_blend":{"blendDst":"SourceColor"}}}"#;
+        let packs = super::super::tests::stack(&[
+            &[("particles/tint.json", TINTED.as_bytes()), (path, lower)],
+            &[(path, higher)],
+        ]);
+        let merged = ::particles::ParticleBlend {
+            source: Factor::DestColor,
+            destination: Factor::SourceColor,
+        };
+        assert_eq!(
+            tinted_blends(prepare_particles(&packs, None, None)),
+            [(merged, 1)]
+        );
+    }
+
+    /// Effects that fill the byte budget leave no room for the catalog's own headers.
+    #[test]
+    fn a_catalog_too_large_to_encode_keeps_the_packs_materials() {
+        let filler: Arc<[u8]> = vec![b'x'; assets::MAX_PARTICLE_EFFECT_BYTES].into();
+        let mut effects: Vec<_> = (1..assets::MAX_PARTICLE_CARRIER_BYTES / filler.len())
+            .map(|index| ParticleEffectFile {
+                identifier: format!("test:filler{index:03}").into(),
+                bytes: Arc::clone(&filler),
+            })
+            .collect();
+        effects.push(ParticleEffectFile {
+            identifier: "test:tint".into(),
+            bytes: Arc::from(TINTED.as_bytes()),
+        });
+        let base = RuntimeParticleAssets::decode(
+            &assets::encode_particle_catalog([1; 32], &[], &effects).unwrap(),
+        )
+        .unwrap();
+        let used: usize = effects.iter().map(|effect| effect.bytes.len()).sum();
+        let mut last = TINTED.replace("test:tint", "test:last");
+        let padding = assets::MAX_PARTICLE_CARRIER_BYTES - used - last.len();
+        last.push_str(&" ".repeat(padding));
+        let packs = super::super::tests::view(&[
+            ("particles/last.json", last.as_bytes()),
+            (
+                ::particles::PARTICLE_MATERIAL_PATH,
+                br#"{"materials":{"version":"1.0.0","tint:particles_blend":{"blendSrc":"One"}}}"#,
+            ),
+        ]);
+        let system = prepare_particles(&packs, Some(&base), None);
+        assert!(!system.has_effect("test:last"), "the catalog encoded");
+        let glow = ::particles::ParticleBlend {
+            source: Factor::One,
+            destination: Factor::OneMinusSrcAlpha,
+        };
+        assert_eq!(tinted_blends(system), [(glow, 1)]);
     }
 
     #[test]

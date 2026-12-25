@@ -112,6 +112,7 @@ fn query_flag(name: &str) -> u64 {
                 life_tick: 0,
                 finished: (false, false),
                 state_time: 0.0,
+                rest_pivots: None,
                 bones: &[],
                 bone_names: &[],
             };

@@ -261,6 +261,7 @@ fn legacy_attack_targets_preserve_custom_skin_and_persona_geometry() {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &state.bones,
         bone_names: &state.bone_names,
         camera_read: None,

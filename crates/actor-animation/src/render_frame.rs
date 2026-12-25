@@ -122,11 +122,13 @@ impl<'a> ActorRenderFrame<'a> {
         };
         !state.initialized
             || state
-                .layer_skeletons
+                .layer_models
+                .skeletons
                 .first_key_value()
                 .is_some_and(|(geometry, _)| *geometry != base.geometry)
             || state
-                .layer_skeletons
+                .layer_models
+                .skeletons
                 .last_key_value()
                 .is_some_and(|(geometry, _)| *geometry != base.geometry)
     }
