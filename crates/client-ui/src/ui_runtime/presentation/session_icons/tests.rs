@@ -683,8 +683,8 @@ fn shrinking_weights_colour_by_coverage() {
     assert_eq!(pixels, [240, 120, 60, 63]);
 }
 
-#[test]
-fn session_icon_lookup_keeps_namespaces_and_explicit_aliases_separate() {
+/// A presentation whose startup catalog holds one icon, for `identifier`.
+fn with_startup_icon(identifier: &str) -> UiPresentationRuntime {
     let catalog = assets::RuntimeIconCatalog::decode(
         &assets::encode_icon_catalog(
             [5; 32],
@@ -694,7 +694,7 @@ fn session_icon_lookup_keeps_namespaces_and_explicit_aliases_separate() {
                 rgba8: Arc::from([255; 4]),
             }],
             &[assets::IconEntry {
-                identifier: "minecraft:diamond_sword".into(),
+                identifier: identifier.into(),
                 metadata: 0,
                 sprite: 0,
             }],
@@ -702,12 +702,43 @@ fn session_icon_lookup_keeps_namespaces_and_explicit_aliases_separate() {
         .unwrap(),
     )
     .unwrap();
-    let mut presentation = UiPresentationRuntime::with_hud_and_icons(
+    UiPresentationRuntime::with_hud_and_icons(
         ui_engine::test_support::fixture_font(),
         crate::test_support::fixture_hud(),
         Arc::new(catalog),
     )
-    .unwrap();
+    .unwrap()
+}
+
+// World routes prefer a session icon over the block's model, so a redrawn thumbnail must stay
+// out of their reach.
+#[test]
+fn a_redrawn_block_thumbnail_replaces_its_startup_sprite_in_slots_only() {
+    let carpet = "minecraft:white_carpet";
+    let mut presentation = with_startup_icon(carpet);
+    let startup = presentation.startup_item_icon(carpet, 0).unwrap();
+    let icons = Arc::new(SessionIcons {
+        block_thumbnails: BTreeMap::from([(0, flat(carpet, 32, [210, 40, 30, 255]))]),
+        ..Default::default()
+    });
+    install_landed(&mut presentation, &icons);
+    let drawn = presentation.item_icon(carpet, 0).unwrap();
+    assert_ne!(drawn, startup);
+    assert_eq!(drawn.uv[2] - drawn.uv[0], 32);
+    assert_eq!(
+        presentation.item_icon(carpet, 3),
+        Some(drawn),
+        "variants share the startup sprite's replacement"
+    );
+    assert!(presentation.session_item_icon(carpet, 0).is_none());
+    assert_eq!(presentation.startup_item_icon(carpet, 0), Some(startup));
+    observe(&mut presentation, None);
+    assert_eq!(presentation.item_icon(carpet, 0), Some(startup));
+}
+
+#[test]
+fn session_icon_lookup_keeps_namespaces_and_explicit_aliases_separate() {
+    let mut presentation = with_startup_icon("minecraft:diamond_sword");
     let startup = presentation
         .startup_item_icon("minecraft:diamond_sword", 7)
         .unwrap();

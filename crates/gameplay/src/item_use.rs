@@ -218,6 +218,8 @@ pub struct ItemUseRuntime {
     gameplay_focused: bool,
     /// A gliding rocket's use was admitted; its boost is predicted before the server answers.
     rocket_boost: bool,
+    /// The latest due eating or drinking step, until audio takes it.
+    consume_step: Option<client_world::ConsumeStep>,
     /// The tick a brush's use on a block last drew its effects, plus their cooldown.
     brush_effects_until: u64,
 }
@@ -431,6 +433,7 @@ impl ItemUseRuntime {
         self.button_held = false;
         self.unordered_button_frame = None;
         self.rocket_boost = false;
+        self.consume_step = None;
     }
 
     /// Clears session-owned use state after disconnect or session replacement.

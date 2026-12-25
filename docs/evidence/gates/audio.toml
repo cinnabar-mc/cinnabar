@@ -87,9 +87,23 @@ closes_when = "The crackle plays."
 [[gap]]
 id = "audio-motion-cue-timing"
 kind = "provisional"
-paths = ["crates/client-audio/src/audio/local.rs", "crates/client-audio/src/audio/predicted.rs"]
-summary = "Footstep and swim distances, landing speed and the eating interval are unmeasured."
+paths = ["crates/client-audio/src/audio/local.rs"]
+summary = "Footstep and swim distances and landing speed are unmeasured."
 closes_when = "Native values replace them."
+
+[[gap]]
+id = "audio-feed-events"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/predicted.rs", "crates/protocol/src/actor/status.rs"]
+summary = "Only the local player's bites sound, on its own report ticks; native voices every eater from the server's feed event, so its own bites also wait for the server."
+closes_when = "Other eaters' feed events play their eat or drink sound."
+
+[[gap]]
+id = "audio-predicted-burp"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/predicted.rs", "crates/client-audio/src/audio/systems.rs"]
+summary = "Finished food burps locally and again when the server sends its burp; native plays only the server's."
+closes_when = "One finished food burps once."
 
 [[gap]]
 id = "audio-ambient-intervals"
@@ -97,6 +111,13 @@ kind = "provisional"
 paths = ["crates/client-audio/src/audio/ambient.rs", "crates/client-audio/src/audio/route.rs"]
 summary = "Cave mood and Nether addition intervals and baby pitch are unmeasured."
 closes_when = "Native values replace them."
+
+[[gap]]
+id = "audio-underwater-detection"
+kind = "defect"
+paths = ["crates/client-audio/src/audio/systems/ambience.rs"]
+summary = "Underwater ambience tests only for water in the eye's own block: native also counts a cell below or enclosed by water, plays the biome's underwater mood and additions, and times the enter and exit sounds from the head crossing the surface."
+closes_when = "All three match native."
 
 [[gap]]
 id = "audio-music-ambience-sources"

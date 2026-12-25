@@ -720,3 +720,66 @@ fn a_new_palette_recolours_tiles_from_the_same_summaries() {
     ));
     assert!(store.take_changed().is_empty());
 }
+
+/// Empty tiles settle synchronously without consuming a worker slot, so `max_builds = 1` does
+/// not stall behind them one update per empty tile while still capping concurrent builds.
+#[test]
+fn empty_tiles_do_not_consume_worker_slots_when_max_builds_is_one() {
+    let (queue, queued) = unbounded();
+    let mut tiles = FarTiles::new(1, move |build| {
+        let _ = queue.send(build);
+    });
+    let mut store = SummaryStore::new(usize::MAX);
+    // Leave a one-tile gap before the populated tiles so the empty tiles' 1-column halos stay empty.
+    for x in [0, 1, 2, 3, 4, 6, 8] {
+        tiles
+            .selected
+            .insert(TileKey { level: 0, x, z: 0 }, Tile::default());
+    }
+    let populated = [6, 8].map(|x| TileKey { level: 0, x, z: 0 });
+    for key in populated {
+        store.admit(key.columns().next().unwrap(), &flat());
+    }
+    let now = Instant::now();
+    tiles.update(&mut store, now);
+    // All five empty tiles finish within the single update's gather budget and the first populated
+    // tile is dispatched, while the second waits for the single worker slot.
+    assert_eq!(queued.len(), 1);
+    for x in 0..5 {
+        let tile = &tiles.selected[&TileKey { level: 0, x, z: 0 }];
+        assert!(
+            tile.mesh.is_some() && tile.building.is_none(),
+            "empty tile {x} settled in one update"
+        );
+    }
+    let (results, tile) = queued.try_recv().unwrap().run();
+    results.send(tile).unwrap();
+    tiles.update(&mut store, now);
+    assert!(tiles.ready(populated[0].columns().next().unwrap()));
+    assert_eq!(queued.len(), 1, "second populated tile dispatched next");
+}
+
+/// Many empty tiles still respect the per-update column gather budget instead of draining
+/// every due tile in a single frame.
+#[test]
+fn empty_tiles_still_stop_at_the_gather_column_budget() {
+    let mut tiles = FarTiles::new(1, |_| panic!("empty tiles dispatch no worker builds"));
+    let mut store = SummaryStore::new(usize::MAX);
+    // Each level-0 tile checks a 6x6 halo (36 columns), so 40 tiles exceed 1,024 columns.
+    for x in 0..40 {
+        tiles
+            .selected
+            .insert(TileKey { level: 0, x, z: 0 }, Tile::default());
+    }
+    tiles.update(&mut store, Instant::now());
+    let settled = tiles
+        .selected
+        .values()
+        .filter(|tile| tile.mesh.is_some())
+        .count();
+    assert!(
+        settled > 1 && settled < 40,
+        "expected budget-capped progress across empty tiles, settled {settled}/40"
+    );
+    assert!(tiles.gathering.is_some(), "paused mid-tile at the budget");
+}

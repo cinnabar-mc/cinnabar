@@ -34,10 +34,10 @@ pub use actor_store::{
 };
 pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
-    ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, EffectiveItemUse,
-    EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES, MAX_ITEM_REGISTRY_RECORDS,
-    MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown, UseCooldownCategory,
-    resolve_item_durability, resolve_item_use,
+    ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, ConsumeStep,
+    EffectiveItemUse, EquipmentNotice, EquipmentOutcome, MAX_EQUIPMENT_NOTICES,
+    MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS, ResolvedUseCooldown,
+    UseCooldownCategory, resolve_item_durability, resolve_item_use,
 };
 pub use server_position::{ResolvedServerPosition, SAFE_SERVER_HEIGHT};
 pub use timing::{Observed, Presented};
