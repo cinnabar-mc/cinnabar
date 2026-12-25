@@ -22,9 +22,11 @@ animations and artwork. All source identities remain in the carrier. Equal winni
 minima require pack-order merging; the strict compiler rejects that unsupported
 case. The pinned vanilla pack has no such ties among its winners.
 
-A session pack's definition loads over every vanilla version its stack's ceiling admits,
-merging at an equal minimum. The ceiling is the highest pack's manifest minimum: formats 0
-and 1 default to 1.2.5 and stop at 1.12.0, and no pack reaches past the game's version.
+A session pack's definition loads over vanilla's versions, merging at an equal minimum. The
+stack's ceiling is the highest pack's manifest minimum: formats 0 and 1 default to 1.2.5
+and stop at 1.12.0, and no pack reaches past the game's version. An entity's first
+definition loads whatever its minimum. Later ones above the ceiling are skipped, and a
+loaded one above the ceiling is replaced by any within it.
 Incomplete: a horse no pack defines keeps the winner above, where vanilla would drop to
 the version the ceiling admits.
 

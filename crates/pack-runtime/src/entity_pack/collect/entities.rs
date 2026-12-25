@@ -37,22 +37,15 @@ impl<'a> VanillaEntities<'a> {
             Some(refs) => refs.entities.get(identifier)?,
             None => self.installed().get(identifier)?,
         };
-        let mut loaded: Option<Value> = None;
-        for version in versions {
-            if minimum_engine_version(version).as_ref() > self.ceiling() {
-                continue;
-            }
-            loaded = match loaded {
-                Some(base) => layered(base.clone(), version.clone()).or(Some(base)),
-                None => Some(version.clone()),
-            };
-        }
-        loaded
+        let (first, later) = versions.split_first()?;
+        Some(later.iter().fold(first.clone(), |loaded, version| {
+            layered(loaded.clone(), version.clone(), self.ceiling()).unwrap_or(loaded)
+        }))
     }
 
-    /// The newest minimum engine that still loads, for vanilla's definitions too: the highest
-    /// pack's manifest minimum, else the game's version. Reading it makes every manifest a
-    /// reload dependency, so only a stack with definitions asks.
+    /// The newest minimum engine that loads over another definition, for vanilla's too: the
+    /// highest pack's manifest minimum, else the game's version. Reading it makes every manifest
+    /// a reload dependency, so only an entity with several definitions asks.
     fn ceiling(&self) -> Option<&EngineVersion> {
         self.ceiling
             .get_or_init(|| {
@@ -99,7 +92,6 @@ pub(super) fn layered_entities(
     for layer in view.layers() {
         let paths = layer.files_under("entity/");
         for batch in bounded_batches(&paths, |path| json_size(path, layer.file_size(path))) {
-            let ceiling = vanilla.ceiling();
             let entities = batch
                 .par_iter()
                 .copied()
@@ -108,9 +100,6 @@ pub(super) fn layered_entities(
                         return None;
                     }
                     let document = parse_pack_json(&layer.read_file(path).ok()??)?;
-                    if minimum_engine_version(&document).as_ref() > ceiling {
-                        return None;
-                    }
                     LayerEntity::new(path.into(), &document)
                 })
                 .collect::<Vec<_>>();
@@ -132,7 +121,7 @@ pub(super) fn layered_entities(
                 };
                 let entity = match base {
                     Some(base) => parse_pack_json(&entity.bytes)
-                        .and_then(|upper| layered(base, upper))
+                        .and_then(|upper| layered(base, upper, vanilla.ceiling()))
                         .and_then(|merged| LayerEntity::new(entity.path, &merged)),
                     None => Some(entity),
                 };
@@ -178,21 +167,30 @@ impl LayerEntity {
     }
 }
 
-/// `upper` loaded after `base`, or `None` when `base` stays: a vanilla client skips a definition
-/// with a lower minimum engine than the loaded one, replaces it for a greater minimum, and
-/// otherwise merges the two field by field, skipping one it cannot upgrade. An absent minimum is
-/// the lowest one, so it loses to any declared minimum and equals another absent one.
-fn layered(mut base: Value, mut upper: Value) -> Option<Value> {
-    match minimum_engine_version(&upper).cmp(&minimum_engine_version(&base)) {
+/// `upper` loaded after `base`, or `None` when `base` stays. A vanilla client skips a definition
+/// it cannot upgrade before comparing anything. It then skips one whose minimum engine is above
+/// `ceiling`, replaces a loaded one above it, and otherwise skips a lower minimum, replaces for a
+/// greater one and merges an equal one field by field. An absent minimum is the lowest one, so it
+/// loses to any declared minimum and equals another absent one.
+fn layered(mut base: Value, mut upper: Value, ceiling: Option<&EngineVersion>) -> Option<Value> {
+    if !pack_entity_compiler::upgrade_legacy_entity(&mut upper) {
+        return None;
+    }
+    if !pack_entity_compiler::upgrade_legacy_entity(&mut base) {
+        return Some(upper);
+    }
+    let loaded = minimum_engine_version(&base);
+    let minimum = minimum_engine_version(&upper);
+    if minimum.as_ref() > ceiling {
+        return None;
+    }
+    if loaded.as_ref() > ceiling {
+        return Some(upper);
+    }
+    match minimum.cmp(&loaded) {
         std::cmp::Ordering::Less => None,
         std::cmp::Ordering::Greater => Some(upper),
         std::cmp::Ordering::Equal => {
-            if !pack_entity_compiler::upgrade_legacy_entity(&mut upper) {
-                return None;
-            }
-            if !pack_entity_compiler::upgrade_legacy_entity(&mut base) {
-                return Some(upper);
-            }
             let overlay = upper["minecraft:client_entity"]["description"].take();
             overlay_description(&mut base["minecraft:client_entity"]["description"], overlay);
             Some(base)

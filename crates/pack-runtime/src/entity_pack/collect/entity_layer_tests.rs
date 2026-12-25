@@ -142,6 +142,19 @@ fn descriptions(
         .collect()
 }
 
+/// The geometry names of every client entity collected from `view`.
+fn geometries(
+    view: &resource_pack::LayeredPackView,
+    carried: Option<&assets::VanillaEntityRefs>,
+    installed: Option<&std::path::Path>,
+) -> Vec<String> {
+    descriptions(view, carried, installed)
+        .iter()
+        .flat_map(|description| description["geometry"].as_object().unwrap().keys())
+        .cloned()
+        .collect()
+}
+
 /// Composes `lower` beneath `upper` as one stack.
 fn layered(
     lower: &resource_pack::ValidatedPackStack,
@@ -151,7 +164,7 @@ fn layered(
     resource_pack::LayeredPackView::new(std::sync::Arc::new(stack))
 }
 
-/// The manifest's minimum engine skips newer definitions, vanilla's own included.
+/// The manifest's minimum engine skips newer versions of a loaded entity, vanilla's own included.
 #[test]
 fn a_manifest_minimum_decides_which_vanilla_version_a_pack_loads_over() {
     let vanilla = tempfile::tempdir().unwrap();
@@ -172,7 +185,7 @@ fn a_manifest_minimum_decides_which_vanilla_version_a_pack_loads_over() {
         .unwrap();
     }
     let refs = pack_entity_compiler::compile_vanilla_entity_refs(vanilla.path()).unwrap();
-    for (format, engine, minimum, geometries) in [
+    for (format, engine, minimum, expected) in [
         (2, json!([1, 13, 0]), json!("1.8.0"), vec!["pack"]),
         (2, json!([1, 13, 0]), json!("1.2.6"), vec!["pack", "v2"]),
         (2, json!([1, 13, 0]), json!(null), vec![]),
@@ -192,14 +205,9 @@ fn a_manifest_minimum_decides_which_vanilla_version_a_pack_loads_over() {
         let stack = crate::test_support::stack_for_engine(format, &engine, &files);
         let view = resource_pack::LayeredPackView::new(stack);
         for (carried, installed) in [(Some(&refs), None), (None, Some(vanilla.path()))] {
-            let loaded = descriptions(&view, carried, installed)
-                .iter()
-                .flat_map(|description| description["geometry"].as_object().unwrap().keys())
-                .cloned()
-                .collect::<Vec<_>>();
             assert_eq!(
-                loaded,
-                geometries,
+                geometries(&view, carried, installed),
+                expected,
                 "{minimum} for {engine} in format {format}, carried: {}",
                 carried.is_some()
             );
@@ -207,39 +215,114 @@ fn a_manifest_minimum_decides_which_vanilla_version_a_pack_loads_over() {
     }
 }
 
-/// Only the highest pack's manifest counts, whichever pack a definition comes from.
+/// The ceiling only chooses between definitions, so an entity's first one loads above it.
 #[test]
-fn the_highest_packs_manifest_bounds_the_definitions_of_every_layer() {
+fn a_definition_newer_than_the_ceiling_loads_when_nothing_else_defines_its_entity() {
     let source = document("1.10.0", "fixture:horse", &json!("1.16.0"), &json!({}));
     let files = [("entity/horse.entity.json", source.as_bytes())];
     let entity = crate::test_support::stack_for_engine(2, &json!([1, 20, 0]), &files);
     let plain = crate::test_support::stack_for_engine(2, &json!([1, 13, 0]), &[]);
-    assert!(descriptions(&layered(&entity, &plain), None, None).is_empty());
-    assert_eq!(descriptions(&layered(&plain, &entity), None, None).len(), 1);
+    for view in [layered(&entity, &plain), layered(&plain, &entity)] {
+        assert_eq!(descriptions(&view, None, None).len(), 1);
+    }
 }
 
-/// A definition that fails its upgrade never loads, so it cannot displace the one below.
+/// Only the highest pack's manifest counts, whichever pack a definition comes from.
 #[test]
-fn an_equal_minimum_keeps_the_loaded_definition_over_one_that_cannot_upgrade() {
-    let minimum = json!("1.8.0");
+fn the_highest_packs_manifest_chooses_between_the_definitions_of_every_layer() {
+    let pack = |engine: &serde_json::Value, minimum: &serde_json::Value, geometry: &str| {
+        let fields = json!({"geometry": {geometry: "geometry.fixture"}});
+        let source = document("1.10.0", "fixture:horse", minimum, &fields);
+        let files = [("entity/horse.entity.json", source.as_bytes())];
+        crate::test_support::stack_for_engine(2, engine, &files)
+    };
+    let (old, new) = (json!([1, 13, 0]), json!([1, 20, 0]));
+    for (lower, upper, loaded, minimum, expected) in [
+        // A loaded definition above the ceiling gives way to any within it.
+        (&new, &old, json!("1.16.0"), json!("1.13.0"), "upper"),
+        (&new, &old, json!("1.16.0"), json!("1.8.0"), "upper"),
+        (&new, &old, json!("1.16.0"), json!(null), "upper"),
+        // One above the ceiling never loads over another, not even over an equal or older one.
+        (&new, &old, json!("1.8.0"), json!("1.16.0"), "lower"),
+        (&new, &old, json!("1.16.0"), json!("1.16.0"), "lower"),
+        (&new, &old, json!("1.16.0"), json!("1.17.0"), "lower"),
+        (&old, &new, json!("1.16.0"), json!("1.8.0"), "lower"),
+        (&old, &new, json!("1.8.0"), json!("1.16.0"), "upper"),
+    ] {
+        let view = layered(
+            &pack(lower, &loaded, "lower"),
+            &pack(upper, &minimum, "upper"),
+        );
+        assert_eq!(
+            geometries(&view, None, None),
+            [expected],
+            "{minimum} over {loaded} for {upper}"
+        );
+    }
+}
+
+/// Vanilla's only version of an entity loads above the ceiling, where an older pack replaces it.
+#[test]
+fn a_vanilla_entity_newer_than_the_ceiling_loads_until_a_pack_replaces_it() {
+    let vanilla = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vanilla.path().join("entity")).unwrap();
+    let golem = |minimum: &serde_json::Value, geometry: &str| {
+        let fields = json!({"geometry": {geometry: "geometry.fixture"}});
+        document("1.10.0", "minecraft:golem", minimum, &fields)
+    };
+    std::fs::write(
+        vanilla.path().join("entity/golem.entity.json"),
+        golem(&json!("1.16.0"), "vanilla"),
+    )
+    .unwrap();
+    let refs = pack_entity_compiler::compile_vanilla_entity_refs(vanilla.path()).unwrap();
+    for (minimum, expected) in [
+        (json!("1.16.0"), vec![]),
+        (json!("1.17.0"), vec![]),
+        (json!("1.8.0"), vec!["pack"]),
+        (json!(null), vec!["pack"]),
+    ] {
+        let source = golem(&minimum, "pack");
+        let files = [("entity/golem.entity.json", source.as_bytes())];
+        let stack = crate::test_support::stack_for_engine(2, &json!([1, 13, 0]), &files);
+        let view = resource_pack::LayeredPackView::new(stack);
+        for (carried, installed) in [(Some(&refs), None), (None, Some(vanilla.path()))] {
+            let entities = super::super::entities::VanillaEntities::new(&view, carried, installed);
+            assert!(entities.get("minecraft:golem").is_some());
+            assert_eq!(
+                geometries(&view, carried, installed),
+                expected,
+                "{minimum}, carried: {}",
+                carried.is_some()
+            );
+        }
+    }
+}
+
+/// A definition that fails its upgrade never loads, so its minimum displaces and blocks nothing.
+#[test]
+fn a_definition_that_cannot_upgrade_loses_to_any_other_whatever_its_minimum() {
     let fields = json!({
         "geometry": {"default": "geometry.fixture"},
         "scripts": {"animate": ["walk"]},
         "animations": {"walk": "animation.fixture.walk"}
     });
-    let loaded = document("1.10.0", "fixture:cow", &minimum, &fields);
-    let malformed = json!({
-        "textures": {"default": "textures/pack"},
-        "animation_controllers": null
-    });
-    let malformed = document("1.8.0", "fixture:cow", &minimum, &malformed);
-    let lower = crate::test_support::stack(&[("entity/cow.entity.json", loaded.as_bytes())]);
-    let upper = crate::test_support::stack(&[("entity/cow.entity.json", malformed.as_bytes())]);
-    let mut expected = serde_json::from_str::<serde_json::Value>(&loaded).unwrap();
-    assert_eq!(
-        descriptions(&layered(&lower, &upper), None, None),
-        [expected["minecraft:client_entity"]["description"].take()]
-    );
+    let valid = document("1.10.0", "fixture:cow", &json!("1.8.0"), &fields);
+    let mut expected = serde_json::from_str::<serde_json::Value>(&valid).unwrap();
+    let expected = [expected["minecraft:client_entity"]["description"].take()];
+    let valid = crate::test_support::stack(&[("entity/cow.entity.json", valid.as_bytes())]);
+    for minimum in [json!(null), json!("1.8.0"), json!("1.12.0")] {
+        let malformed = json!({
+            "textures": {"default": "textures/pack"},
+            "animation_controllers": null
+        });
+        let malformed = document("1.8.0", "fixture:cow", &minimum, &malformed);
+        let malformed =
+            crate::test_support::stack(&[("entity/cow.entity.json", malformed.as_bytes())]);
+        for view in [layered(&valid, &malformed), layered(&malformed, &valid)] {
+            assert_eq!(descriptions(&view, None, None), expected, "{minimum}");
+        }
+    }
 }
 
 #[test]
