@@ -270,6 +270,11 @@ impl ActorStore {
         self.items.identifier_for_network_id(network_id)
     }
 
+    /// Reads whether this numeric item registry entry supplies its own interact text.
+    pub(crate) fn item_interact_text(&self, network_id: i32) -> Option<bool> {
+        self.items.interact_text(network_id)
+    }
+
     pub(crate) fn stack_identifier(
         &self,
         stack: &protocol::NetworkItemStack,

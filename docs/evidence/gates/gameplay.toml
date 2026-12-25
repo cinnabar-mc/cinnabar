@@ -250,11 +250,11 @@ closes_when = "Fishing matches a native capture."
 
 [[gap]]
 id = "gameplay-actor-interactions"
-kind = "defect"
+kind = "unverified"
 gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
-paths = ["crates/gameplay/src/entity_hover.rs", "crates/pack-compiler/entity/src/entity/offered_use.rs"]
-summary = "Actor use stays conservative for native overrides, modified items, missing behaviours, unresolved filters and ride, trade, container, leash, balloon, sit and trust callbacks."
-closes_when = "Game-rule, property and tag filters, group activation, ride eligibility and leash and balloon state match in-world."
+paths = ["crates/client-world/src/authority/actor_use.rs", "app/src/block_use/actor_use.rs", "crates/gameplay/src/entity_hover.rs", "crates/headless/src/interact/blocks.rs"]
+summary = "Actor use follows the server-synced interact text and can-ride flag, their local clearing and native class rules, but no live side-by-side with the retail client covers its outcomes or packets, and unresolved classes take the base rule."
+closes_when = "The same presses on offered, unoffered, ridable and class-ruled actors match the retail client in outcome, packet order and bodies."
 
 [[gap]]
 id = "gameplay-ice-ball-use"

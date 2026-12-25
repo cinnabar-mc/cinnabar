@@ -6,6 +6,7 @@
 mod aim;
 mod blocks;
 pub mod destroy;
+mod hover;
 mod items;
 
 use crate::{controls::Throw, items::Items, motion::Motion};
@@ -86,6 +87,7 @@ pub struct Interactions {
     swings: SwingTracker,
     blocks: BlockUseRuntime,
     pub item_use: ItemUseRuntime,
+    pub hover: hover::Hover,
     pub destroy: PackDestroy,
     /// The view a press this tick resolves against.
     aim: Option<Aim>,
@@ -99,6 +101,7 @@ impl Interactions {
             swings: Default::default(),
             blocks: Default::default(),
             item_use: Default::default(),
+            hover: Default::default(),
             destroy,
             aim: None,
         }
@@ -140,11 +143,16 @@ impl Interactions {
         self.melee.cancel();
         self.blocks.clear_press();
         self.item_use.cancel_pending_input();
+        self.hover.suspend();
         self.aim = None;
     }
 
-    /// Runs what precedes the tick's movement: drops, block use and a break it finishes.
-    pub fn before_movement(&mut self, scene: &mut Scene<'_>) -> Result<()> {
+    /// Runs what precedes the tick's movement: drops, block and item use and a break it
+    /// finishes. Returns whether item use still waits for the tick's attack.
+    pub fn before_movement(&mut self, scene: &mut Scene<'_>) -> Result<bool> {
+        let view = AimScene::of(scene);
+        self.hover
+            .observe(self.aim.map(|aim| aim.resolve(&view)), &view);
         self.item_use
             .synchronize(scene.motion.ticker.session_generation());
         self.synchronize_swings(scene);
@@ -152,8 +160,16 @@ impl Interactions {
             self.throw(scene, amount)?;
         }
         self.use_block(scene)?;
+        // One press uses its target and the held item from the same pose. An attack made with
+        // the use resolves first and may hold it off.
+        let waits =
+            scene.actions.phases[Action::Attack as usize].pressed || self.melee.press_pending();
+        if !waits {
+            self.use_item(scene);
+        }
         self.adopt_server_use(scene);
-        self.finish_held_break(scene)
+        self.finish_held_break(scene)?;
+        Ok(waits)
     }
 
     fn throw(&mut self, scene: &mut Scene<'_>, amount: Throw) -> Result<()> {
