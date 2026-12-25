@@ -139,8 +139,8 @@ fn surface(bindings: Value) -> Arc<Surface> {
     )
 }
 
-/// Publishes `surface` for `owner` at `revision` with full actor authority.
-fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) {
+/// Publishes `surface` for `owner` at `revision` with full actor authority; whether any changed.
+fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) -> bool {
     ui.set_hud_surfaces(
         layers
             .iter()
@@ -153,7 +153,7 @@ fn publish(ui: &mut ModUi, layers: &[(PanelUiOwner, u64, &Arc<Surface>)]) {
                     entities: true,
                 },
             }),
-    );
+    )
 }
 
 fn bindings() -> Value {
@@ -188,6 +188,58 @@ fn each_top_level_control_paints_once_and_steady_frames_replay() {
         "steady frames replay"
     );
     assert_eq!(harness.nodes.len(), drawn);
+}
+
+/// The UI frame repeats while these report no change, so an idle mod must report none.
+#[test]
+fn surfaces_report_only_changes_to_their_layers_and_projections() {
+    let mut ui = ModUi::default();
+    let mut harness = Harness::new();
+    let first = surface(bindings());
+    let second = surface(json!({}));
+    assert!(!publish(&mut ui, &[]));
+    assert!(publish(&mut ui, &[(OWNER, 1, &first)]));
+    assert!(!publish(&mut ui, &[(OWNER, 1, &first)]));
+    assert!(publish(&mut ui, &[(OWNER, 2, &first)]), "a new revision");
+    assert!(publish(&mut ui, &[(OWNER, 2, &first), (OTHER, 1, &second)]));
+    assert!(publish(&mut ui, &[(OTHER, 1, &second), (OWNER, 2, &first)]));
+    assert!(publish(&mut ui, &[(OWNER, 2, &first)]), "a removed layer");
+    harness.paint(&mut ui, false);
+    assert!(ui.set_hud_projection(Some(camera()), &|_| None));
+    assert!(!ui.set_hud_projection(Some(camera()), &|_| None));
+    assert!(ui.set_hud_projection(None, &|_| None), "the tag hides");
+    assert!(!ui.set_hud_projection(None, &|_| None));
+    assert!(publish(&mut ui, &[]));
+    assert!(!ui.set_hud_projection(Some(camera()), &|_| None));
+}
+
+/// A closed panel draws nothing, so its projections move no frame.
+#[test]
+fn panels_report_only_changes_to_what_they_show() {
+    let mut panel = crate::test_support::sample_panel();
+    panel.controls.clear();
+    panel.surface = (*surface(bindings())).clone();
+    let mut document: Value = serde_json::from_str(&panel.surface.document).unwrap();
+    document["root"]["controls"] = json!([document["root"]["controls"][3].clone()]);
+    panel.surface.document = document.to_string();
+    let mut ui = ModUi::default();
+    let mut harness = Harness::new();
+    // The HUD root sizes the panel's projections.
+    harness.paint(&mut ui, false);
+    assert_eq!(ui.set_mod_panel(OWNER, None), Ok(false));
+    assert_eq!(ui.set_mod_panel(OWNER, Some(&panel)), Ok(true));
+    assert_eq!(ui.set_mod_panel(OWNER, Some(&panel)), Ok(false));
+    assert!(!ui.set_mod_panel_open(false));
+    assert!(ui.set_mod_panel_open(true));
+    assert!(!ui.set_mod_panel_open(true));
+    harness.paint(&mut ui, true);
+    assert!(ui.set_hud_projection(Some(camera()), &|_| None));
+    assert!(!ui.set_hud_projection(Some(camera()), &|_| None));
+    assert!(ui.set_mod_panel_open(false));
+    assert!(!ui.set_mod_panel_open(false));
+    assert!(!ui.set_hud_projection(None, &|_| None));
+    assert_eq!(ui.set_mod_panel(OTHER, None), Ok(false));
+    assert_eq!(ui.set_mod_panel(OWNER, None), Ok(true));
 }
 
 #[test]

@@ -3,7 +3,6 @@ use super::{
     clip::{Cells, Clip},
     library::ReplayLibrary,
 };
-use crate::runtime::world::ClientWorld;
 use anyhow::{Context, Result, ensure};
 use assets::{NetworkIdMode, RuntimeAssets};
 use bevy::{
@@ -24,6 +23,7 @@ use client_shell::{
 };
 use client_ui::ui_runtime::scene_stack::Scene;
 use launcher::menu::settings_options::SettingId;
+use session_world::ClientWorld;
 use std::{path::PathBuf, sync::Arc, thread::JoinHandle};
 use world::{SUB_CHUNK_SIDE, SubChunk, SubChunkKey};
 
@@ -124,11 +124,11 @@ fn record(
         }
         return;
     }
-    let Some(stream) = &world.stream else {
+    let Some(stream) = world.stream() else {
         background.poses = RollingPoses::default();
         return;
     };
-    if world.dimension_transfer.active() || owner.0 == Scene::Loading {
+    if world.dimension_transfer_active() || owner.0 == Scene::Loading {
         background.poses = RollingPoses::default();
         return;
     }
@@ -353,7 +353,7 @@ mod tests {
         assert!(error.to_string().contains("still loading"), "{error:#}");
 
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream
             .submit(1, crate::block_use::published_tests::empty_column(0, 0))
             .unwrap();

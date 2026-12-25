@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
@@ -14,6 +14,7 @@ use workspace_declarations::{MACOS, PLATFORM_SPECIFIC, PLATFORMS, WINDOWS};
 use crate::{
     ArchitectureError,
     conditions::{confined_to, target_predicates},
+    parallel::Parsed,
     paths::{cinnabar_list, crate_roots, owning_crate, relative_slash},
     policy::Policy,
     read,
@@ -58,38 +59,43 @@ impl Platform {
     }
 }
 
+/// The platforms one source singles out; none when it does not parse, which the module checks report.
+#[derive(Default)]
+pub(super) struct PlatformScan(BTreeSet<Platform>);
+
+impl PlatformScan {
+    pub(super) fn of(source: &Parsed) -> Self {
+        let Ok(file) = source.file else {
+            return Self::default();
+        };
+        let mut scan = Scan {
+            modules: local_modules(file),
+            ..Scan::default()
+        };
+        scan.visit_file(file);
+        Self(scan.found)
+    }
+}
+
 /// Requires each crate's declared platforms to match the platform-specific code it contains.
-pub(super) fn check_platforms(
+pub(super) fn check_platforms<'a>(
     root: &Path,
     policy: &Policy,
-    files: &[PathBuf],
+    scans: impl Iterator<Item = (&'a str, &'a PlatformScan)>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), ArchitectureError> {
     let roots = crate_roots(policy);
     let mut evidence = BTreeMap::<&str, BTreeMap<Platform, String>>::new();
-    for path in files {
-        if path.extension().and_then(|value| value.to_str()) != Some("rs") {
-            continue;
-        }
-        let relative = relative_slash(root, path);
-        let Some((_, name)) = owning_crate(&roots, &relative) else {
+    for (relative, scan) in scans {
+        let Some((_, name)) = owning_crate(&roots, relative) else {
             continue;
         };
-        // Unparseable sources are reported by the module checks.
-        let Ok(file) = syn::parse_file(&read(path)?) else {
-            continue;
-        };
-        let mut scan = Scan {
-            modules: local_modules(&file),
-            ..Scan::default()
-        };
-        scan.visit_file(&file);
-        for platform in scan.found {
+        for platform in &scan.0 {
             evidence
                 .entry(name)
                 .or_default()
-                .entry(platform)
-                .or_insert_with(|| relative.clone());
+                .entry(*platform)
+                .or_insert_with(|| relative.to_owned());
         }
     }
     for (crate_root, name) in &roots {

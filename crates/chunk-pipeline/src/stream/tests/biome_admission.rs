@@ -263,23 +263,27 @@ fn definition_replacement_supersedes_queued_and_in_flight_old_tints() {
         key.chunk(),
         DecodedBiomeColumn::decode(-4, 1, &[1, 84], &RAW_BIOMES),
     );
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     let source = stream.authority.terrain().sub_chunk(key).unwrap();
     let biome_source = stream.authority.terrain().biome_storage(key).unwrap();
-    let old_generation = stream.revisions.mark_dirty(key, Instant::now());
-    stream.mesh_jobs.in_flight.insert(key, old_generation);
+    let old_generation = stream.mesh.revisions.mark_dirty(key, Instant::now());
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(old_generation, false));
     let old_tint_identity = stream.biome_tint_identity();
     let old_tint_revision = old_tint_identity.revision();
     let old_resolved = stream.resolved_biome_tints_snapshot();
     let queued_mesh = mesh_sub_chunk(
-        &stream.classifier,
+        &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
         stream.network_id_mode(),
         &Neighbourhood::empty(),
         &source,
     );
     let in_flight_mesh = mesh_sub_chunk(
-        &stream.classifier,
+        &stream.mesh_inputs.classifier,
         stream.runtime_assets(),
         stream.network_id_mode(),
         &Neighbourhood::empty(),
@@ -307,7 +311,11 @@ fn definition_replacement_supersedes_queued_and_in_flight_old_tints() {
         urgent: false,
     });
     assert_eq!(stream.pending_mesh_change_count(), 1);
-    stream.mesh_jobs.in_flight.insert(key, old_generation);
+    stream
+        .mesh
+        .mesh_jobs
+        .in_flight
+        .insert(key, MeshJob::new(old_generation, false));
 
     stream
         .submit(
@@ -320,9 +328,9 @@ fn definition_replacement_supersedes_queued_and_in_flight_old_tints() {
 
     assert_eq!(stream.biome_tint_revision(), old_tint_revision + 1);
     assert_eq!(stream.pending_mesh_change_count(), 0);
-    assert!(!stream.mesh_jobs.in_flight.contains_key(&key));
-    assert!(stream.mesh_jobs.pending.contains_key(&key));
-    assert!(!stream.revisions.is_current(key, old_generation));
+    assert!(!stream.mesh.mesh_jobs.in_flight.contains_key(&key));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&key));
+    assert!(!stream.mesh.revisions.is_current(key, old_generation));
 
     stream.accept_mesh_completion(MeshCompletion {
         output_permit: None,
@@ -369,7 +377,7 @@ fn network_mode_and_runtime_assets_are_selected_once_per_stream() {
         stream.collision_store(),
         stream.authority.terrain()
     ));
-    assert_eq!(stream.classifier.air_network_id(), 0xdbf4_4120);
+    assert_eq!(stream.mesh_inputs.classifier.air_network_id(), 0xdbf4_4120);
     assert!(Arc::ptr_eq(stream.runtime_assets(), &runtime_assets));
 }
 
@@ -392,7 +400,7 @@ fn world_stream_classifier_uses_runtime_registry_air_for_each_network_mode() {
             None,
         );
 
-        assert_eq!(stream.classifier.air_network_id(), expected_air);
+        assert_eq!(stream.mesh_inputs.classifier.air_network_id(), expected_air);
     }
 }
 
@@ -461,7 +469,7 @@ fn request_level_chunk_decodes_biomes_before_enqueuing_sub_chunk_requests() {
         )
         .unwrap();
 
-    assert_eq!(stream.pending_decode.len(), 1);
+    assert_eq!(stream.decode.pending_decode.len(), 1);
     assert!(stream.take_requests().is_empty());
 
     complete_pending_decode_jobs(&mut stream);
@@ -509,14 +517,14 @@ fn request_mode_biome_arrival_dirties_vertical_diagonal_blend_dependents() {
             DecodedLevelChunk::decode(-5, 1, &payload, &RAW_IDS),
         )
         .unwrap();
-    stream.resident.insert(neighbour);
+    stream.residency.resident.insert(neighbour);
     let generation = stream.mark_dirty_exact(neighbour, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         neighbour,
         generation,
         MeshDependencyMask::default(),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream
         .submit(
@@ -527,7 +535,7 @@ fn request_mode_biome_arrival_dirties_vertical_diagonal_blend_dependents() {
     complete_pending_decode_jobs(&mut stream);
 
     assert!(
-        stream.mesh_jobs.pending.contains_key(&neighbour),
+        stream.mesh.mesh_jobs.pending.contains_key(&neighbour),
         "a newly committed biome column must invalidate a vertical diagonal tint halo"
     );
 }
@@ -575,14 +583,14 @@ fn inline_biome_replacement_dirties_diagonal_cross_chunk_blend_dependents() {
             DecodedLevelChunk::decode(-4, 1, block_payload, &RAW_IDS),
         )
         .unwrap();
-    stream.resident.extend([source, diagonal]);
+    stream.residency.resident.extend([source, diagonal]);
     let generation = stream.mark_dirty_exact(diagonal, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         diagonal,
         generation,
         MeshDependencyMask::default(),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     let mut replacement_payload = block_payload.to_vec();
     replacement_payload.extend(biome_payload(0, 43));
@@ -601,7 +609,7 @@ fn inline_biome_replacement_dirties_diagonal_cross_chunk_blend_dependents() {
     complete_pending_decode_jobs(&mut stream);
 
     assert!(
-        stream.mesh_jobs.pending.contains_key(&diagonal),
+        stream.mesh.mesh_jobs.pending.contains_key(&diagonal),
         "an inline biome replacement must invalidate a diagonal tint halo independently of AO"
     );
 }
@@ -637,18 +645,18 @@ fn evicting_a_diagonal_biome_only_column_dirties_the_remaining_blend_boundary() 
         ChunkKey::new(0, 1, 1),
         DecodedBiomeColumn::decode(-4, 1, &[1, 84], &RAW_BIOMES),
     );
-    stream.resident.insert(center);
+    stream.residency.resident.insert(center);
     let generation = stream.mark_dirty_exact(center, Instant::now());
     assert!(stream.register_mesh_dependency_mask(
         center,
         generation,
         MeshDependencyMask::default(),
     ));
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
 
     stream.evict_column(ChunkKey::new(0, 1, 1));
 
-    assert!(stream.mesh_jobs.pending.contains_key(&center));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&center));
 }
 
 #[test]

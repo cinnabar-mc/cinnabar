@@ -18,28 +18,28 @@ impl LocalPhysicsController {
             // Loading cannot retain a collision snapshot of absent terrain.
             // Later corrections therefore snap these ticks instead of replaying
             // ordinary gravity through a stationary loading interval.
-            self.history = PredictionHistory::new(self.history_capacity)
+            self.retained.history = PredictionHistory::new(self.retained.history_capacity)
                 .expect("local physics history capacity is non-zero");
-            self.sample_history.clear();
+            self.retained.sample_history.clear();
             self.replayed_speed = None;
-            self.rewind_pending = None;
-            self.live_posture = Default::default();
-            self.controller_history.clear();
-            self.motion_ticks.clear();
-            self.motion_anchor = None;
+            self.retained.rewind_pending = None;
+            self.posture.live_posture = Default::default();
+            self.retained.controller_history.clear();
+            self.motion.motion_ticks.clear();
+            self.motion.motion_anchor = None;
             self.server_motions.clear();
-            self.deferred_corrections = Default::default();
-            self.previous_jump_held = false;
-            self.jump_edge_pending = false;
+            self.corrections.deferred_corrections = Default::default();
+            self.jump.previous_jump_held = false;
+            self.jump.jump_edge_pending = false;
             self.input_edges = Default::default();
-            self.jump_pulse_pending = false;
-            self.jump_pulse_held = false;
-            self.jump_pulse_scope = None;
-            self.processed_jump_arc_active = false;
+            self.jump.jump_pulse_pending = false;
+            self.jump.jump_pulse_held = false;
+            self.jump.jump_pulse_scope = None;
+            self.jump.processed_jump_arc_active = false;
             self.modes.reset();
             self.last_environment = sim::MovementEnvironment::default();
-            self.eye_offset = eye::LocalEyeOffset::default();
-            self.visual_correction = visual_correction::VisualCorrection::default();
+            self.view.eye_offset = eye::LocalEyeOffset::default();
+            self.view.visual_correction = visual_correction::VisualCorrection::default();
             self.dimension_waiting = true;
         }
         let state = self.state.as_mut().expect("active local state checked");
@@ -48,11 +48,11 @@ impl LocalPhysicsController {
         state.requested_movement = Vec3::ZERO;
         state.collisions = sim::AxisCollisions::default();
         state.jump_delay = 0;
-        self.previous_position = state.position;
+        self.view.previous_position = state.position;
         let mut frame = fixed_ticks::frame(
             elapsed,
-            &mut self.accumulated_seconds,
-            &mut self.discard_next_elapsed,
+            &mut self.clock.accumulated_seconds,
+            &mut self.clock.discard_next_elapsed,
         );
         let allowed = frame
             .due_ticks
@@ -61,7 +61,7 @@ impl LocalPhysicsController {
         // provenance records exactly that, retaining the selected registry.
         let world_identity =
             WorldCollisionIdentity::new(registry, []).expect("empty collision identity is bounded");
-        self.last_world_identity = Some(world_identity.clone());
+        self.retained.last_world_identity = Some(world_identity.clone());
         for tick_index in 0..allowed {
             let Some(tick) = state.tick.checked_add(1) else {
                 frame.blocked_tick_index = Some(tick_index);
@@ -102,7 +102,10 @@ impl LocalPhysicsController {
                 world_identity: world_identity.clone(),
             });
         }
-        self.dropped_tick_count = self.dropped_tick_count.saturating_add(frame.dropped_ticks);
+        self.clock.dropped_tick_count = self
+            .clock
+            .dropped_tick_count
+            .saturating_add(frame.dropped_ticks);
         frame
     }
 }

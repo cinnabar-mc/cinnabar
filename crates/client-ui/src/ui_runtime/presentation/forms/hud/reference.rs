@@ -272,8 +272,6 @@ pub(super) fn sidebar_model(
                 (bounded_visible_text(&row.label).to_owned(), score)
             })
             .collect(),
-        background_opacity: SIDEBAR_OPACITY,
-        title_background_opacity: SIDEBAR_TITLE_OPACITY,
     }
 }
 

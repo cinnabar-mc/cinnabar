@@ -46,17 +46,25 @@ fn focus(engine: &mut FormEngineState, frame: &EngineFrame, key: String) {
     let Some(region) = frame.hits.iter().find(|region| region.key == key) else {
         return;
     };
-    if let Some(view) = owning_view(&frame.hits, region)
-        && let Some(metrics) = frame.report.scrolls.get(&view.key)
-    {
-        let (start, length) = if metrics.horizontal {
-            (region.rect.x, region.rect.w)
-        } else {
-            (region.rect.y, region.rect.h)
-        };
-        let offset = metrics.offset_revealing(start, start + length);
+    if let Some((view, _, offset)) = reveal(frame, region) {
         engine.view.scroll.insert(view.key.clone(), offset);
     }
+}
+
+/// The scroll view holding `region`, its metrics and the offset that shows all of `region`.
+pub(crate) fn reveal<'a>(
+    frame: &'a EngineFrame,
+    region: &HitRegion,
+) -> Option<(&'a HitRegion, &'a json_ui::ScrollMetrics, f64)> {
+    let view = owning_view(&frame.hits, region)?;
+    let metrics = frame.report.scrolls.get(&view.key)?;
+    let (start, length) = if metrics.horizontal {
+        (region.rect.x, region.rect.w)
+    } else {
+        (region.rect.y, region.rect.h)
+    };
+    let offset = metrics.offset_revealing(start, start + length);
+    Some((view, metrics, offset))
 }
 
 /// The innermost scroll view whose key prefixes `region`'s key.
@@ -67,7 +75,7 @@ fn owning_view<'a>(hits: &'a [HitRegion], region: &HitRegion) -> Option<&'a HitR
 }
 
 /// The virtual screen: every region's clip descends from the root's.
-fn screen(hits: &[HitRegion]) -> RectOut {
+pub(crate) fn screen(hits: &[HitRegion]) -> RectOut {
     let (x1, y1) = hits.iter().fold((0.0f64, 0.0f64), |(x, y), region| {
         (
             x.max(region.clip.x + region.clip.w),

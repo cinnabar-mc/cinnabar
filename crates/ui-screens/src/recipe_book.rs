@@ -15,13 +15,15 @@ use protocol::{
 };
 use serde_json::Value;
 
-use crate::container_actions::{InventoryCellHit, SEARCH_TAB, Widget};
+use crate::container_actions::{InventoryCellHit, SEARCH_TAB, Widget, inventory_tab_ui};
 use crate::container_source::{ContainerFrame, ContainerSource};
 use ui::IconRef;
 
 /// The controller collection filled by the recipe book. Its cells have a literal pixel size,
 /// draw at most a few pixels past it, and bind only per-index focus and collection details once.
 pub const COLLECTION: &str = "recipe_book";
+/// The toggle name of the item tabs.
+const ITEM_TAB: &str = "navigation_tab";
 /// Cells prepared with the closed inventory, covering ordinary browsing without materializing
 /// an entire large creative catalogue.
 const INITIAL_GRID_WINDOW: usize = 256;
@@ -349,13 +351,22 @@ pub(crate) fn book_hit(region: &HitRegion, shown: bool) -> Option<InventoryCellH
     navigation_hit(region.control_name.as_deref()?, group)
 }
 
+/// The item tab `region` opens, if it is one of the recipe book's tabs.
+pub fn item_tab(region: &HitRegion) -> Option<u8> {
+    (region.control_name.as_deref() == Some(ITEM_TAB))
+        .then(|| navigation_tab(region.group_index? as u64))
+        .flatten()
+}
+
+fn navigation_tab(group: u64) -> Option<u8> {
+    inventory_tab_ui(InventoryTab::from_index(i32::try_from(group).ok()?))
+}
+
 /// Converts a navigation radio into the client control that owns its selection.
 fn navigation_hit(control: &str, group: u64) -> Option<InventoryCellHit> {
     match control {
-        "navigation_tab" => {
-            let tab = crate::container_actions::inventory_tab_ui(InventoryTab::from_index(
-                i32::try_from(group).ok()?,
-            ))?;
+        ITEM_TAB => {
+            let tab = navigation_tab(group)?;
             Some(if tab == SEARCH_TAB {
                 InventoryCellHit::CreativeSearch
             } else {

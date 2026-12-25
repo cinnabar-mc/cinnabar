@@ -9,7 +9,7 @@ fn runtime() -> UiPresentationRuntime {
         Some(UiTexturePage::owned([64; 2], vec![255; 64 * 64 * 4].into()).unwrap());
     let item = hats::fixture::glowing_crown();
     runtime.set_preview_cosmetics(&[item]);
-    runtime.menu_artwork.refs.insert(
+    runtime.menu.menu_artwork.refs.insert(
         item.texture_key(),
         ui::IconRef {
             color_mask: None,
@@ -36,7 +36,7 @@ fn paper_dolls_draw_authored_particles_without_a_world() {
         },
     ] {
         let mut runtime = runtime();
-        runtime.player_preview_view = view;
+        runtime.preview.player_preview_view = view;
         let before = runtime.gui_player_mesh().unwrap();
         runtime.sync_player_particles(true);
         for frame in 1..=4 {
@@ -48,8 +48,8 @@ fn paper_dolls_draw_authored_particles_without_a_world() {
             mesh.vertices().len() > before.vertices().len(),
             "missing particles in {view:?}"
         );
-        let page =
-            (runtime.textures.dynamic_start() + render_model::UI_PARTICLE_PAGE_OFFSET) as u16;
+        let page = (runtime.images.textures.dynamic_start() + render_model::UI_PARTICLE_PAGE_OFFSET)
+            as u16;
         let particles = mesh
             .batches()
             .iter()
@@ -116,7 +116,7 @@ fn hidden_previews_drop_effects_and_resume_without_hidden_time() {
 fn hud_particles_follow_the_captured_actor_attachment() {
     let mut runtime = runtime();
     let item = hats::fixture::glowing_crown();
-    runtime.player_preview_view = PreviewView::Hud;
+    runtime.preview.player_preview_view = PreviewView::Hud;
     let mut transform = hats::rig(item)
         .preview_emitter_transform(0, hats::Motion::default())
         .unwrap();
@@ -223,7 +223,7 @@ fn cosmetic_sprites_render_without_an_installed_particle_carrier() {
 fn changing_hud_actor_identity_restarts_preview_effects() {
     let mut runtime = runtime();
     let item = hats::fixture::glowing_crown();
-    runtime.player_preview_view = PreviewView::Hud;
+    runtime.preview.player_preview_view = PreviewView::Hud;
     runtime.gui_models.live_player.emitter_owner = Some((1, 2, 3));
     runtime.gui_models.live_player.emitters.push((
         item,
@@ -274,7 +274,7 @@ fn a_ground_item_has_gallery_art_but_adds_no_equipped_menu_mesh_or_particles() {
     let mut runtime = UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     runtime.gui_models.skin =
         Some(UiTexturePage::owned([64; 2], vec![255; 64 * 64 * 4].into()).unwrap());
-    runtime.player_preview_view = PreviewView::Doll {
+    runtime.preview.player_preview_view = PreviewView::Doll {
         yaw: 30.0,
         tilt: -10.0,
     };
@@ -282,7 +282,7 @@ fn a_ground_item_has_gallery_art_but_adds_no_equipped_menu_mesh_or_particles() {
     let item = hats::fixture::ground_effect();
     let gallery = hats::thumbnail::render(item, 64, 64).unwrap();
     assert!(gallery.rgba8.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
-    runtime.menu_artwork.refs.insert(
+    runtime.menu.menu_artwork.refs.insert(
         item.texture_key(),
         ui::IconRef {
             color_mask: None,

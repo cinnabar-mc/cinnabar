@@ -9,7 +9,7 @@ use super::{Content, sections, services};
 use launcher::menu::{
     MenuAction, MenuField, MenuView,
     settings_options::{
-        COMMAND_MACRO_COUNT, SETTINGS_OPTIONS, SettingId,
+        COMMAND_MACRO_COUNT, SETTINGS_OPTIONS, SettingDefinition, SettingId, SettingKind,
         layout::{SettingPanel, SettingsFilter},
         macro_row_index, macro_title,
     },
@@ -77,12 +77,28 @@ fn aliases(id: SettingId) -> &'static str {
         SettingId::MaxFramerate => "fps frame rate cap limit lag",
         SettingId::RenderDistance => "lag chunks view distance",
         SettingId::RenderResolution => "lag resolution scaling",
+        SettingId::DynamicResolution => "lag fps drs adaptive automatic resolution scaling",
+        SettingId::EntityDistance => "lag mobs items",
         SettingId::FieldOfView => "fov zoom",
         SettingId::Gamma => "brightness luminosité",
         SettingId::GuiScale => "ui size interface scale",
         SettingId::Vsync => "vertical sync screen tearing",
         _ => "",
     }
+}
+
+/// Joins the displayed labels of the choices this device offers for a setting.
+fn choices(content: &Content<'_, '_>, option: &SettingDefinition) -> String {
+    let SettingKind::Dropdown(choices) = option.kind else {
+        return String::new();
+    };
+    choices
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| content.view.setting_choice_visible(option, *index))
+        .map(|(_, choice)| content.word(choice.label))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn path(content: &Content<'_, '_>, panel: SettingPanel) -> String {
@@ -193,7 +209,12 @@ pub(super) fn results(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
                     2
                 } else if matches(
                     &terms,
-                    &format!("{} {names} {description}", path(content, panel)),
+                    &format!(
+                        "{} {} {names} {} {description}",
+                        path(content, panel),
+                        content.word(sections::panel_heading(panel)),
+                        choices(content, option)
+                    ),
                 ) {
                     3
                 } else {

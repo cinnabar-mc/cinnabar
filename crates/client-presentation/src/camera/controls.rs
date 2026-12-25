@@ -208,30 +208,30 @@ pub fn update_look(
             snapshot.input_mode
         });
     let dt = time.delta_secs();
-    let raw = Vec2::from_array(input.look_delta()) * look::analog_frame_scale(mode, dt);
-    let look_delta = if settings.feel().cinematic_camera {
-        smoother.filter(raw, dt)
-    } else {
-        smoother.reset();
-        raw
-    };
-    if look_delta == Vec2::ZERO {
-        return;
-    }
-
-    let (yaw, pitch, roll) = view.look_rotation().to_euler(EulerRot::YXZ);
-    let feel = settings.feel();
-    let degrees = match mode {
+    let look_delta = Vec2::from_array(input.look_delta());
+    let turned = match mode {
         semantic_input::InputMode::KeyboardMouse => {
             look::mouse_turn_degrees(look_delta, window_width, settings.game_sensitivity())
         }
         semantic_input::InputMode::GamePad => {
-            look_delta * look::analog_degrees_per_routed_unit(feel.gamepad_look_sensitivity)
+            look::gamepad_turn_degrees(look_delta, dt, settings.gamepad_game_sensitivity())
         }
         semantic_input::InputMode::Touch => {
-            look_delta * look::analog_degrees_per_routed_unit(feel.touch_look_sensitivity)
+            look_delta * look::touch_degrees_per_routed_unit(settings.feel().touch_look_sensitivity)
         }
-    } * settings.look_scale();
+    };
+    let degrees = if settings.feel().cinematic_camera {
+        smoother.filter(turned, dt)
+    } else {
+        smoother.reset();
+        turned
+    };
+    if degrees == Vec2::ZERO {
+        return;
+    }
+
+    let (yaw, pitch, roll) = view.look_rotation().to_euler(EulerRot::YXZ);
+    let degrees = degrees * settings.look_scale();
     let (damping, facts) = spyglass;
     let degrees = look::spyglass_turn_delta(
         degrees,

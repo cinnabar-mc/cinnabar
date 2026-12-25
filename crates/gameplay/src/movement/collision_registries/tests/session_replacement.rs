@@ -36,6 +36,54 @@ fn contents(
     format!("{} {shapes:?} {added:?} {defaults:?}", blocks.len())
 }
 
+/// Tables built for one id mode join like full ones and hold nothing for the other mode.
+#[test]
+fn single_mode_tables_match_the_carrier_and_leave_the_other_mode_empty() {
+    use assets::NetworkIdMode::{Hashed, Sequential};
+    let version = active_content_registry_protocol();
+    let preg = include_bytes!("../../../../../assets/data/block-physics-v2259.bin");
+    let records = assets::read_registry_for_protocol(BREG_V2259, version).unwrap();
+    let carrier = bind(BREG_V2259, preg, version).unwrap();
+    let custom = protocol::CustomBlocks {
+        blocks: Arc::from([custom_block("test:cube", 3)]),
+        ..Default::default()
+    };
+    for (mode, other) in [(Sequential, Hashed), (Hashed, Sequential)] {
+        let mut alone = PhysicsCollisionRegistries::from_assets_for_mode(
+            BREG_V2259, &records, preg, version, mode,
+        )
+        .unwrap();
+        assert!(alone.is_complete());
+        assert!(alone.has_mode(mode));
+        assert!(!alone.has_mode(other));
+
+        let mut full = carrier.clone();
+        let expected = full.begin_session_blocks(&custom, mode == Hashed);
+        let registration = alone.begin_session_blocks(&custom, mode == Hashed);
+        assert!(registration.supported);
+        assert_eq!(format!("{registration:?}"), format!("{expected:?}"));
+        assert!(contents(&alone, mode, &[]) == contents(&full, mode, &[]));
+
+        let (blocks, states) = match other {
+            Sequential => (&alone.interaction_blocks, &alone.canonical_states),
+            Hashed => (
+                &alone.hashed_interaction_blocks,
+                &alone.hashed_canonical_states,
+            ),
+        };
+        assert!(blocks.is_empty() && states.is_empty());
+        assert!(records.iter().all(|record| {
+            let id = match other {
+                Sequential => record.sequential_id,
+                Hashed => record.network_hash,
+            };
+            !alone.registry(other).contains_runtime_id(id)
+        }));
+        let unbuilt = alone.begin_session_blocks(&Default::default(), other == Hashed);
+        assert!(!unbuilt.supported);
+    }
+}
+
 #[test]
 fn a_join_replaces_any_previous_session_like_a_join_over_the_carrier() {
     let version = active_content_registry_protocol();

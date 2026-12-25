@@ -29,10 +29,10 @@ impl UiPresentationRuntime {
         let annotations = self.screens.mod_ui.mod_chat_actions().to_vec();
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
@@ -57,7 +57,7 @@ impl UiPresentationRuntime {
                 usage: runtime.chat_usage_hint(),
                 selected_suggestion: runtime.chat_selected_suggestion(),
                 annotations: &annotations,
-                clocks: &self.scene_clock,
+                clocks: &self.time.scene_clock,
                 now_millis,
             },
             &mut paint_frame,

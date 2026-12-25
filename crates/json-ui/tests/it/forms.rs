@@ -7,8 +7,9 @@ use crate::{incremental_bind::presentation_tree, support};
 
 use json_ui::{
     ActionElement, ActionForm, ButtonImage, Catalog, Context, CustomElement, CustomForm, Draw,
-    DrawNode, FormButton, FormModel, HitKind, LaidOut, LayoutEnv, ModalForm, ResolvedControl,
-    TextMeasure, TextureMeta, TextureSource, ViewState, layout, render_form, render_form_with,
+    DrawNode, FormButton, FormModel, HitKind, InputMode, LaidOut, LayoutEnv, ModalForm,
+    ResolvedControl, TextMeasure, TextureMeta, TextureSource, ViewState, layout, render_form,
+    render_form_with,
 };
 
 struct ZeroText;
@@ -461,10 +462,10 @@ fn custom_toggle_reports_its_name_and_index() {
     );
 }
 
-// A pack's gamepad focus outline, bound to `#is_using_gamepad`, stays hidden in a
-// pointer-driven form instead of framing every hovered button.
+// A pack's gamepad focus outline, bound to `#is_using_gamepad`, shows only while a gamepad is
+// used instead of framing every hovered button.
 #[test]
-fn gamepad_only_chrome_stays_hidden_in_forms() {
+fn gamepad_only_chrome_follows_the_input_mode_in_forms() {
     let screen = br##"{
         "namespace": "s",
         "card": { "type": "panel", "size": [20, 20], "controls": [
@@ -489,13 +490,21 @@ fn gamepad_only_chrome_stays_hidden_in_forms() {
         body: String::new(),
         elements: Vec::new(),
     });
-    let data = json_ui::form_data_source(&model);
-    let bound = json_ui::bind(&card, &data, &json_ui::EmptyLibrary);
-    let outline = find(&bound, "outline").unwrap();
-    assert_eq!(
-        outline.properties.get("visible"),
-        Some(&serde_json::Value::Bool(false))
-    );
+    for (mode, shown) in [
+        (InputMode::Mouse, false),
+        (InputMode::Gamepad, true),
+        (InputMode::Touch, false),
+    ] {
+        let context = Context::desktop().with_input_mode(mode);
+        let data = json_ui::form_data_source(&model, &context);
+        let bound = json_ui::bind(&card, &data, &json_ui::EmptyLibrary);
+        let outline = find(&bound, "outline").unwrap();
+        assert_eq!(
+            outline.properties.get("visible"),
+            Some(&serde_json::Value::Bool(shown)),
+            "{mode:?}"
+        );
+    }
 }
 
 #[test]
@@ -660,7 +669,7 @@ fn custom_icons_answer_resource_pack_bindings_for_each_image_state() {
             icon,
             ..CustomForm::default()
         });
-        let data = json_ui::form_data_source(&model);
+        let data = json_ui::form_data_source(&model, &Context::desktop());
         let bound = json_ui::bind(&root, &data, &json_ui::EmptyLibrary);
         let laid = layout(&bound, ROOT, &env());
         let nodes = json_ui::emit(&laid, &env());

@@ -8,6 +8,7 @@ publish = false
 [package.metadata.cinnabar]
 platform-specific = ["macos", "windows"]
 reads = [
+    "crates/client-world/fixtures/sub_chunk_requests.bin",
     "crates/world/fixtures/uniform_non_air.bin",
 ]
 
@@ -59,6 +60,11 @@ required-features = ["benchmark-support"]
 
 [[bench]]
 name = "flight_costs"
+harness = false
+required-features = ["benchmark-support"]
+
+[[bench]]
+name = "relight_costs"
 harness = false
 required-features = ["benchmark-support"]
 

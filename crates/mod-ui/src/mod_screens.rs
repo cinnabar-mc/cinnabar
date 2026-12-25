@@ -108,17 +108,16 @@ impl ModUi {
 
     /// Follows the player mod's committed screens; `None` (no mod, or a quarantined one)
     /// removes them and drops their catalog and textures. `page` is the first dynamic page
-    /// reserved to their atlas.
-    pub fn set_mod_screens(&mut self, input: Option<ModScreensInput<'_>>, page: u16) {
+    /// reserved to their atlas. Whether they changed.
+    pub fn set_mod_screens(&mut self, input: Option<ModScreensInput<'_>>, page: u16) -> bool {
         let slot = &mut self.mod_screens;
         let Some(input) = input else {
-            *slot = None;
-            return;
+            return slot.take().is_some();
         };
-        if slot
+        let mut changed = slot
             .as_ref()
-            .is_none_or(|current| !current.art.is(input.id, input.files))
-        {
+            .is_none_or(|current| !current.art.is(input.id, input.files));
+        if changed {
             // Keep the last built container layout; this replacement has no drawn view yet.
             let layout = slot
                 .as_ref()
@@ -133,17 +132,24 @@ impl ModUi {
             ));
         }
         let screens = slot.as_mut().expect("mod screens installed");
-        screens.overlay.follow(input.overlay, input.data);
-        screens.view.follow(input.view, input.data);
+        for (screen, template) in [
+            (&mut screens.overlay, input.overlay),
+            (&mut screens.view, input.view),
+        ] {
+            changed |= screen.template.as_ref() != template;
+            changed |= screen.follow(template, input.data);
+        }
         screens.icon_keys = icon_keys(input.data);
         if let Some((revision, control)) = input.focus
             && *revision > screens.focus_applied
         {
+            changed = true;
             screens.focus_applied = *revision;
             // The box may be on either screen; each selects only its own box by that name.
             screens.view.focus(control);
             screens.overlay.focus(control);
         }
+        changed
     }
 
     /// The container screen the last build drew, as the mod's `screen.layout` reports it.

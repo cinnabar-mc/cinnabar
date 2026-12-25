@@ -4,7 +4,6 @@ pub mod asset_bindings;
 mod audio;
 mod audio_observations;
 mod block_entities;
-mod block_ray_cache;
 mod block_selection;
 mod block_use;
 pub mod camera;
@@ -12,9 +11,6 @@ pub mod camera;
 #[cfg(feature = "developer-control")]
 #[cfg(not(target_arch = "wasm32"))]
 mod developer_control;
-#[cfg(feature = "enhanced-diagnostics")]
-#[cfg(not(target_arch = "wasm32"))]
-mod enhanced_diagnostics;
 mod environment;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,7 +24,6 @@ mod hotbar;
 mod hud_tools;
 #[cfg(not(target_arch = "wasm32"))]
 mod install_layout;
-mod interaction_authority;
 mod interaction_override;
 mod item_use;
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,7 +33,6 @@ mod melee;
 #[cfg(not(target_arch = "wasm32"))]
 mod modding;
 pub mod movement;
-mod named_audio;
 mod ordered_interactions;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod startup_feedback;
@@ -52,15 +46,12 @@ pub mod platform_display;
 mod present_mode;
 mod primitive_shapes;
 #[cfg(not(target_arch = "wasm32"))]
-mod render_mode;
-#[cfg(not(target_arch = "wasm32"))]
 mod replay;
 pub mod semantic_controls;
 #[cfg(not(target_arch = "wasm32"))]
 mod server_experiences;
 #[cfg(not(target_arch = "wasm32"))]
 mod session;
-pub mod session_audio;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod session_cleanup_tests;
@@ -108,8 +99,6 @@ mod shell_tests;
 pub mod browser;
 #[cfg(any(target_arch = "wasm32", test))]
 mod browser_input;
-
-mod host_memory;
 
 mod game_frame;
 

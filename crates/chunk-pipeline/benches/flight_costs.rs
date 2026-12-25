@@ -20,11 +20,11 @@ use chunk_pipeline::{
     CaveVisibilityRebuild, CaveVisibilityScratch, CaveVisibleSet, WorldMeshChange, WorldStream,
     benchmark_support,
 };
-use client_world::ingestion::{
-    LevelChunkEvent, LevelChunkMode, WorldBootstrap, vanilla_dimension_range,
-};
 use criterion::{BenchmarkId, Criterion, SamplingMode, criterion_group, criterion_main};
-use protocol::{MovePlayerEvent, PublisherUpdateEvent, WorldEvent};
+use protocol::{
+    LevelChunkEvent, LevelChunkMode, MovePlayerEvent, PublisherUpdateEvent, WorldBootstrap,
+    WorldEvent, vanilla_dimension_range,
+};
 use world::{SubChunkKey, chunk_in_view};
 
 #[cfg(feature = "benchmark-mimalloc")]
@@ -459,6 +459,21 @@ impl Flight {
         self.settle();
         elapsed
     }
+
+    /// Columns held after one crossing from a settled full view: the player's new grid, plus
+    /// what the old one held inside the scope the server published before the crossing.
+    fn columns_after_crossing(&self) -> usize {
+        let (radius, center, published) = (self.radius, self.center_x, self.center_x - 1);
+        let reach = radius + world::CHUNK_VIEW_SLACK;
+        (published - reach..=center + reach)
+            .flat_map(|x| (-reach..=reach).map(move |z| (x, z)))
+            .filter(|&(x, z)| {
+                chunk_in_view(radius, [x, z], [center, 0])
+                    || (chunk_in_view(radius, [x, z], [published, 0])
+                        && x.abs_diff(published).max(z.unsigned_abs()) <= radius.unsigned_abs())
+            })
+            .count()
+    }
 }
 
 fn percentile(sorted: &[Duration], percent: usize) -> Duration {
@@ -615,11 +630,17 @@ fn eviction_benches(c: &mut Criterion) {
                 let mut flight = Flight::new(&assets, radius);
                 let columns = flight.stream.loaded_column_count();
                 let sub_chunks = flight.stream.stats().resident_sub_chunks;
+                let queued = flight.stream.stats().publication_stages.mesh_changes_queued;
                 let elapsed = flight.cross_one_chunk();
-                assert_eq!(flight.stream.loaded_column_count(), columns);
-                assert_eq!(flight.stream.stats().resident_sub_chunks, sub_chunks);
+                let queued = flight.stream.stats().publication_stages.mesh_changes_queued - queued;
+                let held = flight.columns_after_crossing();
+                assert_eq!(flight.stream.loaded_column_count(), held);
+                assert_eq!(
+                    flight.stream.stats().resident_sub_chunks * columns,
+                    sub_chunks * held
+                );
                 eprintln!(
-                    "EVICTION_PREFLIGHT radius={radius} resident_columns={columns} resident_sub_chunks={sub_chunks} retire_row_us={}",
+                    "EVICTION_PREFLIGHT radius={radius} resident_columns={columns} resident_sub_chunks={sub_chunks} mesh_changes_queued={queued} retire_row_us={}",
                     elapsed.as_micros()
                 );
                 flight

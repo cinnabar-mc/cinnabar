@@ -5,6 +5,7 @@ include!("mesh/bubble_column.rs");
 include!("mesh/portal.rs");
 include!("mesh/vines.rs");
 include!("mesh/slabs.rs");
+include!("mesh/hidden_quads.rs");
 include!("mesh/snow.rs");
 include!("mesh/snow_covered.rs");
 include!("mesh/snow_grass.rs");

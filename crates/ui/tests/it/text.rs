@@ -3,8 +3,8 @@ use std::sync::Arc;
 use assets::{CompiledFontCatalog, FontPixels, FontTexturePage, GlyphMetrics, encode_font_catalog};
 use sha2::{Digest, Sha256};
 use ui::{
-    BedrockColor, MAX_GLYPHS_PER_LAYOUT, MAX_TEXT_SPANS, MAX_WRAP_LINES, TextError, TextLayout,
-    TextLayoutCache, TextLayoutRequest, TextStyle, TextWrap, UiLimits, UiScale, parse_bedrock_text,
+    BedrockColor, MAX_WRAP_LINES, TextError, TextLayout, TextLayoutCache, TextLayoutRequest,
+    TextStyle, TextWrap, UiLimits, UiScale, parse_bedrock_text,
 };
 
 #[test]
@@ -89,11 +89,9 @@ fn parser_normalizes_crlf_and_hides_unknown_section_codes() {
         })
     ));
 
-    let alternating = "§cA§rB".repeat(MAX_TEXT_SPANS / 2 + 1);
-    assert!(matches!(
-        parse_bedrock_text(&alternating, alternating.len()),
-        Err(TextError::SpanLimitExceeded { .. })
-    ));
+    let alternating = "§cA§rB".repeat(4_096);
+    let spans = parse_bedrock_text(&alternating, alternating.len()).unwrap();
+    assert_eq!(spans.len(), 8_192, "every colour change keeps its span");
 }
 
 #[test]
@@ -295,7 +293,7 @@ fn range_boxes_cover_advances_by_unparsed_bytes_on_padded_lines() {
             scale: UiScale::new(1.0).unwrap(),
             font: &font,
             wrap: TextWrap {
-                line_padding_64: 32,
+                line_padding_65536: 32 * 1_024,
                 ..Default::default()
             },
         })
@@ -316,12 +314,12 @@ fn range_boxes_cover_advances_by_unparsed_bytes_on_padded_lines() {
 }
 
 #[test]
-fn explicit_newlines_and_layout_bounds_fail_closed() {
+fn text_past_the_layout_limits_keeps_a_prefix() {
     let font = font([0x22; 32]);
     let mut cache = TextLayoutCache::new(8, 2 * 1024 * 1024);
     let too_many_lines = "\n".repeat(MAX_WRAP_LINES);
-    assert!(matches!(
-        cache.layout(TextLayoutRequest {
+    let tall = cache
+        .layout(TextLayoutRequest {
             text: &too_many_lines,
             style: TextStyle::default(),
             width_64: 64,
@@ -330,11 +328,13 @@ fn explicit_newlines_and_layout_bounds_fail_closed() {
             scale: UiScale::default(),
             font: &font,
             wrap: Default::default(),
-        }),
-        Err(TextError::WrapLineLimitExceeded { .. })
-    ));
+        })
+        .unwrap();
+    assert_eq!(usize::from(tall.line_count()), MAX_WRAP_LINES);
+    assert!(tall.ellipsized());
+    assert!(tall.size_64()[1] as usize >= MAX_WRAP_LINES * 64);
 
-    let long = "A".repeat(MAX_GLYPHS_PER_LAYOUT + 1);
+    let long = "A".repeat(UiLimits::MAX_LAYOUT_TEXT_BYTES + 1);
     let prefix = cache
         .layout(TextLayoutRequest {
             text: &long,
@@ -347,16 +347,47 @@ fn explicit_newlines_and_layout_bounds_fail_closed() {
             wrap: Default::default(),
         })
         .unwrap();
-    assert_eq!(prefix.glyphs().len(), UiLimits::MAX_TEXT_BYTES);
+    assert_eq!(prefix.glyphs().len(), UiLimits::MAX_LAYOUT_TEXT_BYTES);
+}
+
+/// A long server form body must reach its last word, in one-byte and multi-byte text alike.
+#[test]
+fn long_bodies_lay_out_through_their_last_word() {
+    let font = font([0x24; 32]);
+    for word in ["rule ", "§crègle§r "] {
+        let mut text = word.repeat(40 * 1024 / word.len() + 1);
+        text.push_str("END");
+        let layout = TextLayoutCache::new(0, 0)
+            .layout(TextLayoutRequest {
+                text: &text,
+                style: TextStyle::default(),
+                width_64: 20 * 64,
+                line_height_64: 64,
+                baseline_64: 0,
+                scale: UiScale::default(),
+                font: &font,
+                wrap: Default::default(),
+            })
+            .unwrap();
+        let shown: String = layout
+            .glyphs()
+            .iter()
+            .map(|glyph| glyph.codepoint)
+            .collect();
+        assert!(shown.ends_with("END"), "{word:?} was cut short");
+        assert!(!layout.ellipsized());
+        assert!(layout.line_count() > 1_024);
+        assert!(layout.size_64()[1] >= u32::from(layout.line_count()) * 64);
+    }
 }
 
 #[test]
 fn oversized_layout_keeps_complete_utf8_prefixes_and_reuses_their_cache_entry() {
     let font = font([0x23; 32]);
-    let mut cache = TextLayoutCache::new(8, 4 * 1024 * 1024);
+    let mut cache = TextLayoutCache::new(8, 32 * 1024 * 1024);
     for character in ['é', '界', '🙂'] {
         for room in [character.len_utf8() - 1, character.len_utf8()] {
-            let mut prefix = "A".repeat(UiLimits::MAX_TEXT_BYTES - room);
+            let mut prefix = "A".repeat(UiLimits::MAX_LAYOUT_TEXT_BYTES - room);
             let source = format!("{prefix}{character}tail");
             if room == character.len_utf8() {
                 prefix.push(character);

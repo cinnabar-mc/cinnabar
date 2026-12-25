@@ -18,7 +18,27 @@ pub(super) struct DrawSpace<'a> {
     pub(super) filter: Option<u32>,
 }
 
-impl DrawSpace<'_> {
+impl<'a> DrawSpace<'a> {
+    /// Where `node` draws when laid out at `bounds` under `clip`, at `scale` frame units per
+    /// node unit.
+    pub(super) fn for_node(
+        node: &'a super::UiNode,
+        bounds: UiRect,
+        clip: UiRect,
+        scale: f32,
+    ) -> Self {
+        Self {
+            clip,
+            projection: node.world_projection.as_ref(),
+            node: node.id,
+            transform: node
+                .transform
+                .as_ref()
+                .map(|transform| FrameAffine::for_node(transform, bounds, scale)),
+            filter: node.filter_group,
+        }
+    }
+
     /// The filter group a batch of `blend` draws into: only alpha draws filter, while
     /// inverted, backdrop and filter geometry keep their own compositing.
     pub(super) fn filter_for(&self, blend: UiBlendMode) -> Option<u32> {
@@ -48,6 +68,31 @@ impl FrameAffine {
                 origin[1] - moved[1] + scale * transform.translation[1],
             ],
         }
+    }
+
+    /// The box around the points this map sends into `rect`, as `[left, top, right, bottom]`;
+    /// not finite when the map flattens the plane.
+    fn preimage(&self, rect: UiRect) -> [f32; 4] {
+        let [a, b, c, d] = self.linear;
+        let determinant = a * d - b * c;
+        let corners = [rect.min().x(), rect.max().x()]
+            .into_iter()
+            .flat_map(|x| [[x, rect.min().y()], [x, rect.max().y()]])
+            .map(|[x, y]| {
+                let [x, y] = [x - self.translation[0], y - self.translation[1]];
+                [(d * x - c * y) / determinant, (a * y - b * x) / determinant]
+            });
+        corners.fold(
+            [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ],
+            |[left, top, right, bottom], [x, y]| {
+                [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+            },
+        )
     }
 
     /// Maps each vertex's screen position, preserving its homogeneous `clip_w`.
@@ -428,6 +473,67 @@ impl Rotation {
     }
 }
 
+/// Labels with more glyphs than this skip those outside their clip. Shorter ones emit every
+/// glyph, so scrolling patches their vertices in place instead of rebuilding the list.
+const UNCULLED_GLYPHS: usize = 1_024;
+
+/// The part of a long label that can reach its clip, in the layout's 1/64 pixels.
+#[derive(Clone, Copy)]
+pub(super) struct TextWindow([f32; 4]);
+
+impl TextWindow {
+    /// `None` when every glyph draws: short labels, and projections, which the GPU clips.
+    pub(super) fn new(
+        layout: &crate::TextLayout,
+        shadow: TextShadow,
+        bounds: UiRect,
+        space: DrawSpace<'_>,
+    ) -> Option<Self> {
+        if layout.glyphs().len() <= UNCULLED_GLYPHS || space.projection.is_some() {
+            return None;
+        }
+        let clip = space.clip;
+        let [left, top, right, bottom] = match space.transform {
+            Some(transform) => transform.preimage(clip),
+            None => [
+                clip.min().x(),
+                clip.min().y(),
+                clip.max().x(),
+                clip.max().y(),
+            ],
+        };
+        // Shadow, bold and italic ink leaves the glyph's box, and device snapping can move it.
+        let key = layout.key();
+        let shadow = match shadow {
+            TextShadow::None => 0.0,
+            TextShadow::Offset64(offset) => {
+                f32::from(key.scale_1024) / 1_024.0 * offset as f32 / 64.0
+            }
+        };
+        let styles = TEXT_BOLD_OFFSET_64 as f32 / 64.0 + crate::TEXT_ITALIC_SHEAR_PX;
+        let reach = 2.0 + shadow + styles * key.effect_scale();
+        let [x, y] = [bounds.min().x(), bounds.min().y()];
+        let edges = [
+            left - x - reach,
+            top - y - reach,
+            right - x + reach,
+            bottom - y + reach,
+        ]
+        .map(|edge| edge * 64.0);
+        edges
+            .iter()
+            .all(|edge| edge.is_finite())
+            .then_some(Self(edges))
+    }
+
+    /// Whether `glyph`'s ink can reach the clip.
+    pub(super) fn shows(self, glyph: &GlyphQuad) -> bool {
+        let [left, top, right, bottom] = self.0;
+        let ink = glyph.bounds_64.map(|edge| edge as f32);
+        ink[2] > left && ink[3] > top && ink[0] < right && ink[1] < bottom
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_text(
     layout: &crate::TextLayout,
@@ -454,12 +560,20 @@ fn emit_text(
         && clip.projection.is_none()
         && clip.transform.is_none())
     .then_some(wrap.device_scale_65536 as f32 / 65_536.0);
+    let window = if rotation.is_none() {
+        TextWindow::new(layout, shadow, bounds, clip)
+    } else {
+        None
+    };
     let shadow_pass = match shadow {
         TextShadow::None => None,
         TextShadow::Offset64(offset_64) => Some((scale * offset_64 as f32 / 64.0, true)),
     };
     for (offset, shadowed) in shadow_pass.into_iter().chain(std::iter::once((0.0, false))) {
         for (index, glyph) in layout.glyphs().iter().enumerate() {
+            if window.is_some_and(|window| !window.shows(glyph)) {
+                continue;
+            }
             let glyph_bounds = UiRect::new(
                 UiPoint::new(
                     bounds.min().x() + glyph.bounds_64[0] as f32 / 64.0 + offset,

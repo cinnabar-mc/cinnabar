@@ -22,10 +22,10 @@ impl ActorStore {
             && actor.spawn_revision == sequence
         {
             if assets::painting::motive(&painting.motive).title != painting.motive.as_ref() {
-                self.painting_motive_fallbacks += 1;
-                if self.painting_motive_fallbacks.is_power_of_two() {
+                self.skips.painting_motive_fallbacks += 1;
+                if self.skips.painting_motive_fallbacks.is_power_of_two() {
                     tracing::warn!(
-                        count = self.painting_motive_fallbacks,
+                        count = self.skips.painting_motive_fallbacks,
                         "unknown painting motives use the default artwork"
                     );
                 }

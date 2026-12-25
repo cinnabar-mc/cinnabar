@@ -1,4 +1,4 @@
-use super::{MenuAction, SettingsSliderPointer};
+use super::{MenuAction, MenuView, SettingsSliderPointer};
 use crate::menu::settings_options::SettingId;
 
 /// Transient settings controls shared by the live menu and its presented views.
@@ -19,6 +19,26 @@ pub struct SettingsInteraction {
     pub slider_selected: Option<u16>,
     pub key_remap: Option<u16>,
     pub advanced_graphics: bool,
+}
+
+/// Session VSync state that the saved choice does not show.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct VsyncView {
+    /// VSync forced by a launch flag; the saved toggle is shown locked to it.
+    pub forced: Option<bool>,
+    /// The driver or display recently held frames at the refresh rate with VSync off.
+    pub held_at_refresh: bool,
+}
+
+impl MenuView {
+    /// Whether to explain a frame rate held at the refresh rate. VSync On explains it already.
+    pub fn refresh_cap_hint_shown(&self) -> bool {
+        let on = self.vsync.forced.unwrap_or_else(|| {
+            render_api::VsyncMode::from_value(self.settings_options.value(SettingId::Vsync))
+                .enabled()
+        });
+        self.vsync.held_at_refresh && !on
+    }
 }
 
 impl MenuAction {
@@ -68,6 +88,33 @@ impl SettingsInteraction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The hint must never appear beside a VSync choice that explains the frame rate.
+    #[test]
+    fn the_refresh_cap_hint_needs_a_detection_with_vsync_off() {
+        use render_api::VsyncMode::{Off, OffNoTearing, On};
+        for (held_at_refresh, forced, saved, expected) in [
+            (true, None, Off, true),
+            (true, None, OffNoTearing, true),
+            (true, None, On, false),
+            (true, Some(false), On, true),
+            (true, Some(true), Off, false),
+            (false, None, Off, false),
+        ] {
+            let mut view = MenuView::new(true, "Steve".into());
+            view.vsync = VsyncView {
+                forced,
+                held_at_refresh,
+            };
+            std::sync::Arc::make_mut(&mut view.settings_options)
+                .set(SettingId::Vsync.index(), saved as i32);
+            assert_eq!(
+                view.refresh_cap_hint_shown(),
+                expected,
+                "{forced:?} {saved:?}"
+            );
+        }
+    }
 
     #[test]
     fn repeated_activations_refresh_the_revision_and_input_source() {

@@ -11,7 +11,7 @@ pub(super) fn release_facing(
     gameplay::item_use::RiptideFacing {
         rotation: [
             -pitch.to_degrees(),
-            gameplay::movement::wire_yaw(180.0 - yaw.to_degrees()),
+            sim::wrap_degrees(180.0 - yaw.to_degrees()),
         ],
         assisted: aim.is_some(),
     }

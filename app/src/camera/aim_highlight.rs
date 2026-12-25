@@ -3,10 +3,9 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use client_packs::aim_assist::AIM_ASSIST_TEXTURES;
 use client_presentation::aim_assist::{AimAssistFrame, TargetKind};
-use render_scene::{
-    AIM_ASSIST_TEXTURES, AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture,
-};
+use render_scene::{AimAssistHighlight, AimAssistHighlightScene, AimAssistTexture};
 
 use client_presentation::camera::FlyCamera;
 use {crate::runtime::network::PackReload, client_presentation::local_player::LocalViewPose};
@@ -35,16 +34,6 @@ pub(crate) fn load_base_textures(mut commands: Commands) {
         warn!("aim-assist highlight textures unavailable in the installed vanilla pack");
     }
     commands.insert_resource(BaseTextures(textures));
-}
-
-/// Pack decoding happens on the preparation worker and records exact texture dependencies.
-pub(crate) fn prepare_pack_textures(
-    view: &resource_pack::LayeredPackView,
-) -> [Option<Arc<AimAssistTexture>>; 2] {
-    AIM_ASSIST_TEXTURES.map(|name| {
-        let texture = pack_runtime::pack_textures::decode_pack_texture(view, name)?;
-        AimAssistTexture::new([texture.width, texture.height], texture.rgba8.into()).map(Arc::new)
-    })
 }
 
 /// Publication only copies fixed poses and retained texture handles, regardless of debug flags.

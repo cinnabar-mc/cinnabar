@@ -39,7 +39,7 @@ pub const LATENCY_TRACE_ENV: &str = "CINNABAR_LATENCY_TRACE";
 pub const HOSTED_WORLD_MAX_PLAYERS: u32 = 8;
 
 /// Browser relay protocol version.
-pub const RELAY_VERSION: u32 = 2;
+pub const RELAY_VERSION: u32 = 3;
 
 /// Largest relay Hello or control JSON payload in bytes.
 pub const RELAY_CONTROL_BYTES: usize = 4096;
@@ -149,11 +149,8 @@ pub const NETHERNET_TARGET_PREFIX: &str = "nethernet/";
 /// NetherNet JSON-RPC signaling selector.
 pub const NETHERNET_SIGNALING_JSONRPC: &str = "jsonrpc";
 
-/// NetherNet HTTP signaling selector for a host:port, probed for its endpoint without falling back to RakNet.
+/// NetherNet HTTP signaling selector for a host:port, probed for its endpoint.
 pub const NETHERNET_SIGNALING_HTTP: &str = "http";
-
-/// Prefix for a host:port joined over RakNet without probing it for NetherNet.
-pub const RAKNET_TARGET_PREFIX: &str = "raknet/";
 
 /// Version of the control JSON-RPC envelope.
 pub const JSON_RPC_VERSION: &str = "2.0";
@@ -466,8 +463,6 @@ pub enum WorldState {
 /// How the core dials the open world's server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum Transport {
-    #[serde(rename = "raknet")]
-    RakNet,
     /// BDS's loopback HTTP signaling.
     #[serde(rename = "nethernet")]
     NetherNet,
@@ -551,8 +546,8 @@ pub enum PackApplication {
 #[serde(tag = "kind", content = "value", deny_unknown_fields)]
 pub enum ConnectTarget {
     /// A `host:port` server.
-    #[serde(rename = "raknet")]
-    RakNet(String),
+    #[serde(rename = "server")]
+    Server(String),
     /// A Realm id from the Realm target (`realm_id/<id>` → `<id>`).
     #[serde(rename = "realm")]
     Realm(String),

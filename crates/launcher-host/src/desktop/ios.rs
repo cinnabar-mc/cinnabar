@@ -20,6 +20,7 @@ pub(super) fn request_open(url: &str, sender: mpsc::Sender<bool>) {
         let handler = RcBlock::new(move |opened: Bool| {
             let _ = sender.send(opened.as_bool());
         });
+        // SAFETY: This runs on the main thread with an empty options dictionary.
         unsafe {
             UIApplication::sharedApplication(mtm).openURL_options_completionHandler(
                 &target,

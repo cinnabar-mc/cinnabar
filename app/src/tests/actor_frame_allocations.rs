@@ -25,7 +25,7 @@ use {
 /// A world holding every resource the actor publication system reads, with a perspective camera
 /// at `eye` looking at `target`.
 pub(crate) fn actor_frame_world(
-    client_world: crate::runtime::world::ClientWorld,
+    client_world: session_world::ClientWorld,
     scene: ActorRenderScene,
     artwork: ActorArtworkPages,
     hand: HandRigBuilder,
@@ -36,7 +36,7 @@ pub(crate) fn actor_frame_world(
         1,
     )));
     world.insert_resource(client_world);
-    world.init_resource::<crate::runtime::shutdown::FatalError>();
+    world.init_resource::<session_world::FatalError>();
     world.insert_resource(Time::<Real>::new(Instant::now()));
     world.insert_resource(scene);
     world.insert_resource(ActorRenderFrame::default());
@@ -46,7 +46,6 @@ pub(crate) fn actor_frame_world(
     );
     world.insert_resource(client_presentation::camera::CameraSettingsAuthority::default());
     world.insert_resource(client_interaction::movement::LocalPhysicsController::default());
-    world.insert_resource(render_scene::ActorRuntimeWitness::default());
     world.insert_resource(render_scene::ActorArtworkResource(artwork));
     world.insert_resource(hand);
     world.insert_resource(render_scene::HandRigScene::default());
@@ -93,9 +92,8 @@ fn spawn(runtime_id: u64, position: [f32; 3]) -> WorldEvent {
     }))
 }
 
-/// The most allocations any frame without an animation tick made, once `actors` animated
-/// actors stand in view.
-fn steady_frame_allocations(actors: u64) -> u64 {
+/// A world with `actors` animated actors standing in view of the camera.
+fn steady_actor_world(actors: u64) -> World {
     let (_pack, artwork, entities) =
         compiled_fixture("1.0", 1, assets::ActorPoseMode::CompiledLiteral);
     let mut stream = stream(Arc::clone(&entities));
@@ -112,48 +110,103 @@ fn steady_frame_allocations(actors: u64) -> u64 {
     let mut scene =
         ActorRenderScene::with_runtime_entity_assets_and_equipment(&entities, &[]).unwrap();
     scene.configure_artwork(artwork.clone());
-    let mut client_world = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client_world = session_world::ClientWorld::new_with_entity_assets(
         Arc::new(assets::RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
-    client_world.stream = Some(stream);
-    let mut world = actor_frame_world(
+    client_world.set_stream(stream);
+    actor_frame_world(
         client_world,
         scene,
         artwork,
         HandRigBuilder::from_runtime_assets(&entities).unwrap(),
         (Vec3::new(0.0, 66.0, -12.0), Vec3::new(0.0, 64.0, 4.0)),
-    );
-    let tick = |world: &World| {
-        world
-            .resource::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_ref()
-            .and_then(|stream| stream.authority().actor_rig(100))
-            .map(|rig| rig.completed_tick)
-    };
-    let mut clock = Instant::now();
+    )
+}
+
+/// The first actor's last completed animation tick.
+fn rig_tick(world: &World) -> Option<u64> {
+    world
+        .resource::<session_world::ClientWorld>()
+        .stream()
+        .and_then(|stream| stream.authority().actor_rig(100))
+        .map(|rig| rig.completed_tick)
+}
+
+/// The world's real-clock start, so every frame advances by exactly one frame however long
+/// setup took.
+pub(super) fn frame_clock(world: &World) -> Instant {
+    world.resource::<Time<Real>>().startup()
+}
+
+/// Advances the real clock by one 60 Hz frame.
+pub(super) fn advance_frame_clock(world: &mut World, clock: &mut Instant) {
+    *clock += Duration::from_nanos(16_666_667);
+    world
+        .resource_mut::<Time<Real>>()
+        .update_with_instant(*clock);
+}
+
+/// Advances the clock by one frame and runs the actor motion and publication systems in the live
+/// frame's order.
+pub(super) fn actor_frame(world: &mut World, clock: &mut Instant) {
+    advance_frame_clock(world, clock);
+    world
+        .run_system_cached(crate::runtime::network::advance_actor_motion)
+        .unwrap();
+    world
+        .run_system_cached(crate::runtime::network::advance_actor_frame)
+        .unwrap();
+    world.run_system_cached(prepare_actor_render_frame).unwrap();
+    world.run_system_cached(publish_actor_render_frame).unwrap();
+}
+
+fn drawn_actors(world: &World) -> u64 {
+    world.resource::<ActorRenderFrame>().rig.instances.len() as u64
+}
+
+/// The most allocations any frame without an animation tick made, once `actors` animated
+/// actors stand in view.
+fn steady_frame_allocations(actors: u64) -> u64 {
+    let mut world = steady_actor_world(actors);
+    let mut clock = frame_clock(&world);
     let mut worst = 0;
     for frame in 0..60 {
-        clock += Duration::from_nanos(16_666_667);
-        world
-            .resource_mut::<Time<Real>>()
-            .update_with_instant(clock);
-        let before_tick = tick(&world);
+        let before_tick = rig_tick(&world);
         let before = test_alloc::thread_allocations();
-        world
-            .run_system_cached(crate::runtime::network::advance_actor_frame)
-            .unwrap();
-        world.run_system_cached(prepare_actor_render_frame).unwrap();
-        world.run_system_cached(publish_actor_render_frame).unwrap();
+        actor_frame(&mut world, &mut clock);
         let allocated = test_alloc::thread_allocations() - before;
-        if frame >= 30 && tick(&world) == before_tick {
+        if frame >= 30 && rig_tick(&world) == before_tick {
             worst = worst.max(allocated);
         }
     }
-    let drawn = world.resource::<ActorRenderFrame>().rig.instances.len();
-    assert_eq!(drawn as u64, actors, "every actor stands in view");
+    assert_eq!(drawn_actors(&world), actors, "every actor stands in view");
     worst
+}
+
+/// Thirty settled 60 Hz frames of 48 animated actors, ticks included. The test thread is the
+/// only Rayon worker, so animation never moves rigs to threads Callgrind does not count.
+#[test]
+fn instruction_budget_steady_actor_frames() {
+    let serial = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .use_current_thread()
+        .build()
+        .unwrap();
+    serial.install(|| {
+        assert_eq!(rayon::current_num_threads(), 1);
+        let mut world = steady_actor_world(48);
+        let mut clock = frame_clock(&world);
+        for _ in 0..30 {
+            actor_frame(&mut world, &mut clock);
+        }
+        test_instructions::count(|| {
+            for _ in 0..30 {
+                actor_frame(&mut world, &mut clock);
+            }
+        });
+        assert_eq!(drawn_actors(&world), 48, "every actor stands in view");
+    });
 }
 
 /// Converted poses, layer poses, bone matrices and build buffers persist across the frames of a

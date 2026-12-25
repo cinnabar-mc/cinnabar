@@ -33,7 +33,7 @@ struct Failure {
 impl MenuRuntime {
     /// Whether load feedback still needs a final outcome or cancellation update.
     pub(super) fn has_shader_pack_feedback(&self) -> bool {
-        self.shader_pack_status.loading.is_some()
+        self.renderer.shader_pack_status.loading.is_some()
     }
 
     /// Mirrors the render host's `load` state at `now`: raises the toast each change calls
@@ -44,7 +44,7 @@ impl MenuRuntime {
         runtime: &mut impl DerefMut<Target = UiRuntimeResource>,
         now: Duration,
     ) {
-        let status = &mut self.shader_pack_status;
+        let status = &mut self.renderer.shader_pack_status;
         match load {
             PackLoad::Failed { pack, reason }
             | PackLoad::Ready {
@@ -121,17 +121,17 @@ impl MenuRuntime {
 
     /// Load feedback for the selected shader pack while it is the chosen renderer.
     pub(super) fn renderer_issue(&self) -> Option<PackIssue> {
-        let failure = self.shader_pack_status.failure.as_ref()?;
-        (self.render_mode == RenderMode::ShaderPack
-            && self.shader_pack.as_deref() == Some(failure.pack.as_str()))
+        let failure = self.renderer.shader_pack_status.failure.as_ref()?;
+        (self.renderer.render_mode == RenderMode::ShaderPack
+            && self.renderer.shader_pack.as_deref() == Some(failure.pack.as_str()))
         .then(|| failure.description.clone())
     }
 
     /// Whether the render host is still loading the selected shader pack.
     pub(super) fn renderer_loading(&self) -> bool {
-        self.render_mode == RenderMode::ShaderPack
-            && self.shader_pack_status.loading.is_some()
-            && self.shader_pack_status.loading == self.shader_pack
+        self.renderer.render_mode == RenderMode::ShaderPack
+            && self.renderer.shader_pack_status.loading.is_some()
+            && self.renderer.shader_pack_status.loading == self.renderer.shader_pack
     }
 }
 
@@ -148,8 +148,8 @@ mod tests {
     fn shader_pack_menu(selected: &str) -> MenuRuntime {
         let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
         menu.sync_shader_packs(vec!["Dusk.zip".to_owned(), "Lumen".to_owned()]);
-        menu.render_mode = RenderMode::ShaderPack;
-        menu.shader_pack = Some(selected.to_owned());
+        menu.renderer.render_mode = RenderMode::ShaderPack;
+        menu.renderer.shader_pack = Some(selected.to_owned());
         menu
     }
 
@@ -267,12 +267,12 @@ mod tests {
             description.description().contains(REASON),
             "{description:?}"
         );
-        menu.shader_pack = Some("Lumen".to_owned());
+        menu.renderer.shader_pack = Some("Lumen".to_owned());
         assert_eq!(menu.view().renderer_issue, None, "another pack is selected");
-        menu.shader_pack = Some("Dusk.zip".to_owned());
-        menu.render_mode = RenderMode::Vanilla;
+        menu.renderer.shader_pack = Some("Dusk.zip".to_owned());
+        menu.renderer.render_mode = RenderMode::Vanilla;
         assert_eq!(menu.view().renderer_issue, None, "Vanilla is selected");
-        menu.render_mode = RenderMode::ShaderPack;
+        menu.renderer.render_mode = RenderMode::ShaderPack;
         let retry = PackLoad::Loading {
             pack: "Dusk.zip",
             programs: None,
@@ -281,7 +281,7 @@ mod tests {
         menu.sync_shader_pack_status(retry, &mut &mut runtime, Duration::from_secs(9));
         assert_eq!(menu.view().renderer_issue, None, "loading it again");
         assert!(menu.view().shader_pack_loading, "the retry is loading");
-        menu.shader_pack = Some("Lumen".to_owned());
+        menu.renderer.shader_pack = Some("Lumen".to_owned());
         assert!(!menu.view().shader_pack_loading, "another pack is selected");
     }
 

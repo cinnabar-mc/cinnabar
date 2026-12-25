@@ -1,4 +1,4 @@
-//! Graphics memory of the adapter the renderer selected.
+//! Graphics memory and hardware tier of the adapter the renderer selected.
 
 use bevy::{prelude::Resource, render::extract_resource::ExtractResource};
 
@@ -8,3 +8,7 @@ use bevy::{prelude::Resource, render::extract_resource::ExtractResource};
 #[derive(Resource, ExtractResource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[extract_app(bevy::render::RenderApp)]
 pub struct DedicatedGraphicsMemory(pub u64);
+
+/// Hardware tier of this device. Published by the shell with [`DedicatedGraphicsMemory`].
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceTier(pub render_api::HardwareTier);

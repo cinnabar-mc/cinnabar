@@ -139,10 +139,7 @@ impl Changes {
         stack: &ValidatedPackStack,
         previous: Option<(&PackAdmission, &Dependencies)>,
     ) -> Self {
-        let prior = previous.and_then(|(admission, _)| match admission {
-            PackAdmission::Validated(stack) => Some(stack.as_ref()),
-            PackAdmission::None => None,
-        });
+        let prior = previous.and_then(|(admission, _)| admission.stack());
         // The same archives in the same order replay every recorded read identically.
         let identical = prior.is_some_and(|old| old.same_contents(stack));
         let changed = |subscriber| {
@@ -271,9 +268,10 @@ fn layer_fingerprint(
                         path,
                     }),
             ),
+            // Later reads ignore case, so other spellings of the prefix count too.
             PackDependency::Contents(prefix) => {
                 parts.extend(
-                    pack.files_under(prefix)
+                    pack.files_under_any_case(prefix)
                         .into_vec()
                         .into_iter()
                         .map(Part::Contents),

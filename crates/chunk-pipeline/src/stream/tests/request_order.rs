@@ -48,7 +48,7 @@ fn request_dispatch_keeps_fifo_order_across_prefetch_visible_and_player_retries(
     stream
         .requests
         .queue
-        .cancel_ready(|request| request.chunk == player);
+        .cancel_columns(&BTreeSet::from([player]));
     for y in [-4, -3] {
         let key = SubChunkKey::from_chunk(player, y);
         assert_eq!(
@@ -61,11 +61,16 @@ fn request_dispatch_keeps_fifo_order_across_prefetch_visible_and_player_retries(
     let first = stream.pop_next_request().unwrap();
     let second = stream.pop_next_request().unwrap();
     let third = stream.pop_next_request().unwrap();
-    let fourth = stream.pop_next_request().unwrap();
+    assert!(
+        stream.pop_next_request().is_none(),
+        "one column's retries share one intent"
+    );
     assert_eq!(first.chunk, prefetch);
     assert_eq!(second.chunk, visible);
-    assert_eq!((third.chunk, third.base_sub_chunk_y), (player, -4));
-    assert_eq!((fourth.chunk, fourth.base_sub_chunk_y), (player, -3));
+    assert_eq!(
+        third.keys().collect::<Vec<_>>(),
+        [-4, -3].map(|y| SubChunkKey::from_chunk(player, y))
+    );
 }
 
 #[test]

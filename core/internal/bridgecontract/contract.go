@@ -28,7 +28,7 @@ const (
 	// HostedWorldMaxPlayers: Vanilla's player limit for a hosted local world, the host included.
 	HostedWorldMaxPlayers = 8
 	// RelayVersion: Browser relay protocol version.
-	RelayVersion = 2
+	RelayVersion = 3
 	// RelayControlBytes: Largest relay Hello or control JSON payload in bytes.
 	RelayControlBytes = 4096
 	// RelayPlayMessageBytes: Largest WebSocket play message in bytes.
@@ -101,10 +101,8 @@ const (
 	NetherNetTargetPrefix = "nethernet/"
 	// NetherNetSignalingJSONRPC: NetherNet JSON-RPC signaling selector.
 	NetherNetSignalingJSONRPC = "jsonrpc"
-	// NetherNetSignalingHTTP: NetherNet HTTP signaling selector for a host:port, probed for its endpoint without falling back to RakNet.
+	// NetherNetSignalingHTTP: NetherNet HTTP signaling selector for a host:port, probed for its endpoint.
 	NetherNetSignalingHTTP = "http"
-	// RakNetTargetPrefix: Prefix for a host:port joined over RakNet without probing it for NetherNet.
-	RakNetTargetPrefix = "raknet/"
 	// JSONRPCVersion: Version of the control JSON-RPC envelope.
 	JSONRPCVersion = "2.0"
 	// ControlSchemaVersion: Schema version of control results.
@@ -293,8 +291,6 @@ const (
 	WorldStateStopping = "stopping"
 	// WorldStateFailed: Lifecycle of the open local world. Failed.
 	WorldStateFailed = "failed"
-	// TransportRakNet: How the core dials the open world's server. RakNet.
-	TransportRakNet = "raknet"
 	// TransportNetherNet: How the core dials the open world's server. NetherNet.
 	TransportNetherNet = "nethernet"
 	// TransportNetherNetLan: How the core dials the open world's server. NetherNetLan.
@@ -341,8 +337,8 @@ const (
 	PackApplicationUnavailable = "unavailable"
 	// PackApplicationApplied: Whether the client has applied the newest attempt's handed-off packs. Applied.
 	PackApplicationApplied = "applied"
-	// TargetRakNet: Where the next client connection goes. RakNet.
-	TargetRakNet = "raknet"
+	// TargetServer: Where the next client connection goes. Server.
+	TargetServer = "server"
 	// TargetRealm: Where the next client connection goes. Realm.
 	TargetRealm = "realm"
 	// TargetFriend: Where the next client connection goes. Friend.

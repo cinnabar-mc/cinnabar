@@ -655,6 +655,10 @@ impl Content<'_, '_> {
         if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
             return false;
         }
+        // The browser build has no pacing or GPU timing to drive it.
+        if id == SettingId::DynamicResolution && cfg!(target_arch = "wasm32") {
+            return false;
+        }
         id.definition()
             .section
             .iter()
@@ -687,7 +691,7 @@ impl Content<'_, '_> {
         let value = self.view.settings_options.get(index);
         let (title, description) = self.option_text(id);
         if id == SettingId::Vsync
-            && let Some(on) = self.view.vsync_override
+            && let Some(on) = self.view.vsync.forced
         {
             return self.boolean(
                 &title,
@@ -719,6 +723,12 @@ impl Content<'_, '_> {
                     SettingId::RenderDistance | SettingId::CloudDistance => self
                         .word("options.renderDistanceFormat")
                         .replace("%s", &value.to_string()),
+                    SettingId::FullDetailDistance => {
+                        launcher::menu::settings_options::full_detail_label(value, &|chunks| {
+                            self.word("options.renderDistanceFormat")
+                                .replace("%s", &chunks.to_string())
+                        })
+                    }
                     SettingId::MaxFramerate => {
                         launcher::menu::settings_options::frame_rate_label(value, &|key: &str| {
                             self.word(key)

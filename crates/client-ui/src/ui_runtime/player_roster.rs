@@ -43,8 +43,10 @@ impl PlayerRoster {
         true
     }
     /// Replaces the `(username, xuid, uuid)` roster; the revision advances only when it changed.
-    pub fn set_entries(&mut self, entries: Vec<(Arc<str>, Arc<str>, [u8; 16])>) {
-        if self.entries != entries {
+    /// Whether it changed.
+    pub fn set_entries(&mut self, entries: Vec<(Arc<str>, Arc<str>, [u8; 16])>) -> bool {
+        let changed = self.entries != entries;
+        if changed {
             self.entries = entries;
             self.rows.clear();
             self.revision = self.revision.wrapping_add(1);
@@ -60,6 +62,7 @@ impl PlayerRoster {
             );
             self.rebadge();
         }
+        changed
     }
 
     /// Advances with every roster change, so lookups are sent only for new rosters.
@@ -110,10 +113,18 @@ impl PlayerRoster {
     }
 
     /// Refreshes skins by UUID, including listed players outside actor render distance.
-    pub fn set_skins(&mut self, skin: impl Fn(&[u8; 16]) -> Option<render_api::StandardSkin>) {
+    /// Whether any changed.
+    pub fn set_skins(
+        &mut self,
+        skin: impl Fn(&[u8; 16]) -> Option<render_api::StandardSkin>,
+    ) -> bool {
+        let mut changed = false;
         for ((_, _, uuid), row) in self.entries.iter().zip(&mut self.rows) {
-            row.skin = skin(uuid);
+            let next = skin(uuid);
+            changed |= row.skin != next;
+            row.skin = next;
         }
+        changed
     }
 
     /// Controls both tab-list and name-tag badges without changing API visibility or answers.

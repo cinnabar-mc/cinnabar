@@ -4,12 +4,13 @@
 //! The caller vouches for the revisioned inputs: the UI authority, player state and every
 //! presentation input written outside publication. This module checks the rest: the captured
 //! publication values, the clock the frame was built at (see [`FrameClock`]) and asynchronous work
-//! a build would collect.
+//! a build would collect. A frame that drew the player model repeats with only its pose moved.
 
 use super::super::{UiPresentationRuntime, frame_clock::FrameClock, player_preview};
 use super::commit::PendingUiPublication;
 #[cfg(debug_assertions)]
 use render_model::UiRenderInput;
+use render_model::{UiPublication, UiRebuildCause, UiRebuildCauses};
 use std::sync::Arc;
 use ui::{DpiScale, IconRef};
 
@@ -49,7 +50,8 @@ impl Default for FrameReuse {
 #[derive(PartialEq)]
 pub(in crate::ui_runtime::presentation) struct CapturedInputs {
     skin: Option<Arc<[u8]>>,
-    preview: (bool, player_preview::PlayerPreviewPose, bool, bool),
+    /// The pose is `None` while neither the preview nor the hands show, as nothing draws it.
+    preview: (bool, Option<player_preview::PlayerPreviewPose>, bool, bool),
     item_icons: (Option<IconRef>, Option<IconRef>),
     physical_size: [u32; 2],
     dpi_scale: DpiScale,
@@ -58,60 +60,147 @@ pub(in crate::ui_runtime::presentation) struct CapturedInputs {
 impl CapturedInputs {
     pub(in crate::ui_runtime::presentation) fn of(prepared: &PendingUiPublication) -> Self {
         let preview = &prepared.preview;
+        let pose = (preview.shown || preview.hands).then_some(preview.pose);
         Self {
             skin: preview.skin.clone(),
-            preview: (preview.ready, preview.pose, preview.shown, preview.hands),
+            preview: (preview.ready, pose, preview.shown, preview.hands),
             item_icons: prepared.item_icons,
             physical_size: prepared.physical_size,
             dpi_scale: prepared.dpi_scale,
         }
     }
+
+    /// What differs first besides the preview's pose, or `None` when at most the pose does.
+    fn change_besides_pose(&self, other: &Self) -> Option<UiRebuildCause> {
+        let ((ready, _, shown, hands), (other_ready, _, other_shown, other_hands)) =
+            (self.preview, other.preview);
+        if self.physical_size != other.physical_size || self.dpi_scale != other.dpi_scale {
+            Some(UiRebuildCause::Viewport)
+        } else if self.item_icons != other.item_icons {
+            Some(UiRebuildCause::ItemIcons)
+        } else if (ready, shown, hands) != (other_ready, other_shown, other_hands)
+            || self.skin != other.skin
+        {
+            Some(UiRebuildCause::PlayerPreview)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a drawn player model sways with the time.
+    fn preview_sways(&self) -> bool {
+        let (ready, _, shown, _) = self.preview;
+        ready && shown
+    }
+
+    /// Whether the first-person hand rasters show.
+    fn hands_shown(&self) -> bool {
+        self.preview.3
+    }
+}
+
+/// How publication uses the last built frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Reuse {
+    /// It cannot serve, for these causes.
+    Build(UiRebuildCauses),
+    /// It repeats exactly.
+    Repeat,
+    /// At most the pose of the player model it drew changed.
+    Repose,
 }
 
 /// The last successfully built frame's captured inputs and the clock it read.
 pub(in crate::ui_runtime::presentation) struct BuiltFrame {
     inputs: CapturedInputs,
     clock: FrameClock,
-    /// The player model revision it drew, when it drew the model.
-    player_model: Option<u64>,
+    /// The player model it drew, when it drew one.
+    player_model: Option<DrawnModel>,
+}
+
+/// The player model a built frame drew.
+struct DrawnModel {
+    revision: u64,
+    gear: player_preview::PreviewEquipment,
 }
 
 impl UiPresentationRuntime {
     /// Sets whether publication skips repeated frames.
     pub fn set_frame_reuse(&mut self, reuse: FrameReuse) {
-        self.frame_reuse = reuse;
+        self.publication.frame_reuse = reuse;
     }
 
     /// Frames publication built rather than repeated.
     #[cfg(any(test, feature = "test-support"))]
     pub fn frames_built(&self) -> u64 {
-        self.frames_built
+        self.publication.frames_built
+    }
+
+    /// How the last [`render_prepared_ui`](super::commit::render_prepared_ui) published its
+    /// frame, or `None` when it was rejected.
+    pub fn last_publication(&self) -> Option<UiPublication> {
+        self.publication.last_publication
     }
 
     /// Repeated frames whose check build drew something else.
     pub fn frame_reuse_mismatches(&self) -> u64 {
-        self.frame_reuse_mismatches
+        self.publication.frame_reuse_mismatches
     }
 
-    /// Whether the last built frame would be built again exactly from `inputs` at
-    /// `now_millis`, given unchanged revisioned inputs. Collects completed asynchronous work
-    /// first, as a build would.
-    pub(super) fn repeats_frame(&mut self, inputs: &CapturedInputs, now_millis: u64) -> bool {
-        let holds = self.built_frame.as_ref().is_some_and(|built| {
-            built.inputs == *inputs
-                && built.clock.holds_at(now_millis)
-                && built
-                    .player_model
-                    .is_none_or(|revision| revision == self.player_model_revision)
-        });
-        holds && !self.collect_async_work()
+    /// How the last built frame serves `inputs` at `now_millis`, given unchanged revisioned
+    /// inputs. Collects completed asynchronous work first, as a build would.
+    pub(super) fn reuse_for(&mut self, inputs: &CapturedInputs, now_millis: u64) -> Reuse {
+        let build = |cause: UiRebuildCause| Reuse::Build(cause.into());
+        let first = build(UiRebuildCause::FirstFrame);
+        let reuse = self
+            .publication
+            .built_frame
+            .as_ref()
+            .map_or(first, |built| {
+                if !built.clock.holds_at(now_millis) {
+                    return build(if self.hud_paints_kept() {
+                        UiRebuildCause::AnimClock
+                    } else {
+                        UiRebuildCause::AnimReplay
+                    });
+                }
+                if let Some(cause) = built.inputs.change_besides_pose(inputs) {
+                    return build(cause);
+                }
+                let same_pose = built.inputs == *inputs;
+                match &built.player_model {
+                    // Only the hand rasters and a preview raster show the pose without the model.
+                    None if same_pose || (self.gui_models.enabled && !inputs.hands_shown()) => {
+                        Reuse::Repeat
+                    }
+                    Some(model)
+                        if same_pose
+                            && !inputs.preview_sways()
+                            && model.revision == self.preview.player_model_revision =>
+                    {
+                        Reuse::Repeat
+                    }
+                    Some(model) if model.gear == self.preview.player_preview_gear => Reuse::Repose,
+                    _ => build(UiRebuildCause::PlayerPreview),
+                }
+            });
+        if matches!(reuse, Reuse::Build(_)) {
+            return reuse;
+        }
+        if self.collect_async_work() {
+            return build(UiRebuildCause::AsyncWork);
+        }
+        if !self.native_hud_holds(now_millis) {
+            return build(UiRebuildCause::AnimNative);
+        }
+        reuse
     }
 
     /// Collects finished background work a build reads; whether any arrived, waits or still
     /// needs builds to finish.
     fn collect_async_work(&mut self) -> bool {
         // Evaluated in full: each poll installs what it collected, as the build would.
-        let artwork = self.menu_artwork_loader.poll();
+        let artwork = self.menu.menu_artwork_loader.poll();
         let images = self.poll_server_ui_images();
         let decodes = self
             .engine
@@ -120,48 +209,72 @@ impl UiPresentationRuntime {
         // Closed-inventory preparation runs on a worker that only builds service; it finishes
         // during idle frames rather than on the frame that opens the inventory.
         let preparing = self.engine_inventory_preparation_pending();
-        artwork | images | decodes | preparing | self.session_icons.packing()
+        artwork | images | decodes | preparing | self.images.session_icons.packing()
     }
 
     /// Records the frame just built from `inputs` for later repeats.
     pub(super) fn remember_built(&mut self, inputs: CapturedInputs) {
-        self.built_frame = Some(BuiltFrame {
+        self.publication.built_frame = Some(BuiltFrame {
             inputs,
-            clock: self.clock.clone(),
-            player_model: self
-                .player_model_drawn()
-                .then_some(self.player_model_revision),
+            clock: self.time.clock.clone(),
+            player_model: self.player_model_drawn().then(|| DrawnModel {
+                revision: self.preview.player_model_revision,
+                gear: self.preview.player_preview_gear.clone(),
+            }),
         });
+    }
+
+    /// Records that the built frame now shows the player model as `inputs` pose it.
+    pub(super) fn remember_reposed(&mut self, inputs: CapturedInputs) {
+        if let Some(built) = &mut self.publication.built_frame {
+            built.inputs = inputs;
+            if let Some(model) = &mut built.player_model {
+                model.revision = self.preview.player_model_revision;
+            }
+        }
     }
 
     /// Forgets the built frame, so the next publication builds, as after a rejected one.
     pub fn forget_built_frame(&mut self) {
-        self.built_frame = None;
+        self.publication.built_frame = None;
     }
 
-    /// Does what building the repeated frame at `now_millis` would have done besides drawing it;
-    /// `false` when the frame would draw differently after all, so it must be built.
-    pub(super) fn repeat_built_frame(&mut self, now_millis: u64) -> bool {
-        if !self.repeat_hud_paints(now_millis) {
-            return false;
+    /// Whether held HUD and server form animations still draw the same pixels at `now_millis`,
+    /// evaluated before audit/verify checks so frames whose fades changed build normally instead
+    /// of failing a check.
+    pub(super) fn animations_hold_for_repeat(&self, now_millis: u64) -> bool {
+        self.hud_animations_hold(now_millis) && self.form_animations_hold(now_millis)
+    }
+
+    /// Why [`Self::animations_hold_for_repeat`] just failed.
+    pub(super) fn moved_animation(&self) -> UiRebuildCause {
+        let engine = self.engine.as_deref();
+        if engine.is_some_and(|engine| engine.animator().fade_moved()) {
+            UiRebuildCause::AnimFade
+        } else {
+            UiRebuildCause::AnimReplay
         }
+    }
+
+    /// Finishes the bookkeeping a repeated frame at `now_millis` would have done besides drawing.
+    pub(super) fn repeat_built_frame(&mut self, now_millis: u64) {
+        self.finish_repeated_hud_paints(now_millis);
         // The replay touched the paints' animation components as their paints would; a build
         // ends its frame by retiring what nothing touched, and so does a repeat.
         self.end_animation_frame();
-        true
     }
 
     /// Whether this repeated frame is built and compared instead: always when verifying, every
     /// [`AUDIT_PERIOD`]th repeat in a row when auditing, never otherwise.
     #[cfg(debug_assertions)]
     pub(super) fn checks_repeat(&mut self) -> bool {
-        match self.frame_reuse {
+        match self.publication.frame_reuse {
             FrameReuse::Verify => true,
             FrameReuse::Audit => {
-                self.repeats_since_check += 1;
-                let due = self.repeats_since_check >= AUDIT_PERIOD;
+                self.publication.repeats_since_check += 1;
+                let due = self.publication.repeats_since_check >= AUDIT_PERIOD;
                 if due {
-                    self.repeats_since_check = 0;
+                    self.publication.repeats_since_check = 0;
                 }
                 due
             }
@@ -175,10 +288,10 @@ impl UiPresentationRuntime {
         if repeated == Some(built) {
             return;
         }
-        self.frame_reuse_mismatches += 1;
-        let changed_by = self.clock.changed_by();
+        self.publication.frame_reuse_mismatches += 1;
+        let changed_by = self.time.clock.changed_by();
         tracing::error!(
-            mismatches = self.frame_reuse_mismatches,
+            mismatches = self.publication.frame_reuse_mismatches,
             ?changed_by,
             "a UI frame published as unchanged differs from a fresh build: an input is missing \
              its revision"
