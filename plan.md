@@ -146,6 +146,9 @@ Render Resolution and `HardwareTier`-sized Video presets, incomplete:
 
 - [ ] Qualify static/non-cube models, blend/water and flipbooks, including native presentation and
   animation. Identify unsupported states before adding implementation.
+  - Detailed block models share a provisional 512-node budget between bones and cubes, with a
+    maximum of 256 bones. Native limits, the cost of longer model chains on mesh reservations
+    and live performance on dense builds need verification.
   - Hopper geometry is a provisional fallback. Open: matched dimensions, lighting and
     replacement-pack acceptance.
   - Open: end-rod final-frame outlines and third-person held-item qualification, matched
