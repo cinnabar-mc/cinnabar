@@ -559,9 +559,9 @@ impl AttachablesRuntime {
 /// Vanilla attachable setup binds every bone, nested ones included: a binding expression first,
 /// then an owner bone of the same name. A bound bone leaves its authored parent chain and hangs
 /// from the owner bone. Only name matches clear the authored default TRS; animation restores
-/// the bone defaults of an expression afterward. A binding to a bone the owner lacks binds
-/// nothing, except that a root stays with the rendered slot: always when held, and when worn only
-/// if the owner has no bone of its name either.
+/// the bone defaults of an expression afterward. Vanilla binds nothing when the owner lacks the
+/// bone a binding names. Cinnabar chooses to keep a held root in its hand, and to try any other
+/// bone's own name before leaving a worn root on the rendered slot.
 pub(super) fn bind_bones(
     bones: &mut [RuntimeBone],
     names: &[Box<str>],

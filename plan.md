@@ -532,7 +532,10 @@ Equipment and attachables:
   general slot inference and rendered qualification. Armor that names a slot other than the one it
   is placed in stays hidden, unverified against native.
 - Confirmed incomplete: a held or worn bone binding reads only the item slot and perspective; one
-  that reads anything else follows the slot's own bone.
+  that reads anything else follows the slot's own bone. When a binding names a bone the owner lacks,
+  native leaves the bone unbound; as a Cinnabar fallback, a root stays on the hand or body and a
+  nested bone can still match by its own name. Unverified: worn models, and bindings to an owner
+  bone other than the slot's, have no retail side-by-side comparison.
 - Confirmed gap: the UI player preview paints worn attachables onto armor boxes instead of drawing
   their own models.
 - Confirmed incomplete: a pack's attachable art is decoded at join, while native queues each texture
