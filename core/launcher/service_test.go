@@ -62,6 +62,7 @@ func TestConnectAndSessionTargetMapTargetsToProxySyntax(t *testing.T) {
 		{control.TargetServer, "nethernet/http/[::1]:19132", "nethernet/http/[::1]:19132"},
 		{control.TargetRealm, "12345", "realm_id/12345"},
 		{control.TargetFriend, "2535428000000000", "friend_xuid/2535428000000000"},
+		{control.TargetLAN, "12345", "lan/12345"},
 	} {
 		if err := f.service.Connect(context.Background(), test.kind, test.value); err != nil {
 			t.Fatalf("Connect(%s, %q) = %v", test.kind, test.value, err)
@@ -87,7 +88,8 @@ func TestConnectRejectsMalformedTargetsWithoutChangingSelection(t *testing.T) {
 		{control.TargetServer, "nethernet/jsonrpc/1234567890:19132"},
 		{control.TargetServer, "nethernet/http/play.example.net"},
 		{control.TargetServer, "nethernet/http/play.example.net:0"},
-		{control.TargetRealm, "abc"}, {control.TargetFriend, "gamertag"}, {"other", "x"},
+		{control.TargetRealm, "abc"}, {control.TargetFriend, "gamertag"}, {control.TargetLAN, "0"},
+		{control.TargetLAN, "host:19132"}, {"other", "x"},
 	} {
 		if err := f.service.Connect(context.Background(), test.kind, test.value); !errors.Is(err, control.ErrInvalidTarget) {
 			t.Fatalf("Connect(%s, %q) = %v, want invalid target", test.kind, test.value, err)
@@ -95,6 +97,17 @@ func TestConnectRejectsMalformedTargetsWithoutChangingSelection(t *testing.T) {
 	}
 	if got, _ := f.selector.Target(); got != "keep.example:1" {
 		t.Fatalf("selection changed to %q", got)
+	}
+}
+
+// A LAN world joins without a Microsoft account, as addressed servers do.
+func TestConnectSelectsLANWorldsSignedOut(t *testing.T) {
+	f := newFixture(t, nil)
+	if err := f.service.Connect(context.Background(), control.TargetLAN, "12345"); err != nil {
+		t.Fatalf("Connect(lan) signed out = %v", err)
+	}
+	if got, _ := f.selector.Target(); got != "lan/12345" {
+		t.Fatalf("selected %q, want lan/12345", got)
 	}
 }
 

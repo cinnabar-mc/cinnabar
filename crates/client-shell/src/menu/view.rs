@@ -82,6 +82,7 @@ impl MenuRuntime {
             featured: self.catalog.featured.clone(),
             realms: self.catalog.realms.clone(),
             friends: self.catalog.friends.clone(),
+            lan_worlds: self.catalog.lan_worlds.clone(),
             featured_icon: None,
             realm_icon: None,
             friend_icon: None,
