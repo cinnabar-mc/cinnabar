@@ -519,7 +519,7 @@ fn obsolete_only_legacy_catalog_is_ignored() {
 }
 
 #[test]
-fn the_reference_sidecar_keeps_the_newest_compatible_definition_of_each_entity() {
+fn the_reference_sidecar_carries_every_compatible_version_of_each_entity() {
     let definition = |minimum: &str| {
         json!({
             "format_version": "1.10.0",
@@ -531,12 +531,24 @@ fn the_reference_sidecar_keeps_the_newest_compatible_definition_of_each_entity()
         })
     };
     let pack = tempfile::tempdir().unwrap();
-    write(pack.path(), "entity/a.json", definition("1.12.0"));
-    write(pack.path(), "entity/b.json", definition("1.14.0"));
+    write(
+        pack.path(),
+        "manifest.json",
+        json!({"header":{"min_engine_version":[1, 20, 0]}}),
+    );
+    // Two versions may share a minimum; they merge as they load.
+    for (path, minimum) in [
+        ("entity/a.json", "1.12.0"),
+        ("entity/b.json", "1.14.0"),
+        ("entity/c.json", "1.12.0"),
+        ("entity/d.json", "1.21.0"),
+    ] {
+        write(pack.path(), path, definition(minimum));
+    }
     let refs = pack_entity_compiler::compile_vanilla_entity_refs(pack.path()).unwrap();
-    let source = &refs.entities["minecraft:player"];
+    let refs = assets::VanillaEntityRefs::from_json(&refs.to_json()).unwrap();
     assert_eq!(
-        source["minecraft:client_entity"]["description"]["animations"]["bob"],
-        "animation.player.bob.1.14.0"
+        refs.entities["minecraft:player"],
+        ["1.12.0", "1.14.0", "1.12.0"].map(definition)
     );
 }

@@ -2,31 +2,70 @@
 
 use std::cell::OnceCell;
 
-use pack_entity_compiler::{minimum_engine_version, target_engine_version};
+use pack_entity_compiler::{EngineVersion, minimum_engine_version, target_engine_version};
 
 use super::*;
 
-/// Vanilla's own client entity definitions: the carried ones, else those of an installed pack.
+/// Vanilla's own client entity definitions as they load under a stack: the carried ones, else
+/// those of an installed pack.
 pub(super) struct VanillaEntities<'a> {
+    view: &'a LayeredPackView,
     carried: Option<&'a VanillaEntityRefs>,
     root: Option<&'a Path>,
-    installed: OnceCell<BTreeMap<Box<str>, Value>>,
+    installed: OnceCell<BTreeMap<Box<str>, Vec<Value>>>,
+    ceiling: OnceCell<Option<EngineVersion>>,
 }
 
 impl<'a> VanillaEntities<'a> {
-    pub(super) fn new(carried: Option<&'a VanillaEntityRefs>, root: Option<&'a Path>) -> Self {
+    pub(super) fn new(
+        view: &'a LayeredPackView,
+        carried: Option<&'a VanillaEntityRefs>,
+        root: Option<&'a Path>,
+    ) -> Self {
         Self {
+            view,
             carried: carried.filter(|refs| !refs.entities.is_empty()),
             root,
             installed: OnceCell::new(),
+            ceiling: OnceCell::new(),
         }
     }
 
-    pub(super) fn get(&self, identifier: &str) -> Option<&Value> {
-        match self.carried {
-            Some(refs) => refs.entities.get(identifier),
-            None => self.installed().get(identifier),
+    /// The definition vanilla's versions of `identifier` load into under the stack's ceiling.
+    pub(super) fn get(&self, identifier: &str) -> Option<Value> {
+        let versions = match self.carried {
+            Some(refs) => refs.entities.get(identifier)?,
+            None => self.installed().get(identifier)?,
+        };
+        let mut loaded: Option<Value> = None;
+        for version in versions {
+            if minimum_engine_version(version).as_ref() > self.ceiling() {
+                continue;
+            }
+            loaded = match loaded {
+                Some(base) => layered(base.clone(), version.clone()).or(Some(base)),
+                None => Some(version.clone()),
+            };
         }
+        loaded
+    }
+
+    /// The newest minimum engine that still loads, for vanilla's definitions too: the highest
+    /// pack's manifest minimum, else the game's version. Reading it makes every manifest a
+    /// reload dependency, so only a stack with definitions asks.
+    fn ceiling(&self) -> Option<&EngineVersion> {
+        self.ceiling
+            .get_or_init(|| {
+                let game = target_engine_version().ok()?;
+                let declared = self
+                    .view
+                    .layers()
+                    .next_back()
+                    .and_then(|top| top.engine_version())
+                    .map(EngineVersion::release);
+                Some(declared.filter(|version| *version < game).unwrap_or(game))
+            })
+            .as_ref()
     }
 
     /// Whether any vanilla definition is known, so an absent one is not vanilla's.
@@ -34,7 +73,7 @@ impl<'a> VanillaEntities<'a> {
         self.carried.is_some() || !self.installed().is_empty()
     }
 
-    fn installed(&self) -> &BTreeMap<Box<str>, Value> {
+    fn installed(&self) -> &BTreeMap<Box<str>, Vec<Value>> {
         self.installed.get_or_init(|| {
             self.root
                 .and_then(|root| pack_entity_compiler::load_vanilla_entity_definitions(root).ok())
@@ -56,11 +95,11 @@ pub(super) fn layered_entities(
     view: &LayeredPackView,
     vanilla: &VanillaEntities<'_>,
 ) -> CollectedEntities {
-    let engine = target_engine_version().ok();
     let mut owners = BTreeMap::<String, LayerEntity>::new();
     for layer in view.layers() {
         let paths = layer.files_under("entity/");
         for batch in bounded_batches(&paths, |path| json_size(path, layer.file_size(path))) {
+            let ceiling = vanilla.ceiling();
             let entities = batch
                 .par_iter()
                 .copied()
@@ -69,7 +108,7 @@ pub(super) fn layered_entities(
                         return None;
                     }
                     let document = parse_pack_json(&layer.read_file(path).ok()??)?;
-                    if minimum_engine_version(&document) > engine {
+                    if minimum_engine_version(&document).as_ref() > ceiling {
                         return None;
                     }
                     LayerEntity::new(path.into(), &document)
@@ -89,7 +128,7 @@ pub(super) fn layered_entities(
             for entity in entities.into_iter().flatten() {
                 let base = match owners.get(&entity.identifier) {
                     Some(owner) => parse_pack_json(&owner.bytes),
-                    None => vanilla.get(&entity.identifier).cloned(),
+                    None => vanilla.get(&entity.identifier),
                 };
                 let entity = match base {
                     Some(base) => parse_pack_json(&entity.bytes)
@@ -141,20 +180,21 @@ impl LayerEntity {
 
 /// `upper` loaded after `base`, or `None` when `base` stays: a vanilla client skips a definition
 /// with a lower minimum engine than the loaded one, replaces it for a greater minimum, and
-/// otherwise merges the two field by field. An absent minimum is the lowest one, so it loses to
-/// any declared minimum and equals another absent one.
+/// otherwise merges the two field by field, skipping one it cannot upgrade. An absent minimum is
+/// the lowest one, so it loses to any declared minimum and equals another absent one.
 fn layered(mut base: Value, mut upper: Value) -> Option<Value> {
     match minimum_engine_version(&upper).cmp(&minimum_engine_version(&base)) {
         std::cmp::Ordering::Less => None,
         std::cmp::Ordering::Greater => Some(upper),
         std::cmp::Ordering::Equal => {
-            if !pack_entity_compiler::upgrade_legacy_entity(&mut upper)
-                || !pack_entity_compiler::upgrade_legacy_entity(&mut base)
-            {
+            if !pack_entity_compiler::upgrade_legacy_entity(&mut upper) {
+                return None;
+            }
+            if !pack_entity_compiler::upgrade_legacy_entity(&mut base) {
                 return Some(upper);
             }
             let overlay = upper["minecraft:client_entity"]["description"].take();
-            overlay_json(&mut base["minecraft:client_entity"]["description"], overlay);
+            overlay_description(&mut base["minecraft:client_entity"]["description"], overlay);
             Some(base)
         }
     }

@@ -683,8 +683,8 @@ fn entity_collection_memory_releases_superseded_payloads() {
         .map(|index| {
             (
                 format!("entity/model_{index:03}.json"),
-                json!({"minecraft:client_entity":{"description":{"identifier":"fixture:shared",
-            "value":index,"padding":"x".repeat(1024)}}})
+                json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{
+            "identifier":"fixture:shared","value":index,"padding":"x".repeat(1024)}}})
                 .to_string()
                 .into_bytes(),
             )
@@ -705,7 +705,7 @@ fn entity_collection_memory_releases_superseded_payloads() {
             let view = resource_pack::LayeredPackView::new(stack);
             let collected = super::entities::layered_entities(
                 &view,
-                &super::entities::VanillaEntities::new(None, None),
+                &super::entities::VanillaEntities::new(&view, None, None),
             );
             assert_eq!(collected.files.len(), 1);
             let document: serde_json::Value =

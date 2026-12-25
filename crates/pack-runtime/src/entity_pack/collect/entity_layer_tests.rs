@@ -110,3 +110,194 @@ fn an_equal_minimum_keeps_the_loaded_animations_whatever_shape_either_side_uses(
         );
     }
 }
+
+/// A client entity document with `fields` beside its identifier and minimum engine.
+fn document(
+    format: &str,
+    identifier: &str,
+    minimum: &serde_json::Value,
+    fields: &serde_json::Value,
+) -> String {
+    let mut description = fields.clone();
+    description["identifier"] = identifier.into();
+    description["min_engine_version"] = minimum.clone();
+    json!({"format_version": format, "minecraft:client_entity": {"description": description}})
+        .to_string()
+}
+
+/// The descriptions of every client entity collected from `view`.
+fn descriptions(
+    view: &resource_pack::LayeredPackView,
+    carried: Option<&assets::VanillaEntityRefs>,
+    installed: Option<&std::path::Path>,
+) -> Vec<serde_json::Value> {
+    super::super::collect_files(view, carried, installed)
+        .iter()
+        .filter(|(path, _)| path.starts_with("entity/"))
+        .map(|(_, bytes)| {
+            serde_json::from_slice::<serde_json::Value>(bytes).unwrap()["minecraft:client_entity"]
+                ["description"]
+                .take()
+        })
+        .collect()
+}
+
+/// Composes `lower` beneath `upper` as one stack.
+fn layered(
+    lower: &resource_pack::ValidatedPackStack,
+    upper: &resource_pack::ValidatedPackStack,
+) -> resource_pack::LayeredPackView {
+    let stack = resource_pack::ValidatedPackStack::compose(lower, upper).unwrap();
+    resource_pack::LayeredPackView::new(std::sync::Arc::new(stack))
+}
+
+/// The manifest's minimum engine skips newer definitions, vanilla's own included.
+#[test]
+fn a_manifest_minimum_decides_which_vanilla_version_a_pack_loads_over() {
+    let vanilla = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vanilla.path().join("entity")).unwrap();
+    let horse = |minimum: &serde_json::Value, geometry: &str| {
+        let fields = json!({"geometry": {geometry: "geometry.fixture"}});
+        document("1.10.0", "minecraft:horse", minimum, &fields)
+    };
+    for (minimum, geometry) in [
+        (json!(null), "v1"),
+        (json!("1.2.6"), "v2"),
+        (json!("1.17.10"), "v3"),
+    ] {
+        std::fs::write(
+            vanilla.path().join(format!("entity/horse_{geometry}.json")),
+            horse(&minimum, geometry),
+        )
+        .unwrap();
+    }
+    let refs = pack_entity_compiler::compile_vanilla_entity_refs(vanilla.path()).unwrap();
+    for (format, engine, minimum, geometries) in [
+        (2, json!([1, 13, 0]), json!("1.8.0"), vec!["pack"]),
+        (2, json!([1, 13, 0]), json!("1.2.6"), vec!["pack", "v2"]),
+        (2, json!([1, 13, 0]), json!(null), vec![]),
+        (2, json!([1, 13, 0]), json!("1.16.0"), vec![]),
+        (2, json!([1, 20, 0]), json!("1.8.0"), vec![]),
+        (2, json!([1, 20, 0]), json!("1.17.10"), vec!["pack", "v3"]),
+        (2, json!(null), json!("1.8.0"), vec![]),
+        (2, json!([99, 0, 0]), json!("98.0.0"), vec![]),
+        // Older formats load for engines before 1.13.
+        (1, json!(null), json!(null), vec!["pack", "v1"]),
+        (1, json!(null), json!("1.2.6"), vec![]),
+        (1, json!([1, 16, 0]), json!("1.12.0"), vec!["pack"]),
+        (1, json!([1, 16, 0]), json!("1.13.0"), vec![]),
+    ] {
+        let source = horse(&minimum, "pack");
+        let files = [("entity/horse.entity.json", source.as_bytes())];
+        let stack = crate::test_support::stack_for_engine(format, &engine, &files);
+        let view = resource_pack::LayeredPackView::new(stack);
+        for (carried, installed) in [(Some(&refs), None), (None, Some(vanilla.path()))] {
+            let loaded = descriptions(&view, carried, installed)
+                .iter()
+                .flat_map(|description| description["geometry"].as_object().unwrap().keys())
+                .cloned()
+                .collect::<Vec<_>>();
+            assert_eq!(
+                loaded,
+                geometries,
+                "{minimum} for {engine} in format {format}, carried: {}",
+                carried.is_some()
+            );
+        }
+    }
+}
+
+/// Only the highest pack's manifest counts, whichever pack a definition comes from.
+#[test]
+fn the_highest_packs_manifest_bounds_the_definitions_of_every_layer() {
+    let source = document("1.10.0", "fixture:horse", &json!("1.16.0"), &json!({}));
+    let files = [("entity/horse.entity.json", source.as_bytes())];
+    let entity = crate::test_support::stack_for_engine(2, &json!([1, 20, 0]), &files);
+    let plain = crate::test_support::stack_for_engine(2, &json!([1, 13, 0]), &[]);
+    assert!(descriptions(&layered(&entity, &plain), None, None).is_empty());
+    assert_eq!(descriptions(&layered(&plain, &entity), None, None).len(), 1);
+}
+
+/// A definition that fails its upgrade never loads, so it cannot displace the one below.
+#[test]
+fn an_equal_minimum_keeps_the_loaded_definition_over_one_that_cannot_upgrade() {
+    let minimum = json!("1.8.0");
+    let fields = json!({
+        "geometry": {"default": "geometry.fixture"},
+        "scripts": {"animate": ["walk"]},
+        "animations": {"walk": "animation.fixture.walk"}
+    });
+    let loaded = document("1.10.0", "fixture:cow", &minimum, &fields);
+    let malformed = json!({
+        "textures": {"default": "textures/pack"},
+        "animation_controllers": null
+    });
+    let malformed = document("1.8.0", "fixture:cow", &minimum, &malformed);
+    let lower = crate::test_support::stack(&[("entity/cow.entity.json", loaded.as_bytes())]);
+    let upper = crate::test_support::stack(&[("entity/cow.entity.json", malformed.as_bytes())]);
+    let mut expected = serde_json::from_str::<serde_json::Value>(&loaded).unwrap();
+    assert_eq!(
+        descriptions(&layered(&lower, &upper), None, None),
+        [expected["minecraft:client_entity"]["description"].take()]
+    );
+}
+
+#[test]
+fn an_equal_minimum_merges_named_fields_and_replaces_render_controllers() {
+    for (loaded, pack, merged) in [
+        (
+            json!({"scripts": {
+                "scale": "0.5",
+                "pre_animation": ["variable.loaded = 1.0;"],
+                "variables": {"variable.loaded": "public"},
+                "animate": ["walk", "bob"]
+            }}),
+            json!({"scripts": {
+                "scale": "0.9",
+                "initialize": ["variable.pack = 1.0;"],
+                "variables": {"variable.pack": "public"},
+                "animate": ["wave"]
+            }}),
+            json!({"scripts": {
+                "scale": "0.9",
+                "pre_animation": ["variable.loaded = 1.0;"],
+                "initialize": ["variable.pack = 1.0;"],
+                "variables": {"variable.loaded": "public", "variable.pack": "public"},
+                "animate": ["wave"]
+            }}),
+        ),
+        (
+            json!({"render_controllers": ["controller.render.a", "controller.render.b"]}),
+            json!({"render_controllers": ["controller.render.pack"]}),
+            json!({"render_controllers": ["controller.render.pack"]}),
+        ),
+        // A name takes the pack's value over a malformed one; a malformed map names nothing.
+        (
+            json!({"geometry": {"default": {}, "baby": "geometry.baby"}}),
+            json!({"geometry": {"default": "geometry.pack"}}),
+            json!({"geometry": {"default": "geometry.pack", "baby": "geometry.baby"}}),
+        ),
+        (
+            json!({"geometry": {"default": "geometry.fixture"}}),
+            json!({"geometry": "geometry.pack"}),
+            json!({"geometry": {"default": "geometry.fixture"}}),
+        ),
+        (
+            json!({"scripts": {"variables": {"variable.loaded": "public"}}}),
+            json!({"scripts": {"variables": null}}),
+            json!({"scripts": {"variables": {"variable.loaded": "public"}}}),
+        ),
+    ] {
+        let [lower, upper] = [&loaded, &pack].map(|fields| {
+            let source = document("1.10.0", "fixture:cow", &json!("1.8.0"), fields);
+            crate::test_support::stack(&[("entity/cow.entity.json", source.as_bytes())])
+        });
+        let expected = document("1.10.0", "fixture:cow", &json!("1.8.0"), &merged);
+        let mut expected = serde_json::from_str::<serde_json::Value>(&expected).unwrap();
+        assert_eq!(
+            descriptions(&layered(&lower, &upper), None, None),
+            [expected["minecraft:client_entity"]["description"].take()],
+            "{pack}"
+        );
+    }
+}

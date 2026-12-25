@@ -184,7 +184,7 @@ pub(super) fn collect_files_for_graphics_unless(
     }
     let mut report = assets::EntityMaterialDiagnostics::default();
     let mut files = Vec::new();
-    let vanilla_entities = entities::VanillaEntities::new(vanilla, vanilla_pack_dir);
+    let vanilla_entities = entities::VanillaEntities::new(view, vanilla, vanilla_pack_dir);
     let CollectedEntities {
         files: mut entities,
         mut references,
@@ -732,7 +732,7 @@ fn collect_material_binding_entities(
         let Some(document) = vanilla.get(&target) else {
             continue;
         };
-        let Ok(bytes) = serde_json::to_vec(document) else {
+        let Ok(bytes) = serde_json::to_vec(&document) else {
             continue;
         };
         let path = loop {
@@ -742,13 +742,22 @@ fn collect_material_binding_entities(
                 break path;
             }
         };
-        references.read(document);
+        references.read(&document);
         entities.push((path, bytes));
     }
 }
 
-/// Lays `overlay` over `base`: objects merge key by key, and any other value replaces one that
-/// is not an object. An object stays under a value of another shape, which names no fields.
+/// Lays an entity description over `base`: a map field takes the overlay's names one by one and
+/// stays under a value of another shape, which names none; any other field is replaced.
+fn overlay_description(base: &mut Value, mut overlay: Value) {
+    if let Value::Object(fields) = &mut overlay {
+        fields.retain(|field, value| value.is_object() || !base[field.as_str()].is_object());
+    }
+    overlay_json(base, overlay);
+}
+
+/// Lays `overlay` over `base`: objects merge key by key, and any other value replaces the one
+/// below. An object stays under anything but a string, which is how a name gives its value.
 fn overlay_json(base: &mut Value, overlay: Value) {
     match (base, overlay) {
         (Value::Object(base), Value::Object(overlay)) => {
@@ -761,7 +770,7 @@ fn overlay_json(base: &mut Value, overlay: Value) {
                 }
             }
         }
-        (Value::Object(_), _) => {}
+        (Value::Object(_), overlay) if !overlay.is_string() => {}
         (base, overlay) => *base = overlay,
     }
 }

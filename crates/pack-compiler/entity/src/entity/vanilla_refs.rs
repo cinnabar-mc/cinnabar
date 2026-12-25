@@ -15,7 +15,7 @@ pub fn compile_vanilla_entity_refs(root: &Path) -> Result<VanillaEntityRefs, Ass
     let mut refs = VanillaEntityRefs::new();
     refs.entities = load_vanilla_entity_definitions(root)?
         .into_iter()
-        .map(|(identifier, document)| (identifier.into(), document))
+        .map(|(identifier, versions)| (identifier.into(), versions))
         .collect();
     for (family, key) in [
         ("render_controllers", "render_controllers"),

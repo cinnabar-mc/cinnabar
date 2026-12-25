@@ -21,8 +21,8 @@ pub struct VanillaGeometryFile {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct VanillaEntityRefs {
     schema: u32,
-    /// Client entity documents by identifier.
-    pub entities: BTreeMap<String, Value>,
+    /// Client entity documents by identifier: every version of each, in load order.
+    pub entities: BTreeMap<String, Vec<Value>>,
     pub render_controllers: BTreeMap<String, Value>,
     pub animations: BTreeMap<String, Value>,
     pub animation_controllers: BTreeMap<String, Value>,
