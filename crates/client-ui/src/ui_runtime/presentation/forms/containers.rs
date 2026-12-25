@@ -503,6 +503,7 @@ impl UiPresentationRuntime {
             title: &title,
             previous,
             pointer: runtime.inventory_pointer_gui(),
+            controller: runtime.screen_state().controller.position().is_some(),
             tooltip: tooltip.as_deref(),
             clocks: &self.time.scene_clock,
             id_aux: &id_aux,
@@ -603,6 +604,15 @@ impl UiPresentationRuntime {
         } else {
             layout.cells(frame)
         }
+    }
+
+    /// The item tabs the engine-drawn container screen shows and lets a press open.
+    pub fn engine_container_tabs(&self) -> impl Iterator<Item = u8> {
+        self.engine_container_frame()
+            .into_iter()
+            .flat_map(|frame| frame.hits.iter())
+            .filter(|region| region.enabled)
+            .filter_map(ui_screens::recipe_book::item_tab)
     }
 
     /// The press sound the pack declares on the enabled container-screen control under a point.

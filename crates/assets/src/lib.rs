@@ -130,15 +130,15 @@ pub use entity::{
     ENTITY_ALPHA_TEST_THRESHOLD, ENTITY_BLOB_VERSION, EntityAnimationChannel, EntityAnimationClip,
     EntityAnimationController, EntityAnimationInterpolation, EntityAnimationKeyframe,
     EntityAnimationLoop, EntityAnimationProperty, EntityAssetKind, EntityAssetSource,
-    EntityAssetSummary, EntityAssetSymbol, EntityControllerAnimation,
-    EntityControllerAnimationTarget, EntityControllerState, EntityControllerTransition,
-    EntityDependency, EntityDependencyKind, EntityDependencyResolution, EntityGeometry,
-    EntityGeometryBone, EntityGeometryBounds, EntityGeometryCube, EntityGeometryFaceUv,
-    EntityGeometryFaceUvs, EntityGeometryInheritance, EntityGeometryLocator,
+    EntityAssetSummary, EntityAssetSymbol, EntityClipEvent, EntityClipSchedule,
+    EntityControllerAnimation, EntityControllerAnimationTarget, EntityControllerState,
+    EntityControllerTransition, EntityDependency, EntityDependencyKind, EntityDependencyResolution,
+    EntityGeometry, EntityGeometryBone, EntityGeometryBounds, EntityGeometryCube,
+    EntityGeometryFaceUv, EntityGeometryFaceUvs, EntityGeometryInheritance, EntityGeometryLocator,
     EntityGeometryPolyCorner, EntityGeometryPolyMesh, EntityGeometryScalar,
     EntityGeometryTextureMesh, EntityGeometryUv, EntityMaterialDiagnostics, EntityMaterialMasks,
-    EntityRenderCandidate, EntityRenderData, EntityRenderExpressions, EntityRenderGeometry,
-    EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
+    EntityOffscreenUpdate, EntityRenderCandidate, EntityRenderData, EntityRenderExpressions,
+    EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
     EntityRenderMaterialState, EntityRenderSlot, EntityRenderVisibility, EntityRigAnimationBinding,
     EntityRigBinding, EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
     LEGACY_ENTITY_GEOMETRY_PATH, MAX_ENTITY_ANIMATION_ENTRIES, MAX_ENTITY_ASSET_PATH_BYTES,
@@ -270,7 +270,8 @@ pub use runtime::{
 };
 pub use skin_geometry::{
     MAX_SKIN_GEOMETRY_BONES, MAX_SKIN_GEOMETRY_VERTICES, SkinGeometry, SkinGeometryBounds,
-    SkinGeometryError, parse_skin_geometry, parse_skin_geometry_layer, skin_geometry_name,
+    SkinGeometryError, parse_skin_geometry, parse_skin_geometry_layer, skin_animations,
+    skin_geometry_name,
 };
 pub use skybox::{DEFAULT_NATIVE_SKYBOX_OFFSET, SKYBOX_FACE_COUNT};
 pub use skybox::{PackSkybox, SkyboxDimension, SkyboxFace};

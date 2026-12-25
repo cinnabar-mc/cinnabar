@@ -42,6 +42,7 @@ fn read_tail(actor: &TestActor, ticks: u64) -> f32 {
         life_tick: ticks,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };

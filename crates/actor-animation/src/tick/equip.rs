@@ -7,6 +7,23 @@ use render_api::CombatVisuals;
 const ARM_HEIGHT_STEP: f32 = 0.4;
 const ARM_SWAP_HEIGHT: f32 = 0.1;
 
+/// One worn armor stack as the armor queries read it.
+#[derive(Clone, Debug)]
+pub struct WornArmor {
+    pub item: Arc<str>,
+    pub fact: assets::facts::ItemFact,
+    pub dye_rgb: Option<u32>,
+}
+
+/// Items in the slots only their owner's client knows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotItems {
+    /// Helmet, chestplate, leggings, boots, body.
+    pub armor: [Option<Arc<str>>; 5],
+    pub hotbar: [Option<Arc<str>>; 9],
+    pub inventory: [Option<Arc<str>>; 27],
+}
+
 /// Items whose tag changes still dip in latest Bedrock. Maps and firework stars there compare only
 /// their map id and colours, a narrower check than the whole tag digest used here.
 const TAG_COMPARED_ITEMS: [&str; 3] = [

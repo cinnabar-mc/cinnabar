@@ -108,8 +108,8 @@ struct Life {
     cancel_start: Option<CancelHandle>,
     /// Disconnects once the start in progress has finished, including stopping a cancelled server.
     start_done: Option<Receiver<()>>,
-    /// Servers still saving or cleaning up after a close or exit; an open waits for all of them, so no
-    /// world's files or backend resources are shared with a new server.
+    /// Servers still saving or cleaning up after a close or exit, and exports still reading. An
+    /// open waits for all of them, so a new server shares no world's files or backend resources.
     retiring: Vec<Retiring>,
     /// Counts opens, so a stop that finishes late never idles a newer open.
     generation: u64,
@@ -117,11 +117,11 @@ struct Life {
     live_applied: Option<(u64, OptionChanges)>,
 }
 
-/// A world whose exited or closing server has not finished backend cleanup.
+/// A world whose exited or closing server has not finished backend cleanup, or that is exporting.
 #[derive(Clone)]
 struct Retiring {
     world_id: String,
-    /// Disconnects once the server has exited and its backend cleanup has finished.
+    /// Disconnects once the server's backend cleanup, or the export, has finished.
     done: Receiver<()>,
 }
 
@@ -166,6 +166,11 @@ impl Manager {
     /// the worlds worker.
     pub fn reclaim_abandoned_imports(&self) {
         self.inner.store.reclaim_abandoned_imports();
+    }
+
+    /// One saved world by its id.
+    pub fn get(&self, id: &str) -> Result<World, WorldError> {
+        self.inner.store.get(id)
     }
 
     /// Saved worlds after pending server saves finish, most recently played first.
@@ -433,6 +438,27 @@ impl Manager {
         let level = self.idle_level_dir(id)?;
         super::packs::move_to(&level, kind, pack, to)?;
         super::packs::read(&level)
+    }
+
+    /// Exports saved world `id` as a `.mcworld` archive at `destination`.
+    pub fn export(
+        &self,
+        id: &str,
+        destination: &std::path::Path,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), WorldError> {
+        // Holds the world as a server's save does, so its files stay unchanged until this returns.
+        let (_exporting, done) = crossbeam_channel::bounded::<()>(0);
+        {
+            let mut life = lock(&self.inner.life);
+            Self::ensure_idle(&life, id)?;
+            life.retiring.retain(|retiring| !retiring.done());
+            life.retiring.push(Retiring {
+                world_id: id.to_owned(),
+                done,
+            });
+        }
+        super::export::export(&self.inner.store, id, destination, cancelled)
     }
 
     /// Records the user's acceptance of the Minecraft EULA, so BDS worlds may download the server.

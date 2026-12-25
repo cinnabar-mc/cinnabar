@@ -80,11 +80,13 @@ impl Specializer<RenderPipeline> for MotionSpecializer {
     }
 }
 
-/// Only surfaces represented in the final scene depth can overwrite its camera velocity.
+/// Only surfaces represented in the final scene depth can overwrite its camera velocity. Motion
+/// draws whole models, so the word for opaque faces alone has no pipeline here.
 pub(super) fn eligible(material: u32, raster: &render_api::render_state::RenderState) -> bool {
     let kind = material & assets::EntityRenderMaterialState::KIND_MASK;
     !super::phase::sorted(material, raster)
         && kind != assets::EntityRenderMaterial::DissolveDepth as u32
+        && material & crate::actor::material::SOLID_FACES == 0
         && raster.depth.write
 }
 

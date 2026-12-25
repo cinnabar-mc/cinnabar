@@ -183,19 +183,24 @@ fn uncovered_particles_leave_pack_categories_drawn() {
 fn particle_activation_uses_one_render_path_per_blend_mode() {
     let mut world = ready_world();
     world.init_resource::<ShaderpackEffectTextures>();
-    let instances = Arc::from([particles::ParticleInstance {
+    let instance = particles::ParticleInstance {
         center_light: [0.0, 0.0, -1.0, 0.0],
         axis_x: [0.5, 0.0, 0.0, 0.0],
         axis_y: [0.0, 0.5, 0.0, 0.0],
         color: [1.0; 4],
         uv: [0.0, 0.0, 1.0, 1.0],
         ..default()
-    }]);
+    };
+    let custom = particles::ParticleBlend {
+        source: assets::entity::material::EntityMaterialBlendFactor::DestColor,
+        destination: assets::entity::material::EntityMaterialBlendFactor::Zero,
+    };
     world.insert_resource(render_scene::ParticleGpuFrame {
         atlas_side: 1,
-        opaque: Arc::clone(&instances),
-        blend: Arc::clone(&instances),
-        add: instances,
+        opaque: Arc::from([instance]),
+        blend: Arc::from([instance]),
+        add: Arc::from([instance; 2]),
+        custom_blends: Arc::from([(custom, 1)]),
         ..default()
     });
     let view = world
@@ -264,6 +269,12 @@ fn particle_activation_uses_one_render_path_per_blend_mode() {
             );
             assert_eq!((native, pack), (!pack_ready, pack_ready), "{effect:?}");
         }
+        // The native queue keeps the custom run, so the pack draws only the additive one.
+        let indices = |effect| buffers.range(effect).map(|range| range.len());
+        assert_eq!(
+            indices(Effect::ParticlesAdditive),
+            indices(Effect::ParticlesTranslucent)
+        );
     }
 }
 

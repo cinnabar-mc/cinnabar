@@ -128,11 +128,10 @@ pub(super) fn link(
         forward!("read-block-target", read_block_target);
         forward!("set-block-mining-target", set_block_mining_target, point: Option<gameplay::Vector3>);
         forward!("break-blocks", break_blocks, positions: Vec<gameplay::BlockPosition>);
-        forward!("set-packet-delay", set_packet_delay, delay: u32);
-        forward!("read-relayed-position", read_relayed_position);
         forward!("read-camera", read_camera);
         forward!("set-camera-rig", set_camera_rig, rig: Option<gameplay::CameraRig>);
         forward!("request-command", request_command, command: String);
+        forward!("play-sound", play_sound, name: String, volume: f32, pitch: f32);
         forward!("read-frame", read_frame);
         forward!("read-movement", read_movement);
         imports.func_wrap(

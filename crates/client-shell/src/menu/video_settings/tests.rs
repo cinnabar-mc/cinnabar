@@ -283,6 +283,48 @@ fn wait_for_save(app: &mut App) {
 }
 
 #[test]
+fn a_failed_video_tuple_retries_without_another_edit() {
+    let root = ConfigRoot::new();
+    let mut menu = root.menu();
+    menu.display.gui_scale_offset = 1;
+    let settings = menu.video_preferences();
+    let mut first = true;
+    menu.display.video_settings_writer = Some(
+        writer::Writer::new(move |_| {
+            if std::mem::take(&mut first) {
+                Err("storage unavailable".to_owned())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap(),
+    );
+    let mut app = App::new();
+    app.insert_resource(menu)
+        .add_systems(Update, persist_video_settings);
+    test_time::eventually("video save failed", || {
+        app.update();
+        app.world()
+            .resource::<MenuRuntime>()
+            .display
+            .failed_video_settings_save
+            .is_some()
+    });
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .display
+        .failed_video_settings_save = Some((settings, Instant::now()));
+    test_time::eventually("video save retried", || {
+        app.update();
+        app.world()
+            .resource::<MenuRuntime>()
+            .display
+            .last_saved_video_settings
+            == settings
+    });
+}
+
+#[test]
 fn a_pending_video_write_can_return_to_the_last_saved_value() {
     use std::{sync::mpsc, time::Duration};
 

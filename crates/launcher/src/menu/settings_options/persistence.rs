@@ -4,7 +4,9 @@ pub mod writer;
 
 use super::{
     SettingId,
+    control_bindings::decode_control,
     favorites::{Favorite, Favorites},
+    keybindings::row_accepts,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,7 +17,7 @@ use std::{
 
 use super::{SETTINGS_OPTIONS, SettingsOptions};
 
-const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+pub(super) const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 pub const SETTINGS_FILE: &str = "settings.json";
 /// Version written with the current settings format.
 pub const SETTINGS_SCHEMA: u32 = 4;
@@ -98,8 +100,14 @@ impl SettingsOptions {
         }
         validated.graphics_api_revision = saved.graphics_api_revision;
         validated.keys = saved.keys;
+        // A refused control returns its row to the default and keeps the rest of the layout.
+        validated.keys.retain(|name, code| {
+            decode_control(*code).is_none_or(|control| row_accepts(name, control))
+        });
         validated.server_list = saved.server_list;
         validated.set_touch_layout(saved.touch_layout);
+        saved.touch_profiles.validate();
+        validated.touch_profiles = saved.touch_profiles;
         if let Some(slots) = saved.emote_slots {
             validated.set_emote_slots(slots);
         }
@@ -111,6 +119,16 @@ impl SettingsOptions {
 
     /// Saves edits to the open profile. To back it up, copy the profile and Favorites directories.
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.save_profile(path, false)
+    }
+
+    /// Unlike a routine save, an import must leave the old profile intact on any error.
+    pub fn save_import(&self, path: &Path) -> io::Result<()> {
+        self.save_profile(path, true)
+    }
+
+    /// Routine edits can still reach disk while a separate favorites file needs repair.
+    fn save_profile(&self, path: &Path, require_favorites: bool) -> io::Result<()> {
         let mut profile = self.clone();
         profile.favorites = Default::default();
         let bytes = profile_bytes(&profile)?;
@@ -123,6 +141,9 @@ impl SettingsOptions {
             .as_ref()
             .map_err(|error| io::Error::new(error.kind(), error.to_string()))
             .and_then(|_| self.save_favorites(path));
+        if require_favorites && pins.is_err() {
+            return pins;
+        }
         replace(path, &bytes)?;
         pins
     }
@@ -164,7 +185,8 @@ fn stored_favorites(names: BTreeSet<String>) -> Favorites {
     choices.into()
 }
 
-fn profile_bytes(profile: &impl serde::Serialize) -> io::Result<Vec<u8>> {
+/// Encodes a profile within the size the reader accepts, compactly only when it must.
+pub(super) fn profile_bytes(profile: &impl serde::Serialize) -> io::Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(profile).map_err(io::Error::other)?;
     if bytes.len() as u64 > MAX_SETTINGS_BYTES {
         bytes = serde_json::to_vec(profile).map_err(io::Error::other)?;

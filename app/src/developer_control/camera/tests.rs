@@ -1,4 +1,6 @@
-use client_presentation::camera::{CameraSettingsAuthority, ServerCameraView, motion_blur};
+use client_presentation::camera::{
+    CameraSettingsAuthority, PITCH_LIMIT, ServerCameraView, motion_blur,
+};
 use developer_control::camera::{Easing, Keyframe};
 use render_scene::CameraMotionBlur;
 use std::time::Duration;
@@ -37,6 +39,24 @@ fn realtime_routes_follow_real_time_across_a_clamped_game_frame() {
         32.
     );
     assert_eq!(app.world().resource::<ScriptedCamera>().elapsed, 2.);
+}
+
+/// Keyframes film at any pitch; only the player's own view is limited.
+#[test]
+fn scripted_camera_films_past_the_player_pitch_limit() {
+    let pitch = PITCH_LIMIT.to_degrees() + 30.0;
+    let path = CameraPath {
+        keyframes: vec![Keyframe {
+            pitch,
+            ..frame(0., 0.)
+        }],
+        easing: Easing::Linear,
+        looping: false,
+        hide_hand: false,
+    };
+    let (app, camera) = app(path);
+    let filmed = app.world().get::<Transform>(camera).unwrap().rotation;
+    assert!(filmed.abs_diff_eq(bedrock_camera_rotation(0.0, pitch), 1e-5));
 }
 
 /// The body is drawn while the path runs, but `perspective`, which feeds server-observable state such
@@ -237,7 +257,10 @@ fn scripted_pose_survives_late_actor_camera_effects() {
         hand: ResMut<FirstPersonHandMotion>,
         shake: ResMut<actor_effects::PresentedDamageShake>,
         server: Res<ServerCameraView>,
-        cameras: Query<&mut Transform, With<FlyCamera>>,
+        cameras: Query<
+            (&mut Transform, &mut render_scene::CameraPositionRemainder),
+            With<FlyCamera>,
+        >,
     ) {
         actor_effects::apply_actor_damage_camera_rotation(
             settings, hand, shake, None, None, server, None, 0.0, 0.0, cameras,
@@ -278,4 +301,55 @@ fn scripted_pose_survives_late_actor_camera_effects() {
         pose.rotation
             .abs_diff_eq(bedrock_camera_rotation(10.0, 0.0), 1e-6)
     );
+}
+
+/// The camera a player stands behind keeps what rounding took from its position. A script that asks
+/// for that very rounded position films from there, not from the player's exact eye.
+#[test]
+fn a_scripted_pose_keeps_nothing_of_the_player_camera_it_replaces() {
+    use bevy::math::DVec3;
+    use client_presentation::camera::CameraAim;
+    use render_scene::CameraPositionRemainder;
+
+    #[derive(Resource, Default)]
+    struct Read(Vec<(DVec3, Quat)>);
+
+    fn read(
+        cameras: Query<(&Transform, &CameraPositionRemainder, &CameraAim), With<FlyCamera>>,
+        mut seen: ResMut<Read>,
+    ) {
+        let (transform, remainder, aim) = cameras.single().unwrap();
+        let exact = remainder.exact(transform.translation);
+        seen.0.push((exact, aim.along(transform.rotation)));
+    }
+
+    let path = CameraPath {
+        keyframes: vec![frame(0., 150_000.), frame(10., 150_000.)],
+        easing: Easing::Linear,
+        looping: false,
+        hide_hand: false,
+    };
+    let (mut app, _) = app(path);
+    crate::game_frame::configure_client_frame_schedule(&mut app);
+    let player_camera = |mut camera: Single<PlacedCamera, With<FlyCamera>>| {
+        let exact = DVec3::new(150_000.004, 64.0, 0.0);
+        let pose = Transform::from_translation(exact.as_vec3());
+        camera.place(pose, exact, Quat::from_rotation_y(0.002));
+    };
+    app.init_resource::<Read>().add_systems(
+        Update,
+        (
+            player_camera.in_set(ClientFrameSet::Camera),
+            read.in_set(ClientFrameSet::Interaction),
+            player_camera
+                .in_set(client_presentation::camera::actor_effects::ActorCameraEffects)
+                .after(ClientFrameSet::ActorPreparation)
+                .before(ClientFrameSet::UiPreparation),
+            read.in_set(ClientFrameSet::ActorPublication),
+        ),
+    );
+    advance(&mut app, 0.5);
+    let look = bedrock_camera_rotation(frame(0., 150_000.).yaw, 0.0);
+    let scripted = (DVec3::new(150_000.0, 64.0, 0.0), look);
+    assert_eq!(app.world().resource::<Read>().0, [scripted; 2]);
 }

@@ -121,6 +121,40 @@ fn motion_blur_reprojection_is_independent_of_the_world_origin() {
     }
 }
 
+/// Far from the origin a slow camera's 32-bit position stands still while its projection moves the
+/// eye. It blurs as it does beside the origin, and zooming alone still does not blur.
+#[test]
+fn an_eye_moving_within_one_rounded_position_blurs_as_it_does_beside_the_origin() {
+    let camera = |fov: f32, position: Vec3, remainder: Vec3| {
+        let lens = glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, 2.0, 0.1);
+        CameraHistory::new(
+            lens * Mat4::from_translation(-remainder),
+            Mat4::from_translation(position),
+            UVec4::new(0, 0, 640, 320),
+            0,
+        )
+    };
+    let step = Vec3::new(0.001, 0.0, -0.002);
+    let near =
+        camera(1.2, Vec3::ZERO, Vec3::ZERO).advance(camera(1.2, step, Vec3::ZERO), settings());
+    assert!(near.strength.x > 0.0);
+    let far = Vec3::new(150_000.0, 64.0, -150_000.0);
+    let remainder = Vec3::new(0.003, 0.0, -0.002);
+    let mut previous = camera(1.2, far, remainder);
+    let moved = previous.advance(camera(1.2, far, remainder + step), settings());
+    assert_eq!(moved.strength, near.strength);
+    let pixel = |exposure: ExposureUniform| {
+        exposure
+            .previous_clip_from_clip
+            .project_point3(Vec3::new(0.1, -0.2, 0.05))
+    };
+    assert!(pixel(moved).abs_diff_eq(pixel(near), 1.0e-6));
+    for fov in [1.2, 1.1] {
+        let standing = previous.advance(camera(fov, far, remainder + step), settings());
+        assert_eq!(standing.strength.x, 0.0, "field of view {fov}");
+    }
+}
+
 #[test]
 fn camera_followed_actor_has_zero_translation_exposure_while_world_geometry_moves() {
     let clip_from_view =

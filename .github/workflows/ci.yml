@@ -117,6 +117,8 @@ jobs:
           def standalone_doc(name):
               """Accept only standalone contributor docs outside runtime and architecture inputs."""
               path = PurePosixPath(name)
+              if name == "docs/roadmap.md":  # The architecture check validates it.
+                  return False
               return name in {"README.md", "AGENTS.md", "LICENSE", "THIRD_PARTY_NOTICES.md"} or (
                   str(path.parent) in {"docs", "docs/agents", "docs/reviews"} and path.suffix == ".md"
               )

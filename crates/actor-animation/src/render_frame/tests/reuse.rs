@@ -67,13 +67,35 @@ fn every_consumer_of_a_frame_shares_one_sample() {
     assert!(matches!(body.render, Cow::Owned(_)), "sampled this frame");
     let remaining = first.remaining_ops();
     for _ in 0..3 {
-        assert!(Arc::ptr_eq(&body, &first.layers_with_skin(1).unwrap()));
+        assert!(std::ptr::eq(&*body, &*first.layers_with_skin(1).unwrap()));
     }
     assert_eq!(first.remaining_ops(), remaining);
     let mut later = frame(0.75);
     let later = later.layers_with_skin(1).unwrap();
-    assert!(!Arc::ptr_eq(&body, &later));
+    assert!(!std::ptr::eq(&*body, &*later));
     assert_ne!(later.render[1].color, body.render[1].color);
+}
+
+/// A crowd that only draws completed ticks shares its layers without an allocation per actor.
+#[test]
+fn completed_layers_are_shared_without_allocating() {
+    let (store, _) = fixture();
+    let rig = store.get(1).unwrap();
+    let completed = ActorRenderLayers {
+        render: Cow::Borrowed(rig.render),
+        visibility: rig.visibility,
+        skin: Cow::Borrowed(rig.skin_layers),
+        held_item_scale: rig.held_item_scale,
+        head_rotation: None,
+    };
+    let ((first, second), allocated) = test_alloc::measure(|| {
+        let first = SharedRenderLayers::from(completed);
+        let second = first.clone();
+        (first, second)
+    });
+    assert_eq!(allocated, test_alloc::Allocations::default());
+    assert!(!first.render.is_empty());
+    assert!(std::ptr::eq(first.render.as_ptr(), second.render.as_ptr()));
 }
 
 #[test]

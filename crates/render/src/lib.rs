@@ -96,7 +96,7 @@ mod render_bounds;
 mod render_scale;
 mod strict_webgpu;
 pub use render_scale::{
-    RenderScaleOutput, RenderScaleReserve, RenderScaleSharpen, RenderScaleSystems,
+    RenderScaleOutput, RenderScaleReserve, RenderScaleSystems, RenderScaleUpscaling,
 };
 
 mod runtime_profile_phases;
@@ -123,7 +123,7 @@ pub use self::shaderpack::geometry::{
 #[path = "../tests/it/support/shader_source.rs"]
 mod shader_source;
 mod shaderpack;
-pub use self::shaderpack::ShaderPackRenderPlugin;
+pub use self::shaderpack::{ShaderPackRenderPlugin, validate_shader_pack_device};
 mod surface_capabilities;
 mod surface_lifecycle;
 mod swap_chain;
@@ -135,6 +135,8 @@ mod upload_allocation_tests;
 mod upload_staging;
 
 mod viewmodel_render;
+mod world_projection;
+pub use world_projection::ExactCameraPositionPlugin;
 
 pub use hand_rig_render::HandRigRenderPlugin;
 pub use particle_render::ParticleRenderPlugin;

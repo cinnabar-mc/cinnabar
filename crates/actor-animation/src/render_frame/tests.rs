@@ -65,7 +65,7 @@ fn authored_state(store: &ActorAnimationStore) -> String {
     let state = store.rigs.values().next().unwrap();
     format!(
         "{:?}",
-        (&state.variables, &state.controllers, &state.clip_clocks)
+        (&state.variables, &state.controllers, &state.clips.clocks)
     )
 }
 

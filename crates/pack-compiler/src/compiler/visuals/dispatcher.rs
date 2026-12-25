@@ -89,6 +89,7 @@ struct VisualCompiler {
     flower_pot_soil: Option<u32>,
     chorus_plant_templates: BTreeMap<[u32; 6], u32>,
     speleothem_templates: BTreeMap<u32, u32>,
+    icicle_templates: BTreeMap<super::icicle::TemplateKey, u32>,
     vine_stem_templates: BTreeMap<([u32; 2], u32), u32>,
     diode_torches: super::diode::TorchMaterials,
     diode_templates: BTreeMap<super::diode::TemplateKey, u32>,
@@ -548,6 +549,15 @@ impl VisualCompiler {
             record,
             inputs,
             &mut self.speleothem_templates,
+            &mut ModelStorage {
+                templates: &mut self.model_templates,
+                quads: &mut self.model_quads,
+            },
+        ));
+        ordered_rule!(super::icicle::compile_rule(
+            record,
+            inputs,
+            &mut self.icicle_templates,
             &mut ModelStorage {
                 templates: &mut self.model_templates,
                 quads: &mut self.model_quads,

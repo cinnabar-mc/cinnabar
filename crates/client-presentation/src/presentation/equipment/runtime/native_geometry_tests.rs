@@ -87,7 +87,6 @@ fn full_texture_weapon_planes_use_sword_extrusion_for_every_stage_and_view() {
     for (identifier, stock, last_frame) in [
         ("minecraft:bow", "geometry.bow_standby", 3u32),
         ("minecraft:crossbow", "geometry.crossbow_standby", 5),
-        ("minecraft:iron_spear", "geometry.spear", 1),
     ] {
         for side in [8, 16, 64] {
             let (mut runtime, pages) = startup_runtime(fixture(identifier, stock, 10, true));

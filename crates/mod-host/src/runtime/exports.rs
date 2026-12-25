@@ -5,9 +5,10 @@ use super::{State, player_mod};
 use crate::{DataSource, ModEvent};
 use anyhow::{Context, Result, bail};
 use wasmtime::{
-    Store,
+    Engine, Store,
     component::{
-        ComponentNamedList, Instance, InstancePre, Lift, Lower, TypedFunc, types::ComponentItem,
+        Component, ComponentNamedList, Instance, InstancePre, Lift, Lower, TypedFunc,
+        types::ComponentItem,
     },
 };
 
@@ -17,6 +18,16 @@ type Row = Option<(String, u32)>;
 type KeyParams = (String, Option<player_mod::GuestStack>, Row);
 const INIT: &str = "init";
 const FRAME: &str = "frame";
+
+/// Whether `component` exports `init` and `frame` with the signatures every ordinary mod has, read
+/// from its types without linking it.
+pub(crate) fn has_required(engine: &Engine, component: &Component) -> bool {
+    let exports = component.component_type();
+    [INIT, FRAME].iter().all(|name| {
+        matches!(exports.get_export(engine, name), Some(ComponentItem::ComponentFunc(func))
+            if func.params().next().is_none() && func.results().next().is_none())
+    })
+}
 
 /// Defines the optional callback signatures once for admission and live instances.
 macro_rules! event_callbacks {
@@ -72,6 +83,7 @@ pub(super) struct Exports {
     filter: Option<TypedFunc<(super::ActionFrame,), (super::ActionVerdict,)>>,
     sound_handler: Option<Handler<crate::SoundContext>>,
     teleport_handler: Option<Handler<crate::TeleportContext>>,
+    chat_send_handler: Option<Handler<crate::ChatSendContext>>,
 }
 
 impl Exports {
@@ -84,6 +96,11 @@ impl Exports {
         check_result::<(crate::TeleportContext,), (crate::TeleportContext,)>(
             pre,
             "handle-teleport",
+            false,
+        )?;
+        check_result::<(crate::ChatSendContext,), (crate::ChatSendContext,)>(
+            pre,
+            "handle-chat-send",
             false,
         )?;
         check_result::<(super::ActionFrame,), (super::ActionVerdict,)>(pre, "filter-actions", false)
@@ -109,6 +126,7 @@ impl Exports {
                 filter: typed(store, instance, "filter-actions")?,
                 sound_handler: typed(store, instance, "handle-sound")?,
                 teleport_handler: typed(store, instance, "handle-teleport")?,
+                chat_send_handler: typed(store, instance, "handle-chat-send")?,
             },
         ))
     }
@@ -121,6 +139,11 @@ impl Exports {
     /// Whether this component explicitly exports `handle-teleport`.
     pub(super) fn has_teleport_handler(&self) -> bool {
         self.teleport_handler.is_some()
+    }
+
+    /// Whether this component explicitly exports `handle-chat-send`.
+    pub(super) fn has_chat_send_handler(&self) -> bool {
+        self.chat_send_handler.is_some()
     }
 
     /// Calls `handle-sound` without publishing ordinary frame output.
@@ -143,6 +166,20 @@ impl Exports {
             store,
             ctx,
             "handle-teleport",
+        )
+    }
+
+    /// Calls `handle-chat-send` without publishing ordinary frame output.
+    pub(super) fn handle_chat_send(
+        &self,
+        store: &mut Store<State>,
+        ctx: crate::ChatSendContext,
+    ) -> Result<crate::ChatSendContext> {
+        call_handler(
+            self.chat_send_handler.as_ref(),
+            store,
+            ctx,
+            "handle-chat-send",
         )
     }
 
@@ -195,7 +232,10 @@ impl Exports {
 
     /// A shared decision store must remain available for immediate native decisions.
     pub(super) fn requires_synchronous_frames(&self) -> bool {
-        self.has_filter() || self.has_sound_handler() || self.has_teleport_handler()
+        self.has_filter()
+            || self.has_sound_handler()
+            || self.has_teleport_handler()
+            || self.has_chat_send_handler()
     }
 
     pub(super) fn event(&self, store: &mut Store<State>, event: &ModEvent) -> Result<()> {
@@ -304,7 +344,8 @@ where
         .transpose()
 }
 
-/// Calls one exported handler and finishes it before its returned context is used.
+/// Calls one exported handler and finishes it before its returned context is used. Errors name
+/// the handler.
 fn call_handler<
     C: wasmtime::component::Lower + wasmtime::component::Lift + Send + Sync + 'static,
 >(
@@ -314,7 +355,9 @@ fn call_handler<
     name: &str,
 ) -> Result<C> {
     let handler = handler.with_context(|| format!("component lacks {name}"))?;
-    let (returned,) = crate::execution::complete(handler.call_async(&mut *store, (ctx,)))?;
-    crate::execution::complete(handler.post_return_async(store))?;
+    let failed = || format!("{name} failed");
+    let (returned,) =
+        crate::execution::complete(handler.call_async(&mut *store, (ctx,))).with_context(failed)?;
+    crate::execution::complete(handler.post_return_async(store)).with_context(failed)?;
     Ok(returned)
 }

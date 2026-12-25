@@ -3,10 +3,12 @@ package launcher
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
@@ -60,6 +62,7 @@ func TestConnectAndSessionTargetMapTargetsToProxySyntax(t *testing.T) {
 		{control.TargetServer, "nethernet/http/[::1]:19132", "nethernet/http/[::1]:19132"},
 		{control.TargetRealm, "12345", "realm_id/12345"},
 		{control.TargetFriend, "2535428000000000", "friend_xuid/2535428000000000"},
+		{control.TargetLAN, "12345", "lan/12345"},
 	} {
 		if err := f.service.Connect(context.Background(), test.kind, test.value); err != nil {
 			t.Fatalf("Connect(%s, %q) = %v", test.kind, test.value, err)
@@ -85,7 +88,8 @@ func TestConnectRejectsMalformedTargetsWithoutChangingSelection(t *testing.T) {
 		{control.TargetServer, "nethernet/jsonrpc/1234567890:19132"},
 		{control.TargetServer, "nethernet/http/play.example.net"},
 		{control.TargetServer, "nethernet/http/play.example.net:0"},
-		{control.TargetRealm, "abc"}, {control.TargetFriend, "gamertag"}, {"other", "x"},
+		{control.TargetRealm, "abc"}, {control.TargetFriend, "gamertag"}, {control.TargetLAN, "0"},
+		{control.TargetLAN, "host:19132"}, {"other", "x"},
 	} {
 		if err := f.service.Connect(context.Background(), test.kind, test.value); !errors.Is(err, control.ErrInvalidTarget) {
 			t.Fatalf("Connect(%s, %q) = %v, want invalid target", test.kind, test.value, err)
@@ -93,6 +97,17 @@ func TestConnectRejectsMalformedTargetsWithoutChangingSelection(t *testing.T) {
 	}
 	if got, _ := f.selector.Target(); got != "keep.example:1" {
 		t.Fatalf("selection changed to %q", got)
+	}
+}
+
+// A LAN world joins without a Microsoft account, as addressed servers do.
+func TestConnectSelectsLANWorldsSignedOut(t *testing.T) {
+	f := newFixture(t, nil)
+	if err := f.service.Connect(context.Background(), control.TargetLAN, "12345"); err != nil {
+		t.Fatalf("Connect(lan) signed out = %v", err)
+	}
+	if got, _ := f.selector.Target(); got != "lan/12345" {
+		t.Fatalf("selected %q, want lan/12345", got)
 	}
 }
 
@@ -358,5 +373,52 @@ func TestProfileCarriesTheRenderedAvatar(t *testing.T) {
 	profile, err = service.Profile(context.Background())
 	if err != nil || !profile.AvatarError || profile.Gamertag != "Steve" {
 		t.Fatalf("failed avatar lost available profile: %+v %v", profile, err)
+	}
+}
+
+type tokenFunc func() (*oauth2.Token, error)
+
+func (f tokenFunc) Token() (*oauth2.Token, error) { return f() }
+
+func TestRejectedSignInReportsFailureUnlessSignedOut(t *testing.T) {
+	for _, signedOut := range []bool{false, true} {
+		path := filepath.Join(t.TempDir(), "token.json")
+		rejected := false
+		source, err := authcache.Source(context.Background(), authcache.Config{
+			Path: path,
+			Request: func(context.Context, io.Writer) (*oauth2.Token, error) {
+				return &oauth2.Token{AccessToken: "x", RefreshToken: "y", Expiry: time.Now().Add(time.Hour)}, nil
+			},
+			Refresh: func(token *oauth2.Token, _ io.Writer) oauth2.TokenSource {
+				return tokenFunc(func() (*oauth2.Token, error) {
+					if rejected {
+						return nil, &oauth2.RetrieveError{ErrorCode: "invalid_grant"}
+					}
+					return token, nil
+				})
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		account := authcache.NewAccount(context.Background(), "", source, nil)
+		t.Cleanup(func() { _ = account.Close() })
+		f := newFixture(t, account)
+		f.service.PublishSignedIn(context.Background())
+		rejected = true
+		if _, err := account.Token(); err == nil {
+			t.Fatal("rejected sign-in still served a token")
+		}
+		want := control.AuthFailed
+		if signedOut {
+			if err := f.service.SignOut(); err != nil {
+				t.Fatal(err)
+			}
+			want = control.AuthSignedOut
+		}
+		f.service.ReportRejectedSignIn(context.Background())
+		if got := f.store.Auth(); got.State != want {
+			t.Fatalf("signed out %v: auth = %+v, want %s", signedOut, got, want)
+		}
 	}
 }

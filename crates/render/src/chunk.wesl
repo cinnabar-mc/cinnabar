@@ -1,6 +1,6 @@
 import render::chunk_records::{chunk_origins, animations, animation_frames, clock};
 
-import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, cube_texture_address, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_ao_shade, material_mask_varyings, material_mask_reference};
+import render::material::{MaterialGpu, materials, positional_material_id, texture_layer, texture_page, cube_texture_address, material_face_is_visible, material_uses_native_leaf_colour, material_uses_overlay_mask, material_uv_flags, material_vertex_shade, material_mask_varyings, material_mask_reference};
 import bevy_render::view::View;
 import render::biome_tint::{blended_biome_tint_gamma, positional_uniform_tint_gamma, uniform_biome_tint_gamma};
 import render::world_projection::{section_camera_offset, camera_offset_clip};
@@ -355,7 +355,8 @@ fn cube_quad(instance_index: u32, metadata_index: u32) -> CubeQuad {
 
 /// Packed light sample of `corner`: block light in bits 0-3, sky light in bits 4-7, the
 /// ambient-occlusion level in bits 8-10 and the emitting-face flag in bit 11. Model samples
-/// may add a shade face in bits 12-14 (see `model_shade_normal`).
+/// may add a shade face in bits 12-14 (see `model_shade_normal`), and those of component blocks
+/// hold darkness in bits 8-15 instead (see `model_ambient_occlusion`).
 fn cube_light_sample(lighting_record_index: u32, corner: u32) -> u32 {
     let lighting_word = geometry_streams[lighting_record_index * 2u + corner / 2u];
     return select(lighting_word & 0xffffu, lighting_word >> 16u, (corner & 1u) != 0u);
@@ -417,7 +418,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     let animation_sample = select_animation_frames_gpu(material);
 
     var out: VertexOutput;
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, camera_offset);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     let uv_flags = material_uv_flags(material.flags, cube.chunk_origin.xyz + vec3<i32>(local_origin));
     let corner_position = quad_position(face, local_position - local_origin);
     out.uv = greedy_uv(face, corner_position, width, height, uv_flags);
@@ -436,7 +437,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     // Retain separate level and AO interpolants: table lookup occurs in the
     // fragment stage, not before interpolating its nonlinear RGB output.
     out.native_light_levels = terrain_light_levels(light_sample);
-    out.native_ao_face = material_ao_shade(ao * dimming, material.ao_exponent);
+    out.native_ao_face = material_vertex_shade(ao, dimming, material.flags, material.ao_exponent);
     out.uniform_tint_gamma = vec4(0.0);
     @if(!OPAQUE_OVERDRAW)
     out.uniform_tint_gamma = uniform_biome_tint_gamma(material.flags & 0x30u, material.flags, out.biome_record);

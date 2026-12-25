@@ -47,6 +47,7 @@ fn open_notification_pressed() -> SemanticInputSnapshot {
             release_reasons: [None; Action::COUNT],
             authority_released: false,
             movement_buttons: Default::default(),
+            touch_steering: false,
         },
     ))
 }

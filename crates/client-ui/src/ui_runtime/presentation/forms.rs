@@ -78,6 +78,8 @@ mod screen_registry;
 pub mod server_pack;
 #[cfg(test)]
 pub mod settings_storage_support_tests;
+#[cfg(test)]
+mod settings_transfer_tests;
 pub mod sign_editor;
 #[cfg(any(test, feature = "test-support"))]
 pub mod snapshot;
@@ -161,6 +163,7 @@ pub(super) struct ScreenStates {
     /// OreUI's artwork, look and motion.
     oreui: oreui::OreUiScreen,
     touch: touch_controls::TouchControls,
+    touch_preview: touch_controls::TouchControls,
 }
 
 /// The pressable cells of one drawn container frame, with the hit regions they came from.
@@ -348,7 +351,11 @@ impl UiPresentationRuntime {
                 .as_ref()
                 .and_then(ui_engine::prepared::take_textures)
                 .as_deref(),
-        );
+        )
+        .with_blank_images(pack.blank_effect_icons.iter().filter_map(|&id| {
+            let path = assets::effect_descriptor(id)?.icon_path?;
+            Some(ui_engine::textures::texture_key(path).to_owned())
+        }));
         tracing::info!(
             layers = pack.ui_layers.len(),
             ui_files = pack.ui_layers.iter().map(Vec::len).sum::<usize>(),
@@ -684,6 +691,7 @@ impl UiPresentationRuntime {
             oreui_slider_tracks,
             ..FrameProjections::default()
         };
+        self.gui_models.npc_portrait.placed = None;
         self.screens.mod_ui.begin_mod_screens_frame();
         self.screens.touch.begin_frame();
     }

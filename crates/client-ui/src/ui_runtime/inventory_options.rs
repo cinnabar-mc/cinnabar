@@ -1,6 +1,7 @@
 //! Inventory controllers retain snapshots and save whole tuples through the bounded queue.
 
 use inventory::{InventoryContext, InventoryController, inventory_ledger::InventoryGestureError};
+use launcher::menu::settings_options::SettingId;
 use protocol::{InventoryLayout, InventoryRightTab, InventoryTab, PlayerGameMode, WindowKind};
 use ui_screens::container_actions::{SEARCH_TAB, inventory_tab, inventory_tab_ui};
 
@@ -34,11 +35,16 @@ impl UiRuntime {
                             .observes_window(player.inventory.ledger().storage_generation())
                 })
                 .unwrap_or_else(|| {
-                    InventoryController::new(
-                        player.inventory.inventory_options(),
-                        context,
-                        player.facts.player_game_mode() == Some(PlayerGameMode::Creative),
-                    )
+                    let options = player.inventory.inventory_options();
+                    let creative =
+                        player.facts.player_game_mode() == Some(PlayerGameMode::Creative);
+                    if context == InventoryContext::Personal
+                        && self.control_settings.value(SettingId::OpenPlainInventory) != 0
+                    {
+                        InventoryController::plain_personal(options, creative)
+                    } else {
+                        InventoryController::new(options, context, creative)
+                    }
                 }),
         )
     }
@@ -132,12 +138,12 @@ impl UiRuntime {
         {
             return Err(InventoryGestureError::InvalidRequest);
         }
-        if controller.layout() == layout {
-            return Ok(0);
-        }
         let result =
             self.change_inventory_options(player, true, |controller| controller.set_layout(layout));
-        if result.is_ok() && layout == InventoryLayout::InventoryOnly {
+        if result.is_ok()
+            && layout == InventoryLayout::InventoryOnly
+            && controller.layout() != layout
+        {
             self.session.screen.search_focused = false;
         }
         result

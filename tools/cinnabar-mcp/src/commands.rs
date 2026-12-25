@@ -8,7 +8,8 @@ use std::{
 use developer_control::{
     camera::CameraPath,
     protocol::{
-        Command, Condition, GlobalPackAction, InputCommand, RecordSettings, SignInFixtureState,
+        Command, Condition, GlobalPackAction, InputCommand, LookAt, RecordSettings,
+        SignInFixtureState,
     },
 };
 use serde_json::{Value, json};
@@ -135,6 +136,10 @@ pub fn command(
             let Crash { kind } = parse(arguments, "crash")?;
             (Command::Crash { kind }, CALL_TIMEOUT)
         }
+        "look_at" => (
+            Command::LookAt(parse::<LookAt>(arguments, "look_at")?),
+            CALL_TIMEOUT,
+        ),
         "state" => (Command::State, CALL_TIMEOUT),
         "sign_in_fixture" => {
             #[derive(serde::Deserialize)]

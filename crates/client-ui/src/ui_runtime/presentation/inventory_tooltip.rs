@@ -13,6 +13,9 @@ mod equipment;
 mod fireworks;
 
 const NAME_COLOR: [u8; 4] = [255, 255, 255, 255];
+const BUNDLE_ITEM_COLOR: [u8; 4] = [200, 200, 200, 255];
+/// The fallback colour of the `§a` (green) format code, for vanilla's green selected cell.
+const SELECTED_BUNDLE_ITEM_COLOR: [u8; 4] = [85, 255, 85, 255];
 const ENCHANT_COLOR: [u8; 4] = [170, 170, 170, 255];
 const LORE_COLOR: [u8; 4] = [170, 0, 170, 255];
 /// The fallback colour of the `§9` (blue) format code.
@@ -168,6 +171,27 @@ pub(super) fn group_heading(name: &str) -> TooltipLine {
         text: format!("{name}§r"),
         color: NAME_COLOR,
     }
+}
+
+/// One line per stack the tooltip of `bundle` shows, newest first, marking the one in cell
+/// `selected`. `name` is the display name of a stack.
+pub(super) fn bundle_lines(
+    ledger: &PlayerInventoryLedger,
+    bundle: &NetworkItemStack,
+    selected: Option<usize>,
+    name: impl Fn(&NetworkItemStack) -> String,
+) -> Vec<TooltipLine> {
+    ledger
+        .bundle_tooltip(bundle)
+        .map(|(cell, stack)| TooltipLine {
+            text: format!("{}x {}", stack.count, name(stack)),
+            color: if selected == Some(cell) {
+                SELECTED_BUNDLE_ITEM_COLOR
+            } else {
+                BUNDLE_ITEM_COLOR
+            },
+        })
+        .collect()
 }
 
 /// The tooltip for one stack. A server-stated name wins over the item's own.

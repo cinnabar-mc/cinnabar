@@ -186,3 +186,52 @@ fn gamepad_cannot_be_selected_as_manual_preference() {
     assert!(!router.set_preferred_input_mode(Some(InputMode::GamePad)));
     assert_eq!(router.preferred_input_mode(), Some(InputMode::Touch));
 }
+
+#[test]
+fn lifting_the_last_finger_keeps_touch_until_physical_input() {
+    let keyboard = DeviceFrame {
+        keyboard_mouse: Some(KeyboardMouseFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        }),
+        ..DeviceFrame::default()
+    };
+    let gamepad = DeviceFrame {
+        controllers: vec![ControllerFrame {
+            activity_sequence: 1,
+            ..Default::default()
+        }],
+        ..DeviceFrame::default()
+    };
+    for mut devices in [keyboard, gamepad] {
+        let mut router = SemanticInputRouter::default();
+        router
+            .route(DeviceFrame {
+                touches: attack_touch(1, 2, false).touches,
+                ..devices.clone()
+            })
+            .unwrap();
+        assert_eq!(router.finalize().unwrap().input_mode, InputMode::Touch);
+
+        for context in [
+            InputContext::Gameplay,
+            InputContext::UiFocused,
+            InputContext::Gameplay,
+        ] {
+            router.set_context(context);
+            router.route(devices.clone()).unwrap();
+            assert_eq!(router.finalize().unwrap().input_mode, InputMode::Touch);
+        }
+        let expected = if let Some(keyboard) = devices.keyboard_mouse.as_mut() {
+            keyboard.activity_sequence = 3;
+            keyboard.mouse_motion = [1.0, 0.0];
+            InputMode::KeyboardMouse
+        } else {
+            devices.controllers[0].activity_sequence = 3;
+            devices.controllers[0].buttons.push(0);
+            InputMode::GamePad
+        };
+        router.route(devices).unwrap();
+        assert_eq!(router.finalize().unwrap().input_mode, expected);
+    }
+}

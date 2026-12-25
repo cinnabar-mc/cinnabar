@@ -3,11 +3,11 @@
 
 use mod_host::{
     ModGrants,
-    packet_mod::{CompiledPacketMod, Direction, PacketMod, SessionIdentity},
+    packet_mod::{CompiledPacketMod, Direction, PacketLink, PacketMod, SessionIdentity},
 };
 use protocol::{PacketRelay, RelayOutput, RelayPack};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -52,7 +52,50 @@ struct LoaderState {
     selection: Option<PacketModSelection>,
     compiled: Option<Result<Arc<CompiledPacketMod>, String>>,
     generation: u64,
+    /// Identifies the latest program request, so a superseded compilation is discarded.
+    compilation: u64,
     authority: Arc<AtomicBool>,
+    outgoing: Option<Outgoing>,
+}
+
+/// A replaced program that the sessions already started keep running until the next join.
+struct Outgoing {
+    selection: PacketModSelection,
+    id: Option<Arc<str>>,
+}
+
+impl LoaderState {
+    /// Stops the sessions already handed a relay; later ones start under a fresh authority.
+    fn revoke(&mut self) {
+        self.outgoing = None;
+        self.authority.store(false, Ordering::Release);
+        self.authority = Arc::new(AtomicBool::new(self.selection.is_some()));
+    }
+
+    /// Changes what the next session runs while the started sessions keep their program.
+    fn hand_over(
+        &mut self,
+        selection: Option<PacketModSelection>,
+        compiled: Option<Arc<CompiledPacketMod>>,
+    ) -> Option<Arc<CompiledPacketMod>> {
+        self.compilation += 1;
+        let replaced = std::mem::replace(&mut self.selection, selection);
+        let retired = std::mem::replace(&mut self.compiled, compiled.map(Ok)).and_then(Result::ok);
+        if self.outgoing.is_none() {
+            self.outgoing = replaced.map(|selection| Outgoing {
+                selection,
+                id: retired
+                    .as_ref()
+                    .and_then(|program| program.id())
+                    .map(Arc::from),
+            });
+        }
+        if self.outgoing.is_none() {
+            // No session runs, and the authority may still be the one an empty selection denied.
+            self.revoke();
+        }
+        retired
+    }
 }
 
 impl PacketModLoader {
@@ -72,17 +115,23 @@ impl PacketModLoader {
         if state.selection == selection {
             return None;
         }
-        state.authority.store(false, Ordering::Release);
-        state.authority = Arc::new(AtomicBool::new(selection.is_some()));
-        state.generation += 1;
         state.selection.clone_from(&selection);
+        state.revoke();
+        state.generation += 1;
+        state.compilation += 1;
         let retired = state.compiled.take().and_then(Result::ok);
         self.inner.ready.notify_all();
         let Some(selection) = selection else {
             return retired;
         };
-        let generation = state.generation;
+        let compilation = state.compilation;
         drop(state);
+        self.compile(selection, compilation);
+        retired
+    }
+
+    /// Compiles `selection` on a background thread and keeps the result unless superseded.
+    fn compile(&self, selection: PacketModSelection, compilation: u64) {
         let loader = self.clone();
         let compile = move || {
             let result = CompiledPacketMod::load(&selection.path, &selection.grants)
@@ -96,7 +145,7 @@ impl PacketModLoader {
                 );
             }
             let mut state = loader.state();
-            if state.generation == generation {
+            if state.compilation == compilation {
                 state.compiled = Some(result);
                 loader.inner.ready.notify_all();
             }
@@ -107,12 +156,14 @@ impl PacketModLoader {
         {
             tracing::warn!(%error, "packet mod compile thread unavailable");
         }
-        retired
     }
 
     /// A relay for one new session, or `None` when no packet mod is selected.
     pub fn session_relay(&self) -> Option<Arc<dyn PacketRelay>> {
-        let state = self.state();
+        let mut state = self.state();
+        if state.outgoing.is_some() {
+            self.end_sessions(&mut state);
+        }
         state.selection.as_ref()?;
         let relay =
             PacketModRelay::spawn(self.clone(), state.generation, Arc::clone(&state.authority));
@@ -137,28 +188,74 @@ impl PacketModLoader {
         compiled: Arc<CompiledPacketMod>,
     ) -> Option<Arc<CompiledPacketMod>> {
         let mut state = self.state();
-        state.authority.store(false, Ordering::Release);
-        state.authority = Arc::new(AtomicBool::new(true));
-        state.generation += 1;
         state.selection = Some(selection);
+        state.revoke();
+        state.generation += 1;
+        state.compilation += 1;
         let retired = state.compiled.replace(Ok(compiled)).and_then(Result::ok);
         self.inner.ready.notify_all();
         retired
     }
 
+    /// Publishes what the next session runs, as [`Self::select_prepared`] does, while the sessions
+    /// already started keep the replaced program until they end or [`Self::end_outgoing`] stops
+    /// them.
+    pub fn replace_prepared(
+        &self,
+        next: Option<(PacketModSelection, Arc<CompiledPacketMod>)>,
+    ) -> Option<Arc<CompiledPacketMod>> {
+        let (selection, compiled) = next.unzip();
+        let retired = self.state().hand_over(selection, compiled);
+        self.inner.ready.notify_all();
+        retired
+    }
+
+    /// Compiles `selection`'s current file for the next session, as [`Self::select`] does, while
+    /// the sessions already started keep the replaced program as in [`Self::replace_prepared`].
+    pub fn replace(&self, selection: PacketModSelection) -> Option<Arc<CompiledPacketMod>> {
+        let mut state = self.state();
+        let retired = state.hand_over(Some(selection.clone()), None);
+        let compilation = state.compilation;
+        drop(state);
+        self.compile(selection, compilation);
+        retired
+    }
+
+    /// The source and grants of the replaced program that started sessions still run.
+    pub fn outgoing(&self) -> Option<PacketModSelection> {
+        let state = self.state();
+        let outgoing = state.outgoing.as_ref()?;
+        Some(outgoing.selection.clone())
+    }
+
+    /// Stops the sessions that still run a replaced program.
+    pub fn end_outgoing(&self) {
+        let mut state = self.state();
+        if state.outgoing.is_some() {
+            self.end_sessions(&mut state);
+        }
+    }
+
     /// Stops the mod in the sessions already handed a relay when `disabled` names its ID; their
     /// packets pass through unchanged from then on. The selection, its grants and its compiled
-    /// code stay for the next session. Returns whether the selected mod was named.
+    /// code stay for the next session. Returns whether those sessions' mod was named.
     pub fn revoke_sessions(&self, disabled: impl FnOnce(&str) -> bool) -> bool {
         let mut state = self.state();
-        let Some(Ok(compiled)) = &state.compiled else {
-            return false;
+        let id = match (&state.outgoing, &state.compiled) {
+            (Some(outgoing), _) => outgoing.id.as_deref(),
+            (None, Some(Ok(compiled))) => compiled.id(),
+            _ => None,
         };
-        if !compiled.id().is_some_and(disabled) {
+        if !id.is_some_and(disabled) {
             return false;
         }
-        state.authority.store(false, Ordering::Release);
-        state.authority = Arc::new(AtomicBool::new(true));
+        self.end_sessions(&mut state);
+        true
+    }
+
+    /// Revokes the sessions already started, with their native frames and panel.
+    fn end_sessions(&self, state: &mut LoaderState) {
+        state.revoke();
         let frames = std::mem::take(
             &mut *self
                 .inner
@@ -182,13 +279,28 @@ impl PacketModLoader {
                 panel.deactivate();
             }
         }
-        true
+    }
+
+    /// The selected program's exchange with its ordinary guest, if both come from the same bytes
+    /// of the component at `path`.
+    pub fn link(&self, path: &Path, source: [u8; 32]) -> Option<Arc<PacketLink>> {
+        let state = self.state();
+        let selected = state
+            .selection
+            .as_ref()
+            .is_some_and(|selection| selection.path == path);
+        match &state.compiled {
+            Some(Ok(compiled)) if selected && compiled.source_digest() == source => {
+                Some(Arc::clone(compiled.link()))
+            }
+            _ => None,
+        }
     }
 
     /// Waits up to `wait` for the selected packet mod's compiled code.
     fn compiled(&self, wait: Duration, generation: u64) -> Option<Arc<CompiledPacketMod>> {
         let state = self.state();
-        let (state, _) = self
+        let (mut state, _) = self
             .inner
             .ready
             .wait_timeout_while(state, wait, |state| {
@@ -200,10 +312,12 @@ impl PacketModLoader {
         if state.generation != generation {
             return None;
         }
-        match &state.compiled {
-            Some(Ok(compiled)) => Some(Arc::clone(compiled)),
-            _ => None,
-        }
+        let compiled = match &state.compiled {
+            Some(Ok(compiled)) => Arc::clone(compiled),
+            _ => return None,
+        };
+        state.outgoing = None;
+        Some(compiled)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, LoaderState> {

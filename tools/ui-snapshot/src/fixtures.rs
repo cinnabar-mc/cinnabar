@@ -18,6 +18,7 @@ mod replays;
 mod roster;
 mod server_forms;
 mod settings_screens;
+mod settings_transfer;
 pub use settings_screens::settings;
 mod shader_options;
 mod shader_pack;
@@ -134,9 +135,11 @@ pub enum Fixture {
     /// Retained Add Server focus after a simulated keyboard reduces the visible height.
     #[cfg(feature = "test-support")]
     MenuKeyboard,
-    /// A damaged stack picked up from the survival inventory.
+    /// A damaged stack picked up from the survival inventory by the mouse or a controller.
     #[cfg(feature = "test-support")]
-    CursorDurability,
+    CursorDurability {
+        controller: bool,
+    },
     /// Survival recipe-book inputs admitted by the inventory session and wire decoder.
     #[cfg(feature = "test-support")]
     CraftOverlap {
@@ -172,6 +175,7 @@ pub fn states() -> impl Iterator<Item = &'static State> {
         .chain(shader_pack::STATES)
         .chain(audio_output::STATES)
         .chain(social_settings::STATES)
+        .chain(settings_transfer::STATES)
         .chain(settings_screens::SEARCH_STATES)
         .chain(settings_screens::FAR_TERRAIN_STATES)
         .chain(settings_screens::WORLD_STATES)

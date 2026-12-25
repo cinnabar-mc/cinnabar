@@ -444,8 +444,8 @@ impl FarTerrainCache {
         }
     }
 
-    /// Applies finished disk work, resolves a sparse world after [`WORLD_PROBE_TIMEOUT`] and
-    /// writes regions whose changes are due.
+    /// Applies finished disk work, retries refused resolutions, resolves a sparse world after
+    /// [`WORLD_PROBE_TIMEOUT`] and writes regions whose changes are due.
     pub fn poll(&mut self, now: Instant) {
         self.poll_budgeted(now, &mut SummaryBudget::default());
     }
@@ -453,14 +453,13 @@ impl FarTerrainCache {
     /// Applies a bounded share of completed disk columns, retaining partial events in order.
     pub fn poll_budgeted(&mut self, now: Instant, budget: &mut SummaryBudget) {
         self.apply_completions(Some(now), budget);
-        if self.intent != ResolutionIntent::Probed && self.namespace.is_none() && !self.resolving {
-            self.start_resolving();
-        }
         if self.namespace.is_none()
             && !self.resolving
-            && self
-                .pending_since
-                .is_some_and(|since| now.saturating_duration_since(since) >= WORLD_PROBE_TIMEOUT)
+            && (self.intent != ResolutionIntent::Probed
+                || self.probes.len() >= WORLD_PROBE_COLUMNS
+                || self.pending_since.is_some_and(|since| {
+                    now.saturating_duration_since(since) >= WORLD_PROBE_TIMEOUT
+                }))
         {
             self.start_resolving();
         }

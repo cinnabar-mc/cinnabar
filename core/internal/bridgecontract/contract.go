@@ -95,6 +95,8 @@ const (
 	RealmCodePrefix = "realm/"
 	// FriendTargetPrefix: Prefix for a friend world target.
 	FriendTargetPrefix = "friend_xuid/"
+	// LANTargetPrefix: Prefix for a LAN world target, followed by its NetherNet network ID.
+	LANTargetPrefix = "lan/"
 	// GatheringTargetPrefix: Prefix for an experience target.
 	GatheringTargetPrefix = "gathering/"
 	// NetherNetTargetPrefix: Prefix for a NetherNet signaling target.
@@ -149,6 +151,8 @@ const (
 	MethodLocalWorld = "local_world.v1"
 	// MethodWorldInvite: Control method for world invite.
 	MethodWorldInvite = "world_invite.v1"
+	// MethodLANWorlds: Control method for LAN worlds.
+	MethodLANWorlds = "lan_worlds.v1"
 	// RPCParseError: Control error code for parse error.
 	RPCParseError = -32700
 	// RPCInvalidRequest: Control error code for invalid request.
@@ -261,6 +265,8 @@ const (
 	DisconnectKeyDeviceClock = "cinnabar.disconnect.deviceClock"
 	// DisconnectKeyLocalWorldOffline: Core disconnect message: The local Bedrock Dedicated Server world cannot be reached without a network connection.
 	DisconnectKeyLocalWorldOffline = "cinnabar.disconnect.localWorldOffline"
+	// DisconnectKeyLoginUnanswered: Core disconnect message: The server accepted the connection but stopped answering before the login finished.
+	DisconnectKeyLoginUnanswered = "cinnabar.disconnect.loginUnanswered"
 	// RelayRefusalResume: A safe relay refusal code; unrecognized codes use the generic refusal. ResumeRefused.
 	RelayRefusalResume = "resume_refused"
 	// RelayRefusalAdmission: A safe relay refusal code; unrecognized codes use the generic refusal. AdmissionRefused.
@@ -343,6 +349,8 @@ const (
 	TargetFriend = "friend"
 	// TargetGathering: Where the next client connection goes. Gathering.
 	TargetGathering = "gathering"
+	// TargetLAN: Where the next client connection goes. Lan.
+	TargetLAN = "lan"
 	// AuthOffline: Sign-in state of the core. Offline.
 	AuthOffline = "offline"
 	// AuthSignedOut: Sign-in state of the core. SignedOut.
@@ -461,6 +469,26 @@ type CinnabarModLibrary struct {
 	Mods []CinnabarModEntry `json:"mods"`
 }
 
+// LANWorld: One world found on the local network, as the Worlds tab lists it.
+type LANWorld struct {
+	// Address: Menu address that joins it, `lan/<network id>`.
+	Address string `json:"address"`
+	// LevelName: World name.
+	LevelName string `json:"level_name"`
+	// ServerName: Host's name, usually its player name.
+	ServerName string `json:"server_name"`
+	// GameMode: Advertised game mode, such as Survival.
+	GameMode string `json:"game_mode"`
+	// Hardcore: Whether the world is hardcore.
+	Hardcore bool `json:"hardcore"`
+	// Players: Players in the world.
+	Players uint32 `json:"players"`
+	// MaxPlayers: Player limit.
+	MaxPlayers uint32 `json:"max_players"`
+	// Version: Game version the host advertises.
+	Version string `json:"version"`
+}
+
 // InboxCategories: Inbox category names in display order.
 var InboxCategories = [...]string{"News", "Realms", "Invites", "Feedback"}
 
@@ -468,4 +496,4 @@ var InboxCategories = [...]string{"News", "Realms", "Invites", "Feedback"}
 var MessageEventTypes = [...]string{"Impression", "DeleteAllRead", "ReadAll", "Delete", "Click", "Dismiss", "ControlImpression"}
 
 // CoreDisconnectKeys: Every lang key the core sends as a whole disconnect message.
-var CoreDisconnectKeys = [...]string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "disconnectionScreen.outdatedClient", "disconnectionScreen.outdatedServer", "disconnectionScreen.invalidSkin", "disconnectionScreen.invalidName", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline"}
+var CoreDisconnectKeys = [...]string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "disconnectionScreen.outdatedClient", "disconnectionScreen.outdatedServer", "disconnectionScreen.invalidSkin", "disconnectionScreen.invalidName", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered"}

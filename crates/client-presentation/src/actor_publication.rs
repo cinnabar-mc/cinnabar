@@ -165,6 +165,7 @@ pub const HAND_FOV_DEGREES: f32 = 70.0;
 #[derive(SystemParam)]
 pub struct ActorFramePublication<'w, 's> {
     time: Res<'w, Time<Real>>,
+    world_clock: Option<Res<'w, crate::environment::WorldClock>>,
     actor_style: Option<Res<'w, ActorPresentationStyle>>,
     state: ResMut<'w, ActorFrameState>,
     /// Paces remote pose samples; counts rendered frames, not time.
@@ -352,7 +353,7 @@ pub fn prepare_actor_render_frame(
         bodies::apply_local_coverage_pose(&mut bodies, stream, &mut state.coverage_poses);
     }
     let visibility = params.presentation.local_visibility.snapshot().copied();
-    let (local_visible, local) = bodies::place_local(
+    let (local_visible, mut local) = bodies::place_local(
         &mut bodies,
         stream,
         visibility,
@@ -361,6 +362,9 @@ pub fn prepare_actor_render_frame(
         params.equipment.as_deref_mut(),
         &mut new_geometries,
     );
+    if let (Some(local), Some(visibility)) = (&mut local, visibility) {
+        local.submission.position_remainder = view.feet_remainder(visibility.feet()).to_array();
+    }
     let local_flame_feet = flames::LocalFlameFeet::capture(local.as_ref(), visibility);
     let camera_position = cull_view.map(|view| view.camera_position.to_array());
     // Remote bodies passed frame-model admission before bounded skin registration.

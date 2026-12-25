@@ -24,6 +24,7 @@ import (
 	"github.com/hashimthearab/rust-mcbe/core/control"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
 	"github.com/hashimthearab/rust-mcbe/core/internal/redact"
+	"github.com/hashimthearab/rust-mcbe/core/lanworlds"
 	"github.com/hashimthearab/rust-mcbe/core/proxy"
 	"github.com/hashimthearab/rust-mcbe/core/xboxpresence"
 	"github.com/sandertv/gophertunnel/minecraft/realms"
@@ -258,7 +259,7 @@ func (s *Service) Target(ctx context.Context, kind, value string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if kind != control.TargetServer {
+	if kind != control.TargetServer && kind != control.TargetLAN {
 		account, err := s.source()
 		if err != nil {
 			return "", err
@@ -296,6 +297,11 @@ func upstreamTarget(kind, value string) (string, error) {
 			return "", control.ErrInvalidTarget
 		}
 		return bridgecontract.FriendTargetPrefix + value, nil
+	case control.TargetLAN:
+		if _, ok := lanworlds.ParseTarget(value); !ok {
+			return "", control.ErrInvalidTarget
+		}
+		return bridgecontract.LANTargetPrefix + value, nil
 	case control.TargetGathering:
 		id, err := uuid.Parse(value)
 		if err != nil || id == uuid.Nil {
@@ -402,6 +408,19 @@ func (s *Service) PublishSignedIn(ctx context.Context) {
 		return
 	}
 	s.cfg.Store.SetAuth(state)
+}
+
+// ReportRejectedSignIn waits until Microsoft rejects the account's saved sign-in and then reports
+// the failure, unless the player signed out. It returns when ctx or the account ends.
+func (s *Service) ReportRejectedSignIn(ctx context.Context) {
+	if s.cfg.Store == nil || s.cfg.Account == nil || !s.cfg.Account.WaitRejected(ctx) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.signedOut.Load() {
+		s.cfg.Store.SetAuth(control.AuthV1{State: control.AuthFailed, Reason: "Your Microsoft sign-in expired. Sign in again."})
+	}
 }
 
 // DeviceRequest is an authcache.Config.Request that publishes the device code to store and

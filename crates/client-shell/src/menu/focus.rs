@@ -528,6 +528,12 @@ impl MenuRuntime {
                 ),
                 MenuAction::DismissDialog,
             ],
+            MenuDialog::SettingsImport => vec![
+                MenuAction::SettingsTransfer(
+                    launcher::menu::settings_transfer::SettingsTransferAction::ConfirmImport,
+                ),
+                MenuAction::DismissDialog,
+            ],
             MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
             MenuDialog::DeathQuit => {
                 vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]
@@ -603,6 +609,7 @@ impl MenuRuntime {
                     ]);
                 }
                 actions.extend((0..self.catalog.friends.len()).map(MenuAction::PlayFriend));
+                actions.extend((0..self.catalog.lan_worlds.len()).map(MenuAction::PlayLan));
                 actions.extend((0..self.catalog.realms.len()).map(MenuAction::PlayRealm));
                 actions.extend(
                     self.catalog

@@ -7,7 +7,7 @@ use launcher::local_worlds::world::{Generator, NewWorld};
     clippy::field_reassign_with_default,
     reason = "LocalWorlds implements Drop, so struct update cannot move its fields"
 )]
-fn queued_worlds(
+pub(super) fn queued_worlds(
     manager: Manager,
     socket_dir: PathBuf,
 ) -> (LocalWorlds, Receiver<Request>, Sender<Reply>) {

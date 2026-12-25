@@ -5,6 +5,7 @@ use client_world::ResolvedServerPosition;
 
 mod eased_move;
 mod local_actor_movement;
+mod vehicle_correction;
 
 /// A world that rejects any unintended spatial query during non-replay controls.
 struct NoQueries;

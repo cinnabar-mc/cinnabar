@@ -194,6 +194,9 @@ impl Simulator {
         state::validate(state)?;
         input::validate(input)?;
         let controls = controls::process(input);
+        if input.terrain_wait {
+            return immobile::wait_for_terrain(state, controls, world.registry_identity());
+        }
         if input.immobile {
             if state
                 .climber

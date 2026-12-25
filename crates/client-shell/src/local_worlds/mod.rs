@@ -27,6 +27,8 @@ use client::WorldsClient;
 
 /// Shown for an import with no attached worker; one cut off by a detach never publishes.
 const IMPORT_UNAVAILABLE: &str = "Local worlds are not ready; try the import again in a moment.";
+/// Shown for an export with no attached worker; one cut off by a detach never saves its file.
+const EXPORT_UNAVAILABLE: &str = "Local worlds are not ready; try the export again in a moment.";
 
 /// Menu model plus the world manager and the worker that serves it.
 #[derive(Resource)]
@@ -94,10 +96,16 @@ impl LocalWorlds {
     /// Drops the worker and closes the open world, whose route left with the old core.
     pub fn detach(&mut self) {
         // Revoked first, so a request the worker already took cannot reopen the world.
-        if let Some(client) = self.client.take() {
+        if let Some(client) = &self.client {
             client.revoke();
         }
-        self.end_import();
+        // A finished import or export keeps its answer. Any other is dropped, so a world that just
+        // opened is not joined after it closes below.
+        if self.menu.screen() == Screen::Importing || self.menu.exporting() {
+            self.pump();
+        }
+        self.client = None;
+        self.end_transfer();
         if let Some(manager) = &self.manager {
             manager.close();
         }
@@ -129,19 +137,24 @@ impl LocalWorlds {
         let effects = self.menu.update(input);
         self.dispatch(effects);
         if self.client.is_none() {
-            self.end_import();
+            self.end_transfer();
         }
     }
 
-    /// Fails an import no worker will answer, so its modal never stays up.
-    fn end_import(&mut self) {
-        if self.menu.screen() == Screen::Importing {
-            let effects = self.menu.apply(Event::Imported {
+    /// Fails an import or export no worker will answer, so neither holds the menu for good.
+    fn end_transfer(&mut self) {
+        let event = if self.menu.screen() == Screen::Importing {
+            Event::Imported {
                 worlds: Vec::new(),
                 errors: vec![IMPORT_UNAVAILABLE.to_owned()],
-            });
-            self.dispatch(effects);
-        }
+            }
+        } else if self.menu.exporting() {
+            Event::Failed(EXPORT_UNAVAILABLE.to_owned())
+        } else {
+            return;
+        };
+        let effects = self.menu.apply(event);
+        self.dispatch(effects);
     }
 
     /// Applies finished world requests; call once per frame.

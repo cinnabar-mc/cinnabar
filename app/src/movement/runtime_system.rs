@@ -6,6 +6,7 @@ use web_time::Instant;
 
 use bevy::{
     ecs::system::SystemParam,
+    math::DVec3,
     prelude::{EulerRot, Res, ResMut, Time, Vec3},
     time::Real,
 };
@@ -139,6 +140,7 @@ pub(crate) fn advance_local_physics(
         analogue_movement,
         movement_buttons: semantic
             .map_or_else(Default::default, |snapshot| snapshot.movement_buttons),
+        touch_steering: semantic.is_some_and(|snapshot| snapshot.touch_steering),
         yaw,
         pitch: -bevy_pitch.to_degrees(),
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
@@ -148,9 +150,11 @@ pub(crate) fn advance_local_physics(
         sneak: input.phase(Action::Sneak),
         fly_up_slow: input.phase(Action::FlyUpSlow),
         fly_down_slow: input.phase(Action::FlyDownSlow),
-        toggle_sprint: gameplay.toggle_sprint,
+        toggle_sprint: gameplay.toggle_sprint
+            || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sprint),
         always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,
-        toggle_sneak: gameplay.toggle_sneak,
+        toggle_sneak: gameplay.toggle_sneak
+            || (input_mode == PlayerInputMode::Touch && gameplay.touch_toggle_sneak),
         facts,
         item_use_modifier: interaction
             .item_use
@@ -192,8 +196,9 @@ pub(crate) fn advance_local_physics(
     // Transport pausing simulation, or a dismount waiting for seated movement already
     // produced (decided for the whole frame by `decide_frame_ticks`), runs no ticks.
     if !movement_ticker.can_advance_physics_frame() || locals.holds_ticks() {
-        // Retain presses and publish the pose while no tick runs.
+        // Retain presses, end touch's sprint and publish the pose while no tick runs.
         locals.observe_dismount(&frame, movement_ticker.session_generation());
+        locals.observe_touch(&frame);
         publish_physics_view(&mut physics, &mut view);
         return;
     }
@@ -299,8 +304,8 @@ pub(super) fn leave_local_mount<'a>(
 }
 
 /// Makes movement collide again with the vehicle the player got off once the player's box no
-/// longer overlaps it, past face contact; until then a player left at its seat is not lifted
-/// out on top of it.
+/// longer overlaps it, past face contact; until then a player placed inside the vehicle's box
+/// is not pushed out of it.
 pub(super) fn settle_passed_through_vehicle(
     client_world: &mut ClientWorld,
     physics: &LocalPhysicsController,
@@ -331,6 +336,12 @@ fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalVi
         physics.render_feet_position(),
     ) {
         view.set_subject_position(Vec3::from_array(eye), Vec3::from_array(feet));
+    }
+    if let (Some(eye), Some(feet)) = (
+        physics.exact_render_eye_position(),
+        physics.exact_render_feet_position(),
+    ) {
+        view.set_exact_subject_position(DVec3::from_array(eye), DVec3::from_array(feet));
     }
 }
 
@@ -375,6 +386,42 @@ mod tests {
         view.set_rotation(mouse_rotation);
         super::publish_physics_view(&mut physics, &mut view);
         assert_eq!(view.rotation(), mouse_rotation);
+    }
+
+    /// The published view keeps what 32-bit rounding takes from a player far from the origin and
+    /// leaves the rounded eye and feet, which picks and packets read, as physics reports them.
+    #[test]
+    fn a_physics_view_far_from_the_origin_keeps_its_exact_position() {
+        let mut physics = super::LocalPhysicsController::default();
+        physics.reanchor_network_position([150_000.5, 2.620_01, -150_000.5], 100, true);
+        let input = sim::MovementInput {
+            forward: 1.0,
+            yaw_degrees: 30.0,
+            ..sim::MovementInput::default()
+        };
+        let mut view = super::LocalViewPose::default();
+        let mut largest = 0.0_f64;
+        for _ in 0..40 {
+            physics.advance(Duration::from_millis(11), input, &Air);
+            super::publish_physics_view(&mut physics, &mut view);
+            let (eye, feet) = (view.eye_translation(), view.feet_translation());
+            assert_eq!(Some(eye.to_array()), physics.render_eye_position());
+            assert_eq!(Some(feet.to_array()), physics.render_feet_position());
+            let exact = physics.exact_render_eye_position().unwrap();
+            let exact_feet = physics.exact_render_feet_position().unwrap();
+            assert!(view.exact_eye_translation().distance(exact.into()) < 1.0e-6);
+            let drawn_feet = feet.as_dvec3() + view.feet_remainder(feet).as_dvec3();
+            assert!(drawn_feet.distance(exact_feet.into()) < 1.0e-6);
+            largest = largest.max(eye.as_dvec3().distance(exact.into()));
+        }
+        assert!(largest > 0.005, "the rounded eye alone is off by {largest}");
+        // Another sample's feet, or a view placed by something else, has nothing to add.
+        assert_eq!(view.feet_remainder(super::Vec3::ZERO), super::Vec3::ZERO);
+        view.set_eye_translation(super::Vec3::splat(150_000.0));
+        assert_eq!(
+            view.exact_eye_translation(),
+            view.eye_translation().as_dvec3()
+        );
     }
 
     /// One forward walking frame under `settings` with no sprint key input.

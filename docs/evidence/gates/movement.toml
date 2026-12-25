@@ -1,0 +1,655 @@
+# Movement, camera, touch and vehicles. Fields and rules: docs/roadmap.md.
+
+[[gate]]
+id = "P3-MOVEMENT"
+phase = 3
+title = "Movement and correction"
+status = "open"
+built = "Authority-gated fixed-tick physics with correction replay and snap, driven by semantic input; deterministic integration advanced."
+tests = "282/282 cinnabar library tests, strict all-target/all-feature Clippy green. Frame-clock tests cover 20 Hz tick flush at 60/120 Hz FIFO and uncapped, and manual recording clock preservation."
+open = [
+    "independent review of the final integration commit",
+    "local BDS, Lunar, Zeqa, LBSG and matching native runs, including live movement cadence",
+    "live performance captures",
+    "normal Physics enable and live evidence",
+]
+
+[[gate.area]]
+title = "Riptide"
+built = "Launch and spin lifetime through fixed ticks, correction replay, input flags, respawn and local presentation."
+tests = "Charge and admission: wetness, queue rejection, ordinary and assisted release facing, snap/replay lifetime, cancellation with a discarded release."
+open = [
+    "oversized levels: unsupported impulses retire at the collision-query budget, a known safety divergence",
+    "exact positional rain eligibility, actor-hit termination, server spin metadata, audio and integrated acceptance",
+]
+
+[[gate.area]]
+title = "Numeric precision"
+built = "Processed controls, block-height contact, support offsets, climb requests and fallback travel drag use f32."
+tests = "Precision regressions await CI."
+open = ["full numeric and trajectory parity"]
+
+[[gate.area]]
+title = "Spectator and fast flight"
+built = "Body-contact sampling and retryable query limits cover fast flight exits."
+tests = "Forced flight without MayFly, solid and unloaded terrain traversal, embedded server anchors. Fast-exit simulator and controller regressions await CI."
+open = ["full native trajectory, platform, live movement and performance acceptance"]
+
+[[gate.area]]
+title = "Vehicle seats"
+built = "Server-defined seats and dismount requests."
+tests = "Actor-origin conversion, yaw, scale, link ordering, updates and removal; dismount vehicle controls, queue retries and session/input boundaries."
+open = ["authored seat fallbacks, special family placement, predictive exit placement and vehicle prediction"]
+
+[[gate.area]]
+title = "Block friction and collision dispositions"
+built = "Custom blocks follow each state's `minecraft:friction`; every vanilla state has a reviewed ordinary, special or unresolved movement disposition."
+tests = "Protocol, permutation and registry regressions in both identity spaces."
+open = [
+    "live witness",
+    "one-way door collision, block-actor collision and soul soil are unmodeled or unresolved",
+]
+
+[[gate.area]]
+title = "Runtime ownership"
+paths = ["crates/client-runtime"]
+built = "Queues, publication, world-service schedules, shutdown, session helpers and pack geometry preparation moved to `client-runtime`."
+tests = "Existing regressions follow the moved owners or exercise app composition; unrun."
+open = ["the extraction is incomplete, with no live parity evidence"]
+
+[[gate]]
+id = "P3.4-INPUT-CAMERA"
+phase = 3
+title = "Input and camera"
+status = "open"
+built = "Semantic keyboard, mouse, gamepad and touch input; first-person, rear and front cameras with collision; a shared interaction origin and local-avatar visibility."
+tests = "Green in the 282-test client suite: atomic interaction identity/reset, eleven-stage production schedule membership and order, semantic device barriers, all perspectives and camera collision, movement/jump/use/look touch targets."
+open = [
+    "independent review of the final integration commit",
+    "touch, first/rear/front, collision, local-avatar and native comparison runs",
+    "30/60/144 FPS and bounded resource artifacts",
+]
+
+[[gate.area]]
+title = "Input, shell and state ownership"
+paths = ["crates/client-interaction", "crates/client-state", "crates/client-shell"]
+built = "Input adapters, shared frame state and menu/settings drivers moved out of `app`."
+tests = "Menu tests moved with their owner; combined session, inventory and present-mode checks stay in `app`; unrun."
+open = ["app-owned world, transport and screen adapters still drive remaining interactions and block selection"]
+
+[[gate.area]]
+title = "Mod host and settings"
+built = "Ordered local components with independent reloads, per-mod permissions, bounded suspendible callbacks, and per-connection server policy by stable mod ID."
+tests = "Server policy offline regressions pass; the other new regressions are unrun."
+open = ["live server-policy acceptance", "native execution and visual acceptance pending CI and owner review"]
+
+[[gate.area]]
+title = "Extension ownership"
+paths = ["crates/client-extensions", "crates/client-state"]
+built = "Component collection, grants, player snapshots, panel fonts and server consent moved out of `app`."
+tests = "Moved tests keep their assertions; unrun."
+open = ["coupled session, gameplay, menu, render and audio adapters remain in `app`"]
+
+[[gate.area]]
+title = "Spectator presentation"
+built = "Hand suppression, no-clip inside-block overlays and runtime skin controller visibility."
+tests = "Owning behavioral regressions; GPU regression for authored opacity."
+open = [
+    "the spectator material fallback is provisional",
+    "version-matched stock materials, custom controller geometry, persona, and exact native and platform comparison",
+]
+
+[[area]]
+title = "Correction-sync posture retries"
+built = "Syncs keep accepted server sneak/sprint updates newer than the last completed movement sample."
+tests = "Transport refusal and input-latch consumption."
+open = ["other prediction-sync metadata, pose sizes, exact send phase and live server acceptance"]
+
+# Movement and collision
+[[gap]]
+id = "movement-retail-packet-comparison"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/encoding.rs", "crates/gameplay/src/movement/evidence.rs"]
+summary = "No retail comparison covers the attack and mining packets, gliding, riptide, climbing, scaffolding, flowing liquids, bouncing blocks, touch, gamepad, server friction, air drag and bounciness, raw jump and sneak flags under an input lock, or a full session of input packets."
+closes_when = "Matched recordings agree byte for byte, with order and timing compared separately."
+
+[[gap]]
+id = "movement-inherited-movement-acceptance"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/locomotion.rs"]
+summary = "Sprint, double-tap and toggle timing (including touch sprint and crouch), forced sneak and crawl, mode entry and exit, flight, swimming, gliding, liquid correction and scaffolding descent lack live acceptance."
+closes_when = "A strict live server accepts each without corrections."
+
+[[gap]]
+id = "movement-late-chunk-waits"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/terrain_wait.rs"]
+summary = "Any unloaded chunk a tick queries starts a wait, not only the player's column, and a correction holds recorded waits without rechecking their chunks; dimension changes, corrections and flag writes around a wait, and moving modes into missing chunks, are unverified."
+closes_when = "A retail recording matches this revision byte for byte in each case."
+
+[[gap]]
+id = "movement-auto-step-ceilings"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/collision.rs"]
+summary = "Auto-steps ignore ceilings above the starting head along the path, without a retail packet comparison."
+closes_when = "A matched recording under low ceilings passes."
+
+[[gap]]
+id = "movement-block-ejection"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/depenetration.rs"]
+summary = "Only a teleport into one block has a retail comparison for ejection and pushes out of overlapped blocks."
+closes_when = "Recordings of other overlaps match."
+
+[[gap]]
+id = "movement-tick-order-corrections"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/fixed_ticks.rs"]
+summary = "Against BDS, retail enters a 1.5-block opening one tick earlier when sneak is pressed; the riptide release tick, open flowing water and the tick powder snow or soul speed changes speed also draw small corrections."
+closes_when = "Those cases run on BDS without corrections."
+
+[[gap]]
+id = "movement-cleared-gravity-lava"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/travel.rs"]
+summary = "Lava's pull on a submerged player whose gravity the server cleared is unverified."
+closes_when = "A retail recording confirms it."
+
+[[gap]]
+id = "movement-speed-attribute-limit"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/speed_authority.rs"]
+summary = "Movement speed attributes above 32 are ignored to bound collision queries; vanilla's limit is unconfirmed."
+closes_when = "Vanilla's limit is confirmed and applied."
+
+[[gap]]
+id = "movement-custom-liquid-detection"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/world/current.rs"]
+summary = "Water currents ignore a custom block's minecraft:liquid_detection and assume red_shrub lets water past."
+closes_when = "Both follow their native property."
+
+[[gap]]
+id = "movement-resize-tick-order"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/posture.rs"]
+summary = "Unverified: the tick a crawl resizes the player, lifts by a piston whose arm block arrives a tick late, and the position change when farmland is trampled."
+closes_when = "A retail recording settles each."
+
+[[gap]]
+id = "movement-sprint-stop-acceptance"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/sprint_retention.rs", "docs/reference/swimming-trigger.md"]
+summary = "Surface-exit and wet-jump sprint stops, server sprint resets and their corrections lack live strict-server and native rendered acceptance."
+closes_when = "Both pass."
+
+[[gap]]
+id = "movement-elytra-ascent"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/flight.rs", "docs/reference/elytra-rendering.md"]
+summary = "Sprinting and Speed-boosted glide camera motion, and whether an Instabuild glider's jump-held climb reads the glide flag before the same tick's stop check, are unverified."
+closes_when = "Matched recordings settle both."
+
+[[gap]]
+id = "movement-attached-rockets"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/boosts.rs", "crates/client-world/src/actor_store/projectile.rs"]
+summary = "Rockets carrying an owner in actor data are hidden as attached; that mapping is inferred."
+closes_when = "The native query is read and matched."
+
+[[gap]]
+id = "movement-collision-coverage"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/collision_registries.rs", "crates/sim/src/world/collision.rs"]
+summary = "First-tick terrain seeding, coordinate and query recovery, custom collision definitions and broader custom geometry are incomplete."
+closes_when = "Each is handled as native does, with fixtures."
+
+[[gap]]
+id = "movement-block-contact-coefficients"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/environment.rs", "crates/sim/src/fluid.rs"]
+summary = "Honey slides, soul speed, depth strider, berry bushes and lava strata use coefficients without a matched recording."
+closes_when = "Recordings on each block match."
+
+[[gap]]
+id = "movement-teleport-acknowledgement"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/teleport_ack.rs"]
+summary = "HandledTeleport acknowledgement of correction snaps and respawns is opt-in, and its 40-tick expiry is provisional."
+closes_when = "A version-matched capture sets which events acknowledge and for how long."
+
+[[gap]]
+id = "movement-prediction-start-tick"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/bootstrap.rs"]
+summary = "The first input tick after StartGame is a local anchor, not a measured native value."
+closes_when = "A retail capture sets it."
+
+[[gap]]
+id = "movement-correction-collision-flags"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/correction.rs"]
+summary = "A correction equal to the sent position keeps that tick's collision flags; the rule is a client policy, not established native behaviour."
+closes_when = "A retail recording confirms or replaces it."
+
+[[gap]]
+id = "movement-correction-bounds"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics.rs", "crates/gameplay/src/movement/correction_shape.rs"]
+summary = "The default 32-tick rewind history, the 16-block reset distance and the vertical push-out of an embedded player are not confirmed for every server setting."
+closes_when = "Retail recordings confirm each bound."
+
+[[gap]]
+id = "movement-stall-catch-up"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/frame.rs"]
+summary = "How native drops or replays movement ticks after a long stall is unmeasured."
+closes_when = "A retail stall capture sets the policy."
+
+# Local presentation and camera
+[[gap]]
+id = "movement-view-bobbing"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/bob.rs", "docs/reference/view-bobbing.md"]
+summary = "View Bobbing lacks in-world rendered acceptance, and whether the vanilla third_person preset carries minecraft:camera_player_bob, with its hurt and death motion, is unconfirmed."
+closes_when = "The preset is read and a rendered comparison passes."
+
+[[gap]]
+id = "movement-spectator-camera"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/spectator.rs"]
+summary = "The spectator view ends once the watched player leaves tracking range; real-GPU rendering, remote servers and sneaking, swimming or gliding targets are unverified."
+closes_when = "A live server passes each case."
+
+[[gap]]
+id = "movement-camera-activation"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/server_view/presets.rs"]
+summary = "Which camera wins when an inherited first-person preset competes with the base camera is unverified, and activation lacks full acceptance."
+closes_when = "A retail comparison settles precedence."
+
+[[gap]]
+id = "movement-camera-attachments"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/server_view/target.rs", "docs/reference/camera.md"]
+summary = "Animated attachment anchors, more actor hitboxes, complete native block tags, equal-score actor order, the touch pick-range option and fire-resistance lava fog are missing owner data."
+closes_when = "Each reads its native source."
+
+[[gap]]
+id = "movement-camera-preset-defaults"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/server_view/presets.rs"]
+summary = "Some packaged camera defaults and the highlight sampler need a pinned-version witness, and block sampling stops at 4,096 rays."
+closes_when = "The defaults are confirmed and the ray bound is shown to exceed native use."
+
+[[gap]]
+id = "movement-camera-effect-magnitudes"
+kind = "provisional"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/hurt.rs", "crates/client-presentation/src/camera/shake.rs", "crates/client-presentation/src/camera/portal_projection.rs"]
+summary = "Hurt tilt, nausea and portal wobble and server shake use unmeasured durations, curves and signs."
+closes_when = "Native measurements replace them."
+
+[[gap]]
+id = "movement-fov-gaps"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/fov.rs", "docs/reference/camera-fov.md"]
+summary = "Dynamic FOV lacks the swim-speed factor, underwater narrowing and the final 5 to 130 degree clamp."
+closes_when = "All three match native."
+
+[[gap]]
+id = "movement-camera-boom-collision"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/rig.rs", "docs/reference/third-person-camera.md"]
+summary = "The third-person boom has no native confirmation on servers with custom blocks."
+closes_when = "It keeps its length there and real walls still shorten it."
+
+[[gap]]
+id = "movement-overlay-art"
+kind = "provisional"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/render/src/screen_overlay.wgsl", "crates/client-presentation/src/camera/overlay_publish.rs"]
+summary = "Portal overlays, and pumpkin and spyglass overlays without pack art, use procedural patterns."
+closes_when = "Native art or measured patterns replace them."
+
+[[gap]]
+id = "movement-camera-fire-acceptance"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["docs/reference/camera-fire.md"]
+summary = "Camera fire was compared only with 1.26.51.01."
+closes_when = "A target-version comparison passes."
+
+[[gap]]
+id = "movement-sleeping-view"
+kind = "provisional"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/local_player.rs"]
+summary = "The first-person sleeping view is unmeasured."
+closes_when = "A native capture sets it."
+
+[[gap]]
+id = "movement-pitch-limit"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera.rs"]
+summary = "Pitch clamps at 89.9 degrees, unmeasured against native's 90."
+closes_when = "A retail capture sets the limit."
+
+[[gap]]
+id = "movement-mouse-recapture"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/cursor_focus.rs"]
+summary = "Mouse recapture after OS Alt-Tab and after closing chat, including any capture-warp camera snap, lacks acceptance on macOS, Windows and Linux."
+closes_when = "Each desktop recaptures without moving the view."
+
+# Touch and aim
+[[gap]]
+id = "movement-touch-third-person-picks"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/gameplay/src/block_use/intention.rs", "crates/input/src/touch_interact.rs"]
+summary = "For touch and classic controls, third-person camera-origin picks, the idle selection between touches and camera-actor substitution are missing."
+closes_when = "Each picks as native."
+
+[[gap]]
+id = "movement-touch-view-threshold"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs"]
+summary = "World fingers other than mining drags turn the view only past a travel threshold and end a use hold there; vanilla turns from the first movement and keeps the hold."
+closes_when = "Turning and holds follow vanilla."
+
+[[gap]]
+id = "movement-touch-press-stream"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs"]
+summary = "A control pressed twice in one frame presses once, and a control passed between fingers stays held instead of releasing."
+closes_when = "Touch has an ordered event stream like desktop."
+
+[[gap]]
+id = "movement-touch-eating"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/gameplay/src/item_use/classify.rs", "app/src/item_use.rs"]
+summary = "Drinks (milk, potions, honey) still mine on a full-player block hold, an eating hold on a block starts without an arm swing, and whether vanilla mines without lifting after eating is unverified."
+closes_when = "All three match a retail phone."
+
+[[gap]]
+id = "movement-touch-flight-controls"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs"]
+summary = "The touch flight-height toggle and touch descend are missing, and in scaffolding the crouch button crouches instead of descending while held."
+closes_when = "All three controls work."
+
+[[gap]]
+id = "movement-touch-sprint-latch"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/gameplay/src/movement/control_modes.rs", "crates/input/src/touch_controls.rs"]
+summary = "Vanilla's touch sprint button always toggles; here it holds unless Tap to toggle sprint is on. Easy Sprint beyond 1.05 stick radii is missing."
+closes_when = "Both follow vanilla."
+
+[[gap]]
+id = "movement-touch-stick-acceptance"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/input/src/touch_controls.rs", "crates/gameplay/src/movement/frame.rs", "crates/gameplay/src/movement/encoding.rs"]
+summary = "Stick movement and sprint steering lack a retail phone packet comparison. Known differences: the stick cannot float to the finger; a new drag's first moving frame is already steered, where vanilla's is not; finger positions keep fractions of a pixel, where vanilla reads whole pixels; the sprint button does not steer while Always Sprint is on; and the packet encoder normalizes the main vector again, which can change its last bit."
+closes_when = "Matched drags on a retail phone send the same vectors and flags."
+
+[[gap]]
+id = "movement-touch-control-modes"
+kind = "provisional"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/launcher/src/menu/settings_options/touch_control_mode.rs"]
+summary = "Bedrock's three touch modes are unverified: gesture actions per target, crosshair visibility, turn sensitivity, D-pad axes and diagonals, and classic sneak and sprint."
+closes_when = "A retail phone comparison settles each."
+
+[[gap]]
+id = "movement-touch-chat-overlap"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/touch_controls.rs"]
+summary = "The classic D-pad covers the start of bottom-left chat lines."
+closes_when = "Chat stays readable with the D-pad shown."
+
+[[gap]]
+id = "movement-touch-layout-acceptance"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-ui/src/ui_runtime/presentation/forms/touch_controls/editor.rs", "crates/launcher/src/menu/settings_options/touch_layout.rs"]
+summary = "Control resizing has no verified Bedrock range, and the Use drag threshold, sensitivity curve, remapping, cutouts and physical-device layouts are unaccepted."
+closes_when = "A physical device passes with matched packets."
+
+[[gap]]
+id = "movement-touch-look-curve"
+kind = "provisional"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/look.rs"]
+summary = "The touch look curve's shape and magnitudes are provisional."
+closes_when = "A retail phone sets the curve."
+
+[[gap]]
+id = "movement-startup-play-mode"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/gameplay/src/movement/encoding.rs"]
+summary = "Vanilla reports the normal play mode for about the first second after joining, then the screen mode; Cinnabar reports the screen mode at once, and what ends the first phase is unidentified."
+closes_when = "The trigger is identified and matched."
+
+[[gap]]
+id = "movement-input-vector-carriers"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/gameplay/src/movement/encoding.rs", "crates/input/src/axes.rs"]
+summary = "What vanilla puts in the raw, analogue and processed vectors for each device is unmeasured for touch and gamepad."
+closes_when = "Per-device retail captures match."
+
+[[gap]]
+id = "movement-controller-look"
+kind = "unverified"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/client-presentation/src/camera/look.rs", "crates/input/src/axes.rs"]
+summary = "The stick's dead zone, partial-deflection response and full-tilt rate lack a side-by-side comparison and physical controller acceptance."
+closes_when = "A controller comparison passes."
+
+[[gap]]
+id = "movement-controller-touch-controls"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["app/src/platform_devices.rs", "crates/client-shell/src/menu/screen_focus.rs"]
+summary = "On Android and iOS the touch controls stay on screen while the player uses a controller, where vanilla switches to its controller mode; Android arbitrates only touch and keyboard and mouse, and iOS arbitrates nothing for them."
+closes_when = "Using a controller hides them and a gameplay touch brings them back on both."
+
+[[gap]]
+id = "movement-raw-mouse-reports"
+kind = "unmeasured"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["crates/render/src/input_pacing.rs", "app/src/frame_pacing.rs"]
+summary = "Windows raw mouse input has no frame-pacing capture with an 8 kHz mouse, and free-cursor screens and gameplay handle every report without the menus' bound."
+closes_when = "A Windows capture passes with an 8 kHz mouse."
+
+# Vehicles
+[[gap]]
+id = "movement-boat-prediction"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/vehicle.rs", "crates/sim/src/simulator/boat.rs"]
+summary = "Boats are accepted only for straight and turning rows; whether vanilla sends paddling flags from the keyboard and how it handles server motion of a predicted boat are unverified, and other input devices' steering flags are provisional."
+closes_when = "Retail captures settle each."
+
+[[gap]]
+id = "movement-boat-gaps"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/simulator/boat.rs"]
+summary = "Missing for boats: collision with other boats, leashed momentum, snow-layer friction, bubble columns and touch paddle buttons."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "movement-horse-prediction"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/vehicle.rs"]
+summary = "Horses are not client-predicted."
+closes_when = "Horse inputs, jumps and corrections match native."
+
+[[gap]]
+id = "movement-vehicle-correction-easing"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-presentation/src/camera/vehicle_look.rs", "crates/client-world/src/actor_store/local_vehicle.rs"]
+summary = "Vehicle corrections ease the drawn boat, mounted eye and picks but not the heading, unverified against retail."
+closes_when = "A retail comparison passes."
+
+[[gap]]
+id = "movement-server-moved-mounts"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/mount.rs"]
+summary = "Riding a mount the server moves has no live retail comparison, and a mount that is itself riding steps its rider once per tick."
+closes_when = "A live comparison passes, including stacked mounts."
+
+[[gap]]
+id = "movement-boat-water-box"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/actor-animation/src/boat.rs", "crates/render-scene/src/actor.rs"]
+summary = "Vanilla drops a boat's depth-only water box while the block above is liquid; ours stays, shader packs that draw water still show it, authored hulls get none, and mod highlights lose parts under the box."
+closes_when = "Each case matches a retail capture."
+
+[[gap]]
+id = "movement-passenger-collision"
+kind = "provisional"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/colliders.rs"]
+summary = "The local player's passengers do not block its predicted movement; the native rule is unverified."
+closes_when = "The rule is confirmed."
+
+[[gap]]
+id = "movement-missing-passenger-links"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/mount.rs"]
+summary = "Cinnabar keeps a passenger link whose actor is missing, where vanilla drops it at its tick; this deviation seats riders on servers that never re-link."
+closes_when = "The owner accepts the deviation or vanilla's rule is applied."
+
+[[gap]]
+id = "movement-dismount-placement"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/sim/src/dismount.rs"]
+summary = "Dismount placement counts each block as one box, exempts only scaffolding by flag, and lacks legacy exit patterns and activator-rail ejection; server-moved mounts use the stored current pose, not vanilla's interpolation target; passing through the vehicle, open-water exits and the still-vehicle threshold lack a retail comparison."
+closes_when = "Each matches native."
+
+[[gap]]
+id = "movement-dismount-pending-state"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/mount.rs", "crates/gameplay/src/movement/physics/riding.rs"]
+summary = "Until the server's unlink arrives, the HUD, inventory, item use and mining speed treat the player as mounted."
+closes_when = "They follow the predicted dismount."
+
+[[gap]]
+id = "movement-rider-seats"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["docs/reference/rider-seat-origins.md", "crates/client-world/src/actor_store/placement.rs"]
+summary = "Seat origins, ordering, rotation locks and mount scaling, camera and body alignment and special passenger families lack live qualification."
+closes_when = "A live bench matches native."
+
+# Corrections and server authority
+[[gap]]
+id = "movement-animation-flag-separation"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/movement_flags.rs"]
+summary = "Server-driven pose, item-use and Riptide flags lack live evidence that they stay separate from gameplay and correction authority."
+closes_when = "Live servers that write each flag cause no correction."
+
+[[gap]]
+id = "movement-transition-tick-order"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/flag_frame.rs", "crates/gameplay/src/movement/physics/climber_authority.rs"]
+summary = "Block-climber flags and packet order on transition ticks are incomplete."
+closes_when = "A matched recording passes."
+
+[[gap]]
+id = "movement-stamped-clock-servers"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/correction_shape.rs"]
+summary = "Snapped corrections and teleports lack acceptance on servers that stamp their own clock."
+closes_when = "One such server passes."
+
+[[gap]]
+id = "movement-eased-local-moves"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/authority/local_actor_move.rs"]
+summary = "Eased local moves lack native travel ordering, a residency rule beyond the collision origin, the grounded interpolation adjustment, corrections for mounted targets and live acceptance."
+closes_when = "Each matches an exact-version recording."
+
+[[gap]]
+id = "movement-item-use-slowdown-tick"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/item_use/progress.rs"]
+summary = "Whether vanilla slows the tick on which an item without a held use completes is unverified, and two stack properties, including charged state, are unmapped in release validation."
+closes_when = "A recording settles the tick and both properties are mapped."
+
+[[gap]]
+id = "movement-held-use-repeats"
+kind = "defect"
+gate = "P3-MOVEMENT"
+paths = ["app/src/item_use.rs", "crates/gameplay/src/item_use.rs"]
+summary = "Custom items with a short minecraft:use_modifiers duration do not repeat; rockets and food at full hunger repeat but should not; goat horns repeat during their use; bundles, horns, ender eyes and custom throws predict no swing, use or stack change."
+closes_when = "Each repeats and predicts as retail, with a cadence comparison."
+
+[[gap]]
+id = "movement-riptide-strike-tick"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/gameplay/src/movement/physics/riptide.rs"]
+summary = "The tick on which a Riptide mob strike lands is unverified; BDS bounced the player about two ticks after the client."
+closes_when = "A retail recording sets the tick."
+
+[[gap]]
+id = "movement-remote-movement-acceptance"
+kind = "unverified"
+gate = "P3-MOVEMENT"
+paths = ["crates/client-world/src/actor_store/movement_interpolation.rs"]
+summary = "Live-server pickup, remote stance and remote movement lack acceptance."
+closes_when = "A second client matches retail for each."

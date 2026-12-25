@@ -67,6 +67,11 @@ impl ModHost {
         self.instance.fullbright()
     }
 
+    /// Successfully committed local fog suppression.
+    pub fn fog_suppression(&self) -> mod_render::FogSuppression {
+        self.instance.fog_suppression()
+    }
+
     /// Consumes the last successful frame's rotation once, without entering the guest.
     pub fn take_camera_delta(&mut self) -> Option<CameraDelta> {
         self.instance.take_camera_delta()
@@ -149,6 +154,12 @@ impl ModHost {
         if !unchanged {
             self.instance.set_food_catalog(catalog.cloned());
         }
+    }
+
+    /// Supplies the effects that show nothing to `facts.read-invisible-effects`, as IDs in
+    /// any order.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.instance.set_invisible_effects(effects);
     }
 
     /// Returns the committed visual override without entering the guest.

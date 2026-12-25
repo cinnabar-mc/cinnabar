@@ -14,6 +14,7 @@ fn read(actor: &TestActor, context: &ActorTickContext, name: &str, args: &[Molan
             finished: (false, false),
             state_time: 0.0,
             swell_amount: None,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
         },

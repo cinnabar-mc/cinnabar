@@ -329,28 +329,32 @@ impl FarTiles {
         if !self.gather(store, &mut budget) {
             return self.revision != before;
         }
-        let mut due = std::mem::take(&mut self.due);
-        due.extend(
-            self.selected
-                .iter()
-                .filter(|(_, tile)| {
-                    tile.building.is_none()
-                        && (tile.mesh.is_none()
-                            || tile.dirty
-                                && tile.last_build.is_none_or(|last| {
-                                    now.saturating_duration_since(last) >= TILE_REBUILD_INTERVAL
-                                }))
-                })
-                .map(|(key, _)| *key)
-                .take(self.max_builds.saturating_sub(self.in_flight)),
-        );
-        for key in due.drain(..) {
-            self.start_gather(key, now);
-            if !self.gather(store, &mut budget) {
-                break;
+        if self.in_flight < self.max_builds {
+            let mut due = std::mem::take(&mut self.due);
+            due.extend(
+                self.selected
+                    .iter()
+                    .filter(|(_, tile)| {
+                        tile.building.is_none()
+                            && (tile.mesh.is_none()
+                                || tile.dirty
+                                    && tile.last_build.is_none_or(|last| {
+                                        now.saturating_duration_since(last) >= TILE_REBUILD_INTERVAL
+                                    }))
+                    })
+                    .map(|(key, _)| *key),
+            );
+            for key in due.drain(..) {
+                if self.in_flight >= self.max_builds {
+                    break;
+                }
+                self.start_gather(key, now);
+                if !self.gather(store, &mut budget) {
+                    break;
+                }
             }
+            self.due = due;
         }
-        self.due = due;
         // Builds of empty tiles finish here, and may be the last a retired tile waited for.
         if self.revision != before {
             self.retire_covered();
@@ -472,7 +476,6 @@ impl FarTiles {
                 token,
                 mesh: TileMesh::empty(key),
             });
-            self.retire_covered();
             return true;
         }
         self.in_flight += 1;

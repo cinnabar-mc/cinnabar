@@ -7,6 +7,8 @@ use crate::{
 
 /// Vanilla indexes inline sub-chunk slots with the low byte of the read counter.
 const SLOT_INDEX_MASK: usize = 0xff;
+/// Most sub-chunks one column holds.
+pub const MAX_COLUMN_SUB_CHUNKS: usize = SLOT_INDEX_MASK + 1;
 
 /// The sub-chunk slots a dimension holds, from its lowest sub-chunk upwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,7 +197,7 @@ fn read_sub_chunks(
     for index in 0..sub_chunk_count {
         if reader.is_at_end() {
             // Every remaining read decodes an empty sub-chunk into its slot.
-            for offset in 0..(sub_chunk_count - index).min(SLOT_INDEX_MASK + 1) {
+            for offset in 0..(sub_chunk_count - index).min(MAX_COLUMN_SUB_CHUNKS) {
                 let slot = (index + offset) & SLOT_INDEX_MASK;
                 if slot < slots.count {
                     sub_chunks.remove(&slots.slot_y(slot));
