@@ -13,16 +13,54 @@ fn prepared(world: &World, entry: &Entry) -> Change {
     change(Box::new(build_candidate(snapshot).unwrap()))
 }
 
-/// Runs one ordinary callback with its packet exchange and returns the guest's label.
-fn linked_frame(world: &mut World) -> Option<String> {
+/// The entry as the watcher decodes it from the saved list, which reads the component's file.
+fn decoded(entry: &Entry) -> Entry {
+    let list = entry.component.with_file_name(REGISTRATION_FILE);
+    let saved = serde_json::json!({
+        "version": VERSION, "request_id": "saved", "mods": [entry]
+    });
+    fs::write(&list, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let observed = source::Observer::default().observe(&list, std::time::Instant::now());
+    observed.result.unwrap().unwrap().mods.remove(0)
+}
+
+/// Replaces the component's file as the watcher sees it: the frame checks the decoded list's
+/// authority before the new callbacks are ready.
+fn replace_file(world: &mut World, entry: &Entry, source: &str) -> Entry {
+    fs::write(&entry.component, wat::parse_str(source).unwrap()).unwrap();
+    let entry = decoded(entry);
+    {
+        let mut desired = world.resource::<Watcher>().desired.lock().unwrap();
+        desired.generation += 1;
+        desired.registration.as_mut().unwrap().mods = vec![entry.clone()];
+    }
+    install::sync_authority(world);
+    let change = prepared(world, &entry);
+    apply(world, vec![entry.clone()], vec![change]);
+    entry
+}
+
+/// Runs every ordinary guest with its packet exchange and returns whether each is registered,
+/// with its label.
+fn linked_frames(world: &mut World) -> Vec<(bool, Option<String>)> {
     world.resource_scope(|world, mut runtime: Mut<ModRuntime>| {
         world
             .resource::<crate::modding::packets::PacketMods>()
-            .link_guests(&mut runtime.hosts);
-        let host = runtime.hosts.host_mut(0);
-        host.frame(false).unwrap();
-        host.label().map(str::to_owned)
+            .link_guests(&mut runtime);
+        (0..runtime.hosts.host_count())
+            .map(|index| {
+                let host = runtime.hosts.host_mut(index);
+                host.frame(false).unwrap();
+                let label = host.label().map(str::to_owned);
+                (runtime.metadata[index].registration.is_some(), label)
+            })
+            .collect()
     })
+}
+
+/// Runs the only ordinary guest with its packet exchange and returns its label.
+fn linked_frame(world: &mut World) -> Option<String> {
+    linked_frames(world).remove(0).1
 }
 
 /// Starts the packet callbacks of one joined session.
@@ -40,16 +78,8 @@ fn joined_relay(world: &World) -> Arc<dyn protocol::PacketRelay> {
     relay
 }
 
-/// A running session whose old ordinary callbacks have published state it has not read yet.
-fn running_combined_mod(
-    root: &std::path::Path,
-) -> (
-    World,
-    Receiver<Retired>,
-    Entry,
-    Arc<dyn protocol::PacketRelay>,
-) {
-    let (mut world, _, retiring) = world();
+/// A saved, enabled entry for the combined fixture, allowed to handle packets.
+fn combined_entry(root: &std::path::Path) -> Entry {
     let entry = Entry {
         component: root.join("both.wasm"),
         enabled: true,
@@ -60,6 +90,46 @@ fn running_combined_mod(
         ..Default::default()
     };
     fs::write(&entry.component, wat::parse_str(BOTH).unwrap()).unwrap();
+    decoded(&entry)
+}
+
+/// A packet mod selected through the developer environment.
+fn select_developer(world: &mut World, path: std::path::PathBuf) {
+    world.init_resource::<crate::modding::packets::PacketMods>();
+    world
+        .resource_mut::<crate::modding::packets::PacketMods>()
+        .select_environment(
+            client_extensions::modding::packet_relay::PacketModSelection {
+                path,
+                grants: mod_host::ModGrants {
+                    packets: true,
+                    ..Default::default()
+                },
+            },
+        );
+}
+
+/// Writes a packet mod that replaces the batch `[1]` with `[0]` going out.
+fn packet_file(root: &std::path::Path) -> std::path::PathBuf {
+    let path = root.join("fallback.wat");
+    let source = include_str!("../../../../crates/mod-host/src/packet_mod/tests/guest.wat")
+        .replace("$IMPORTS", "")
+        .replace("$START", "");
+    fs::write(&path, source).unwrap();
+    path
+}
+
+/// A running session whose old ordinary callbacks have published state it has not read yet.
+fn running_combined_mod(
+    root: &std::path::Path,
+) -> (
+    World,
+    Receiver<Retired>,
+    Entry,
+    Arc<dyn protocol::PacketRelay>,
+) {
+    let (mut world, _, retiring) = world();
+    let entry = combined_entry(root);
     let first = prepared(&world, &entry);
     apply(&mut world, vec![entry.clone()], vec![first]);
     let relay = joined_relay(&world);
@@ -72,9 +142,7 @@ fn a_replaced_file_handles_packets_from_the_next_join_only() {
     let root = tempfile::tempdir().unwrap();
     let (mut world, _retiring, entry, relay) = running_combined_mod(root.path());
     let next = BOTH.replace("settingsended", "replacedended");
-    fs::write(&entry.component, wat::parse_str(next).unwrap()).unwrap();
-    let change = prepared(&world, &entry);
-    apply(&mut world, vec![entry.clone()], vec![change]);
+    replace_file(&mut world, &entry, &next);
     assert_eq!(relay.inbound(b"a"), Some(b"settings".to_vec()));
     assert_eq!(
         linked_frame(&mut world),
@@ -92,28 +160,87 @@ fn a_replaced_file_handles_packets_from_the_next_join_only() {
 fn a_developer_fallback_waits_for_the_next_join_when_the_file_stops_handling_packets() {
     let root = tempfile::tempdir().unwrap();
     let (mut world, _retiring, entry, relay) = running_combined_mod(root.path());
-    let fallback = root.path().join("fallback.wat");
-    let source = include_str!("../../../../crates/mod-host/src/packet_mod/tests/guest.wat")
-        .replace("$IMPORTS", "")
-        .replace("$START", "");
-    fs::write(&fallback, source).unwrap();
-    world
-        .resource_mut::<crate::modding::packets::PacketMods>()
-        .select_environment(
-            client_extensions::modding::packet_relay::PacketModSelection {
-                path: fallback,
-                grants: entry.grants.clone(),
-            },
-        );
-    let ordinary = fixture(false, "", "Hello");
-    fs::write(&entry.component, wat::parse_str(ordinary).unwrap()).unwrap();
-    let change = prepared(&world, &entry);
-    apply(&mut world, vec![entry.clone()], vec![change]);
+    select_developer(&mut world, packet_file(root.path()));
+    replace_file(&mut world, &entry, &fixture(false, "", "Hello"));
     assert_eq!(relay.inbound(b"a"), Some(b"settings".to_vec()));
 
     let joined = joined_relay(&world);
     assert_eq!(relay.inbound(b"b"), None);
     assert_eq!(joined.outbound(&[1]), Some(vec![0]));
+}
+
+#[test]
+fn saved_packet_consent_outlives_a_file_that_cannot_use_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut world, _retiring, entry, relay) = running_combined_mod(root.path());
+    let ordinary = replace_file(&mut world, &entry, &fixture(false, "", "Hello"));
+    assert!(ordinary.grants.packets && !ordinary.applicable_grants().packets);
+    let active = world.resource::<Watcher>().active_grants();
+    assert!(!active[0].packets, "joins keep the chunk cache");
+    assert_eq!(relay.inbound(b"a"), Some(b"settings".to_vec()));
+
+    let combined = replace_file(&mut world, &ordinary, BOTH);
+    assert!(combined.applicable_grants().packets);
+    let joined = joined_relay(&world);
+    assert_eq!(relay.inbound(b"b"), None);
+    linked_frame(&mut world);
+    assert_eq!(joined.inbound(b"c"), Some(b"settings".to_vec()));
+}
+
+#[test]
+fn a_developer_fallback_returns_with_the_callbacks_last_accepted_for_it() {
+    for replaced in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut world, _messages, _retiring) = world();
+        let fallback = packet_file(root.path());
+        select_developer(&mut world, fallback.clone());
+        assert_eq!(joined_relay(&world).outbound(&[1]), Some(vec![0]));
+
+        let entry = combined_entry(root.path());
+        let first = prepared(&world, &entry);
+        apply(&mut world, vec![entry], vec![first]);
+        if replaced {
+            let displaced = world
+                .resource_mut::<crate::modding::packets::PacketMods>()
+                .replace_environment(&fallback, None);
+            assert!(displaced.is_some(), "the caller frees the old callbacks");
+        }
+        fs::write(&fallback, "edited since").unwrap();
+        apply(&mut world, Vec::new(), Vec::new());
+        let relay = world
+            .resource::<crate::modding::packets::PacketMods>()
+            .session_relay(false);
+        assert_eq!(relay.is_none(), replaced);
+        if !replaced {
+            assert_eq!(joined_relay(&world).outbound(&[1]), Some(vec![0]));
+        }
+    }
+}
+
+#[test]
+fn only_the_selected_owner_of_a_file_exchanges_state_with_its_packet_callbacks() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut world, _messages, _retiring) = world();
+    let entry = combined_entry(root.path());
+    let load = || ModHost::load_with_grants(&entry.component, entry.grants.clone()).unwrap();
+    let mut runtime = ModRuntime::new(load(), HostMetadata::environment(0));
+    runtime.push_host(load(), HostMetadata::environment(1));
+    world.insert_resource(runtime);
+    select_developer(&mut world, entry.component.clone());
+    let first = prepared(&world, &entry);
+    apply(&mut world, vec![entry.clone()], vec![first]);
+    let relay = joined_relay(&world);
+    relay.inbound(b"a");
+    let mut frames = linked_frames(&mut world);
+    frames.sort();
+    let label = Some("a".to_owned());
+    assert_eq!(frames, [(false, None), (false, None), (true, label)]);
+
+    apply(&mut world, Vec::new(), Vec::new());
+    let relay = joined_relay(&world);
+    relay.inbound(b"b");
+    let label = Some("b".to_owned());
+    assert_eq!(linked_frames(&mut world), [(false, label), (false, None)]);
 }
 
 #[test]
@@ -129,11 +256,9 @@ fn a_replaced_file_still_stops_at_once_when_its_authority_ends() {
     for replacements in [vec![&both], vec![&ordinary], vec![&ordinary, &both]] {
         for (index, withdraw) in withdrawals.iter().enumerate() {
             let root = tempfile::tempdir().unwrap();
-            let (mut world, _retiring, entry, relay) = running_combined_mod(root.path());
+            let (mut world, _retiring, mut entry, relay) = running_combined_mod(root.path());
             for source in &replacements {
-                fs::write(&entry.component, wat::parse_str(source).unwrap()).unwrap();
-                let change = prepared(&world, &entry);
-                apply(&mut world, vec![entry.clone()], vec![change]);
+                entry = replace_file(&mut world, &entry, source);
             }
             {
                 let mut desired = world.resource::<Watcher>().desired.lock().unwrap();

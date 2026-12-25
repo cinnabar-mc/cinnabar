@@ -21,6 +21,20 @@ pub(in crate::modding) struct Entry {
     pub grants: ModGrants,
     #[serde(default)]
     pub reload: u64,
+    /// The file has no packet callbacks, so packet consent in `grants` waits for one that does.
+    #[serde(skip)]
+    pub ordinary_only: bool,
+}
+
+impl Entry {
+    /// The consent that the current file can use.
+    pub(in crate::modding) fn applicable_grants(&self) -> ModGrants {
+        let mut grants = self.grants.clone();
+        if self.ordinary_only {
+            grants.retain_applicable(false);
+        }
+        grants
+    }
 }
 
 /// Entries retain grants while disabled; enabled entries run in list order.
@@ -79,19 +93,17 @@ impl Registration {
                     font: old.font,
                     ui: old.ui,
                     grants: old.grants,
-                    reload: 0,
+                    ..Default::default()
                 }],
             }
         } else {
             serde_json::from_slice(bytes).map_err(|error| error.to_string())?
         };
+        // The saved consent stays whole: a session may still run the replaced file under it.
         for entry in &mut result.mods {
-            if entry.grants.has_packet_only()
+            entry.ordinary_only = entry.grants.has_packet_only()
                 && mod_host::read_source(&entry.component)
-                    .is_ok_and(|bytes| mod_host::is_frame_source(&bytes))
-            {
-                entry.grants.retain_applicable(false);
-            }
+                    .is_ok_and(|bytes| mod_host::is_frame_source(&bytes));
         }
         result.validate()?;
         Ok(result)
@@ -125,7 +137,7 @@ impl Registration {
         if self
             .mods
             .iter()
-            .filter(|entry| entry.enabled && entry.grants.packets)
+            .filter(|entry| entry.enabled && entry.applicable_grants().packets)
             .count()
             > 1
         {

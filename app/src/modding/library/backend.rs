@@ -73,7 +73,7 @@ impl Backend for AppBackend {
             .marketplace()
             .then(|| requested.clone().unwrap_or_default());
         let grants = current.map(|current| {
-            let mut grants = current.entry.grants.clone();
+            let mut grants = current.entry.applicable_grants();
             if let Some(ceiling) = &ceiling {
                 grants.cap(ceiling);
             }

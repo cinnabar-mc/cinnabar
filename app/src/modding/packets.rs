@@ -1,6 +1,9 @@
 //! Prepared packet mods belong to new network sessions, never the frame callback host.
 
-use super::registration::{Entry, RegisteredHost, Retired, Watcher};
+use super::{
+    ModRuntime,
+    registration::{Entry, RegisteredHost, Retired, Watcher},
+};
 use crate::runtime::network::session::packet_capture_choice;
 use bevy::prelude::*;
 use client_extensions::modding::packet_relay::{PacketModLoader, PacketModSelection};
@@ -24,6 +27,23 @@ struct Prepared {
     part: bool,
 }
 
+/// The developer's packet selection, used while Settings selects no packet mod.
+struct Fallback {
+    selection: PacketModSelection,
+    callbacks: Callbacks,
+    selected: bool,
+}
+
+/// What the developer-selected file last compiled to, so that returning to it keeps the revision
+/// its ordinary guest runs instead of reading a newer file.
+enum Callbacks {
+    /// The loader has returned no program yet, so selecting reads the file.
+    Unread,
+    Compiled(Arc<CompiledPacketMod>),
+    /// The accepted file handles no packets.
+    Absent,
+}
+
 /// The registration owner's packet programs and the selected source used by joins.
 #[derive(Resource, Default)]
 pub(crate) struct PacketMods {
@@ -33,9 +53,7 @@ pub(crate) struct PacketMods {
     /// The selected component's file was replaced, so its running session keeps the old packet
     /// callbacks when the next selection is made.
     replaced: bool,
-    environment: Option<PacketModSelection>,
-    environment_selected: bool,
-    retired: Vec<Arc<CompiledPacketMod>>,
+    environment: Option<Fallback>,
     pub(super) panel: super::packet_panel::State,
     /// Advances whenever what [`Self::authorize`] reads or decides changes: the programs, their
     /// authorization, the selection or the developer fallback. Writers compare first.
@@ -43,6 +61,9 @@ pub(crate) struct PacketMods {
     /// The entry list and revision of the last [`Self::authorize_shared`] that ran.
     authorized_for: Option<(Arc<[Entry]>, u64)>,
 }
+
+// Programs and selections outlive sessions; `panel` drops a session's state with its handle.
+impl session_scope::ProcessScoped for PacketMods {}
 
 /// Starts compilation for an explicitly selected developer packet mod before the first join.
 pub(crate) fn from_environment() -> PacketMods {
@@ -111,7 +132,7 @@ impl PacketMods {
             super::registration::selection::registered(config)
                 .into_iter()
                 .filter(|registered| registered.entry.enabled)
-                .map(|registered| registered.entry.grants),
+                .map(|registered| registered.entry.applicable_grants()),
         );
         let settings = SettingsOptions::load(&config.join(SETTINGS_FILE));
         complete_chunk_cache(&cache, settings.record_network_session())
@@ -141,42 +162,56 @@ impl PacketMods {
         output.open.then_some(output.open_order)
     }
 
-    /// Records a developer-selected source as the fallback when Settings selects no packet mod.
+    /// Records the developer selection made at startup, before a session or guest runs.
     pub(super) fn select_environment(&mut self, selection: PacketModSelection) {
         self.revision += 1;
-        self.environment = Some(selection.clone());
-        if self.selected.is_none() {
-            if let Some(old) = self.loader.select(Some(selection)) {
-                self.retired.push(old);
-            }
-            self.environment_selected = true;
+        let selected = self.selected.is_none();
+        if selected {
+            self.loader.select(Some(selection.clone()));
         }
+        self.environment = Some(Fallback {
+            selection,
+            callbacks: Callbacks::Unread,
+            selected,
+        });
     }
 
     /// The developer selection's grants, if it names this source.
     pub(super) fn environment_grants(&self, source: &mod_host::Source) -> Option<ModGrants> {
-        let selection = self.environment.as_ref()?;
+        let selection = &self.environment.as_ref()?.selection;
         matches!(source, mod_host::Source::Component(path) if *path == selection.path)
             .then(|| selection.grants.clone())
     }
 
-    /// Selects the developer-selected component's new packet callbacks, if its file still has any,
-    /// for the next session.
+    /// Records the packet callbacks of the developer-selected component's accepted file, if it has
+    /// any, and gives them to the next session while the component is selected. Returns the
+    /// program that is no longer needed.
     pub(super) fn replace_environment(
         &mut self,
         component: &Path,
         program: Option<Arc<CompiledPacketMod>>,
-    ) {
-        let selection = self
+    ) -> Option<Arc<CompiledPacketMod>> {
+        let Some(fallback) = self
             .environment
-            .as_ref()
-            .filter(|selection| self.environment_selected && selection.path == component);
-        let Some(selection) = selection.cloned() else {
-            return;
+            .as_mut()
+            .filter(|fallback| fallback.selection.path == component)
+        else {
+            return program;
         };
         self.revision += 1;
-        let next = program.map(|program| (selection, program));
-        self.retired.extend(self.loader.replace_prepared(next));
+        let next = program
+            .clone()
+            .map(|program| (fallback.selection.clone(), program));
+        let callbacks = program.map_or(Callbacks::Absent, Callbacks::Compiled);
+        let kept = match std::mem::replace(&mut fallback.callbacks, callbacks) {
+            Callbacks::Compiled(program) => Some(program),
+            Callbacks::Unread | Callbacks::Absent => None,
+        };
+        let running = fallback
+            .selected
+            .then(|| self.loader.replace_prepared(next))
+            .flatten();
+        running.or(kept)
     }
 
     /// Captures revocable authority only when login was configured for complete chunk bodies.
@@ -278,7 +313,8 @@ impl PacketMods {
     }
 
     /// Revokes removed grants immediately, independently of compilation and reload progress.
-    pub(super) fn authorize(&mut self, entries: &[Entry]) -> Vec<Arc<CompiledPacketMod>> {
+    /// Returns the program that is no longer selected.
+    pub(super) fn authorize(&mut self, entries: &[Entry]) -> Option<Arc<CompiledPacketMod>> {
         for program in self.programs.values_mut() {
             let authorized = entries.iter().any(|entry| {
                 entry.enabled
@@ -290,34 +326,36 @@ impl PacketMods {
                 self.revision += 1;
             }
         }
-        self.select(entries);
+        let retired = self.select(entries);
         if let Some(running) = self.loader.outgoing()
-            && self.environment.as_ref() != Some(&running)
+            && self
+                .environment
+                .as_ref()
+                .is_none_or(|fallback| fallback.selection != running)
             && !entries.iter().any(|entry| {
                 entry.enabled && entry.component == running.path && entry.grants == running.grants
             })
         {
             self.loader.end_outgoing();
         }
-        std::mem::take(&mut self.retired)
+        retired
     }
 
     /// [`Self::authorize`] for the frame's shared entry list. Authorizing is idempotent, so when
     /// the list (the same allocation) and everything it is checked against are unchanged since the
-    /// last run, and nothing waits for retirement, this returns nothing without running it again.
+    /// last run, this returns nothing without running it again.
     pub(super) fn authorize_shared(
         &mut self,
         entries: &Arc<[Entry]>,
-    ) -> Vec<Arc<CompiledPacketMod>> {
-        if self.retired.is_empty()
-            && self
-                .authorized_for
-                .as_ref()
-                .is_some_and(|(last, revision)| {
-                    Arc::ptr_eq(last, entries) && *revision == self.revision
-                })
+    ) -> Option<Arc<CompiledPacketMod>> {
+        if self
+            .authorized_for
+            .as_ref()
+            .is_some_and(|(last, revision)| {
+                Arc::ptr_eq(last, entries) && *revision == self.revision
+            })
         {
-            return Vec::new();
+            return None;
         }
         let retired = self.authorize(entries);
         self.authorized_for = Some((Arc::clone(entries), self.revision));
@@ -325,7 +363,8 @@ impl PacketMods {
     }
 
     /// Reorders accepted sources without starting or compiling a guest on the frame thread.
-    pub(super) fn select(&mut self, entries: &[Entry]) {
+    /// Returns the program that is no longer selected.
+    pub(super) fn select(&mut self, entries: &[Entry]) -> Option<Arc<CompiledPacketMod>> {
         let selected = entries
             .iter()
             .filter(|entry| entry.enabled)
@@ -337,34 +376,63 @@ impl PacketMods {
         let replaced = std::mem::take(&mut self.replaced);
         let identity = selected.map(|program| program.registration.identity);
         if identity == self.selected
-            && (identity.is_some() || self.environment_selected == self.environment.is_some())
+            && (identity.is_some()
+                || self
+                    .environment
+                    .as_ref()
+                    .is_none_or(|fallback| fallback.selected))
         {
-            return;
+            return None;
         }
         self.revision += 1;
         self.selected = identity;
-        let retired = if let Some(program) = selected {
-            self.environment_selected = false;
-            let selection = PacketModSelection {
-                path: program.registration.entry.component.clone(),
-                grants: program.registration.entry.grants.clone(),
-            };
-            let program = Arc::clone(&program.program);
-            if replaced {
-                self.loader.replace_prepared(Some((selection, program)))
-            } else {
-                self.loader.select_prepared(selection, program)
-            }
-        } else {
-            self.environment_selected = self.environment.is_some();
-            match self.environment.clone() {
-                Some(fallback) if replaced => self.loader.replace(fallback),
-                None if replaced => self.loader.replace_prepared(None),
-                fallback => self.loader.select(fallback),
-            }
+        let Some(program) = selected else {
+            return self.select_fallback(replaced);
         };
-        if let Some(old) = retired {
-            self.retired.push(old);
+        let selection = PacketModSelection {
+            path: program.registration.entry.component.clone(),
+            grants: program.registration.entry.grants.clone(),
+        };
+        let program = Arc::clone(&program.program);
+        let displaced = if replaced {
+            self.loader.replace_prepared(Some((selection, program)))
+        } else {
+            self.loader.select_prepared(selection, program)
+        };
+        let Some(fallback) = self
+            .environment
+            .as_mut()
+            .filter(|fallback| fallback.selected)
+        else {
+            return displaced;
+        };
+        fallback.selected = false;
+        if let Some(program) = displaced {
+            fallback.callbacks = Callbacks::Compiled(program);
+        }
+        None
+    }
+
+    /// Selects the developer fallback, or nothing. A `replaced` component's session keeps running
+    /// until the next join.
+    fn select_fallback(&mut self, replaced: bool) -> Option<Arc<CompiledPacketMod>> {
+        let mut next = None;
+        if let Some(fallback) = &mut self.environment {
+            fallback.selected = true;
+            let selection = fallback.selection.clone();
+            match &fallback.callbacks {
+                Callbacks::Unread if replaced => return self.loader.replace(selection),
+                Callbacks::Unread => return self.loader.select(Some(selection)),
+                Callbacks::Compiled(program) => next = Some((selection, Arc::clone(program))),
+                Callbacks::Absent => {}
+            }
+        }
+        if replaced {
+            return self.loader.replace_prepared(next);
+        }
+        match next {
+            Some((selection, program)) => self.loader.select_prepared(selection, program),
+            None => self.loader.select(None),
         }
     }
 
@@ -398,13 +466,22 @@ impl PacketMods {
         removed
     }
 
-    /// Offers every ordinary guest the exchange with its component's selected packet callbacks.
-    pub(super) fn link_guests(&self, hosts: &mut client_extensions::modding::multi::ModHosts) {
-        for host in hosts.iter_mut().filter(|host| host.grants().packets) {
+    /// Offers the selected packet callbacks' exchange to the one ordinary guest they belong to: the
+    /// registered guest, or the first developer guest for the developer selection. Another guest
+    /// of the same file exchanges nothing.
+    pub(super) fn link_guests(&self, runtime: &mut ModRuntime) {
+        let mut linked = false;
+        for (host, metadata) in runtime.hosts.iter_mut().zip(&runtime.metadata) {
+            let owner = !linked
+                && host.grants().packets
+                && metadata.registration.is_some() == self.selected.is_some();
             let link = match host.source() {
-                mod_host::Source::Component(path) => self.loader.link(path, host.source_digest()),
-                mod_host::Source::Package(_) => None,
+                mod_host::Source::Component(path) if owner => {
+                    self.loader.link(path, host.source_digest())
+                }
+                _ => None,
             };
+            linked |= link.is_some();
             host.set_packet_link(link);
         }
     }

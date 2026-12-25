@@ -97,9 +97,8 @@ pub(super) fn sync_authority(world: &mut World) {
     }
     let retired = world
         .get_resource_mut::<crate::modding::packets::PacketMods>()
-        .map(|mut packets| packets.authorize_shared(&enabled))
-        .unwrap_or_default();
-    for program in retired {
+        .and_then(|mut packets| packets.authorize_shared(&enabled));
+    if let Some(program) = retired {
         world.resource::<Watcher>().retire(Retired::Packet(program));
     }
     world
@@ -463,9 +462,8 @@ pub(super) fn apply(world: &mut World, update: Update) {
     );
     let retired = world
         .get_resource_mut::<crate::modding::packets::PacketMods>()
-        .map(|mut packets| packets.authorize(&enabled))
-        .unwrap_or_default();
-    for program in retired {
+        .and_then(|mut packets| packets.authorize(&enabled));
+    if let Some(program) = retired {
         world.resource::<Watcher>().retire(Retired::Packet(program));
     }
     refresh_presentation(world);

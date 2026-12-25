@@ -190,7 +190,7 @@ pub(super) enum Retired {
 
 impl Retired {
     /// Releases executable resources on the loader worker.
-    fn dispose(self) {
+    pub(super) fn dispose(self) {
         match self {
             Self::Frame(host) => drop(host),
             Self::Packet(program) => drop(program),
@@ -288,7 +288,7 @@ impl Watcher {
             .iter()
             .flat_map(|registration| &registration.mods)
             .filter(|entry| entry.enabled)
-            .map(|entry| entry.grants.clone())
+            .map(Entry::applicable_grants)
             .collect()
     }
 

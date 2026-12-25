@@ -237,7 +237,7 @@ pub(super) fn drive_mod(
         extension.hosts.queue_touch_press(owner, &id);
     }
     if let Some(packets) = packets.as_ref() {
-        packets.link_guests(&mut extension.hosts);
+        packets.link_guests(&mut extension);
     }
     drawing_policy::bind(&mut extension.hosts, &gameplay);
     anchors::reconcile(&mut extension.hosts, &gameplay);
