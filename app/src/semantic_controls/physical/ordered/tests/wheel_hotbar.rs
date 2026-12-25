@@ -1,32 +1,29 @@
-//! Ordering regression: a backend wheel must reach gameplay hotbar selection only under the
-//! player's wheel setting and the shared notch/cooldown policy.
+//! Backend wheel events reach hotbar selection with Bedrock's step policy and the player's setting.
 
 use std::time::Duration;
 
-use bevy::{
-    ecs::system::RunSystemOnce,
-    input::mouse::{MouseScrollUnit, MouseWheel},
-    time::{Real, Time},
-};
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollUnit, MouseWheel};
 use client_interaction::{
-    hotbar::{PIXELS_PER_NOTCH, WheelAccumulator},
+    hotbar::{PRECISE_WHEEL_INTERVAL, queue_hotbar_selection},
     item_use::ItemUseRuntime,
 };
 use client_state::{PlayerRuntime, RuntimeSettings, ScreenFocus, SemanticInputSnapshot};
-use semantic_input::{Action, SemanticInputRouter};
+use semantic_input::{
+    Action, ActionBinding, ControlSettings, InputChord, InputContext, InputMode,
+    SemanticInputRouter,
+};
 
 use super::*;
 
-#[derive(bevy::prelude::Resource)]
+#[derive(Resource)]
 struct TestRouter(SemanticInputRouter);
 
-/// Builds the smallest app that runs a real wheel event through collection, routing and the
-/// production ordered-selection system, without a renderer or a server.
+/// Builds an app at slot 0 that collects real window events, without a renderer or server.
 fn wheel_app(wheel_enabled: bool) -> App {
-    let mut settings = ui::UserSettings::default();
-    settings.gameplay.mouse_wheel_hotbar_scrolling = wheel_enabled;
-    let mut runtime = RuntimeSettings::default();
-    runtime.replace_user_settings(settings);
+    let mut user_settings = ui::UserSettings::default();
+    user_settings.gameplay.mouse_wheel_hotbar_scrolling = wheel_enabled;
+    let mut settings = RuntimeSettings::default();
+    settings.replace_user_settings(user_settings);
     let mut player = PlayerRuntime(player_state::PlayerState::new(1));
     player.inventory.set_local_selected_slot(0);
 
@@ -35,16 +32,14 @@ fn wheel_app(wheel_enabled: bool) -> App {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<bevy::input::touch::Touches>()
+        .init_resource::<Touches>()
         .init_resource::<SemanticTouchTargets>()
         .init_resource::<PendingDeviceFrame>()
-        .init_resource::<WheelAccumulator>()
         .init_resource::<ItemUseRuntime>()
         .init_resource::<Time<Real>>()
-        .insert_resource(runtime)
-        .insert_resource(TestRouter(SemanticInputRouter::default()))
-        .insert_resource(ScreenFocus::default())
+        .insert_resource(settings)
         .insert_resource(player)
+        .insert_resource(TestRouter(SemanticInputRouter::default()))
         .add_systems(Update, collect_raw_input);
     app.world_mut().spawn((
         Window {
@@ -61,195 +56,35 @@ fn wheel_app(wheel_enabled: bool) -> App {
     app
 }
 
-/// Delivers one real `WindowEvent::MouseWheel` and reports the signed hotbar steps that reached
-/// the production selection system. The router starts in `Gameplay`, its default context.
-fn ordered_wheel_frame(app: &mut App, unit: MouseScrollUnit, delta_y: f32) -> Vec<Action> {
-    let window = {
-        let mut windows = app
-            .world_mut()
-            .query_filtered::<Entity, With<PrimaryWindow>>();
-        windows.single(app.world()).unwrap()
-    };
+/// Returns the entity every backend event in these tests targets.
+fn primary_window(app: &mut App) -> Entity {
+    app.world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap()
+}
+
+/// Queues one backend wheel event for the next frame.
+fn turn_wheel(app: &mut App, unit: MouseScrollUnit, y: f32) {
+    let window = primary_window(app);
     app.world_mut()
         .write_message(WindowEvent::MouseWheel(MouseWheel {
             phase: bevy::input::touch::TouchPhase::Moved,
             unit,
             x: 0.0,
-            y: delta_y,
+            y,
             window,
         }));
-    app.update();
-    let mut frame = app
-        .world_mut()
-        .resource_mut::<PendingDeviceFrame>()
-        .frame
-        .take()
-        .expect("collected device frame");
-    if let Some(keyboard) = frame.keyboard_mouse.as_mut() {
-        keyboard.activity_sequence = 1;
-    }
-    let snapshot = {
-        let router = &mut app.world_mut().resource_mut::<TestRouter>().0;
-        router.route(frame).expect("gameplay frame routes");
-        router.finalize().expect("gameplay frame finalizes")
-    };
-    assert!(snapshot.ordered.is_some(), "ordered gameplay actions exist");
-    let mut admitted = Vec::new();
-    for edge in snapshot.ordered.unwrap().events() {
-        if edge.pressed && matches!(edge.action, Action::HotbarNext | Action::HotbarPrevious) {
-            app.world_mut()
-                .run_system_cached_with(crate::hotbar::ordered::select, edge.action)
-                .expect("ordered hotbar selection runs");
-            admitted.push(edge.action);
-        }
-    }
-    admitted
 }
 
-#[test]
-fn opt_out_silences_two_rapid_ordered_wheel_events() {
-    let mut app = wheel_app(false);
-    assert_eq!(
-        ordered_wheel_frame(&mut app, MouseScrollUnit::Line, -3.0),
-        Vec::new()
-    );
-    assert_eq!(
-        ordered_wheel_frame(&mut app, MouseScrollUnit::Line, -3.0),
-        Vec::new()
-    );
-    assert_eq!(
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot(),
-        Some(0),
-        "the wheel must not select a slot while the setting is off"
-    );
-}
-
-#[test]
-fn one_line_notch_selects_exactly_one_slot_and_cooldown_limits_a_rapid_repeat() {
-    let mut app = wheel_app(true);
-    let notch = -3.0;
-    assert_eq!(
-        ordered_wheel_frame(&mut app, MouseScrollUnit::Line, notch),
-        vec![Action::HotbarNext],
-        "one physical line notch selects the next slot with the setting on"
-    );
-    assert_eq!(
-        ordered_wheel_frame(&mut app, MouseScrollUnit::Line, notch),
-        Vec::new(),
-        "a second line notch inside the cooldown must not select another slot"
-    );
-    assert_eq!(
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot(),
-        Some(1)
-    );
-    app.world_mut()
-        .resource_mut::<Time<Real>>()
-        .advance_by(Duration::from_millis(100));
-    assert_eq!(
-        ordered_wheel_frame(&mut app, MouseScrollUnit::Line, notch),
-        vec![Action::HotbarNext],
-        "a fresh notch after the cooldown may step again"
-    );
-    assert_eq!(
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot(),
-        Some(2)
-    );
-}
-
-/// Control: pixel deltas keep the 16 px per notch policy; a sub-notch pixel drift stays silent.
-#[test]
-fn ordered_pixel_delta_still_uses_sixteen_pixels_per_notch() {
-    let mut app = wheel_app(true);
-    assert_eq!(
-        ordered_wheel_frame(&mut app, MouseScrollUnit::Pixel, -PIXELS_PER_NOTCH),
-        vec![Action::HotbarNext]
-    );
-    assert_eq!(
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot(),
-        Some(1)
-    );
-    let mut drifting = wheel_app(true);
-    assert_eq!(
-        ordered_wheel_frame(&mut drifting, MouseScrollUnit::Pixel, -7.0),
-        Vec::new(),
-        "half a pixel-notch is below the shared threshold"
-    );
-}
-
-/// Touch frames never publish ordered wheel actions: the raw hotbar path must be the only
-/// accumulator consumer, so one physical delta cannot be counted twice.
-#[test]
-fn touch_mode_wheel_is_consumed_only_by_the_raw_path() {
-    let mut app = wheel_app(true);
-    app.insert_resource(client_state::EffectiveGameplayInputMode(
-        semantic_input::InputMode::Touch,
-    ))
-    .insert_resource(SemanticInputSnapshot::default())
-    .insert_resource(bevy::input::mouse::AccumulatedMouseScroll {
-        delta: bevy::prelude::Vec2::new(0.0, -6.0),
-        unit: MouseScrollUnit::Pixel,
-        ..Default::default()
-    });
-    let window = {
-        let mut windows = app
-            .world_mut()
-            .query_filtered::<Entity, With<PrimaryWindow>>();
-        windows.single(app.world()).unwrap()
-    };
-    app.world_mut()
-        .write_message(WindowEvent::MouseWheel(MouseWheel {
-            phase: bevy::input::touch::TouchPhase::Moved,
-            unit: MouseScrollUnit::Pixel,
-            x: 0.0,
-            y: -6.0,
-            window,
-        }));
-    app.update();
-    app.world_mut()
-        .run_system_once(client_interaction::hotbar::queue_hotbar_selection)
-        .expect("raw hotbar selection runs");
-    assert_eq!(
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot(),
-        Some(0),
-        "ordered collection must not consume a wheel delta it cannot publish"
-    );
-    app.world_mut()
-        .run_system_once(client_interaction::hotbar::queue_hotbar_selection)
-        .expect("raw hotbar selection runs again");
-    assert_eq!(
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot(),
-        Some(1),
-        "the second raw sub-threshold delta completes one notch"
-    );
-}
-
-/// Control: a digit key is still admitted through the same ordered dispatcher with the wheel off.
-#[test]
-fn opt_out_keeps_ordered_digit_selection() {
-    let mut app = wheel_app(false);
-    let window = {
-        let mut windows = app
-            .world_mut()
-            .query_filtered::<Entity, With<PrimaryWindow>>();
-        windows.single(app.world()).unwrap()
-    };
+/// Queues a press and release of one key for the next frame.
+fn tap_key(app: &mut App, key_code: KeyCode) {
+    let window = primary_window(app);
     for state in [ButtonState::Pressed, ButtonState::Released] {
         app.world_mut().write_message(WindowEvent::KeyboardInput(
             bevy::input::keyboard::KeyboardInput {
-                key_code: KeyCode::Digit2,
-                logical_key: bevy::input::keyboard::Key::Character("2".into()),
+                key_code,
+                logical_key: bevy::input::keyboard::Key::Character("x".into()),
                 state,
                 text: None,
                 repeat: false,
@@ -257,51 +92,113 @@ fn opt_out_keeps_ordered_digit_selection() {
             },
         ));
     }
+}
+
+/// Collects, routes and applies one frame, then returns the selected slot.
+fn frame(app: &mut App) -> Option<u8> {
     app.update();
     let mut frame = app
         .world_mut()
         .resource_mut::<PendingDeviceFrame>()
         .frame
         .take()
-        .unwrap();
-    if let Some(keyboard) = frame.keyboard_mouse.as_mut() {
-        keyboard.activity_sequence = 1;
-    }
+        .expect("collected device frame");
+    frame
+        .keyboard_mouse
+        .as_mut()
+        .expect("captured desktop frame")
+        .activity_sequence = 1;
     let snapshot = {
         let router = &mut app.world_mut().resource_mut::<TestRouter>().0;
         router.route(frame).unwrap();
         router.finalize().unwrap()
     };
-    for edge in snapshot.ordered.unwrap().events() {
-        if edge.pressed {
-            app.world_mut()
-                .run_system_cached_with(crate::hotbar::ordered::select, edge.action)
-                .unwrap();
-        }
+    let ordered = snapshot.ordered.expect("ordered actions");
+    for edge in ordered.events().iter().filter(|edge| edge.pressed) {
+        app.world_mut()
+            .run_system_cached_with(crate::hotbar::ordered::select, edge.action)
+            .unwrap();
     }
-    assert_eq!(
-        app.world()
-            .resource::<PlayerRuntime>()
-            .selected_hotbar_slot(),
-        Some(1),
-        "the Hotbar2 digit selects slot index 1"
-    );
+    selected_slot(app)
 }
 
-/// Control: `HotbarNext` from a non-wheel source is unaffected by the wheel setting.
+/// Returns the locally selected slot.
+fn selected_slot(app: &App) -> Option<u8> {
+    app.world()
+        .resource::<PlayerRuntime>()
+        .selected_hotbar_slot()
+}
+
+/// Moves the frame clock on by `elapsed`.
+fn advance(app: &mut App, elapsed: Duration) {
+    app.world_mut()
+        .resource_mut::<Time<Real>>()
+        .advance_by(elapsed);
+}
+
+/// The clock never moves here, so a cooldown on notches would hold the later frames back.
 #[test]
-fn opt_out_keeps_hotbar_next_from_other_sources() {
-    let settings = semantic_input::ControlSettings::default();
-    let mut bindings = settings.bindings().to_vec();
-    bindings.push(semantic_input::ActionBinding {
+fn notches_select_one_slot_per_frame_without_a_cooldown() {
+    let mut app = wheel_app(true);
+    turn_wheel(&mut app, MouseScrollUnit::Line, -3.0);
+    assert_eq!(frame(&mut app), Some(1), "one large notch");
+    turn_wheel(&mut app, MouseScrollUnit::Line, -1.0);
+    assert_eq!(frame(&mut app), Some(2), "the next frame");
+    turn_wheel(&mut app, MouseScrollUnit::Line, -1.0);
+    turn_wheel(&mut app, MouseScrollUnit::Line, 1.0);
+    turn_wheel(&mut app, MouseScrollUnit::Line, 1.0);
+    assert_eq!(frame(&mut app), Some(3), "only the frame's first notch");
+}
+
+#[test]
+fn a_trackpad_gesture_selects_one_slot_per_interval() {
+    let mut app = wheel_app(true);
+    for _ in 0..5 {
+        turn_wheel(&mut app, MouseScrollUnit::Pixel, -4.0);
+    }
+    assert_eq!(frame(&mut app), Some(1));
+    let almost = PRECISE_WHEEL_INTERVAL - Duration::from_millis(1);
+    advance(&mut app, almost);
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -40.0);
+    assert_eq!(frame(&mut app), Some(1), "inside the interval");
+    advance(&mut app, PRECISE_WHEEL_INTERVAL - almost);
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -0.5);
+    assert_eq!(frame(&mut app), Some(2), "after the interval");
+}
+
+/// Touch frames publish no ordered events, so the wheel reaches selection only through the
+/// unordered path; collecting the same motion first must not use up its step.
+#[test]
+fn collected_but_unpublished_motion_still_steps_once() {
+    let mut app = wheel_app(true);
+    app.insert_resource(client_state::EffectiveGameplayInputMode(InputMode::Touch))
+        .init_resource::<SemanticInputSnapshot>()
+        .init_resource::<ScreenFocus>()
+        .insert_resource(AccumulatedMouseScroll {
+            delta: Vec2::new(0.0, -4.0),
+            unit: MouseScrollUnit::Pixel,
+        })
+        .add_systems(Update, queue_hotbar_selection.after(collect_raw_input));
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -4.0);
+    app.update();
+    assert_eq!(selected_slot(&app), Some(1));
+}
+
+/// The opt-out covers the wheel only: digits and a key bound to the next slot still select.
+#[test]
+fn opting_out_silences_only_the_wheel() {
+    let mut app = wheel_app(false);
+    let defaults = ControlSettings::default();
+    let mut bindings = defaults.bindings().to_vec();
+    bindings.push(ActionBinding {
         action: Action::HotbarNext,
-        context: semantic_input::InputContext::Gameplay,
-        chord: semantic_input::InputChord {
-            control: semantic_input::PhysicalControl::KeyboardUsage(0x2e),
-            modifiers: semantic_input::ModifierChord::default(),
+        context: InputContext::Gameplay,
+        chord: InputChord {
+            control: PhysicalControl::KeyboardUsage(keyboard_usage(KeyCode::Equal).unwrap()),
+            modifiers: ModifierChord::default(),
         },
     });
-    let settings = semantic_input::ControlSettings::new(
+    let settings = ControlSettings::new(
         bindings,
         semantic_input::DEFAULT_LOOK_SENSITIVITY,
         1.0,
@@ -312,47 +209,19 @@ fn opt_out_keeps_hotbar_next_from_other_sources() {
         0.15,
     )
     .unwrap();
-    let mut router = SemanticInputRouter::default();
-    router.replace_bindings(settings).unwrap();
-    // A binding replacement releases held input; settle that authority change first so the next
-    // frame's ordered edges are admitted.
-    router
-        .route(DeviceFrame {
-            keyboard_mouse: Some(KeyboardMouseFrame {
-                activity_sequence: 1,
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
+    app.world_mut()
+        .resource_mut::<TestRouter>()
+        .0
+        .replace_bindings(settings)
         .unwrap();
-    router.finalize().unwrap();
-    let mut events = semantic_input::DesktopEvents::default();
-    events.push(semantic_input::DesktopEvent::Button {
-        control: semantic_input::PhysicalControl::KeyboardUsage(0x2e),
-        pressed: true,
-        modifiers: semantic_input::ModifierChord::default(),
-    });
-    router
-        .route(DeviceFrame {
-            desktop_events: Some(events),
-            keyboard_mouse: Some(KeyboardMouseFrame {
-                activity_sequence: 1,
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
-        .unwrap();
-    let snapshot = router.finalize().unwrap();
-    let edges: Vec<_> = snapshot
-        .ordered
-        .unwrap()
-        .events()
-        .iter()
-        .filter(|edge| edge.pressed)
-        .map(|edge| edge.action)
-        .collect();
-    assert!(
-        edges.contains(&Action::HotbarNext),
-        "non-wheel next survives"
-    );
+    // Replacing bindings releases held input for one frame.
+    frame(&mut app);
+
+    turn_wheel(&mut app, MouseScrollUnit::Line, -1.0);
+    turn_wheel(&mut app, MouseScrollUnit::Pixel, -16.0);
+    assert_eq!(frame(&mut app), Some(0), "the wheel is off");
+    tap_key(&mut app, KeyCode::Digit2);
+    assert_eq!(frame(&mut app), Some(1), "digit");
+    tap_key(&mut app, KeyCode::Equal);
+    assert_eq!(frame(&mut app), Some(2), "bound next slot");
 }

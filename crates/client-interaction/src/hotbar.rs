@@ -3,79 +3,45 @@ use std::time::Duration;
 
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
-    prelude::{Res, ResMut, Resource},
+    prelude::{Local, Res, ResMut},
     time::{Real, Time},
 };
 use client_state::{PlayerRuntime, RuntimeSettings, ScreenFocus, SemanticInputSnapshot};
 use protocol::HOTBAR_SLOT_COUNT;
 use semantic_input::{Action, HOTBAR_DIGIT_ACTIONS};
 
-/// Raw wheel pixels per hotbar notch.
-pub const PIXELS_PER_NOTCH: f32 = 16.0;
-/// Half a notch starts a cycle; smaller trackpad drift never selects a slot.
-const NOTCH_THRESHOLD: f32 = 0.5;
-/// One cycle per interval keeps wheel inertia from spinning the hotbar.
-const CYCLE_COOLDOWN: Duration = Duration::from_millis(100);
+/// Bedrock's shortest gap between steps from a precise device such as a trackpad, which reports
+/// one gesture as many small deltas.
+pub const PRECISE_WHEEL_INTERVAL: Duration = Duration::from_millis(60);
 
-/// Converts a backend wheel delta to the pixel scale consumed by [`WheelAccumulator::advance`].
-/// One physical line notch is one hotbar notch (16 px); pixel deltas keep their original scale.
-pub fn wheel_pixels(delta_y: f32, unit: MouseScrollUnit) -> f32 {
-    match unit {
-        MouseScrollUnit::Line => delta_y * PIXELS_PER_NOTCH,
-        MouseScrollUnit::Pixel => delta_y,
-    }
+/// Turns wheel motion into hotbar steps. As in Bedrock, any motion is one step whatever its size,
+/// and only precise motion waits between steps. Callers apply at most one step per frame.
+#[derive(Debug, Default)]
+pub struct WheelSteps {
+    last_precise: Option<Duration>, // Last precise motion that stepped.
 }
 
-/// Retained wheel motion for one gameplay session. Time comes from the caller so tests advance
-/// it by hand; only the ECS system reads the frame clock.
-#[derive(Debug, Default, Resource)]
-pub struct WheelAccumulator {
-    notches: f32,
-    last_cycle: Option<Duration>,
-}
-
-impl session_scope::SessionScoped for WheelAccumulator {
-    /// A new session starts without pending motion or a running cooldown.
-    fn next_session(&mut self) -> Self {
-        Self::default()
-    }
-}
-
-impl WheelAccumulator {
-    /// Drops pending motion when gameplay loses the wheel or the setting is turned off.
-    pub fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Accumulates one frame's raw pixel delta and returns at most one signed slot step.
-    /// A positive pixel delta selects the previous slot, matching the old wheel direction.
-    pub fn advance(&mut self, delta_y: f32, now: Duration) -> i32 {
-        if !delta_y.is_finite() {
-            self.notches = 0.0;
-            return 0;
+impl WheelSteps {
+    /// Returns the selection action for one wheel motion at `now`, where positive `delta_y` turns
+    /// the wheel away from the player.
+    pub fn step(&mut self, delta_y: f32, unit: MouseScrollUnit, now: Duration) -> Option<Action> {
+        if !delta_y.is_finite() || delta_y == 0.0 {
+            return None;
         }
-        if delta_y == 0.0 {
-            // Idle frames carry no new motion; leave earlier sub-notch input pending.
-            return 0;
+        if unit == MouseScrollUnit::Pixel {
+            if self
+                .last_precise
+                .is_some_and(|last| now.saturating_sub(last) < PRECISE_WHEEL_INTERVAL)
+            {
+                return None;
+            }
+            self.last_precise = Some(now);
         }
-        let delta = delta_y / PIXELS_PER_NOTCH;
-        if self.notches != 0.0 && self.notches.is_sign_negative() != delta.is_sign_negative() {
-            self.notches = 0.0;
-        }
-        self.notches += delta;
-        if self.notches.abs() < NOTCH_THRESHOLD {
-            return 0;
-        }
-        if self
-            .last_cycle
-            .is_some_and(|last| now.saturating_sub(last) < CYCLE_COOLDOWN)
-        {
-            return 0;
-        }
-        let direction = if self.notches > 0.0 { -1 } else { 1 };
-        self.notches = 0.0;
-        self.last_cycle = Some(now);
-        direction
+        Some(if delta_y < 0.0 {
+            Action::HotbarNext
+        } else {
+            Action::HotbarPrevious
+        })
     }
 }
 
@@ -98,8 +64,8 @@ pub fn queue_hotbar_selection(
     scroll: Res<AccumulatedMouseScroll>,
     focus: Res<ScreenFocus>,
     settings: Res<RuntimeSettings>,
-    time: Option<Res<Time<Real>>>,
-    mut wheel: ResMut<WheelAccumulator>,
+    time: Res<Time<Real>>,
+    mut wheel: Local<WheelSteps>,
 ) {
     if input
         .snapshot()
@@ -129,12 +95,12 @@ pub fn queue_hotbar_selection(
         .1
         .gameplay
         .mouse_wheel_hotbar_scrolling;
-    if wheel_enabled && !focus.absorbs_input {
-        let now = time.map_or(Duration::ZERO, |clock| clock.elapsed());
-        cycle += wheel.advance(wheel_pixels(scroll.delta.y, scroll.unit), now);
-    } else {
-        // A disabled wheel or a screen that owns input must leave no pending motion behind.
-        wheel.clear();
+    // The accumulated scroll already merges a frame's motion into one step.
+    if let Some(step) = wheel.step(scroll.delta.y, scroll.unit, time.elapsed())
+        && wheel_enabled
+        && !focus.absorbs_input
+    {
+        cycle += cycle_delta(step).expect("cycle action");
     }
 
     if requested.is_none() && cycle != 0 {
@@ -167,92 +133,49 @@ fn cycle_delta(action: Action) -> Option<i32> {
 }
 
 #[cfg(test)]
-mod wheel_tests {
+mod tests {
     use super::*;
-    use bevy::{
-        ecs::system::RunSystemOnce,
-        input::mouse::{AccumulatedMouseScroll, MouseScrollUnit},
-        prelude::{App, Vec2},
-    };
-    use client_state::{RuntimeSettings, ScreenFocus, SemanticInputSnapshot};
+    use bevy::prelude::{App, Update, Vec2};
     use semantic_input::{
         ActionPhase, ActionSnapshot, InputMode,
         finalized::FinalizedInput,
         identity::{InputAuthorityGeneration, InputSequence},
     };
-    use test_time::ManualClock;
 
-    /// Runs one production hotbar frame and reports the predicted slot and queued command.
-    /// Existing pixel-based callers keep their 16 px per notch meaning explicitly.
-    fn wheel_frame_with(
-        initial_slot: u8,
+    /// Runs one unordered frame from slot 0 and returns the selected slot.
+    fn selected_slot(
         delta_y: f32,
-        focus: ScreenFocus,
-        input: SemanticInputSnapshot,
         wheel_enabled: bool,
-    ) -> (Option<u8>, Option<u8>) {
-        wheel_frame_with_unit(
-            initial_slot,
-            delta_y,
-            focus,
-            input,
-            wheel_enabled,
-            MouseScrollUnit::Pixel,
-        )
-    }
-
-    /// Runs one production hotbar frame with the backend wheel unit preserved.
-    fn wheel_frame_with_unit(
-        initial_slot: u8,
-        delta_y: f32,
-        focus: ScreenFocus,
+        absorbs_input: bool,
         input: SemanticInputSnapshot,
-        wheel_enabled: bool,
-        unit: MouseScrollUnit,
-    ) -> (Option<u8>, Option<u8>) {
+    ) -> Option<u8> {
         let mut player = PlayerRuntime(player_state::PlayerState::new(1));
-        player.inventory.set_local_selected_slot(initial_slot);
+        player.inventory.set_local_selected_slot(0);
         let mut user_settings = ui::UserSettings::default();
         user_settings.gameplay.mouse_wheel_hotbar_scrolling = wheel_enabled;
-        let mut runtime = RuntimeSettings::default();
-        runtime.replace_user_settings(user_settings);
+        let mut settings = RuntimeSettings::default();
+        settings.replace_user_settings(user_settings);
         let mut app = App::new();
         app.insert_resource(player)
             .insert_resource(input)
-            .insert_resource(runtime)
-            .insert_resource(focus)
-            .insert_resource(WheelAccumulator::default())
+            .insert_resource(settings)
+            .insert_resource(ScreenFocus {
+                absorbs_input,
+                ..Default::default()
+            })
             .insert_resource(AccumulatedMouseScroll {
                 delta: Vec2::new(0.0, delta_y),
-                unit,
                 ..Default::default()
-            });
-        app.world_mut()
-            .run_system_once(queue_hotbar_selection)
-            .expect("the production hotbar system runs once");
-        let player = app.world().resource::<PlayerRuntime>();
-        (
-            player.selected_hotbar_slot(),
-            player.inventory.pending_hotbar_selection(),
-        )
+            })
+            .init_resource::<Time<Real>>()
+            .add_systems(Update, queue_hotbar_selection);
+        app.update();
+        app.world()
+            .resource::<PlayerRuntime>()
+            .selected_hotbar_slot()
     }
 
-    /// Runs one hotbar frame with the default-on wheel setting.
-    fn wheel_frame(
-        initial_slot: u8,
-        delta_y: f32,
-        focus: ScreenFocus,
-        input: SemanticInputSnapshot,
-    ) -> (Option<u8>, Option<u8>) {
-        wheel_frame_with(initial_slot, delta_y, focus, input, true)
-    }
-
-    /// A finalized frame with no action edge at all.
-    fn no_actions() -> SemanticInputSnapshot {
-        SemanticInputSnapshot::default()
-    }
-
-    /// A finalized frame with exactly one pressed action and no wheel delta.
+    /// A finalized unordered frame with one pressed action.
     fn pressing(action: Action) -> SemanticInputSnapshot {
         let mut phases = [ActionPhase::default(); Action::COUNT];
         phases[action as usize].pressed = true;
@@ -266,234 +189,107 @@ mod wheel_tests {
             analogue_movement: [0.0; 2],
             movement_buttons: Default::default(),
             look_delta: [0.0; 2],
-            input_mode: InputMode::KeyboardMouse,
+            input_mode: InputMode::GamePad,
             phases,
             release_reasons: [None; Action::COUNT],
             authority_released: false,
         }))
     }
 
+    /// Notches wait for no cooldown, and their size does not matter.
     #[test]
-    fn raw_wheel_delta_y_cycles_slot_without_any_semantic_action() {
-        assert_eq!(
-            wheel_frame(0, -PIXELS_PER_NOTCH, ScreenFocus::default(), no_actions()),
-            (Some(1), Some(1))
-        );
-        assert_eq!(
-            wheel_frame(2, PIXELS_PER_NOTCH, ScreenFocus::default(), no_actions()),
-            (Some(1), Some(1))
-        );
-    }
-
-    #[test]
-    fn raw_one_line_notch_cycles_once_when_enabled_and_is_silent_when_disabled() {
-        assert_eq!(
-            wheel_frame_with_unit(
-                0,
-                -3.0,
-                ScreenFocus::default(),
-                no_actions(),
-                true,
-                MouseScrollUnit::Line
-            ),
-            (Some(1), Some(1)),
-            "one physical line notch is one hotbar step"
-        );
-        assert_eq!(
-            wheel_frame_with_unit(
-                0,
-                -3.0,
-                ScreenFocus::default(),
-                no_actions(),
-                false,
-                MouseScrollUnit::Line
-            ),
-            (Some(0), None),
-            "the same line notch is silent when the setting is off"
-        );
-    }
-
-    #[test]
-    fn raw_two_rapid_line_notches_step_at_most_once_per_hundred_ms() {
-        let mut player = PlayerRuntime(player_state::PlayerState::new(1));
-        player.inventory.set_local_selected_slot(0);
-        let mut user_settings = ui::UserSettings::default();
-        user_settings.gameplay.mouse_wheel_hotbar_scrolling = true;
-        let mut runtime = RuntimeSettings::default();
-        runtime.replace_user_settings(user_settings);
-        let mut app = App::new();
-        app.insert_resource(player)
-            .insert_resource(no_actions())
-            .insert_resource(runtime)
-            .insert_resource(ScreenFocus::default())
-            .insert_resource(WheelAccumulator::default())
-            .insert_resource(Time::<Real>::default())
-            .insert_resource(AccumulatedMouseScroll {
-                delta: Vec2::new(0.0, -3.0),
-                unit: MouseScrollUnit::Line,
-                ..Default::default()
-            });
-        app.world_mut()
-            .run_system_once(queue_hotbar_selection)
-            .unwrap();
-        assert_eq!(
-            app.world()
-                .resource::<PlayerRuntime>()
-                .inventory
-                .pending_hotbar_selection(),
-            Some(1)
-        );
-        app.world_mut()
-            .run_system_once(queue_hotbar_selection)
-            .unwrap();
-        assert_eq!(
-            app.world()
-                .resource::<PlayerRuntime>()
-                .inventory
-                .pending_hotbar_selection(),
-            Some(1),
-            "the rapid second notch must stay inside the cooldown"
-        );
-        app.world_mut()
-            .resource_mut::<Time<Real>>()
-            .advance_by(Duration::from_millis(100));
-        app.world_mut()
-            .run_system_once(queue_hotbar_selection)
-            .unwrap();
-        assert_eq!(
-            app.world()
-                .resource::<PlayerRuntime>()
-                .inventory
-                .pending_hotbar_selection(),
-            Some(2)
-        );
-    }
-
-    #[test]
-    fn raw_pixel_delta_still_divides_by_sixteen() {
-        assert_eq!(
-            wheel_frame_with_unit(
-                0,
-                -PIXELS_PER_NOTCH,
-                ScreenFocus::default(),
-                no_actions(),
-                true,
-                MouseScrollUnit::Pixel
-            ),
-            (Some(1), Some(1))
-        );
-        assert_eq!(
-            wheel_frame_with_unit(
-                0,
-                -7.0,
-                ScreenFocus::default(),
-                no_actions(),
-                true,
-                MouseScrollUnit::Pixel
-            ),
-            (Some(0), None),
-            "sub-notch pixel drift remains below the threshold"
-        );
-    }
-
-    #[test]
-    fn absorbed_screen_input_ignores_raw_wheel_delta() {
-        let focus = ScreenFocus {
-            absorbs_input: true,
-            ..ScreenFocus::default()
-        };
-        assert_eq!(
-            wheel_frame(0, -PIXELS_PER_NOTCH, focus, no_actions()),
-            (Some(0), None)
-        );
-    }
-
-    /// Turning the option off leaves no slot change and no queued command for raw wheel input.
-    #[test]
-    fn opting_out_makes_the_wheel_completely_silent() {
-        assert_eq!(
-            wheel_frame_with(
-                0,
-                -PIXELS_PER_NOTCH,
-                ScreenFocus::default(),
-                no_actions(),
-                false
-            ),
-            (Some(0), None)
-        );
-        assert_eq!(
-            wheel_frame_with(
-                0,
-                PIXELS_PER_NOTCH,
-                ScreenFocus::default(),
-                no_actions(),
-                false
-            ),
-            (Some(0), None)
-        );
-    }
-
-    #[test]
-    fn hotbar_next_action_still_cycles_without_wheel_delta() {
-        assert_eq!(
-            wheel_frame(0, 0.0, ScreenFocus::default(), pressing(Action::HotbarNext)),
-            (Some(1), Some(1))
-        );
-    }
-
-    #[test]
-    fn sub_notch_scroll_is_accumulated_before_it_cycles() {
-        let clock = ManualClock::new();
-        let mut wheel = WheelAccumulator::default();
-        assert_eq!(wheel.advance(-7.0, clock.elapsed()), 0);
-        assert_eq!(wheel.advance(-7.0, clock.elapsed()), 1);
-    }
-
-    #[test]
-    fn idle_frame_between_sub_notch_deltas_keeps_accumulated_motion() {
-        let clock = ManualClock::new();
-        let mut wheel = WheelAccumulator::default();
-        assert_eq!(wheel.advance(-6.0, clock.elapsed()), 0);
-        assert_eq!(wheel.advance(0.0, clock.elapsed()), 0);
-        assert_eq!(wheel.advance(-6.0, clock.elapsed()), 1);
-    }
-
-    #[test]
-    fn one_hundred_ms_cooldown_limits_repeated_wheel_steps() {
-        let clock = ManualClock::new();
-        let mut wheel = WheelAccumulator::default();
-        assert_eq!(wheel.advance(-PIXELS_PER_NOTCH, clock.elapsed()), 1);
-        clock.advance(Duration::from_millis(99));
-        assert_eq!(wheel.advance(-PIXELS_PER_NOTCH, clock.elapsed()), 0);
-        clock.advance(Duration::from_millis(1));
-        assert_eq!(wheel.advance(-PIXELS_PER_NOTCH, clock.elapsed()), 1);
-    }
-
-    #[test]
-    fn trackpad_inertia_does_not_spin_multiple_slots_in_one_interval() {
-        let clock = ManualClock::new();
-        let mut wheel = WheelAccumulator::default();
-        let mut steps = 0;
-        for _ in 0..20 {
-            steps += wheel.advance(-4.0, clock.elapsed()).abs();
-            clock.advance(Duration::from_millis(5));
+    fn every_notch_is_one_step() {
+        let mut wheel = WheelSteps::default();
+        for (delta_y, expected) in [
+            (-1.0, Action::HotbarNext),
+            (-1.0, Action::HotbarNext),
+            (-3.0, Action::HotbarNext),
+            (-0.25, Action::HotbarNext),
+            (1.0, Action::HotbarPrevious),
+        ] {
+            assert_eq!(
+                wheel.step(delta_y, MouseScrollUnit::Line, Duration::ZERO),
+                Some(expected),
+                "{delta_y}"
+            );
         }
-        assert_eq!(steps, 1);
+    }
+
+    /// Dropped trackpad deltas neither accumulate nor extend the wait.
+    #[test]
+    fn precise_motion_steps_once_per_interval() {
+        let mut wheel = WheelSteps::default();
+        let mut steps_at = Vec::new();
+        for millis in 0..=130 {
+            if wheel
+                .step(-0.5, MouseScrollUnit::Pixel, Duration::from_millis(millis))
+                .is_some()
+            {
+                steps_at.push(Duration::from_millis(millis));
+            }
+        }
+        assert_eq!(
+            steps_at,
+            [0, 1, 2].map(|step| PRECISE_WHEEL_INTERVAL * step)
+        );
     }
 
     #[test]
-    fn reversing_wheel_direction_discards_pending_motion() {
-        let clock = ManualClock::new();
-        let mut wheel = WheelAccumulator::default();
-        assert_eq!(wheel.advance(-7.0, clock.elapsed()), 0);
-        assert_eq!(wheel.advance(PIXELS_PER_NOTCH, clock.elapsed()), -1);
+    fn notches_ignore_the_precise_interval() {
+        let mut wheel = WheelSteps::default();
+        for unit in [
+            MouseScrollUnit::Pixel,
+            MouseScrollUnit::Line,
+            MouseScrollUnit::Line,
+        ] {
+            assert_eq!(
+                wheel.step(1.0, unit, Duration::ZERO),
+                Some(Action::HotbarPrevious)
+            );
+        }
+        assert_eq!(
+            wheel.step(1.0, MouseScrollUnit::Pixel, Duration::ZERO),
+            None
+        );
     }
 
     #[test]
-    fn clearing_the_accumulator_discards_pending_motion() {
-        let mut wheel = WheelAccumulator::default();
-        assert_eq!(wheel.advance(-7.0, Duration::ZERO), 0);
-        wheel.clear();
-        assert_eq!(wheel.advance(-7.0, Duration::ZERO), 0);
+    fn motionless_and_malformed_deltas_do_not_start_the_interval() {
+        let mut wheel = WheelSteps::default();
+        for delta_y in [0.0, -0.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                wheel.step(delta_y, MouseScrollUnit::Pixel, Duration::ZERO),
+                None
+            );
+        }
+        assert_eq!(
+            wheel.step(-1.0, MouseScrollUnit::Pixel, Duration::ZERO),
+            Some(Action::HotbarNext)
+        );
+    }
+
+    #[test]
+    fn steps_wrap_at_both_ends_of_the_hotbar() {
+        let last = HOTBAR_SLOT_COUNT - 1;
+        assert_eq!(slot_for_action(Action::HotbarNext, last), Some(0));
+        assert_eq!(slot_for_action(Action::HotbarPrevious, 0), Some(last));
+    }
+
+    #[test]
+    fn unordered_wheel_needs_the_setting_and_gameplay_focus() {
+        let idle = SemanticInputSnapshot::default;
+        let last = HOTBAR_SLOT_COUNT - 1;
+        assert_eq!(selected_slot(-1.0, true, false, idle()), Some(1));
+        assert_eq!(selected_slot(1.0, true, false, idle()), Some(last));
+        assert_eq!(selected_slot(-1.0, true, true, idle()), Some(0));
+        assert_eq!(selected_slot(-1.0, false, false, idle()), Some(0));
+    }
+
+    /// The opt-out covers the wheel only, not controller buttons.
+    #[test]
+    fn opting_out_keeps_unordered_hotbar_buttons() {
+        let next = || pressing(Action::HotbarNext);
+        assert_eq!(selected_slot(-1.0, false, false, next()), Some(1));
+        assert_eq!(selected_slot(-1.0, true, false, next()), Some(2));
     }
 }

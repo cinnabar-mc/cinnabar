@@ -141,7 +141,9 @@ fn ordered_frame_boundary_picks_use_the_updated_eye_and_direction_in_edge_order(
         app.world_mut().insert_resource(old);
         next_slot(app.world_mut());
         tap(app.world_mut(), MouseButton::Middle);
-        next_slot(app.world_mut());
+        for state in [ButtonState::Pressed, ButtonState::Released] {
+            key(app.world_mut(), KeyCode::Digit3, state);
+        }
         tap(app.world_mut(), MouseButton::Middle);
         before_physics(&mut app);
         attack_progress_tests::ticks(app.world_mut(), 102, 103);
@@ -161,9 +163,7 @@ fn ordered_frame_boundary_picks_use_the_updated_eye_and_direction_in_edge_order(
                     .or_else(|| (*packet == pick).then_some(-1))
             })
             .collect();
-        // The second wheel event is inside the 100 ms cooldown, so only the first selection
-        // reaches this edge-ordered frame.
-        assert_eq!(order, [1, -1, -1], "actor target: {actor}");
+        assert_eq!(order, [1, -1, 2, -1], "actor target: {actor}");
         frame(&mut app);
         assert!(captured.drain().is_empty(), "picks must not replay");
     }
@@ -239,16 +239,18 @@ fn ordered_frame_boundary_held_mining_cannot_erase_a_pending_pick() {
     );
 }
 
-/// Appends one Ctrl transition to the backend batch without changing the frame-final key sample.
-fn control_key(world: &mut World, state: ButtonState) {
+/// Appends one key transition to the backend batch without changing the frame-final key sample.
+fn key(world: &mut World, key_code: KeyCode, state: ButtonState) {
     let window = world
         .query_filtered::<Entity, With<PrimaryWindow>>()
         .single(world)
         .unwrap();
     world.resource_mut::<Messages<WindowEvent>>().write(
         bevy::input::keyboard::KeyboardInput {
-            key_code: KeyCode::ControlLeft,
-            logical_key: bevy::input::keyboard::Key::Control,
+            key_code,
+            logical_key: bevy::input::keyboard::Key::Unidentified(
+                bevy::input::keyboard::NativeKey::Unidentified,
+            ),
             state,
             text: None,
             repeat: false,
@@ -265,9 +267,9 @@ fn ordered_frame_boundary_pick_reads_ctrl_at_its_own_click() {
         if !actor {
             remove_actor(app.world_mut());
         }
-        control_key(app.world_mut(), ButtonState::Pressed);
+        key(app.world_mut(), KeyCode::ControlLeft, ButtonState::Pressed);
         tap(app.world_mut(), MouseButton::Middle);
-        control_key(app.world_mut(), ButtonState::Released);
+        key(app.world_mut(), KeyCode::ControlLeft, ButtonState::Released);
         tap(app.world_mut(), MouseButton::Middle);
         before_physics(&mut app);
         after_physics(&mut app);

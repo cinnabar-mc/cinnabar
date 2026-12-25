@@ -6,8 +6,8 @@ use super::*;
 use bevy::{
     ecs::message::MessageCursor, input::ButtonState, prelude::Messages, window::WindowEvent,
 };
-use client_interaction::hotbar::{WheelAccumulator, wheel_pixels};
-use semantic_input::{DesktopEvent, DesktopEvents, PhysicalControl};
+use client_interaction::hotbar::WheelSteps;
+use semantic_input::{Action, DesktopEvent, DesktopEvents, PhysicalControl};
 
 #[cfg(test)]
 mod tests;
@@ -17,23 +17,25 @@ pub(super) fn collect(
     inputs: &SemanticPhysicalInputs,
     messages: Option<&Messages<WindowEvent>>,
     cursor: &mut MessageCursor<WindowEvent>,
-    wheel_enabled: bool,
-    ordered_owns_wheel: bool,
-    mut wheel: Option<&mut WheelAccumulator>,
-    now: Duration,
+    wheel: &mut WheelSteps,
 ) -> Option<(DesktopEvents, bool)> {
-    if !wheel_enabled {
-        // A disabled wheel or a screen owning input leaves no pending motion behind.
-        if let Some(wheel) = wheel.as_deref_mut() {
-            wheel.clear();
-        }
-    }
     let messages = messages?;
     let window = inputs.window.0;
+    let wheel_enabled = inputs.settings.as_ref().is_none_or(|settings| {
+        settings
+            .user_settings_update()
+            .1
+            .gameplay
+            .mouse_wheel_hotbar_scrolling
+    });
+    let now = inputs
+        .time
+        .as_ref()
+        .map_or(Duration::ZERO, |time| time.elapsed());
     let mut batch = Vec::new();
     let mut output = DesktopEvents::default();
-    let mut steps = 0_i32;
     let mut lost = false;
+    let mut wheel_stepped = false; // Bedrock's HUD cycles at most one slot per frame.
     let reserved = |name: &str| {
         inputs
             .reserved
@@ -116,27 +118,14 @@ pub(super) fn collect(
                 )
             }),
             WindowEvent::MouseWheel(event) => {
-                // Keep the wheel source gated here, before it becomes a generic HotbarNext or
-                // HotbarPrevious action. Digits and bound buttons never take this branch.
-                // Non-KeyboardMouse modes leave the accumulator for the raw hotbar path.
-                let step = if let Some(wheel) = wheel.as_deref_mut() {
-                    if wheel_enabled && ordered_owns_wheel {
-                        wheel.advance(wheel_pixels(event.y, event.unit), now)
-                    } else {
-                        0
-                    }
-                } else if wheel_enabled
-                    && ordered_owns_wheel
-                    && event.y.is_finite()
-                    && event.y != 0.0
+                if let Some(step) = wheel.step(event.y, event.unit, now)
+                    && wheel_enabled
+                    && !wheel_stepped
                 {
-                    if event.y < 0.0 { 1 } else { -1 }
-                } else {
-                    0
-                };
-                if step != 0 && steps == 0 {
-                    steps = step;
-                    output.push(DesktopEvent::Scroll { next: step > 0 });
+                    wheel_stepped = true;
+                    output.push(DesktopEvent::Scroll {
+                        next: step == Action::HotbarNext,
+                    });
                 }
                 None
             }

@@ -26,7 +26,6 @@ gameplay = { path = "../gameplay" }
 inventory = { path = "../inventory" }
 protocol = { path = "../protocol" }
 semantic-input = { path = "../input" }
-session-scope = { path = "../session-scope" }
 sim = { path = "../sim" }
 world = { path = "../world" }
 
@@ -36,7 +35,6 @@ player-state = { path = "../player-state" }
 protocol = { path = "../protocol", features = ["test-support"] }
 protocol-ids = { path = "../protocol-ids" }
 sha2.workspace = true
-test-time = { path = "../test-time" }
 ui = { path = "../ui" }
 
 [lints]

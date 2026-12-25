@@ -1,7 +1,6 @@
 //! Player interaction resources, camera input and inventory selection.
 use bevy::prelude::{App, IntoScheduleConfigs, Plugin, Update};
 use client_state::{ClientFrameSet, ClientInteractionSet};
-use session_scope::SessionScopeExt;
 
 mod audio_observations;
 pub mod block_use;
@@ -24,7 +23,6 @@ impl Plugin for ClientInteractionPlugin {
             .init_resource::<survival_mining::SurvivalMiningRuntime>()
             .init_resource::<melee::MeleeRuntime>()
             .init_resource::<melee::SwingTracker>()
-            .init_session_resource::<hotbar::WheelAccumulator>()
             .add_systems(
                 Update,
                 hotbar::queue_hotbar_selection
