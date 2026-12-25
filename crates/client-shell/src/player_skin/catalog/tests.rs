@@ -301,7 +301,12 @@ fn imported_skin_capacity_never_acknowledges_an_unrestorable_selection() {
     png(&second, [40, 50, 60, 255]);
     let error = import(&layout, &mut view, &second)
         .expect_err("a full catalog rejects a new unique import");
-    assert!(error.contains("already contains"), "{error}");
+    assert!(
+        error.starts_with(&format!(
+            "The skin library already contains {MAX_IMPORTED_SKINS} "
+        )),
+        "{error}"
+    );
     assert_eq!(fs::read(layout.skin_selection_file()).unwrap(), before);
     assert_eq!(view.selected, Some(0));
     import(&layout, &mut view, &source).unwrap();
@@ -357,6 +362,10 @@ fn classic_pack(path: &Path, count: usize) {
 #[test]
 fn a_pack_of_more_than_256_skins_imports_whole_and_survives_a_restart() {
     const SKINS: usize = 300;
+    /// Leaves out the unsaved "Current skin" entry, which a restart drops.
+    fn imported(view: &DressingRoomView) -> Vec<&DressingRoomSkin> {
+        view.skins.iter().filter(|entry| entry.imported).collect()
+    }
     let layout = layout();
     native_fixture(&layout);
     let local = LocalPlayerSkin::generated_default("fixture");
@@ -364,15 +373,16 @@ fn a_pack_of_more_than_256_skins_imports_whole_and_survives_a_restart() {
     let source = layout.user_data_root.join("large.mcpack");
     classic_pack(&source, SKINS);
     import(&layout, &mut view, &source).unwrap();
-    let imported =
-        |view: &DressingRoomView| view.skins.iter().filter(|entry| entry.imported).count();
-    assert_eq!(imported(&view), SKINS);
+    assert_eq!(imported(&view).len(), SKINS);
     let restored = load(&layout, &local);
-    assert!(restored.skins == view.skins, "every skin is restored");
-    assert_eq!(restored.selected, view.selected);
+    assert!(
+        imported(&restored) == imported(&view),
+        "every imported skin is restored"
+    );
+    assert_eq!(restored.selected_skin(), view.selected_skin());
     let startup = load_equipped(&layout, &local);
     assert_eq!(
-        imported(&startup),
+        imported(&startup).len(),
         1,
         "startup decodes the equipped skin only"
     );
