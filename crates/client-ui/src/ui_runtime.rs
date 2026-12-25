@@ -30,6 +30,7 @@ pub mod controller_cursor;
 mod food;
 mod furnace_options;
 mod inventory_options;
+mod invisible_effects;
 mod item_activation;
 pub mod item_facts;
 pub mod json_ui_assets;

@@ -83,6 +83,11 @@ interface facts {
     record effect-facts { name-key: string, texture: string }
     /// None for an unknown effect id.
     read-effect: func(effect-id: s32) -> result<option<effect-facts>, string>;
+    /// The effects that show nothing, sorted by id: their name has no visible character in the
+    /// current language and server text, and they have no HUD icon or the server's packs make
+    /// it fully transparent. Packs and languages can change during a session. An error before
+    /// the component's first frame, as in `init`, when they are not known yet.
+    read-invisible-effects: func() -> result<list<s32>, string>;
 }
 
 /// Local wall-clock time; requires the clock grant.

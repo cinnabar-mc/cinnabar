@@ -325,6 +325,9 @@ impl<'a> Textures<'a> {
                 server.rect.map(f32::from),
             ));
         }
+        if self.atlas.is_blank(&key) {
+            return None;
+        }
         if let Some(placement) = self.assets.texture(&key) {
             return Some((
                 self.set.first_page.saturating_add(placement.page),

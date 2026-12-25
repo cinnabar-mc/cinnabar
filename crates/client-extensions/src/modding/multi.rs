@@ -360,6 +360,13 @@ impl ModHosts {
         }
     }
 
+    /// Supplies the effects that show nothing to every loaded mod's `facts` reads.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        for host in &mut self.hosts {
+            host.set_invisible_effects(effects);
+        }
+    }
+
     /// Counts every loaded component.
     pub fn host_count(&self) -> usize {
         self.hosts.len()

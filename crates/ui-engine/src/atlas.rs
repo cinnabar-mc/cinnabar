@@ -11,7 +11,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io::Cursor,
     sync::Arc,
     time::Duration,
@@ -261,6 +261,8 @@ pub struct ServerAtlas {
     sidecars: BTreeMap<String, TextureMeta>,
     frames: frame_sidecars::FrameSidecars,
     pack: Option<PackTextures>,
+    /// Images known to have no visible pixel before they decode.
+    blank: BTreeSet<String>,
     fallbacks: fallbacks::FallbackCaches,
     installed: fallbacks::InstalledSources,
     downloads: fallbacks::Downloads,
