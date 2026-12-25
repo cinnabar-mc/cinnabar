@@ -544,6 +544,8 @@ fn begin_mod_frame(
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
+    // Kept here because removing the last mod also removes `ModRuntime`.
+    file_lane: Local<mod_host::FileLane>,
 ) {
     if drawing.needs_targets() {
         drawing.targets(
@@ -574,11 +576,9 @@ fn begin_mod_frame(
             .filter(|_| needs_targets)
             .map(render_scene::mod_scene::mask_targets)
             .unwrap_or_default();
-        for index in 0..extension.hosts.host_count() {
-            extension
-                .hosts
-                .host_mut(index)
-                .publish_mask_targets(&targets);
+        for host in extension.hosts.iter_mut() {
+            host.publish_mask_targets(&targets);
+            host.set_file_lane(&file_lane);
         }
         extension.hosts.begin_frame();
     }

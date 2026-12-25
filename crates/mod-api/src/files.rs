@@ -13,3 +13,5 @@ pub const MAX_FILE_WRITE_BYTES: usize = 1024 * 1024 - 4096;
 pub const MAX_PENDING_FILE_REQUESTS: usize = 256;
 /// Bytes one mod may have waiting for the disk, including the running callback's.
 pub const MAX_PENDING_FILE_BYTES: usize = 8 * 1024 * 1024;
+/// Free bytes every new folder and write leaves on the disk; one that cannot fails its folder.
+pub const MIN_FREE_DISK_BYTES: u64 = 512 * 1024 * 1024;

@@ -6,7 +6,6 @@ use std::{
     fs::File,
     io,
     path::{Component, Path},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
 /// An open directory that files and directories are created in.
@@ -148,6 +147,39 @@ impl OutputDirectory {
         Ok((self, created))
     }
 
+    /// Free bytes the player may use on the disk holding this directory.
+    pub(crate) fn available_bytes(&self) -> io::Result<u64> {
+        #[cfg(unix)]
+        {
+            let disk = rustix::fs::fstatvfs(&self.file)?;
+            Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+        }
+        #[cfg(windows)]
+        {
+            use std::ptr::null_mut;
+            use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+            // Joining nothing ends the path with a separator, which network paths need.
+            let path = self.wide("".as_ref());
+            let mut available = 0_u64;
+            // SAFETY: the path ends with a zero, and both buffers outlive the call.
+            let read = unsafe {
+                GetDiskFreeSpaceExW(path.as_ptr(), &mut available, null_mut(), null_mut())
+            };
+            if read == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(available)
+        }
+    }
+
+    /// The zero-terminated path of `name` in this directory.
+    #[cfg(windows)]
+    fn wide(&self, name: &OsStr) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        let path = self.path.join(name);
+        path.as_os_str().encode_wide().chain([0]).collect()
+    }
+
     /// Whether `name` is a regular file, not following links.
     pub(crate) fn has_file(&self, name: &OsStr) -> bool {
         #[cfg(unix)]
@@ -219,15 +251,14 @@ impl OutputDirectory {
     /// Creates a hidden file under a name nothing else uses, even another client's or one
     /// left by a crash.
     fn create_part(&self) -> io::Result<(OsString, File)> {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let mut attempt = 0_u64;
         loop {
             let part = OsString::from(format!(
-                ".cinnabar-mod-part-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
+                ".cinnabar-mod-part-{}-{attempt}",
+                std::process::id()
             ));
             match self.open_file(&part, true) {
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => attempt += 1,
                 opened => return opened.map(|file| (part, file)),
             }
         }
@@ -254,13 +285,8 @@ impl OutputDirectory {
     /// Renames `part` to `name` without ever replacing an entry.
     #[cfg(windows)]
     fn publish(&self, part: &OsStr, name: &OsStr) -> io::Result<()> {
-        use std::os::windows::ffi::OsStrExt;
         use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
-        let wide = |name: &OsStr| -> Vec<u16> {
-            let path = self.path.join(name);
-            path.as_os_str().encode_wide().chain([0]).collect()
-        };
-        let (part, name) = (wide(part), wide(name));
+        let (part, name) = (self.wide(part), self.wide(name));
         // SAFETY: both paths end with a zero and outlive the call.
         if unsafe { MoveFileExW(part.as_ptr(), name.as_ptr(), 0) } == 0 {
             return Err(io::Error::last_os_error());

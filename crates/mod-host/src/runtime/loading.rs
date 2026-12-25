@@ -233,6 +233,7 @@ impl Instance {
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
         candidate.set_text_measure(self.store.data().hud.text.clone());
         candidate.set_server_policy(Arc::clone(self.server_policy()));
+        candidate.set_file_lane(self.file_lane().clone());
         Ok(candidate)
     }
 

@@ -5,16 +5,24 @@ fn path(text: &str) -> OutputPath {
     OutputPath::parse(text).unwrap_or_else(|| panic!("{text} is a valid path"))
 }
 
-/// One instance's requests to the shared lane.
+/// One instance's requests to a lane.
 struct Lane {
     home: PathBuf,
     backlog: SharedBacklog,
+    files: FileLane,
 }
 
 impl Lane {
     fn submit(&self, job: FileJob) {
-        let lane = FileLane::shared().unwrap();
-        lane.submit(self.home.clone(), Arc::clone(&self.backlog), job);
+        self.files
+            .submit(Some(self.home.clone()), Arc::clone(&self.backlog), job);
+    }
+
+    /// Another instance's requests to the same lane.
+    fn next_instance(&self) -> (Self, SharedBacklog) {
+        let (mut next, backlog) = lane(&self.home);
+        next.files = self.files.clone();
+        (next, backlog)
     }
 }
 
@@ -23,6 +31,7 @@ fn lane(home: &Path) -> (Lane, SharedBacklog) {
     let lane = Lane {
         home: home.to_owned(),
         backlog: Arc::clone(&backlog),
+        files: FileLane::default(),
     };
     (lane, backlog)
 }
@@ -95,12 +104,38 @@ fn paths_are_visible_portable_names_below_their_root() {
         "lpt9.log",
         "COM¹.txt",
         "lpt³",
+        "Documents/POWERS~1/Modules",
+        "Documents/PowerShell",
+        "documents/windowspowershell/Modules",
+        "OneDrive/Documents/POWERSHELL",
         &long,
     ] {
         assert!(OutputPath::parse(invalid).is_none(), "{invalid:?}");
     }
     for valid in ["com", "com10", "console", "nul1"] {
         assert!(OutputPath::parse(valid).is_some(), "{valid}");
+    }
+}
+
+/// A fresh account may not have these folders yet, so a mod would create and fill them.
+#[test]
+fn folders_the_system_starts_programs_from_are_refused() {
+    for refused in [
+        "Library",
+        "library/LaunchAgents",
+        "LIBRARY/LaunchAgents/world",
+        "AppData",
+        "appdata/Roaming/Microsoft/Windows/Start Menu/Programs/Startup",
+        "bin",
+        "Bin/tools",
+        "Documents/PowerShell",
+        ".config/autostart",
+        ".local/share/systemd/user",
+    ] {
+        assert!(OutputPath::parse_folder(refused).is_none(), "{refused}");
+    }
+    for allowed in ["worlds/library", "worlds/bin", "Libraries", "PowerShell 7"] {
+        assert!(OutputPath::parse_folder(allowed).is_some(), "{allowed}");
     }
 }
 
@@ -283,9 +318,9 @@ fn writes_keep_their_order_across_instances() {
     for _ in 0..64 {
         append(&first, &folder, b"1");
     }
+    let (second, backlog) = first.next_instance();
     drop((first, folder));
 
-    let (second, backlog) = lane(home.path());
     let folder = Arc::new(Folder::new(path("world")));
     second.submit(FileJob::Open(Arc::clone(&folder)));
     for _ in 0..64 {
@@ -294,6 +329,87 @@ fn writes_keep_their_order_across_instances() {
     drained(&backlog);
     let log = fs::read(home.path().join("world/log")).unwrap();
     assert_eq!(log, [[b'1'; 64], [b'2'; 64]].concat());
+}
+
+/// Dropping every handle still runs the queued jobs, then ends the thread.
+#[test]
+fn a_dropped_lane_finishes_its_queued_jobs() {
+    let home = tempfile::tempdir().unwrap();
+    let (lane, backlog) = lane(home.path());
+    let folder = open(&lane, "world");
+    for _ in 0..64 {
+        lane.submit(FileJob::Write {
+            folder: Arc::clone(&folder),
+            file: path("log"),
+            mode: WriteMode::Append,
+            data: b"x".to_vec(),
+        });
+    }
+    drop(lane);
+    drained(&backlog);
+    assert_eq!(folder.status().written_bytes, 64);
+}
+
+#[test]
+fn requests_without_a_home_folder_fail_and_stop_counting() {
+    let backlog = SharedBacklog::default();
+    let folder = Arc::new(Folder::new(path("world")));
+    let job = FileJob::Open(Arc::clone(&folder));
+    FileLane::default().submit(None, Arc::clone(&backlog), job);
+    drained(&backlog);
+    assert!(failed(&folder));
+}
+
+/// Nothing is created or written once it would leave less than the floor on the disk.
+#[test]
+fn a_nearly_full_disk_refuses_folders_and_writes() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = Arc::new(Folder::new(path("world")));
+    let open = FileJob::Open(Arc::clone(&folder));
+    let root = home.path().join("world");
+    assert!(execute(home.path(), &open, u64::MAX, &mut 0).is_err());
+    assert!(!root.exists());
+    execute(home.path(), &open, 0, &mut 0).unwrap();
+    for mode in [WriteMode::Create, WriteMode::Append] {
+        let write = FileJob::Write {
+            folder: Arc::clone(&folder),
+            file: path("db/log"),
+            mode,
+            data: b"data".to_vec(),
+        };
+        assert!(execute(home.path(), &write, u64::MAX, &mut 0).is_err());
+        assert!(!root.join("db").exists());
+    }
+
+    let directory = OutputDirectory::open(home.path()).unwrap();
+    assert!(directory.available_bytes().unwrap() > 0);
+}
+
+/// An append that fails partway leaves its first part in the file, so it is still reported.
+#[test]
+fn a_failed_append_counts_the_bytes_before_the_failure() {
+    struct Full(usize);
+    impl Write for Full {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let count = data.len().min(self.0);
+            self.0 -= count;
+            match count {
+                0 => Err(io::Error::other("the disk is full")),
+                count => Ok(count),
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut written = 0;
+    let mut file = Counted {
+        file: Full(3),
+        written: &mut written,
+    };
+    assert!(file.write_all(b"abcdef").is_err());
+    assert_eq!(written, 3);
 }
 
 /// A file that cannot be written whole never appears, so a retry never keeps part of it.

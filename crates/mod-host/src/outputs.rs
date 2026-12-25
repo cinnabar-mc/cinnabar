@@ -135,6 +135,12 @@ impl ModHost {
         self.instance.presentation().1
     }
 
+    /// Runs this mod's output files on `lane`, which mods share to keep a reloaded mod's writes
+    /// behind those of the instance it replaced; reloads keep it.
+    pub fn set_file_lane(&mut self, lane: &crate::FileLane) {
+        self.instance.set_file_lane(lane.clone());
+    }
+
     /// Supplies the installation's food table to `facts.read-item` and `facts.read-foods`;
     /// reloads keep it.
     pub fn set_food_catalog(

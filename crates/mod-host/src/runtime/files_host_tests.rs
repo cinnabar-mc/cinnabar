@@ -61,6 +61,8 @@ fn only_the_granted_commands_argument_names_a_folder() {
         ),
         ("/msg /save world", "world", false),
         ("/save .ssh", ".ssh", false),
+        ("/save Library/LaunchAgents", "Library/LaunchAgents", false),
+        ("/save Documents/PowerShell", "Documents/PowerShell", false),
         ("/save ../up", "../up", false),
         ("/save ~", "~", false),
         ("/save ~/", "", false),

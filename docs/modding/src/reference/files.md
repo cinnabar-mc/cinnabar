@@ -8,8 +8,8 @@ Output folders in the player's home folder. A mod only writes: it cannot read, l
 or delete files. Requests run in order in the background once the callback succeeds, and
 queued ones may be lost if the client exits. Limits are the constants in `mod_api::files`.
 Paths use `/` and plain names that every desktop system accepts; hidden, parent and
-reserved names are refused, and links are never followed. A callback may make
-`MAX_FILE_CALLS` calls; one more traps it.
+reserved names and names with `~` are refused, and links are never followed. A callback may
+make `MAX_FILE_CALLS` calls; one more traps it.
 
 **Grants:** `files`, which lists the commands that name folders, and `chat` for the chat handler.
 
@@ -40,7 +40,8 @@ variant folder-state {
 
 ### `folder-status`
 
-Bytes waiting for the disk and bytes written since the folder was first opened.
+Bytes waiting for the disk and bytes written since the folder was first opened, including
+the part of a failed `append` that reached the file.
 
 ```wit
 record folder-status {
@@ -90,11 +91,12 @@ open-folder: func(folder: string) -> result<_, string>;
 
 Opens a folder under the player's home folder, given with or without a leading `~/`.
 The latest chat line this mod's `handle-chat-send` cancelled must be one of the slash
-commands in its `files` grant, written by the player rather than supplied by server
-UI, and the folder must be that command's whole argument.
+commands in its `files` grant, written by the player rather than supplied by server UI
+or a suggestion, and the folder must be that command's whole argument.
 The folder is created unless a mod created it before; any other existing folder is
-refused. At most `MAX_OPEN_FOLDERS` folders that opened stay open until this instance
-ends. Poll `read-folder`.
+refused. So are folders that programs start from: `Library`, `AppData` and `bin` in the
+home folder, and PowerShell's anywhere. At most `MAX_OPEN_FOLDERS` folders that opened
+stay open until this instance ends. Poll `read-folder`.
 
 <a id="read-folder"></a>
 
@@ -117,7 +119,9 @@ write: func(folder: string, file: string, mode: write-mode, data: list<u8>) -> r
 ```
 
 Writes at most `MAX_FILE_WRITE_BYTES` to `file`, a path inside an open folder. Writing
-before the folder is ready queues behind its opening. An error means nothing was queued; `MAX_PENDING_FILE_BYTES` and
-`MAX_PENDING_FILE_REQUESTS` bound what may wait for the disk, so try again later.
+before the folder is ready queues behind its opening. An error means nothing was queued;
+`MAX_PENDING_FILE_BYTES` and `MAX_PENDING_FILE_REQUESTS` bound what may wait for the disk,
+so try again later. A queued write that would leave less than `MIN_FREE_DISK_BYTES` free
+on the disk fails the folder instead.
 
 Types: [`write-mode`](files.md#type-write-mode).

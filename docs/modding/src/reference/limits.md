@@ -40,6 +40,7 @@ These are Cinnabar sandbox and API limits. Counts apply per mod unless stated ot
 | `mod_api::files::MAX_FILE_WRITE_BYTES` | 1044480 | Bytes per output file write. |
 | `mod_api::files::MAX_PENDING_FILE_REQUESTS` | 256 | Output folder requests waiting for the disk. |
 | `mod_api::files::MAX_PENDING_FILE_BYTES` | 8388608 | Output bytes waiting for the disk. |
+| `mod_api::files::MIN_FREE_DISK_BYTES` | 536870912 | Free disk bytes each new output folder and write leaves. |
 
 After the host observes a new world session, each personal mod may run one frame callback with `WORLD_ENTRY_FRAME_FUEL`. Across all local mods, only one such callback is admitted per game update. It needs a full `FRAME_FUEL` reservation for admission and receives the full world-entry allowance. Its actual fuel use is charged to the shared frame pool; unused reservation fuel is refunded, and use beyond the pool reduces later frames' capacity. If the extra slot is busy, ordinary callbacks can continue and the mod keeps its pending allowance. A temporary missing world, dimension change, guest recovery or hot replacement does not renew a used allowance.
 

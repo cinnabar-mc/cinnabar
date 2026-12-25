@@ -231,6 +231,24 @@ fn rejected_messages_do_not_count_toward_the_rate_limit() {
     assert_eq!(queue.push(7, "third", 9), Err(ChatSendError::RateLimited));
 }
 
+/// Editing around a suggestion keeps the mark; replacing all of the text drops it.
+#[test]
+fn an_accepted_suggestion_marks_the_text_until_none_is_left() {
+    let mut editor = ChatEditor::new(64).unwrap();
+    editor.insert("/save ").unwrap();
+    assert!(!editor.has_completion());
+    editor.insert_completion("world").unwrap();
+    editor.backspace();
+    editor.insert("x").unwrap();
+    assert!(editor.has_completion());
+    editor.move_home(true);
+    editor.insert("/save here").unwrap();
+    assert!(!editor.has_completion());
+    editor.insert_completion("!").unwrap();
+    editor.clear();
+    assert!(!editor.has_completion());
+}
+
 #[test]
 fn messages_server_ui_supplies_are_not_player_authored() {
     let mut queue = ChatSendQueue::new(4, ChatRateLimit::new(4, 1_000).unwrap()).unwrap();

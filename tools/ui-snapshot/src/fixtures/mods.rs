@@ -482,7 +482,7 @@ pub fn named_requests() -> Fixture {
     ] {
         let mut named = permissions[1].clone();
         named.name = name.into();
-        named.sensitive = name == "Commands";
+        named.sensitive = true;
         named.requested_values = values.iter().map(|value| (*value).into()).collect();
         permissions.push(named);
     }

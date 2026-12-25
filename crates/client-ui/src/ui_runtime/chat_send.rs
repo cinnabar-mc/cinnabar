@@ -45,8 +45,10 @@ impl UiRuntime {
 
     /// Queues an editor submission after removing leading ASCII whitespace.
     pub fn queue_chat_send(&mut self, now_millis: u64) -> Result<ChatSendRequest, ChatSendError> {
-        let message: Arc<str> = trim_chat_input_start(self.session.chat_editor.as_str()).into();
-        let request = self.queue_line(&message, false, now_millis)?;
+        let editor = &self.session.chat_editor;
+        let message: Arc<str> = trim_chat_input_start(editor.as_str()).into();
+        let supplied = editor.has_completion();
+        let request = self.queue_line(&message, supplied, now_millis)?;
         self.session.chat_editor.clear();
         self.clear_chat_completion();
         Ok(request)
@@ -70,8 +72,8 @@ impl UiRuntime {
         self.queue_line(message, true, now_millis)
     }
 
-    /// Queues a line and adds it to the history. Text server UI supplied before stays
-    /// supplied when the player sends it again, such as from the history.
+    /// Queues a line and adds it to the history. `supplied` marks words that server UI or a
+    /// suggestion wrote, which stay so when the player sends them again, such as from history.
     fn queue_line(
         &mut self,
         message: &str,

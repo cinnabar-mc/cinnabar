@@ -8,8 +8,8 @@ pub struct Capability {
     pub description: &'static str,
     /// Short name shown in permission controls.
     pub label: &'static str,
-    /// Whether this capability can change combat, movement or gameplay input, or read what the
-    /// player sends.
+    /// Whether this capability can change combat, movement or gameplay input, read what the
+    /// player sends, or write files outside the client.
     pub sensitive: bool,
     /// Whether this permission belongs exclusively to packet runtimes.
     pub packet_only: bool,
@@ -165,7 +165,7 @@ grants! {
     #[permission("Settings file", false)]
     pub settings: bool,
     /// Slash commands whose argument names a new home-folder subfolder to write files in.
-    #[permission("Output folders", false)]
+    #[permission("Output folders", true)]
     pub files: Vec<String>,
     /// Allows sandboxed post passes and bounded world primitives.
     #[permission("Rendering", false)]
@@ -409,6 +409,7 @@ mod tests {
             "movement",
             "commands",
             "chat",
+            "files",
             "keys",
             "inventory",
         ] {

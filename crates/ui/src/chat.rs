@@ -44,6 +44,7 @@ pub struct ChatEditor {
     cursor: usize,
     selection_anchor: Option<usize>,
     maximum_bytes: usize,
+    completed: bool, // the text includes an accepted suggestion
 }
 
 impl ChatEditor {
@@ -57,6 +58,7 @@ impl ChatEditor {
             cursor: 0,
             selection_anchor: None,
             maximum_bytes,
+            completed: false,
         })
     }
 
@@ -82,10 +84,17 @@ impl ChatEditor {
             .map(|anchor| anchor.min(self.cursor)..anchor.max(self.cursor))
     }
 
+    /// Whether an accepted suggestion is part of the text, which stays so until none of the
+    /// text is left.
+    pub const fn has_completion(&self) -> bool {
+        self.completed
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;
         self.selection_anchor = None;
+        self.completed = false;
     }
 
     /// Replace the whole text with `value`, caret at its end. Text past the
@@ -95,6 +104,7 @@ impl ChatEditor {
         self.text.push_str(value);
         self.cursor = self.text.len();
         self.selection_anchor = None;
+        self.completed = false;
     }
 
     /// Put the caret at `byte`, clamped into the text and back to a character
@@ -110,16 +120,13 @@ impl ChatEditor {
     pub fn insert(&mut self, value: &str) -> Result<(), ChatEditorError> {
         let selection = self.selection();
         let removed = selection.as_ref().map_or(0, core::ops::Range::len);
-        let requested = self
-            .text
-            .len()
-            .saturating_sub(removed)
-            .saturating_add(value.len());
-        if requested > self.maximum_bytes {
+        let kept = self.text.len().saturating_sub(removed);
+        if kept.saturating_add(value.len()) > self.maximum_bytes {
             return Err(ChatEditorError::InputTooLong {
                 maximum: self.maximum_bytes,
             });
         }
+        self.completed &= kept > 0;
         if let Some(range) = selection {
             self.text.replace_range(range.clone(), value);
             self.cursor = range.start + value.len();
@@ -128,6 +135,13 @@ impl ChatEditor {
             self.cursor += value.len();
         }
         self.selection_anchor = None;
+        Ok(())
+    }
+
+    /// [`Self::insert`] for text that includes a suggestion.
+    pub fn insert_completion(&mut self, value: &str) -> Result<(), ChatEditorError> {
+        self.insert(value)?;
+        self.completed = true;
         Ok(())
     }
 

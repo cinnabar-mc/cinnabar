@@ -1,5 +1,5 @@
 //! `files`: the folders a mod opened and the writes it stages during a callback. Committed
-//! requests run in order on the mod's background file lane.
+//! requests run in order on the client's background file lane.
 
 use super::{
     State,
@@ -34,6 +34,7 @@ pub(super) struct FilesState {
     calls: usize,
     /// What the lane still has to do for this instance.
     backlog: SharedBacklog,
+    lane: FileLane,
     /// Replaces the player's home folder in tests.
     #[cfg(test)]
     home: Option<PathBuf>,
@@ -45,9 +46,22 @@ impl FilesState {
         Self {
             named: self.named.clone(),
             open: self.open.clone(),
+            opening: Vec::new(),
+            staged: Vec::new(),
+            calls: 0,
             backlog: Arc::clone(&self.backlog),
-            ..Default::default()
+            lane: self.lane.clone(),
+            #[cfg(test)]
+            home: None,
         }
+    }
+
+    /// Forgets the instance's folders and staged requests. Queued ones still run.
+    pub(super) fn revoke(&mut self) {
+        *self = Self {
+            lane: self.lane.clone(),
+            ..Default::default()
+        };
     }
 
     /// Takes a completed callback's requests, keeping the folder named since.
@@ -73,14 +87,9 @@ impl FilesState {
             return;
         }
         let home = self.home();
-        let lane = FileLane::shared();
         for job in self.staged.drain(..) {
-            match (lane, &home) {
-                (Some(lane), Some(home)) => {
-                    lane.submit(home.clone(), Arc::clone(&self.backlog), job);
-                }
-                _ => job.refuse("the client cannot write files here"),
-            }
+            self.lane
+                .submit(home.clone(), Arc::clone(&self.backlog), job);
         }
     }
 
@@ -144,9 +153,19 @@ impl FilesState {
     }
 }
 
-#[cfg(test)]
 impl super::Instance {
+    /// The lane this instance's requests run on.
+    pub(crate) fn file_lane(&self) -> &FileLane {
+        &self.store.data().files.lane
+    }
+
+    /// Runs later requests on `lane`.
+    pub(crate) fn set_file_lane(&mut self, lane: FileLane) {
+        self.store.data_mut().files.lane = lane;
+    }
+
     /// Whether the player's latest line lets this component open `folder`.
+    #[cfg(test)]
     pub(crate) fn names_folder(&self, folder: &str) -> bool {
         folder_path(folder).is_some_and(|path| self.store.data().files.named == Some(path))
     }
@@ -154,7 +173,7 @@ impl super::Instance {
 
 /// Parses a folder relative to the home folder, with or without the leading `~/`.
 fn folder_path(text: &str) -> Option<OutputPath> {
-    OutputPath::parse(
+    OutputPath::parse_folder(
         text.strip_prefix("~/")
             .unwrap_or(text)
             .trim_end_matches('/'),

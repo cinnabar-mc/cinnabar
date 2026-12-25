@@ -75,6 +75,25 @@ fn supplied_text_stays_supplied_when_it_is_sent_again() {
     }
 }
 
+/// Suggestions carry the server's words, so a line with one is not the player's own, even after
+/// chat is closed and reopened. The next line starts over.
+#[test]
+fn a_line_with_an_accepted_suggestion_is_supplied() {
+    let mut player_runtime = player_state::PlayerState::new(2);
+    let mut runtime = UiRuntime::new(2);
+    runtime.refresh_raw_text_identities(|_| None, vec![Arc::from("AlexTwo")]);
+    runtime.open_chat(&mut player_runtime);
+    runtime.insert_chat_text("hello @Alex").unwrap();
+    assert!(runtime.service_pending_chat_autocomplete(&player_runtime));
+    assert!(runtime.handle_chat_ui_action(UiAction::TabNext));
+    assert_eq!(runtime.chat_editor().as_str(), "hello @AlexTwo");
+    runtime.dismiss_chat();
+    runtime.open_chat(&mut player_runtime);
+    assert!(!runtime.queue_chat_send(0).unwrap().player_authored);
+    runtime.insert_chat_text("hello all").unwrap();
+    assert!(runtime.queue_chat_send(0).unwrap().player_authored);
+}
+
 /// Sending supplied text again renews its mark, which must outlast the new history entry.
 #[test]
 fn resent_supplied_text_stays_supplied_while_it_is_in_the_history() {
