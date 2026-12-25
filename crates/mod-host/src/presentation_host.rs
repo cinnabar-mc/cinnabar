@@ -48,7 +48,7 @@ pub(super) struct PresentationState {
     writes: u32,
     /// Kept from one completed frame callback to the next. It is local UI, not world presentation.
     gui_scale: Option<f32>,
-    pending_gui_scale: Option<f32>,
+    pending_gui_scale: Option<Option<f32>>, // Outer none: the callback made no call.
 }
 
 impl PresentationState {
@@ -87,12 +87,12 @@ impl PresentationState {
 
     /// Replaces the GUI scale with the one a completed frame callback set, or none.
     pub fn commit_frame(&mut self) {
-        self.gui_scale = self.pending_gui_scale.take();
+        self.gui_scale = self.pending_gui_scale.take().flatten();
     }
 
-    /// Keeps the GUI scale through a restarted guest's `init`, unless that set one.
+    /// Keeps the GUI scale through a restarted guest's `init`, unless that set or cleared it.
     pub fn hold_gui_scale(&mut self) {
-        self.pending_gui_scale = self.pending_gui_scale.or(self.gui_scale);
+        self.pending_gui_scale.get_or_insert(self.gui_scale);
     }
 
     /// The GUI scale the last completed frame callback set.
@@ -413,7 +413,7 @@ impl wit::Host for State {
         if let Err(error) = scale.map_or(Ok(()), validate_gui_scale) {
             return Ok(Err(error));
         }
-        self.presentation.pending_gui_scale = scale;
+        self.presentation.pending_gui_scale = Some(scale);
         Ok(Ok(()))
     }
 

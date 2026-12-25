@@ -173,3 +173,20 @@ fn a_fuel_overrun_holds_the_scale_until_the_next_completed_frame() {
     assert_eq!(host.gui_scale(), Some(2.5), "`init` does not end it");
     assert_eq!(frame(&mut host), Some(2.5));
 }
+
+/// A restarted guest's own `init` choice, a new scale or none, replaces the held one.
+#[test]
+fn a_restarted_guests_init_can_replace_or_clear_the_held_scale() {
+    let sets = set(Some("2.5"), false);
+    let overrun = on_frame(2, "(loop $forever br $forever)");
+    for (choice, expected) in [(None, None), (Some("1.5"), Some(1.5))] {
+        let (_dir, mut host) = load(&set(choice, false), &format!("{overrun}{sets}"), true);
+        assert_eq!(frame(&mut host), Some(2.5));
+        host.frame(false).unwrap_err();
+        assert_eq!(host.gui_scale(), Some(2.5), "held until the restart");
+        host.frame(false).unwrap();
+        assert!(!host.is_recovering());
+        assert_eq!(host.gui_scale(), expected);
+        assert_eq!(frame(&mut host), Some(2.5));
+    }
+}
