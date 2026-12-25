@@ -50,20 +50,9 @@ pub enum Fixture {
     ArmorTrims {
         trimmed: bool,
     },
-    /// Unequal mask edges and high-resolution sprite minification.
-    MaskRegression,
     /// Opaque black-backed cursor art on contrasting backgrounds.
     CrosshairCoverage {
         fixed: bool,
-    },
-    /// Original sprite samples before and after alpha-only outline shading.
-    SpriteOutline {
-        outline: bool,
-    },
-    /// Adjacent sparse saturation masks before and after overlap-aware exclusion.
-    SaturationOverlap {
-        crop: bool,
-        source_alpha: u8,
     },
     /// A label whose unavailable primary face selects its installed backup.
     BackupFont,

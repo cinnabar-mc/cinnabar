@@ -114,7 +114,7 @@ const EMPTY_NBT_DIGEST: [u8; 32] = [
     0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52, 0xb8, 0x55,
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NetworkItemStack {
     pub network_id: i32,
     pub metadata: u32,
@@ -688,15 +688,8 @@ pub(crate) fn normalize_item_registry(
             ItemDataItemVersion::Unknown(value) => ItemRegistryVersion::Unknown(value),
         };
         let identifier: Arc<str> = Arc::from(item.item_name.to_string_lossy());
-        let canonical_empty_component_data = component_bytes
-            == registry_properties::CANONICAL_EMPTY_COMPONENT_DATA
-            || (!item.is_component_based
-                && version == ItemRegistryVersion::None
-                && registry_properties::is_named_empty_compound(
-                    &component_bytes,
-                    item.item_name.as_bytes(),
-                )
-                && crate::vanilla_item_capacity(&identifier, 0).is_some());
+        let canonical_empty_component_data =
+            registry_properties::is_empty_root_compound(&component_bytes);
         let negotiated_max_stack_size = if matches!(version, ItemRegistryVersion::Unknown(_)) {
             None
         } else {

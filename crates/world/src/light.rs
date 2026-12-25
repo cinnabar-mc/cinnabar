@@ -178,7 +178,7 @@ mod packing_tests {
     use super::*;
     use crate::{
         BlockPos, DimensionLightProfile, EmptyLight, LightBlockAccess, LightBlockSample,
-        LightBounds, SolverLimits, solve_light,
+        LightBounds, LightSolverScratch, SolverLimits, solve_light_full_with_scratch,
     };
 
     struct FullSky;
@@ -199,7 +199,7 @@ mod packing_tests {
             LightBounds::new(0, BlockPos::new(0, 0, 0), BlockPos::new(15, 15, 15)).unwrap();
         PACKED_ALLOCATIONS.set(0);
 
-        let output = solve_light(
+        let output = solve_light_full_with_scratch(
             &FullSky,
             &EmptyLight,
             bounds,
@@ -208,6 +208,7 @@ mod packing_tests {
                 direct_sky_down: true,
             },
             SolverLimits::new(LIGHT_SAMPLES_PER_SUB_CHUNK, 1_000_000),
+            &mut LightSolverScratch::default(),
         )
         .unwrap();
 
@@ -298,7 +299,7 @@ mod packing_tests {
 
         for (min, max, positions) in cases {
             let bounds = LightBounds::new(0, min, max).unwrap();
-            let output = solve_light(
+            let output = solve_light_full_with_scratch(
                 &FullSky,
                 &EmptyLight,
                 bounds,
@@ -307,6 +308,7 @@ mod packing_tests {
                     direct_sky_down: true,
                 },
                 SolverLimits::new(positions.len(), 1_000_000),
+                &mut LightSolverScratch::default(),
             )
             .unwrap();
             let mut expected = std::collections::BTreeMap::new();

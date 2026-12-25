@@ -25,6 +25,15 @@ impl<'a> ActorAnimationVariables<'a> {
             .map_or_else(Default::default, |context| context.combat_visuals)
     }
 
+    /// The variables of a rig from `assets` that ran no script.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn of_catalog(assets: &'a RuntimeEntityAssets) -> Self {
+        Self {
+            assets: Some(assets),
+            ..Self::default()
+        }
+    }
+
     /// Borrows completed owner script values and retains its query clocks.
     pub(crate) fn new(
         assets: Option<&'a RuntimeEntityAssets>,

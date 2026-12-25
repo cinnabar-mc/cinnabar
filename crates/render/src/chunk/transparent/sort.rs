@@ -272,7 +272,6 @@ pub(in crate::chunk) use groups::{TransparentGroupInput, sort_group};
 pub(in crate::chunk) use layout::plan_transparent_slot;
 #[cfg(test)]
 pub(in crate::chunk) use layout::{TransparentLayoutBase, TransparentRefPatch};
-pub(in crate::chunk) use manifest::view_displaces_water;
 pub(in crate::chunk) use prepare::{
     prepare_transparent_sorts, transparent_snapshot_addresses_are_resident,
 };

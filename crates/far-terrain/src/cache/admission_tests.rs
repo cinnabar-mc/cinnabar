@@ -1,12 +1,15 @@
 use super::*;
 
 /// A non-empty terrain probe that can match a persisted map.
-fn surface(height: i16) -> EncodedSummary {
+pub(super) fn surface(height: i16) -> EncodedSummary {
     ColumnSummary::flat(height, crate::MaterialId::from_network_hash(1)).encode()
 }
 
 /// Starts a resolved visit above a persisted older column's version.
-fn resolved_cache(root: &std::path::Path, level: u64) -> (FarTerrainCache, NamespaceKey) {
+pub(super) fn resolved_cache(
+    root: &std::path::Path,
+    level: u64,
+) -> (FarTerrainCache, NamespaceKey) {
     let mut cache = FarTerrainCache::new(FarTerrainConfig::default(), Some(root.into()), 100);
     cache.enter_world("remote:cache.example:1", level, 0);
     let namespace = cache.world.unwrap().namespace(0);
@@ -345,6 +348,210 @@ fn refused_writes_do_not_restore_older_terrain_after_eviction() {
     );
     cache.admit(0, pos, surface(100), now);
     assert_eq!(cache.store.encoded(pos).unwrap().hash, surface(100).hash);
+}
+
+/// A column waiting with a retired visit hides older copies from the next visit to its world.
+#[test]
+fn columns_held_for_a_retired_visit_outrank_older_copies() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let pos = ColumnPos::new(0, 0);
+    let retirement = cache.retire_session().unwrap();
+    for region in 1..=MAX_PENDING_WRITE_REGIONS {
+        cache.admit(
+            0,
+            ColumnPos::new(region as i32 * REGION_SIDE, 0),
+            surface(64),
+            now,
+        );
+    }
+    cache.begin_visit("remote:cache.example:1", 42, 0);
+    cache.persist(retirement, [(pos, surface(90))], now);
+    assert_eq!(cache.retired.as_ref().unwrap().columns.len(), 1);
+    cache.namespace = Some(namespace);
+    cache.pending_event = Some(PendingEvent::Loaded {
+        namespace,
+        region: RegionPos::of(pos),
+        columns: vec![(
+            pos,
+            Versioned {
+                version: 1,
+                summary: surface(64),
+            },
+        )]
+        .into_iter(),
+        after: None,
+    });
+    cache.poll(now);
+    assert_eq!(cache.store.version(pos), None);
+}
+
+/// A write the disk could not take hides the older file once memory drops the newer column.
+#[test]
+fn failed_writes_do_not_restore_older_terrain() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let pos = ColumnPos::new(0, 0);
+    let file = root
+        .path()
+        .join(namespace.server.to_string())
+        .join(namespace.directory())
+        .join(RegionPos::of(pos).file_name());
+    // A directory in place of the temporary file fails the write and keeps the older region.
+    std::fs::create_dir(file.with_extension("lod.tmp")).unwrap();
+    cache.admit(0, pos, surface(90), now);
+    cache.flush_all();
+    cache.sync();
+    cache.poll(now);
+    assert!(cache.queued(namespace, pos).is_none());
+    cache.set_memory_budget(0);
+    cache.set_memory_budget(FarTerrainConfig::default().memory_budget_bytes);
+    cache.set_focus(pos, 1);
+    cache.sync();
+    cache.poll(now);
+    assert_eq!(cache.store.version(pos), None);
+}
+
+/// Takes every writeback region, then has the column's write refused.
+fn refuse(cache: &mut FarTerrainCache, namespace: NamespaceKey, pos: ColumnPos, now: Instant) {
+    for region in 1..=MAX_PENDING_WRITE_REGIONS {
+        cache.admit(
+            0,
+            ColumnPos::new(region as i32 * REGION_SIDE, 0),
+            surface(64),
+            now,
+        );
+    }
+    cache.admit(0, pos, surface(90), now);
+    assert!(cache.queued(namespace, pos).is_none());
+}
+
+/// A refused write must not hide other cached terrain, and lands once a region frees up.
+#[test]
+fn refused_writes_keep_the_older_cache_and_are_retried() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let (cached, refused) = (ColumnPos::new(0, 0), ColumnPos::new(-1, 0));
+    refuse(&mut cache, namespace, refused, now);
+    cache.set_focus(cached, 1);
+    cache.sync();
+    cache.poll(now);
+    assert_eq!(cache.store.version(cached), Some(1));
+    assert!(cache.refused.has_retries(), "no region is free yet");
+    cache.flush_all();
+    cache.sync();
+    cache.poll(now);
+    assert!(!cache.refused.has_retries());
+    assert_eq!(
+        stored(&mut cache, namespace, refused).map(|column| column.summary.hash),
+        Some(surface(90).hash)
+    );
+}
+
+/// No refused region starves, however many wait behind the ones being written.
+#[test]
+fn every_refused_region_is_written() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let columns: Vec<_> = (1..=4 * MAX_PENDING_WRITE_REGIONS as i32)
+        .map(|region| ColumnPos::new(region * REGION_SIDE, 0))
+        .collect();
+    for pos in &columns {
+        cache.admit(0, *pos, surface(90), now);
+    }
+    for _ in 0..columns.len() {
+        assert!(cache.pending.len() <= MAX_PENDING_WRITE_REGIONS);
+        cache.flush_all();
+        cache.sync();
+        cache.poll(now);
+    }
+    assert!(!cache.refused.has_retries());
+    for pos in columns {
+        assert_eq!(
+            stored(&mut cache, namespace, pos).map(|column| column.summary.hash),
+            Some(surface(90).hash),
+            "{pos:?}"
+        );
+    }
+}
+
+/// A world switch still writes what the last world was refused and hides none of the next
+/// world's older cache.
+#[test]
+fn a_world_switch_carries_no_refusal_into_the_next_world() {
+    let root = tempfile::tempdir().unwrap();
+    let now = Instant::now();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let (cached, refused) = (ColumnPos::new(0, 0), ColumnPos::new(-1, 0));
+    refuse(&mut cache, namespace, refused, now);
+    cache.begin_visit("remote:cache.example:1", 43, 0);
+    assert!(!cache.refused.has_retries());
+    let next = cache.world.unwrap().namespace(0);
+    cache.namespace = Some(next);
+    cache.sync();
+    cache.poll(now);
+    assert!(cache.disk.as_ref().unwrap().write(
+        next,
+        RegionPos::of(cached),
+        vec![(
+            0,
+            Versioned {
+                version: 1,
+                summary: surface(70)
+            }
+        )],
+    ));
+    cache.set_focus(cached, 1);
+    for _ in 0..2 {
+        cache.sync();
+        cache.poll(now);
+    }
+    assert_eq!(cache.store.version(cached), Some(1));
+    assert_eq!(
+        stored(&mut cache, namespace, refused).map(|column| column.summary.hash),
+        Some(surface(90).hash)
+    );
+}
+
+/// A lost version outranks older copies only while late summaries of its world can arrive.
+#[test]
+fn refusals_end_once_their_world_is_no_longer_the_last_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut cache, namespace) = resolved_cache(root.path(), 42);
+    let (world, pos) = (namespace.world(), ColumnPos::new(0, 0));
+    cache.refused.record(world, pos, 50, false);
+    cache.begin_visit("remote:cache.example:1", 43, 0);
+    assert!(cache.refused.outranks(world, pos, 49));
+    assert!(!cache.refused.outranks(world, pos, 50));
+    cache.begin_visit("remote:cache.example:1", 44, 0);
+    assert!(!cache.refused.outranks(world, pos, 49));
+}
+
+/// Refusals stay bounded, forgetting regions that can no longer be written before those that can.
+#[test]
+fn refused_regions_are_bounded() {
+    let world = WorldKey {
+        server: ServerKey::from_destination("remote:cache.example:1"),
+        dimension: 0,
+        level: 42,
+    };
+    let column = |region: usize| ColumnPos::new(region as i32 * REGION_SIDE, 0);
+    let regions = crate::config::MAX_REFUSED_REGIONS + 10;
+    let mut refused = RefusedWrites::default();
+    refused.record(world, column(0), 1, true);
+    for region in 1..regions {
+        refused.record(world, column(region), region as u64 + 1, false);
+    }
+    let kept: Vec<_> = (0..regions)
+        .filter(|region| refused.outranks(world, column(*region), 0))
+        .collect();
+    assert_eq!(kept.len(), crate::config::MAX_REFUSED_REGIONS);
+    assert_eq!(kept[..2], [0, 11]);
+    assert!(refused.has_retries());
 }
 
 /// Replacing a visit that could not flush must not restore its older persisted terrain.

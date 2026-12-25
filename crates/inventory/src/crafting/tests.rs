@@ -142,15 +142,30 @@ fn shaped_recipes_keep_their_empty_edges() {
     }
 }
 
-/// A wide recipe with an empty edge still fits the personal grid; a full one does not.
+/// A recipe's declared size decides whether it needs the table, even when its edge is empty.
 #[test]
-fn personal_grid_accepts_wide_recipes_with_an_empty_edge() {
-    let oak = "minecraft:oak_planks";
-    let grid = [item(oak), item(oak), None, None];
-    let edge = catalog(vec![recipe(3, 1, false, &[Some(oak), Some(oak), None])]);
-    assert_eq!(unique_id(match_crafting_grid(&edge, 2, &grid)), Some(1));
-    let gap = catalog(vec![recipe(3, 1, false, &[Some(oak), None, Some(oak)])]);
-    assert_eq!(unique_id(match_crafting_grid(&gap, 2, &grid)), None);
+fn personal_grid_refuses_recipes_declared_larger_than_it() {
+    let oak = Some("minecraft:oak_planks");
+    let row = [oak, oak, None];
+    for (width, height, column) in [(3, 1, false), (1, 3, true)] {
+        let catalog = catalog(vec![recipe(width, height, false, &row)]);
+        let mut personal = [None; 4];
+        let mut table = [None; 9];
+        for cell in 0..2 {
+            personal[if column { cell * 2 } else { cell }] = item("minecraft:oak_planks");
+            table[if column { cell * 3 } else { cell }] = item("minecraft:oak_planks");
+        }
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 2, &personal)),
+            None,
+            "{width}x{height} in the personal grid"
+        );
+        assert_eq!(
+            unique_id(match_crafting_grid(&catalog, 3, &table)),
+            Some(1),
+            "{width}x{height} on the table"
+        );
+    }
 }
 
 /// Shapeless recipes have no cells to leave empty, so one stays unsupported.

@@ -39,6 +39,16 @@ pub fn full_detail_label(value: i32, chunks: &dyn Fn(i32) -> String) -> String {
 }
 
 impl SettingsOptions {
+    /// Before schema 4 the fixed caps ended at 240, so any higher saved value meant Unlimited.
+    pub(super) fn keep_unlimited_frame_rate(&mut self) {
+        const OLD_MAX_FIXED_FRAME_RATE: i32 = 240;
+        if let Some(value) = self.values.get_mut(SettingId::MaxFramerate.name())
+            && *value > OLD_MAX_FIXED_FRAME_RATE
+        {
+            *value = FRAME_RATE_UNLIMITED;
+        }
+    }
+
     /// Builds the existing subsystem settings from the controller's saved values.
     pub fn user_settings(&self) -> ui::UserSettings {
         let mut settings = ui::UserSettings {

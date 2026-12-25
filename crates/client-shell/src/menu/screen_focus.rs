@@ -22,7 +22,7 @@ pub fn publish_screen_focus(
             &player,
             ui.as_deref().map(|ui| &ui.0),
             menu.as_deref(),
-            presentation.as_deref().map(|presentation| &presentation.0),
+            presentation.as_deref().map(|presentation| &*presentation.0),
         ),
         steals_mouse: ui.as_deref().map(|ui| {
             ui.steals_mouse(

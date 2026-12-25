@@ -27,7 +27,6 @@ mod latency_probe;
 mod ordinary_ingress;
 mod outbound;
 mod pack_handoff;
-mod packet_trace;
 mod raw_equipment;
 pub(crate) mod session_join;
 mod startup;
@@ -50,10 +49,6 @@ pub use game_data::{GameData, StartupItems, StartupSettings};
 pub use latency_probe::network_stack_latency_reply;
 pub use outbound::PlayOutbound;
 pub use pack_handoff::{ResourcePackArchive, ResourcePackContentKey, ResourcePackHandoff};
-pub use packet_trace::PacketIdTraceSnapshot;
-use packet_trace::PacketIdTraceState;
-#[cfg(test)]
-use packet_trace::{MAX_PACKET_ID_TRACE_ENTRIES, PACKET_ID_TRACE_DURATION};
 
 /// Entry point for joining through the core.
 pub struct LoginSequence;
@@ -70,7 +65,6 @@ pub struct PlaySession<R = bridge::FramedReader> {
     transfer_skips: u64,
     blob_cache: Option<BlobCacheResolver>,
     blob_recovery: blob_recovery::BlobRecovery,
-    packet_id_trace: PacketIdTraceState,
     pending_blob_cache_events: VecDeque<WorldEvent>,
     cache_status: cache_status::SharedCacheStatus,
     pending_blob_prefetch: Option<(Packet, usize)>,
@@ -141,7 +135,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
             transfer_skips: 0,
             blob_cache: cache.map(BlobCacheResolver::new),
             blob_recovery: Default::default(),
-            packet_id_trace: PacketIdTraceState::default(),
             pending_blob_cache_events: VecDeque::new(),
             cache_status: Default::default(),
             pending_blob_prefetch: None,
@@ -317,7 +310,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                     return Err(error.into());
                 }
             };
-            self.packet_id_trace.observe(raw.id);
             if unused_packets::is_unused(raw.id) {
                 self.discard_unused_packet(raw)?;
                 continue;
@@ -369,21 +361,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
     pub async fn send(&mut self, packet: Packet) -> Result<(), ProtocolError> {
         crate::codec::validate_packet(&packet)?;
         self.transport.send(&[packet]).await
-    }
-
-    /// Starts a bounded, secret-safe packet-ID trace for native acceptance.
-    pub fn begin_packet_id_trace(&mut self) {
-        self.packet_id_trace.begin();
-    }
-
-    /// Cancels an armed trace when the triggering packet was not sent.
-    pub fn cancel_packet_id_trace(&mut self) {
-        self.packet_id_trace.cancel();
-    }
-
-    /// Drains packet IDs observed since the last drain without packet payloads.
-    pub fn drain_packet_id_trace(&mut self) -> Option<PacketIdTraceSnapshot> {
-        self.packet_id_trace.drain()
     }
 
     /// Returns capture-only world/packet correspondence for the active transport.
@@ -601,7 +578,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                     .expect("enabled path owns a resolver")
                     .trace_origin(origin);
             }
-            self.packet_id_trace.observe(raw.id);
             if unused_packets::is_unused(raw.id) {
                 self.discard_unused_packet(raw)?;
                 continue;
@@ -916,8 +892,6 @@ mod generic_event_tests;
 mod motion_tests;
 #[cfg(all(test, unix))]
 mod packet_tap_ingress_tests;
-#[cfg(test)]
-mod packet_trace_tests;
 #[cfg(test)]
 mod raw_inventory_provenance_tests;
 #[cfg(test)]

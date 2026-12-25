@@ -18,7 +18,6 @@ use super::preview_renderer::PreviewRenderer;
 use crate::ui_runtime::{UiRuntime, presentation::frame_clock::FrameClock};
 
 mod elements;
-mod geometry;
 mod semantic;
 use elements::Drawn;
 pub(in crate::ui_runtime::presentation) use elements::HudElements;
@@ -67,6 +66,22 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 }
 
 impl UiPresentationRuntime {
+    /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
+    /// cursor over it. `screen` is the window's size in logical pixels.
+    pub(in super::super) fn hide_cancelled_crosshair(
+        &mut self,
+        metrics: TextMetrics,
+        screen: [f32; 2],
+        nodes: &mut [UiNode],
+    ) {
+        let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+        if self.hud.hud_painted == [true; 2]
+            && self.screens.hud.hide_cancelled_cursors(screen, px, nodes)
+        {
+            self.hud.hud_elements.cancel_crosshair();
+        }
+    }
+
     /// Draw the gameplay HUD screen, or its crosshair overlay screen, through
     /// the engine; `Ok(false)` when the engine is not loaded.
     #[allow(clippy::too_many_arguments)]
@@ -118,7 +133,7 @@ impl UiPresentationRuntime {
         }
         let frame = &self.hud.hud_frame;
         let clock = &self.time.clock;
-        let catalog = self.hud.mod_hud_bindings.catalog(renderer.catalog());
+        let catalog = renderer.catalog();
         let options = self.screens.chat.settings.options();
         let mut sidebar_shown = false;
         let mut position_shown = false;
@@ -160,13 +175,10 @@ impl UiPresentationRuntime {
                 options.value(SettingId::InterfaceOpacity),
             ))
         };
-        let data = self.screens.hud.begin(
-            model,
-            &self.time.scene_clock,
-            runtime.session_id(),
-            &catalog,
-        );
-        let data = self.hud.mod_hud_bindings.merge(data, crosshair);
+        let data =
+            self.screens
+                .hud
+                .begin(model, &self.time.scene_clock, runtime.session_id(), catalog);
         let mut paint = hud_layout::capture_hud_paint(
             player_runtime,
             runtime,
@@ -186,8 +198,8 @@ impl UiPresentationRuntime {
         }
         let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
         if !crosshair {
-            // Legacy HUDs embed this renderer; the separate overlay already draws it.
-            // Inverting the same pixels twice restores the world behind the cursor.
+            // The separate overlay draws the crosshair; a HUD cursor can only hide it, in
+            // `hide_cancelled_crosshair`.
             paint.crosshair = None;
         }
         // The HUD screen owns the vignette, so only its paint steps the light.
@@ -233,7 +245,7 @@ impl UiPresentationRuntime {
             HudInput {
                 renderers_unchanged,
                 crosshair,
-                catalog: &catalog,
+                catalog,
                 context: &context,
                 data,
                 paint: &paint,
@@ -268,7 +280,6 @@ impl UiPresentationRuntime {
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
             );
             // Touch selects hotbar slots through the HUD's own laid-out cells.
-            self.screens.touch.hud_session = drawn.as_ref().map(|_| runtime.session_id());
             self.screens.touch.hud = drawn;
         }
         // A reused paint ran no player renderer; the pose it asked for still holds.

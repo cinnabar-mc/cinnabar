@@ -122,9 +122,9 @@ fn keys_already_held_when_a_mod_attaches_are_reported_held_without_a_press_edge(
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(Update, prepare_mod_input);
     app.world_mut().spawn((
         Window {

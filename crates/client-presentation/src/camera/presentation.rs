@@ -349,7 +349,7 @@ pub fn update_screen_overlays(
         let helmet = ui.local_armor(player_runtime).helmet;
         pumpkin = stream
             .filter(|_| !helmet.is_empty())
-            .and_then(|stream| stream.authority().canonical_item_stack(&helmet)?.identifier)
+            .and_then(|stream| stream.authority().stack_identifier(&helmet))
             .is_some_and(|identifier| &*identifier == CARVED_PUMPKIN_IDENTIFIER);
     }
     let step = if dt.is_finite() && dt > 0.0 {

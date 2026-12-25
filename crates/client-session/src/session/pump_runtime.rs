@@ -160,9 +160,9 @@ async fn run_network_pump_with_readiness_ingress_and_trace<S, F, W, P, E>(
     }));
     // Holds the command receiver after a write failure until the terminal event is queued.
     let mut _failed_commands = None;
-    // Between arming a transfer trace and its write result, nothing inbound is decoded, so
+    // Between a transfer batch's pause and its write result, nothing inbound is decoded, so
     // the transfer barrier lands exactly at the write.
-    let mut awaiting_traced_write = false;
+    let mut inbound_paused = false;
     let experience_start = Instant::now();
     let mut experience_rate = None;
     let mut pending_world_event = None;
@@ -221,7 +221,7 @@ async fn run_network_pump_with_readiness_ingress_and_trace<S, F, W, P, E>(
 
     loop {
         let inbound = async {
-            if awaiting_traced_write {
+            if inbound_paused {
                 std::future::pending().await
             } else {
                 wait_for_world_side_work(
@@ -236,13 +236,12 @@ async fn run_network_pump_with_readiness_ingress_and_trace<S, F, W, P, E>(
         match wait_for_network_work_or_cancel(inbound, hook_rx.recv(), &mut shutdown_rx).await {
             NetworkPumpWork::Shutdown => break,
             NetworkPumpWork::Hook(None | Some(PumpHook::CommandsClosed)) => break,
-            NetworkPumpWork::Hook(Some(PumpHook::BeginTrace(armed))) => {
-                session.begin_packet_id_trace();
-                awaiting_traced_write = true;
-                let _ = armed.send(());
+            NetworkPumpWork::Hook(Some(PumpHook::PauseInbound(paused))) => {
+                inbound_paused = true;
+                let _ = paused.send(());
             }
-            NetworkPumpWork::Hook(Some(PumpHook::TracedWriteSettled)) => {
-                awaiting_traced_write = false;
+            NetworkPumpWork::Hook(Some(PumpHook::ResumeInbound)) => {
+                inbound_paused = false;
             }
             NetworkPumpWork::Hook(Some(PumpHook::FastTransferSent(chat))) => {
                 session.arm_blob_cache_reset_for_fast_transfer();
@@ -271,13 +270,9 @@ async fn run_network_pump_with_readiness_ingress_and_trace<S, F, W, P, E>(
             NetworkPumpWork::Hook(Some(PumpHook::SendFailed {
                 message,
                 chats,
-                trace_armed,
                 commands,
             })) => {
                 _failed_commands = Some(commands);
-                if trace_armed {
-                    session.cancel_packet_id_trace();
-                }
                 // A core that ended the session closes it, so the write can fail before the
                 // Transfer or Disconnect behind unread packets is read.
                 let _ = bridge::tasks::until(
@@ -357,7 +352,6 @@ async fn run_network_pump_with_readiness_ingress_and_trace<S, F, W, P, E>(
                 if !experience_gate.admit(&event, &mut experience_rate, now_ms) {
                     continue;
                 }
-                emit_packet_id_trace(&mut session, &observation);
                 blob_cache_telemetry.try_emit(&session, &control_event_tx, now_ms);
                 let wrapped = wrap_inbound_world_event(&mut sequencer, &readiness_ingress, *event);
                 if let Some(trace) = session.pick_trace() {
