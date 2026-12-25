@@ -2,40 +2,35 @@
 
 use bevy::prelude::Resource;
 use meshing::CameraMedium;
+use mod_render::FogSuppression;
 
 mod atmosphere;
 mod diagnostics;
 mod seasonal_foliage;
 mod time_override;
 
-/// Validated local weather target; authoritative weather continues to receive updates.
+/// The loaded mods' validated weather target and fog request, for the local view only; the
+/// server's weather and fog keep receiving updates.
 #[derive(Resource, Default)]
-pub(crate) struct VisualWeatherOverride(pub(crate) Option<[f32; 2]>);
-
-/// The camera mediums whose distance fog the loaded mods switched off, for the local view only.
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct VisualFogSuppression {
-    pub(crate) air: bool,
-    pub(crate) water: bool,
-    pub(crate) lava: bool,
+pub(crate) struct ModEnvironment {
+    pub(crate) weather: Option<[f32; 2]>,
+    pub(crate) fog: FogSuppression,
 }
 
-impl VisualFogSuppression {
-    /// Whether the fog of the medium the camera is in is switched off.
-    pub(crate) fn covers(self, medium: CameraMedium) -> bool {
-        match medium {
-            CameraMedium::Air => self.air,
-            CameraMedium::Water => self.water,
-            CameraMedium::Lava => self.lava,
-        }
-    }
-}
+impl session_scope::ProcessScoped for ModEnvironment {}
 
 /// Session-scoped environment contribution from server-offered client parts.
 #[derive(Resource, Default)]
 pub(crate) struct ClientPartEnvironment {
     pub(crate) time: Option<u32>,
     pub(crate) weather: Option<[f32; 2]>,
+    pub(crate) fog: FogSuppression,
+}
+
+impl session_scope::SessionScoped for ClientPartEnvironment {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
 }
 mod weather;
 

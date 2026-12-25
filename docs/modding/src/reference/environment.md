@@ -34,14 +34,15 @@ enum weather {
 
 ### `fog-mediums`
 
-Camera mediums: `air` is the ordinary view outside liquid, in every dimension and weather;
-`water` and `lava` are the camera inside that liquid.
+Camera mediums: `air` is the ordinary view in every dimension and weather; the others are
+the camera inside that liquid or powder snow.
 
 ```wit
 flags fog-mediums {
     air,
     water,
     lava,
+    powder-snow,
 }
 ```
 
@@ -50,6 +51,7 @@ flags fog-mediums {
 | `air` |  |  |
 | `water` |  |  |
 | `lava` |  |  |
+| `powder-snow` |  |  |
 
 ## Functions
 
@@ -93,9 +95,9 @@ Retained local lighting override; requires the separate fullbright grant.
 set-fog-suppression: func(mediums: fog-mediums) -> result<_, string>;
 ```
 
-Retained local fog suppression: the view skips the distance fog of each listed medium. The
-empty set restores native fog. While blindness or darkness is active the native fog range
-still applies, so the effect keeps limiting the view, and server boss fog still applies. The
-camera's medium itself is unchanged. Requires the environment grant.
+Retained local fog suppression: the view skips the distance fog of each listed medium, and
+the empty set restores native fog. Loaded mods' requests combine. Blindness and darkness
+bring the native fog back while active, and server boss fog still applies. Requires the
+environment grant.
 
 Types: [`fog-mediums`](environment.md#type-fog-mediums).

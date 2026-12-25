@@ -431,7 +431,12 @@ impl Exports {
 /// Identifies the drawing and legacy objects captured by one immutable snapshot.
 #[derive(Clone, Copy, PartialEq)]
 struct PresentationRevision {
-    drawing: (u64, Option<u32>, Option<[f32; 2]>),
+    drawing: (
+        u64,
+        Option<u32>,
+        Option<[f32; 2]>,
+        mod_render::FogSuppression,
+    ),
     scene: u64,
 }
 

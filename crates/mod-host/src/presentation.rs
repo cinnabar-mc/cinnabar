@@ -32,6 +32,7 @@ pub struct Output {
     pub passes: Vec<Pass>,
     pub time: Option<u32>,
     pub weather: Option<[f32; 2]>,
+    pub fog: mod_render::FogSuppression,
     pub masks: Vec<mod_render::masks::Mask>,
 }
 
@@ -103,6 +104,7 @@ pub struct Receiver {
     ledger: Option<mod_render::GpuLedger>,
     pub time: Option<u32>,
     pub weather: Option<[f32; 2]>,
+    pub fog: mod_render::FogSuppression,
     /// Stale held references, snapshot references and mask members discarded at completion.
     pub stale_references: u64,
 }
@@ -152,6 +154,7 @@ impl Receiver {
         self.output = Default::default();
         self.time = None;
         self.weather = None;
+        self.fog = Default::default();
         self.revision = mod_render::next_owner();
     }
 
@@ -232,7 +235,10 @@ impl Receiver {
     ) -> Result<()> {
         ensure!(
             permissions.world_draw
-                || (input.primitives.is_empty() && input.time.is_none() && input.weather.is_none()),
+                || (input.primitives.is_empty()
+                    && input.time.is_none()
+                    && input.weather.is_none()
+                    && input.fog == Default::default()),
             "world drawing denied"
         );
         ensure!(
@@ -436,6 +442,7 @@ impl Receiver {
         self.revision = mod_render::next_owner();
         self.time = input.time;
         self.weather = input.weather;
+        self.fog = input.fog;
         self.stale_references = self
             .stale_references
             .saturating_add(stale_references as u64);

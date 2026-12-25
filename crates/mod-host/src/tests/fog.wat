@@ -1,6 +1,6 @@
 (component
   (import "$ENVIRONMENT" (instance $environment
-    (type $mediums-type (flags "air" "water" "lava"))
+    (type $mediums-type (flags "air" "water" "lava" "powder-snow"))
     (export "fog-mediums" (type $mediums (eq $mediums-type)))
     (export "set-fog-suppression" (func (param "mediums" $mediums) (result (result (error string)))))))
   (alias export $environment "set-fog-suppression" (func $fog))
@@ -14,7 +14,7 @@
   (core module $code
     (import "host" "fog" (func $fog (param i32 i32)))
     (import "host" "memory" (memory 1))
-    ;; Sets the suppressed mediums to a bit mask: air 1, water 2, lava 4.
+    ;; Sets the suppressed mediums to a bit mask: air 1, water 2, lava 4, powder snow 8.
     (func $set (param i32)
       local.get 0 i32.const 512 call $fog
       i32.const 512 i32.load8_u i32.const $ERROR i32.ne if unreachable end)

@@ -10,8 +10,8 @@ pub(super) struct Environment {
     pub pending_weather: Option<Option<super::cinnabar::extension::environment::Weather>>,
     pub fullbright: bool,
     pub pending_fullbright: Option<bool>,
-    pub fog_suppression: crate::FogSuppression,
-    pub pending_fog_suppression: Option<crate::FogSuppression>,
+    pub fog_suppression: mod_render::FogSuppression,
+    pub pending_fog_suppression: Option<mod_render::FogSuppression>,
     pub writes: u32,
 }
 
@@ -60,16 +60,17 @@ impl Environment {
         *writes = 0;
     }
 
-    /// Stages the mediums a mod wants without distance fog, replacing its previous request.
+    /// Stages the mediums whose distance fog the mod skips, replacing its previous request.
     pub fn stage_fog_suppression(
         &mut self,
         mediums: super::cinnabar::extension::environment::FogMediums,
     ) {
         use super::cinnabar::extension::environment::FogMediums;
-        self.pending_fog_suppression = Some(crate::FogSuppression {
+        self.pending_fog_suppression = Some(mod_render::FogSuppression {
             air: mediums.contains(FogMediums::AIR),
             water: mediums.contains(FogMediums::WATER),
             lava: mediums.contains(FogMediums::LAVA),
+            powder_snow: mediums.contains(FogMediums::POWDER_SNOW),
         });
     }
 

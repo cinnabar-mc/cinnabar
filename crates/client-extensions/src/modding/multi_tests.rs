@@ -549,6 +549,39 @@ fn load_order_decides_single_valued_outputs_and_keeps_every_command() {
     assert_eq!(runtime.merged_label(), Some("B | A"));
 }
 
+/// Fog requests combine instead of following load order.
+#[test]
+fn every_mods_fog_request_combines() {
+    let directory = tempfile::tempdir().unwrap();
+    let package = include_str!("../../../mod-api/wit/extension.wit")
+        .lines()
+        .next()
+        .unwrap()
+        .trim_start_matches("package ")
+        .trim_end_matches(';');
+    let (name, version) = package.split_once('@').unwrap();
+    // The fixture's bit masks for air and powder snow.
+    let mods = [1, 8].map(|mediums| {
+        let source = include_str!("../../../mod-host/src/tests/fog.wat")
+            .replace("$ENVIRONMENT", &format!("{name}/environment@{version}"))
+            .replace("$ERROR", "0")
+            .replace("$INIT", &format!("i32.const {mediums} call $set"))
+            .replace("$FRAME", "");
+        let path = directory.path().join(format!("fog-{mediums}.wat"));
+        std::fs::write(&path, source).unwrap();
+        (path, granted())
+    });
+    let mut runtime = load_set(Vec::from(mods));
+    assert_eq!(
+        collect_frame_outputs(&mut runtime).fog_suppression,
+        mod_render::FogSuppression {
+            air: true,
+            powder_snow: true,
+            ..Default::default()
+        }
+    );
+}
+
 #[test]
 fn every_mod_polls_all_mods_cues_from_the_previous_frame() {
     // Each probe traps on frame two unless it polls both mods' frame-one cues.

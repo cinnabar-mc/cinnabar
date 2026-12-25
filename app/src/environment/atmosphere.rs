@@ -36,8 +36,7 @@ pub(crate) struct AtmospherePreferences<'w> {
     menu: Option<Res<'w, client_shell::menu::MenuRuntime>>,
     #[cfg(target_arch = "wasm32")]
     options: Res<'w, crate::browser_input::BrowserOptions>,
-    weather: Option<Res<'w, super::VisualWeatherOverride>>,
-    fog: Option<Res<'w, super::VisualFogSuppression>>,
+    mods: Option<Res<'w, super::ModEnvironment>>,
     server: Option<Res<'w, super::ClientPartEnvironment>>,
     clouds: Option<ResMut<'w, render_scene::CloudVisibility>>,
     cloud_distance: Option<ResMut<'w, render_scene::CloudDistanceChunks>>,
@@ -95,15 +94,20 @@ pub(crate) fn update_atmosphere_frame(
     #[cfg(target_arch = "wasm32")]
     let options = Some(std::sync::Arc::clone(&preferences.options.0));
     let weather_override = preferences
-        .weather
+        .mods
         .as_deref()
-        .and_then(|weather| weather.0)
+        .and_then(|mods| mods.weather)
         .or_else(|| {
             preferences
                 .server
                 .as_deref()
                 .and_then(|server| server.weather)
         });
+    let mod_fog = preferences.mods.as_deref().map(|mods| mods.fog);
+    let client_part_fog = preferences.server.as_deref().map(|server| server.fog);
+    let fog_suppression = mod_fog
+        .unwrap_or_default()
+        .union(client_part_fog.unwrap_or_default());
     let clouds = preferences.clouds;
     let cloud_distance = preferences.cloud_distance;
     let skybox = preferences.skybox;
@@ -187,13 +191,9 @@ pub(crate) fn update_atmosphere_frame(
             flash.level(elapsed)
         })
         .with_vision_effects(blindness, darkness, vision.night_vision);
-    // After the vision effects, which keep closing the view in while they are active.
-    let next_frame = if preferences
-        .fog
-        .as_deref()
-        .is_some_and(|fog| fog.covers(medium.0))
-    {
-        next_frame.without_distance_fog(blindness, darkness)
+    // Blindness and darkness shorten the native fog range, so it stays while either is active.
+    let next_frame = if fog_suppression.covers(medium.0) && blindness <= 0.0 && darkness <= 0.0 {
+        next_frame.without_distance_fog()
     } else {
         next_frame
     };

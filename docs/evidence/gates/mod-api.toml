@@ -49,7 +49,7 @@ closes_when = "Overflow matches and devices pass."
 id = "mod-api-interaction-capabilities"
 kind = "unverified"
 paths = ["crates/mod-host/src/gameplay.rs", "crates/mod-host/src/action_filter.rs"]
-summary = "Action filtering, click caps, weather overrides, reach requests, crosshair mining holds, sprint and sneak intents, control modes, use pulses, view tilt, camera positions, block search and panel input lack populated-world acceptance."
+summary = "Action filtering, click caps, weather overrides, fog suppression, reach requests, crosshair mining holds, sprint and sneak intents, control modes, use pulses, view tilt, camera positions, block search and panel input lack populated-world acceptance."
 closes_when = "Each passes in a live world."
 
 [[gap]]

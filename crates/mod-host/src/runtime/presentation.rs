@@ -5,7 +5,7 @@ use wasmtime::component::{HasSelf, Linker};
 
 impl Instance {
     /// Reads the committed fog suppression without entering the component.
-    pub(crate) fn fog_suppression(&self) -> crate::FogSuppression {
+    pub(crate) fn fog_suppression(&self) -> mod_render::FogSuppression {
         self.store.data().environment.fog_suppression
     }
 }
@@ -108,7 +108,14 @@ impl State {
     }
 
     /// Includes environment changes in the shared committed presentation identity.
-    pub(crate) fn presentation_key(&self) -> (u64, Option<u32>, Option<[f32; 2]>) {
+    pub(crate) fn presentation_key(
+        &self,
+    ) -> (
+        u64,
+        Option<u32>,
+        Option<[f32; 2]>,
+        mod_render::FogSuppression,
+    ) {
         (
             self.render.generation(),
             self.environment.time_override,
@@ -119,6 +126,7 @@ impl State {
                     cinnabar::extension::environment::Weather::Rain => [1., 0.],
                     cinnabar::extension::environment::Weather::Thunder => [1., 1.],
                 }),
+            self.environment.fog_suppression,
         )
     }
 
@@ -145,6 +153,7 @@ impl State {
             masks: output.masks.to_vec(),
             time: self.environment.time_override,
             weather: self.presentation_key().2,
+            fog: self.environment.fog_suppression,
             scene: Default::default(),
         }
     }

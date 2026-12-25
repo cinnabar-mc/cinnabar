@@ -68,7 +68,7 @@ impl ModHost {
     }
 
     /// Successfully committed local fog suppression.
-    pub fn fog_suppression(&self) -> crate::FogSuppression {
+    pub fn fog_suppression(&self) -> mod_render::FogSuppression {
         self.instance.fog_suppression()
     }
 
