@@ -87,6 +87,11 @@ impl super::LocalPhysicsController {
         self.vehicle.feed(self.tick_alpha())
     }
 
+    /// How far the last predicted tick moved the boat the player steers.
+    pub(in crate::movement) fn predicted_vehicle_travel(&self) -> [f32; 3] {
+        self.vehicle.travel()
+    }
+
     /// Ends render easing at the committed state, for the eye, visual corrections and the
     /// steered boat alike, so a blocked frame shows the rider on its boat.
     pub(super) fn finish_render_interpolation(&mut self) {

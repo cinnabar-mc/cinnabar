@@ -97,6 +97,9 @@ struct Session {
     state: BoatState,
     /// The motion revision the session's velocity follows.
     motion_revision: u64,
+    /// How far the last tick moved the boat, which rounding far from the origin keeps apart
+    /// from its velocity.
+    travel: [f32; 3],
     /// The yaw one tick before `state`, which rendering eases from.
     previous_yaw: f32,
     /// The network position one tick before `state`, which rendering eases from.
@@ -184,6 +187,7 @@ impl VehiclePrediction {
                     state
                 },
                 motion_revision: vehicle.revision.motion,
+                travel: [0.0; 3],
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: None,
@@ -210,6 +214,7 @@ impl VehiclePrediction {
         };
         session.previous_yaw = from.yaw;
         session.previous_position = from.position;
+        session.travel = travel(&session.state, &tick.state);
         session.state = tick.state;
         let seat = seat_feet(&session.state, session.seat);
         let input = BoatInput {
@@ -297,6 +302,13 @@ impl VehiclePrediction {
         self.session.as_ref().map_or(Vec3::ZERO, |session| {
             session.visual_correction.offset(alpha)
         })
+    }
+
+    /// How far the predicted boat's last tick moved it; zero without a boat.
+    pub(super) fn travel(&self) -> [f32; 3] {
+        self.session
+            .as_ref()
+            .map_or([0.0; 3], |session| session.travel)
     }
 
     /// The predicted boat's latest pose for the actor store, and where it renders `alpha` of
@@ -393,6 +405,10 @@ impl VehiclePrediction {
             self.history.clear();
             [corrected; 2]
         };
+        // Without a later tick to replay, the last tick's travel stands.
+        if self.history.len() > 1 {
+            session.travel = travel(&previous, &latest);
+        }
         session.previous_yaw = previous.yaw;
         session.previous_position = previous.position;
         session.state = latest;
@@ -461,6 +477,7 @@ impl VehiclePrediction {
                 seat: vehicle.seat,
                 state: BoatState::at_rest(vehicle.body, vehicle.position, vehicle.yaw),
                 motion_revision: vehicle.revision.motion,
+                travel: [0.0; 3],
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: Some(completed),
@@ -478,6 +495,11 @@ fn predicted_sample(unique_id: i64, state: &BoatState) -> PredictedVehicleSample
         velocity: state.velocity,
         rotation: [0.0, state.yaw],
     }
+}
+
+/// How far a tick from `before` to `after` moved the boat.
+fn travel(before: &BoatState, after: &BoatState) -> [f32; 3] {
+    std::array::from_fn(|axis| after.position[axis] - before.position[axis])
 }
 
 /// Feet of a rider whose seat sits at `seat` in the boat's frame.
