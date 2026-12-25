@@ -704,6 +704,10 @@ Actor materials:
   The collar dye weights that emissive masks and the `cat` material carry are unverified.
 - Frames with Equal-depth actor overlays keep actors on native rendering. Applying the generated
   states of paired dissolve materials to held and worn presentations remains incomplete.
+- Of two entity layers at one depth the first stays, unless the material accepts an equal depth.
+  Unverified against native side by side: a shielded wither, whose blue shield layer this drops, and
+  flat planes drawn without culling, such as the sniffer's. Incomplete: the first-person hand keeps
+  the old rule, where a later layer covers an earlier one at the same depth.
 - Per-bone selector admission and in-world qualification remain incomplete. The samples omit the
   iron golem's body controller; it is completed from the pack's default controller until a pinned
   pack defines it.

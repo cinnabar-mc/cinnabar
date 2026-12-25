@@ -46,6 +46,10 @@ pub(super) fn summary(render: &EntityRenderData, layer: &EntityRenderLayer) -> V
             definition.depth_func == EntityMaterialCompare::Equal,
         ),
         (
+            "depth_less_equal",
+            definition.depth_func == EntityMaterialCompare::LessEqual,
+        ),
+        (
             "disable_alpha_write",
             definition.has_state(State::DisableAlphaWrite),
         ),
@@ -533,8 +537,31 @@ fn always_passing_depth_function_is_inherited_and_restored_by_less_equal() {
     );
     assert_eq!(
         state("fixture_marker_tested", Some(&definitions)),
-        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true})
+        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true,
+            "depth_less_equal":true})
     );
+}
+
+/// Only the materials whose mobs stack textures on one model draw over an equal depth.
+#[test]
+fn layers_at_an_equal_depth_draw_over_the_first_only_where_the_material_says_so() {
+    for (material, over) in [
+        ("entity", false),
+        ("entity_alphatest", false),
+        ("entity_beam_additive", false),
+        ("pig", false),
+        ("iron_golem", true),
+        ("villager_v2", true),
+        ("villager_v2_masked", true),
+        ("zombie_villager_v2", true),
+        ("zombie_villager_v2_masked", true),
+    ] {
+        assert_eq!(
+            state(material, None)["depth_less_equal"] == true,
+            over,
+            "{material}"
+        );
+    }
 }
 
 #[test]
@@ -609,6 +636,7 @@ fn generated_materials_reach_the_carrier_without_fallback() {
             ("disable_overlay", native.disable_overlay),
             ("depth_always", native.depth_always),
             ("depth_equal", native.depth_equal && !native.depth_always),
+            ("depth_less_equal", native.depth_less_equal),
             ("disable_alpha_write", native.disable_alpha_write),
             ("disable_color_write", native.disable_color_write),
             (
@@ -673,7 +701,7 @@ fn depth_and_channel_write_states_inherit_and_reset_independently() {
     }
     assert_eq!(
         state("fixture_removed", Some(&definitions)),
-        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true})
+        json!({"alpha_test":false,"cull":true,"blend":false,"depth_write":true,"depth_less_equal":true})
     );
     assert_eq!(
         state("fixture_replaced", Some(&definitions)),
