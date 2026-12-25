@@ -58,7 +58,7 @@ fn assert_fits(
             c.rem = rem;
             c.title_artwork = artwork;
             c.capture_focus = true;
-            preview = draw(c, &view, size, None, &|_| None).unwrap();
+            preview = draw(c, &view, size, None).unwrap();
             targets = c.focus_hits.clone();
             assert_eq!(c.rem, rem, "fit scaling must not affect the next group");
             assert_eq!(c.metrics.scale, metrics.scale);
@@ -195,7 +195,7 @@ fn desktop_home_aligns_panel_headings_and_keeps_account_in_footer() {
     assert!(!layout.compact && !layout.compact_footer);
     let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
         canvas.title_artwork = Some(artwork);
-        draw(canvas, &view(), size, None, &|_| None).unwrap();
+        draw(canvas, &view(), size, None).unwrap();
     });
     let bounds = |action| hits.iter().find(|(found, _)| *found == action).unwrap().1;
     let account = bounds(MenuAction::OpenAccounts);
