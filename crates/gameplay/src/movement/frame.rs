@@ -11,14 +11,6 @@ use semantic_input::ActionPhase;
 use std::time::Duration;
 use tracing::debug;
 
-/// Vanilla actor yaw: degrees wrapped to `[-180, 180)` with f32 `fmod`.
-#[must_use]
-pub fn wire_yaw(degrees: f32) -> f32 {
-    let rem = (degrees + 180.0) % 360.0;
-    let wrapped = if rem < 0.0 { rem + 360.0 } else { rem };
-    wrapped - 180.0
-}
-
 /// Vanilla head yaw keeps the unwrapped camera angle, which lies in `(-270, 90]`.
 #[must_use]
 pub fn wire_head_yaw(yaw: f32) -> f32 {
@@ -45,6 +37,7 @@ pub fn frame_simulates_tick(
 }
 
 /// Immutable input and modifier facts sampled at the existing physics phase.
+#[derive(Clone)]
 pub struct PhysicsFrameInput {
     pub delta: Duration,
     pub now: Duration,
@@ -67,12 +60,38 @@ pub struct PhysicsFrameInput {
     pub jump: ActionPhase,
     pub sprint: ActionPhase,
     pub sneak: ActionPhase,
+    pub fly_up_slow: ActionPhase,
+    pub fly_down_slow: ActionPhase,
     pub toggle_sprint: bool,
     pub always_sprint: bool,
     pub toggle_sneak: bool,
     pub facts: LocalMovementFacts,
     pub item_use_modifier: Option<f64>,
     pub hold: Option<PhysicsFrameHold>,
+}
+
+impl PhysicsFrameInput {
+    /// Splits the frame after `first`; button edges stay with the part they arrived in.
+    fn split_at(self, first: Duration) -> (Self, Self) {
+        let after = |phase: ActionPhase| ActionPhase {
+            held: phase.held,
+            ..ActionPhase::default()
+        };
+        let rest = Self {
+            delta: self.delta.saturating_sub(first),
+            jump: after(self.jump),
+            sprint: after(self.sprint),
+            sneak: after(self.sneak),
+            fly_up_slow: after(self.fly_up_slow),
+            fly_down_slow: after(self.fly_down_slow),
+            ..self.clone()
+        };
+        let first = Self {
+            delta: first,
+            ..self
+        };
+        (first, rest)
+    }
 }
 
 /// Loading freezes movement; spawn search also suppresses wire input.
@@ -95,6 +114,8 @@ pub struct LocomotionState {
     /// produced; [`Self::decide_frame_ticks`] sets it once per frame, before anything that
     /// depends on whether a tick runs.
     holds_ticks: bool,
+    /// The last completed tick carried a sprint control's request, not Always Sprint's.
+    sprint_button_down: bool,
 }
 
 /// A dismount press waiting to get the player off.
@@ -122,9 +143,8 @@ pub struct SeatedInteractions {
 }
 
 impl LocomotionState {
-    /// Revokes retained mode requests and dismounts, including their triggering category.
+    /// Revokes a waiting dismount, including through its triggering category.
     pub fn revoke_input_requests(&mut self, locks: protocol::ClientInputLocks) {
-        self.controls.revoke_input_requests(locks);
         if self.pending_dismount.is_some_and(|pending| {
             locks.blocks(ClientInputLock::Dismount) || locks.blocks(pending.trigger)
         }) {
@@ -154,6 +174,20 @@ impl LocomotionState {
         self.controls.reset();
         self.pending_dismount = None;
         self.holds_ticks = false;
+        self.sprint_button_down = false;
+    }
+
+    /// Whether the last completed tick had the sprint button down, which steers the touch stick
+    /// from the next frame on.
+    #[must_use]
+    pub const fn sprint_button_down(&self) -> bool {
+        self.sprint_button_down
+    }
+
+    /// Leaves the state a tick with the sprint button down does.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn testing_press_sprint_button(&mut self) {
+        self.sprint_button_down = true;
     }
 
     /// Decides once per frame, before anything that depends on whether a tick runs, whether
@@ -238,11 +272,9 @@ impl LocomotionState {
         let feed = physics
             .predicted_vehicle_feed()
             .filter(|feed| feed.runtime_id == mount);
-        let current = feed.filter(|feed| {
-            facts
-                .vehicle
-                .is_some_and(|vehicle| vehicle.revision.pose == feed.revision.pose)
-        });
+        let current = feed
+            .zip(facts.vehicle)
+            .filter(|(feed, vehicle)| vehicle.revision.pose == feed.revision.pose);
         // Other mounts move with the actor stream, so the streamed seat is the current one.
         let seat = if current.is_some() {
             physics.state().map(|state| state.position)
@@ -255,26 +287,28 @@ impl LocomotionState {
         let Some(seat) = seat else {
             return false;
         };
-        let (position, motion) = current.map_or((placement.position, placement.motion), |feed| {
-            (feed.position, feed.velocity)
-        });
-        let [width, height] = physics.body_size();
+        let (origin, motion) =
+            current.map_or((placement.position, placement.motion), |(feed, vehicle)| {
+                let [x, feet, z] = feed.position;
+                (
+                    [x, feet + vehicle.body.height_offset, z],
+                    physics.predicted_vehicle_travel(),
+                )
+            });
+        let [width, height] = physics
+            .body_size()
+            .map(|side| (side * placement.rider_scale).max(client_world::MIN_COLLISION_DIMENSION));
         // Blocks still streaming in around the mount keep the player seated until they arrive.
-        let Some(exit) = (sim::Dismount {
-            vehicle: vec3(position),
+        let Some(position) = (sim::Dismount {
+            vehicle: vec3(origin),
             vehicle_motion: vec3(motion),
             seat,
             rider_width: f64::from(width),
             rider_height: f64::from(height),
         })
-        .exit_feet(world) else {
+        .exit_position(world) else {
             return false;
         };
-        let position = [
-            exit.x as f32,
-            exit.y as f32 + protocol::PLAYER_NETWORK_OFFSET,
-            exit.z as f32,
-        ];
         let Ok(packet) = protocol::stop_riding_packet(mount, position) else {
             self.pending_dismount = None;
             return false;
@@ -332,6 +366,48 @@ impl LocomotionState {
     /// Runs each fixed tick and admits its sample before any interaction producers run.
     pub fn advance(
         &mut self,
+        mut frame: PhysicsFrameInput,
+        physics: &mut LocalPhysicsController,
+        movement_ticker: &mut MovementTicker,
+        movement_effects: &mut LocalMovementEffectTimeline,
+        movement_speed: &mut LocalMovementSpeedAuthority,
+        world: &impl sim::CollisionWorld,
+    ) -> bool {
+        movement_effects.begin_frame();
+        frame.delta = frame.delta.min(MAX_FRAME_ELAPSED);
+        // A held correction settles between the next tick and the one after it, even when a
+        // slow frame completes both.
+        if frame.hold.is_none()
+            && physics.holds_current_correction()
+            && physics.ticks_due(frame.delta) > 1
+        {
+            let (first, rest) = frame.split_at(physics.time_to_next_tick());
+            if !self.advance_span(
+                first,
+                physics,
+                movement_ticker,
+                movement_effects,
+                movement_speed,
+                world,
+            ) {
+                return false;
+            }
+            movement_effects.frame_remainder = None;
+            frame = rest;
+        }
+        self.advance_span(
+            frame,
+            physics,
+            movement_ticker,
+            movement_effects,
+            movement_speed,
+            world,
+        )
+    }
+
+    /// Runs the ticks due in one uninterrupted part of a frame.
+    fn advance_span(
+        &mut self,
         frame: PhysicsFrameInput,
         physics: &mut LocalPhysicsController,
         movement_ticker: &mut MovementTicker,
@@ -339,10 +415,19 @@ impl LocomotionState {
         movement_speed: &mut LocalMovementSpeedAuthority,
         world: &impl sim::CollisionWorld,
     ) -> bool {
+        if frame.hold.is_none() && physics.ticks_due(frame.delta) > 0 {
+            super::settle_current_correction(movement_ticker, physics, world);
+        }
         physics.publish_replayed_movement_speed(movement_speed);
         movement_ticker.settle_riptide_input(physics);
-        movement_effects.begin_frame();
         self.observe_dismount(&frame, movement_ticker.session_generation);
+        // A correction that had to snap waits for transport to give up the inputs it cancelled.
+        if frame.hold.is_none()
+            && movement_ticker.physics_is_authorized()
+            && !movement_ticker.accepting_physics_admissions()
+        {
+            return true;
+        }
         let PhysicsFrameInput {
             now,
             active,
@@ -354,22 +439,24 @@ impl LocomotionState {
             jump,
             sprint,
             sneak,
+            fly_up_slow,
+            fly_down_slow,
             facts,
+            always_sprint,
             ..
         } = frame;
         if active {
             self.input_mode = input_mode;
         }
         let input_mode = self.input_mode;
-        let movement = facts.input_locks.movement(movement);
-        let sprint_allowed = !facts.input_locks.blocks(ClientInputLock::MoveForward);
-        let processed_sneak = ActionPhase {
-            pressed: sneak.pressed && !facts.input_locks.blocks(ClientInputLock::Sneak),
-            held: sneak.held && !facts.input_locks.blocks(ClientInputLock::Sneak),
-            released: sneak.released,
+        // Vanilla normalizes what the locks leave, so a locked side never shortens the other axis.
+        let movement = if facts.input_locks.movement(raw_movement) == raw_movement {
+            facts.input_locks.movement(movement)
+        } else {
+            semantic_input::clamp_movement_vector(facts.input_locks.movement(raw_movement))
         };
         let head_yaw = wire_head_yaw(yaw);
-        let delta = frame.delta.min(MAX_FRAME_ELAPSED);
+        let delta = frame.delta;
         let withhold_input = frame.hold.is_some_and(|hold| hold.withhold_input);
         let has_speed_history = physics.latest_movement_speed().is_some();
         let movement_speed_attribute = if has_speed_history {
@@ -427,12 +514,12 @@ impl LocomotionState {
                 forward: sprint_direction[1],
                 sideways: sprint_direction[0],
                 touch_input: input_mode == protocol::PlayerInputMode::Touch,
-                sprint_pressed: sprint.pressed && sprint_allowed,
-                sprint_held: sprint.held && sprint_allowed,
-                sneak_pressed: processed_sneak.pressed,
-                sneak_held: processed_sneak.held,
+                sprint_pressed: sprint.pressed,
+                sprint_held: sprint.held,
+                sneak_pressed: sneak.pressed,
+                sneak_held: sneak.held,
                 toggle_sprint: frame.toggle_sprint,
-                always_sprint: active && frame.always_sprint && sprint_allowed,
+                always_sprint: active && always_sprint,
                 toggle_sneak: frame.toggle_sneak,
                 sprint_blocked: facts.sprint_blocked,
                 sprint_start_blocked: facts.sprint_start_blocked,
@@ -457,7 +544,10 @@ impl LocomotionState {
                     controlled.sneaking && !facts.input_locks.blocks(ClientInputLock::Sneak);
             }
             input.immobile = facts.immobile;
+            input.fly_up_slow = active && fly_up_slow.held;
+            input.fly_down_slow = active && fly_down_slow.held;
             input.vertical_physics = facts.vertical_physics;
+            input.push_towards_closest_space = facts.push_towards_closest_space;
             input.movement_speed = movement_speed.requested_prediction_speed(input.sprinting);
             let liquid = movement_speed.liquid();
             input.underwater_movement_speed = liquid.underwater;
@@ -500,21 +590,24 @@ impl LocomotionState {
                         stop_sprinting: controlled.stop_sprinting,
                     },
                     release_use_modifier: movement_ticker.release_use_modifier(),
-                    input_locks: facts.input_locks,
                     input: super::TickInput {
                         movement_buttons: filtered_movement_buttons(
                             frame.movement_buttons,
                             facts.input_locks,
                         ),
                         jump,
-                        sneak: processed_sneak,
+                        sneak,
+                        fly_up_slow,
+                        fly_down_slow,
+                        locks: facts.input_locks,
+                        terrain_wait: None,
                         sprint_down: controlled.sprint_down,
                         sneak_down: input.sneaking,
                         // A gamepad's sneak control is vanilla's toggle-sneak
                         // control under either sneak setting.
                         sneak_toggle_down: (frame.toggle_sneak
                             || input_mode == protocol::PlayerInputMode::GamePad)
-                            && processed_sneak.held,
+                            && sneak.held,
                         server_sprinting: physics.unrecorded_live_sprinting(),
                         server_sneaking: server.and_then(|flags| flags.sneaking),
                         server_mode: None,
@@ -532,6 +625,7 @@ impl LocomotionState {
             )
         };
         if let Some(sample) = frame.samples.last() {
+            self.sprint_button_down = sample.input.sprint_down && !always_sprint;
             self.controls
                 .adopt_tick_sprinting(sample.processed.sprinting);
             if let Some(speed) = physics.latest_movement_speed() {
@@ -645,10 +739,19 @@ fn filtered_movement_buttons(
     buttons: semantic_input::MovementButtons,
     locks: protocol::ClientInputLocks,
 ) -> semantic_input::MovementButtons {
+    let forward_locked = locks.blocks(ClientInputLock::MoveForward);
+    let left_locked = locks.blocks(ClientInputLock::MoveLeft);
+    let right_locked = locks.blocks(ClientInputLock::MoveRight);
+    // A diagonal with one locked side presses the plain button of its other side.
+    let forward = buttons.forward
+        || (buttons.forward_left && left_locked)
+        || (buttons.forward_right && right_locked);
     semantic_input::MovementButtons {
-        forward: buttons.forward && !locks.blocks(ClientInputLock::MoveForward),
+        forward: forward && !forward_locked,
         backward: buttons.backward && !locks.blocks(ClientInputLock::MoveBackward),
-        left: buttons.left && !locks.blocks(ClientInputLock::MoveLeft),
-        right: buttons.right && !locks.blocks(ClientInputLock::MoveRight),
+        left: (buttons.left || (buttons.forward_left && forward_locked)) && !left_locked,
+        right: (buttons.right || (buttons.forward_right && forward_locked)) && !right_locked,
+        forward_left: buttons.forward_left && !forward_locked && !left_locked,
+        forward_right: buttons.forward_right && !forward_locked && !right_locked,
     }
 }

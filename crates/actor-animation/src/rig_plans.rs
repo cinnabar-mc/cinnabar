@@ -74,6 +74,7 @@ pub(super) struct RigPlan {
     pub(super) rest: Box<[BoneTransform]>,
     pub(super) channels: Arc<pose::ChannelBindings>,
     pub(super) skeletons: Box<[(u32, Option<Arc<render::LayerSkeleton>>)]>,
+    pub(super) rest_pivots: Arc<rest_pivots::RestPivots>,
     pub(super) attachments: Arc<render_model::ActorAttachmentBindings>,
     pub(super) controllers: Box<[ControllerState]>,
     pub(super) camera: bool,
@@ -334,6 +335,12 @@ impl RigPlan {
                 &names,
             )),
             channels,
+            rest_pivots: Arc::new(rest_pivots::RestPivots::new(
+                assets,
+                binding,
+                (&bones, &names),
+                &skeletons,
+            )),
             skeletons,
             bones: bones.into(),
             composition,
@@ -346,16 +353,7 @@ impl RigPlan {
             presentation: render_frame::camera::presentation_expressions(
                 assets, layout, binding, geometry,
             ),
-            occlusion_bypass: assets.render_layers(binding).iter().any(|layer| {
-                assets
-                    .render_data()
-                    .materials(layer)
-                    .any(|(_, _, definition)| {
-                        definition.is_some_and(|definition| {
-                            definition.render_state().may_pass_behind_terrain()
-                        })
-                    })
-            }),
+            occlusion_bypass: assets.may_draw_behind_terrain(binding),
         })
     }
 
@@ -369,6 +367,7 @@ impl RigPlan {
             rest,
             channels,
             skeletons,
+            rest_pivots,
             attachments,
             controllers,
             camera: _,
@@ -393,6 +392,9 @@ impl RigPlan {
         )?)?;
         let arrays = arrays.checked_add(arc_bytes::<render_model::ActorAttachmentBindings>(
             attachments.retained_bytes()?,
+        )?)?;
+        let arrays = arrays.checked_add(arc_bytes::<rest_pivots::RestPivots>(
+            size_of::<rest_pivots::RestPivots>().checked_add(rest_pivots.retained_bytes())?,
         )?)?;
         let arrays = skeletons.iter().try_fold(
             arrays.checked_add(size_of_val(skeletons.as_ref()))?,
@@ -441,4 +443,4 @@ fn arc_bytes<T>(payload: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

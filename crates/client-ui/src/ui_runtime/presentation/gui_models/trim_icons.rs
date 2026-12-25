@@ -247,7 +247,11 @@ impl UiPresentationRuntime {
             .and_then(|rgb| self.color_mask_icon(identifier, metadata, rgb))
             .or_else(|| self.item_icon(identifier, metadata))?;
         // Source pixels come from the selected atlas cell, including session overrides and raw dye masks.
-        let page = self.textures.pages().get(usize::from(base_icon.page))?;
+        let page = self
+            .images
+            .textures
+            .pages()
+            .get(usize::from(base_icon.page))?;
         let [pw, ph] = page.dimensions();
         let [x, y, right, bottom] = base_icon.uv;
         let (width, height) = (right.checked_sub(x)?, bottom.checked_sub(y)?);
@@ -278,7 +282,7 @@ impl UiPresentationRuntime {
             cell.used = true;
             Arc::clone(&cell.pixels)
         };
-        let startup = self.equipment_catalog.as_deref()?;
+        let startup = self.preview.equipment_catalog.as_deref()?;
         let binding = startup.binding(identifier);
         // Vanilla armor keeps its startup definition; custom armor may have no attachable.
         if binding.is_none() && assets::item::trim::armor_slot(identifier).is_some() {
@@ -350,7 +354,7 @@ impl UiPresentationRuntime {
         icon: bool,
         dye: Option<u32>,
     ) -> Option<(assets::EquipmentTexture, Option<IconRef>)> {
-        let startup = self.equipment_catalog.as_deref()?;
+        let startup = self.preview.equipment_catalog.as_deref()?;
         let pack = self.gui_models.pack_equipment.source.as_deref();
         let item = self.gui_models.trim_icons.item(identifier)?;
         let key = Key {
@@ -424,7 +428,8 @@ impl UiPresentationRuntime {
             if !cache.dirty {
                 return;
             }
-            let first = (self.textures.dynamic_start() + render_model::UI_TRIM_PAGE_OFFSET) as u16;
+            let first =
+                (self.images.textures.dynamic_start() + render_model::UI_TRIM_PAGE_OFFSET) as u16;
             let mut limit = render_model::UI_MODEL_ATLAS_SIDE;
             loop {
                 let mut atlas = atlas::Atlas::new(first, render_model::MAX_UI_TRIM_PAGES);
@@ -467,7 +472,7 @@ impl UiPresentationRuntime {
             true
         };
         if changed {
-            if let Some(cache) = self.inventory_cache.as_mut() {
+            if let Some(cache) = self.hud.inventory_cache.as_mut() {
                 cache.invalidate_icons();
             }
             self.rebuild_dynamic_textures();

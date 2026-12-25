@@ -16,14 +16,9 @@ fn section(entity: Entity, start: u32, quads: u32, generation: u64) -> Arc<Secti
     )
 }
 
-/// Applies one source publication with the same retained lookup as preparation.
+/// Applies one source publication as preparation does.
 fn sync(cache: &mut Descriptors, sections: &[Arc<SectionUnits>], capacity: usize) -> bool {
-    let lookup = sections
-        .iter()
-        .enumerate()
-        .map(|(index, section)| (section.entity, index))
-        .collect();
-    cache.synchronize(sections, &lookup, capacity)
+    cache.synchronize(&UnitSources::fixture(sections), 0, capacity)
 }
 
 /// Resolves visibility through the slots exactly as the shader does.

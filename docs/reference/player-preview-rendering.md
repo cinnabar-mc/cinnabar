@@ -94,7 +94,8 @@ textures the preview wears take GUI model pages, each placed on its own, so a pa
 attachable art than the model atlas holds stays usable. Art longer than a model page side, or
 past the page budget, is box-filtered down by powers of two, the rule world actor art follows
 past its budget; worn art that still has no room falls back to the item's base art.
-Incomplete: the preview draws every worn binding on the humanoid armor boxes, so pack
+A worn elytra draws its own wings on the captured actor ([elytra rendering](elytra-rendering.md)).
+Incomplete: the preview draws every other worn binding on the humanoid armor boxes, so pack
 attachables with their own geometry do not yet match the world player.
 One isolated depth interval is shared by skin, armor and held carriers, preserving part
 occlusion without inheriting terrain depth or quantizing the silhouette to preview pixels.

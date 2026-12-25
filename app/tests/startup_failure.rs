@@ -33,6 +33,11 @@ mod fixture_client {
         pub fn run_crash_monitor() -> i32 {
             unreachable!()
         }
+        /// Leaves the shader cache alone; the fixture never starts wgpu.
+        #[cfg(windows)]
+        pub mod dx12_shaders {
+            pub fn persist_dx12_shaders() {}
+        }
         /// The fixture runs with a console, where failures need no window.
         pub fn show_failure(_: &anyhow::Error) {}
         /// Starts file logging, then reproduces a preparation failure before the client runs.
@@ -111,6 +116,23 @@ fn renderer_errors_reach_the_entry_point_without_a_panic() {
     let text = fs::read_to_string(dir.path().join("client.log")).unwrap();
     assert!(text.contains("Renderer startup failed: GPU lacks VERTEX_STORAGE"));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+}
+
+// The linker's 1 MiB default overflows while a deeply nested server form builds.
+#[cfg(target_env = "msvc")]
+#[test]
+fn the_windows_client_reserves_8_mib_for_its_main_thread() {
+    use std::io::Read;
+    let mut header = [0; 4096];
+    fs::File::open(env!("CARGO_BIN_EXE_cinnabar"))
+        .unwrap()
+        .read_exact(&mut header)
+        .unwrap();
+    let pe = u32::from_le_bytes(header[0x3c..0x40].try_into().unwrap()) as usize;
+    // `SizeOfStackReserve` in a 64-bit image's optional header.
+    let field = pe + 24 + 72;
+    let reserve = u64::from_le_bytes(header[field..field + 8].try_into().unwrap());
+    assert!(reserve >= 8 * 1024 * 1024, "reserved {reserve} bytes");
 }
 
 #[test]

@@ -1,11 +1,16 @@
 //! Shared terrain demand membership and bounds for request publication.
 
-/// Maximum positions in one subchunk request.
+/// Maximum positions the packet encoder accepts in one subchunk request.
 pub const MAX_SUB_CHUNK_REQUESTS: usize = 8192;
+/// Most positions dispatched in one request: common server software disconnects above this.
+pub const SUB_CHUNK_REQUEST_DISPATCH_LIMIT: usize = 1024;
 /// Maximum absolute displacement admitted on each request axis.
 pub const MAX_SUB_CHUNK_REQUEST_OFFSET: i32 = i8::MAX as i32;
 /// Local height bound for one queued column intent.
 pub const MAX_SUB_CHUNK_COLUMN_HEIGHT: usize = MAX_SUB_CHUNK_REQUEST_OFFSET as usize + 1;
+// Any one column fits a dispatched request, so dispatch always progresses.
+const _: () = assert!(MAX_SUB_CHUNK_COLUMN_HEIGHT <= SUB_CHUNK_REQUEST_DISPATCH_LIMIT);
+const _: () = assert!(SUB_CHUNK_REQUEST_DISPATCH_LIMIT <= MAX_SUB_CHUNK_REQUESTS);
 
 /// One absolute requested slot and the demand that still owns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

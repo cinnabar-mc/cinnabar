@@ -40,13 +40,43 @@ impl UiRuntime {
                 fifo_sequence: envelope.fifo_sequence,
             });
         }
-        let event_millis = envelope.local_millis;
         let outcome = match envelope.event {
+            UiEvent::GameMode(event) => self.apply_game_mode_update(player_runtime, event.update),
+            UiEvent::DefaultGameMode(event) => {
+                self.apply_default_game_mode_update(player_runtime, event.update)
+            }
+            event => self.apply_display_event(
+                player_runtime,
+                event,
+                envelope.fifo_sequence,
+                envelope.local_millis,
+            )?,
+        };
+        self.session.last_fifo_sequence = Some(envelope.fifo_sequence);
+        self.session.last_local_millis = Some(envelope.local_millis);
+        if let Some(server_tick) = envelope.server_tick {
+            self.observe_presentation_tick(server_tick, envelope.local_millis);
+        }
+        Ok(outcome)
+    }
+
+    /// Whether [`Self::apply`] with `event` may write the player as well as the UI.
+    pub const fn event_writes_player(event: &UiEvent) -> bool {
+        matches!(event, UiEvent::GameMode(_) | UiEvent::DefaultGameMode(_))
+    }
+
+    /// Applies an event that only reads the player.
+    fn apply_display_event(
+        &mut self,
+        player_runtime: &player_state::PlayerState,
+        event: UiEvent,
+        fifo_sequence: u64,
+        event_millis: u64,
+    ) -> Result<UiApplyOutcome, UiRuntimeError> {
+        Ok(match event {
             UiEvent::Locator(events) => {
                 let before = self.session.locator.skipped;
-                for event in events {
-                    self.session.locator.apply(event);
-                }
+                self.session.locator.apply_packet(fifo_sequence, events);
                 if self.session.locator.skipped != before {
                     tracing::warn!(
                         skipped = self.session.locator.skipped - before,
@@ -59,9 +89,9 @@ impl UiRuntime {
                 self.apply_death_info(event);
                 UiApplyOutcome::Applied
             }
-            UiEvent::Text(event) => self.apply_text(event, envelope.fifo_sequence, event_millis)?,
+            UiEvent::Text(event) => self.apply_text(event, fifo_sequence, event_millis)?,
             UiEvent::CommandOutput(event) => {
-                self.apply_command_output(event, envelope.fifo_sequence, event_millis)?
+                self.apply_command_output(event, fifo_sequence, event_millis)?
             }
             UiEvent::RawText(event) if event.document.has_unresolved_components() => {
                 // Score/selector/translation components resolve against the
@@ -70,10 +100,10 @@ impl UiRuntime {
                 let resolved = self.resolve_raw_text(&event.document);
                 let mut text = event.text;
                 text.message = Arc::from(resolved.text);
-                self.apply_resolved_text(text, envelope.fifo_sequence, event_millis)?
+                self.apply_resolved_text(text, fifo_sequence, event_millis)?
             }
             UiEvent::RawText(event) => {
-                self.apply_resolved_text(event.text, envelope.fifo_sequence, event_millis)?
+                self.apply_resolved_text(event.text, fifo_sequence, event_millis)?
             }
             UiEvent::Title(mut event)
                 if event
@@ -84,15 +114,15 @@ impl UiRuntime {
                 let document = event.document.clone().expect("guard checked the document");
                 let resolved = self.resolve_raw_text(&document);
                 event.text = Arc::from(resolved.text);
-                self.apply_title(event, envelope.fifo_sequence, event_millis)?;
+                self.apply_title(event, fifo_sequence, event_millis)?;
                 UiApplyOutcome::Applied
             }
             UiEvent::Title(event) => {
-                self.apply_title(event, envelope.fifo_sequence, event_millis)?;
+                self.apply_title(event, fifo_sequence, event_millis)?;
                 UiApplyOutcome::Applied
             }
             UiEvent::Hud(event) => {
-                self.apply_hud(event, envelope.fifo_sequence, event_millis)?;
+                self.apply_hud(event, fifo_sequence, event_millis)?;
                 UiApplyOutcome::Applied
             }
             UiEvent::ChatAutocomplete(event) => {
@@ -109,25 +139,25 @@ impl UiRuntime {
             UiEvent::Objective(event) => scoreboard_adapter::apply_outcome(
                 self.session
                     .scoreboards
-                    .apply(envelope.fifo_sequence, scoreboard_adapter::objective(event))
+                    .apply(fifo_sequence, scoreboard_adapter::objective(event))
                     .map_err(UiRuntimeError::RetainedUiSequence)?,
             ),
             UiEvent::Score(event) => scoreboard_adapter::apply_outcome(
                 self.session
                     .scoreboards
-                    .apply(envelope.fifo_sequence, scoreboard_adapter::score(event))
+                    .apply(fifo_sequence, scoreboard_adapter::score(event))
                     .map_err(UiRuntimeError::RetainedUiSequence)?,
             ),
-            UiEvent::Boss(event) => self.apply_boss(envelope.fifo_sequence, event)?,
-            UiEvent::GameMode(event) => self.apply_game_mode_update(player_runtime, event.update),
+            UiEvent::Boss(event) => self.apply_boss(fifo_sequence, event)?,
+            // `apply` keeps the events that write the player.
+            UiEvent::GameMode(_) | UiEvent::DefaultGameMode(_) => {
+                UiApplyOutcome::IgnoredByReceiveStore
+            }
             // Targeted mode updates must pass the world stream's local-unique-ID
             // admission first; a direct UI injection cannot establish that identity.
             UiEvent::PlayerGameMode { .. } => {
                 self.session.gameplay_hud.note_odd_hud_packet();
                 UiApplyOutcome::IgnoredByReceiveStore
-            }
-            UiEvent::DefaultGameMode(event) => {
-                self.apply_default_game_mode_update(player_runtime, event.update)
             }
             UiEvent::GameRules { hud, death } => {
                 self.apply_hud_rules(hud);
@@ -138,7 +168,7 @@ impl UiRuntime {
             UiEvent::ShowCredits(event) => {
                 self.session
                     .credits
-                    .open(event.runtime_id, envelope.fifo_sequence, event_millis);
+                    .open(event.runtime_id, fifo_sequence, event_millis);
                 UiApplyOutcome::Applied
             }
             UiEvent::Form(event) => {
@@ -153,12 +183,9 @@ impl UiRuntime {
                     || self.container_shows_menu(player_runtime)
                     || self.command_block_shows_menu()
                     || self.session.data_driven.owns_input();
-                self.session.forms.admit(
-                    event,
-                    envelope.fifo_sequence,
-                    self.session.session_id,
-                    busy,
-                );
+                self.session
+                    .forms
+                    .admit(event, fifo_sequence, self.session.session_id, busy);
                 // A form over a container takes the pointer, so the container never sees the
                 // release that would end a drag in flight; forget the gesture instead.
                 if !busy && self.session.inventory_open && self.session.forms.owns_input() {
@@ -170,14 +197,9 @@ impl UiRuntime {
                 let busy = self.data_driven_busy(player_runtime);
                 self.apply_data_driven_ui(event, busy)
             }
-        };
-        self.session.last_fifo_sequence = Some(envelope.fifo_sequence);
-        self.session.last_local_millis = Some(envelope.local_millis);
-        if let Some(server_tick) = envelope.server_tick {
-            self.observe_presentation_tick(server_tick, envelope.local_millis);
-        }
-        Ok(outcome)
+        })
     }
+
     pub(super) fn apply_text(
         &mut self,
         mut event: TextEvent,

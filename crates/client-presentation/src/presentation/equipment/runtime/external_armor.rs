@@ -37,6 +37,11 @@ impl ExternalArmor {
         }
     }
 
+    /// The startup items whose variants can supply this external model.
+    pub(super) fn items(&self, identifier: &str) -> &[Box<str>] {
+        self.items.get(identifier).map_or(&[], AsRef::as_ref)
+    }
+
     /// Whether startup armor definitions recognize this external model family.
     pub(super) fn contains(&self, identifier: &str) -> bool {
         self.items.contains_key(identifier)
@@ -59,7 +64,7 @@ impl EquipmentRuntime {
         input: actor_animation::AttachableAnimationInput<'_>,
         operations_left: &mut usize,
     ) -> Option<usize> {
-        let items = Arc::clone(self.external_armor.items.get(identifier)?);
+        let items = Arc::clone(self.worn.external_armor.items.get(identifier)?);
         let catalog = self.catalog.as_ref()?;
         items.iter().find_map(|item| {
             self.attachables.select_equipment_binding(
@@ -90,7 +95,7 @@ impl EquipmentRuntime {
             ArmorSlot,
         ),
         body: &ActorRigSubmission,
-        bones: &BodyBones,
+        bones: &Arc<BodyBones>,
     ) -> Result<Option<ExternalArmorModel>, ()> {
         let variables = [(
             assets::entity::EngineVariable::IsEnchanted.name(),
@@ -114,12 +119,14 @@ impl EquipmentRuntime {
             Ok(render) => render,
             Err(()) => None,
         };
+        let authored = binding.geometry.identifier.as_ref();
         let identifier = render
             .as_ref()
-            .map_or(&binding.geometry.identifier, |render| &render.geometry);
+            .and_then(types::WornRender::geometry)
+            .unwrap_or(authored);
         let geometry = self.armor_geometry_for(identifier, false).ok_or(())?;
-        if identifier != &binding.geometry.identifier
-            && self.selected_geometries.insert(geometry.rig)
+        if identifier != authored
+            && self.rigs.selected.insert(geometry.rig)
             && let Some(index) = find_geometry_index(&self.assets, identifier)
             && let Some(mesh) =
                 render_model::equipment_geometry(&self.assets, index as usize, geometry.rig)
@@ -127,7 +134,7 @@ impl EquipmentRuntime {
             self.pending.push(mesh);
         }
         Ok(Some(ExternalArmorModel {
-            identifier: identifier.clone(),
+            identifier: identifier.into(),
             geometry,
             render,
         }))

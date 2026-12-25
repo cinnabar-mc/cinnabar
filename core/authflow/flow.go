@@ -99,8 +99,16 @@ func Run(ctx context.Context, config Config) error {
 	if source == nil {
 		source = authcache.Source
 	}
+	var refreshErr error
 	signedIn, err := source(ctx, authcache.Config{
-		Path: config.Path, Writer: io.Discard, Request: request, Refresh: refresh,
+		Path: config.Path, Writer: io.Discard, Request: request, Logger: config.Logger,
+		Refresh: func(token *oauth2.Token, writer io.Writer) oauth2.TokenSource {
+			saved := refresh(token, writer)
+			if saved == nil {
+				return nil
+			}
+			return recordingSource{source: saved, failure: &refreshErr}
+		},
 	})
 	if err != nil {
 		stage := "cache"
@@ -126,7 +134,8 @@ func Run(ctx context.Context, config Config) error {
 		method = "device_code"
 	}
 	config.logStep("sign-in token ready")
-	if config.CompleteSignIn != nil {
+	// Microsoft was just unreachable for the saved sign-in, so the first join completes it instead.
+	if config.CompleteSignIn != nil && (acquired || refreshErr == nil) {
 		config.logStep("sign-in completing Xbox sign-in")
 		if err := completeXboxSignIn(ctx, config, signedIn, writer); err != nil {
 			return err

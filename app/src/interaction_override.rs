@@ -39,7 +39,7 @@ mod tests {
     use client_world::{
         ActorSnapshot, WorldAuthority, game_mode_capabilities::SURVIVAL_ATTACK_REACH,
     };
-    use gameplay::melee::{Crosshair, classify, pick_actor};
+    use gameplay::melee::{Crosshair, TargetRange, classify, pick_actor};
 
     use super::*;
 
@@ -96,21 +96,18 @@ mod tests {
         interaction: Option<&ModInteraction>,
         block_distance: Option<f64>,
     ) -> Crosshair {
+        let pick = effective_reach(
+            gameplay::mining::survival_reach(protocol::PlayerInputMode::Mouse),
+            interaction,
+        );
+        let attack = effective_reach(SURVIVAL_ATTACK_REACH, interaction);
         let actor = pick_actor(
             std::iter::once(actor),
-            None,
             [0.0, 1.62, 0.0],
             [0.0, 0.0, -1.0],
-            effective_reach(
-                gameplay::mining::survival_reach(protocol::PlayerInputMode::Mouse),
-                interaction,
-            ),
+            pick,
         );
-        classify(
-            actor,
-            block_distance,
-            effective_reach(SURVIVAL_ATTACK_REACH, interaction),
-        )
+        classify(actor, block_distance, TargetRange::new(pick, attack, false))
     }
 
     #[test]
@@ -221,7 +218,11 @@ mod tests {
         let block_distance = 4.0;
         let observed = (block_distance <= block_pick_reach(vanilla_pick, actor_pick))
             .then_some(block_distance);
-        let crosshair = classify(None, observed, SURVIVAL_ATTACK_REACH);
+        let crosshair = classify(
+            None,
+            observed,
+            TargetRange::new(actor_pick, SURVIVAL_ATTACK_REACH, false),
+        );
         assert_eq!(crosshair, Crosshair::Block);
         let mut runtime = gameplay::melee::MeleeRuntime::default();
         runtime.observe_crosshair(crosshair);

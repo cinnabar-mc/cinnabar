@@ -94,8 +94,9 @@ pub use programs::{
 };
 pub use properties::{
     AlphaTest, AlphaTestRule, BlendFactor, BlendMode, BlendRule, BufferSize, CompareFunction,
-    CustomImage, CustomTexture, CustomUniform, CustomUniformKind, FlipRule, ImageSize, ProgramRule,
-    PropertiesDiagnostic, ScaleRule, ShaderProperties, SizeValue, TextureSource,
+    CustomImage, CustomTexture, CustomUniform, CustomUniformKind, FAR_TERRAIN_PROPERTY, FlipRule,
+    ImageSize, ProgramRule, PropertiesDiagnostic, ScaleRule, ShaderProperties, SizeValue,
+    TextureSource,
 };
 pub use reflection::{
     BufferBinding, ColorOutput, ComputeDispatch, FIRST_OTHER_ATTRIBUTE_LOCATION,

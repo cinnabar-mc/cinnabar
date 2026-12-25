@@ -119,8 +119,8 @@ pub(super) fn run_elevated(flag: &str) -> Result<()> {
         "cannot wait for the elevated helper"
     );
     let mut code = 0u32;
-    // SAFETY: the handle stays open until `process` drops, and `code` is writable.
     ensure!(
+        // SAFETY: the handle stays open until `process` drops, and `code` is writable.
         unsafe { GetExitCodeProcess(process.0, &mut code) } != 0,
         "cannot read the elevated helper's exit code"
     );

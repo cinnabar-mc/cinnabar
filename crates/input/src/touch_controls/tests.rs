@@ -7,6 +7,7 @@ fn region(hit_id: u16) -> TouchControlRegion {
             min: [0.1, 0.6],
             max: [0.3, 1.0],
         },
+        can_look: true,
     }
 }
 
@@ -17,6 +18,7 @@ fn look() -> TouchControlRegion {
             min: [0.0; 2],
             max: [1.0; 2],
         },
+        can_look: true,
     }
 }
 
@@ -315,6 +317,23 @@ fn a_suppressed_button_drag_still_ends_without_a_tap() {
     assert_eq!(state.sample()[0].hit_id, Some(touch::LOOK_SURFACE));
 }
 
+/// A region that bars looking keeps its button held through a drag without turning the camera.
+#[test]
+fn a_button_that_cannot_look_stays_held_without_turning() {
+    let mut state = TouchControlState::default();
+    let slot = TouchControlRegion {
+        can_look: false,
+        ..region(touch::HOTBAR_7)
+    };
+    assert!(state.begin(1, [0.2, 0.8], 1, Some(slot)));
+    for x in [0.26, 0.4] {
+        state.move_to(1, [x, 0.8], 2);
+        let samples = state.sample();
+        assert_eq!(samples[0].hit_id, Some(touch::HOTBAR_7));
+        assert_eq!(samples[0].delta, [0.0; 2]);
+    }
+}
+
 #[test]
 fn releasing_a_surface_restarts_button_look_from_the_current_position() {
     let mut state = TouchControlState::default();
@@ -431,4 +450,128 @@ fn dpad_cells_steer_digitally_and_forward_diagonals_need_forward() {
             .collect();
         assert_eq!(held[0].delta, expected, "at {position:?}");
     }
+}
+
+/// Routes a finger `offset` pixels right and up of the centre of a stick 128 pixels in radius.
+fn route_stick(offset: [f32; 2], sprint_button: bool) -> crate::ActionSnapshot {
+    let viewport = [1024.0, 512.0];
+    let stick = TouchControlRegion {
+        hit_id: touch::JOYSTICK,
+        bounds: TouchBounds {
+            min: [0.125, 0.25],
+            max: [0.375, 0.75],
+        },
+        can_look: true,
+    };
+    let mut state = TouchControlState::default();
+    assert!(state.begin(1, [0.25, 0.5], 1, Some(stick)));
+    let position = [
+        0.25 + offset[0] / viewport[0],
+        0.5 - offset[1] / viewport[1],
+    ];
+    assert!(state.move_to(1, position, 2));
+    let sample = state.sample().remove(0);
+    let mut router = crate::SemanticInputRouter::default();
+    router
+        .route(crate::DeviceFrame {
+            touches: vec![state.shape_stick(sample, viewport, sprint_button)],
+            ..Default::default()
+        })
+        .unwrap();
+    router.finalize().unwrap()
+}
+
+/// The exact vectors sent for a drag, without and with the sprint button: a dead zone, a curved
+/// response, and a full forward or backward axis while sprinting. The raw and analogue vectors
+/// keep the whole curve; only the main one is limited to unit length.
+#[test]
+fn stick_drags_send_vanilla_movement_with_and_without_the_sprint_button() {
+    const DIAGONAL: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let within = |vector: [f32; 2]| [vector, vector];
+    // Each side lists the raw and analogue vector, then the main one.
+    for (offset, walking, sprinting) in [
+        ([0.0, 25.0], within([0.0, 0.0]), within([0.0, 0.0])),
+        ([15.0, 20.0], within([0.0, 0.0]), within([0.0, 0.0])),
+        ([0.0, 26.0], within([0.0, 0.306_796_13]), within([0.0, 1.0])),
+        ([0.0, 64.0], within([0.0, 0.565_048_6]), within([0.0, 1.0])),
+        ([0.0, 128.0], within([0.0, 1.0]), within([0.0, 1.0])),
+        ([0.0, 200.0], within([0.0, 1.0]), within([0.0, 1.0])),
+        (
+            [60.0, 45.0],
+            within([0.535_145_64, 0.418_834_98]),
+            [[0.454_776_47, 1.0], [0.413_977_2, 0.910_287_2]],
+        ),
+        (
+            [90.0, 90.0],
+            [[0.765_340_2, 0.765_340_2], [DIAGONAL, DIAGONAL]],
+            [[0.753_504_63, 1.0], [0.601_789_83, 0.798_654_44]],
+        ),
+        (
+            [108.0, 63.0],
+            [[0.880_638, 0.566_541_97], [0.840_997_04, 0.541_039_7]],
+            [[0.869_952_14, 1.0], [0.656_344_95, 0.754_461]],
+        ),
+        (
+            [-120.0, 32.0],
+            within([-0.950_664_1, 0.306_258]),
+            [[-0.944_723_67, 1.0], [-0.686_730_8, 0.726_911_8]],
+        ),
+        (
+            [127.0, 1.0],
+            within([0.993_209_06, 0.010_141_341]),
+            [[0.992_346_7, 1.0], [0.704_385_34, 0.709_817_77]],
+        ),
+        ([128.0, 0.0], within([1.0, 0.0]), within([1.0, 0.0])),
+        (
+            [108.0, -63.0],
+            [[0.880_638, -0.566_541_97], [0.840_997_04, -0.541_039_7]],
+            [[0.869_952_14, -1.0], [0.656_344_95, -0.754_461]],
+        ),
+        ([0.0, -128.0], within([0.0, -1.0]), within([0.0, -1.0])),
+    ] {
+        for (sprint_button, [curve, movement]) in [(false, walking), (true, sprinting)] {
+            let routed = route_stick(offset, sprint_button);
+            let drag = format!("{offset:?} sprint button {sprint_button}");
+            assert_eq!(routed.raw_movement, curve, "raw, {drag}");
+            assert_eq!(routed.analogue_movement, curve, "analogue, {drag}");
+            assert_eq!(routed.movement, movement, "main, {drag}");
+        }
+    }
+}
+
+/// With the sprint button on, any drag past the dead zone with some forward travel stays within
+/// 45 degrees of forward, where a sprint may start and continue.
+#[test]
+fn the_sprint_button_keeps_every_forward_drag_in_the_sprint_cone() {
+    const LIMIT: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    for right in (-160..=160).step_by(8) {
+        for up in (1..=160).step_by(3) {
+            let offset = [right as f32, up as f32];
+            if offset[0].hypot(offset[1]) <= STICK_DEAD_ZONE {
+                continue;
+            }
+            let [side, forward] = route_stick(offset, true).movement;
+            assert!(forward >= LIMIT && side.abs() <= LIMIT, "{offset:?}");
+        }
+    }
+}
+
+/// Only the routed copy is shaped, so the drawn knob follows the finger inside the dead zone and
+/// other controls pass through.
+#[test]
+fn shaping_leaves_the_drawn_deflection_and_other_controls_alone() {
+    let mut state = TouchControlState::default();
+    state.begin(1, [0.21, 0.8], 1, Some(region(touch::JOYSTICK)));
+    state.begin(2, [0.2, 0.8], 2, Some(region(touch::SPRINT)));
+    let samples = state.sample();
+    approximately(samples[0].delta, [0.1, 0.0]);
+    let viewport = [1000.0, 500.0];
+    assert_eq!(
+        state.shape_stick(samples[0].clone(), viewport, true).delta,
+        [0.0; 2]
+    );
+    assert_eq!(
+        state.shape_stick(samples[1].clone(), viewport, true),
+        samples[1]
+    );
 }

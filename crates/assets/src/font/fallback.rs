@@ -15,6 +15,52 @@ impl CompiledFontCatalog {
         }
     }
 
+    /// Whether text in this face shows ink for `ch`, from its own glyph, a fallback's or, when all
+    /// lack it, the replacement box. A server glyph's texels live outside the catalog, but a blank
+    /// one is drawn at no size.
+    pub fn draws(&self, ch: char) -> bool {
+        let replacement = || Some((self, *self.glyph(char::REPLACEMENT_CHARACTER)?));
+        let Some((face, glyph)) = self.glyph_source(ch).or_else(replacement) else {
+            return false;
+        };
+        face.draw_size_64(glyph.codepoint)
+            .map_or_else(|| face.has_ink(glyph), |size| !size.contains(&0))
+    }
+
+    /// Whether any texel of `glyph` on this catalog's own pages is visible.
+    fn has_ink(&self, glyph: GlyphMetrics) -> bool {
+        let [left, top, right, bottom] = glyph.uv.map(usize::from);
+        self.pages.get(usize::from(glyph.page)).is_some_and(|page| {
+            (top..bottom)
+                .flat_map(|y| (left..right).map(move |x| y * page.width as usize + x))
+                .filter_map(|index| page.pixels.texel(index))
+                .any(|[.., alpha]| alpha > 0)
+        })
+    }
+
+    /// Whether this face, or with `fallback` its chain, counts `ch` as its own character rather
+    /// than only holding a glyph for it.
+    pub fn covers(&self, ch: char, fallback: bool) -> bool {
+        std::iter::successors(Some(self), |face| {
+            face.fallback.as_deref().filter(|_| fallback)
+        })
+        .any(|face| face.glyph(ch).is_some() && !face.uncounted.contains(&ch))
+    }
+
+    /// Draws `characters` as before without counting them as covered: blank sheet cells, or
+    /// glyphs another face lends.
+    pub fn with_uncounted(mut self, characters: BTreeSet<char>) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(self.identity.carrier_sha256);
+        hash.update(b"uncounted characters");
+        for &character in &characters {
+            hash.update(u32::from(character).to_le_bytes());
+        }
+        self.identity.carrier_sha256 = hash.finalize().into();
+        self.uncounted = Arc::new(characters);
+        self
+    }
+
     /// A face with only the glyphs `keep` selects, on the same pages and drawn the same way,
     /// without named faces, size alternatives, kerning or a fallback.
     pub fn subset(&self, keep: impl Fn(char) -> bool) -> Self {
@@ -51,6 +97,7 @@ impl CompiledFontCatalog {
             line_metrics: self.line_metrics,
             kerning_64: Arc::default(),
             fallback: None,
+            uncounted: Arc::clone(&self.uncounted),
         }
     }
 

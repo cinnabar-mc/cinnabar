@@ -657,6 +657,9 @@ fn terrain_trace_audits_observed_ticks_without_claiming_unsupported_conformance(
                 Some("soul_sand") => Some(
                     "Vanilla differs from Go: soul sand multiplies acceleration friction by 1.225",
                 ),
+                Some("ladder_wall_climb") => Some(
+                    "Vanilla differs from Go: a wall climb carries its speed in the velocity, not the retained collision",
+                ),
                 Some("slime_walk") => Some(
                     "Vanilla differs from Go: standing on slime damps velocity by 0.4 + |vy| * 0.2 after friction",
                 ),
@@ -678,12 +681,12 @@ fn terrain_trace_audits_observed_ticks_without_claiming_unsupported_conformance(
         .join("\n");
     let audit = audit_scenario_trace_jsonl(&retained, &Simulator::default(), 1.0e-6).unwrap();
     assert_eq!(audit.scripts, 31);
-    assert_eq!(audit.observed_steps, 22);
+    assert_eq!(audit.observed_steps, 20);
     // Only the strata bedsim v0.1.3 genuinely implements are observed. Fluids,
     // bubble columns, scaffolding, honey, cobweb sensing, the step-correction
     // divergences, bounce gravity, and the unloaded-chunk error contract have no bedsim oracle,
     // so they stay an explicit coverage ledger rather than a parity claim.
-    assert_eq!(audit.unsupported_scripts, 20);
+    assert_eq!(audit.unsupported_scripts, 21);
     assert!(matches!(
         verify_scenario_trace_jsonl(&retained, &Simulator::default(), 1.0e-6),
         Err(ConformanceError::UnsupportedEvidence { count }) if count == audit.unsupported_scripts

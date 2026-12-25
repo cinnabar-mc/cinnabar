@@ -1,5 +1,6 @@
 import bevy_render::view::View;
 import render::lighting::{tint_to_linear};
+import render::world_projection::camera_offset_clip;
 
 struct AtmosphereUniform {
     sun_direction_daylight: vec4<f32>,
@@ -83,7 +84,8 @@ fn face_corner_uv(face: u32, corner_index: u32) -> vec2<f32> {
     return corner;
 }
 
-fn reconstruct_world_position(record: ViewportCloudQuad, corner: vec2<f32>) -> vec3<f32> {
+// Whole cells meet the camera before the drift is added, so distant clouds drift evenly.
+fn reconstruct_camera_offset(record: ViewportCloudQuad, corner: vec2<f32>) -> vec3<f32> {
     let cell = vec2<f32>(record.cell);
     let lower_y = native_cloud.geometry.y;
     let upper_y = native_cloud.geometry.z;
@@ -104,14 +106,15 @@ fn reconstruct_world_position(record: ViewportCloudQuad, corner: vec2<f32>) -> v
             local_position = vec3(cell.x + 1.0, y, cell.y + corner.x);
         }
     }
-    return vec3(
-        local_position.x * native_cloud.geometry.x + atmosphere.fog_end_time.z * native_cloud.geometry.w,
+    let cells = vec3(
+        local_position.x * native_cloud.geometry.x,
         local_position.y,
         local_position.z * native_cloud.geometry.x,
     );
+    return cells - view.world_position + vec3(atmosphere.fog_end_time.z * native_cloud.geometry.w, 0.0, 0.0);
 }
 
-fn native_cloud_vertex_colour(record: ViewportCloudQuad, world_position: vec3<f32>) -> vec4<f32> {
+fn native_cloud_vertex_colour(record: ViewportCloudQuad, camera_offset: vec3<f32>) -> vec4<f32> {
     let baked = vec4(
         f32(record.colour & 0xffu),
         f32((record.colour >> 8u) & 0xffu),
@@ -120,7 +123,7 @@ fn native_cloud_vertex_colour(record: ViewportCloudQuad, world_position: vec3<f3
     ) / 255.0;
     var colour = baked * native_cloud.colour;
     // Current Clouds material fades the per-texel vertices, not the fragment.
-    colour.a *= distance_fade(distance(world_position, view.world_position));
+    colour.a *= distance_fade(length(camera_offset));
     return colour;
 }
 
@@ -129,10 +132,10 @@ fn cloud_vertex(@builtin(vertex_index) vertex_index: u32) -> VertexOutput {
     let quad_index = vertex_index / 6u;
     let corner_index = vertex_index % 6u;
     let record = cloud_records[quad_index];
-    let world_position = reconstruct_world_position(record, face_corner_uv(record.face, corner_index));
+    let camera_offset = reconstruct_camera_offset(record, face_corner_uv(record.face, corner_index));
     return VertexOutput(
-        view.clip_from_world * vec4(world_position, 1.0),
-        native_cloud_vertex_colour(record, world_position),
+        camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset),
+        native_cloud_vertex_colour(record, camera_offset),
     );
 }
 

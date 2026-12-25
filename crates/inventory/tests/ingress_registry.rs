@@ -138,7 +138,7 @@ fn ui_slot_zero_is_cursor_despite_offhand_name() {
     );
 }
 
-/// UI Content needs all 54 slots even if its name claims a one-cell surface.
+/// UI Content needs every slot even if its name claims a one-cell surface.
 #[test]
 fn ui_short_cursor_content_is_not_authority() {
     let mut l = ready(InventoryAuthority::Server);
@@ -147,6 +147,28 @@ fn ui_short_cursor_content_is_not_authority() {
         vec![item(200, 9)],
     ));
     assert!(l.cursor_stack().is_none());
+}
+
+/// Literal lengths, so a stale shared count fails: vanilla servers send 57 slots, others still 54.
+#[test]
+fn ui_content_is_admitted_at_both_known_lengths_only() {
+    for (len, admitted) in [
+        (53, false),
+        (54, true),
+        (55, false),
+        (57, true),
+        (58, false),
+    ] {
+        let mut l = ready(InventoryAuthority::Server);
+        let mut slots = vec![NetworkItemStack::empty(); len];
+        slots[0] = item(200, 9);
+        l.apply(&content(
+            ContainerIdentity::window(protocol::UI_INVENTORY_WINDOW_ID),
+            slots,
+        ));
+        assert_eq!(l.cursor_stack().is_some(), admitted, "{len} slots");
+        assert_eq!(l.skipped_unknown_containers(), u64::from(!admitted));
+    }
 }
 
 /// UI Content ignores names and writes its cursor and crafting cells.

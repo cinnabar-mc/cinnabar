@@ -143,7 +143,7 @@ fn shell_controls_syncs_presentation_from_effective_input_mode() {
 
         app.init_resource::<GameplayScreenControls>()
             .insert_resource(client_state::EffectiveGameplayInputMode(mode))
-            .insert_resource(UiPresentationResource(fixture_presentation()))
+            .insert_resource(UiPresentationResource(Box::new(fixture_presentation())))
             .insert_resource(menu);
 
         app.world_mut()
@@ -162,7 +162,7 @@ fn shell_controls_disables_touch_presentation_when_touch_unavailable() {
     menu.set_touch_available(false);
 
     app.init_resource::<GameplayScreenControls>()
-        .insert_resource(UiPresentationResource(fixture_presentation()))
+        .insert_resource(UiPresentationResource(Box::new(fixture_presentation())))
         .insert_resource(menu);
 
     app.world_mut()

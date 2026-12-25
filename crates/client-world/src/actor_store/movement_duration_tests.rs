@@ -140,7 +140,7 @@ fn xp_orb_unsupported_wire_durations_are_skipped_without_poisoning_later_movemen
         );
         store.advance_interpolation_ticks(1);
         assert_eq!(store.get(7).unwrap().position, [0.0; 3]);
-        assert_eq!(store.ignored_movement_components, 1);
+        assert_eq!(store.skips.ignored_movement_components, 1);
         store.apply(1, 3, delta(3.0, 0, false));
         store.advance_interpolation_ticks(ACTOR_INTERPOLATION_TICKS);
         assert_eq!(store.get(7).unwrap().position[0], 3.0);

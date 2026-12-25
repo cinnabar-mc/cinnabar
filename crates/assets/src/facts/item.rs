@@ -2,6 +2,10 @@
 pub const FISHING_ROD_IDENTIFIER: &str = "minecraft:fishing_rod";
 /// Canonical brush identity; a held brush keeps the attack button live during a use.
 pub const BRUSH_IDENTIFIER: &str = "minecraft:brush";
+/// Canonical ender eye identity; its throw has no admitted use profile.
+pub const ENDER_EYE_IDENTIFIER: &str = "minecraft:ender_eye";
+/// Canonical goat horn identity; its use has no admitted use profile.
+pub const GOAT_HORN_IDENTIFIER: &str = "minecraft:goat_horn";
 /// Canonical arrow identity used by item presentation.
 pub const ARROW_IDENTIFIER: &str = "minecraft:arrow";
 /// Canonical firework rocket identity; its hover text lists flight and explosions.
@@ -48,6 +52,8 @@ pub const FILLED_MAP_IDENTIFIER: &str = "minecraft:filled_map";
 pub const EMPTY_BUCKET_IDENTIFIER: &str = "minecraft:bucket";
 /// Canonical block-item identity whose placement targets water sources.
 pub const FROG_SPAWN_IDENTIFIER: &str = "minecraft:frog_spawn";
+/// Canonical lily pad identity, which also places on water sources.
+pub const LILY_PAD_IDENTIFIER: &str = "minecraft:waterlily";
 /// Canonical empty glass bottle identity, which fills from a targeted water source.
 pub const GLASS_BOTTLE_IDENTIFIER: &str = "minecraft:glass_bottle";
 
@@ -63,6 +69,27 @@ pub fn is_boat_item(identifier: &str) -> bool {
     identifier
         .strip_prefix("minecraft:")
         .is_some_and(|name| name.ends_with("_boat") || name.ends_with("_raft"))
+}
+
+/// Matches vanilla's plain and dyed bundles.
+pub fn is_bundle_item(identifier: &str) -> bool {
+    identifier
+        .strip_prefix("minecraft:")
+        .is_some_and(|name| name == "bundle" || name.ends_with("_bundle"))
+}
+
+/// Whether a native item that takes the interact button supplies its own interact text. The
+/// boosting sticks take it, but have text only from a mount; `None` for every other item.
+pub fn native_interact_text(identifier: &str) -> Option<bool> {
+    const EMPTY_MAP: &str = super::VanillaItem::EmptyMap.identifier();
+    match identifier {
+        FISHING_ROD_IDENTIFIER
+        | EMPTY_MAP
+        | WRITTEN_BOOK_IDENTIFIER
+        | "minecraft:writable_book" => Some(true),
+        "minecraft:carrot_on_a_stick" | "minecraft:warped_fungus_on_a_stick" => Some(false),
+        _ => None,
+    }
 }
 
 /// Canonical banner identity used by stack-aware loom admission.
@@ -604,6 +631,39 @@ mod presentation_tests {
                 record.identifier.as_ref() == "minecraft:banner"
             );
         }
+    }
+
+    /// A misspelled identity would silently clear the text its item should set.
+    #[test]
+    fn native_interact_text_names_only_pinned_items() {
+        let facts = super::super::ItemFacts::builtin().unwrap();
+        let taking: std::collections::BTreeSet<_> = facts
+            .payload()
+            .records
+            .iter()
+            .filter_map(|record| {
+                Some((
+                    record.identifier.as_ref(),
+                    super::native_interact_text(&record.identifier)?,
+                ))
+            })
+            .collect();
+        assert_eq!(
+            taking,
+            [
+                ("minecraft:carrot_on_a_stick", false),
+                ("minecraft:empty_map", true),
+                ("minecraft:fishing_rod", true),
+                ("minecraft:warped_fungus_on_a_stick", false),
+                ("minecraft:writable_book", true),
+            ]
+            .into()
+        );
+        assert_eq!(
+            super::native_interact_text(WRITTEN_BOOK_IDENTIFIER),
+            Some(true)
+        );
+        assert_eq!(super::native_interact_text("fixture:writable_book"), None);
     }
 
     #[test]

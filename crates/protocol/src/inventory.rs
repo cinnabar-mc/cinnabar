@@ -42,8 +42,9 @@ pub use furnace_options::{
 mod client_packets;
 mod legacy;
 pub use legacy::{
-    NormalInventoryChange, NormalInventorySource, inventory_drop_transaction_packet,
-    is_legacy_request_id, next_legacy_request_id, normal_inventory_transaction_packet,
+    CREATIVE_CREATE_SLOT, CREATIVE_DELETE_SLOT, NormalInventoryChange, NormalInventorySource,
+    inventory_drop_transaction_packet, is_legacy_request_id, next_legacy_request_id,
+    normal_inventory_transaction_packet,
 };
 mod raw_scan;
 pub mod recipes;
@@ -52,7 +53,6 @@ mod trade;
 pub(crate) mod trims;
 pub use trims::TrimRegistry;
 mod transaction;
-mod validation;
 mod virtual_container;
 mod windows;
 pub(crate) use trade::normalize_trade;
@@ -72,7 +72,7 @@ pub use address::{
     CONTAINER_NAME_INVENTORY, CONTAINER_NAME_LEVEL_ENTITY, CONTAINER_NAME_OFFHAND,
     CONTAINER_NAME_VIRTUAL_CONTAINER, CanonicalCell, DYNAMIC_STORAGE_WINDOW_ID, OFFHAND_WINDOW_ID,
     PLAYER_INVENTORY_WINDOW_ID, UI_INVENTORY_WINDOW_ID, is_personal_ui_inventory,
-    personal_craft_content_indices, personal_craft_slot_index, project_container_cell,
+    personal_craft_slot_index, project_container_cell,
 };
 pub use client_packets::{
     BookEdit, MAX_BOOK_PAGE_BYTES, actor_pick_request_packet, block_pick_request_packet,
@@ -89,14 +89,11 @@ pub use windows::{
     WINDOW_TYPE_ENCHANTMENT, WINDOW_TYPE_FURNACE, WINDOW_TYPE_GRINDSTONE, WINDOW_TYPE_HOPPER,
     WINDOW_TYPE_HORSE, WINDOW_TYPE_LECTERN, WINDOW_TYPE_LOOM, WINDOW_TYPE_SMITHING_TABLE,
     WINDOW_TYPE_SMOKER, WINDOW_TYPE_STONECUTTER, WINDOW_TYPE_TRADE, WINDOW_TYPE_VIRTUAL_CONTAINER,
-    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, is_chest_like_name, is_open_window_name,
-    is_result_preview_name, open_cell_request, open_name_first_cell, ui_slot_container_name,
-    ui_slot_for_name, ui_slot_request_container,
+    WINDOW_TYPE_WORKBENCH, WindowKind, WindowSegment, is_chest_like_name, is_complete_ui_content,
+    is_open_window_name, is_result_preview_name, open_cell_request, open_name_first_cell,
+    ui_slot_container_name, ui_slot_for_name, ui_slot_request_container,
 };
 mod registry_snapshot;
-pub use recipes::{
-    IngredientObservation, MAX_RECIPE_OBSERVATIONS, RecipeObservation, RecipeObservations,
-};
 pub use registry_snapshot::{RecipeRegistryError, RecipeRegistrySnapshot};
 pub use request::{
     ARMOR_SLOTS, AutoCraftIngredient, CRAFTING_INPUT_SLOTS, CREATED_OUTPUT_SLOT, CraftResult,
@@ -106,7 +103,6 @@ pub use request::{
     item_stack_request_packet_filtered, open_inventory_packet,
     repeated_container_open_warning_packet,
 };
-use validation::validate_item_user_data;
 mod retained_digest;
 pub const MAX_CONTAINER_SLOTS: usize = 4_096;
 pub const MAX_ITEM_NBT_BYTES: usize = 1_048_576;
@@ -358,12 +354,6 @@ pub enum InventoryPacketError {
     InvalidStackNetworkId(i32),
     #[error("item stack-ID presence or kind is contradictory")]
     ContradictoryStackId,
-    #[error("item NBT has unsupported version {0}; expected version 1")]
-    UnsupportedItemNbtVersion(u8),
-    #[error("item NBT is malformed")]
-    InvalidItemNbt,
-    #[error("verified item extra data is malformed or unsupported")]
-    InvalidItemExtra,
     #[error("item extra string has {bytes} bytes, exceeding {max}")]
     ItemExtraStringTooLarge { bytes: usize, max: usize },
     #[error("failed to encode validated inventory packet data")]
@@ -483,6 +473,22 @@ impl VerifiedNetworkItemStack {
         inner.count -= 1;
         inner.stack_network_id = legacy_request_id;
         Self { inner }
+    }
+
+    /// One plain item of `network_id`, as a use that swaps the held item leaves it.
+    #[must_use]
+    pub fn single(network_id: i32, legacy_request_id: i32) -> Self {
+        let extra_data: Arc<[u8]> = Arc::from([0; recipes::EMPTY_ITEM_DATA_LEN]);
+        Self {
+            inner: NetworkItemStack {
+                network_id,
+                count: 1,
+                stack_network_id: legacy_request_id,
+                nbt_digest: retained_digest::retained_digest(&extra_data),
+                extra_data,
+                ..NetworkItemStack::empty()
+            },
+        }
     }
 
     /// The wire descriptor; the user-data buffer is copied through opaquely.
@@ -791,7 +797,6 @@ pub(crate) fn normalize_armor_equipment(
 fn normalize_item_descriptor(
     item: ItemStackDescriptor,
 ) -> Result<NetworkItemStack, InventoryPacketError> {
-    validate_item_user_data(&item.user_data_buffer)?;
     if item.id.0 == 0 {
         return Ok(NetworkItemStack::empty());
     }
@@ -806,7 +811,7 @@ fn normalize_item_descriptor(
         stack_network_id,
         item.stack_size.0,
         i32::from_ne_bytes(item.block_runtime_id.0.to_ne_bytes()),
-        item.user_data_buffer.to_vec(),
+        &item.user_data_buffer,
     )
 }
 
@@ -816,7 +821,7 @@ fn make_stack(
     stack_network_id: i32,
     count: u16,
     block_runtime_id: i32,
-    extra_data: Vec<u8>,
+    extra_data: &[u8],
 ) -> Result<NetworkItemStack, InventoryPacketError> {
     if network_id == 0 {
         return Err(InventoryPacketError::InvalidItemNetworkId(network_id));
@@ -835,12 +840,13 @@ fn make_stack(
             max: MAX_ITEM_EXTRA_BYTES,
         });
     }
+    let extra_data = crate::item::readable_user_data(extra_data);
     Ok(NetworkItemStack {
         network_id,
         metadata: u32::from_ne_bytes(metadata.to_ne_bytes()),
         stack_network_id,
         count,
-        nbt_digest: Sha256::digest(&extra_data).into(),
+        nbt_digest: Sha256::digest(extra_data).into(),
         block_runtime_id,
         extra_data: Arc::from(extra_data),
     })

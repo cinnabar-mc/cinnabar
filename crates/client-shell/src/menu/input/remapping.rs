@@ -24,10 +24,11 @@ pub(super) fn observe_label(menu: &mut MenuRuntime, input: &KeyboardInput) {
     };
     match &input.logical_key {
         Key::Character(text) => {
-            std::sync::Arc::make_mut(&mut menu.settings_options).set_key_label(usage, text);
+            std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
+                .set_key_label(usage, text);
         }
         Key::Dead(Some(character)) => {
-            std::sync::Arc::make_mut(&mut menu.settings_options)
+            std::sync::Arc::make_mut(&mut menu.preferences.settings_options)
                 .set_key_label(usage, &character.to_string());
         }
         _ => {}
@@ -42,7 +43,7 @@ pub(super) fn capture(
     mouse: &mut ButtonInput<MouseButton>,
     gamepads: &Query<&Gamepad>,
 ) {
-    let pending = menu.settings.key_remap.map(usize::from);
+    let pending = menu.preferences.settings.key_remap.map(usize::from);
     let macro_slot = pending.and_then(macro_row);
     // Macro slots bind only desktop controls; the selected modifier applies at runtime.
     let gamepad = pending.is_some_and(|index| index >= GAMEPAD_OFFSET) && macro_slot.is_none();
@@ -59,7 +60,7 @@ pub(super) fn capture(
             break;
         }
     }
-    if gamepad && menu.settings.key_remap.is_some() {
+    if gamepad && menu.preferences.settings.key_remap.is_some() {
         for pad in gamepads {
             let button = TRANSLATED_GAMEPAD_BUTTONS
                 .iter()
@@ -80,7 +81,7 @@ pub(super) fn capture(
                 break;
             }
         }
-    } else if menu.settings.key_remap.is_some()
+    } else if menu.preferences.settings.key_remap.is_some()
         && let Some(code) = mouse
             .get_just_pressed()
             .find_map(|button| mouse_button_code(*button))
@@ -99,7 +100,7 @@ mod tests {
         prelude::{App, Entity, IntoScheduleConfigs, ResMut, Update},
     };
     use launcher::menu::settings_options::{
-        KEY_BINDINGS, SettingsOptions, control_bindings::is_gamepad,
+        BindingId, KEY_BINDINGS, SettingsOptions, control_bindings::is_gamepad,
     };
     use semantic_input::{Action, InputContext};
 
@@ -111,7 +112,7 @@ mod tests {
         mut mouse: ResMut<ButtonInput<MouseButton>>,
         gamepads: Query<&Gamepad>,
     ) {
-        if menu.settings.key_remap.is_some() {
+        if menu.preferences.settings.key_remap.is_some() {
             capture(&mut menu, &mut messages, &mut keys, &mut mouse, &gamepads);
         } else {
             messages.clear();
@@ -143,6 +144,7 @@ mod tests {
             .unwrap();
         app.world_mut()
             .resource_mut::<MenuRuntime>()
+            .preferences
             .settings
             .key_remap = Some(row as u16);
         row
@@ -187,9 +189,12 @@ mod tests {
             app.update();
             let menu = app.world().resource::<MenuRuntime>();
             let control = PhysicalControl::KeyboardUsage(0x1e);
-            assert_eq!(menu.settings_options.key_name(control), "1");
+            assert_eq!(menu.preferences.settings_options.key_name(control), "1");
             if let Some(row) = row {
-                assert_eq!(menu.settings_options.key_control(row), Some(control));
+                assert_eq!(
+                    menu.preferences.settings_options.key_control(row),
+                    Some(control)
+                );
             }
         }
     }
@@ -222,9 +227,12 @@ mod tests {
                 app.update();
                 let menu = app.world().resource::<MenuRuntime>();
                 let control = PhysicalControl::KeyboardUsage(0x1f);
-                assert_eq!(menu.settings_options.key_name(control), "2");
+                assert_eq!(menu.preferences.settings_options.key_name(control), "2");
                 if let Some(row) = row {
-                    assert_eq!(menu.settings_options.key_control(row), Some(control));
+                    assert_eq!(
+                        menu.preferences.settings_options.key_control(row),
+                        Some(control)
+                    );
                 }
             }
         }
@@ -243,6 +251,7 @@ mod tests {
         assert_eq!(
             app.world()
                 .resource::<MenuRuntime>()
+                .preferences
                 .settings_options
                 .key_name(PhysicalControl::KeyboardUsage(0x14)),
             "A"
@@ -256,7 +265,7 @@ mod tests {
             .position(|(action, _)| *action == Action::Hotbar1)
             .unwrap();
         let mut menu = MenuRuntime::new(false, 2, "Bindings".into());
-        menu.settings.key_remap = Some(row as u16);
+        menu.preferences.settings.key_remap = Some(row as u16);
         let mut app = App::new();
         app.insert_resource(menu)
             .add_message::<KeyboardInput>()
@@ -280,19 +289,24 @@ mod tests {
         });
         app.update();
         let menu = app.world().resource::<MenuRuntime>();
-        let control = menu.settings_options.key_control(row).unwrap();
+        let control = menu.preferences.settings_options.key_control(row).unwrap();
         assert_eq!(control, PhysicalControl::KeyboardUsage(0x14));
-        assert_eq!(menu.settings_options.key_name(control), "A");
-        let loaded: SettingsOptions =
-            serde_json::from_str(&serde_json::to_string(&menu.settings_options).unwrap()).unwrap();
+        assert_eq!(menu.preferences.settings_options.key_name(control), "A");
+        let loaded: SettingsOptions = serde_json::from_str(
+            &serde_json::to_string(&menu.preferences.settings_options).unwrap(),
+        )
+        .unwrap();
         assert_eq!(loaded.key_control(row), Some(control));
     }
 
     #[test]
     fn ordinary_key_presses_refresh_labels_without_dirtying_settings() {
         let mut menu = MenuRuntime::new(false, 2, "Bindings".into());
-        let saved = serde_json::to_value(&menu.settings_options).unwrap();
-        let initial_flags = (menu.settings_dirty, menu.settings_apply);
+        let saved = serde_json::to_value(&menu.preferences.settings_options).unwrap();
+        let initial_flags = (
+            menu.preferences.settings_dirty,
+            menu.preferences.settings_apply,
+        );
         let mut input = KeyboardInput {
             key_code: KeyCode::KeyQ,
             logical_key: Key::Character("a".into()),
@@ -303,24 +317,34 @@ mod tests {
         };
         observe_label(&mut menu, &input);
         let q = PhysicalControl::KeyboardUsage(0x14);
-        assert_eq!(menu.settings_options.key_name(q), "A");
+        assert_eq!(menu.preferences.settings_options.key_name(q), "A");
         input.state = ButtonState::Released;
         input.logical_key = Key::Character("q".into());
         observe_label(&mut menu, &input);
-        assert_eq!(menu.settings_options.key_name(q), "A");
+        assert_eq!(menu.preferences.settings_options.key_name(q), "A");
         input.state = ButtonState::Pressed;
         observe_label(&mut menu, &input);
-        assert_eq!(menu.settings_options.key_name(q), "Q");
+        assert_eq!(menu.preferences.settings_options.key_name(q), "Q");
         input.key_code = KeyCode::Quote;
         input.logical_key = Key::Dead(Some('^'));
         observe_label(&mut menu, &input);
         assert_eq!(
-            menu.settings_options
+            menu.preferences
+                .settings_options
                 .key_name(PhysicalControl::KeyboardUsage(0x34)),
             "^"
         );
-        assert_eq!((menu.settings_dirty, menu.settings_apply), initial_flags);
-        assert_eq!(serde_json::to_value(&menu.settings_options).unwrap(), saved);
+        assert_eq!(
+            (
+                menu.preferences.settings_dirty,
+                menu.preferences.settings_apply
+            ),
+            initial_flags
+        );
+        assert_eq!(
+            serde_json::to_value(&menu.preferences.settings_options).unwrap(),
+            saved
+        );
     }
 
     #[test]
@@ -340,6 +364,7 @@ mod tests {
         let original = app
             .world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .controls()
             .unwrap();
@@ -359,6 +384,7 @@ mod tests {
             }
             app.world_mut()
                 .resource_mut::<MenuRuntime>()
+                .preferences
                 .settings
                 .key_remap = Some(row as u16);
             app.world_mut().write_message(KeyboardInput {
@@ -371,9 +397,9 @@ mod tests {
             });
             app.update();
             let menu = app.world().resource::<MenuRuntime>();
-            assert_eq!(menu.settings.key_remap, None, "{key_code:?}");
-            assert!(menu.settings_dirty && menu.settings_apply);
-            menu.settings_options.save(&path).unwrap();
+            assert_eq!(menu.preferences.settings.key_remap, None, "{key_code:?}");
+            assert!(menu.preferences.settings_dirty && menu.preferences.settings_apply);
+            menu.preferences.settings_options.save(&path).unwrap();
             let loaded = SettingsOptions::load(&path);
             assert_eq!(
                 loaded.key_control(row),
@@ -441,6 +467,7 @@ mod tests {
         let original = app
             .world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .controls()
             .unwrap();
@@ -462,11 +489,11 @@ mod tests {
         });
         app.update();
         let menu = app.world().resource::<MenuRuntime>();
-        assert_eq!(menu.settings.key_remap, None);
+        assert_eq!(menu.preferences.settings.key_remap, None);
         assert_eq!(menu.screen(), launcher::menu::MenuScreen::Settings);
-        assert!(menu.settings_dirty && menu.settings_apply);
-        assert_eq!(menu.settings_options.key_control(sneak), None);
-        menu.settings_options.save(&path).unwrap();
+        assert!(menu.preferences.settings_dirty && menu.preferences.settings_apply);
+        assert_eq!(menu.preferences.settings_options.key_control(sneak), None);
+        menu.preferences.settings_options.save(&path).unwrap();
         let loaded = SettingsOptions::load(&path);
         assert_eq!(loaded.key_control(sneak), None);
         assert_eq!(
@@ -486,17 +513,41 @@ mod tests {
         );
     }
 
+    /// A double-click on the Menu Cancel row must not capture the button that clicks menus.
+    #[test]
+    fn menu_cancel_capture_refuses_the_left_button() {
+        let row = BindingId::MenuCancel.row(false).unwrap();
+        let mut app = label_input_app(true);
+        // The refused second capture keeps the first one's right button.
+        for button in [MouseButton::Right, MouseButton::Left] {
+            app.world_mut()
+                .resource_mut::<MenuRuntime>()
+                .activate_settings(launcher::menu::MenuAction::SettingsKey(row as u16));
+            app.world_mut()
+                .resource_mut::<ButtonInput<MouseButton>>()
+                .press(button);
+            app.update();
+            let menu = app.world().resource::<MenuRuntime>();
+            assert_eq!(menu.preferences.settings.key_remap, None, "{button:?}");
+            assert_eq!(
+                menu.preferences.settings_options.key_control(row),
+                Some(PhysicalControl::MouseButton(2)),
+                "{button:?}"
+            );
+        }
+    }
+
     #[test]
     fn escape_outside_capture_keeps_bindings_and_leaves_settings() {
         let mut menu = MenuRuntime::new(false, 2, "Bindings".into());
         menu.activate(launcher::menu::MenuAction::Navigate(
             launcher::menu::MenuScreen::Settings,
         ));
-        let original = menu.settings_options.clone();
+        let original = menu.preferences.settings_options.clone();
         assert!(!menu.is_remapping_key());
         menu.go_back_from_input();
         assert_ne!(menu.screen(), launcher::menu::MenuScreen::Settings);
-        assert_eq!(menu.settings_options, original);
+        assert_eq!(menu.preferences.settings_options, original);
     }
 
     #[test]
@@ -514,11 +565,15 @@ mod tests {
             let original = app
                 .world()
                 .resource::<MenuRuntime>()
+                .preferences
                 .settings_options
                 .clone();
             let original_flags = {
                 let menu = app.world().resource::<MenuRuntime>();
-                (menu.settings_dirty, menu.settings_apply)
+                (
+                    menu.preferences.settings_dirty,
+                    menu.preferences.settings_apply,
+                )
             };
             app.world_mut()
                 .resource_mut::<MenuRuntime>()
@@ -533,9 +588,15 @@ mod tests {
             });
             app.update();
             let menu = app.world().resource::<MenuRuntime>();
-            assert_eq!(menu.settings.key_remap, None);
-            assert_eq!(menu.settings_options, original);
-            assert_eq!((menu.settings_dirty, menu.settings_apply), original_flags);
+            assert_eq!(menu.preferences.settings.key_remap, None);
+            assert_eq!(menu.preferences.settings_options, original);
+            assert_eq!(
+                (
+                    menu.preferences.settings_dirty,
+                    menu.preferences.settings_apply
+                ),
+                original_flags
+            );
         }
     }
 }

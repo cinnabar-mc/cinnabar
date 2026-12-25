@@ -96,6 +96,48 @@ fn section_rows_keep_order_and_shared_controls_from_the_registry() {
     );
 }
 
+/// Keeps the outer range, optional drawer and near-detail radius beside each other.
+#[test]
+fn far_terrain_distance_controls_are_adjacent() {
+    let rows: Vec<_> = SettingPanel::VideoPerformance
+        .options()
+        .map(|row| row.id)
+        .collect();
+    let at = rows
+        .iter()
+        .position(|id| *id == SettingId::RenderDistance)
+        .unwrap();
+    assert_eq!(
+        &rows[at..at + 3],
+        &[
+            SettingId::RenderDistance,
+            SettingId::FarTerrain,
+            SettingId::FullDetailDistance
+        ]
+    );
+}
+
+/// The controls that size and rebuild the world image stay together.
+#[test]
+fn resolution_controls_are_adjacent() {
+    let rows: Vec<_> = SettingPanel::VideoPerformance
+        .options()
+        .map(|row| row.id)
+        .collect();
+    let at = rows
+        .iter()
+        .position(|id| *id == SettingId::RenderResolution)
+        .unwrap();
+    assert_eq!(
+        &rows[at..at + 3],
+        &[
+            SettingId::RenderResolution,
+            SettingId::Upscaling,
+            SettingId::DynamicResolution
+        ]
+    );
+}
+
 #[test]
 fn every_reset_changes_only_its_registered_members_and_keeps_bindings() {
     for group in [
@@ -308,18 +350,23 @@ fn saved_schema_snapshot_keeps_active_setting_and_binding_keys() {
     let stored: serde_json::Value = serde_json::from_slice(fixture).unwrap();
     let options = SettingsOptions::decode(fixture).unwrap();
     let encoded = serde_json::to_value(&options).unwrap();
+    let mut expected: Vec<_> = stored["values"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !RETIRED.contains(name))
+        .collect();
+    // Loading an older file also saves the resolution its player already had.
+    expected.push(SettingId::RenderResolution.name());
+    expected.sort_unstable();
     assert_eq!(
         encoded["values"]
             .as_object()
             .unwrap()
             .keys()
             .collect::<Vec<_>>(),
-        stored["values"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|name| !RETIRED.contains(&name.as_str()))
-            .collect::<Vec<_>>()
+        expected
     );
     assert_eq!(encoded["keys"], stored["keys"]);
     for retired in RETIRED {
@@ -500,6 +547,52 @@ fn menu_cancel_defaults_to_mouse_back_under_its_vanilla_name() {
     assert!(options.unbind_key(row));
     let reloaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
     assert_eq!(reloaded.named_key_control(BindingId::MenuCancel), None);
+}
+
+/// Only Menu Cancel refuses the button that clicks menus, and it keeps the control it had.
+#[test]
+fn menu_cancel_refuses_the_left_button() {
+    let left = semantic_input::PhysicalControl::MouseButton(1);
+    let right = semantic_input::PhysicalControl::MouseButton(2);
+    let mut options = SettingsOptions::default();
+    let cancel = BindingId::MenuCancel.row(false).unwrap();
+    assert!(options.remap(cancel, right));
+    let before = options.clone();
+    assert!(!options.remap(cancel, left));
+    assert_eq!(options, before);
+    assert!(options.remap(BindingId::Inventory.row(false).unwrap(), left));
+}
+
+/// A settings file that already locks the player out of menus recovers on load, for good.
+#[test]
+fn a_saved_left_button_menu_cancel_recovers_on_load() {
+    let left = semantic_input::PhysicalControl::MouseButton(1);
+    let back = semantic_input::PhysicalControl::MouseButton(4);
+    let root = crate::test_support::scratch("menu-cancel-left-button").user_config_root;
+    let path = root.join(super::SETTINGS_FILE);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        &path,
+        br#"{"keys":{"key.menuCancel":257,"key.inventory":257}}"#,
+    )
+    .unwrap();
+    let loaded = SettingsOptions::load(&path);
+    assert_eq!(loaded.named_key_control(BindingId::MenuCancel), Some(back));
+    assert_eq!(loaded.named_key_control(BindingId::Inventory), Some(left));
+    loaded.save(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(saved["keys"].get(BindingId::MenuCancel.name()).is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// The recovered default does not take its button from an action the player saved on it.
+#[test]
+fn a_recovered_menu_cancel_leaves_its_default_to_another_saved_action() {
+    let back = semantic_input::PhysicalControl::MouseButton(4);
+    let loaded =
+        SettingsOptions::decode(br#"{"keys":{"key.menuCancel":257,"key.hotbar.4":260}}"#).unwrap();
+    assert_eq!(loaded.named_key_control(BindingId::MenuCancel), None);
+    assert_eq!(loaded.named_key_control(BindingId::Hotbar4), Some(back));
 }
 
 /// Iris's reload key defaults to R and remaps like other client controls.

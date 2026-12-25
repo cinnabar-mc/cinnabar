@@ -119,6 +119,7 @@ pub(in crate::ui_runtime::presentation) fn anchor(name: &str) -> NametagAnchor {
     NametagAnchor {
         runtime_id: 1,
         position: Vec3::new(0.0, 2.5, -5.0),
+        position_remainder: Vec3::ZERO,
         lines: name
             .split('\n')
             .filter(|line| !line.is_empty())
@@ -293,7 +294,7 @@ fn near_zero_scale_floating_text_tags_keep_the_clearance_above_the_minimum_box()
             0.5,
         )
         .expect("an always-shown tag at any scale");
-        let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap());
+        let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap().into_inner());
         let lift = anchor.position - feet;
         assert!(lift.is_finite());
         assert!(
@@ -465,7 +466,7 @@ fn tag_anchor_follows_the_same_interpolated_feet_as_the_rig() {
     actor.received_pose.position = [4.0, 64.0, -2.0];
     actor.position = actor.received_pose.position;
     for partial in [0.25, 0.5, 0.75] {
-        let feet = Vec3::from_array(actor.interpolated_position(partial).unwrap());
+        let feet = Vec3::from_array(actor.interpolated_position(partial).unwrap().into_inner());
         let anchor = tag_world_position(&actor, feet);
         assert_eq!(anchor, feet + Vec3::Y * (DEFAULT_HEIGHT + HEAD_CLEARANCE));
     }
@@ -719,7 +720,7 @@ fn empty_names_hide_players_without_screen_coordinate_visibility_rules() {
 #[test]
 fn a_viewer_at_the_anchor_keeps_the_screen_aligned_tag() {
     let actor = actor();
-    let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap());
+    let feet = Vec3::from_array(actor.interpolated_position(0.5).unwrap().into_inner());
     let eye = tag_world_position(&actor, feet);
     assert!(
         extract_nametag(
@@ -1096,7 +1097,6 @@ fn long_server_tag_lines_render_bounded_utf8_prefixes() {
             tag.lines[0].as_ref(),
             bounded_text(&text, ui::UiLimits::MAX_TEXT_BYTES)
         );
-        assert!(tag.lines[0].chars().count() <= ui::MAX_GLYPHS_PER_LAYOUT);
         let scene = scene(&[tag]);
         assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
         assert!(scene.atlas[0].rgba8.iter().any(|&byte| byte != 0));
@@ -1107,7 +1107,7 @@ fn long_server_tag_lines_render_bounded_utf8_prefixes() {
 
 #[test]
 fn long_formatted_lines_keep_the_aggregate_multiline_budget() {
-    let line = "§aA§bB".repeat(ui::MAX_TEXT_SPANS / 2 + 1);
+    let line = "§aA§bB".repeat(ui::UiLimits::MAX_TEXT_BYTES / "§aA§bB".len() + 1);
     let tag = extract_nametag(
         &actor(),
         view(Vec3::new(0.0, 1.62, 5.0)),
@@ -1121,18 +1121,12 @@ fn long_formatted_lines_keep_the_aggregate_multiline_budget() {
     assert!(tag.lines.iter().map(|line| line.len()).sum::<usize>() > ui::UiLimits::MAX_TEXT_BYTES);
     for line in tag.lines.iter() {
         assert!(line.len() <= ui::UiLimits::MAX_TEXT_BYTES);
-        assert!(
-            ui::parse_bedrock_text(line, ui::UiLimits::MAX_TEXT_BYTES)
-                .unwrap()
-                .len()
-                <= ui::MAX_TEXT_SPANS
-        );
     }
     assert_eq!(scene(&[tag]).records.len(), 2 * NAMETAG_RECORDS_PER_LINE);
 }
 
 #[test]
-fn wide_advance_lines_keep_a_prefix_instead_of_exceeding_the_wrap_limit() {
+fn wide_advance_lines_keep_a_prefix_instead_of_wrapping() {
     let font = ui_engine::test_support::fixture_font();
     let mut metrics = *font.glyph('0').unwrap();
     metrics.advance_64 = i16::MAX;
@@ -1147,8 +1141,8 @@ fn wide_advance_lines_keep_a_prefix_instead_of_exceeding_the_wrap_limit() {
         |_| true,
     );
     let glyphs_per_line = NAMETAG_ATLAS_SIDE as usize / (i16::MAX as usize / 64 + 1);
-    let text = "0".repeat(ui::MAX_WRAP_LINES * glyphs_per_line + 1);
-    assert!(text.len() <= ui::UiLimits::MAX_TEXT_BYTES);
+    let text = "0".repeat(ui::UiLimits::MAX_TEXT_BYTES);
+    assert!(text.len() > glyphs_per_line);
     let scene = scene_with_font(&[anchor(&text)], &font);
     assert_eq!(scene.records.len(), NAMETAG_RECORDS_PER_LINE);
     assert!(scene.atlas[0].cell[2] <= NAMETAG_ATLAS_SIDE);

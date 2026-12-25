@@ -147,6 +147,63 @@ fn extreme_finite_mouse_motion_clamps_without_collapsing_to_zero() {
     assert_eq!(look, [MAX_LOOK_DELTA_PER_FRAME, 0.0]);
 }
 
+/// Stick look reaches the camera as deflection whatever the sensitivity option says.
+#[test]
+fn stick_look_is_routed_as_deflection_and_sensitivity_is_a_unit_option() {
+    for sensitivity in [0.0, 0.5, 1.0] {
+        let mut router = SemanticInputRouter::default();
+        let mut settings = ControlSettings::default();
+        settings.gamepad_look_sensitivity = sensitivity;
+        router.replace_bindings(settings).unwrap();
+        router
+            .route(DeviceFrame {
+                controllers: vec![ControllerFrame {
+                    activity_sequence: 1,
+                    axes: [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    ..ControllerFrame::default()
+                }],
+                ..DeviceFrame::default()
+            })
+            .unwrap();
+        assert_eq!(router.finalize().unwrap().look_delta, [1.0, 0.0]);
+    }
+    let mut settings = ControlSettings::default();
+    settings.gamepad_look_sensitivity = 1.01;
+    assert_eq!(
+        SemanticInputRouter::default().replace_bindings(settings),
+        Err(BindingError::SensitivityOutOfRange)
+    );
+}
+
+/// The right trigger attacks and the left trigger uses, as in Bedrock's default layout.
+#[test]
+fn default_triggers_attack_on_the_right_and_use_on_the_left() {
+    const LEFT_TRIGGER: usize = 4;
+    const RIGHT_TRIGGER: usize = 5;
+    for (trigger, held, idle) in [
+        (RIGHT_TRIGGER, Action::Attack, Action::Use),
+        (LEFT_TRIGGER, Action::Use, Action::Attack),
+    ] {
+        let mut axes = [0.0; 8];
+        axes[trigger] = 1.0;
+        let mut router = SemanticInputRouter::default();
+        router
+            .route(DeviceFrame {
+                controllers: vec![ControllerFrame {
+                    activity_sequence: 1,
+                    axes,
+                    ..ControllerFrame::default()
+                }],
+                ..DeviceFrame::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert!(snapshot.phases[held as usize].pressed, "{held:?}");
+        assert!(snapshot.phases[held as usize].held, "{held:?}");
+        assert_eq!(snapshot.phases[idle as usize], Default::default());
+    }
+}
+
 /// Mouse look reaches the camera in device counts whatever the sensitivity option says.
 #[test]
 fn mouse_look_is_routed_in_counts_and_sensitivity_is_a_unit_option() {
@@ -170,7 +227,7 @@ fn mouse_look_is_routed_in_counts_and_sensitivity_is_a_unit_option() {
     let mut settings = ControlSettings::default();
     assert_eq!(
         settings.mouse_sensitivity,
-        semantic_input::DEFAULT_MOUSE_SENSITIVITY
+        semantic_input::DEFAULT_LOOK_SENSITIVITY
     );
     settings.mouse_sensitivity = 1.01;
     assert_eq!(
@@ -688,6 +745,27 @@ fn gamepad_digital_buttons_separate_the_raw_and_analogue_carriers() {
         snapshot.analogue_movement[0].hypot(snapshot.analogue_movement[1]),
         0.0
     );
+}
+
+#[test]
+fn right_stick_press_descends_slowly_by_default() {
+    let mut router = SemanticInputRouter::default();
+    router
+        .route(DeviceFrame {
+            controllers: vec![ControllerFrame {
+                button_edges: Default::default(),
+                device_id: 1,
+                activity_sequence: 1,
+                axes: [0.0; 8],
+                buttons: vec![9],
+            }],
+            ..DeviceFrame::default()
+        })
+        .unwrap();
+    let snapshot = router.finalize().unwrap();
+
+    assert!(snapshot.phases[Action::FlyDownSlow as usize].held);
+    assert!(!snapshot.phases[Action::FlyUpSlow as usize].held);
 }
 
 #[test]

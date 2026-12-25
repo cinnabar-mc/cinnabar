@@ -1,4 +1,5 @@
-//! Java Edition 1.7 view bob, hand sway and hurt roll, advanced on physics ticks.
+//! Java Edition 1.7 view bob, hand sway and hurt roll, advanced on physics ticks. The airborne
+//! hand tilt also serves both Bedrock profiles.
 //! Rules: docs/reference/java-1-7-animations.md.
 
 use bevy::math::DVec3;
@@ -6,7 +7,8 @@ use bevy::prelude::{Mat4, Resource, Vec3};
 use render_model::java_animation::{JAVA_HAND_SWAY, java_cos, java_sin};
 
 use super::bob::ViewEffect;
-use super::hurt::{HURT_TILT_DEGREES, death_roll_degrees};
+use super::hurt::HURT_TILT_DEGREES;
+use crate::observations::CameraMovementTick;
 
 #[cfg(test)]
 mod reference_tests;
@@ -20,8 +22,6 @@ pub struct JavaCameraState {
     tilt: [f32; 2],
     arm_pitch: [f32; 2],
     arm_yaw: [f32; 2],
-    death_ticks: u8,
-    dead: bool,
 }
 
 /// One completed physics tick as Java's bob and sway read it.
@@ -37,21 +37,22 @@ pub struct JavaCameraTick {
     pub walks: bool,
     /// Look pitch and continuous yaw in Minecraft degrees (down and right positive).
     pub look: [f32; 2],
+    /// Share of the way to its target the airborne tilt eases this tick.
+    pub tilt_follow: f32,
 }
 
 const BOB_CAP: f32 = 0.1;
 const BOB_FOLLOW: f32 = 0.4;
-const TILT_FOLLOW: f32 = 0.8;
+/// Airborne tilt easing of Java 1.7 and Bedrock 1.12.
+pub const TILT_FOLLOW: f32 = 0.8;
+/// Airborne tilt easing of Latest Bedrock.
+pub const MODERN_TILT_FOLLOW: f32 = 0.4;
 const TELEPORT_BLOCKS: f64 = 8.0;
 const MAX_CATCH_UP_TICKS: u64 = 20;
 
 impl JavaCameraState {
     /// Steps once per newly completed tick; a missed run of ticks shares the movement.
     pub fn advance(&mut self, tick: JavaCameraTick) {
-        self.dead = !tick.alive;
-        if tick.alive {
-            self.death_ticks = 0;
-        }
         let Some((last_tick, last_position)) = self.last else {
             self.last = Some((tick.tick, tick.position));
             self.arm_pitch = [tick.look[0]; 2];
@@ -61,24 +62,11 @@ impl JavaCameraState {
         if tick.tick == last_tick {
             return;
         }
-        if self.dead {
-            self.death_ticks = if tick.tick < last_tick {
-                0
-            } else {
-                let elapsed =
-                    (tick.tick - last_tick).min(u64::from(client_world::DEATH_DURATION_TICKS));
-                self.death_ticks
-                    .saturating_add(elapsed as u8)
-                    .min(client_world::DEATH_DURATION_TICKS)
-            };
-        }
         self.last = Some((tick.tick, tick.position));
         let delta = tick.position - last_position;
         if tick.tick < last_tick || delta.length() > TELEPORT_BLOCKS {
             *self = Self {
                 last: self.last,
-                dead: self.dead,
-                death_ticks: self.death_ticks,
                 ..Self::default()
             };
             self.arm_pitch = [tick.look[0]; 2];
@@ -90,6 +78,25 @@ impl JavaCameraState {
         for _ in 0..steps {
             self.step(&tick, step);
         }
+    }
+
+    /// Steps a recorded tick that completed before the frame's `latest`, so a landing in the same
+    /// frame keeps the airborne tilt. Look, walking and easing come from `latest`.
+    pub fn advance_recorded(&mut self, tick: &CameraMovementTick, latest: JavaCameraTick) {
+        let Some((last_tick, last_position)) = self.last else {
+            return;
+        };
+        if tick.tick <= last_tick || tick.tick >= latest.tick {
+            return;
+        }
+        self.advance(JavaCameraTick {
+            tick: tick.tick,
+            position: last_position + DVec3::from_array(tick.movement.map(f64::from)),
+            velocity: DVec3::from_array(tick.velocity.map(f64::from)),
+            on_ground: tick.on_ground,
+            riding: tick.riding,
+            ..latest
+        });
     }
 
     /// Updates the tick endpoints before the frame interpolates them.
@@ -126,7 +133,7 @@ impl JavaCameraState {
         } else {
             self.bob[1] + (speed - self.bob[1]) * BOB_FOLLOW
         };
-        self.tilt[1] += (tilt - self.tilt[1]) * TILT_FOLLOW;
+        self.tilt[1] += (tilt - self.tilt[1]) * tick.tilt_follow;
         self.arm_pitch[1] = (f64::from(self.arm_pitch[1])
             + f64::from(tick.look[0] - self.arm_pitch[1]) * JAVA_HAND_SWAY.tick_follow)
             as f32;
@@ -135,13 +142,13 @@ impl JavaCameraState {
             as f32;
     }
 
-    /// The bob at `alpha`; Java runs the walk phase one tick ahead of the frame.
+    /// The bob at `alpha`, without the airborne tilt; Java runs the walk phase one tick ahead of
+    /// the frame.
     #[must_use]
     pub fn bob(&self, alpha: f32) -> ViewEffect {
         let [previous, current] = self.walked;
         let phase = -(current + (current - previous) * alpha) * std::f32::consts::PI;
         let bob = lerp(self.bob, alpha);
-        let tilt = lerp(self.tilt, alpha);
         ViewEffect {
             translation: Vec3::new(
                 java_sin(phase) * bob * 0.5,
@@ -149,8 +156,14 @@ impl JavaCameraState {
                 0.0,
             ),
             roll_radians: (java_sin(phase) * bob * 3.0).to_radians(),
-            pitch_radians: ((java_cos(phase - 0.2) * bob).abs() * 5.0 + tilt).to_radians(),
+            pitch_radians: ((java_cos(phase - 0.2) * bob).abs() * 5.0).to_radians(),
         }
+    }
+
+    /// The hand's airborne pitch in radians, applied between the bob and the sway.
+    #[must_use]
+    pub fn fall_pitch(&self, alpha: f32) -> f32 {
+        lerp(self.tilt, alpha).to_radians()
     }
 
     /// Hand `(pitch, yaw)` sway in radians: the live look ahead of the lagging arm angles.
@@ -159,16 +172,6 @@ impl JavaCameraState {
         let pitch = (look[0] - lerp(self.arm_pitch, alpha)) * JAVA_HAND_SWAY.rotation_gain;
         let yaw = (look[1] - lerp(self.arm_yaw, alpha)) * JAVA_HAND_SWAY.rotation_gain;
         (pitch.to_radians(), yaw.to_radians())
-    }
-
-    /// Death adds its roll before the hurt shake, including the partial tick.
-    #[must_use]
-    pub fn death_roll(&self, alpha: f32) -> Mat4 {
-        if !self.dead {
-            return Mat4::IDENTITY;
-        }
-        let ticks = f32::from(self.death_ticks) + alpha;
-        Mat4::from_rotation_z(death_roll_degrees(ticks).to_radians())
     }
 }
 
@@ -201,6 +204,7 @@ mod tests {
             riding: false,
             walks: true,
             look: [0.0, 0.0],
+            tilt_follow: TILT_FOLLOW,
         }
     }
 
@@ -405,59 +409,5 @@ mod tests {
         let rolled = java_hurt_roll(peak).transform_vector3(Vec3::X);
         assert!((rolled.y + 14.0_f32.to_radians().sin()).abs() < 1e-3);
         assert!(java_hurt_roll(1.0).abs_diff_eq(Mat4::IDENTITY, 1e-3));
-    }
-
-    /// Death stops locomotion bob and tilts the view until a live tick resets it.
-    #[test]
-    fn death_camera_roll_follows_ticks_and_clears_on_respawn() {
-        let mut state = JavaCameraState::default();
-        state.advance(walking(1, 0.0));
-        state.advance(walking(2, 0.2));
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(3, 0.4)
-        });
-        assert!((state.bob[1] - 0.024).abs() < 1e-6);
-        let angle = (40.0_f32 - 8000.0 / 201.5).to_radians();
-        assert!(
-            state
-                .death_roll(0.5)
-                .abs_diff_eq(Mat4::from_rotation_z(angle), 1e-6)
-        );
-        state.advance(JavaCameraTick {
-            alive: false,
-            on_ground: false,
-            velocity: DVec3::new(0.0, -1.0, 0.0),
-            ..walking(4, 0.4)
-        });
-        assert_eq!(state.tilt[1], 0.0);
-        state.advance(walking(4, 0.4));
-        assert_eq!(state.death_roll(0.5), Mat4::IDENTITY);
-    }
-
-    /// Camera motion resets on teleports, while an ongoing death keeps its clock.
-    #[test]
-    fn teleport_preserves_death_time_and_session_rewind_resets_it() {
-        let mut state = JavaCameraState::default();
-        state.advance(walking(1, 0.0));
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(2, 0.0)
-        });
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(3, 100.0)
-        });
-        assert_eq!(state.death_ticks, 2);
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(100, 100.0)
-        });
-        assert_eq!(state.death_ticks, client_world::DEATH_DURATION_TICKS);
-        state.advance(JavaCameraTick {
-            alive: false,
-            ..walking(1, 100.0)
-        });
-        assert_eq!(state.death_ticks, 0);
     }
 }

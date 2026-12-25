@@ -6,6 +6,8 @@ use super::super::{LayoutEnv, MeasureCache, ResolvedControl, TextMeasure, Textur
 use crate::sidecar::TextureMeta;
 use crate::state::{ScrollRetained, ViewState};
 
+mod animated;
+
 struct Fixed;
 
 impl TextMeasure for Fixed {

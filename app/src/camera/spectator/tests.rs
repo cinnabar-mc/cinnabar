@@ -30,7 +30,7 @@ fn fixture(mode: protocol::PlayerGameMode) -> (World, Entity, SemanticInputRunti
 
 fn commit(world: &mut World, event: ActorEvent) {
     let mut client = world.resource_mut::<ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream.submit(sequence, WorldEvent::Actor(event)).unwrap();
     test_time::eventually("spectator test actor event", || {
@@ -192,8 +192,7 @@ fn a_sleeping_player_is_watched_along_their_bed() {
     let heading = 90.0;
     world
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .set_actor_bed_rotations(&[(TARGET, heading)]);
     frame(&mut world, &mut router, false, false);
@@ -214,17 +213,21 @@ fn physics_tick(
     gameplay::movement::UnsentSampleView,
 ) {
     let held = crate::block_use::published_tests::hold(world, router, keys, vec![]);
+    (held, run_physics(world))
+}
+
+/// Runs one physics tick on the current input.
+fn run_physics(world: &mut World) -> gameplay::movement::UnsentSampleView {
     world
         .resource_mut::<Time<bevy::time::Real>>()
         .advance_by(std::time::Duration::from_millis(50));
     world
         .run_system_cached(crate::movement::advance_local_physics)
         .unwrap();
-    let sample = world
+    world
         .resource::<client_interaction::movement::MovementTicker>()
         .newest_unsent_sample()
-        .unwrap();
-    (held, sample)
+        .unwrap()
 }
 
 #[test]
@@ -267,6 +270,45 @@ fn watching_holds_the_body_against_movement_keys_and_flight_momentum() {
             watching,
             "{released:?}"
         );
+    }
+}
+
+/// A camera that takes the movement controls also takes the slow flight buttons.
+#[test]
+fn a_camera_that_captures_movement_holds_slow_flight() {
+    use semantic_input::{Action, ActionPhase};
+    for (action, direction) in [(Action::FlyUpSlow, 1.0), (Action::FlyDownSlow, -1.0)] {
+        for captured in [false, true] {
+            let (mut world, _packets) =
+                crate::block_use::published_tests::floor_fixture([4.5, 5.0, 8.5], Quat::IDENTITY);
+            world
+                .resource_mut::<PlayerRuntime>()
+                .facts
+                .publish_player_game_mode(Spectator);
+            let mut router = SemanticInputRuntime::default();
+            physics_tick(&mut world, &mut router, vec![]);
+            let mut camera = CameraSettingsAuthority::default();
+            camera.set_presented_view(Some(client_presentation::camera::PresentedView {
+                position: EYE,
+                rotation: Quat::IDENTITY,
+                capture_look: true,
+                capture_movement: captured,
+            }));
+            world.insert_resource(camera);
+            let mut snapshot =
+                crate::block_use::published_tests::hold(&mut world, &mut router, vec![], vec![]);
+            snapshot.phases[action as usize] = ActionPhase {
+                pressed: true,
+                held: true,
+                released: false,
+            };
+            world.insert_resource(client_state::SemanticInputSnapshot(
+                semantic_input::finalized::FinalizedInput::from_finalized(snapshot),
+            ));
+            let sample = run_physics(&mut world);
+            let rise = sample.delta[1] * direction;
+            assert_eq!(rise > 0.0, !captured, "{action:?}: {sample:?}");
+        }
     }
 }
 
@@ -480,4 +522,57 @@ fn actors_and_motion_blur_see_the_view_resolved_this_frame() {
         exposure(&mut app) > 0.0,
         "a view that ended before it was shown moved no camera"
     );
+}
+
+/// Between two ticks the watched player's exact place lies between 32-bit positions, which far from
+/// the origin are too coarse for a smooth picture.
+#[test]
+fn a_player_far_from_the_origin_is_watched_from_their_exact_eye() {
+    let (mut world, camera, mut router) = fixture(Spectator);
+    spawn(&mut world, 7.5);
+    frame(&mut world, &mut router, true, false);
+    let walk = |world: &mut World, x: f32, teleported| {
+        commit(
+            world,
+            ActorEvent::Move(protocol::ActorMoveEvent {
+                dimension: 0,
+                runtime_id: TARGET,
+                position: [Some(x), None, None],
+                position_origin: protocol::ActorPositionOrigin::Feet,
+                pitch: None,
+                yaw: None,
+                head_yaw: None,
+                on_ground: Some(true),
+                teleported,
+                force_local_move: false,
+                player_mode: None,
+                source_tick: None,
+                interpolation: Default::default(),
+            }),
+        );
+        let mut client = world.resource_mut::<ClientWorld>();
+        client
+            .stream_mut()
+            .unwrap()
+            .advance_actor_interpolation_frame(1);
+    };
+    walk(&mut world, 150_000.5, true);
+    walk(&mut world, 150_000.8, false);
+    let mut largest: f64 = 0.0;
+    for step in 0..8_u8 {
+        let alpha = f32::from(step) / 8.0;
+        world.insert_resource(ActorFramePartialTick(alpha));
+        frame(&mut world, &mut router, false, false);
+        assert!(world.resource::<SpectatorCamera>().target.is_some());
+        let client = world.resource::<ClientWorld>();
+        let actor = client.stream().unwrap().authority().actor(TARGET);
+        let actor = actor.unwrap();
+        let [from, to] = [actor.previous_pose.position[0], actor.position[0]].map(f64::from);
+        let exact = from + (to - from) * f64::from(alpha);
+        let drawn = world.get::<Transform>(camera).unwrap().translation;
+        let remainder = world.get::<CameraPositionRemainder>(camera).unwrap();
+        assert!((remainder.exact(drawn).x - exact).abs() < 1.0e-6);
+        largest = largest.max((f64::from(drawn.x) - exact).abs());
+    }
+    assert!(largest > 0.003, "the transform alone is off by {largest}");
 }

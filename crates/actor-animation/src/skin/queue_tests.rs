@@ -159,7 +159,7 @@ fn a_full_ready_population_can_admit_a_replacement_without_retiring_its_old_appe
             Arc::as_ptr(source) as usize,
             Entry {
                 source: Arc::clone(source),
-                outcome: Some((None, false)),
+                outcome: Some((None, false, Default::default())),
                 seen: 0,
                 allocation: None,
                 in_flight_references: 0,
@@ -192,7 +192,7 @@ fn mesh_budget_rejection_is_ready_and_never_requeues_unchanged_sources() {
             queue.request_replacing(&source, None),
             "budget fallback completes appearance readiness"
         );
-        let (prepared, rejected) = queue.get(&source).unwrap();
+        let (prepared, rejected, _) = queue.get(&source).unwrap();
         assert!(prepared.is_none(), "fallback retains no over-budget mesh");
         assert!(rejected);
         assert!(
@@ -254,4 +254,29 @@ fn warmed_catalog_model_resolves_later_sources_inline_and_shares_one_model() {
     let second = queue.get(&second).unwrap().0.expect("catalog model");
     assert!(Arc::ptr_eq(&first, &second));
     assert_eq!(queue.allocations.len(), 1);
+}
+
+/// Model-free skins share one result per model; a skin's animations must stay its own.
+#[test]
+fn a_skin_that_replaces_animations_never_lends_them_to_others_on_the_same_model() {
+    let skin = |patch: &str| {
+        Arc::new(SkinGeometrySource {
+            resource_patch: patch.into(),
+            geometry_data: "".into(),
+            animations: Arc::from([]),
+        })
+    };
+    let zombie = skin(
+        r#"{"geometry":{"default":"geometry.item"},"animations":{"move.arms":"animation.item"}}"#,
+    );
+    let plain = skin(r#"{"geometry":{"default":"geometry.item"}}"#);
+    let assets = assets();
+    let mut queue = SkinPreparationQueue::default();
+    for source in [&zombie, &plain, &zombie] {
+        queue.request_replacing(source, None);
+        queue.submit(&assets);
+        queue.finish_fixture_batch();
+    }
+    assert_eq!(queue.get(&zombie).unwrap().2.len(), 1);
+    assert!(queue.get(&plain).unwrap().2.is_empty());
 }

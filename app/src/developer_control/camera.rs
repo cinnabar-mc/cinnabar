@@ -6,8 +6,9 @@ use developer_control::camera::CameraPath;
 use serde_json::{Value, json};
 
 use {
-    crate::runtime::telemetry::bedrock_camera_rotation, client_presentation::camera::FlyCamera,
+    client_presentation::camera::{FlyCamera, PlacedCamera},
     client_state::ClientFrameSet,
+    session_world::bedrock_camera_rotation,
 };
 
 #[derive(Resource)]
@@ -137,7 +138,7 @@ fn drive_camera(
     profiler: Option<Res<render_scene::RuntimeStageProfiler>>,
     scripted: Option<ResMut<ScriptedCamera>>,
     view: Option<ResMut<client_presentation::local_player::LocalViewPose>>,
-    mut cameras: Query<&mut Transform, With<FlyCamera>>,
+    mut cameras: Query<PlacedCamera, With<FlyCamera>>,
 ) {
     let Some(mut scripted) = scripted else {
         return;
@@ -169,8 +170,8 @@ fn drive_camera(
     {
         view.reanchor_camera();
     }
-    for mut transform in &mut cameras {
-        *transform = pose;
+    for mut camera in &mut cameras {
+        camera.replace(pose);
     }
 }
 
@@ -186,13 +187,13 @@ fn sampled_pose(scripted: &ScriptedCamera) -> Option<Transform> {
 /// Preserves the sampled capture pose after actor-clock camera effects finish.
 fn drive_render_pose(
     scripted: Option<Res<ScriptedCamera>>,
-    mut cameras: Query<&mut Transform, With<FlyCamera>>,
+    mut cameras: Query<PlacedCamera, With<FlyCamera>>,
 ) {
     let Some(pose) = scripted.as_deref().and_then(sampled_pose) else {
         return;
     };
     for mut camera in &mut cameras {
-        *camera = pose;
+        camera.replace(pose);
     }
 }
 

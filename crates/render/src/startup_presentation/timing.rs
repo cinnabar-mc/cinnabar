@@ -1,5 +1,6 @@
 //! CPU attribution for the initial render frames, including synchronous driver compilation.
 
+use crate::swap_chain::AcquisitionTimers;
 use bevy::{
     prelude::*,
     render::{
@@ -36,6 +37,7 @@ pub(crate) fn install(app: &mut App) {
             begin.before(RenderSystems::ExtractCommands),
             compile
                 .after(RenderSystems::Prepare)
+                .before(AcquisitionTimers::LateStart)
                 .before(RenderSystems::Render),
             submission
                 .in_set(RenderSystems::Render)

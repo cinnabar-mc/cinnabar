@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use client_interaction::movement::{
     LocalPhysicsController, MovementTicker, PhysicsCollisionRegistries,
 };
+use client_packs::{resource_packs, session_registries};
 use client_presentation::{
     actor_publication::{ActorFramePartialTick, HandRigBuilder, publish_actor_render_frame},
     camera::{AutoFly, FlyCamera},
@@ -28,10 +29,8 @@ fn reload(app: &mut App) {
 /// Polls authoritative terrain to a committed frontier without advancing the simulation clock.
 fn commit(app: &mut App, sequence: u64) {
     test_time::eventually("join fixture ingress", || {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = world.stream_mut().unwrap();
         stream.begin_frame_work();
         stream.poll(EYE, 0);
         stream.committed_sequence() >= sequence
@@ -41,8 +40,8 @@ fn commit(app: &mut App, sequence: u64) {
 /// Checks actual prepared draw spans against the artwork routed by the published actor frame.
 fn assert_current_frame(app: &mut App) -> render::PublicationActorPreparation {
     let mut query = app.world_mut().query::<&ChunkRenderInstance>();
-    let world = app.world().resource::<crate::runtime::world::ClientWorld>();
-    let stream = world.stream.as_ref().unwrap();
+    let world = app.world().resource::<session_world::ClientWorld>();
+    let stream = world.stream().unwrap();
     let tint = stream.biome_tint_identity();
     assert!(stream.authority().actor(ACTOR).is_some());
     let assets = stream.runtime_assets();
@@ -118,7 +117,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
     );
     let base = app
         .world()
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .runtime_assets
         .clone();
     packs.registries = session_registries::RegistryBase::new(
@@ -139,7 +138,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         .init_resource::<LocalAvatarVisibilityCarrier>()
         .insert_resource(PhysicsAuthorityGate::ProductionEnabled)
         .insert_resource(AutoFly::new(false))
-        .insert_resource(crate::runtime::visibility::AppMetrics(
+        .insert_resource(session_world::visibility::AppMetrics(
             diagnostics::metrics::MetricsCollector::new(),
         ))
         .init_resource::<PackReload>();
@@ -147,10 +146,8 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         .resource_mut::<PackReload>()
         .request_globals(pack());
     {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        world.stream = None;
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        world.session = None;
         world.entity_assets = Some(entities.clone());
     }
     *app.world_mut()
@@ -164,7 +161,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         .unwrap();
     assert!(
         app.world()
-            .resource::<crate::runtime::shutdown::FatalError>()
+            .resource::<session_world::FatalError>()
             .0
             .is_none()
     );
@@ -182,10 +179,8 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
         NetworkHandle::<resource_packs::PackApplication>::stub_capturing_packets();
     app.insert_resource(network);
     {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = world.stream_mut().unwrap();
         stream
             .submit(1, terrain(blocks.blocks[0].hashed_states()[0].hash))
             .unwrap();
@@ -194,9 +189,8 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
     commit(&mut app, 2);
     let joined_assets = app
         .world()
-        .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .resource::<session_world::ClientWorld>()
+        .stream()
         .unwrap()
         .runtime_assets()
         .clone();
@@ -218,10 +212,8 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
     });
     let obsolete = gpu.preparation().unwrap();
     {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        world.stream.as_mut().unwrap().submit(3, biomes()).unwrap();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        world.stream_mut().unwrap().submit(3, biomes()).unwrap();
     }
     commit(&mut app, 3);
     test_time::eventually("replacement biome geometry request", || {
@@ -282,7 +274,7 @@ fn join_first_frame_keeps_current_artwork_after_reversed_biome_completion_and_se
     );
     assert!(
         app.world()
-            .resource::<crate::runtime::shutdown::FatalError>()
+            .resource::<session_world::FatalError>()
             .0
             .is_none()
     );
@@ -298,7 +290,7 @@ fn old_session_failure_preserves_replacement_join_profile() {
         .init_resource::<LocalAvatarPresentation>()
         .insert_resource(PhysicsAuthorityGate::ProductionEnabled)
         .insert_resource(AutoFly::new(false))
-        .insert_resource(crate::runtime::visibility::AppMetrics(
+        .insert_resource(session_world::visibility::AppMetrics(
             diagnostics::metrics::MetricsCollector::new(),
         ));
     let old = bridge::join_profile::JoinProfile::begin();
@@ -321,7 +313,7 @@ fn old_session_failure_preserves_replacement_join_profile() {
     });
     assert!(
         app.world()
-            .resource::<crate::runtime::shutdown::FatalError>()
+            .resource::<session_world::FatalError>()
             .0
             .is_some()
     );

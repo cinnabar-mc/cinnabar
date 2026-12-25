@@ -41,15 +41,15 @@ impl UiPresentationRuntime {
         };
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.clock.seconds(),
+            now: self.time.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
             renderers: &mut [],
@@ -59,9 +59,9 @@ impl UiPresentationRuntime {
             renderer,
             LoadingInput {
                 stage,
-                dimension: usize::try_from(self.hud_frame.dimension).ok(),
-                clocks: &self.scene_clock,
-                images: &self.menu_artwork.refs,
+                dimension: usize::try_from(self.hud.hud_frame.dimension).ok(),
+                clocks: &self.time.scene_clock,
+                images: &self.menu.menu_artwork.refs,
             },
             &mut paint_frame,
         )?;
@@ -85,7 +85,7 @@ impl UiPresentationRuntime {
             assets: engine.assets(),
             set: &engine.textures,
             atlas: &atlas,
-            images: Some(&self.menu_artwork.refs),
+            images: Some(&self.menu.menu_artwork.refs),
         };
         let (page, [x, y, width, height]) = textures.sprite(texture)?;
         Some((

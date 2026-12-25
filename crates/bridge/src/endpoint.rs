@@ -19,6 +19,9 @@ const MAX_WINDOWS_PUBLICATION_BYTES: usize = 128;
 /// which splits it and delays the frames queued behind it.
 #[cfg(unix)]
 const LOCAL_SOCKET_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+/// Permissions an owner gives its socket after `listen`, which mark it as ready to dial.
+#[cfg(unix)]
+const READY_SOCKET_MODE: u32 = 0o600;
 
 #[derive(Clone, Copy)]
 pub(crate) enum EndpointKind {
@@ -168,6 +171,25 @@ pub(crate) fn endpoint_path(socket_dir: &Path, kind: EndpointKind) -> std::path:
     }
 }
 
+/// Whether the socket at `path` accepts connections; its path is already visible at `bind`,
+/// before `listen`.
+#[cfg(unix)]
+pub(crate) fn is_ready(path: &Path) -> bool {
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+
+    path.symlink_metadata().is_ok_and(|metadata| {
+        metadata.file_type().is_socket()
+            && metadata.permissions().mode() & 0o777 == READY_SOCKET_MODE
+    })
+}
+
+/// Whether the address file at `path` is published, which happens after `listen`.
+#[cfg(windows)]
+pub(crate) fn is_ready(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// Dials once: a ready endpoint is already listening, so a refusal means its owner is gone.
 pub(crate) async fn connect(
     socket_dir: &Path,
     kind: EndpointKind,
@@ -493,6 +515,31 @@ mod tests {
         let stream = super::connect_loopback_tcp(address).await.unwrap();
 
         assert!(stream.nodelay().unwrap());
+    }
+
+    /// A socket path is visible before its owner listens on it, so existing is not enough.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_socket_with_its_final_permissions_is_ready() {
+        use std::fs::{Permissions, set_permissions, write};
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+
+        let directory = tempfile::tempdir().unwrap();
+        assert!(!crate::bridge_endpoint_exists(directory.path()));
+
+        let path = crate::session_endpoint_path(directory.path());
+        let _listener = UnixListener::bind(&path).unwrap();
+        for mode in [0o755, 0o700] {
+            set_permissions(&path, Permissions::from_mode(mode)).unwrap();
+            assert!(!crate::bridge_endpoint_exists(directory.path()), "{mode:o}");
+        }
+        set_permissions(&path, Permissions::from_mode(super::READY_SOCKET_MODE)).unwrap();
+        assert!(crate::bridge_endpoint_exists(directory.path()));
+
+        let file = directory.path().join("file");
+        write(&file, []).unwrap();
+        set_permissions(&file, Permissions::from_mode(super::READY_SOCKET_MODE)).unwrap();
+        assert!(!super::is_ready(&file));
     }
 
     /// The client end must not keep macOS's 8 KiB Unix socket buffers.

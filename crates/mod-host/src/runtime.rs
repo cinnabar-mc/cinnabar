@@ -930,8 +930,8 @@ impl Instance {
         self.last_fuel
     }
 
-    /// Returns the granted complete movement input from the last callback completed in its frame.
-    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Returns the granted movement override from the last callback completed in its frame.
+    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.store
             .data()
             .world
@@ -968,6 +968,12 @@ impl Instance {
     /// report.
     pub(super) fn set_food_catalog(&mut self, food: Option<Arc<assets::RuntimeEquipmentCatalog>>) {
         self.store.data_mut().facts.set_food(food);
+    }
+
+    /// Installs the effects `facts.read-invisible-effects` reports. A suspended callback keeps the
+    /// list it started with, and the next one reads the new list.
+    pub(super) fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.store.data_mut().facts.set_invisible_effects(effects);
     }
 
     /// The installation's food table, which a replacement instance inherits.

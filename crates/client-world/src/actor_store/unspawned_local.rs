@@ -12,53 +12,58 @@ impl ActorStore {
         if self.remote_state_excluded_runtime_id != Some(runtime_id) {
             return;
         }
-        let mut actor = self.pending_local_actor.take().unwrap_or_else(|| {
-            ActorSnapshot::from_spawn(
-                ActorSpawnEvent {
-                    dimension: self.dimension,
-                    unique_id: 0,
-                    runtime_id,
-                    kind: ActorKind::Player {
-                        uuid: [0; 16],
-                        username: "".into(),
+        let mut actor = self
+            .local_feed
+            .pending_local_actor
+            .take()
+            .unwrap_or_else(|| {
+                ActorSnapshot::from_spawn(
+                    ActorSpawnEvent {
+                        dimension: self.dimension,
+                        unique_id: 0,
+                        runtime_id,
+                        kind: ActorKind::Player {
+                            uuid: [0; 16],
+                            username: "".into(),
+                        },
+                        position: [0.0; 3],
+                        velocity: [0.0; 3],
+                        pitch: 0.0,
+                        yaw: 0.0,
+                        head_yaw: 0.0,
+                        body_yaw: 0.0,
+                        held_item: Default::default(),
+                        metadata: [].into(),
+                        attributes: [].into(),
+                        properties: [].into(),
+                        links: [].into(),
                     },
-                    position: [0.0; 3],
-                    velocity: [0.0; 3],
-                    pitch: 0.0,
-                    yaw: 0.0,
-                    head_yaw: 0.0,
-                    body_yaw: 0.0,
-                    held_item: Default::default(),
-                    metadata: [].into(),
-                    attributes: [].into(),
-                    properties: [].into(),
-                    links: [].into(),
-                },
-                self.local_actor_revision,
-                self.allocate_render_revision(),
-                EntityFacts::pinned().player(),
-                &mut self.hitbox_budget,
-            )
-        });
+                    self.local_feed.local_actor_revision,
+                    self.allocate_render_revision(),
+                    EntityFacts::pinned().player(),
+                    &mut self.hitbox_budget,
+                )
+            });
         update(&mut actor, &mut self.hitbox_budget);
-        self.pending_local_actor = Some(actor);
+        self.local_feed.pending_local_actor = Some(actor);
     }
 
     /// Starts the source lifetime before any data for its presentation actor can arrive.
     pub(crate) fn replace_local_actor_lifetime(&mut self, revision: u64) {
-        self.pending_local_actor = None;
-        self.local_actor_revision = revision;
+        self.local_feed.pending_local_actor = None;
+        self.local_feed.local_actor_revision = revision;
     }
 
     /// Returns the stable source lifetime, including while its presentation actor is absent.
     pub(crate) fn local_actor_revision(&self) -> u64 {
-        self.local_actor_revision
+        self.local_feed.local_actor_revision
     }
 
     /// Reads accepted local data before or after presentation actor creation.
     pub(crate) fn actor_authority(&self, runtime_id: u64) -> Option<&ActorSnapshot> {
         self.actors.get(&runtime_id).or_else(|| {
-            self.pending_local_actor
+            self.local_feed
+                .pending_local_actor
                 .as_ref()
                 .filter(|actor| actor.runtime_id == runtime_id)
         })

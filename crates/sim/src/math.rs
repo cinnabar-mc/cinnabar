@@ -92,7 +92,15 @@ pub fn minecraft_cos(value: f64) -> f64 {
     sine_table((value as f32 * TRIG_INDEX_SCALE + 16_384.0) as i32)
 }
 
-/// Vanilla look vector used by the swimming trigger.
+/// Wraps degrees into `[-180, 180)` with float `fmod`, as vanilla does.
+#[must_use]
+pub fn wrap_degrees(degrees: f32) -> f32 {
+    let rem = (degrees + 180.0) % 360.0;
+    let wrapped = if rem < 0.0 { rem + 360.0 } else { rem };
+    wrapped - 180.0
+}
+
+/// Vanilla look vector, quantized by the sine table that aim and the swimming trigger share.
 #[must_use]
 pub fn view_direction(pitch_degrees: f32, yaw_degrees: f32) -> Vec3 {
     let pitch = -pitch_degrees.to_radians();

@@ -20,7 +20,6 @@ use protocol::{
     InventoryContentEvent, InventoryEvent, NetworkItemStack,
 };
 use semantic_input::Action;
-use ui::UiPoint;
 
 use {
     crate::{
@@ -34,10 +33,12 @@ use {
     },
     client_shell::menu::{MenuClipboard, MenuRuntime, drive_menu_input},
     client_state::{ClientFrameSet, RuntimeSettings, SemanticInputSnapshot},
-    ui_engine::test_support::fixture_font,
 };
 use {
-    client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime},
+    client_ui::{
+        test_support::{container_cell_point, drawn_container},
+        ui_runtime::{UiRuntime, presentation::UiPresentationRuntime},
+    },
     inventory::inventory_ledger::{
         GENERIC_STORAGE_WINDOW_TYPE, INVENTORY_REQUEST_TIMEOUT_MILLIS, InventoryPendingState,
         SMALL_STORAGE_SLOT_COUNT,
@@ -105,8 +106,8 @@ fn secondary_places_one_into_occupied_compatible_stack_without_gameplay_use() {
         Some(stack(33, 33)),
     );
     apply_apple_registry(&mut player_runtime, &mut runtime);
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let pointer = hit_point(&presentation, InventoryCellHit::Player(0), None);
+    let presentation = drawn_container(None, PHYSICAL_SIZE);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let (mut app, _) = semantic_app(runtime, presentation, pointer, &player_runtime);
 
     press(&mut app, MouseButton::Right);
@@ -404,8 +405,8 @@ fn secondary_is_consumed_before_gameplay_use() {
     let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
 
     let runtime = personal_runtime(&mut player_runtime, Some(stack(9, 91)), None);
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let pointer = hit_point(&presentation, InventoryCellHit::Player(0), None);
+    let presentation = drawn_container(None, PHYSICAL_SIZE);
+    let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
     let (mut app, _) = semantic_app(runtime, presentation, pointer, &player_runtime);
 
     press(&mut app, MouseButton::Right);
@@ -456,8 +457,8 @@ fn inventory_open_and_close_transitions_suppress_secondary_edges() {
                 .inventory_ledger_mut(&mut player_runtime)
                 .apply(&cursor_content(None));
         }
-        let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-        let pointer = hit_point(&presentation, InventoryCellHit::Player(0), None);
+        let presentation = drawn_container(None, PHYSICAL_SIZE);
+        let pointer = container_cell_point(&presentation, InventoryCellHit::Player(0)).into();
         let (mut app, window) = semantic_app(runtime, presentation, pointer, &player_runtime);
 
         app.world_mut()
@@ -550,11 +551,11 @@ fn pointer_app(
     focused: bool,
     player_runtime: &PlayerRuntime,
 ) -> App {
-    let presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    let storage_slots = runtime
+    let storage = runtime
         .inventory_ledger(player_runtime)
         .storage_slot_count();
-    let pointer = hit_point(&presentation, target, storage_slots);
+    let presentation = drawn_container(storage, PHYSICAL_SIZE);
+    let pointer = container_cell_point(&presentation, target).into();
     pointer_app_with(
         runtime,
         presentation,
@@ -574,7 +575,7 @@ fn pointer_app_at(
 ) -> App {
     pointer_app_with(
         runtime,
-        UiPresentationRuntime::new(fixture_font()).unwrap(),
+        drawn_container(None, PHYSICAL_SIZE),
         pointer,
         menu_visible,
         focused,
@@ -600,7 +601,7 @@ fn pointer_app_with(
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(menu_visible, 2, "Tester".to_owned()))
         .add_systems(
             Update,
@@ -642,7 +643,7 @@ fn semantic_app(
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuRuntime::new(false, 2, "Tester".to_owned()))
         .add_systems(Update, collect_raw_input.in_set(ClientFrameSet::RawInput))
         .add_systems(
@@ -810,27 +811,6 @@ fn window(pointer: Vec2, focused: bool) -> Window {
     };
     window.set_cursor_position(Some(pointer));
     window
-}
-
-fn hit_point(
-    presentation: &UiPresentationRuntime,
-    target: InventoryCellHit,
-    storage_slots: Option<usize>,
-) -> Vec2 {
-    (0..PHYSICAL_SIZE[1])
-        .find_map(|y| {
-            (0..PHYSICAL_SIZE[0]).find_map(|x| {
-                let point = UiPoint::new(x as f32, y as f32).unwrap();
-                let gui = presentation.inventory_gui_point(point, PHYSICAL_SIZE, 1.0)?;
-                let screen = storage_slots.map_or(
-                    client_ui::ui_runtime::presentation::inventory_pointer::InventoryScreen::Personal,
-                    client_ui::ui_runtime::presentation::inventory_pointer::InventoryScreen::Storage,
-                );
-                (presentation.inventory_cell_hit(gui, PHYSICAL_SIZE, 1.0, screen) == Some(target))
-                    .then_some(Vec2::new(x as f32, y as f32))
-            })
-        })
-        .unwrap_or_else(|| panic!("{target:?} has a physical hit point"))
 }
 
 fn press(app: &mut App, button: MouseButton) {

@@ -1,0 +1,556 @@
+# Placement, combat, mining and inventory. Fields and rules: docs/roadmap.md.
+
+[[gate]]
+id = "P5.5-INTERACTION-COMBAT-INVENTORY"
+phase = 5
+title = "Interaction, combat and inventory"
+status = "open"
+built = "Partial local placement coverage and compiled movement/selection ownership."
+tests = "Gameplay direction, support, stacking and immediate placement in both palette encodings; pipeline atomic pair, rollback and ordered publication. Item use: frame/tick slot changes, native rearm boundary, category cooldowns, rejected-send rollback and hotbar cooldown publication. Inventory: packet routing, whole transaction rejection, owned response data, active close inputs and selected-item use after close. Pending CI: combat reach, float clipping, movement rounding and snapping, minimum collision dimensions, actor/latency commit ordering and fresh-press swings."
+review = "Recorded by the placement follow-up PR."
+witness = "Headless local-server before/after bridge comparison at the same aim and input duration: the fixed player stays supported. Earlier stair comparison and door pair coverage remains."
+performance = "Paused-server stair recording: first visible/staged +3 frames, observed upload +5; bounded late worker service."
+open = [
+    "remaining placement families and complete inventory parity",
+    "live native-client equivalence and broader family visual parity",
+    "click-frame and full hardware budgets",
+    "pose-dependent reach, per-entity pick radii, specialized actor motion, native-origin rounding, terrain availability during asynchronous ingestion, catch-up-frame attack positions and full batch/latency timing",
+]
+
+[[gate.area]]
+title = "Custom block mining"
+built = "Component defaults, disabled values, ordered item overrides and resolved permutations in both identity spaces."
+tests = "Component decoding, progress rates and completion packets."
+open = ["complex Molang conditions and item-tag scripts read as zero", "live acceptance against a vanilla server"]
+
+[[gate.area]]
+title = "Input edges"
+built = "Ordered desktop interactions attempt each edge only in its input frame; overload recovery suppresses held input until neutrality."
+tests = "Per-frame admission, use resolution and pending controls."
+open = ["live input acceptance, overload timing and camera sampling"]
+
+[[gate.area]]
+title = "Transaction descriptors"
+built = "Stack IDs may be omitted; the shared embedded movement payload uses the same conversion."
+tests = "Selected transaction descriptor regressions."
+open = ["admission, dynamic actions, NBT rewriting and combined runtime acceptance"]
+
+[[gate.area]]
+title = "Rays and picks"
+built = "Float-precision block and actor rays, terrain-ordered remote actor snapping, shared occlusion intercepts and ticked camera-actor pick range."
+tests = "Rounding, snapping and occlusion await CI. Knockback: world intercepts beyond three blocks from the transaction source, rejected picks beyond the broader range, and presses after a later movement tick."
+open = ["block tie/union rules, camera-direction generation and runtime witnesses", "live comparison"]
+
+[[gate.area]]
+title = "Smithing trims"
+built = "Recipe selection and preview keep base stack tags and use server-advertised ingredients."
+tests = "Identical trims, re-trimming, input consumption and rejected-request rollback."
+open = ["native workstation timing"]
+
+[[gate.area]]
+title = "Held placement"
+built = "Complete frame picks consumed once in arrival order, with bounded stored-hit refresh and a cooldown owner shared with air use."
+tests = "Focused app, gameplay, interaction and collision tests pass."
+witness = "Headless local-server bridge comparison: the fixed player stays supported where the old build falls."
+open = ["live native-client equivalence", "broader placement coverage"]
+
+[[area]]
+title = "Session block highlight"
+built = "Lookup uses admitted custom state identities and the pinned base registry."
+tests = "Both ID modes, palette replacement and session reset."
+witness = "The loaded-block highlight capture shows a custom block before and after admission."
+open = ["selection shape parity", "displayed-frame performance"]
+
+# Placement
+[[gap]]
+id = "gameplay-vine-prediction"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/placement_vines.rs", "docs/reference/block-placement-prediction.md"]
+summary = "Weeping and twisting vines on partial supports wait for the server, and full blocks vanilla rejects, such as invisible bedrock under twisting vines, are not excluded."
+closes_when = "Predicted supports match native."
+
+[[gap]]
+id = "gameplay-ladder-prediction"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use.rs"]
+summary = "Ladders are predicted only on a side face of a full, non-leaf support; other supports and wall fallback wait for the server, and native support rules are unverified."
+closes_when = "The native rules are read and predicted."
+
+[[gap]]
+id = "gameplay-bed-prediction"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/placement_prediction.rs"]
+summary = "Beds draw only from the server's update, where native places and colours both halves locally; the room check accepts any non-empty support, and support, liquid, default colour and crack-height rules are unverified."
+closes_when = "Beds place locally as native."
+
+[[gap]]
+id = "gameplay-bed-head-colour"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/render-model/src/block_entity/bed.rs"]
+summary = "A bed foot entity in the neighbouring chunk recolours the head only after the head's own chunk next changes."
+closes_when = "The head recolours at once."
+
+[[gap]]
+id = "gameplay-held-block-placement"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["docs/reference/held-block-placement.md"]
+summary = "Direction, face and intercept retention, repeat timing and reset across slot changes, unavailable selection and deferred presses are unconfirmed, without live native-client acceptance."
+closes_when = "A retail comparison settles each."
+
+[[gap]]
+id = "gameplay-held-liquid-uses"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/vessel.rs"]
+summary = "Boats and rafts take the liquid hit even over blocks whose own use depends on the held item or state, and Cinnabar does not predict a successful boat use."
+closes_when = "Those blocks win the hit and boat use is predicted."
+
+[[gap]]
+id = "gameplay-suspended-item-uses"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use.rs", "docs/reference/held-block-placement.md"]
+summary = "Bucket repeats and most item-specific uses on blocks stay unpredicted, except crop attempts."
+closes_when = "Each predicts with native timing."
+
+[[gap]]
+id = "gameplay-failed-held-uses"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/admission.rs"]
+summary = "A held repeat that fails locally sends at most one use per block and face each tick; native's per-target count is unverified."
+closes_when = "A retail capture sets the count."
+
+[[gap]]
+id = "gameplay-partial-shape-intention"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/block_use/intention.rs"]
+summary = "Custom stairs, slabs and other partial shapes follow the aim ray; whether native grants them build intention is unverified."
+closes_when = "A retail comparison settles it."
+
+[[gap]]
+id = "gameplay-custom-placement-handlers"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/placement_custom.rs"]
+summary = "Custom blocks with server placing handlers wait for the server, without a packet or rendered comparison."
+closes_when = "Both comparisons pass."
+
+[[gap]]
+id = "gameplay-planting"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/placement_support.rs"]
+summary = "Planting on undeclared solid blocks and legacy names such as grass is incomplete, without matched planting or eating captures."
+closes_when = "Both work and match captures."
+
+[[gap]]
+id = "gameplay-placement-families"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["docs/reference/block-placement-prediction.md"]
+summary = "The remaining placement families lack prediction or native-client equivalence."
+closes_when = "Each family matches a retail run."
+
+# Input order and picks
+[[gap]]
+id = "gameplay-input-order"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/ordered_interactions.rs", "crates/input/src/ordered.rs"]
+summary = "Ordered desktop interactions lack live input, overload-timing and camera-sampling acceptance, other input modes and device chords; the burst and neutrality recovery policy is provisional."
+closes_when = "Live runs on each input mode match retail."
+
+[[gap]]
+id = "gameplay-hotbar-packet-order"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/hotbar.rs", "crates/gameplay/src/ordered_interactions.rs"]
+summary = "The native packet order of coalesced hotbar announcements and same-frame hand actions is incomplete: a press during an accepted release expires, and queued attacks and mouse-wheel order are unverified."
+closes_when = "A retail capture matches byte for byte."
+
+[[gap]]
+id = "gameplay-block-picks"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/session-world/src/block_ray_cache.rs", "docs/reference/block-selection.md"]
+summary = "Block picks lack exact 1.26.50 confirmation, the touch-option remap, tie and union rules and live reach captures."
+closes_when = "Each matches a client and server capture."
+
+[[gap]]
+id = "gameplay-actor-pick-clock"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/melee/target.rs", "crates/client-world/src/actor_store/hitbox.rs"]
+summary = "Remote actors advance on elapsed time during local pauses, a provisional rule."
+closes_when = "Pauses and resumption match native, with a regression test on the reported positions."
+
+[[gap]]
+id = "gameplay-attack-range"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/melee/target.rs"]
+summary = "Attack-range boundary bands and server hitboxes have no matched retail packet comparison, including pose-dependent reach and per-entity pick radii."
+closes_when = "A retail run matches at each boundary."
+
+[[gap]]
+id = "gameplay-live-comparison-captures"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/acceptance", "docs/agents/live-testing.md"]
+summary = "Opt-in captures of pick geometry, input-frame identities and remote actor time have no live comparison evidence."
+closes_when = "A live run compares all three."
+
+# Combat and item use
+[[gap]]
+id = "gameplay-attack-admission"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/melee/admission.rs", "app/src/melee.rs"]
+summary = "A held touch miss is not reported and refused interactions are not admitted as vanilla does; server item cooldowns and combat animation and audio latency are uncompared."
+closes_when = "Each matches a retail capture."
+
+[[gap]]
+id = "gameplay-server-swings"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/melee/server_swings.rs"]
+summary = "Server-requested swings lack unknown-source parsing, matched live order, transport-batch acceptance and effect modifiers on authored durations."
+closes_when = "Each matches a live server."
+
+[[gap]]
+id = "gameplay-shooter-items"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/item_use/classify.rs", "crates/client-world/src/item/use_profile.rs"]
+summary = "minecraft:shooter items with ammunition entries or charge_on_draw do not work."
+closes_when = "Both shoot as native."
+
+[[gap]]
+id = "gameplay-zero-use-duration"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-world/src/item/use_profile.rs"]
+summary = "Food and drink with a zero use duration take 32 ticks; native handling is unverified."
+closes_when = "A retail capture sets the rule."
+
+[[gap]]
+id = "gameplay-fishing"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-presentation/src/actor_publication/fishing_line.rs", "crates/client-world/src/actor_store/projectile.rs"]
+summary = "A bite's downward hook impulse is not applied, and line tips on replacement art, custom rods and cast cadence have no native capture."
+closes_when = "Fishing matches a native capture."
+
+[[gap]]
+id = "gameplay-actor-interactions"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-world/src/authority/actor_use.rs", "app/src/block_use/actor_use.rs", "crates/gameplay/src/entity_hover.rs", "crates/headless/src/interact/blocks.rs"]
+summary = "Actor use follows the server-synced interact text and can-ride flag, their local clearing and native class rules, but no live side-by-side with the retail client covers its outcomes or packets, and unresolved classes take the base rule."
+closes_when = "The same presses on offered, unoffered, ridable and class-ruled actors match the retail client in outcome, packet order and bodies."
+
+[[gap]]
+id = "gameplay-ice-ball-use"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-world/src/item/use_profile.rs"]
+summary = "Ice-ball targeting and use, Frostbite presentation and freezing potion facts wait for verified native dispositions."
+closes_when = "Each matches the 26.70 client."
+
+[[gap]]
+id = "gameplay-interaction-inheritance"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["app/src/ui_runtime", "docs/architecture/gameplay-session.md"]
+summary = "Item identity and use phases, deferred releases, mounted inventory, sign filtering and limits, native emote timing and overlapping dimension and respawn screens lack live acceptance on servers and other devices."
+closes_when = "Each passes on a live server."
+
+# Mining
+[[gap]]
+id = "gameplay-custom-block-mining"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/pack-runtime/src/block_mining.rs"]
+summary = "Custom block mining reads complex Molang conditions and item-tag scripts as zero, without live acceptance."
+closes_when = "Both evaluate and a vanilla server agrees."
+
+[[gap]]
+id = "gameplay-digger-tags"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/pack-runtime/src/item_digger.rs"]
+summary = "minecraft:digger carries only the four tool-destructible tags; unknown tags and queries mine by hand, bounds of 256 tags and bytes are ours, and complex legacy aliases are missing."
+closes_when = "Every native tag resolves."
+
+[[gap]]
+id = "gameplay-destroy-calculation"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/sim/src/destroy.rs"]
+summary = "Sword and shears speeds, effective durability and the full mining calculation are provisional, without live mining acceptance."
+closes_when = "Live mining of each tool family matches."
+
+[[gap]]
+id = "gameplay-edit-rules"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/gameplay/src/survival_mining/target.rs", "crates/inventory/src/item_permissions.rs"]
+summary = "Adventure and Creative edit rules lack immutable-world off, border blocks, the refusal effect at the block centre, the pre-scan bypass and scanning past unloaded cells."
+closes_when = "Each matches a live server."
+
+[[gap]]
+id = "gameplay-block-destruction-batches"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/block_edit.rs"]
+summary = "Block destruction batches lack server acceptance and live qualification."
+closes_when = "A live server accepts them."
+
+# Item registries
+[[gap]]
+id = "gameplay-registry-duplicates"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/item.rs"]
+summary = "Which components win when one identifier repeats is unverified; the later entry is kept, and a second ID keeps both."
+closes_when = "A retail capture settles both."
+
+[[gap]]
+id = "gameplay-aux-item-routing"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/assets/src/item.rs", "tools/registrygen"]
+summary = "Aux-state item routing keeps the legacy owner catalogue, without current-version acceptance."
+closes_when = "The current client confirms the owners."
+
+[[gap]]
+id = "gameplay-skipped-packets"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/packet.rs"]
+summary = "New matchmaking, stonecutter selection, cursor dragging, block passenger and registered audio packets are counted and skipped because their features do not exist."
+closes_when = "Each packet drives its feature."
+
+# Inventory sessions
+[[gap]]
+id = "gameplay-storage-distance"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/virtual_container.rs"]
+summary = "Entity-backed storage closes beyond 11.5 blocks, confirmed live only for the Hive shop on Windows; association, native distance, tick timing and missing entities are unverified."
+closes_when = "A retail run sets each rule."
+
+[[gap]]
+id = "gameplay-client-inventory-actions"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/legacy.rs"]
+summary = "On servers that leave inventories to the client, crafting, trades, station results and bundles are refused."
+closes_when = "Each leaves as the native normal transaction."
+
+[[gap]]
+id = "gameplay-client-inventory-creative"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/legacy.rs"]
+summary = "Creative takes and deletes on servers that leave inventories to the client have no retail packet comparison or live check."
+closes_when = "The packets match and a live server accepts both."
+
+[[gap]]
+id = "gameplay-container-close"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/control.rs"]
+summary = "Close-handshake causes, duplicate sessions and live servers are unverified for virtual containers; a timed-out personal open or close may need a new session because late replies carry no attempt identity; and closing the inventory before the server opens it, which native cannot do because it shows the screen only then, has no live check."
+closes_when = "Live servers close and reopen in each order."
+
+[[gap]]
+id = "gameplay-bundle-selection"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/bundles.rs"]
+summary = "Scrolling over a bundle does not select the item to take out."
+closes_when = "The wheel and stick select as native."
+
+[[gap]]
+id = "gameplay-bundle-requests"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/bundles.rs"]
+summary = "Bundle insert, merge and swap requests have no retail packet comparison, and the order in which native merges several split items is unknown."
+closes_when = "A matched packet recording settles both."
+
+[[gap]]
+id = "gameplay-gather-requests"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/gesture.rs"]
+summary = "Only partial moves have a wire check; gathers and live shift-moves, gathers and follow-up drops are unqualified."
+closes_when = "Retail wire evidence matches each."
+
+[[gap]]
+id = "gameplay-armor-equip-packets"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/armor_equip.rs"]
+summary = "Built-in armour equips have no version-matched packet comparison."
+closes_when = "The packets match."
+
+[[gap]]
+id = "gameplay-unreadable-user-data"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/protocol/src/inventory"]
+summary = "Items with unreadable user data keep identity and count, without a retail comparison of what is sent back."
+closes_when = "A retail capture matches."
+
+[[gap]]
+id = "gameplay-stack-merging"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/matching.rs"]
+summary = "Vanilla keeps some block items, such as slabs and leaves, apart by block data; Cinnabar separates them by metadata only."
+closes_when = "A version-matched packet comparison passes."
+
+[[gap]]
+id = "gameplay-creative-order"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/containers.rs"]
+summary = "Creative group heads and tab order have no retail capture."
+closes_when = "A capture matches."
+
+[[gap]]
+id = "gameplay-quick-move-order"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/quick_move.rs"]
+summary = "Shift-click destination order and station role tables have no retail confirmation for every screen."
+closes_when = "Each screen matches a retail run."
+
+[[gap]]
+id = "gameplay-station-timing"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/container_data.rs"]
+summary = "Cook and brew totals and the brewing bubble cycle use Java's values."
+closes_when = "Native values are confirmed."
+
+[[gap]]
+id = "gameplay-station-results"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/screen_actions.rs", "crates/ui-screens/src/container_actions.rs"]
+summary = "Items a result take consumes and the loom's free pattern list are provisional, and the client builds no loom result data."
+closes_when = "Native rules and results replace them."
+
+[[gap]]
+id = "gameplay-crafting-parity"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/crafting.rs", "crates/inventory/src/inventory_ledger/crafting.rs"]
+summary = "Smithing-trim request timing, patterned shields and packet timing are unmatched, and repairs craft nothing locally for undamaged, enchanted, named, metadata-differing or minecraft:repairable items and show no durability bar."
+closes_when = "Each predicts and times as native."
+
+[[gap]]
+id = "gameplay-transfer-batches"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/transport.rs"]
+summary = "Transfers past the wire action budget are not split into deferred batches, and transfer timing and custom containers lack broad acceptance."
+closes_when = "A long transfer completes across batches."
+
+[[gap]]
+id = "gameplay-trading"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/ui-screens/src/trading.rs", "crates/inventory/src/inventory_ledger/trading.rs"]
+summary = "Trading lacks filling the offer a trader holds out on open, gamepad and secondary-click purchases, returning classic inputs when the offer changes, trader experience, restock and demand transitions and classic preview tooltips."
+closes_when = "Each works in both layouts with full item and container acceptance."
+
+[[gap]]
+id = "gameplay-trade-fill-packets"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/trading.rs"]
+summary = "Filling a clicked offer's inputs has no retail comparison of the result or its packets."
+closes_when = "A matched packet capture passes."
+
+[[gap]]
+id = "gameplay-actor-storage"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/inventory_ledger/windows.rs"]
+summary = "The 1,024-cell bound, cells above 255 on the wire, the auto-place take and the cost of 1,024 cells are unverified."
+closes_when = "A retail server and frame capture settle each."
+
+[[gap]]
+id = "gameplay-storage-radio-tabs"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/json-ui/src/bind/data.rs", "crates/client-ui/src/ui_runtime/interaction.rs"]
+summary = "Radio tabs over storage cells need a forced or named-collection index, and a reappearing group shows its default for one frame; native keeps this state per component."
+closes_when = "Both match native."
+
+[[gap]]
+id = "gameplay-furnaces"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/inventory/src/furnace_recipes.rs", "crates/inventory/src/furnace_options.rs"]
+summary = "Custom fuels and matched servers lack broader furnace acceptance."
+closes_when = "Both pass."
+
+[[gap]]
+id = "gameplay-tooltips"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs", "docs/reference/item-display-names.md"]
+summary = "Tooltips lack confirmed equipment line order, colour and units; unknown shulker contents are omitted; the selected-item label lists none; JSON lore shows raw; lore keeps 32 lines; and #hover_text omits enchantments, attributes, descriptions and name colours."
+closes_when = "Matched retail tooltips pass per family."
+
+[[gap]]
+id = "gameplay-potion-tooltips"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["docs/reference/potion-tooltips.md", "crates/client-ui/src/ui_runtime/presentation/inventory_tooltip.rs"]
+summary = "Lingering durations are divided by four, and base potions, tipped arrows and attribute lines omit native text."
+closes_when = "Native tooltip captures match."
+
+[[gap]]
+id = "gameplay-durability-corrections"
+kind = "provisional"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/item_facts.rs"]
+summary = "A server durability correction is read as maximum minus remaining, from a reference server rather than a measurement."
+closes_when = "A retail capture confirms the domain."
+
+[[gap]]
+id = "gameplay-book-signing"
+kind = "defect"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/book_screen.rs", "crates/protocol/src/inventory/client_packets.rs"]
+summary = "Signed books send no XUID, and book photos are not supported."
+closes_when = "Both match a retail packet."
+
+[[gap]]
+id = "gameplay-recipe-panel-clicks"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/interaction.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "Whether a click on the recipe-book panel's background with a held stack drops it, as an outside click does, is unverified."
+closes_when = "The click matches a retail run."
+
+[[gap]]
+id = "gameplay-recipe-book-limits"
+kind = "provisional"
+gate = "P5.7-PARITY-PERF"
+paths = ["crates/ui-screens/src/recipe_book.rs"]
+summary = "Recipe-book record and memory limits are ours."
+closes_when = "Matching builds confirm them or they are removed."

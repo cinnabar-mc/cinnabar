@@ -73,7 +73,7 @@ fn fixture(identifier: &str, geometry: &str, color: u8, stages: bool) -> Vec<(Bo
             "crossbow_arrow",
             "crossbow_rocket",
         ],
-        _ => &["default", "raised"],
+        _ => &["default"],
     };
     let mut files = Vec::new();
     for (index, alias) in aliases
@@ -549,82 +549,74 @@ fn crossbow_charge_and_loaded_art_follow_native_frames() {
 }
 
 #[test]
-fn spears_and_tridents_keep_native_hands_in_both_views_and_reload_cleanly() {
-    for (identifier, geometry) in [
-        ("minecraft:trident", "geometry.trident"),
-        ("minecraft:iron_spear", "geometry.spear"),
-    ] {
-        let (mut runtime, pages) = startup_runtime(fixture(identifier, geometry, 10, true));
-        let pages = install(&mut runtime, pages, fixture(identifier, geometry, 80, true));
-        let body = player_body(&mut runtime);
-        let item = item(identifier);
-        let draw = runtime
-            .first_person_item_with_use(
+fn native_crossbows_keep_native_hands_in_both_views_and_reload_cleanly() {
+    let (identifier, geometry) = ("minecraft:crossbow", "geometry.crossbow_standby");
+    let (mut runtime, pages) = startup_runtime(fixture(identifier, geometry, 10, true));
+    let pages = install(&mut runtime, pages, fixture(identifier, geometry, 80, true));
+    let body = player_body(&mut runtime);
+    let item = item(identifier);
+    let draw = runtime
+        .first_person_item_with_use(
+            &body,
+            &item,
+            FirstPersonHand {
+                swing: 0.0,
+                equip: 1.0,
+                consume: None,
+                aspect: 1.0,
+            },
+            render_api::DEFAULT_COMBAT_VISUALS,
+            AttachableAnimationInput::default(),
+        )
+        .unwrap();
+    assert_eq!(selected_pixel(&pages, &draw.presentation)[0], 80);
+    let off = runtime.first_person_offhand(&body, &item).unwrap();
+    assert_eq!(selected_pixel(&pages, &off.presentation)[0], 80);
+    let (_, bones) = runtime.body_bones_for(body.input.rig).unwrap();
+    for java in [None, Some(JavaGrip::default())] {
+        for off_hand in [false, true] {
+            let mut layers = Vec::new();
+            runtime.push_native_held(
                 &body,
                 &item,
-                FirstPersonHand {
-                    swing: 0.0,
-                    equip: 1.0,
-                    consume: None,
-                    aspect: 1.0,
-                },
-                render_api::DEFAULT_COMBAT_VISUALS,
+                if off_hand { 2 } else { 1 },
+                &bones,
+                java,
                 AttachableAnimationInput {
-                    use_elapsed_ticks: Some(0),
-                    max_use_ticks: 100,
+                    off_hand,
                     ..Default::default()
                 },
-            )
-            .unwrap();
-        assert_eq!(selected_pixel(&pages, &draw.presentation)[0], 81);
-        let off = runtime.first_person_offhand(&body, &item).unwrap();
-        assert_eq!(selected_pixel(&pages, &off.presentation)[0], 80);
-        let (_, bones) = runtime.body_bones_for(body.input.rig).unwrap();
-        for java in [None, Some(JavaGrip::default())] {
-            for off_hand in [false, true] {
-                let mut layers = Vec::new();
-                runtime.push_native_held(
-                    &body,
-                    &item,
-                    if off_hand { 2 } else { 1 },
-                    &bones,
-                    java,
-                    AttachableAnimationInput {
-                        off_hand,
-                        ..Default::default()
-                    },
-                    &mut layers,
-                );
-                assert_eq!(layers.len(), 1);
-                let hand = if java.is_some() && !off_hand {
-                    bones.right_arm
-                } else if off_hand {
-                    bones.left_item
-                } else {
-                    bones.right_item
-                }
-                .unwrap();
-                let display = if java.is_some() && !off_hand {
-                    render_model::equipment::ItemDisplay::from_matrix(
-                        render_model::java_animation::third_person_item(
-                            render_model::java_animation::JavaHeldItem::Flat,
-                            render_model::java_animation::JavaItemMesh::Sprite,
-                        ),
-                    )
-                } else {
-                    held_sprite_display_for_hand(item.grip.into(), off_hand)
-                };
-                let expected = attach_to_bone(body.input.current_bones[hand], display).unwrap();
-                assert_eq!(
-                    layers[0].submission.input.current_bones.as_ref(),
-                    &[expected]
-                );
+                &mut layers,
+            );
+            assert_eq!(layers.len(), 1);
+            let hand = if java.is_some() && !off_hand {
+                bones.right_arm
+            } else if off_hand {
+                bones.left_item
+            } else {
+                bones.right_item
             }
+            .unwrap();
+            let display = if java.is_some() && !off_hand {
+                render_model::equipment::ItemDisplay::from_matrix(
+                    render_model::java_animation::third_person_item(
+                        render_model::java_animation::JavaHeldItem::Flat,
+                        render_model::java_animation::JavaItemMesh::Sprite,
+                    ),
+                )
+            } else {
+                held_sprite_display_for_hand(item.grip.into(), off_hand)
+            };
+            let expected = attach_to_bone(body.input.current_bones[hand], display).unwrap();
+            assert_eq!(
+                layers[0].submission.input.current_bones.as_ref(),
+                &[expected]
+            );
         }
-        runtime.set_pack_layer(None);
-        assert!(!runtime.uses_native_item_mesh(identifier, true));
-        assert!(runtime.native_meshes.is_empty());
     }
+    runtime.set_pack_layer(None);
+    assert!(!runtime.uses_native_item_mesh(identifier, true));
+    assert!(runtime.rigs.native.is_empty());
 }
 
 #[test]
@@ -730,110 +722,48 @@ fn cube_runtime(
 }
 
 #[test]
-fn cube_backed_weapons_use_item_sprites_in_both_views_and_hands() {
+fn cube_backed_weapons_keep_model_rendering_with_or_without_an_item_sprite() {
     for (identifier, geometry) in [
         ("minecraft:trident", "geometry.trident"),
         ("minecraft:iron_spear", "geometry.spear"),
     ] {
-        for (startup_icon, pack_icon) in [(Some(30), None), (Some(30), Some(90)), (None, Some(90))]
-        {
-            let (mut runtime, pages) = cube_runtime(identifier, geometry, startup_icon);
-            let mut pages = install(&mut runtime, pages, cube_fixture(identifier, geometry, 80));
-            if let Some(color) = pack_icon {
-                let items = crate::session_assets::SessionItems {
-                    components: Arc::default(),
-                    icons: Some(Arc::new(
-                        client_ui::ui_runtime::presentation::SessionIcons {
-                            icons: vec![client_ui::ui_runtime::presentation::SessionIcon {
-                                identifier: identifier.into(),
-                                metadata: 0,
-                                width: 8,
-                                height: 24,
-                                rgba8: [color, 40, 60, 255].repeat(8 * 24).into(),
-                            }],
-                            ..Default::default()
-                        },
-                    )),
-                };
-                let staged = StagedSessionIcons::stage(Some(&items)).unwrap();
-                let (next, locations) = pages.with_equipment_rasters(staged.rasters());
-                pages = next;
-                runtime.set_session_items(Some(&items), Some(staged), locations);
-            }
-            assert!(runtime.uses_native_item_mesh(identifier, true));
-            let item = item(identifier);
+        for icon in [None, Some(30)] {
+            let (mut runtime, pages) = cube_runtime(identifier, geometry, icon);
+            let pages = install(&mut runtime, pages, cube_fixture(identifier, geometry, 80));
+            assert!(!runtime.uses_native_item_mesh(identifier, true));
             let body = player_body(&mut runtime);
-            assert_eq!(
-                runtime.native_sprite_dimensions(&item),
-                Some(if pack_icon.is_some() {
-                    [8, 24]
-                } else {
-                    [16, 32]
-                })
-            );
-            for input in [
-                AttachableAnimationInput::default(),
-                AttachableAnimationInput {
-                    use_elapsed_ticks: Some(0),
-                    ..Default::default()
-                },
-            ] {
-                let hand = FirstPersonHand {
-                    swing: 0.0,
-                    equip: 1.0,
-                    consume: None,
-                    aspect: 1.0,
-                };
-                let native = runtime
-                    .first_person_item_with_use(
+            let owner = owner();
+            let names = [Box::from("rightItem")];
+            let rig = owner_rig(&owner, &names);
+            for first_person in [false, true] {
+                let draw = runtime
+                    .first_person_attachable(
                         &body,
-                        &item,
-                        hand,
-                        render_api::DEFAULT_COMBAT_VISUALS,
-                        input,
-                    )
-                    .unwrap();
-                let java = runtime
-                    .first_person_java_item_with_use(
-                        &body,
-                        &item,
-                        render_model::java_animation::JavaHand {
-                            swing: 0.0,
-                            equip: 1.0,
-                            using: None,
-                        },
-                        input,
-                    )
-                    .unwrap();
-                let off = runtime.first_person_offhand(&body, &item).unwrap();
-                for draw in [native, java, off] {
-                    assert_eq!(
-                        selected_pixel(&pages, &draw.presentation)[0],
-                        pack_icon.or(startup_icon).unwrap()
-                    );
-                }
-            }
-            let (_, bones) = runtime.body_bones_for(body.input.rig).unwrap();
-            for java in [None, Some(JavaGrip::default())] {
-                for off_hand in [false, true] {
-                    let mut layers = Vec::new();
-                    runtime.push_native_held(
-                        &body,
-                        &item,
-                        if off_hand { 2 } else { 1 },
-                        &bones,
-                        java,
+                        &item(identifier),
+                        &owner,
+                        &rig,
                         AttachableAnimationInput {
-                            off_hand,
+                            first_person,
                             ..Default::default()
                         },
-                        &mut layers,
-                    );
-                    assert_eq!(layers.len(), 1);
-                    assert_eq!(
-                        selected_pixel(&pages, &layers[0])[0],
-                        pack_icon.or(startup_icon).unwrap()
-                    );
+                        None,
+                    )
+                    .unwrap();
+                assert!(!draw.camera_space);
+                assert_eq!(selected_pixel(&pages, &draw.presentation)[0], 80);
+                let mesh = runtime
+                    .take_pending_geometries()
+                    .into_iter()
+                    .find(|mesh| mesh.id == draw.presentation.submission.input.rig);
+                if let Some(mesh) = mesh {
+                    let (min, max) = mesh
+                        .vertices
+                        .iter()
+                        .map(|vertex| vertex.position[2])
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), z| {
+                            (min.min(z), max.max(z))
+                        });
+                    assert!((max - min) > 1.0 / 16.0);
                 }
             }
         }
@@ -841,54 +771,7 @@ fn cube_backed_weapons_use_item_sprites_in_both_views_and_hands() {
 }
 
 #[test]
-fn cube_backed_weapons_keep_model_rendering_when_no_item_sprite_exists() {
-    for (identifier, geometry) in [
-        ("minecraft:trident", "geometry.trident"),
-        ("minecraft:iron_spear", "geometry.spear"),
-    ] {
-        let (mut runtime, pages) = cube_runtime(identifier, geometry, None);
-        let pages = install(&mut runtime, pages, cube_fixture(identifier, geometry, 80));
-        assert!(!runtime.uses_native_item_mesh(identifier, true));
-        let body = player_body(&mut runtime);
-        let owner = owner();
-        let names = [Box::from("rightItem")];
-        let rig = owner_rig(&owner, &names);
-        for first_person in [false, true] {
-            let draw = runtime
-                .first_person_attachable(
-                    &body,
-                    &item(identifier),
-                    &owner,
-                    &rig,
-                    AttachableAnimationInput {
-                        first_person,
-                        ..Default::default()
-                    },
-                    None,
-                )
-                .unwrap();
-            assert!(!draw.camera_space);
-            assert_eq!(selected_pixel(&pages, &draw.presentation)[0], 80);
-            let mesh = runtime
-                .take_pending_geometries()
-                .into_iter()
-                .find(|mesh| mesh.id == draw.presentation.submission.input.rig);
-            if let Some(mesh) = mesh {
-                let (min, max) = mesh
-                    .vertices
-                    .iter()
-                    .map(|vertex| vertex.position[2])
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(min, max), z| {
-                        (min.min(z), max.max(z))
-                    });
-                assert!((max - min) > 1.0 / 16.0);
-            }
-        }
-    }
-}
-
-#[test]
-fn inherited_cube_geometry_uses_the_item_icon_for_a_texture_only_overlay() {
+fn a_texture_only_overlay_keeps_an_inherited_cube_model_over_its_item_icon() {
     let identifier = "minecraft:trident";
     let (mut runtime, pages) = cube_runtime(identifier, "geometry.trident", Some(30));
     let mut texture = runtime.catalog.as_ref().unwrap().textures()[0].clone();
@@ -903,81 +786,25 @@ fn inherited_cube_geometry_uses_the_item_icon_for_a_texture_only_overlay() {
         Some(catalog),
         locations,
     )));
-    assert!(runtime.uses_native_item_mesh(identifier, true));
     let body = player_body(&mut runtime);
+    let owner = owner();
+    let names = [Box::from("rightItem")];
+    let rig = owner_rig(&owner, &names);
     let draw = runtime
-        .first_person_item(
+        .first_person_attachable(
             &body,
             &item(identifier),
-            FirstPersonHand {
-                swing: 0.0,
-                equip: 1.0,
-                consume: None,
-                aspect: 1.0,
+            &owner,
+            &rig,
+            AttachableAnimationInput {
+                first_person: true,
+                ..Default::default()
             },
+            None,
         )
-        .unwrap();
-    assert_eq!(selected_pixel(&pages, &draw.presentation)[0], 30);
-}
-
-#[test]
-fn missing_pack_sprite_never_falls_back_to_a_startup_cube_uv_atlas() {
-    let identifier = "minecraft:trident";
-    let mut files = cube_fixture(identifier, "geometry.trident", 10);
-    let sprite_model = fixture(identifier, "geometry.item_sprite", 10, false)
-        .into_iter()
-        .find(|(path, _)| path.as_ref() == "models/weapon.json")
-        .unwrap()
-        .1;
-    files.push(("models/item_sprite.json".into(), sprite_model));
-    let (entities, catalog) = pack_catalog(files);
-    let icons = Arc::new(
-        assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog(
-                [0; 32],
-                &[assets::IconSprite {
-                    width: 16,
-                    height: 16,
-                    rgba8: [30, 40, 60, 255].repeat(16 * 16).into(),
-                }],
-                &[assets::IconEntry {
-                    identifier: identifier.into(),
-                    metadata: 0,
-                    sprite: 0,
-                }],
-            )
-            .unwrap(),
-        )
-        .unwrap(),
-    );
-    let (mut runtime, pages, _) = EquipmentRuntime::build(
-        entities,
-        Some(catalog),
-        icons,
-        None,
-        None,
-        render_model::ActorArtworkPages::default(),
-    );
-    let overlay = fixture(identifier, "geometry.item_sprite", 10, false)
-        .into_iter()
-        .filter(|(path, _)| !path.ends_with(".png"))
-        .collect();
-    let pages = install(&mut runtime, pages, overlay);
-    assert!(runtime.uses_native_item_mesh(identifier, true));
-    let body = player_body(&mut runtime);
-    let draw = runtime
-        .first_person_item(
-            &body,
-            &item(identifier),
-            FirstPersonHand {
-                swing: 0.0,
-                equip: 1.0,
-                consume: None,
-                aspect: 1.0,
-            },
-        )
-        .unwrap();
-    assert_eq!(selected_pixel(&pages, &draw.presentation)[0], 30);
+        .expect("a re-textured trident keeps its model");
+    assert!(!draw.camera_space);
+    assert_eq!(selected_pixel(&pages, &draw.presentation)[0], 80);
 }
 
 /// Round-trips a startup carrier in the older format that omits resource aliases.
@@ -1161,22 +988,20 @@ fn version_five_carriers_recognize_single_stage_texture_overrides() {
 }
 
 #[test]
-fn compiled_weapon_traits_preserve_every_retail_native_model_choice() {
+fn only_bows_and_crossbows_have_native_stage_sprites() {
     for record in &assets::facts::ItemFacts::builtin()
         .unwrap()
         .payload()
         .records
     {
-        let old = match record.identifier.strip_prefix("minecraft:").unwrap() {
+        let expected = match record.identifier.strip_prefix("minecraft:").unwrap() {
             "bow" => Some(NativeItem::Bow),
             "crossbow" => Some(NativeItem::Crossbow),
-            "trident" => Some(NativeItem::Spear),
-            name if name.ends_with("_spear") => Some(NativeItem::Spear),
             _ => None,
         };
         assert_eq!(
             NativeItem::from_identifier(&record.identifier),
-            old,
+            expected,
             "{}",
             record.identifier
         );

@@ -1,6 +1,7 @@
 //! Pure UI rasterization, layout and publication after input enqueue.
 use super::*;
 use bevy::prelude::{DetectChanges, DetectChangesMut};
+use render_model::{UiRebuildCause, UiRebuildCauses};
 use std::sync::Arc;
 
 /// Publishes the UI captured during preparation, repeating the last frame when nothing it was
@@ -22,26 +23,35 @@ pub(crate) fn publish_ui_runtime(
 ) {
     // The frame's revisioned inputs: change ticks of every resource a build reads. This system's
     // own writes never count, and changes accumulate until a build has seen them.
-    inputs_changed.0 |=
-        runtime.is_changed() || player_runtime.is_changed() || presentation.is_changed();
+    for (changed, cause) in [
+        (runtime.is_changed(), UiRebuildCause::UiRuntime),
+        (player_runtime.is_changed(), UiRebuildCause::PlayerState),
+        (presentation.is_changed(), UiRebuildCause::Presentation),
+    ] {
+        if changed {
+            inputs_changed.0.insert(cause);
+        }
+    }
     let Some(prepared) = prepared.0.take() else {
         return;
     };
-    let _timer = profiler
-        .as_deref()
-        .map(|profiler| profiler.time(render_scene::RuntimeStage::UiPublication));
+    let time = |stage| profiler.as_deref().map(|profiler| profiler.time(stage));
+    let _timer = time(render_scene::RuntimeStage::UiPublication);
     // Publication presents the captured inventory by swapping it into the runtime and back, so
     // it leaves the runtime as it found it: the runtime's change tick stays a revision of what
     // other systems wrote. Building writes only the presentation's frame caches, which no other
     // system reads, so its change tick likewise stays a revision of the inputs others wrote.
     let presentation = presentation.bypass_change_detection();
-    let built = match client_ui::ui_runtime::presentation::render_prepared_ui(
+    let build_timer = time(render_scene::RuntimeStage::UiFrameBuild);
+    let built = client_ui::ui_runtime::presentation::render_prepared_ui(
         &player_runtime,
         runtime.bypass_change_detection(),
         presentation,
         prepared,
-        !inputs_changed.0,
-    ) {
+        inputs_changed.0,
+    );
+    drop(build_timer);
+    let built = match built {
         Ok(built) => built,
         Err(error) => {
             hand.clear();
@@ -49,13 +59,19 @@ pub(crate) fn publish_ui_runtime(
             return;
         }
     };
-    inputs_changed.0 = false;
+    inputs_changed.0 = UiRebuildCauses::default();
+    if let (Some(profiler), Some(publication)) =
+        (profiler.as_deref(), presentation.last_publication())
+    {
+        profiler.record_ui_publication(publication);
+    }
     if let Some(mut scene) = nametag_scene {
+        let _timer = time(render_scene::RuntimeStage::UiNametags);
         // Writing only a changed scene keeps the resource unchanged, so render extraction
-        // neither clones nor re-uploads identical labels.
+        // and upload skip identical labels.
         let next = presentation.nametag_scene();
-        if scene.0 != next {
-            scene.0 = next;
+        if **scene != next {
+            *scene = next.into();
         }
     }
     let Some(input) = built else {
@@ -102,9 +118,9 @@ pub(crate) fn publish_ui_runtime(
     }
 }
 
-/// Whether a revisioned input of the UI frame changed since the last build saw them.
+/// The revisioned inputs of the UI frame that changed since the last build saw them.
 #[derive(Default)]
-pub(crate) struct InputsChanged(bool);
+pub(crate) struct InputsChanged(UiRebuildCauses);
 
 #[cfg(test)]
 mod tests {
@@ -122,12 +138,12 @@ mod tests {
         let mut presentation =
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
         presentation.set_menu_view(Some(launcher::menu::MenuView::new(true, "Fixture".into())));
-        world.insert_resource(UiPresentationResource(presentation));
+        world.insert_resource(UiPresentationResource(Box::new(presentation)));
         world.init_resource::<PreparedUiPublication>();
         world.init_resource::<render_scene::UiRenderSceneResource>();
         world.init_resource::<render_scene::UiRenderStatsResource>();
         world.init_resource::<ClientWorld>();
-        world.init_resource::<crate::runtime::shutdown::FatalError>();
+        world.init_resource::<session_world::FatalError>();
         world.init_resource::<render_scene::HandRigScene>();
         world
     }
@@ -156,7 +172,7 @@ mod tests {
 
     /// The session's recorded fatal error, if publication ended it.
     fn fatal_error(world: &World) -> &Option<String> {
-        &world.resource::<crate::runtime::shutdown::FatalError>().0
+        &world.resource::<session_world::FatalError>().0
     }
 
     /// A warm, unchanged frame republishes nothing, so render extraction does not clone the scene.
@@ -177,6 +193,34 @@ mod tests {
         publish(&mut world, [1024, 600]);
         let resized = published(&world);
         assert!(resized.0 != first.0 && resized.1 > first.1);
+    }
+
+    /// Steady labels leave the resource unchanged, so extraction and the atlas upload skip them;
+    /// a new atlas revision alone republishes.
+    #[test]
+    fn labels_republish_only_when_the_atlas_revision_moves() {
+        let mut world = world();
+        world.init_resource::<render_scene::NametagSceneResource>();
+        let published = |world: &World| {
+            let scene = world.resource_ref::<render_scene::NametagSceneResource>();
+            (scene.last_changed(), scene.atlas_revision)
+        };
+        publish(&mut world, [1280, 720]);
+        let first = published(&world);
+        assert_ne!(first.1, 0);
+        world.increment_change_tick();
+        publish(&mut world, [1280, 720]);
+        assert_eq!(published(&world), first);
+        let mut scene = world.resource_mut::<render_scene::NametagSceneResource>();
+        let stale = render_model::NametagScene {
+            atlas_revision: 0,
+            ..(**scene).clone()
+        };
+        *scene.bypass_change_detection() = stale.into();
+        world.increment_change_tick();
+        publish(&mut world, [1280, 720]);
+        let republished = published(&world);
+        assert!(republished.0 != first.0 && republished.1 == first.1);
     }
 
     #[test]
@@ -217,7 +261,7 @@ mod tests {
 
     #[test]
     fn rejected_ui_frame_does_not_end_the_session_and_next_frame_publishes() {
-        for size in [[0, 0], [1, 1]] {
+        for size in [[0, 0], [0, 720], [1280, 0]] {
             let mut world = world();
             publish(&mut world, size);
             assert!(fatal_error(&world).is_none(), "{:?}", fatal_error(&world));

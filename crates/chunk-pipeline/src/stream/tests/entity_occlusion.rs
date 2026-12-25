@@ -22,8 +22,8 @@ fn wall_stream() -> (WorldStream, SubChunkKey) {
         .authority
         .commit_sub_chunk(key, cave_test_slab(2))
         .unwrap();
-    stream.resident.insert(key);
-    stream.applied_mesh_generations.insert(key, 1);
+    stream.residency.resident.insert(key);
+    stream.mesh.sections.acknowledge(key, 1, false);
     (stream, key)
 }
 
@@ -49,9 +49,9 @@ fn only_current_drawn_opaque_terrain_hides_an_entity() {
         [13.0, 6.0, 6.0],
         |_, _| false
     ));
-    stream.applied_mesh_generations.remove(&key);
+    stream.mesh.sections.retire(key);
     assert!(!hidden(&stream));
-    stream.applied_mesh_generations.insert(key, 1);
+    stream.mesh.sections.acknowledge(key, 1, false);
     stream.mark_dirty_exact(key, Instant::now());
     assert!(!hidden(&stream));
 }

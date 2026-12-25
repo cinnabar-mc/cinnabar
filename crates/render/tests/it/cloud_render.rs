@@ -31,7 +31,6 @@ fn native_cloud_shader_validates_and_vertex_pulls_one_signed_sampling_window() {
     assert!(source.contains("cloud_records[quad_index]"));
     assert!(!source.contains("instance_index"));
     assert!(source.contains("atmosphere.fog_end_time.z * native_cloud.geometry.w"));
-    assert!(source.contains("view.clip_from_world * vec4(world_position, 1.0)"));
     assert!(!source.contains("position.z = 0.0"));
 }
 
@@ -55,10 +54,7 @@ fn cloud_colour_and_fade_are_native_vertex_work_not_reinvented_fragment_weather(
     assert!(!fragment.contains("distance_fade"));
     assert!(!fragment.contains("cloud_colour"));
     assert!(fragment.contains("tint_to_linear(in.colour)"));
-    assert!(
-        source
-            .contains("colour.a *= distance_fade(distance(world_position, view.world_position));")
-    );
+    assert!(source.contains("colour.a *= distance_fade(length(camera_offset));"));
     assert!(!source.contains("cos("));
     assert!(!source.contains("RAIN_CLOUD_COLOUR"));
     assert!(!source.contains("fog_color_start.rgb"));
@@ -75,7 +71,8 @@ fn native_cloud_vertices_preserve_negative_cells_subpixel_scroll_rgba_and_fade_o
         return;
     };
     let mut source = shader();
-    source.push_str(r#"
+    source.push_str(
+        r#"
 @vertex fn probe_vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
     let position = vec2(f32(index & 1u), f32((index >> 1u) & 1u)) * 4.0 - vec2(1.0);
     return VertexOutput(vec4(position, 0.0, 1.0), vec4(0.0));
@@ -84,26 +81,27 @@ fn native_cloud_vertices_preserve_negative_cells_subpixel_scroll_rgba_and_fade_o
     let column = u32(input.position.x / view.viewport.z * 4.0);
     if column == 0u {
         let record = ViewportCloudQuad(vec2(-1, -1), FACE_DOWN, 0xffffffffu);
-        let position = reconstruct_world_position(record, vec2(0.5));
+        let position = view.world_position + reconstruct_camera_offset(record, vec2(0.5));
         return vec4((position.xz + vec2(16.0)) / 16.0, 0.0, 1.0);
     }
     if column == 1u {
         let record = ViewportCloudQuad(vec2(0), FACE_DOWN, 0x80402010u);
-        return native_cloud_vertex_colour(record, view.world_position);
+        return native_cloud_vertex_colour(record, vec3(0.0));
     }
     if column == 2u {
         let record = ViewportCloudQuad(vec2(0), FACE_DOWN, 0xffffffffu);
-        return native_cloud_vertex_colour(record, view.world_position + vec3(140.0, 0.0, 0.0));
+        return native_cloud_vertex_colour(record, vec3(140.0, 0.0, 0.0));
     }
     return tint_to_linear(vec4(vec3(0.5), 0.25));
 }
 @vertex fn fade_vertex(@builtin(vertex_index) index: u32) -> VertexOutput {
     let uv = corner_uv(index);
     let record = ViewportCloudQuad(vec2(0), FACE_DOWN, 0xffffffffu);
-    let colour = native_cloud_vertex_colour(record, view.world_position + vec3(uv.x * 200.0, 0.0, 0.0));
+    let colour = native_cloud_vertex_colour(record, vec3(uv.x * 200.0, 0.0, 0.0));
     return VertexOutput(vec4(uv * 2.0 - vec2(1.0), 0.0, 1.0), colour);
 }
-"#);
+"#,
+    );
     let view = gpu.buffer(
         &gpu_snapshot::view(Mat4::IDENTITY, Vec3::ZERO),
         wgpu::BufferUsages::UNIFORM,
@@ -176,10 +174,6 @@ fn native_cloud_vertices_preserve_negative_cells_subpixel_scroll_rgba_and_fade_o
             fragment: "cloud_fragment",
             vertices: 0..6,
             bindings: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: view.as_entire_binding(),
-                },
                 wgpu::BindGroupEntry {
                     binding: 1,
                     resource: frame.as_entire_binding(),

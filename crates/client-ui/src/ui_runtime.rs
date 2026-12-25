@@ -6,7 +6,6 @@ pub mod book_screen;
 mod boss;
 pub mod chat_completion;
 pub mod chat_send;
-pub mod crafting_observation;
 pub mod credits;
 pub mod data_driven;
 mod death;
@@ -27,9 +26,11 @@ pub mod inventory_drag;
 pub mod inventory_ingress;
 
 pub mod command_block;
+pub mod controller_cursor;
 mod food;
 mod furnace_options;
 mod inventory_options;
+mod invisible_effects;
 mod item_activation;
 pub mod item_facts;
 pub mod json_ui_assets;
@@ -49,7 +50,6 @@ pub mod session;
 pub mod session_data;
 pub mod sign_editor;
 mod toast_audio;
-pub mod use_on_identity_evidence;
 
 pub use forms::{
     FORM_HANDOFF_GRACE_MILLIS, FormRespondError, FormTransportError, LocalFormAction,
@@ -57,7 +57,6 @@ pub use forms::{
 };
 
 pub use gameplay_authority::Translator;
-pub use interaction::FastTransferAction;
 #[cfg(any(test, feature = "test-support"))]
 pub use interaction::dispatch_inventory_click;
 pub use interaction::{ChatFlushError, flush_chat_sends, flush_inventory_send};
@@ -138,9 +137,10 @@ pub struct UiRuntime {
     pub session: session::SessionUi,
     item_fuel_catalog: Option<Arc<assets::RuntimeEntityAssets>>,
     toast_display_millis: u64,
-    /// The player's bindings and active input mode, which name the controls in
+    /// The player's bindings, which name the controls in
     /// `:_input_<binding>:` placeholders when server text arrives.
     control_settings: Arc<launcher::menu::settings_options::SettingsOptions>,
+    /// The device the player is using, which names those controls and binds server forms.
     input_mode: semantic_input::InputMode,
     /// Developer captures never draw toasts.
     hide_toasts: bool,
@@ -552,16 +552,15 @@ impl UiRuntime {
         true
     }
 
-    /// Publishes this frame's crack overlays; whether anything changed.
-    pub fn project_block_cracks(&mut self, snapshot: client_world::BlockCrackSnapshot) -> bool {
+    /// Records this frame's cracks for diagnostics; no UI frame draws them.
+    pub fn project_block_cracks(&mut self, snapshot: client_world::BlockCrackSnapshot) {
         if self.session.block_cracks.snapshot() == Some(&snapshot) {
-            return false;
+            return;
         }
         self.session.block_cracks.project(snapshot);
         self.session
             .block_cracks
             .report_status(self.session.session_id, self.block_cracks_status());
-        true
     }
 
     pub fn block_crack_snapshot(&self) -> Option<&client_world::BlockCrackSnapshot> {
@@ -679,9 +678,12 @@ impl UiRuntime {
                                     .and_then(|mount| world.container_actor(mount))
                             });
                         let ledger = player_runtime.inventory.ledger_mut();
-                        ledger.request_personal_open(
-                            mount.map_or(runtime_id, |mount| mount.runtime_id),
-                        )
+                        match mount {
+                            Some(mount) => {
+                                ledger.request_mount_open(mount.runtime_id, mount.unique_id)
+                            }
+                            None => ledger.request_personal_open(runtime_id),
+                        }
                     });
         }
         self.session.screen.inventory = None;
@@ -845,19 +847,17 @@ impl UiRuntime {
             && screen.hover.is_none()
             && screen.pointer.is_idle()
             && !screen.text_field_held()
-            && (self.inventory_open() || screen.book.is_none())
+            && (self.inventory_open() || (screen.book.is_none() && screen.controller.is_idle()))
         {
             return false;
         }
         let open = self.inventory_open();
         let screen = &mut self.session.screen;
-        screen.container_close_armed = false;
-        screen.container_scroll_drag = None;
-        screen.hover = None;
-        screen.pointer.reset();
-        screen.cancel_text_field_press();
+        screen.end_gestures();
+        screen.set_hover(None);
         if !open {
             screen.book = None;
+            screen.controller = Default::default();
         }
         self.session.inventory_pointer_gui = None;
         true
@@ -887,8 +887,13 @@ impl UiRuntime {
         changed
     }
 
-    /// Names controls in server text received from now on for this input mode.
-    /// Whether the mode changed.
+    /// The input mode the player last used.
+    pub const fn input_mode(&self) -> semantic_input::InputMode {
+        self.input_mode
+    }
+
+    /// Names controls in server text received from now on, and binds server forms, for the
+    /// device the player is using. Whether the mode changed.
     pub fn set_input_mode(&mut self, mode: semantic_input::InputMode) -> bool {
         std::mem::replace(&mut self.input_mode, mode) != mode
     }

@@ -98,6 +98,42 @@ fn server_animation_named_by_packet_changes_the_pose_without_an_entity_alias() {
     assert_eq!(store.animation_stats().frozen_actors, 0);
 }
 
+#[test]
+fn server_animation_plays_the_pack_catalogs_clip_on_a_pack_rig() {
+    let mut pack = compiled();
+    pack.animation_keyframes[0].value =
+        [8.0, 0.0, 0.0].map(|value| assets::EntityGeometryScalar::new(value).unwrap());
+    let pack =
+        Arc::new(RuntimeEntityAssets::from_compiled(pack.with_unresolved_admissions()).unwrap());
+    let mut store = unposed_store();
+    store.set_pack_entities(Some((pack, vec![0])));
+    store.advance_interpolation_ticks(1);
+    play(&mut store, 2);
+    store.advance_interpolation_ticks(1);
+    assert_eq!(translation(&store), -8.0);
+}
+
+/// A swing with non-finite data starts nothing, though its packet is well formed.
+#[test]
+fn non_finite_action_data_starts_no_swing() {
+    for (data, result, swings) in [
+        (f32::INFINITY, ActorApplyResult::MissingActor, false),
+        (0.0, ActorApplyResult::Updated, true),
+    ] {
+        let mut store = store();
+        let swing = ItemActorEvent::Action(ActorActionEvent {
+            actor_runtime_ids: Arc::from([1]),
+            kind: ActorActionKind::SwingArm,
+            data,
+            swing_source: None,
+        });
+        assert_eq!(store.apply_item_actor(1, 2, swing), result);
+        store.advance_interpolation_ticks(2);
+        let motion = store.actor_rigs().next().unwrap().java;
+        assert_eq!(motion.swing_progress(1.0) > 0.0, swings);
+    }
+}
+
 fn compile_stop(source: &str, version: i32) -> Option<assets::MolangProgram> {
     assert_eq!(version, 13);
     let (query, ops) = match source {
@@ -565,6 +601,30 @@ fn remote_haste_shortens_the_java_swing_and_its_restart_guard_until_removed() {
     assert_eq!(frames[FRAME_FRACTIONS.len() * 3], 0.5);
     swing_effect(&mut store, protocol::ActorEffectAction::Remove, 0);
     remote_swing_frames(&mut store, &[0, 3], 8, 6);
+}
+
+/// A live combat profile switch changes the next remote swing: Haste I shortens only the modern
+/// one.
+#[test]
+fn remote_swing_length_follows_the_selected_combat_profile() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    let mut store = store();
+    swing_effect(&mut store, protocol::ActorEffectAction::Add, 0);
+    for (visuals, length) in [(Legacy112, 6), (Modern, 5), (Legacy112, 6)] {
+        store.set_combat_visuals(visuals);
+        let sequence = store.latest_sequence + 1;
+        swing_arm(&mut store, sequence);
+        let mut progress = Vec::new();
+        for _ in 0..length + 1 {
+            store.advance_interpolation_ticks(1);
+            progress.push(store.actor_rigs().next().unwrap().hand[1].attack_time);
+        }
+        let expected: Vec<f32> = (0..length)
+            .map(|tick| tick as f32 / length as f32)
+            .chain([0.0])
+            .collect();
+        assert_eq!(progress, expected, "{visuals:?}");
+    }
 }
 
 /// Remote Bedrock swings follow the actor's effects: six ticks under Haste I, four under Haste II.

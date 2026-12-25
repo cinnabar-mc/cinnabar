@@ -59,20 +59,40 @@ pub(super) fn changed_biome_ys(
         .collect()
 }
 
-pub(super) fn expand_mesh_dependents(changed: Vec<SubChunkKey>) -> Vec<SubChunkKey> {
-    changed
-        .into_iter()
-        .flat_map(SubChunkKey::mesh_dependents)
+/// Every mesh that samples a changed section of one column, in key order: the face neighbours
+/// of `changed` sections and the whole neighbourhood of `biome_changed` ones. Sources sharing a
+/// column let each key be visited once, so nothing is sorted or deduplicated.
+pub(super) fn column_mesh_dependents(
+    column: ChunkKey,
+    changed: &BTreeSet<i32>,
+    biome_changed: &BTreeSet<i32>,
+) -> Vec<SubChunkKey> {
+    let vertical = |y: i32| {
+        [y.checked_sub(1), Some(y), y.checked_add(1)]
+            .into_iter()
+            .flatten()
+    };
+    let near = |ys: &BTreeSet<i32>, y| vertical(y).any(|y| ys.contains(&y));
+    let rows = changed
+        .union(biome_changed)
+        .flat_map(|&y| vertical(y))
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect()
+        .map(|y| (y, changed.contains(&y), near(biome_changed, y)))
+        .collect::<Vec<_>>();
+    let mut dependents = Vec::with_capacity(rows.len() * 9);
+    for (dx, x) in (-1..=1).filter_map(|dx| Some((dx, column.x.checked_add(dx)?))) {
+        for &(y, faces, neighbourhood) in &rows {
+            for (dz, z) in (-1..=1).filter_map(|dz| Some((dz, column.z.checked_add(dz)?))) {
+                let own_column = dx == 0 && dz == 0;
+                if own_column || neighbourhood || (faces && (dx == 0 || dz == 0)) {
+                    dependents.push(SubChunkKey::new(column.dimension, x, y, z));
+                }
+            }
+        }
+    }
+    dependents
 }
 
-pub(super) fn expand_biome_mesh_dependents(changed: Vec<SubChunkKey>) -> Vec<SubChunkKey> {
-    changed
-        .into_iter()
-        .flat_map(SubChunkKey::biome_mesh_dependents)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
+#[cfg(test)]
+mod tests;

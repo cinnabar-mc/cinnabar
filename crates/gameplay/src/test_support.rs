@@ -1,5 +1,6 @@
 //! Fixtures shared with application adapter tests, unavailable in production.
 
+pub mod lake;
 pub mod survival_mining;
 
 /// Builds a movement packet with explicit current, default and sprint authority.
@@ -32,6 +33,20 @@ pub(crate) fn movement_speed_attribute(
         .unwrap();
     attribute.current = current;
     attribute
+}
+
+/// Speed a joining player keeps from a first attribute without modifiers.
+#[cfg(test)]
+pub(crate) fn joined_speed(current: f32) -> f64 {
+    client_world::MovementSpeedAttribute::unmodified(current)
+        .succeeding(None)
+        .current
+}
+
+/// Simulator input whose sprint product is exactly `effective`.
+#[cfg(test)]
+pub(crate) fn pre_sprint_speed(effective: f32) -> f64 {
+    f64::from(effective) / f64::from(sim::SPRINT_SPEED_MULTIPLIER as f32)
 }
 
 /// Returns facts for an actual pinned identity, or unresolved facts for an unknown identity.

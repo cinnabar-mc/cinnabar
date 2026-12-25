@@ -179,7 +179,7 @@ fn replay_frames(fps: u64, local_moving: bool, worst_case: bool, arrival: Arriva
     let owner = stream.authority().actor_session_id();
     let epoch = stream.authority().form_dimension_epoch();
     stream.retain_for_local_player(owner, 0, epoch, [8.0, 0.0, 8.0]);
-    assert!(stream.local_player_chunk.is_some());
+    assert!(stream.retention.local_player_chunk.is_some());
     sequence += 1;
     stream.submit(sequence, remote_spawn()).unwrap();
     let mut packets = VecDeque::from(session(local_moving, worst_case, arrival));
@@ -201,7 +201,7 @@ fn replay_frames(fps: u64, local_moving: bool, worst_case: bool, arrival: Arriva
             sequence += 1;
             stream.submit(sequence, event).unwrap();
         }
-        while let Some(job) = stream.pending_decode.pop_front() {
+        while let Some(job) = stream.decode.pending_decode.pop_front() {
             decoding.push_back((now + DECODE_NANOS, job));
         }
         while decoding.front().is_some_and(|(due, _)| *due <= now) {
@@ -224,7 +224,7 @@ fn replay_frames(fps: u64, local_moving: bool, worst_case: bool, arrival: Arriva
         let alpha = accumulated as f32 / TICK_NANOS as f32;
         let actor = stream.authority().actor(REMOTE).expect("remote player");
         rendered.push(Frame {
-            render: actor.interpolated_position(alpha).unwrap()[0],
+            render: actor.interpolated_position(alpha).unwrap().into_inner()[0],
             pick: actor.position[0],
             target,
             nanos: now,

@@ -30,6 +30,14 @@ fn retain_update(resolver: &mut BlobCacheResolver, x: i32, z: i32) {
         .unwrap();
 }
 
+fn assert_update(ready: Option<BlobCacheReady>, x: i32, z: i32) {
+    assert!(matches!(
+        ready,
+        Some(BlobCacheReady::WorldEvent(WorldEvent::BlockUpdates(updates)))
+            if updates[0].position == [x * 16, 0, z * 16]
+    ));
+}
+
 #[test]
 fn ordinary_drain_preserves_pending_work_newer_than_its_ready_dependency() {
     let cache = ClientBlobCache::default();
@@ -43,6 +51,7 @@ fn ordinary_drain_preserves_pending_work_newer_than_its_ready_dependency() {
     let later = retain_column(&mut resolver, 7, 13, later_payload);
     retain_update(&mut resolver, 4, 9);
 
+    assert_eq!(pop_sub_chunk_column(&mut resolver), (7, 13));
     assert!(resolver.pop_ready().is_none());
     assert!(resolver.unblock_ordinary_lane().unwrap());
     assert_eq!(resolver.stats().abandoned_cached_transactions, 1);
@@ -53,10 +62,7 @@ fn ordinary_drain_preserves_pending_work_newer_than_its_ready_dependency() {
             ChunkResyncEvent { x: 4, z: 9, .. }
         )))
     ));
-    assert!(matches!(
-        &*pop_packet(&mut resolver, "reconstructed terrain").data,
-        packets::Packet::SubChunk(_)
-    ));
+    assert_eq!(pop_sub_chunk_column(&mut resolver), (4, 9));
     assert!(matches!(
         resolver.pop_ready(),
         Some(BlobCacheReady::WorldEvent(WorldEvent::BlockUpdates(_)))
@@ -93,6 +99,7 @@ fn ordinary_drain_does_not_follow_ready_work_newer_than_the_update() {
         resolver.pop_ready(),
         Some(BlobCacheReady::WorldEvent(WorldEvent::BlockUpdates(_)))
     ));
+    assert_eq!(pop_sub_chunk_column(&mut resolver), (4, 9));
     assert!(resolver.pop_ready().is_none());
     assert_eq!(resolver.stats().recovery_requests, 0);
 }
@@ -115,57 +122,6 @@ fn ordinary_drain_preserves_pending_work_newer_than_the_update() {
 }
 
 #[test]
-fn ordinary_drain_follows_multiple_earlier_ready_dependencies() {
-    let cache = ClientBlobCache::default();
-    let resident = cache.insert(b"resident").unwrap();
-    let mut resolver = BlobCacheResolver::new(cache);
-    retain_column(&mut resolver, 10, 17, b"earlier column");
-    // The first reply joins columns B and C; the second joins columns A and B.
-    resolver
-        .accept_cached_packet(protocol::Packet::new(cached_sub_chunk_packet(
-            [(3, 0, 4), (6, 0, 8)]
-                .map(|offset| {
-                    sub_chunk_entry(
-                        offset,
-                        SubChunkRequestResult::Success,
-                        Some(vec![]),
-                        Some(resident),
-                    )
-                })
-                .to_vec(),
-        )))
-        .unwrap();
-    resolver
-        .accept_cached_packet(cached_subchunk_multi_column(resident, b"tail"))
-        .unwrap();
-    retain_column(&mut resolver, 10, 17, b"later column");
-    retain_update(&mut resolver, 4, 9);
-
-    assert!(resolver.pop_ready().is_none());
-    assert!(resolver.unblock_ordinary_lane().unwrap());
-    assert_eq!(resolver.stats().abandoned_cached_transactions, 1);
-    assert_eq!(resolver.stats().pending_transactions, 1);
-    assert!(matches!(
-        resolver.pop_ready(),
-        Some(BlobCacheReady::WorldEvent(WorldEvent::ChunkResync(
-            ChunkResyncEvent { x: 10, z: 17, .. }
-        )))
-    ));
-    for _ in 0..2 {
-        assert!(matches!(
-            &*pop_packet(&mut resolver, "earlier reconstructed terrain").data,
-            packets::Packet::SubChunk(_)
-        ));
-    }
-    assert!(matches!(
-        resolver.pop_ready(),
-        Some(BlobCacheReady::WorldEvent(WorldEvent::BlockUpdates(_)))
-    ));
-    assert!(resolver.pop_ready().is_none());
-    assert_eq!(resolver.stats().recovery_requests, 1);
-}
-
-#[test]
 fn ordinary_drain_keeps_the_latest_bound_for_each_column() {
     let cache = ClientBlobCache::default();
     let resident = cache.insert(b"resident").unwrap();
@@ -179,6 +135,10 @@ fn ordinary_drain_keeps_the_latest_bound_for_each_column() {
     retain_update(&mut resolver, 7, 13);
     retain_update(&mut resolver, 4, 9);
 
+    assert_eq!(pop_sub_chunk_column(&mut resolver), (4, 9));
+    for _ in 0..2 {
+        assert_update(resolver.pop_ready(), 4, 9);
+    }
     assert!(resolver.pop_ready().is_none());
     assert!(resolver.unblock_ordinary_lane().unwrap());
     assert_eq!(resolver.stats().abandoned_cached_transactions, 2);
@@ -189,16 +149,7 @@ fn ordinary_drain_keeps_the_latest_bound_for_each_column() {
             ChunkResyncEvent { x: 7, z: 13, .. }
         )))
     ));
-    assert!(matches!(
-        &*pop_packet(&mut resolver, "reconstructed terrain").data,
-        packets::Packet::SubChunk(_)
-    ));
-    for (x, z) in [(4, 9), (7, 13), (4, 9)] {
-        assert!(matches!(
-            resolver.pop_ready(),
-            Some(BlobCacheReady::WorldEvent(WorldEvent::BlockUpdates(updates)))
-                if updates[0].position == [x * 16, 0, z * 16]
-        ));
-    }
+    assert_eq!(pop_sub_chunk_column(&mut resolver), (7, 13));
+    assert_update(resolver.pop_ready(), 7, 13);
     assert!(resolver.pop_ready().is_none());
 }

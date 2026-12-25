@@ -27,12 +27,20 @@ const actorBurstEyeHeight = 1.62
 
 // actorBurstSwingMode reports whether mode is a sword fixture that swings every input tick.
 func actorBurstSwingMode(mode string) bool {
-	return mode == "swing" || mode == "strafe"
+	return mode == "swing" || mode == "strafe" || mode == actorBurstFFA
 }
 
 // actorBurstSwingPosition stands sword fixtures' feet in a row three blocks ahead of the eye.
 func actorBurstSwingPosition(index int, origin mgl32.Vec3) mgl32.Vec3 {
 	return origin.Add(mgl32.Vec3{float32(index) * 1.5, -actorBurstEyeHeight, 3})
+}
+
+// actorBurstSwordPosition places a sword fixture's feet in its mode's formation.
+func actorBurstSwordPosition(mode string, index int, origin mgl32.Vec3) mgl32.Vec3 {
+	if mode == actorBurstFFA {
+		return actorBurstFFAPosition(index, origin)
+	}
+	return actorBurstSwingPosition(index, origin)
 }
 
 // actorBurstSwordPackets put a diamond sword in every fixture's main hand.
@@ -56,25 +64,20 @@ func actorBurstSwordPackets(count int) []packet.Packet {
 
 // actorBurstSwingTick returns input tick `tick`'s fixture packets for a crowd spawned at the
 // eye `origin`: "strafe" fixtures sway sideways facing the origin and swing every other tick
-// (10 clicks a second); "swing" fixtures stand still on actorBurstSwingTicks.
+// (10 clicks a second); "swing" fixtures stand still on actorBurstSwingTicks; "ffa" fixtures
+// follow actorBurstFFATick.
 func actorBurstSwingTick(mode string, count, tick int, origin mgl32.Vec3) []packet.Packet {
+	if mode == actorBurstFFA {
+		return actorBurstFFATick(count, tick, origin)
+	}
 	phase := tick % actorBurstSwingPeriod
 	swings := false
 	var packets []packet.Packet
 	switch mode {
 	case "strafe":
 		swings = tick%2 == 0
-		sway := float32(actorBurstStrafeBlocks * math.Sin(2*math.Pi*float64(phase)/actorBurstSwingPeriod))
 		for index := range count {
-			feet := actorBurstSwingPosition(index, origin).Add(mgl32.Vec3{sway, 0, 0})
-			toward := origin.Sub(feet)
-			yaw := float32(math.Atan2(float64(-toward[0]), float64(toward[2])) * 180 / math.Pi)
-			packets = append(packets, &packet.MoveActorAbsolute{
-				EntityRuntimeID: uint64(actorBurstFirstID + index),
-				Position:        feet.Add(mgl32.Vec3{0, actorBurstEyeHeight, 0}),
-				Rotation:        mgl32.Vec3{0, yaw, yaw},
-				Flags:           packet.MoveFlagOnGround,
-			})
+			packets = append(packets, actorBurstStrafe(index, tick, actorBurstSwingPosition(index, origin), origin))
 		}
 	case "swing":
 		for _, scheduled := range actorBurstSwingTicks {
@@ -85,12 +88,32 @@ func actorBurstSwingTick(mode string, count, tick int, origin mgl32.Vec3) []pack
 		return packets
 	}
 	for index := range count {
-		packets = append(packets, &packet.Animate{
-			ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: uint64(actorBurstFirstID + index),
-			SwingSource: packet.AnimateSwingSourceAttack,
-		})
+		packets = append(packets, actorBurstSwing(index))
 	}
 	return packets
+}
+
+// actorBurstStrafe moves a fixture sideways around the feet position place, facing the eye origin.
+func actorBurstStrafe(index, tick int, place, origin mgl32.Vec3) packet.Packet {
+	phase := tick % actorBurstSwingPeriod
+	sway := float32(actorBurstStrafeBlocks * math.Sin(2*math.Pi*float64(phase)/actorBurstSwingPeriod))
+	feet := place.Add(mgl32.Vec3{sway, 0, 0})
+	toward := origin.Sub(feet)
+	yaw := float32(math.Atan2(float64(-toward[0]), float64(toward[2])) * 180 / math.Pi)
+	return &packet.MoveActorAbsolute{
+		EntityRuntimeID: uint64(actorBurstFirstID + index),
+		Position:        feet.Add(mgl32.Vec3{0, actorBurstEyeHeight, 0}),
+		Rotation:        mgl32.Vec3{0, yaw, yaw},
+		Flags:           packet.MoveFlagOnGround,
+	}
+}
+
+// actorBurstSwing plays a fixture's attack swing.
+func actorBurstSwing(index int) packet.Packet {
+	return &packet.Animate{
+		ActionType: packet.AnimateActionSwingArm, EntityRuntimeID: uint64(actorBurstFirstID + index),
+		SwingSource: packet.AnimateSwingSourceAttack,
+	}
 }
 
 // actorBurstHumanoidGeometry is an original model with the standard player skin's bone

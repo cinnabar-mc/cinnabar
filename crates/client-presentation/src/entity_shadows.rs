@@ -7,7 +7,7 @@ use {
     render_scene::{ActorRenderFrame, EntityShadowScene},
 };
 
-use crate::presentation::actors::within_actor_candidate_cube;
+use crate::presentation::actors::{within_actor_candidate_cube, within_entity_distance};
 
 /// A drawn local body's caster follows its render-time feet; a spectator casts none.
 #[derive(Debug, Clone, Copy)]
@@ -40,12 +40,13 @@ pub fn drawn_bodies(frame: &ActorRenderFrame, session_id: Option<u64>, out: &mut
 
 /// Rebuilds the caster list into `staging` and publishes it, returning whether the list changed;
 /// an unchanged list keeps the scene's revision. Rigged actors cast only if `drawn_bodies` (sorted) holds their bodies; dropped
-/// items, drawn outside the rig frame, are admitted as actors are and culled by volume.
+/// items, drawn outside the rig frame, are admitted as actors are, within the Entity Distance
+/// setting, and culled by volume.
 pub fn publish_entity_shadows(
     stream: Option<&WorldStream>,
     partial_tick: f32,
     local: Option<LocalShadowSource>,
-    view: Option<ActorCullView>,
+    (view, entity_distance): (Option<ActorCullView>, render_api::EntityDistance),
     drawn_bodies: &[u64],
     staging: &mut Vec<EntityShadow>,
     scene: &mut EntityShadowScene,
@@ -72,7 +73,11 @@ pub fn publish_entity_shadows(
             });
             let admitted = if local.is_some() || item {
                 let player = local.is_some();
-                view.is_none_or(|view| volume_may_be_visible(&shadow, player, view))
+                view.is_none_or(|view| {
+                    let camera = view.camera_position.to_array();
+                    (player || within_entity_distance(shadow.feet, camera, entity_distance))
+                        && volume_may_be_visible(&shadow, player, view)
+                })
             } else {
                 drawn_bodies.binary_search(&caster.runtime_id).is_ok()
             };
@@ -95,22 +100,7 @@ fn volume_may_be_visible(shadow: &EntityShadow, player: bool, view: ActorCullVie
         return false;
     }
     let (low, high) = shadow.bounds();
-    let corners: [bevy::math::Vec4; 8] = std::array::from_fn(|index| {
-        let pick = |axis: usize| {
-            if index >> axis & 1 == 0 {
-                low[axis]
-            } else {
-                high[axis]
-            }
-        };
-        view.clip_from_world * bevy::math::Vec4::new(pick(0), pick(1), pick(2), 1.0)
-    });
-    let outside = |test: fn(&bevy::math::Vec4) -> bool| corners.iter().all(test);
-    !(outside(|clip| clip.x < -clip.w)
-        || outside(|clip| clip.x > clip.w)
-        || outside(|clip| clip.y < -clip.w)
-        || outside(|clip| clip.y > clip.w)
-        || outside(|clip| clip.w <= 0.0))
+    view.may_see_box(low.into(), high.into())
 }
 
 /// Samples the local visibility carrier and publishes shadows from the drawn actor frame.
@@ -120,6 +110,7 @@ pub fn drive_entity_shadows(
     player: &player_state::PlayerState,
     partial_tick: bevy::prelude::Res<crate::actor_publication::ActorFramePartialTick>,
     local: bevy::prelude::Res<crate::local_player::LocalAvatarVisibilityCarrier>,
+    settings: bevy::prelude::Res<crate::camera::CameraSettingsAuthority>,
     camera: bevy::prelude::Query<
         (&bevy::prelude::Transform, &bevy::prelude::Projection),
         bevy::prelude::With<crate::camera::FlyCamera>,
@@ -167,7 +158,7 @@ pub fn drive_entity_shadows(
         stream,
         partial_tick.0,
         local,
-        view,
+        (view, settings.feel().entity_distance),
         &drawn,
         &mut staging,
         scene.bypass_change_detection(),

@@ -1,36 +1,23 @@
 //! Turns live particles into camera-facing GPU instances: culling, tinting, lighting, sorting.
 
-use bytemuck::{Pod, Zeroable};
+mod instance;
 
 use super::{
-    def::{Billboard, DirectionMode, EffectDef, Facing, Material, TextureSource, Tint},
+    def::{Billboard, DirectionMode, EffectDef, Facing, TextureSource, Tint},
     emitter::{Emitter, transform},
+    material::{Material, ParticleBlend},
     molang::{Program, Queries, Rng},
+    particle::{cell, exact, offset_exact},
     system::ParticleSystem,
     world::ParticleWorld,
 };
-
-/// One particle quad. `axis_*` are half-extent edge vectors; `axis_x.w` is 1 for
-/// alpha-tested opaque particles; `center_light.w` packs block/sky nibbles,
-/// and `axis_y.w` enables the shared world lightmap.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
-pub struct ParticleInstance {
-    pub center_light: [f32; 4],
-    pub axis_x: [f32; 4],
-    pub axis_y: [f32; 4],
-    /// Atlas `u0, v0, du, dv`.
-    pub uv: [f32; 4],
-    /// Static texture rectangle for local edge clamping; zero keeps atlas-relative terrain UVs.
-    pub texture_bounds: [f32; 4],
-    /// Native gamma RGB tint plus alpha.
-    pub color: [f32; 4],
-}
+pub use instance::ParticleInstance;
 
 /// Camera basis the draw list is built against.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ParticleView {
-    pub position: [f32; 3],
+    /// The exact eye: far from the origin, 32-bit rounding would turn the particles near it.
+    pub position: [f64; 3],
     pub right: [f32; 3],
     pub up: [f32; 3],
     pub forward: [f32; 3],
@@ -43,15 +30,24 @@ impl ParticleView {
     pub(crate) fn cos_limit(&self) -> f32 {
         (self.half_diagonal + 0.15).min(3.0).cos()
     }
+
+    /// The way from the eye to `position`, from which 32-bit rounding took `remainder`.
+    pub(crate) fn relative(&self, position: [f32; 3], remainder: [f32; 3]) -> [f32; 3] {
+        let position = exact(position, remainder);
+        std::array::from_fn(|axis| (position[axis] - self.position[axis]) as f32)
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct DrawLists {
-    /// Cutout and opaque materials that write depth, sorted far to near.
+    /// Cutout materials, which write depth, sorted far to near.
     pub opaque: Vec<ParticleInstance>,
     /// Blended materials, sorted far to near.
     pub blend: Vec<ParticleInstance>,
+    /// Additive materials, sorted far to near, then the instances of each `custom_blends` run.
     pub add: Vec<ParticleInstance>,
+    /// Pack-chosen blend modes and how many instances at the end of `add` each one draws.
+    pub custom_blends: Vec<(ParticleBlend, u32)>,
     /// Drawable particles omitted because the caller proved their whole quad hidden.
     pub cave_hidden: usize,
     /// World light queries for distinct visible, lit cells this frame.
@@ -63,8 +59,8 @@ pub struct DrawLists {
 pub const MAX_DRAW_DISTANCE: f32 = 128.0;
 
 /// Uses the draw path's distance and guarded view cone without evaluating particle expressions.
-pub(super) fn particle_may_draw(view: &ParticleView, cos_limit: f32, position: [f32; 3]) -> bool {
-    let relative = sub(position, view.position);
+/// `relative` is the way from the eye to the particle.
+pub(super) fn particle_may_draw(view: &ParticleView, cos_limit: f32, relative: [f32; 3]) -> bool {
     let distance_sq = dot(relative, relative);
     !(distance_sq > MAX_DRAW_DISTANCE * MAX_DRAW_DISTANCE
         || (distance_sq > 4.0 && dot(relative, view.forward) < cos_limit * distance_sq.sqrt()))
@@ -87,19 +83,16 @@ fn unit(v: [f32; 3]) -> Option<[f32; 3]> {
     (length > 1e-6).then(|| v.map(|c| c / length))
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-/// Screen-plane axes for a facing mode; `direction` is the particle's travel direction.
+/// Screen-plane axes for a facing mode. `relative` is the way from the eye to the particle and
+/// `direction` the particle's travel direction.
 fn basis_for(
     facing: Facing,
     view: &ParticleView,
     emitter_basis: &[[f32; 3]; 3],
-    position: [f32; 3],
+    relative: [f32; 3],
     direction: Option<[f32; 3]>,
 ) -> ([f32; 3], [f32; 3]) {
-    let to_camera = unit(sub(view.position, position)).unwrap_or(view.forward.map(|c| -c));
+    let to_camera = unit(relative).unwrap_or(view.forward).map(|c| -c);
     let world_up = [0.0, 1.0, 0.0];
     let facing_axes = |up: [f32; 3]| {
         let right = unit(cross(up, to_camera)).unwrap_or(view.right);
@@ -142,8 +135,9 @@ fn basis_for(
             None => facing_axes(view.up),
         },
         Facing::EmitterTransformXy => (emitter_basis[0], emitter_basis[1]),
-        Facing::EmitterTransformXz => (emitter_basis[0], emitter_basis[2]),
-        Facing::EmitterTransformYz => (emitter_basis[1], emitter_basis[2]),
+        // The emitter frame turned a quarter about its own X or Y axis.
+        Facing::EmitterTransformXz => (emitter_basis[0], emitter_basis[2].map(|c| -c)),
+        Facing::EmitterTransformYz => (emitter_basis[2].map(|c| -c), emitter_basis[1]),
     }
 }
 
@@ -243,9 +237,9 @@ fn uv_of(
 }
 
 /// Packs the cell's clamped light channels without changing their values.
-fn light_sample(world: &dyn ParticleWorld, cell: [i32; 3]) -> f32 {
+fn light_sample(world: &dyn ParticleWorld, cell: [i32; 3]) -> u8 {
     let (block, sky) = world.light(cell);
-    f32::from(block.min(15) | (sky.min(15) << 4))
+    block.min(15) | (sky.min(15) << 4)
 }
 
 /// Samples each visible lit cell once, writing the packed light back without reordering instances.
@@ -260,10 +254,10 @@ fn sample_particle_light(
         instances
             .iter()
             .enumerate()
-            .filter(|(_, (_, instance, _))| instance.axis_y[3] != 0.0)
+            .filter(|(_, (_, instance, _))| instance.is_lit())
             .map(|(index, (_, instance, _))| {
                 let [x, y, z, _] = instance.center_light;
-                ([x, y, z].map(|c| c.floor() as i32), index)
+                (cell([x, y, z], instance.center_remainder()), index)
             }),
     );
     cells.sort_unstable_by_key(|&(cell, _)| cell);
@@ -277,7 +271,7 @@ fn sample_particle_light(
                 light_sample(world, cell)
             }
         };
-        instances[index].1.center_light[3] = sample;
+        instances[index].1.set_light(sample);
         last = Some((cell, sample));
     }
     (lookups, cells.len() - lookups)
@@ -296,21 +290,16 @@ fn emit_emitter(
     let local = def.emitter.local_position;
     let placement = emitter.texture.normalized();
     let (origin, basis, queries) = (emitter.pos, emitter.basis, emitter.queries.clone());
-    let alpha_test = if def.material == Material::Alpha {
-        1.0
-    } else {
-        0.0
-    };
+    let alpha_test = def.material == Material::Alpha;
     let rng = &mut emitter.rng;
     for p in &mut emitter.particles {
-        let position: [f32; 3] = if local {
-            let rotated = transform(&basis, p.pos);
-            std::array::from_fn(|i| origin[i] + rotated[i])
+        let (position, remainder) = if local {
+            offset_exact(origin, emitter.remainder, transform(&basis, p.pos))
         } else {
-            p.pos
+            (p.pos, p.remainder)
         };
-        let relative = sub(position, view.position);
-        if !particle_may_draw(view, cos_limit, position) {
+        let relative = view.relative(position, remainder);
+        if !particle_may_draw(view, cos_limit, relative) {
             continue;
         }
         if let Some(per_render) = &def.particle.per_render {
@@ -346,7 +335,7 @@ fn emit_emitter(
             def.particle.billboard.facing,
             view,
             &basis,
-            position,
+            relative,
             direction,
         );
         if p.rotation != 0.0
@@ -377,7 +366,8 @@ fn emit_emitter(
         } else {
             color[3].clamp(0.0, 1.0)
         };
-        if color[3] <= 0.0 {
+        // The stock blends scale colour by alpha; pack-chosen factors show it at zero alpha.
+        if color[3] <= 0.0 && !matches!(def.material, Material::Custom(_)) {
             continue;
         }
         // Each effect draws independent quads, including beam and trail pieces. The sum
@@ -392,18 +382,23 @@ fn emit_emitter(
             continue;
         }
         let instance = ParticleInstance {
-            center_light: [position[0], position[1], position[2], 0.0],
+            center_light: [
+                position[0],
+                position[1],
+                position[2],
+                ParticleInstance::packed_light(0, def.particle.lit, alpha_test),
+            ],
             axis_x: [
                 right[0] * size[0],
                 right[1] * size[0],
                 right[2] * size[0],
-                alpha_test,
+                remainder[0],
             ],
             axis_y: [
                 up[0] * size[1],
                 up[1] * size[1],
                 up[2] * size[1],
-                f32::from(def.particle.lit),
+                remainder[2],
             ],
             uv,
             texture_bounds: if matches!(
@@ -421,8 +416,7 @@ fn emit_emitter(
                 color[3],
             ],
         };
-        let depth = dot(relative, view.forward);
-        out.push((depth, instance, def.material));
+        out.push((dot(relative, view.forward), instance, def.material));
     }
 }
 
@@ -494,11 +488,19 @@ impl ParticleSystem {
             sample_particle_light(world, collected, &mut scratch.cells);
         collected.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
         let (mut opaque, mut add) = (0, 0);
+        lists.custom_blends.clear();
         for (_, _, material) in collected.iter() {
-            match material {
-                Material::Alpha | Material::Opaque => opaque += 1,
+            match *material {
+                Material::Alpha => opaque += 1,
                 Material::Blend => {}
                 Material::Add => add += 1,
+                Material::Custom(blend) => {
+                    add += 1;
+                    match lists.custom_blends.iter_mut().find(|run| run.0 == blend) {
+                        Some((_, count)) => *count += 1,
+                        None => lists.custom_blends.push((blend, 1)),
+                    }
+                }
             }
         }
         for (list, count) in [
@@ -514,10 +516,19 @@ impl ParticleSystem {
         lists.light_cache_hits = light_cache_hits;
         for &(_, instance, material) in collected.iter() {
             match material {
-                Material::Alpha | Material::Opaque => lists.opaque.push(instance),
+                Material::Alpha => lists.opaque.push(instance),
                 Material::Blend => lists.blend.push(instance),
                 Material::Add => lists.add.push(instance),
+                Material::Custom(_) => {}
             }
+        }
+        for &(blend, _) in &lists.custom_blends {
+            lists.add.extend(
+                collected
+                    .iter()
+                    .filter(|(_, _, material)| *material == Material::Custom(blend))
+                    .map(|&(_, instance, _)| instance),
+            );
         }
         trim(collected, &mut scratch.retention[0]);
         trim(&mut scratch.cells, &mut scratch.retention[1]);
@@ -539,8 +550,14 @@ fn trim<T>(values: &mut Vec<T>, retention: &mut render_model::CapacityRetention)
     }
 }
 
-const _: () = assert!(std::mem::size_of::<ParticleInstance>() == 96);
-
+#[cfg(test)]
+mod blend_tests;
+#[cfg(test)]
+#[path = "draw/depth_tests.rs"]
+mod depth_tests;
+#[cfg(test)]
+#[path = "draw/facing_tests.rs"]
+mod facing_tests;
 #[cfg(test)]
 #[path = "draw/reuse_tests.rs"]
 mod reuse_tests;
@@ -591,10 +608,7 @@ mod tests {
         assert_eq!(instance.axis_y[1], 0.25);
         assert_eq!(instance.color[3], 1.0);
         assert_eq!(instance.color[..3], [1.0, 0.5, 0.0]);
-        assert_eq!(
-            instance.axis_y[3], 0.0,
-            "unlit effect bypasses the lightmap"
-        );
+        assert!(!instance.is_lit(), "unlit effect bypasses the lightmap");
         // Missing texture falls back to the 1x1 white texel: u origin is half of a 1px placement.
         assert!(instance.uv[2] > 0.0);
     }
@@ -650,8 +664,8 @@ mod tests {
                             [1.0, 0.5, 0.0, if cutout { 1.0 } else { alpha }]
                         );
                         assert_eq!(
-                            instance.axis_x[3],
-                            f32::from(cutout),
+                            instance.is_alpha_tested(),
+                            cutout,
                             "cutout texture coverage must still be tested by the shader"
                         );
                     }
@@ -698,17 +712,17 @@ mod tests {
             lists
                 .opaque
                 .iter()
-                .all(|instance| instance.color[3] == 1.0 && instance.axis_x[3] == 1.0)
+                .all(|instance| instance.color[3] == 1.0 && instance.is_alpha_tested())
         );
     }
 
     #[test]
     fn material_selects_depth_writing_and_translucent_draws() {
         for (material, depth_writing, additive, alpha_test) in [
-            ("particles_alpha", true, false, 1.0),
-            ("particles_opaque", true, false, 0.0),
-            ("particles_blend", false, false, 0.0),
-            ("particles_add", false, true, 0.0),
+            ("particles_alpha", true, false, true),
+            ("particles_opaque", true, false, true),
+            ("particles_blend", false, false, false),
+            ("particles_add", false, true, false),
         ] {
             let mut system = ParticleSystem::default();
             assert!(system.register_effect(EFFECT.replace("particles_alpha", material).as_bytes()));
@@ -729,7 +743,7 @@ mod tests {
                 .chain(&lists.add)
                 .next()
                 .unwrap();
-            assert_eq!(instance.axis_x[3], alpha_test);
+            assert_eq!(instance.is_alpha_tested(), alpha_test);
         }
     }
 
@@ -784,11 +798,8 @@ mod tests {
         system.tick(0.02, &EmptyWorld);
         for (block, sky) in [(0, 0), (0, 15), (10, 0), (7, 12), (255, 255)] {
             let instance = system.build_draw(&view(), &CellLight(block, sky)).opaque[0];
-            assert_eq!(
-                instance.center_light[3],
-                f32::from(block.min(15) | (sky.min(15) << 4))
-            );
-            assert_eq!(instance.axis_y[3], 1.0);
+            assert_eq!(instance.light(), block.min(15) | (sky.min(15) << 4));
+            assert!(instance.is_lit());
         }
     }
 

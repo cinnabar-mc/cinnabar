@@ -5,12 +5,14 @@
 
 use std::sync::Arc;
 
+use super::geometry::{self, Programs};
 use super::measure::Memo;
 use super::{LaidOut, LayoutEnv, Rect};
 use crate::anim::Inherited;
 use crate::emit::{DrawNode, RectOut, StateGate};
 use crate::input::{HitRegion, HitScope};
 use crate::state::ViewState;
+use crate::tree::ResolvedControl;
 
 #[cfg(test)]
 mod tests;
@@ -113,6 +115,8 @@ pub(super) struct Placements {
     pinned: Option<Memo<usize, ()>>,
     /// Each scroll view's role controls when a layout last opened it, by record key.
     scroll_roles: Memo<usize, [Option<usize>; 5]>,
+    /// The size and offset animations ungated layouts found, whether or not they kept records.
+    pub(super) programs: Programs,
     /// The last output's draws and hit regions, shared with it.
     draws: Retained<DrawNode>,
     hits: Retained<HitRegion>,
@@ -228,6 +232,7 @@ fn vacant_hit() -> HitRegion {
         input: crate::input::InputComponent::default(),
         modal_root: None,
         transform: None,
+        anim: None,
     }
 }
 
@@ -255,6 +260,7 @@ impl Placements {
             *self = Self {
                 view: Some((view, cull, layout)),
                 generation: self.generation,
+                programs: std::mem::take(&mut self.programs),
                 ..Self::default()
             };
         }
@@ -372,6 +378,29 @@ pub(crate) struct Output {
     pub(crate) root_panel: Option<RectOut>,
 }
 
+impl Output {
+    /// Decide the popup of each tooltip trigger. That compares controls a spliced or culled
+    /// layout may leave out, so a screen with a trigger is laid out again in full.
+    pub(super) fn place_popups(
+        &mut self,
+        root: &ResolvedControl,
+        root_size: [f64; 2],
+        env: &LayoutEnv,
+        state: &ViewState,
+        cache: &mut super::MeasureCache,
+    ) {
+        if self.hits.iter().all(|hit| hit.widget.tooltip.is_none()) {
+            return;
+        }
+        cache.enter(root);
+        let (whole, _) = super::lay_out(root, root_size, env, state, false, None);
+        cache.leave();
+        let mut hits = self.hits.to_vec();
+        crate::component::place_popups(&whole, &mut hits);
+        self.hits = hits.into();
+    }
+}
+
 /// Emit `root`'s draws, hit regions, cancel target and `root_panel`, splicing
 /// reused subtrees and recording every emitted control's spans. `gated` emits
 /// as [`crate::emit_gated`] does.
@@ -389,6 +418,7 @@ pub(super) fn output(
         draws: Vec::new(),
         hits: Vec::new(),
         order: 0,
+        trail: Vec::new(),
         gating: gated.then(Gating::default),
     };
     let (cancel, root_panel) = walk.node(root, ROOT, (0, 0), Some(&HitScope::default()), true);
@@ -418,6 +448,8 @@ struct Walk<'p, 'e, 'x> {
     draws: Vec<DrawNode>,
     hits: Vec<HitRegion>,
     order: usize,
+    /// Record keys from the root to the control being emitted.
+    trail: Vec<usize>,
     /// The gated emit's state, when it emits gated.
     gating: Option<Gating>,
 }
@@ -443,11 +475,13 @@ impl Walk<'_, '_, '_> {
         drawing: bool,
     ) -> (Option<String>, Option<RectOut>) {
         let start = (self.draws.len(), self.hits.len());
+        self.trail.push(address);
         let found = match &node.reused {
             Some(reused) => self.splice(reused),
             None if self.gating.is_some() => self.place_gated(node, scope, drawing),
             None => self.place(node, scope),
         };
+        self.trail.pop();
         if let Some(record) = self.placements.records.get_mut(&address) {
             record.seen = self.placements.generation;
             record.draws = (start.0 - parent.0, self.draws.len() - start.0);
@@ -465,6 +499,12 @@ impl Walk<'_, '_, '_> {
     ) -> (Option<String>, Option<RectOut>) {
         let start = (self.draws.len(), self.hits.len());
         let shows = scope.filter(|_| node.visible);
+        geometry::record(
+            &mut self.placements.programs,
+            &self.trail,
+            node.anim.as_deref(),
+            shows.is_some(),
+        );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
         if let Some((inner, opened)) = &inner {

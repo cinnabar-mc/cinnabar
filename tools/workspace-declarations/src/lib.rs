@@ -75,7 +75,7 @@ mod tests {
             "crates/assets/data/*",
             "crates/assets/src/lib.rs"
         ));
-        assert!(!wildcard_match("plan.md", "plan.md.bak"));
+        assert!(!wildcard_match("README.md", "README.md.bak"));
     }
 
     #[test]

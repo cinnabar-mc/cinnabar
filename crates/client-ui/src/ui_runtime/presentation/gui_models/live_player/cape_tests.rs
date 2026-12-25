@@ -109,6 +109,7 @@ pub(super) fn feed() -> client_world::LocalPlayerFeed {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,
@@ -130,17 +131,18 @@ fn presentation(catalog: &assets::RuntimeEntityAssets) -> UiPresentationRuntime 
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
     let encoded = assets::encode_icon_catalog(catalog.source_manifest_sha256(), &[], &[]).unwrap();
-    presentation.icon_catalog = Some(Arc::new(
+    presentation.images.icon_catalog = Some(Arc::new(
         assets::RuntimeIconCatalog::decode(&encoded).unwrap(),
     ));
-    presentation.icon_refs = Some(Box::new([]));
+    presentation.images.icon_refs = Some(Box::new([]));
     presentation
         .set_gui_models(&assets::RuntimeAssets::diagnostic(), catalog)
         .unwrap();
     presentation.set_player_preview_skin(None, Default::default());
-    presentation.player_preview_view = super::super::super::player_preview::PreviewView::Hud;
-    presentation.menu_preview_model.cape_key = Some("test-cape".into());
-    presentation.menu_artwork.refs.insert(
+    presentation.preview.player_preview_view =
+        super::super::super::player_preview::PreviewView::Hud;
+    presentation.preview.menu_preview_model.cape_key = Some("test-cape".into());
+    presentation.menu.menu_artwork.refs.insert(
         "test-cape".into(),
         ui::IconRef {
             color_mask: None,
@@ -391,8 +393,7 @@ fn raster_mesh(presentation: &UiPresentationRuntime, mesh: Arc<ui::UiMesh>) -> i
     )
     .unwrap();
     let models = super::super::hud_model::model_poses(
-        &presentation.gui_models.hud_model,
-        &presentation.gui_models.screen_model,
+        presentation.gui_models.skinned_models(),
         &draw,
         &nodes,
         1.,
