@@ -614,7 +614,7 @@ pub(in crate::chunk) fn submit_presented_frame_probe(
             .map(TransparentOrderedSnapshot::key),
         &witness_request,
         |key| {
-            transparent_runtime.direct_order_independent
+            transparent_runtime.view_entity.is_some()
                 && arena
                     .transparent_liquids
                     .get(key)

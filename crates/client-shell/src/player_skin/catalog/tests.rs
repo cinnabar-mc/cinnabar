@@ -1,54 +1,5 @@
 use {super::*, launcher::install_layout::InstallLayout};
 
-#[test]
-fn cosmetic_legacy_hat_preferences_migrate_and_survive_the_next_save() {
-    let layout = layout();
-    let fallback = LocalPlayerSkin::generated_default("fixture");
-    fs::create_dir_all(layout.skin_selection_file().parent().unwrap()).unwrap();
-    for legacy in ["bunny_ears", "crown"] {
-        fs::write(
-            layout.skin_selection_file(),
-            serde_json::json!({"selected_hat": legacy}).to_string(),
-        )
-        .unwrap();
-        let view = load(&layout, &fallback);
-        assert_eq!(
-            view.selected_cosmetics.get("head"),
-            Some(&Some(format!("cinnabar:{legacy}")))
-        );
-        save(&layout, &view).unwrap();
-        let saved: serde_json::Value =
-            serde_json::from_slice(&fs::read(layout.skin_selection_file()).unwrap()).unwrap();
-        assert_eq!(
-            saved["selected_cosmetics"]["head"],
-            format!("cinnabar:{legacy}")
-        );
-        assert!(saved.get("selected_hat").is_none());
-    }
-    for modern in [serde_json::Value::Null, serde_json::json!("cinnabar:crown")] {
-        fs::write(
-            layout.skin_selection_file(),
-            serde_json::json!({
-                "selected_hat": "bunny_ears", "selected_cosmetics": {"head": modern}
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let view = load(&layout, &fallback);
-        assert_eq!(
-            serde_json::to_value(&view.selected_cosmetics).unwrap()["head"],
-            modern
-        );
-    }
-    fs::write(
-        layout.skin_selection_file(),
-        r#"{"selected_hat":"unknown"}"#,
-    )
-    .unwrap();
-    assert!(load(&layout, &fallback).selected_cosmetics.is_empty());
-    fs::remove_dir_all(layout.user_data_root).unwrap();
-}
-
 pub(super) fn layout() -> InstallLayout {
     let mut layout = launcher::test_support::scratch("dressing-room-catalog");
     layout.resource_root = layout.user_data_root.join("runtime");

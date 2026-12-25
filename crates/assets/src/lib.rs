@@ -2,7 +2,6 @@ mod actor;
 mod atmosphere;
 mod audio;
 pub mod audio_category;
-mod audio_pcm;
 pub mod bamboo;
 pub mod banner;
 pub mod beacon;
@@ -91,11 +90,6 @@ pub use audio::{
     MAX_AUDIO_ALTERNATIVES_PER_DEFINITION, MAX_AUDIO_CARRIER_BYTES, MAX_AUDIO_CATEGORY_BYTES,
     MAX_AUDIO_DEFINITIONS, MAX_AUDIO_IDENTIFIER_BYTES, MAX_AUDIO_PATH_BYTES,
     MAX_AUDIO_SUBTITLE_BYTES, RuntimeAudioCatalog, encode_audio_catalog,
-};
-pub use audio_pcm::{
-    AudioPcmError, AudioPcmExpectedIdentity, AudioPcmMode, MAX_AUDIO_PCM_CARRIER_BYTES,
-    MAX_AUDIO_PCM_SOURCE_BYTES, RuntimeAudioPcm, encode_audio_pcm, reviewed_audio_pcm_identity,
-    validate_audio_pcm_catalog,
 };
 pub use biome::{
     BIOME_REGISTRY_MAGIC, BIOME_RULE_FLAG_GRASS_SHADED, BIOME_TINT_FLAG_SEASONAL_FOLIAGE,
@@ -201,21 +195,20 @@ pub use icon::{
     IconBlockSheet, IconEntry, IconSprite, MAX_ICON_BLOCK_SHEETS, MAX_ICON_CARRIER_BYTES,
     MAX_ICON_ENTRIES, MAX_ICON_KEY_BYTES, MAX_ICON_SIDE, MAX_ICON_SPRITES, RuntimeIconCatalog,
     SpawnEggAtlas, compose_block_item_sheet, encode_icon_catalog,
-    encode_icon_catalog_with_block_sheets, encode_icon_catalog_with_blocks,
-    encode_icon_catalog_with_gui_cube_sheets, encode_icon_catalog_with_sources, spawn_egg_atlas,
+    encode_icon_catalog_with_gui_cube_sheets, spawn_egg_atlas,
 };
 pub use item::{
-    BlockVisualId, ItemActionPhase, ItemDisplayScalar, ItemDisplayTransform, ItemIconRef,
-    ItemStackIdentity, ItemStackIdentityError, ItemTextureReference, ItemVisualAlias,
-    ItemVisualDefinition, ItemVisualDefinitionRoute, ItemVisualId, ItemVisualKey, ItemVisualRoute,
-    MAX_BLOCK_VISUALS, MAX_ITEM_IDENTIFIER_BYTES, MAX_ITEM_VISUAL_ALIASES, MAX_ITEM_VISUALS,
+    BlockVisualId, ItemDisplayScalar, ItemDisplayTransform, ItemIconRef, ItemStackIdentity,
+    ItemStackIdentityError, ItemTextureReference, ItemVisualAlias, ItemVisualDefinition,
+    ItemVisualDefinitionRoute, ItemVisualId, ItemVisualKey, ItemVisualRoute, MAX_BLOCK_VISUALS,
+    MAX_ITEM_IDENTIFIER_BYTES, MAX_ITEM_VISUAL_ALIASES, MAX_ITEM_VISUALS,
 };
 pub use lang::{
     LangCatalogError, LangEntry, MAX_LANG_CARRIER_BYTES, MAX_LANG_ENTRIES, MAX_LANG_KEY_BYTES,
     MAX_LANG_VALUE_BYTES, RuntimeLangCatalog, VANILLA_EN_US_LANG_SHA256, encode_lang_catalog,
     is_language_code,
 };
-pub use light_registry::{LightProperties, read_light_registry, read_light_registry_for_protocol};
+pub use light_registry::{LightProperties, read_light_registry_for_protocol};
 pub use model::{
     ANIMATION_FLAG_BLEND, Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS,
     BLOCK_VISUAL_VARIANT_MATERIAL_MASK, BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF,
@@ -253,8 +246,8 @@ pub use particle::{
 };
 pub use physics_registry::{
     BlockPhysicsFlags, BlockPhysicsRecord, PhysicsRegistry, SurfaceResponse,
-    encode_physics_registry, physics_registry_header_protocol, read_physics_registry,
-    read_physics_registry_for_protocol, read_physics_registry_seed_for_protocol,
+    encode_physics_registry, physics_registry_header_protocol, read_physics_registry_for_protocol,
+    read_physics_registry_seed_for_protocol,
 };
 pub use pinned_content::{
     active_content_registry_protocol, pinned_block_registry_bytes, pinned_block_sequential_id,

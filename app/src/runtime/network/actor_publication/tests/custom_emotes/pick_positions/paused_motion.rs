@@ -22,7 +22,7 @@ fn motion_world(
     world.init_resource::<LocomotionState>();
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(acceptance::AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(acceptance::AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<crate::acceptance::AcceptanceRun>();
     (schedule, world)

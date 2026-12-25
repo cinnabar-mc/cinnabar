@@ -264,6 +264,17 @@ fn fast_frames_do_not_format_and_slow_frames_are_rate_limited() {
     assert_eq!([frame.counts.hitches, frame.counts.hard_hitches], [3, 1]);
 }
 
+/// Dozens of microsecond stages would otherwise make up half of every line.
+#[test]
+fn slow_frame_lines_leave_out_negligible_stages() {
+    let mut samples = [0; STAGES];
+    samples[RuntimeStage::Audio as usize] = MIN_LISTED_NANOS - 1;
+    assert_eq!(stage_fields(samples), "none");
+    samples[RuntimeStage::Particles as usize] = MIN_LISTED_NANOS;
+    samples[RuntimeStage::WorldStream as usize] = 2_000_000;
+    assert_eq!(stage_fields(samples), "world_stream:2.000,particles:0.050");
+}
+
 /// Drives a 60 Hz recorder with explicit frame, main and stage times in milliseconds.
 struct Drive {
     recorder: SlowFrameRecorder,

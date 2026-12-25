@@ -109,7 +109,6 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
                 actor: ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: assets::EntityRenderMaterial::Default as u32,
                     raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },

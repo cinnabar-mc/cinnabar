@@ -698,12 +698,6 @@ impl MenuRuntime {
                 self.confirm_remove_shader_pack(index, revision)
             }
             MenuAction::SettingsShaders => self.activate_shaders_tab(),
-            MenuAction::ToggleRenderMode => {
-                if render_model::ENHANCED_RENDERING_ENABLED {
-                    self.renderer.render_mode = self.renderer.render_mode.toggled();
-                    self.renderer.render_mode_request = Some(self.renderer.render_mode);
-                }
-            }
             // The game menu opened from the death screen returns to it.
             MenuAction::PauseResume if self.death.death_shown => {
                 self.nav.navigation_focus = navigation::NavigationFocus::default();

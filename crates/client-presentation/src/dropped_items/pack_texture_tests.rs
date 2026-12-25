@@ -349,7 +349,7 @@ fn carried_fixture() -> (
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             assets.provenance().source_manifest_sha256,
             &[
                 assets::IconSprite {
@@ -365,6 +365,9 @@ fn carried_fixture() -> (
                 sprite: 0,
             }],
             &[assets::IconBlockSheet { visual, sprite: 1 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )

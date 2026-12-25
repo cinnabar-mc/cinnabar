@@ -106,7 +106,6 @@ impl WorldStream {
             authority,
             order: client_world::ingestion::OrderedCommitState::new(first_sequence),
             block_cracks: block_cracks::BlockCracks::default(),
-            block_entity_visuals: BlockEntityVisualDiagnostics::default(),
             mesh_inputs: MeshInputs {
                 classifier: BlockClassifier::new(air_network_id),
                 mesh_render_settings: ::meshing::MeshRenderSettings::default(),

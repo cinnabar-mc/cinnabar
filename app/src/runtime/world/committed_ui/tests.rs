@@ -32,13 +32,9 @@ use render_scene::ChunkUploadBudget;
 use semantic_input::Action;
 use std::sync::Arc;
 use {
-    crate::{
-        runtime::movement_evidence::MovementEvidenceEmitter,
-        semantic_controls::{
-            PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
-        },
+    crate::semantic_controls::{
+        PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
     },
-    acceptance::model_witness::ModelWitnessFileSource,
     client_interaction::movement::{
         LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
         MovementTicker, PhysicsCollisionRegistries,
@@ -119,8 +115,7 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         )))
         .insert_resource(menu)
         .insert_resource(network)
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<MovementTicker>()
         .init_resource::<LocalPhysicsController>()
         .init_resource::<LocalMovementEffectTimeline>()
@@ -132,7 +127,6 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         .init_resource::<LocalViewPose>()
         .init_resource::<LocalPlayerFrameCarrier>()
         .init_resource::<InteractionOriginSnapshot>()
-        .init_resource::<MovementEvidenceEmitter>()
         .init_resource::<ServerCameraInstructions>()
         .init_resource::<crate::session::SessionController>()
         .init_resource::<ClientBlobCacheOwner>()

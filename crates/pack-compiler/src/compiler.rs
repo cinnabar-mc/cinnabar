@@ -109,13 +109,6 @@ use visuals::{
 
 const MAX_VISUALS: usize = 65_536;
 
-/// Registry wire protocol whose stamped fallback inventory backs
-/// [`compile_pack`]. Library-level compilation without a header-derived
-/// protocol can only bind the pinned legacy inventory; production compiles
-/// pass the block registry's own protocol through
-/// [`compile_pack_with_biomes`].
-const LEGACY_REGISTRY_PROTOCOL: u32 = 1001;
-
 /// Complete placeholder identity embedded by library-level compilation. The
 /// `assetc compile` command overwrites this with the exact canonical manifest
 /// and registry input hashes before encoding; decode rejects incomplete
@@ -148,7 +141,7 @@ type CompiledVisuals = (
 type CompiledAnimations = (Box<[Animation]>, Box<[TextureRef]>);
 
 /// Compiles the cube-geometry subset of a bounded Bedrock resource pack
-/// against the legacy protocol-1001 fallback inventory.
+/// against the active protocol's fallback inventory.
 pub fn compile_pack(
     root: &Path,
     records: &[RegistryRecord],
@@ -159,14 +152,13 @@ pub fn compile_pack(
         records,
         light_properties,
         CompiledBiomeAssets::diagnostic(),
-        LEGACY_REGISTRY_PROTOCOL,
+        assets::active_content_registry_protocol(),
     )
     .map(|(compiled, _)| compiled)
 }
 
-/// Compiles the complete v3 block and biome asset set, consuming the
-/// provisional fallback inventory stamped for the block registry's own
-/// header-derived wire protocol.
+/// Compiles the complete v3 block and biome asset set. `registry_protocol` is the block
+/// registry's own wire protocol, which must be the one the fallback inventory serves.
 pub fn compile_pack_with_biomes(
     root: &Path,
     behavior_pack: &Path,

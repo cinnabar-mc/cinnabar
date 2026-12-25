@@ -28,10 +28,7 @@ pub(super) fn buttons(world: &mut World, buttons: Vec<u8>) {
 pub(super) fn interaction_app(mut world: World) -> App {
     world.init_resource::<bevy::ecs::schedule::Schedules>();
     #[cfg(feature = "acceptance")]
-    {
-        world.insert_resource(AcceptanceRun::new(None, None, false, false));
-        world.init_resource::<crate::runtime::movement_evidence::MovementEvidenceEmitter>();
-    }
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     world.init_resource::<crate::melee::MeleeTarget>();
     world.init_resource::<client_interaction::survival_mining::SurvivalMiningRuntime>();
     world.init_resource::<client_state::GameplayScreenControls>();

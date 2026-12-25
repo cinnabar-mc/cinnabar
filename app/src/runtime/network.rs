@@ -2,6 +2,8 @@ use crate::{
     game_session::{EndCause, EndingSession},
     runtime::world::AppWorldState,
 };
+#[cfg(feature = "acceptance")]
+use ::acceptance::AcceptanceRun;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Res, ResMut},
@@ -25,12 +27,6 @@ use render_scene::{
 };
 use session::NetworkControlEvent;
 use std::time::Duration;
-#[cfg(feature = "acceptance")]
-use {
-    crate::runtime::movement_evidence::MovementEvidenceEmitter,
-    acceptance::{AcceptanceRun, model_witness::ModelWitnessFileSource},
-    session_world::visibility::AppMetrics,
-};
 
 pub(crate) use pack_reload::{PackReload, reload_resource_packs};
 
@@ -41,8 +37,6 @@ pub(crate) struct NetworkLocalPlayerState<'w> {
     settings: ResMut<'w, CameraSettingsAuthority>,
     frame: ResMut<'w, LocalPlayerFrameCarrier>,
     interaction: ResMut<'w, InteractionOriginSnapshot>,
-    #[cfg(feature = "acceptance")]
-    evidence: ResMut<'w, MovementEvidenceEmitter>,
     authority: Res<'w, PhysicsAuthorityGate>,
     auto_fly: Res<'w, AutoFly>,
 }
@@ -60,9 +54,7 @@ pub(crate) fn receive_network_events(
     mut actor_artwork: Option<ResMut<render_scene::ActorArtworkResource>>,
     mut state: AppWorldState,
     #[cfg(feature = "acceptance")] mut acceptance: ResMut<AcceptanceRun>,
-    #[cfg(feature = "acceptance")] metrics: Res<AppMetrics>,
     acknowledgements: Res<ChunkUploadAcknowledgements>,
-    #[cfg(feature = "acceptance")] model_witness_source: Res<ModelWitnessFileSource>,
     publication: Res<PublicationController>,
     mut local_player: NetworkLocalPlayerState,
     profiler: Option<Res<RuntimeStageProfiler>>,
@@ -154,23 +146,15 @@ pub(crate) fn receive_network_events(
         &mut state.ui_runtime,
         #[cfg(feature = "acceptance")]
         &mut acceptance,
-        #[cfg(feature = "acceptance")]
-        &metrics,
-        #[cfg(feature = "acceptance")]
-        &model_witness_source,
     );
 }
 
-#[cfg(test)]
-mod actor_test_support;
 mod bootstrap;
 mod bootstrap_presentation;
 mod bootstrap_world;
 mod controls;
 pub(crate) mod equipment;
 mod world_ingress;
-#[cfg(test)]
-pub(crate) use actor_test_support::{actor_render_source, update_actor_render_scene};
 
 mod actor_geometry_budget;
 mod actor_publication;

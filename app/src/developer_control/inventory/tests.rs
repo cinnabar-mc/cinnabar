@@ -68,32 +68,39 @@ fn count(value: &Value) -> u64 {
     value["count"].as_u64().unwrap()
 }
 
+/// A presentation that drew the personal inventory, whose cells named clicks resolve against.
+fn drawn_inventory() -> UiPresentationRuntime {
+    client_ui::test_support::drawn_container(None, [1280, 720])
+}
+
 /// Opens like the inventory key, splits a stack and places one item, all predicted before the
 /// server answers, then closes like Escape.
 #[test]
 fn clicks_predict_through_the_player_click_path_without_waiting_for_the_server() {
     let (mut player, mut ui) = player_with_stone();
+    let presentation = drawn_inventory();
+    let drawn = Some(&presentation);
     let right = |slot| click(InventoryContainer::Inventory, slot, ClickButton::Right);
     assert_eq!(
-        click_cell(&mut player, &mut ui, None, right(9)).unwrap_err(),
+        click_cell(&mut player, &mut ui, drawn, right(9)).unwrap_err(),
         "no inventory screen is open; send inventory_open first"
     );
 
     open_screen(&mut player, &mut ui, None).unwrap();
     assert!(ui.inventory_open());
-    assert_eq!(report(&player, &ui, None, true)["ready"], false);
+    assert_eq!(report(&player, &ui, drawn, true)["ready"], false);
     assert!(
-        click_cell(&mut player, &mut ui, None, right(9))
+        click_cell(&mut player, &mut ui, drawn, right(9))
             .unwrap_err()
             .starts_with("the client refused the click")
     );
     assert!(flush(&mut player, &mut ui) > 0, "the open request leaves");
-    assert_eq!(report(&player, &ui, None, true)["ready"], true);
+    assert_eq!(report(&player, &ui, drawn, true)["ready"], true);
     open_screen(&mut player, &mut ui, None).unwrap();
     assert!(ui.inventory_open(), "opening an open screen keeps it open");
 
-    click_cell(&mut player, &mut ui, None, right(9)).unwrap();
-    click_cell(&mut player, &mut ui, None, right(10)).unwrap();
+    click_cell(&mut player, &mut ui, drawn, right(9)).unwrap();
+    click_cell(&mut player, &mut ui, drawn, right(10)).unwrap();
     let view = report(&player, &ui, None, true);
     assert_eq!(view["screen"], "inventory");
     assert_eq!(view["cursor"]["identifier"], STONE);
@@ -113,6 +120,37 @@ fn clicks_predict_through_the_player_click_path_without_waiting_for_the_server()
         close_screen(&mut player, &mut ui).unwrap_err(),
         "no inventory screen is open"
     );
+}
+
+/// An open screen takes no click before its first draw, so it is not ready until then.
+#[test]
+fn an_open_inventory_is_ready_from_its_first_draw() {
+    let (mut player, mut ui) = player_with_stone();
+    open_screen(&mut player, &mut ui, None).unwrap();
+    flush(&mut player, &mut ui);
+    let mut world = World::new();
+    world.insert_resource(client_state::PlayerRuntime(player));
+    world.insert_resource(UiRuntimeResource(ui));
+    world.insert_resource(UiPresentationResource(Box::new(
+        client_ui::test_support::undrawn_container(),
+    )));
+    assert_eq!(snapshot(&world)["ready"], false);
+    assert_eq!(
+        evaluate(&world, &Condition::InventoryReady).unwrap_err(),
+        "the inventory screen has not drawn yet"
+    );
+    world.resource_scope(|world, mut view: Mut<UiPresentationResource>| {
+        view.build(
+            world.resource::<client_state::PlayerRuntime>(),
+            world.resource::<UiRuntimeResource>(),
+            0,
+            [1280, 720],
+            ui::DpiScale::new(1.0).unwrap(),
+        )
+        .unwrap();
+    });
+    let ready = evaluate(&world, &Condition::InventoryReady).unwrap();
+    assert_eq!(ready["ready"], true);
 }
 
 /// Each container resolves to the cell the player's pointer would hit, and only cells the
@@ -171,6 +209,7 @@ fn cells_resolve_against_the_open_screen_layout() {
 
     open_screen(&mut player, &mut ui, None).unwrap();
     flush(&mut player, &mut ui);
+    let presentation = drawn_inventory();
     let left = |container, slot| click(container, slot, ClickButton::Left);
     for (container, slot, error) in [
         (
@@ -190,7 +229,13 @@ fn cells_resolve_against_the_open_screen_layout() {
         ),
     ] {
         assert_eq!(
-            click_cell(&mut player, &mut ui, None, left(container, slot)).unwrap_err(),
+            click_cell(
+                &mut player,
+                &mut ui,
+                Some(&presentation),
+                left(container, slot)
+            )
+            .unwrap_err(),
             error
         );
     }
@@ -359,13 +404,13 @@ fn a_focused_overlay_edit_box_gives_way_to_slot_clicks() {
     world.insert_resource(UiPresentationResource(Box::new(presentation)));
     assert!(inventory_takes_pointer(&world, &player, &ui));
     assert!(!escape_reaches_inventory(&world, &player, &ui));
-    let point = world
+    let (_, point) = world
         .resource::<UiPresentationResource>()
         .0
-        .inventory_screen_cells(InventoryScreen::of_runtime(&player, &ui))
+        .inventory_screen_cells()
         .into_iter()
         .find(|(hit, _)| *hit == InventoryCellHit::Player(9))
-        .and_then(|(_, point)| point);
+        .expect("the inventory draws slot nine");
     focus_mod_screens_at(&mut world, point);
     assert!(
         !world

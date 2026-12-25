@@ -113,7 +113,7 @@ head sensing therefore reaches the top of the cell, even though its rendered
 surface is lower. It does not accept secondary-layer water as the head material.
 
 PREG records store `(8 - depth) / 9` below depth eight and one otherwise
-(`tools/registrygen/physics.go::liquidHeight`). The shared
+(`crates/asset-compiler/src/registry_policy/movement.rs::liquid_height`). The shared
 `sim::sample_water_head` recovers that discrete level from the stored scalar and
 then performs the vanilla float comparison. The application passes its captured
 pose eye height; it no longer probes every water layer at a fixed standing eye.

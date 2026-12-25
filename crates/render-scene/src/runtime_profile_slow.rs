@@ -15,6 +15,8 @@ use web_time::Instant;
 const STAGES: usize = RuntimeStage::ALL.len();
 const SURFACE: usize = RuntimeStage::SurfacePreparation as usize;
 const LOG_INTERVAL: Duration = Duration::from_secs(1);
+/// Stages shorter than this cannot explain a slow frame, so its line leaves them out.
+const MIN_LISTED_NANOS: u64 = 50_000;
 /// Display rate assumed until the window reports its monitor.
 const DEFAULT_REFRESH_HZ: f64 = 60.0;
 /// Per-frame (p99) stage budgets at 120 Hz; other rates scale them by 120/H.
@@ -533,14 +535,15 @@ fn delta(totals: [u64; STAGES], baseline: [u64; STAGES]) -> [u64; STAGES] {
     std::array::from_fn(|index| totals[index].wrapping_sub(baseline[index]))
 }
 
-/// Lists the largest measured spans first; nested and concurrent spans are not additive.
+/// Lists the largest measured spans first, leaving out those under [`MIN_LISTED_NANOS`]; nested and
+/// concurrent spans are not additive.
 fn stage_fields(samples: [u64; STAGES]) -> String {
     let mut stages: [_; STAGES] =
         std::array::from_fn(|index| (RuntimeStage::ALL[index], samples[index]));
     stages.sort_unstable_by_key(|(_, nanos)| std::cmp::Reverse(*nanos));
     let mut line = String::new();
     for (stage, nanos) in stages {
-        if stage == RuntimeStage::MainFrame || nanos == 0 {
+        if stage == RuntimeStage::MainFrame || nanos < MIN_LISTED_NANOS {
             continue;
         }
         if !line.is_empty() {

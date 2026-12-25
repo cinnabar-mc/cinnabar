@@ -12,8 +12,11 @@ measurements.
 `$CARGO_HOME/build/cinnabar`, keyed by workspace path; `target` keeps only final artifacts. Never
 share a `build-dir` or `CARGO_TARGET_DIR` between worktrees: workspace crates hash the
 same in every checkout and freshness is mtime-based, so Cargo would reuse another
-worktree's stale crates. Remove a worktree's `target` after its work is integrated. Build test carriers into an isolated scratch directory so concurrent
-runs cannot overwrite each other's inputs. Stop only processes you started, by PID.
+worktree's stale crates. After a worktree's work is integrated, run `cargo clean` in it before
+`git worktree remove`: removing only the worktree or its `target` leaves its `build-dir`, often tens
+of gigabytes, behind. `cargo run -p devtool -- wt-gc` lists worktrees that are done. Build test
+carriers into an isolated scratch directory so concurrent runs cannot overwrite each other's inputs.
+Stop only processes you started, by PID.
 
 ## Compiler cache and linker
 
@@ -107,8 +110,8 @@ Crates with macOS or Windows code declare it in `Cargo.toml` as
 gate rejects missing and stale declarations. A Windows or macOS job runs when a changed
 crate declares that platform, a shader or workflow changes, or every test runs. It tests
 the affected crates that declare the platform, with only the client's library tests. Full
-runs catch platform-only breakage reached through another crate's API. Packaging,
-physics-bootstrap, and PowerShell-harness jobs run when their inputs change. The report-only
+runs catch platform-only breakage reached through another crate's API. Packaging and
+physics-bootstrap jobs run when their inputs change. The report-only
 [performance budgets](../benchmarks.md#performance-budgets) job runs when a budgeted crate is affected.
 
 The architecture gate takes `--base <rev>` to compare structural debt with the merge base:
@@ -118,13 +121,13 @@ run it with their base; elsewhere, pass `--base origin/main`. Only crates in `en
 in `tools/architecture/policy.toml` may reach Bevy or wgpu.
 
 Every push to `main` runs the full checks on Linux, so a failure names its merge. The full
-three-platform matrix runs on `main` every six hours and can be requested
-with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
+three-platform matrix runs on `main` every six hours, unless the commit already passed it or failed
+it twice, and can be requested with `gh workflow run ci.yml --ref <branch>`. It builds the Windows tests once and runs them in
 parallel shards from a nextest archive. `ci-cache.yml` checks
-hourly for commits on `main` whose Linux caches aren't saved yet, saves them right after the
-build, then tests them on Linux. It requests the full matrix only when inputs to the Windows and
-macOS caches changed since the last full run, even a failed one. Fix failing scheduled checks
-promptly.
+hourly for commits on `main` whose Linux caches aren't saved yet, then builds and saves only what
+the caches keep: the libraries tests link, not the test binaries. It requests the full matrix only
+when inputs to the Windows and macOS caches changed since the last full run, even a failed one. Fix
+failing scheduled checks promptly.
 
 ### Build caches
 
@@ -132,7 +135,8 @@ CI and packaging use `.github/actions/build-cache`. Rust caches keep workspace
 libraries, build-script outputs and fingerprints as well as dependencies, but not
 linked test and bin executables, their debug info or examples; Cargo relinks those.
 Jobs that save pass `cargo-messages`, the JSON messages of their builds, so units those
-builds no longer use are left out; a failed build keeps every unit. The save step logs the kept and left-out sizes by directory. The action hashes tracked inputs and restores
+builds no longer use are left out; a failed build keeps every unit. Git checkouts of revisions
+no lockfile pins are left out too. The save step logs the kept and left-out sizes by directory. The action hashes tracked inputs and restores
 old file and directory timestamps only for identical tracked contents and
 permissions, so fresh checkouts do not force recompilation. Changed inputs get
 fresh timestamps after restoration. A source change
