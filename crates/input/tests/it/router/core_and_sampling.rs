@@ -175,6 +175,35 @@ fn stick_look_is_routed_as_deflection_and_sensitivity_is_a_unit_option() {
     );
 }
 
+/// The right trigger attacks and the left trigger uses, as in Bedrock's default layout.
+#[test]
+fn default_triggers_attack_on_the_right_and_use_on_the_left() {
+    const LEFT_TRIGGER: usize = 4;
+    const RIGHT_TRIGGER: usize = 5;
+    for (trigger, held, idle) in [
+        (RIGHT_TRIGGER, Action::Attack, Action::Use),
+        (LEFT_TRIGGER, Action::Use, Action::Attack),
+    ] {
+        let mut axes = [0.0; 8];
+        axes[trigger] = 1.0;
+        let mut router = SemanticInputRouter::default();
+        router
+            .route(DeviceFrame {
+                controllers: vec![ControllerFrame {
+                    activity_sequence: 1,
+                    axes,
+                    ..ControllerFrame::default()
+                }],
+                ..DeviceFrame::default()
+            })
+            .unwrap();
+        let snapshot = router.finalize().unwrap();
+        assert!(snapshot.phases[held as usize].pressed, "{held:?}");
+        assert!(snapshot.phases[held as usize].held, "{held:?}");
+        assert_eq!(snapshot.phases[idle as usize], Default::default());
+    }
+}
+
 /// Mouse look reaches the camera in device counts whatever the sensitivity option says.
 #[test]
 fn mouse_look_is_routed_in_counts_and_sensitivity_is_a_unit_option() {
