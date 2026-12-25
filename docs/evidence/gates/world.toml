@@ -286,7 +286,7 @@ id = "world-publisher-retention"
 kind = "unverified"
 gate = "P2-CHUNK-PUBLICATION"
 paths = ["crates/chunk-pipeline/src/stream/residency.rs", "crates/chunk-pipeline/src/stream/cohort.rs"]
-summary = "Publisher membership and retention lack acceptance: edge columns, saved positions, partial columns and publisher moves far from the player are unmeasured."
+summary = "Publisher membership and retention lack acceptance: the saved chunk positions a server sends are discarded, and edge columns, partial columns and publisher moves far from the player are unmeasured."
 closes_when = "FIFO-committed announcements and epoch identity pass live acceptance, with raw-radius classification kept apart from confirmed player interest."
 
 [[gap]]

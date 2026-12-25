@@ -441,7 +441,7 @@ id = "actors-skin-fallback"
 kind = "unverified"
 gate = "P4.3-RIGS"
 paths = ["crates/actor-animation/src/skin.rs", "crates/assets/src/skin_geometry.rs"]
-summary = "Persona skins, animated faces and the fallback for an unloadable skin have no retail comparison."
+summary = "Persona skins, which draw the sender's assembled image instead of vanilla's own piece rebuild, animated faces and the fallback for an unloadable skin have no retail comparison."
 closes_when = "Each matches retail."
 
 [[gap]]

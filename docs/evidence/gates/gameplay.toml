@@ -508,6 +508,14 @@ summary = "Signed books send no XUID, and book photos are not supported."
 closes_when = "Both match a retail packet."
 
 [[gap]]
+id = "gameplay-recipe-panel-clicks"
+kind = "unverified"
+gate = "P5.5-INTERACTION-COMBAT-INVENTORY"
+paths = ["crates/client-ui/src/ui_runtime/interaction.rs", "crates/ui-screens/src/recipe_book.rs"]
+summary = "Whether a click on the recipe-book panel's background with a held stack drops it, as an outside click does, is unverified."
+closes_when = "The click matches a retail run."
+
+[[gap]]
 id = "gameplay-recipe-book-limits"
 kind = "provisional"
 gate = "P5.7-PARITY-PERF"

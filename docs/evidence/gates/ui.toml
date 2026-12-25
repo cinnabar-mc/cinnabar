@@ -360,7 +360,7 @@ id = "ui-engine-metrics"
 kind = "unverified"
 gate = "P5.1-UI"
 paths = ["crates/json-ui/src/layout.rs", "crates/client-ui/src/ui_runtime/presentation/forms/preview_renderer.rs"]
-summary = "The virtual UI scale, slider travel and value text, durability and tooltip placement and preview size are unmeasured."
+summary = "The virtual UI scale, slider travel and value text, Settings slider steps, durability and tooltip placement and preview size are unmeasured."
 closes_when = "Native measurements match."
 
 [[gap]]
