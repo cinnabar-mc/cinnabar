@@ -171,8 +171,9 @@ A rewrite changes only what is shown:
 
 The sender and text may each hold `MAX_CHAT_MESSAGE_BYTES`; longer rows pass through
 unchanged, and a longer replacement quarantines the mod. Each call has
-`CHAT_MESSAGE_HANDLER_CALL_FUEL`, and its result, including the unchanged sender, may hold
-`MAX_CHAT_MESSAGE_RESULT_BYTES`. That covers scanning and returning the longest row once.
+`CHAT_MESSAGE_HANDLER_CALL_FUEL`, enough for one simple scan of the longest text but not of an
+equally long sender too. Its result, including the unchanged sender, may hold
+`MAX_CHAT_MESSAGE_RESULT_BYTES`, so the longest row can always be returned.
 All handlers share `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` per frame, so rows late in a large burst
 can pass through. If a rewrite would push its packet over the chat history byte budget, the
 original is shown.

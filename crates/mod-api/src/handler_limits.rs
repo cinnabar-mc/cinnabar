@@ -11,7 +11,8 @@ pub const TOTAL_TELEPORT_HANDLER_FUEL: u64 = 400_000;
 pub const TOTAL_CHAT_SEND_HANDLER_FUEL: u64 = 400_000;
 /// Most UTF-8 bytes in each of a received chat row's sender and text, and in replacement text.
 pub const MAX_CHAT_MESSAGE_BYTES: usize = 8 * 1024;
-/// Guest fuel for one chat-message handler call, enough to scan the largest offered row.
+/// Guest fuel for one chat-message handler call: enough for one simple scan of the longest text,
+/// but not of an equally long sender too.
 pub const CHAT_MESSAGE_HANDLER_CALL_FUEL: u64 = 200_000;
 /// Most bytes one chat-message handler's returned context may hold: the largest sender and text,
 /// even re-encoded as UTF-16.
