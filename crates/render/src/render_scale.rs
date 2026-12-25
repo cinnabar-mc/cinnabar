@@ -5,6 +5,11 @@ use bevy::prelude::{Component, UVec2};
 #[derive(Component, Clone, Copy, Debug)]
 pub struct RenderScaleOutput(pub UVec2);
 
+/// Keeps the native UI target allocated and its pipelines compiled on a full-size view, so a
+/// later reduction reuses them; the UI keeps drawing into the view itself.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct RenderScaleReserve(pub UVec2);
+
 /// Selects RCAS sharpness in stops; `None` resolves EASU without sharpening.
 #[derive(bevy::prelude::Resource)]
 pub struct RenderScaleSharpen(pub Option<f32>);

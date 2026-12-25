@@ -1,4 +1,6 @@
-use client_presentation::camera::{CameraSettingsAuthority, ServerCameraView, motion_blur};
+use client_presentation::camera::{
+    CameraSettingsAuthority, PITCH_LIMIT, ServerCameraView, motion_blur,
+};
 use developer_control::camera::{Easing, Keyframe};
 use render_scene::CameraMotionBlur;
 use std::time::Duration;
@@ -37,6 +39,24 @@ fn realtime_routes_follow_real_time_across_a_clamped_game_frame() {
         32.
     );
     assert_eq!(app.world().resource::<ScriptedCamera>().elapsed, 2.);
+}
+
+/// Keyframes film at any pitch; only the player's own view is limited.
+#[test]
+fn scripted_camera_films_past_the_player_pitch_limit() {
+    let pitch = PITCH_LIMIT.to_degrees() + 30.0;
+    let path = CameraPath {
+        keyframes: vec![Keyframe {
+            pitch,
+            ..frame(0., 0.)
+        }],
+        easing: Easing::Linear,
+        looping: false,
+        hide_hand: false,
+    };
+    let (app, camera) = app(path);
+    let filmed = app.world().get::<Transform>(camera).unwrap().rotation;
+    assert!(filmed.abs_diff_eq(bedrock_camera_rotation(0.0, pitch), 1e-5));
 }
 
 /// The body is drawn while the path runs, but `perspective`, which feeds server-observable state such
@@ -240,7 +260,7 @@ fn scripted_pose_survives_late_actor_camera_effects() {
         cameras: Query<&mut Transform, With<FlyCamera>>,
     ) {
         actor_effects::apply_actor_damage_camera_rotation(
-            settings, hand, shake, None, server, None, 0.0, 0.0, cameras,
+            settings, hand, shake, None, None, server, None, 0.0, 0.0, cameras,
         );
     }
 

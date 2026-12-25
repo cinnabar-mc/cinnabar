@@ -25,6 +25,11 @@ pub fn load_async(
     Ok(receiver)
 }
 
+/// Whether an earlier join saved an ID under `root`.
+pub fn is_saved(root: &Path) -> bool {
+    root.join(FILE_NAME).exists()
+}
+
 /// Reuses a nonzero signed ID or saves a new full-width OS-random value before returning it.
 pub fn load(root: &Path) -> io::Result<ClientRandomId> {
     load_with_entropy(root, |bytes| {
@@ -125,7 +130,9 @@ mod tests {
     fn storage_survives_joins_and_reopened_launcher_owners() {
         let directory = tempfile::tempdir().unwrap();
         let first = layout(directory.path());
+        assert!(!is_saved(&first.user_data_root));
         let id = load(&first.user_data_root).unwrap();
+        assert!(is_saved(&first.user_data_root));
         assert_eq!(load(&first.user_data_root).unwrap(), id);
         assert_eq!(load(&layout(directory.path()).user_data_root).unwrap(), id);
         assert_ne!(id.get(), 0);

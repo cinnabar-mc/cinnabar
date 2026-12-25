@@ -49,8 +49,7 @@ fn check_stamped_echo(current_use: bool) {
     let (mut app, _) = fixture_app();
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             1,
@@ -109,8 +108,7 @@ fn check_stamped_echo(current_use: bool) {
     app.insert_resource(runtime);
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             2,
@@ -138,12 +136,7 @@ fn check_stamped_echo(current_use: bool) {
         .unwrap();
     app.update();
     assert!(app.world().resource::<FatalError>().0.is_none());
-    let stream = app
-        .world()
-        .resource::<ClientWorld>()
-        .stream
-        .as_ref()
-        .unwrap();
+    let stream = app.world().resource::<ClientWorld>().stream().unwrap();
     assert_eq!(stream.committed_sequence(), 2);
     assert_eq!(
         stream.authority().actor(42).unwrap().is_using_item(),

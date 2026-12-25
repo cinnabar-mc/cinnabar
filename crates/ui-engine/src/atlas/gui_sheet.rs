@@ -255,6 +255,7 @@ impl ServerAtlas {
             && self.has_direct_image(KEY)
             && !self.direct_image_failed(KEY)
             && self
+                .fallbacks
                 .gui_sheet_crops
                 .borrow()
                 .get(canonical)
@@ -268,7 +269,11 @@ impl ServerAtlas {
         };
         self.has_gui_hotbar_fallback(key)
             && !self.has_direct_image(key)
-            && (!self.gui_sheet_crops.borrow().contains_key(canonical)
+            && (!self
+                .fallbacks
+                .gui_sheet_crops
+                .borrow()
+                .contains_key(canonical)
                 || self
                     .pack
                     .as_ref()
@@ -278,10 +283,10 @@ impl ServerAtlas {
     /// Collects completed background `textures/gui/gui` slice crops so readiness and metadata
     /// invalidation publish cleanly.
     pub(super) fn collect_gui_sheet_slices(&mut self) -> bool {
-        let Some(decoded) = self.gui_sheet_slices.collect() else {
+        let Some(decoded) = self.fallbacks.gui_sheet_slices.collect() else {
             return false;
         };
-        store_hotbar_crops(self.gui_sheet_crops.get_mut(), decoded.as_ref());
+        store_hotbar_crops(self.fallbacks.gui_sheet_crops.get_mut(), decoded.as_ref());
         true
     }
 
@@ -291,17 +296,21 @@ impl ServerAtlas {
         if !self.has_gui_hotbar_fallback(key) {
             return None;
         }
-        if let Some(found) = self.gui_sheet_crops.borrow().get(canonical) {
+        if let Some(found) = self.fallbacks.gui_sheet_crops.borrow().get(canonical) {
             return found.clone();
         }
         let sheet = self.direct_image(KEY)?;
         if self.work.workers {
-            self.gui_sheet_slices.request(&sheet.bytes);
+            self.fallbacks.gui_sheet_slices.request(&sheet.bytes);
             return None;
         }
         let decoded = slice_sheet(&sheet.bytes, &AtomicBool::new(false));
-        store_hotbar_crops(&mut self.gui_sheet_crops.borrow_mut(), decoded.as_ref());
-        self.gui_sheet_crops
+        store_hotbar_crops(
+            &mut self.fallbacks.gui_sheet_crops.borrow_mut(),
+            decoded.as_ref(),
+        );
+        self.fallbacks
+            .gui_sheet_crops
             .borrow()
             .get(canonical)
             .cloned()

@@ -4,9 +4,8 @@ use super::*;
 use ui::mod_hud::{Anchor, Card};
 
 /// Opens one small card in a known GUI viewport through the shared backend.
-fn editor(autosave: bool) -> HudEditor {
+fn editor() -> HudEditor {
     let mut editor = HudEditor::new(&Hud {
-        autosave,
         cards: vec![Card {
             id: "fixture".into(),
             width: 100.,
@@ -36,7 +35,7 @@ fn collapsed_viewports(card: &Card) -> [[f64; 2]; 7] {
 
 #[test]
 fn anchored_completed_moves_and_nudges_keep_their_origin_and_legacy_results() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     for y in 0..3 {
         for x in 0..3 {
             let target = [63.25 + f64::from(x) * 300., 41.75 + f64::from(y) * 200.];
@@ -47,9 +46,7 @@ fn anchored_completed_moves_and_nudges_keep_their_origin_and_legacy_results() {
             for axis in 0..2 {
                 assert!((at[axis] - target[axis]).abs() < 0.001);
             }
-            editor.checkpoint();
-            let result = editor.result.take().unwrap();
-            result.validate().unwrap();
+            let result = editor.snapshot(true);
             let p = &result.placements[0];
             let restored = Card {
                 anchor: p.anchor,
@@ -74,12 +71,11 @@ fn anchored_completed_moves_and_nudges_keep_their_origin_and_legacy_results() {
     assert_eq!(editor.draft.cards[0].position, None);
     let after = cards::origin(&editor.draft.cards[0], editor.viewport);
     assert!((before[0] - after[0] - 1.).abs() < 0.001);
-    assert!(editor.result.take().unwrap().saved);
 }
 
 #[test]
 fn anchored_resize_retains_opposite_corner_and_saves_current_normalized_position() {
-    let mut editor = editor(true);
+    let mut editor = editor();
     editor.move_card(0, [650., 400.]);
     editor.anchor_card(0);
     let size = cards::dimensions(&editor.draft.cards[0]);
@@ -103,8 +99,8 @@ fn anchored_resize_retains_opposite_corner_and_saves_current_normalized_position
         assert!((after[axis] - before[axis]).abs() < 0.001);
         assert!((after[axis] + size[axis] - fixed[axis]).abs() < 0.001);
     }
-    editor.checkpoint();
-    let placement = &editor.result.as_ref().unwrap().placements[0];
+    let result = editor.snapshot(true);
+    let placement = &result.placements[0];
     assert_eq!(placement.anchor, Anchor::BottomRight);
     assert!(placement.scale > 1.);
     assert!(placement.position.is_some());
@@ -112,7 +108,7 @@ fn anchored_resize_retains_opposite_corner_and_saves_current_normalized_position
 
 #[test]
 fn anchored_snapshot_converts_untouched_legacy_input_without_mutating_the_draft() {
-    let mut editor = editor(false);
+    let mut editor = editor();
     editor.draft.cards[0].position = Some([0.9, 0.8]);
     let before = editor.draft.clone();
     let result = editor.snapshot(true);
@@ -138,7 +134,7 @@ fn anchored_snapshot_converts_untouched_legacy_input_without_mutating_the_draft(
 
 #[test]
 fn snapshot_preserves_explicit_positions_with_collapsed_travel() {
-    let mut editor = editor(false);
+    let mut editor = editor();
     let card = &mut editor.draft.cards[0];
     card.width = 280.;
     card.scale = 2.;
@@ -147,7 +143,6 @@ fn snapshot_preserves_explicit_positions_with_collapsed_travel() {
     for viewport in collapsed_viewports(&authored) {
         editor.viewport = viewport;
         let result = editor.snapshot(true);
-        result.validate().unwrap();
         let placement = &result.placements[0];
         assert_eq!(
             placement.position, authored.position,
@@ -167,7 +162,7 @@ fn snapshot_preserves_explicit_positions_with_collapsed_travel() {
 
 #[test]
 fn snapshot_preserves_clamped_anchors_and_reset_offsets() {
-    let mut editor = editor(false);
+    let mut editor = editor();
     for anchor in [Anchor::TopLeft, Anchor::Center, Anchor::BottomRight] {
         for offset in [[37., 41.], [-37., -41.]] {
             let card = &mut editor.draft.cards[0];
@@ -210,8 +205,8 @@ fn snapshot_preserves_clamped_anchors_and_reset_offsets() {
 }
 
 #[test]
-fn snapshot_preserves_untouched_cards_during_autosave_and_finish() {
-    let mut editor = editor(true);
+fn finishing_preserves_untouched_cards() {
+    let mut editor = editor();
     editor.viewport = [400., 4.];
     let card = &mut editor.draft.cards[0];
     card.width = 280.;
@@ -229,28 +224,22 @@ fn snapshot_preserves_untouched_cards_during_autosave_and_finish() {
             ..Default::default()
         },
     ]);
-    editor.committed = editor.draft.clone();
     editor.move_card(2, [100., 0.]);
     editor.anchor_card(2);
     editor.checkpoint();
-    let checkpoint = editor.result.take().unwrap();
     editor.finish(true);
-    for result in [checkpoint, editor.result.take().unwrap()] {
-        result.validate().unwrap();
-        assert_eq!(result.placements[0].position, Some([0.5, 0.75]));
-        assert_eq!(result.placements[1].anchor, Anchor::BottomRight);
-        assert_eq!(result.placements[1].offset, [37., 41.]);
-    }
+    let result = editor.result.take().unwrap();
+    assert_eq!(result.placements[0].position, Some([0.5, 0.75]));
+    assert_eq!(result.placements[1].anchor, Anchor::BottomRight);
+    assert_eq!(result.placements[1].offset, [37., 41.]);
 }
 
 #[test]
-fn anchored_wide_viewport_placements_remain_valid_guest_input() {
-    let mut editor = editor(false);
+fn anchored_wide_viewport_placements_remain_valid_drafts() {
+    let mut editor = editor();
     editor.viewport = [16000., 9000.];
     editor.move_card(0, [4000., 2200.]);
     editor.anchor_card(0);
-    let result = editor.snapshot(true);
-    result.validate().unwrap();
     editor.draft.validate().unwrap();
     for (actual, expected) in editor.draft.cards[0].offset.into_iter().zip([4000., 2200.]) {
         assert!((actual - expected).abs() < 0.001);
@@ -258,14 +247,13 @@ fn anchored_wide_viewport_placements_remain_valid_guest_input() {
 }
 
 #[test]
-fn anchored_reset_restores_captured_fallbacks_and_explicit_guest_defaults() {
-    let mut editor = editor(true);
+fn anchored_reset_restores_captured_fallbacks_and_explicit_defaults() {
+    let mut editor = editor();
     editor.move_card(0, [650., 450.]);
     editor.anchor_card(0);
     editor.checkpoint();
-    editor.result.take();
     editor.reset_layout();
-    let result = editor.result.take().unwrap();
+    let result = editor.snapshot(true);
     assert!(result.saved && result.reset);
     assert_eq!(result.placements[0].anchor, Anchor::TopLeft);
     assert_eq!(result.placements[0].offset, [0.; 2]);
@@ -279,12 +267,12 @@ fn anchored_reset_restores_captured_fallbacks_and_explicit_guest_defaults() {
     assert_eq!(card.offset, [13., -17.]);
     assert_eq!(card.scale, 0.75);
     assert_eq!(card.position, None);
-    editor.result.take().unwrap().validate().unwrap();
+    editor.draft.validate().unwrap();
 }
 
 /// Places a second visible card away from the viewport guides.
 fn snapping_editor() -> HudEditor {
-    let mut editor = editor(false);
+    let mut editor = editor();
     editor.draft.cards.push(Card {
         id: "neighbor".into(),
         width: 123.,
@@ -295,22 +283,12 @@ fn snapping_editor() -> HudEditor {
 }
 
 #[test]
-fn snapping_neighbor_edges_stacking_and_keep_out_use_gui_pixels() {
+fn snapping_neighbor_edges_and_stacking_use_gui_pixels() {
     let editor = snapping_editor();
     let size = cards::dimensions(&editor.draft.cards[0]);
     let neighbor = cards::dimensions(&editor.draft.cards[1]);
-    let find = |at, zones: &[[f64; 4]]| {
-        snapping::targets(
-            &editor.draft,
-            0,
-            at,
-            editor.viewport,
-            zones,
-            false,
-            &editor.hidden,
-        )
-    };
-    let edge = find([220., 100.], &[])[0].unwrap();
+    let find = |at| snapping::targets(&editor.draft, 0, at, editor.viewport, false);
+    let edge = find([220., 100.])[0].unwrap();
     assert_eq!((edge.at, edge.guide, edge.card), (217., 217., Some(1)));
     for (at, expected, guide) in [
         (173. - 8. - size[1] + 2., 173. - 8. - size[1], 173. - 8.),
@@ -320,7 +298,7 @@ fn snapping_neighbor_edges_stacking_and_keep_out_use_gui_pixels() {
             173. + neighbor[1] + 8.,
         ),
     ] {
-        let stack = find([230., at], &[])[1].unwrap();
+        let stack = find([230., at])[1].unwrap();
         assert_eq!(
             (stack.at, stack.guide, stack.card),
             (expected, guide, Some(1))
@@ -334,50 +312,25 @@ fn snapping_neighbor_edges_stacking_and_keep_out_use_gui_pixels() {
             for edge in [0., size[axis]] {
                 let mut at = [100., 100.];
                 at[axis] = guide - edge + 1.;
-                let snapped = find(at, &[])[axis].unwrap();
+                let snapped = find(at)[axis].unwrap();
                 assert_eq!((snapped.at, snapped.card), (guide - edge, Some(1)));
             }
         }
     }
-    let zone = find([502., 360.], &[[500., 350., 140., 80.]])[0].unwrap();
-    assert_eq!((zone.at, zone.guide, zone.card), (500., 500., None));
-    assert!(find([230., 260.], &[])[1].is_none());
+    assert!(find([230., 260.])[1].is_none());
 }
 
 #[test]
-fn snapping_nearest_wins_across_viewport_cards_and_keep_out() {
+fn snapping_nearest_wins_across_viewport_and_cards() {
     let mut editor = snapping_editor();
     editor.draft.cards[1].offset[0] = 446.;
-    for (x, zones, expected) in [
-        (446.5, vec![], 446.),
-        (449.5, vec![], 450.),
-        (447.8, vec![[448., 100., 60., 80.]], 448.),
-    ] {
-        let target = snapping::targets(
-            &editor.draft,
-            0,
-            [x, 250.],
-            editor.viewport,
-            &zones,
-            false,
-            &editor.hidden,
-        )[0]
-        .unwrap();
+    for (x, expected) in [(446.5, 446.), (449.5, 450.)] {
+        let target =
+            snapping::targets(&editor.draft, 0, [x, 250.], editor.viewport, false)[0].unwrap();
         assert_eq!(target.at, expected);
     }
     editor.draft.cards[1].offset[0] = 950.;
-    assert!(
-        snapping::targets(
-            &editor.draft,
-            0,
-            [849., 250.],
-            editor.viewport,
-            &[],
-            false,
-            &editor.hidden
-        )[0]
-        .is_none()
-    );
+    assert!(snapping::targets(&editor.draft, 0, [849., 250.], editor.viewport, false)[0].is_none());
 }
 
 #[test]
@@ -387,15 +340,7 @@ fn snapping_shift_bypasses_guides_and_grid_without_disabling_the_grid_setting() 
     editor.bypass_snap = true;
     let at = [219.25, 211.75];
     assert_eq!(
-        snapping::targets(
-            &editor.draft,
-            0,
-            at,
-            editor.viewport,
-            &[[220., 210., 30., 30.]],
-            true,
-            &editor.hidden,
-        ),
+        snapping::targets(&editor.draft, 0, at, editor.viewport, true),
         [None; 2]
     );
     editor.move_card(0, at);
@@ -481,9 +426,7 @@ fn snapping_candidate_search_allocates_nothing_during_steady_drag() {
                 0,
                 [f64::from(x), 160.],
                 editor.viewport,
-                &[[500., 350., 140., 80.]],
                 false,
-                &editor.hidden,
             ));
         }
     });

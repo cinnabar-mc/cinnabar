@@ -1,6 +1,7 @@
 //! Generic catalog clip playback on named articulated player skeletons.
 use super::{
-    ActorRigSnapshot, BoneTransform, RenderTextureLayer, RuntimeBone, SkinRenderLayer, geometry,
+    ActorRigSnapshot, BoneTransform, PresentationRevision, RenderTextureLayer, RuntimeBone,
+    SkinRenderLayer, geometry,
     pose::{compose_pose, compose_pose_with_targets, quat_multiply, rotate_vector},
 };
 use cosmetics::emotes::Item;
@@ -49,6 +50,8 @@ impl CustomEmotePose {
         original.current = &self.current;
         original.render = &self.render;
         original.skin_layers = &self.skin_layers;
+        // These poses, and an articulated body's bones, are not the stored rig's.
+        original.presentation_revision = PresentationRevision::default();
         if let Some(rig) = &self.articulated {
             original.skin_geometry = Some(&rig.geometry);
             original.skin_mesh = Some(&rig.mesh);

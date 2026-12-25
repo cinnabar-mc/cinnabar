@@ -2,13 +2,43 @@
 use glam::{Mat4, Quat, Vec3};
 use render_model::{ActorRigSubmission, RenderBoneTransform, hats};
 use sim::CollisionWorld;
-use std::sync::Arc;
+use std::{cell::RefCell, ops::ControlFlow, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct State {
     follower: hats::companion::Follower,
     pose: Arc<[RenderBoneTransform]>,
     lifetime: Option<(u64, i32, u64, u64)>,
+    scanned: sim::ColliderCache,
+}
+
+/// How far a terrain scan reaches past the query that needs it. Wider scans last a running
+/// companion longer, but every later query filters more colliders.
+const REACH: sim::Vec3 = sim::Vec3::new(1.5, 1.25, 1.5);
+
+/// The world as one companion queries it, through the terrain it already scanned.
+struct Nearby<'a> {
+    world: &'a sim::PaletteWorld<'a>,
+    scanned: RefCell<&'a mut sim::ColliderCache>,
+}
+
+impl CollisionWorld for Nearby<'_> {
+    fn collision_boxes(
+        &self,
+        query: sim::Aabb,
+    ) -> Result<sim::CollisionQuery<Vec<sim::Aabb>>, sim::WorldQueryError> {
+        self.world.collision_boxes(query)
+    }
+
+    fn visit_colliders(
+        &self,
+        query: sim::Aabb,
+        visitor: &mut dyn FnMut(sim::Aabb) -> ControlFlow<()>,
+    ) -> Result<(), sim::WorldQueryError> {
+        let mut scanned = self.scanned.borrow_mut();
+        self.world
+            .visit_colliders_cached(query, REACH, &mut scanned, visitor)
+    }
 }
 
 type Frame = ([[f32; 4]; 3], Arc<[RenderBoneTransform]>);
@@ -37,16 +67,13 @@ impl State {
         body: &ActorRigSubmission,
         _yaw: f32,
         seconds: f32,
-        stream: &chunk_pipeline::WorldStream,
-        collisions: &dyn crate::observations::CollisionLookup,
+        world: &sim::PaletteWorld<'_>,
     ) -> Option<Frame> {
         self.retain_owner(&body.input);
-        let world = sim::PaletteWorld::new(
-            stream.collision_store(),
-            collisions.registry(stream.network_id_mode()),
-            stream.current_dimension(),
-            Default::default(),
-        );
+        let world = Nearby {
+            world,
+            scanned: RefCell::new(&mut self.scanned),
+        };
         let model = hats::rig(item);
         let rig = model.companion()?;
         let owner = hats::cloth::placement(body.world_from_actor).transform_point3(Vec3::ZERO);
@@ -113,28 +140,35 @@ fn floor(world: &impl CollisionWorld, feet: Vec3, rise: f32, drop: f32) -> Optio
     let vector = |p: Vec3| sim::Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
     let min = feet - Vec3::new(RADIUS, drop + 0.01, RADIUS);
     let max = feet + Vec3::new(RADIUS, rise + HEIGHT + 0.01, RADIUS);
-    let boxes = world
-        .collision_boxes(sim::Aabb::new(vector(min), vector(max)))
-        .ok()?
-        .value;
-    let mut supports: Vec<_> = boxes
-        .iter()
-        .filter_map(|bounds| {
-            let y = bounds.max.y as f32;
-            (y <= feet.y + rise + 0.001 && y >= feet.y - drop - 0.001).then_some(y)
-        })
-        .collect();
-    supports.sort_by(|a, b| b.total_cmp(a));
-    supports.into_iter().find(|&y| {
+    let boxes = colliders(world, sim::Aabb::new(vector(min), vector(max)))?;
+    let mut below = f32::INFINITY;
+    loop {
+        let y = boxes
+            .iter()
+            .map(|bounds| bounds.max.y as f32)
+            .filter(|&y| y < below && y <= feet.y + rise + 0.001 && y >= feet.y - drop - 0.001)
+            .max_by(f32::total_cmp)?;
         let body = sim::Aabb::new(
             vector(Vec3::new(min.x, y + 0.001, min.z)),
             vector(Vec3::new(max.x, y + HEIGHT, max.z)),
         );
-        if boxes.iter().any(|bounds| bounds.intersects(body)) {
-            return false;
+        if !boxes.iter().any(|bounds| bounds.intersects(body)) {
+            return Some(y);
         }
-        true
-    })
+        below = y;
+    }
+}
+
+/// Collects the colliders meeting `query`, or nothing when its terrain is unavailable.
+fn colliders(world: &impl CollisionWorld, query: sim::Aabb) -> Option<Vec<sim::Aabb>> {
+    let mut found = Vec::new();
+    world
+        .visit_colliders(query, &mut |bounds| {
+            found.push(bounds);
+            ControlFlow::Continue(())
+        })
+        .ok()?;
+    Some(found)
 }
 
 #[cfg(test)]
@@ -159,18 +193,10 @@ fn clip_body_motion(
     sections: &[hats::companion::Clearance],
 ) -> Vec3 {
     let vector = |p: Vec3| sim::Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
-    let support = sim::Aabb::new(
-        vector(feet - Vec3::new(RADIUS, 0.0, RADIUS)),
-        vector(feet + Vec3::new(RADIUS, HEIGHT, RADIUS)),
-    );
     let mut bodies = collision_bodies(feet, yaw, sections);
     let movement = vector(delta);
-    let mut query = support;
-    for body in &bodies {
-        query.min = query.min.component_min(body.min);
-        query.max = query.max.component_max(body.max);
-    }
-    let Ok(boxes) = world.collision_boxes(query.swept(movement).grown(0.001)) else {
+    let query = enclosing(&bodies).swept(movement).grown(0.001);
+    let Some(boxes) = colliders(world, query) else {
         return Vec3::ZERO;
     };
     let mut result = sim::Vec3::ZERO;
@@ -181,7 +207,7 @@ fn clip_body_motion(
         let mut step = sim::Vec3::ZERO;
         step[axis] = movement[axis];
         for body in &bodies {
-            for bounds in &boxes.value {
+            for bounds in &boxes {
                 if body.intersects(*bounds) {
                     // Changed terrain may overlap an existing body. Permit bounded escape
                     // without increasing its intersection with any of the changed shapes.
@@ -221,16 +247,25 @@ fn collision_bodies(
         vector(feet - Vec3::new(RADIUS, 0.0, RADIUS)),
         vector(feet + Vec3::new(RADIUS, HEIGHT, RADIUS)),
     ));
+    let rotation = Quat::from_rotation_y(std::f32::consts::PI - yaw);
     for section in sections {
-        let centre = feet
-            + Quat::from_rotation_y(std::f32::consts::PI - yaw)
-                * Vec3::new(section.centre[0], 0.0, section.centre[1]);
+        let centre = feet + rotation * Vec3::new(section.centre[0], 0.0, section.centre[1]);
         bodies.push(sim::Aabb::new(
             vector(centre + Vec3::new(-section.radius, section.bottom, -section.radius)),
             vector(centre + Vec3::new(section.radius, section.top, section.radius)),
         ));
     }
     bodies
+}
+
+/// The smallest box around every body.
+fn enclosing(bodies: &[sim::Aabb]) -> sim::Aabb {
+    bodies.iter().skip(1).fold(bodies[0], |whole, body| {
+        sim::Aabb::new(
+            whole.min.component_min(body.min),
+            whole.max.component_max(body.max),
+        )
+    })
 }
 
 /// Rejects standing destinations where any body section is embedded in a block.
@@ -240,13 +275,26 @@ fn clear_body(
     yaw: f32,
     sections: &[hats::companion::Clearance],
 ) -> bool {
-    collision_bodies(feet, yaw, sections)
-        .into_iter()
-        .all(|body| {
-            world
-                .collision_boxes(body)
-                .is_ok_and(|boxes| !boxes.value.iter().any(|bounds| bounds.intersects(body)))
-        })
+    let bodies = collision_bodies(feet, yaw, sections);
+    let embeds = |query: sim::Aabb, bodies: &[sim::Aabb]| {
+        let mut embedded = false;
+        let scan = world.visit_colliders(query, &mut |bounds| {
+            embedded = bodies.iter().any(|body| bounds.intersects(*body));
+            if embedded {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+        scan.map(|()| embedded)
+    };
+    match embeds(enclosing(&bodies), &bodies) {
+        Ok(embedded) => !embedded,
+        // Terrain between the sections may be unavailable without touching any of them.
+        Err(_) => bodies
+            .iter()
+            .all(|body| embeds(*body, std::slice::from_ref(body)) == Ok(false)),
+    }
 }
 
 /// Samples the companion's own ground and upper body, identically in every perspective.

@@ -63,7 +63,7 @@ esac
 FAKE_GIT = '''#!/bin/bash
 [[ "$1" != rev-parse ]] || echo 0000000
 '''
-FAKE_CARGO = '''#!/bin/bash
+FAKE_SIGNER = '''#!/bin/bash
 set -eu
 # Rust tests cover envelope parsing; this fixture models the publisher's retained name output.
 IFS= read -r content < "${@: -1}" || [[ -n "$content" ]]
@@ -89,7 +89,7 @@ class ManifestPublishTests(unittest.TestCase):
         notes = self.root / "release-tools/packaging/release-notes.sh"
         notes.parent.mkdir(parents=True)
         notes.write_text("exit 0\n")
-        for name, script in [("gh", FAKE_GH), ("git", FAKE_GIT), ("cargo", FAKE_CARGO)]:
+        for name, script in [("gh", FAKE_GH), ("git", FAKE_GIT), ("release-manifest", FAKE_SIGNER)]:
             (self.root / name).write_text(script)
             (self.root / name).chmod(0o755)
         (self.root / "dist").mkdir()
@@ -101,7 +101,7 @@ class ManifestPublishTests(unittest.TestCase):
                    GITHUB_WORKSPACE=str(self.root), GITHUB_OUTPUT=str(self.root / "step-output"), RELEASE_CHANNEL=channel,
                    RELEASE_TAG=self.holder(channel).name, RELEASE_TRACK=release["track"], RELEASE_COMMIT="0" * 40,
                    UPDATE_MANIFEST=release["manifest"], UPDATE_MANIFEST_TAG=self.holder(channel).name,
-                   UPDATE_PAYLOAD_PREFIX=PREFIX)
+                   UPDATE_PAYLOAD_PREFIX=PREFIX, UPDATE_SIGNER=str(self.root / "release-manifest"))
         (self.root / "step-output").unlink(missing_ok=True)
         result = subprocess.run(["bash", "-eu", "-c", step(name)], cwd=self.root, env=env,
                                 capture_output=True, text=True)

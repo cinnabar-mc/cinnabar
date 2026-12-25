@@ -568,6 +568,9 @@ func (s *Account) WaitRejected(ctx context.Context) bool {
 	}
 }
 
+// Context ends when the account is signed out, rejected or shut down, as Close begins.
+func (s *Account) Context() context.Context { return s.ctx }
+
 // Close cancels account operations, waits for those already running, ends the PlayFab session and
 // refuses further calls.
 func (s *Account) Close() error {

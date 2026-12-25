@@ -18,59 +18,23 @@ mod source;
 mod symbols;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::{NATIVE_SDF_EM_PIXELS, NATIVE_SDF_MIN_PIXELS, compile_native_outline_rasters};
-pub use providers::compile_outline_font_with_fallback;
 const ATLAS_PADDING: u32 = 1;
 const FIXED_POINT_DENOMINATOR: i64 = 64;
 const REQUIRED_REPLACEMENT: char = '\u{fffd}';
-
-/// How a packed glyph's pen advance is derived.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GlyphAdvances {
-    /// Keep the outline font's own advance metrics. Correct for any font that
-    /// already carries proportional widths.
-    Source,
-    /// Shift each inked glyph flush against its pen origin and advance by its
-    /// inked width plus `gap_px`, the way Mojang's bitmap font is laid out.
-    ///
-    /// A blank glyph has no ink to measure, so `blank_advance_px` carries the
-    /// space width explicitly; `None` keeps the source advance. Zero-advance blanks stay zero. That matters for
-    /// a monospace source, where inheriting it leaves a space exactly as wide as
-    /// the widest letter once every inked glyph has been tightened.
-    ///
-    /// The ink-derived advance never exceeds the advance the font gave a glyph.
-    /// An explicit `blank_advance_px` is authoritative and is not clamped, since
-    /// a monospace source may legitimately need a space wider than its ink.
-    InkPlusGap {
-        gap_px: u32,
-        blank_advance_px: Option<u32>,
-    },
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutlineFontConfig {
     pub pixel_height: u32,
     pub atlas_side: u32,
     pub replacement_codepoint: char,
-    pub advances: GlyphAdvances,
     /// Optional advance for ordinary and non-breaking spaces in raster 1/64 pixels.
     pub space_advance_64: Option<i16>,
     /// Optional left-bearing adjustment for printable ASCII and its derived variants.
     pub ascii_bearing: Option<assets::carriers::AsciiBearing>,
     /// Derives missing regular, bold and italic Latin mathematical glyphs from source artwork.
     pub synthesize_mathematical_letters: bool,
-    /// Adds original symbol artwork when none of the outline providers map it.
+    /// Adds original symbol artwork when the outline does not map it.
     pub include_original_symbols: bool,
-}
-
-impl OutlineFontConfig {
-    /// Uses larger shelves for the complete fallback map while respecting the requested minimum.
-    pub const fn fallback_atlas_side(self) -> u32 {
-        if self.atlas_side < 2048 {
-            2048
-        } else {
-            self.atlas_side
-        }
-    }
 }
 
 impl Default for OutlineFontConfig {
@@ -80,7 +44,6 @@ impl Default for OutlineFontConfig {
             pixel_height: assets::FONT_RASTER_EM_PIXELS,
             atlas_side: 1_024,
             replacement_codepoint: REQUIRED_REPLACEMENT,
-            advances: GlyphAdvances::Source,
             space_advance_64: None,
             ascii_bearing: None,
             synthesize_mathematical_letters: false,
@@ -108,7 +71,7 @@ pub fn compile_outline_font(
     validate_config(source_bytes, source_manifest_sha256, config)?;
     let font = source::parse(source_path, source_bytes)?;
     complete::compile(
-        &[(source_path, source_bytes, &font)],
+        (source_path, source_bytes, &font),
         source_manifest_sha256,
         config,
     )
@@ -133,19 +96,6 @@ fn validate_config_minimum(
             path: "font/outline.ttf".into(),
         });
     }
-    if let GlyphAdvances::InkPlusGap {
-        gap_px,
-        blank_advance_px,
-    } = config.advances
-        && (gap_px == 0
-            || gap_px > config.pixel_height
-            || blank_advance_px
-                .is_some_and(|advance| advance == 0 || advance > config.pixel_height * 2))
-    {
-        return Err(invalid(
-            "outline font proportional advance configuration is outside its reviewed bounds",
-        ));
-    }
     if source_manifest_sha256 == [0; 32]
         || config.replacement_codepoint != REQUIRED_REPLACEMENT
         || config.space_advance_64.is_some_and(|advance| advance <= 0)
@@ -168,16 +118,14 @@ fn rasterize(
     font: &Font,
     codepoint: char,
     pixel_height: u32,
-    advances: GlyphAdvances,
 ) -> Result<RasterizedGlyph, FontCompileError> {
-    rasterize_checked(font, codepoint, pixel_height, advances, None)
+    rasterize_checked(font, codepoint, pixel_height, None)
 }
 
 fn rasterize_checked(
     font: &Font,
     codepoint: char,
     pixel_height: u32,
-    advances: GlyphAdvances,
     expected: Option<&fontdue::Metrics>,
 ) -> Result<RasterizedGlyph, FontCompileError> {
     let (metrics, bitmap) = font.rasterize(codepoint, pixel_height as f32);
@@ -195,10 +143,8 @@ fn rasterize_checked(
     }
     // fontdue reports the outline's raster bounds, which can carry a fully
     // transparent row or column when an edge lands exactly on a texel
-    // boundary. Trim to the inked extent so the atlas rect is tight and an
-    // ink-derived advance measures ink rather than raster padding.
+    // boundary. Trim to the inked extent so the atlas rect is tight.
     let trimmed = trim_to_ink(&bitmap, metrics.width, metrics.height);
-    let blank = trimmed.is_none();
     let (width, height, alpha, trim_x, trim_y) = match trimmed {
         None => (1, 1, vec![0].into_boxed_slice(), 0, 0),
         Some(ink) => (
@@ -217,43 +163,11 @@ fn rasterize_checked(
         // same amount, in this y-down bearing convention.
         .and_then(|bearing| bearing.checked_add(trim_y))
         .ok_or_else(|| metric_error(codepoint, "bearing_y"))?;
-    let source_advance_64 = fixed_advance(codepoint, metrics.advance_width)?;
-    // A blank glyph has no ink to measure, so its source advance is the only
-    // width available and stays authoritative in either mode.
-    let (bearing_x, advance_64) = match advances {
-        GlyphAdvances::InkPlusGap { gap_px, .. } if !blank => (
-            0,
-            i64::from(width)
-                .checked_add(i64::from(gap_px))
-                .and_then(|pixels| pixels.checked_mul(FIXED_POINT_DENOMINATOR))
-                .and_then(|advance| i16::try_from(advance).ok())
-                // Some fonts give accented, symbol, and arrow glyphs wider
-                // cells, and let a few bleed past their own advance. This pass
-                // only ever tightens: a glyph whose ink already fills its cell
-                // keeps the advance the font gave it rather than gaining the
-                // gap.
-                .map(|advance| advance.min(source_advance_64))
-                .ok_or_else(|| metric_error(codepoint, "advance"))?,
-        ),
-        GlyphAdvances::InkPlusGap {
-            blank_advance_px: Some(blank_advance_px),
-            ..
-        } if source_advance_64 > 0 => (
-            0,
-            i64::from(blank_advance_px)
-                .checked_mul(FIXED_POINT_DENOMINATOR)
-                .and_then(|advance| i16::try_from(advance).ok())
-                .ok_or_else(|| metric_error(codepoint, "advance"))?,
-        ),
-        GlyphAdvances::InkPlusGap { .. } | GlyphAdvances::Source => (
-            metrics
-                .xmin
-                .checked_add(trim_x)
-                .and_then(|bearing| i16::try_from(bearing).ok())
-                .ok_or_else(|| metric_error(codepoint, "bearing_x"))?,
-            source_advance_64,
-        ),
-    };
+    let bearing_x = metrics
+        .xmin
+        .checked_add(trim_x)
+        .and_then(|bearing| i16::try_from(bearing).ok())
+        .ok_or_else(|| metric_error(codepoint, "bearing_x"))?;
     Ok(RasterizedGlyph {
         codepoint,
         width,
@@ -262,7 +176,7 @@ fn rasterize_checked(
             bearing_x,
             i16::try_from(bearing_y).map_err(|_| metric_error(codepoint, "bearing_y"))?,
         ],
-        advance_64,
+        advance_64: fixed_advance(codepoint, metrics.advance_width)?,
         alpha,
     })
 }

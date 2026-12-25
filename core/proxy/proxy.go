@@ -66,6 +66,8 @@ type Config struct {
 	SessionTarget func(ctx context.Context, kind, value string) (string, error)
 	// Device, when set, is the install's device, claimed on every session login in place of the client's.
 	Device *device.Profile
+
+	relayDialer relayDialer // replaces the account's signaling service in tests
 }
 
 const maxInitialTransferHops = 8
@@ -97,8 +99,13 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	if transfers == nil {
 		transfers = new(TransferState)
 	}
+	// Cancelled with serveCtx, a running request closes its signaling while the sessions end.
+	relays := &accountRelays{lifetime: serveCtx, account: prepared.joinAccount, dial: cfg.relayDialer, logger: logger}
+	defer relays.Close()
+	relays.current() // so the first NetherNet join need not wait for the config
 	dial := func(ctx context.Context, address string) (*resolvedUpstreamTarget, error) {
-		return resolveUpstreamTarget(ctx, address, prepared.joinAccount(), logger, cfg.ServerTrust)
+		account, relay := relays.current()
+		return resolveUpstreamTarget(ctx, address, account, logger, cfg.ServerTrust, relay)
 	}
 	online := func(ctx context.Context) (*resolvedUpstreamTarget, error) {
 		return dial(ctx, cfg.Upstream)

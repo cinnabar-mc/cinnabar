@@ -71,7 +71,7 @@ fn previews_use_pack_armor_reuse_unchanged_pages_and_restore_base_on_removal() {
     };
     dress(&mut presentation);
     assert_eq!(
-        &presentation.player_preview_gear.armor[1]
+        &presentation.preview.player_preview_gear.armor[1]
             .as_ref()
             .unwrap()
             .rgba[..4],
@@ -84,16 +84,16 @@ fn previews_use_pack_armor_reuse_unchanged_pages_and_restore_base_on_removal() {
             .iter()
             .any(|batch| batch.texture_page == icon.page)
     );
-    let textures = Arc::clone(&presentation.textures);
+    let textures = Arc::clone(&presentation.images.textures);
     presentation.set_preview_pack_equipment(Some(pack));
     assert!(
-        Arc::ptr_eq(&textures, &presentation.textures),
+        Arc::ptr_eq(&textures, &presentation.images.textures),
         "unchanged catalogs must not rebuild or upload"
     );
     presentation.set_preview_pack_equipment(None);
     dress(&mut presentation);
     assert_eq!(
-        &presentation.player_preview_gear.armor[1]
+        &presentation.preview.player_preview_gear.armor[1]
             .as_ref()
             .unwrap()
             .rgba[..4],
@@ -119,11 +119,11 @@ fn pack_armor_dresses_the_doll_when_base_models_fill_the_atlas() {
     wear_chestplate(&mut presentation);
 
     let icon = presentation.gui_models.pack_equipment.region(1).unwrap();
-    let page = &presentation.textures.pages()[usize::from(icon.page)];
+    let page = &presentation.images.textures.pages()[usize::from(icon.page)];
     let start =
         (usize::from(icon.uv[1]) * page.dimensions()[0] as usize + usize::from(icon.uv[0])) * 4;
     assert_eq!(&page.pixels()[start..start + 4], &color);
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
 }
 
 #[test]
@@ -150,7 +150,9 @@ fn preview_armour_keeps_base_art_when_the_pack_has_only_secondary_artwork() {
     for gui_enabled in [false, true] {
         presentation.gui_models.enabled = gui_enabled;
         wear_chestplate(&mut presentation);
-        let texture = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+        let texture = presentation.preview.player_preview_gear.armor[1]
+            .as_ref()
+            .unwrap();
         assert!(Arc::ptr_eq(&texture.rgba, &base.textures()[0].rgba8));
         assert_eq!(&texture.rgba[..4], &[22, 33, 44, 255]);
     }
@@ -163,7 +165,7 @@ fn actor_flame_reclamation_leaves_session_armor_in_place() {
     let side = render_model::UI_MODEL_ATLAS_SIDE;
     let page =
         UiTexturePage::owned([side; 2], vec![255; (side * side * 4) as usize].into()).unwrap();
-    let first = (presentation.textures.dynamic_start() + MODEL_PAGE) as u16;
+    let first = (presentation.images.textures.dynamic_start() + MODEL_PAGE) as u16;
     presentation.gui_models.enabled = true;
     presentation.gui_models.sources.pages = vec![page; MODEL_PAGES - 1];
     presentation.gui_models.sources.required_pages = 1;
@@ -194,11 +196,11 @@ fn actor_flame_reclamation_leaves_session_armor_in_place() {
     presentation.set_gui_fire_texture(Some(&fire));
     let icon = presentation.gui_models.pack_equipment.region(1).unwrap();
     assert_eq!(icon.page, previous);
-    let page = &presentation.textures.pages()[usize::from(icon.page)];
+    let page = &presentation.images.textures.pages()[usize::from(icon.page)];
     let start =
         (usize::from(icon.uv[1]) * page.dimensions()[0] as usize + usize::from(icon.uv[0])) * 4;
     assert_eq!(&page.pixels()[start..start + 4], &color);
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
 }
 
 #[test]
@@ -208,7 +210,7 @@ fn session_armor_leaves_optional_models_and_flames_installed() {
     let side = render_model::UI_MODEL_ATLAS_SIDE;
     let page =
         UiTexturePage::owned([side; 2], vec![255; (side * side * 4) as usize].into()).unwrap();
-    let first = (presentation.textures.dynamic_start() + MODEL_PAGE) as u16;
+    let first = (presentation.images.textures.dynamic_start() + MODEL_PAGE) as u16;
     let optional = IconRef {
         color_mask: None,
         page: first + 1,
@@ -258,10 +260,10 @@ fn session_armor_leaves_optional_models_and_flames_installed() {
             color,
         ),
     ] {
-        let page = &presentation.textures.pages()[usize::from(icon.page)];
+        let page = &presentation.images.textures.pages()[usize::from(icon.page)];
         let width = page.dimensions()[0] as usize;
         let start = (usize::from(icon.uv[1]) * width + usize::from(icon.uv[0])) * 4;
         assert_eq!(&page.pixels()[start..start + 4], &expected);
     }
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
 }

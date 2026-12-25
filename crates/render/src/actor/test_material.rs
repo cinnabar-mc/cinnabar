@@ -23,6 +23,7 @@ pub(crate) struct TestMaterial {
     pub disable_overlay: bool,
     pub depth_always: bool,
     pub depth_equal: bool,
+    pub depth_less_equal: bool,
     pub disable_alpha_write: bool,
     pub disable_color_write: bool,
 }
@@ -42,6 +43,7 @@ impl Default for TestMaterial {
             disable_overlay: false,
             depth_always: false,
             depth_equal: false,
+            depth_less_equal: false,
             disable_alpha_write: false,
             disable_color_write: false,
         }
@@ -76,6 +78,7 @@ impl TestMaterial {
             disable_overlay: self.disable_overlay,
             depth_always: self.depth_always,
             depth_equal: self.depth_equal,
+            depth_less_equal: self.depth_less_equal,
             disable_alpha_write: self.disable_alpha_write,
             disable_color_write: self.disable_color_write,
             masked_multitexture: false,

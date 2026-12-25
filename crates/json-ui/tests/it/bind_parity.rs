@@ -123,6 +123,129 @@ fn visibility_changed_applies_on_transitions() {
     assert_eq!(get(&bound, "text"), Some(&json!("A")));
 }
 
+/// `child` in a panel the global `#shown` shows and hides.
+fn gated(child: ResolvedControl) -> ResolvedControl {
+    ctrl(
+        "gate",
+        "panel",
+        json!({ "bindings": [{ "binding_name": "#shown", "binding_name_override": "#visible" }] }),
+        vec![child],
+    )
+}
+
+fn gate_data(shown: bool, source: &str) -> DataSource {
+    let mut data = global("#source", text(source));
+    data.set_global("#shown", Scalar::Bool(shown));
+    data
+}
+
+// B18: a `visibility_changed` binding follows its ancestors' visibility too, so a reopened panel
+// takes the current values and one left open keeps those it opened with.
+#[test]
+fn visibility_changed_applies_when_an_ancestor_reopens() {
+    let label = seeded("visibility_changed", json!({}));
+    let nested = ctrl("inner", "panel", json!({}), vec![label.clone()]);
+    for child in [label, nested] {
+        let root = Arc::new(gated(child));
+        let mut state = BindState::new();
+        for (shown, source, expected) in [
+            (true, "A", Some("A")),
+            (true, "B", Some("A")),
+            (false, "C", None),
+            (true, "C", Some("C")),
+            (true, "D", Some("C")),
+            (false, "D", None),
+            (false, "E", None),
+            (true, "E", Some("E")),
+        ] {
+            let data = gate_data(shown, source);
+            let (bound, _) = bind_stateful(&root, &data, &EmptyLibrary, &mut state);
+            if let Some(expected) = expected {
+                assert_eq!(
+                    get(find(&bound, "label"), "text"),
+                    Some(&json!(expected)),
+                    "{source}"
+                );
+            }
+        }
+    }
+}
+
+// B18: a control hidden by its own flag stays hidden when its ancestor reopens.
+#[test]
+fn visibility_changed_ignores_ancestors_of_a_hidden_control() {
+    let root = Arc::new(gated(seeded(
+        "visibility_changed",
+        json!({ "visible": false }),
+    )));
+    let mut state = BindState::new();
+    for shown in [true, false, true] {
+        let data = gate_data(shown, "remote");
+        let (bound, _) = bind_stateful(&root, &data, &EmptyLibrary, &mut state);
+        if shown {
+            assert_eq!(get(find(&bound, "label"), "#out"), Some(&json!("seed")));
+        }
+    }
+}
+
+// B16/B17/B18: a view can name a control inside a hidden panel, whose visibility-scheduled
+// bindings wait until the panel shows.
+#[test]
+fn visibility_conditions_wait_for_hidden_ancestors() {
+    for condition in ["visible", "always_when_visible", "visibility_changed"] {
+        let reader = leaf(
+            "reader",
+            "label",
+            json!({ "text": "#copy", "bindings": [view("label", "#out", "#copy")] }),
+        );
+        let gate = gated(seeded(condition, json!({})));
+        let root = Arc::new(ctrl("root", "panel", json!({}), vec![gate, reader]));
+        let mut state = BindState::new();
+        for (shown, expected) in [(false, "seed"), (true, "remote")] {
+            let data = gate_data(shown, "remote");
+            let (bound, _) = bind_stateful(&root, &data, &EmptyLibrary, &mut state);
+            assert_eq!(
+                get(find(&bound, "reader"), "text"),
+                Some(&json!(expected)),
+                "{condition}, shown {shown}"
+            );
+        }
+    }
+}
+
+// B16/B17/B18: a form binds once, so a panel shown by a view of a control inside it must show that
+// control's current value at once. A view sharing a target with a global binding still wins.
+#[test]
+fn a_panel_shown_by_its_own_content_binds_it_in_one_pass() {
+    for condition in ["visible", "always_when_visible", "visibility_changed"] {
+        let label = leaf(
+            "label",
+            "label",
+            json!({
+                "text": "#out",
+                "property_bag": { "#out": "seed", "#ready": true, "#mine": "view" },
+                "bindings": [
+                    { "binding_name": "#source", "binding_name_override": "#out",
+                      "binding_condition": condition },
+                    { "binding_name": "#source", "binding_name_override": "#shared" },
+                    view("", "#mine", "#shared")
+                ]
+            }),
+        );
+        let panel = ctrl(
+            "panel",
+            "panel",
+            json!({ "visible": false, "bindings": [view("label", "#ready", "#visible")] }),
+            vec![label],
+        );
+        let root = ctrl("root", "panel", json!({}), vec![panel]);
+        let bound = bind(&root, &global("#source", text("fresh")), &EmptyLibrary);
+        let label = find(&bound, "label");
+        assert_eq!(get(label, "text"), Some(&json!("fresh")), "{condition}");
+        assert_eq!(get(label, "#shared"), Some(&json!("view")), "{condition}");
+    }
+}
+
 // B13: an unknown condition reads `none` and is reported.
 #[test]
 fn unknown_condition_falls_back_to_none() {

@@ -253,16 +253,21 @@ impl PackedModelDrawRef {
         }
     }
 
-    /// Restricts this face to one tile of a three-by-three block-face partition.
+    /// Restricts this face to a rectangle of its three-by-three block-face partition.
     #[must_use]
-    pub fn with_surface_tile(self, tile: u8, border: u8) -> Self {
-        assert!(u32::from(tile) < crate::surface::TILE_COUNT && (1..=127).contains(&border));
+    pub fn with_surface_patch(self, patch: crate::surface::Patch) -> Self {
+        let word = self.quad_index() | patch.pack();
+        assert_eq!(crate::surface::Patch::unpack(word), Some(patch));
         Self {
-            quad_index: (self.quad_index & crate::surface::QUAD_INDEX_MASK)
-                | (u32::from(tile) << crate::surface::TILE_SHIFT)
-                | (u32::from(border) << crate::surface::BORDER_SHIFT),
+            quad_index: word,
             ..self
         }
+    }
+
+    /// The face rectangle this draw is restricted to, if any.
+    #[must_use]
+    pub const fn surface_patch(self) -> Option<crate::surface::Patch> {
+        crate::surface::Patch::unpack(self.quad_index)
     }
 
     /// Template index without the optional face partition payload.
@@ -273,12 +278,8 @@ impl PackedModelDrawRef {
 
     /// Validates the optional partition payload without reading GPU data.
     #[must_use]
-    pub const fn valid_surface_tile(self) -> bool {
-        self.quad_index <= crate::surface::QUAD_INDEX_MASK
-            || (self.quad_index <= crate::surface::DRAW_WORD_MASK
-                && (self.quad_index >> crate::surface::BORDER_SHIFT) != 0
-                && ((self.quad_index >> crate::surface::TILE_SHIFT) & crate::surface::TILE_MASK)
-                    < crate::surface::TILE_COUNT)
+    pub const fn valid_surface_patch(self) -> bool {
+        self.quad_index <= crate::surface::QUAD_INDEX_MASK || self.surface_patch().is_some()
     }
 
     #[must_use]

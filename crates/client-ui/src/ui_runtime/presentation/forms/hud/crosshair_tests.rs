@@ -85,6 +85,7 @@ fn draw(engine: &FormEngine, visible: bool, blend: ui::UiBlendMode) -> (Vec<UiNo
                     hunger_update: None,
                     bounds: None,
                     effect_bounds: None,
+                    cursors: None,
                 }],
             },
         )
@@ -146,26 +147,7 @@ fn resource_pack_icons_sheet_replaces_the_crosshair() {
         )
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .unwrap();
-        let mut engine = engine(&[(role.source_path().into(), png)]);
-        if scale > 1 {
-            // Oversized artwork upgrades the bounded atlas preview to a full-size page.
-            engine
-                .textures
-                .set_full_res(std::collections::HashMap::from([(
-                    "textures/gui/icons".into(),
-                    ui::IconRef {
-                        color_mask: None,
-                        page: 4,
-                        uv: [
-                            0,
-                            0,
-                            (native_width * scale) as u16,
-                            (native_height * scale) as u16,
-                        ],
-                        glint: false,
-                    },
-                )]));
-        }
+        let engine = engine(&[(role.source_path().into(), png)]);
         let (nodes, px) = draw(&engine, true, ui::UiBlendMode::Invert);
         let node = nodes
             .iter()
@@ -174,9 +156,10 @@ fn resource_pack_icons_sheet_replaces_the_crosshair() {
         let UiVisual::InvertedSprite { texture_page, uv } = node.visual() else {
             unreachable!()
         };
+        let placed = engine.textures.lock().placement("textures/gui/icons");
         assert_eq!(
             *texture_page,
-            if scale == 1 { 3 } else { 4 },
+            3 + placed.expect("the sheet is resident").page,
             "pack icons sheet replaces the carrier crop"
         );
         let [_, _, width, height] = role.source_crop().unwrap();

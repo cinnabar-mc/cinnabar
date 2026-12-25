@@ -212,9 +212,7 @@ fn prepare_atmosphere_uniform(
     uploads: crate::upload_staging::FrameUploads,
 ) {
     let gpu = &mut *gpu;
-    let mask = assets
-        .skybox(crate::pack_skybox::dimension(*frame))
-        .map_or(0, assets::PackSkybox::face_mask);
+    let mask = crate::pack_skybox::face_mask(*frame, &assets);
     gpu.skybox_active = mask != 0 && settings.visible;
     let skybox = crate::pack_skybox::SkyboxUniform::new(*frame, *settings, mask);
     let (frame_changed, skybox_changed) = gpu.uploaded.as_ref().map_or((true, true), |old| {

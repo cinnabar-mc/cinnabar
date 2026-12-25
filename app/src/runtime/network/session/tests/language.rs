@@ -1,10 +1,10 @@
 use super::*;
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_ui::ui_runtime::UiRuntime;
 use pack_runtime::{BootstrapGenerationDisposition, classify_bootstrap_generation};
 use {
-    crate::runtime::network::resource_packs::install_server_language,
+    client_packs::resource_packs::install_server_language,
     client_runtime::{ingress::drain_network_controls, inventory::publish_bootstrap_inventory},
 };
 

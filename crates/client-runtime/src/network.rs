@@ -6,7 +6,7 @@ use bevy::ecs::schedule::ScheduleLabel;
 use bevy::prelude::{
     Deref, DerefMut, IntoScheduleConfigs, Query, Res, ResMut, Resource, Time, Update,
 };
-use bevy::render::view::ExtractedWindow;
+use bevy::render::view::window::{ExtractedWindow, acquire_deferred_swap_chains};
 use bevy::render::{
     Extract, ExtractSchedule, Render, RenderApp, RenderSystems, renderer::render_system,
 };
@@ -59,6 +59,15 @@ impl<P: Send + Sync + 'static> NetworkHandle<P> {
         let mut handle = Self::from(inner);
         handle.core_socket_dir = Some(socket_dir);
         handle
+    }
+
+    /// Whether a live session's worker exited and every control it sent has been taken.
+    /// An idle handle has no worker, though its channels are closed too.
+    pub fn worker_ended(&mut self) -> bool {
+        let live = self.core_socket_dir.is_some();
+        let controls = self.inner.control_events_mut();
+        // Closed first: a control sent before the close is then still counted.
+        live && controls.is_closed() && controls.is_empty()
     }
 
     /// Binds event processing to this session's captured diagnostic attempt.
@@ -181,6 +190,7 @@ pub(crate) fn trace_presented_frames(app: &mut App) {
                 Render,
                 finish_leave_preparation
                     .after(RenderSystems::Prepare)
+                    .before(acquire_deferred_swap_chains)
                     .before(RenderSystems::Render),
             )
             .add_systems(

@@ -9,7 +9,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// traceRoundTripInterval spaces RakNet RTT samples in the trace.
+// traceRoundTripInterval spaces ICE RTT samples in the trace.
 const traceRoundTripInterval = time.Second
 
 // relayTrace times one relay direction's batches; nil when tracing is off.

@@ -1,5 +1,5 @@
-//! What a press on a container screen addresses, shared by the engine-drawn screens, the
-//! Java-styled fallback and the client's inventory input.
+//! What a press on a container screen addresses, shared by the engine-drawn screens and the
+//! client's inventory input.
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum InventoryCellHit {

@@ -17,7 +17,8 @@ use simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION;
 
 pub const MAX_RUNTIME_BONES_PER_RIG: usize = assets::MAX_ENTITY_GEOMETRY_BONES;
 const ANIMATION_TICK_SECONDS: f32 = ACTOR_TICK_DURATION.as_secs_f32();
-pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize = 8;
+pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize =
+    assets::entity::MAX_CONTROLLER_TRANSITIONS_PER_TICK;
 /// Ordinary actor allowance; large authored scripts reserve additional operations.
 pub const MAX_MOLANG_OPS_PER_ACTOR_TICK: usize = 4_096;
 pub const MAX_MOLANG_OPS_PER_WORLD_TICK: usize = 262_144;
@@ -40,6 +41,8 @@ pub use catalog::ActorAnimationCatalog;
 
 mod actor;
 pub use actor::{AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
+mod fire;
+pub use fire::{FIRE_FADE_TICKS, default_on_fire_color};
 pub mod consumables;
 mod properties;
 mod rig_plans;
@@ -49,14 +52,15 @@ pub use head_rotation::HeadRotation;
 mod rig;
 pub use rig::{
     ActorAnimationStats, ActorLifetimeId, ActorRigSnapshot, BoneTransform, EntityRigId, HandPhase,
-    ItemAnimationState, LocalSwingProgress, PresentationRevision,
+    ItemAnimationState, LocalSwingProgress, OwnerBoneNames, PresentationRevision,
 };
 mod rig_map;
 use rig_map::RigMap;
 mod state;
 use state::{
     ActorRigState, ActorTickInput, AttachableRootFrame, ControllerState, EvalBudget, EvalError,
-    EvaluatedState, OperandStack, RuntimeBone, molang_tick_budget,
+    EvaluatedState, EvaluationPass, OperandStack, RuntimeBone, evaluations_budget,
+    molang_tick_budget,
 };
 mod store;
 pub use store::ActorAnimationStore;
@@ -66,6 +70,8 @@ mod attachable;
 mod boat;
 mod cape;
 pub use cape::CapePreparationQueue;
+mod clip_events;
+pub use clip_events::ActorClipEffects;
 mod clock;
 pub mod custom_emotes;
 pub use custom_emotes::{CustomEmotePose, sample_custom_emote};
@@ -83,18 +89,20 @@ pub use java::{JavaHeldItem, JavaMotion, java_mounted_body_yaw, java_walked_dist
 mod motion;
 mod particles;
 mod pose;
-pub use particles::{ActorParticleController, ActorParticleQueries};
+pub use particles::{ActorParticleController, ActorParticleQueries, ActorQueryArgument};
 mod query;
 mod render;
 mod render_frame;
-pub use render_frame::{ActorRenderFrame, ActorRenderLayers};
+pub use render_frame::{ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork};
 mod brandish;
 mod brush;
 mod replay;
 mod server_animation;
 mod shulker;
 pub use server_animation::ServerAnimationCompiler;
+pub use shulker::{advance_shulker_peek, shulker_lid_opening};
 mod schedule;
+pub use schedule::MAX_HELPERS;
 mod skin;
 mod skin_layers;
 mod skin_preparation;

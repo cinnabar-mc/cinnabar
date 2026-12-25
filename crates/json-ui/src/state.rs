@@ -78,6 +78,17 @@ impl ViewState {
             && self.drags == other.drags
     }
 
+    /// Whether `other` draws the same: its layout inputs, control states and component writes
+    /// match. An edit box's running blink counts only once it flips the caret.
+    pub fn same_drawing(&self, other: &ViewState) -> bool {
+        self.same_layout(other)
+            && self.hovered == other.hovered
+            && self.pressed == other.pressed
+            && self.focused == other.focused
+            && self.focus_memory.held == other.focus_memory.held
+            && self.components.same_bindings(&other.components)
+    }
+
     /// The parts of this state layout reads (see [`ViewState::same_layout`]).
     pub fn layout_part(&self) -> ViewState {
         ViewState {
@@ -314,21 +325,4 @@ pub struct LayoutReport {
     /// Each grid holding placeholder cells, by its bind key: the collection indices of the
     /// cells laid out in view, which [`crate::BindState::show_grid_cells`] has bound next.
     pub grid_cells: BTreeMap<u64, std::ops::Range<usize>>,
-}
-
-impl LayoutReport {
-    /// Each scroll view's published values by control name, for the data
-    /// source's `view` binding lookups ([`crate::DataSource::set_control_values`]).
-    pub fn scroll_feedback(&self) -> BTreeMap<String, BTreeMap<String, Scalar>> {
-        self.scrolls
-            .iter()
-            .map(|(key, metrics)| (control_name(key).to_owned(), metrics.feedback()))
-            .collect()
-    }
-}
-
-/// The instance name at the end of a layout key, less any `[index]`.
-fn control_name(key: &str) -> &str {
-    let last = key.rsplit('/').next().unwrap_or(key);
-    last.split('[').next().unwrap_or(last)
 }

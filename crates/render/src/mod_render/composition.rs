@@ -174,8 +174,7 @@ pub(super) fn install_graph(world: &mut World) {
                     .after(Core3dSystems::PostProcess)
                     .after(MaskLabel)
                     .after(super::ModPassLabel)
-                    .before(crate::ui_render::UiOverlayLabel)
-                    .before(crate::ui_render::overlay::UiOverlayPostLabel),
+                    .before(crate::ui_render::UiOverlayLabel),
             );
         })
         .is_ok()

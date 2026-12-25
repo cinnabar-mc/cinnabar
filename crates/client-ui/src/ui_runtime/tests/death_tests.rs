@@ -145,3 +145,26 @@ fn actor_health_projection_cannot_reorder_committed_life_transitions() {
     runtime.publish_local_actor_health(Some(&actor));
     assert_eq!(runtime.local_player_alive(), Some(true));
 }
+
+/// The damage countdown runs for twenty ticks after a hit, and most fights never let it end: only
+/// the ticks its flash starts or stops on may report a change.
+#[test]
+fn a_damage_countdown_reports_only_its_flash() {
+    let mut actor = healthy_actor_snapshot();
+    let mut runtime = UiRuntime::new(1);
+    runtime.publish_local_actor_health(Some(&actor));
+    let (mut flashing, mut reported) = (false, 0);
+    for remaining_ticks in (0..=20).rev() {
+        actor.status.damage = client_world::ActorDamageState {
+            previous_health: 20.0,
+            remaining_ticks,
+        };
+        let changed = runtime.publish_local_actor_health(Some(&actor));
+        let flashes = actor.status.damage.flash_active();
+        assert_eq!(changed, flashes != flashing, "{remaining_ticks} ticks left");
+        assert_eq!(runtime.local_actor_damage(), Some(actor.status.damage));
+        flashing = flashes;
+        reported += usize::from(changed);
+    }
+    assert_eq!(reported, 4, "two flashes");
+}

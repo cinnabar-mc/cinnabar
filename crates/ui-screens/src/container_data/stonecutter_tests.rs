@@ -104,8 +104,8 @@ fn stonecutter_options_with_different_custom_names_hover_with_their_own_name() {
     assert_eq!(
         hovers,
         [
-            Scalar::Text("Ruby".to_owned()),
-            Scalar::Text("Sapphire".to_owned())
+            Scalar::Text("§o§fRuby§r§r§r".to_owned()),
+            Scalar::Text("§o§fSapphire§r§r§r".to_owned())
         ]
     );
 }

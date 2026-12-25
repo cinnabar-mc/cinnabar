@@ -115,7 +115,7 @@ impl CommittedGameplayState<'_> {
             movement_received,
             underwater,
             lava,
-            air_drag_modifier,
+            modifiers,
             tick,
         } = control
         {
@@ -130,6 +130,7 @@ impl CommittedGameplayState<'_> {
                     .speed
                     .apply(self.session_generation, sequence, dimension, attribute)
                 && self.movement.physics_is_authorized()
+                && let Some(attribute) = self.speed.attribute()
                 && let Some((edited, speed)) = self.physics.retime_movement_speed(tick, attribute)
             {
                 self.speed.adopt_recorded_speed(speed);
@@ -148,9 +149,8 @@ impl CommittedGameplayState<'_> {
             {
                 rewind = Some(rewind.map_or(edited, |earlier: u64| earlier.min(edited)));
             }
-            if let Some(current) = air_drag_modifier
-                && self.movement.physics_is_authorized()
-                && let Some(edited) = self.physics.retime_air_drag_modifier(tick, current)
+            if self.movement.physics_is_authorized()
+                && let Some(edited) = self.physics.retime_movement_modifiers(tick, modifiers)
             {
                 rewind = Some(rewind.map_or(edited, |earlier: u64| earlier.min(edited)));
             }
@@ -220,16 +220,14 @@ impl CommittedGameplayState<'_> {
             ..
         } = control
         {
-            // Prediction restarts from the corrected boat and the rider snaps to its seat at
-            // the local tick, discarding stale inputs as a teleport does. A snap resets the
-            // local frame and camera history like any other correction.
             if !self.movement.physics_is_authorized() {
                 return ControlDisposition::Handled;
             }
             let previous = self.physics.network_position();
-            let Some(seat) = self
-                .physics
-                .correct_vehicle(&movement::vehicle::VehicleCorrection {
+            let Some(corrected) = movement::reconcile_vehicle_correction(
+                self.movement,
+                self.physics,
+                &movement::vehicle::VehicleCorrection {
                     runtime_id: vehicle_runtime_id,
                     revision: vehicle_revision,
                     tick: correction.tick,
@@ -238,24 +236,13 @@ impl CommittedGameplayState<'_> {
                     rotation: [correction.pitch, correction.yaw],
                     angular_velocity: correction.vehicle_angular_velocity,
                     on_ground: correction.on_ground,
-                })
-            else {
+                },
+                world,
+            ) else {
                 return ControlDisposition::Handled;
             };
-            let position = [seat[0], seat[1] + protocol::PLAYER_NETWORK_OFFSET, seat[2]];
-            return match movement::reconcile_physics_anchor(
-                self.movement,
-                self.physics,
-                movement::PhysicsAnchor {
-                    network_position: position,
-                    tick: correction.tick,
-                    on_ground: false,
-                    velocity: Some([0.0; 3]),
-                },
-                movement::PhysicsCorrectionMode::Snap,
-                world,
-            ) {
-                Ok(outcome) => {
+            return match corrected {
+                Ok((outcome, position)) => {
                     observe(ControlObservation::Correction {
                         outcome,
                         previous: previous.unwrap_or(position),
@@ -310,6 +297,13 @@ impl CommittedGameplayState<'_> {
             }
             return disposition;
         }
+        if let CommittedControlEvent::LocalActorMove {
+            movement, resolved, ..
+        } = control
+            && self.ease_actor_move(&movement, resolved.position, world)
+        {
+            return ControlDisposition::Aim;
+        }
         observe(ControlObservation::BeforeSpatial(control));
         let reset = match &control {
             CommittedControlEvent::PlayerMovementCorrection {
@@ -361,6 +355,7 @@ impl CommittedGameplayState<'_> {
             }
             CommittedControlEvent::MovePlayer {
                 movement: correction,
+                riding_actor_resolved,
                 resolved,
                 ..
             } => {
@@ -371,8 +366,7 @@ impl CommittedGameplayState<'_> {
                 };
                 if self.movement.physics_is_authorized() {
                     let previous = self.physics.network_position().unwrap_or(resolved.position);
-                    // A teleport rewinds when nearby and retained, else snaps. Another
-                    // unmarked MovePlayer that cannot ease is classified like a correction
+                    // An unmarked Normal move that cannot ease is classified like a correction
                     // (Cinnabar policy). HandledTeleport arms on the teleport path only.
                     let outcome = if correction.teleported {
                         self.movement
@@ -385,6 +379,19 @@ impl CommittedGameplayState<'_> {
                             self.physics.sample_at(tick),
                         );
                         movement::reconcile_move_player_teleport(
+                            self.movement,
+                            self.physics,
+                            resolved.position,
+                            tick,
+                            correction.on_ground,
+                            world,
+                        )
+                        .ok()
+                    } else if correction.mode == protocol::MovePlayerMode::Reset
+                        && !riding_actor_resolved
+                    {
+                        self.movement.note_unmarked_local_move_player();
+                        movement::reconcile_move_player_reset(
                             self.movement,
                             self.physics,
                             resolved.position,
@@ -555,6 +562,34 @@ impl CommittedGameplayState<'_> {
         ControlDisposition::Spatial(reset)
     }
 
+    /// Eases toward a marked actor move, returning `false` for one that must be placed: a
+    /// teleport of at least half a block, or a target in unloaded terrain.
+    fn ease_actor_move(
+        &mut self,
+        movement: &protocol::ActorMoveEvent,
+        position: [f32; 3],
+        world: &impl CollisionWorld,
+    ) -> bool {
+        const PLACED_TELEPORT_DISTANCE_SQUARED: f32 = 0.25;
+        if !self.movement.physics_is_authorized() || !self.physics.is_active() {
+            return false;
+        }
+        let Some(current) = self.physics.network_position() else {
+            return false;
+        };
+        if movement.teleported {
+            let [x, y, z]: [f32; 3] = std::array::from_fn(|axis| position[axis] - current[axis]);
+            if z * z + (x * x + y * y) >= PLACED_TELEPORT_DISTANCE_SQUARED {
+                return false;
+            }
+        }
+        let on_ground = movement
+            .on_ground
+            .unwrap_or_else(|| self.physics.state().is_some_and(|state| state.on_ground));
+        self.physics
+            .start_server_movement_lerp(position, on_ground, movement.interpolation, world)
+    }
+
     /// Keeps the position on rotation-only moves, eases resident Normal targets and places
     /// unloaded targets without replacing an ease.
     fn apply_in_place_move_player(
@@ -567,6 +602,7 @@ impl CommittedGameplayState<'_> {
         if movement.mode.is_rotation_only() {
             self.movement.note_unmarked_local_move_player();
             if !riding_actor_resolved && self.movement.physics_is_authorized() {
+                self.physics.adopt_server_move_offset(position);
                 self.physics.apply_server_ground(movement.on_ground);
             }
             return Some(ControlDisposition::Aim);
@@ -581,10 +617,13 @@ impl CommittedGameplayState<'_> {
             return None;
         }
         self.movement.note_unmarked_local_move_player();
-        if self
-            .physics
-            .start_server_movement_lerp(position, movement.on_ground, world)
-        {
+        self.physics.adopt_server_move_offset(position);
+        if self.physics.start_server_movement_lerp(
+            position,
+            movement.on_ground,
+            protocol::ActorInterpolation::default(),
+            world,
+        ) {
             Some(ControlDisposition::Aim)
         } else {
             Some(ControlDisposition::Spatial(SpatialReset::Correction))

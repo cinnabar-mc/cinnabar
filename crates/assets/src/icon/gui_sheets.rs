@@ -12,7 +12,7 @@ pub(super) fn decode(
         .filter(|start| *start <= end)
         .ok_or_else(|| invalid("missing GUI cube sheet count"))?;
     let count = super::read_u32(bytes, *cursor)? as usize;
-    if count == 0 || count > MAX_ICON_BLOCK_SHEETS {
+    if count > MAX_ICON_BLOCK_SHEETS {
         return Err(invalid("invalid GUI cube sheet count"));
     }
     let table_end = start

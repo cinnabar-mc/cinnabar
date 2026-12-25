@@ -2,33 +2,15 @@
 use bevy::{log::error, prelude::AppExit};
 use diagnostics::metrics::{MetricsCollector, TransparentSortMetricsSnapshot};
 use std::time::Instant;
-use {
-    crate::{
-        AcceptanceExitDecision, AcceptanceRun, MovementTerminalDrainDecision,
-        TRANSPARENT_PRESENTATION_EXIT_GRACE,
-        movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentity},
-    },
-    diagnostics::write_stdout_marker,
-};
 
-/// Immutable movement facts observed at the terminal evidence boundary.
-pub struct TerminalMovementObservation {
-    pub identity: Option<MovementEvidenceIdentity>,
-    pub source: &'static str,
-    pub physics_packet_count: u64,
-    pub free_camera_packet_count: u64,
-    pub pending_count: usize,
-    pub outbox_reconciliation: &'static str,
-}
+use crate::{AcceptanceExitDecision, AcceptanceRun, TRANSPARENT_PRESENTATION_EXIT_GRACE};
 
-/// Writes final evidence and requests a stop; the caller owns the actual session teardown.
+/// Writes final metrics and requests a stop; the caller owns the actual session teardown.
 pub fn finish_acceptance_run(
     acceptance: &mut AcceptanceRun,
     fatal_error: Option<&str>,
     metrics: &mut MetricsCollector,
     transparent_snapshot: TransparentSortMetricsSnapshot,
-    observe_terminal: impl FnOnce() -> TerminalMovementObservation,
-    evidence: &mut MovementEvidenceEmitter,
 ) -> Option<AppExit> {
     if acceptance.finished {
         return None;
@@ -46,39 +28,7 @@ pub fn finish_acceptance_run(
         return None;
     }
 
-    let terminal = observe_terminal();
-    let drain_decision = if fatal {
-        MovementTerminalDrainDecision::Drained
-    } else {
-        acceptance.movement_terminal_drain_decision(
-            now,
-            terminal
-                .identity
-                .as_ref()
-                .is_some_and(|identity| identity.candidate_physics()),
-            terminal.pending_count,
-        )
-    };
-    if drain_decision == MovementTerminalDrainDecision::Wait {
-        return None;
-    }
-    let movement_drain_timed_out = drain_decision == MovementTerminalDrainDecision::TimedOut;
-
     acceptance.finished = true;
-    if let Some(identity) = terminal.identity {
-        let markers = evidence.observe_terminal(
-            identity,
-            terminal.source,
-            terminal.physics_packet_count,
-            terminal.free_camera_packet_count,
-            terminal.pending_count,
-            terminal.outbox_reconciliation,
-        );
-        let mut stdout = diagnostics::console::stdout();
-        for marker in markers {
-            write_stdout_marker(&mut stdout, &marker);
-        }
-    }
     metrics.record_transparent_sort_snapshot(transparent_snapshot);
     let mut output_failed = false;
     if let Some(path) = &acceptance.metrics_out
@@ -103,21 +53,11 @@ pub fn finish_acceptance_run(
             transparent_snapshot.ref_count,
         );
     }
-    if movement_drain_timed_out {
-        error!(
-            "terminal movement acknowledgement drain timed out after {:.3}s: pending={} reconciliation={}",
-            TRANSPARENT_PRESENTATION_EXIT_GRACE.as_secs_f64(),
-            terminal.pending_count,
-            terminal.outbox_reconciliation,
-        );
-    }
-    Some(
-        if decision.is_error() || output_failed || movement_drain_timed_out {
-            AppExit::error()
-        } else {
-            AppExit::Success
-        },
-    )
+    Some(if decision.is_error() || output_failed {
+        AppExit::error()
+    } else {
+        AppExit::Success
+    })
 }
 
 #[cfg(test)]
@@ -125,50 +65,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn terminal_observation_is_lazy_and_stop_is_requested_once() {
-        let mut run = AcceptanceRun::new(None, None, false, false);
+    fn stop_is_requested_once_and_never_during_ordinary_play() {
+        let mut run = AcceptanceRun::new(None, None, false);
         let mut metrics = MetricsCollector::new();
-        let mut evidence = MovementEvidenceEmitter::default();
-        assert!(
+        let mut finish = |run: &mut AcceptanceRun| {
             finish_acceptance_run(
-                &mut run,
+                run,
                 None,
                 &mut metrics,
                 TransparentSortMetricsSnapshot::default(),
-                || panic!("ordinary play must not capture terminal evidence"),
-                &mut evidence,
             )
-            .is_none()
-        );
+        };
+        assert!(finish(&mut run).is_none());
         run.request_shutdown();
-        assert_eq!(
-            finish_acceptance_run(
-                &mut run,
-                None,
-                &mut metrics,
-                TransparentSortMetricsSnapshot::default(),
-                || TerminalMovementObservation {
-                    identity: None,
-                    source: "FreeCamera",
-                    physics_packet_count: 0,
-                    free_camera_packet_count: 0,
-                    pending_count: 0,
-                    outbox_reconciliation: "NotAuthoritative",
-                },
-                &mut evidence,
-            ),
-            Some(AppExit::Success)
-        );
-        assert!(
-            finish_acceptance_run(
-                &mut run,
-                None,
-                &mut metrics,
-                TransparentSortMetricsSnapshot::default(),
-                || panic!("completed evidence must not request another stop"),
-                &mut evidence,
-            )
-            .is_none()
-        );
+        assert_eq!(finish(&mut run), Some(AppExit::Success));
+        assert!(finish(&mut run).is_none());
     }
 }

@@ -28,8 +28,11 @@ define_class!(
     #[name = "CinnabarGameSceneDelegate"]
     struct GameSceneDelegate;
 
+    // SAFETY: The superclass, NSObject, implements the protocol.
     unsafe impl NSObjectProtocol for GameSceneDelegate {}
+    // SAFETY: Every method of the protocol is optional.
     unsafe impl UIWindowSceneDelegate for GameSceneDelegate {}
+    // SAFETY: Each method below has the signature UIKit declares for its selector.
     unsafe impl UISceneDelegate for GameSceneDelegate {
         #[unsafe(method(scene:willConnectToSession:options:))]
         fn connect(

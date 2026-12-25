@@ -9,10 +9,10 @@ use protocol::{
     CameraShakeAction, CameraShakeEvent, CameraShakeType, DaylightCycleUpdateEvent, EquipmentEvent,
     ExperienceMessage, GameModeEvent, GameModeUpdate, GameRulesEvent, ItemActorEvent,
     ItemRegistryEvent, LevelAudioEvent, MapDataEvent, MovementEffectEvent, MovementEffectKind,
-    OpenCommandBlockEvent, OpenSignEvent, ParticleEvent, PlayerGameMode, PrimitiveShapesEvent,
-    ShowCreditsEvent, SubChunkReplyAdmissionEvent, SyncedBlockUpdateEvent, WorldClockState,
-    WorldClockUpdateEvent,
+    OpenCommandBlockEvent, OpenSignEvent, ParticleEvent, PlayerGameMode, ShowCreditsEvent,
+    SubChunkReplyAdmissionEvent, SyncedBlockUpdateEvent, WorldClockState, WorldClockUpdateEvent,
 };
+use render_api::primitive_shapes::PrimitiveShapesEvent;
 
 const LOCAL: u64 = 1;
 const REMOTE: u64 = 9;
@@ -82,7 +82,8 @@ fn kind(event: &WorldEvent) -> usize {
         | WorldEvent::Inventory(_)
         | WorldEvent::ItemActor(_)
         | WorldEvent::Particle(_)
-        | WorldEvent::PrimitiveShapes(_) => usize::MAX,
+        | WorldEvent::PrimitiveShapes(_)
+        | WorldEvent::ItemCooldown(_) => usize::MAX,
     }
 }
 
@@ -95,10 +96,11 @@ fn tail_kind(event: &WorldEvent) -> Option<usize> {
         WorldEvent::ItemActor(_) => Some(3),
         WorldEvent::Particle(_) => Some(4),
         WorldEvent::PrimitiveShapes(_) => Some(5),
+        WorldEvent::ItemCooldown(_) => Some(6),
         _ => None,
     }
 }
-const TAIL_KINDS: usize = 6;
+const TAIL_KINDS: usize = 7;
 
 fn item_spawn(runtime_id: u64) -> WorldEvent {
     let network_id = protocol::vanilla_item_registry()
@@ -571,6 +573,10 @@ fn samples() -> Vec<WorldEvent> {
             particle_count: 1.0,
         }),
         WorldEvent::PrimitiveShapes(PrimitiveShapesEvent::default()),
+        WorldEvent::ItemCooldown(protocol::ItemCooldownEvent {
+            category: "minecraft:ender_pearl".into(),
+            ticks: 20,
+        }),
     ]
 }
 
@@ -647,13 +653,17 @@ fn drain(stream: &mut WorldStream) -> (Consumers, String) {
     while let Some(shape) = stream.pop_primitive_shapes() {
         shapes.push(shape);
     }
+    let cooldowns: Vec<_> = std::iter::from_fn(|| stream.pop_item_cooldown()).collect();
     // Stream identities differ per fixture instance, not by actor state.
-    let contents = format!("{controls:?}{ui:?}{audio:?}{camera:?}{particles:?}{shapes:?}")
-        .split("stream_identity")
-        .map(|part| part.trim_start_matches(|c: char| c == ':' || c == ' ' || c.is_ascii_digit()))
-        .collect::<String>();
+    let contents =
+        format!("{controls:?}{ui:?}{audio:?}{camera:?}{particles:?}{shapes:?}{cooldowns:?}")
+            .split("stream_identity")
+            .map(|part| {
+                part.trim_start_matches(|c: char| c == ':' || c == ' ' || c.is_ascii_digit())
+            })
+            .collect::<String>();
     let (controls, ui, audio, camera, shapes) = (
-        controls.len(),
+        controls.len() + cooldowns.len(),
         ui.len(),
         audio.len(),
         camera.len(),

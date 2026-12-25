@@ -100,7 +100,7 @@ pub(super) fn reveal_action(
         MenuAction::SettingsLocate(_, id)
             if !matches!(id.definition().kind, SettingKind::Toggle)
                 && id != SettingId::FullScreen
-                && !(id == SettingId::Vsync && view.vsync_override.is_some()) =>
+                && !(id == SettingId::Vsync && view.vsync.forced.is_some()) =>
         {
             (min.y() + overflow, max.y())
         }

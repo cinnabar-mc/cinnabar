@@ -12,7 +12,7 @@ fn air_job(dimension: i32, sky: u8, direct: bool) -> PreparedLightJob {
         key,
         identity: LightJobIdentity {
             revision,
-            block_generation: stream.lighting.block_generations[&key],
+            block_generation: stream.lighting.sections.block_generation(key).unwrap(),
             previous_light_generation: stream
                 .lighting
                 .store

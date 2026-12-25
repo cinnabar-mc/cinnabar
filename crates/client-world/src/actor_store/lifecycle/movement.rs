@@ -27,12 +27,12 @@ impl ActorStore {
             return ActorApplyResult::Updated;
         }
         let Some(duration) = super::movement_interpolation::duration(movement.interpolation) else {
-            let previous = self.ignored_movement_components;
-            self.ignored_movement_components = previous.saturating_add(1);
-            if previous == 0 || self.ignored_movement_components / 64 > previous / 64 {
+            let previous = self.skips.ignored_movement_components;
+            self.skips.ignored_movement_components = previous.saturating_add(1);
+            if previous == 0 || self.skips.ignored_movement_components / 64 > previous / 64 {
                 tracing::warn!(
                     "ignored unsupported actor movement duration (total {})",
-                    self.ignored_movement_components
+                    self.skips.ignored_movement_components
                 );
             }
             return ActorApplyResult::Updated;
@@ -86,12 +86,12 @@ impl ActorStore {
         merge(&mut received.yaw, movement.yaw);
         merge(&mut received.head_yaw, movement.head_yaw);
         if ignored > 0 {
-            let previous = self.ignored_movement_components;
-            self.ignored_movement_components = previous.saturating_add(ignored);
-            if previous == 0 || self.ignored_movement_components / 64 > previous / 64 {
+            let previous = self.skips.ignored_movement_components;
+            self.skips.ignored_movement_components = previous.saturating_add(ignored);
+            if previous == 0 || self.skips.ignored_movement_components / 64 > previous / 64 {
                 tracing::warn!(
                     "ignored non-finite actor movement components: {}",
-                    self.ignored_movement_components
+                    self.skips.ignored_movement_components
                 );
             }
         }
@@ -145,9 +145,6 @@ impl ActorStore {
         }
         if movement.teleported {
             self.animation.mark_reset(movement.runtime_id);
-            if let Some(lifetime) = self.lifetime(movement.runtime_id) {
-                self.actions.reset_on_teleport(lifetime);
-            }
         }
         ActorApplyResult::Updated
     }

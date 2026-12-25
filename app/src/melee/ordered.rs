@@ -45,7 +45,13 @@ pub(crate) fn press(
     mut block_use: Option<ResMut<client_interaction::block_use::BlockUseRuntime>>,
 ) {
     // An earlier use edge in this batch may have started eating or drawing.
-    if item_use.vetoes_build_action(&player, &context.ui, context.client_world.stream.as_ref()) {
+    if item_use.vetoes_build_action(
+        &player,
+        context
+            .client_world
+            .stream()
+            .map(|stream| stream.authority()),
+    ) {
         gameplay::movement::note_click_drop("attack", gameplay::melee::USING_ITEM);
         return;
     }
@@ -60,6 +66,7 @@ pub(crate) fn press(
     };
     runtime.synchronize(movement.interaction_authority_identity());
     runtime.observe_input(true, false);
+    runtime.observe_item_use_delay(item_use.rearm_millis());
     let now = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let timing = selected_attack_timing(&player, &context.client_world);
     picked.crosshair = runtime.observe_attack_target(
@@ -74,7 +81,7 @@ pub(crate) fn press(
             now,
         )
     });
-    let Some((sample, stream)) = sample.zip(context.client_world.stream.as_ref()) else {
+    let Some((sample, stream)) = sample.zip(context.client_world.stream()) else {
         runtime.cancel_press();
         return;
     };
@@ -104,12 +111,13 @@ pub(crate) fn press(
                 )
             }),
         now_millis: now,
+        creative: player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative),
         item_attack: timing
             .filter(|timing| timing.piercing_weapon)
-            .map(|timing| ItemAttackPress {
+            .map(|_| ItemAttackPress {
                 direction: picked.direction,
-                cooldown: timing.attack_cooldown.clone(),
             }),
+        attack_cooldown: timing.and_then(|timing| timing.attack_cooldown.clone()),
     };
     let caps = player.facts.game_mode_capabilities();
     let focused =
@@ -123,11 +131,7 @@ pub(crate) fn press(
                 &context,
                 {
                     let (origin, ticked) = input.context.attack.block_pick();
-                    crate::survival_mining::DestroyPick {
-                        origin,
-                        ticked,
-                        held: None,
-                    }
+                    crate::survival_mining::DestroyPick { origin, ticked }
                 },
                 caps,
                 input.context.mode,
@@ -137,11 +141,13 @@ pub(crate) fn press(
         })
         .flatten();
     let destroy = match observation {
-        Some(crate::survival_mining::DestroyObservation::Refused(refused)) => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Refused(refused)) => {
             press.refused_destroy = Some(refused);
             None
         }
-        Some(crate::survival_mining::DestroyObservation::Target(target)) if mining_active => {
+        Some(gameplay::survival_mining::target::DestroyObservation::Target(target))
+            if mining_active =>
+        {
             Some(target)
         }
         _ => None,
@@ -181,7 +187,7 @@ pub(crate) fn press(
                     .begin_mining_request(slot, damage)
             },
             predict_break: |position| {
-                if let Some(stream) = world.stream.as_mut() {
+                if let Some(stream) = world.stream_mut() {
                     stream.predict_block(position, 0, stream.air_block_id());
                 }
             },
@@ -196,9 +202,12 @@ pub(crate) fn press(
             "attack press admitted"
         );
     }
-    admitted
-        .mining
-        .settle_inventory(player.inventory.ledger_mut());
+    // An empty settlement leaves the player, and the UI frame reading it, unchanged.
+    if !admitted.mining.is_empty() {
+        admitted
+            .mining
+            .settle_inventory(player.inventory.ledger_mut());
+    }
     if let Some(hit) = admitted.actor_attack {
         if let Some(block_use) = block_use.as_deref_mut() {
             block_use.record_actor_use(

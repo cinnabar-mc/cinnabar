@@ -4,6 +4,8 @@ use std::{collections::HashSet, sync::Arc};
 use foldhash::fast::FixedState;
 use hashbrown::HashMap;
 
+use crate::MAX_PLAYER_SKIN_SLOTS;
+#[cfg(test)]
 use crate::MAX_RENDERED_PLAYERS;
 #[cfg(test)]
 use crate::{STANDARD_SKIN_BYTES, STANDARD_SKIN_SIDE};
@@ -85,7 +87,10 @@ pub struct SkinSlots {
 impl SkinSlots {
     /// Stable slots for admitted square skins; no source in this frame's bounded set is evicted.
     pub fn assign(&mut self, skins: &[SkinRgba8]) -> &[u32] {
-        debug_assert!(skins.len() <= MAX_RENDERED_PLAYERS);
+        debug_assert!(crate::player_skins_fit(
+            skins.len(),
+            skins.iter().map(|skin| skin.len()).sum()
+        ));
         self.frame += 1;
         // Mark every resident skin of this frame before admitting any, so none is evicted.
         for skin in skins {
@@ -172,7 +177,7 @@ impl SkinSlots {
         let room = (PLAYER_SKIN_BUDGET_BYTES - self.allocated_bytes()) / layer_bytes(class);
         let grown = (capacity * 2)
             .max((MIN_CLASS_BYTES / layer_bytes(class)).max(1))
-            .min(MAX_RENDERED_PLAYERS)
+            .min(MAX_PLAYER_SKIN_SLOTS)
             .min(capacity + room);
         #[cfg(test)]
         tests::record_probe();
@@ -393,6 +398,24 @@ mod tests {
         assert_eq!(third[..16], second[..]);
         assert_eq!(third[16], pack_skin_slot(0, 16));
         assert_eq!(slots.residency().classes[0].len(), 32);
+    }
+
+    #[test]
+    fn a_crowd_of_same_size_skins_fills_one_array_without_repacking() {
+        let skins: Vec<SkinRgba8> = (0..MAX_PLAYER_SKIN_SLOTS as u32)
+            .map(|id| id.to_le_bytes().repeat(64 * 64).into())
+            .collect();
+        let mut slots = SkinSlots::default();
+        let first = slots.assign(&skins[..MAX_RENDERED_PLAYERS]).to_vec();
+        let all = slots.assign(&skins).to_vec();
+        assert_eq!(all[..MAX_RENDERED_PLAYERS], first);
+        let layers = slots
+            .residency()
+            .classes
+            .each_ref()
+            .map(|class| class.len());
+        assert_eq!(layers.iter().sum::<usize>(), MAX_PLAYER_SKIN_SLOTS);
+        assert_eq!(layers.into_iter().max(), Some(MAX_PLAYER_SKIN_SLOTS));
     }
 
     #[test]

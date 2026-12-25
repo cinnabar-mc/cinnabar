@@ -34,10 +34,10 @@ impl WorldStream {
             }
             report.light_jobs_dispatched = stream.dispatch_light_jobs(camera, budget);
             for _ in 0..budget {
-                if stream.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
+                if stream.mesh.mesh_changes.len() >= MAX_PENDING_MESH_CHANGES {
                     break;
                 }
-                let Ok(completion) = stream.mesh_rx.try_recv() else {
+                let Ok(completion) = stream.mesh.mesh_rx.try_recv() else {
                     break;
                 };
                 stream.accept_mesh_completion(completion);
@@ -57,7 +57,7 @@ impl WorldStream {
             position[1].div_euclid(16),
             position[2].div_euclid(16),
         );
-        Some((key, self.revisions.dirty(key)?.revision))
+        Some((key, self.mesh.revisions.dirty(key)?.revision))
     }
 
     /// Encodes a store identity for the server's block palette.
@@ -75,7 +75,7 @@ impl WorldStream {
 
     /// The store id of air.
     pub fn air_block_id(&self) -> u32 {
-        self.classifier.air_network_id()
+        self.mesh_inputs.classifier.air_network_id()
     }
 
     /// Sets one current-dimension block to a store id now; false when its
@@ -121,7 +121,7 @@ impl WorldStream {
                 key,
                 previous.as_deref(),
                 blocks,
-                self.classifier.air_network_id(),
+                self.mesh_inputs.classifier.air_network_id(),
                 self.network_id_mode(),
             ) else {
                 return false;
@@ -164,7 +164,7 @@ impl WorldStream {
             key,
             previous.as_deref(),
             &[update],
-            self.classifier.air_network_id(),
+            self.mesh_inputs.classifier.air_network_id(),
             self.network_id_mode(),
         )
         .is_ok_and(|prepared| self.commit_block_mutations(vec![prepared]))

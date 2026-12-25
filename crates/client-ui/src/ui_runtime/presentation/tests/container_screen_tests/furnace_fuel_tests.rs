@@ -123,11 +123,11 @@ fn furnace_quick_move_does_not_treat_a_custom_suffix_as_fuel() {
     let icon = presentation.item_icon("custom:oak_planks", 0).unwrap();
     let ledger = runtime.inventory_ledger(&player);
     for slot in 0..::protocol::PLAYER_INVENTORY_SLOTS {
-        presentation.hud_frame.inventory_icons.0[usize::from(slot)] =
+        presentation.hud.hud_frame.inventory_icons.0[usize::from(slot)] =
             ledger.displayed_stack(slot).map(|_| icon);
     }
     for slot in 0..3 {
-        std::sync::Arc::make_mut(&mut presentation.hud_frame.storage_icons.0)[slot] =
+        std::sync::Arc::make_mut(&mut presentation.hud.hud_frame.storage_icons.0)[slot] =
             ledger.storage_stack(slot as u16).map(|_| icon);
     }
     let input = presentation

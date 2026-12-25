@@ -117,8 +117,7 @@ fn install_item(
     cube: bool,
     metadata: u32,
 ) {
-    let mut runtime = UiRuntime::new(1);
-    runtime.set_session_icons(color.map(|color| {
+    let artwork = color.map(|color| {
         let [width, height] = assets::BLOCK_ITEM_SHEET_SIZE.map(u32::from);
         let sheet = SessionIcon {
             identifier: identifier.into(),
@@ -146,7 +145,14 @@ fn install_item(
             block_sheets: if cube { vec![sheet] } else { vec![] },
             ..Default::default()
         })
-    }));
+    });
+    install_artwork(icons, artwork);
+}
+
+/// Replaces the session's whole icon set through normal UI admission.
+fn install_artwork(icons: &mut UiPresentationRuntime, artwork: Option<Arc<SessionIcons>>) {
+    let mut runtime = UiRuntime::new(1);
+    runtime.set_session_icons(artwork);
     icons
         .build(
             &player_state::PlayerState::new(1),
@@ -233,6 +239,65 @@ fn dropped_sprites_follow_pack_replacement_at_the_same_atlas_region() {
             panic!("ordinary pack icons remain sprites");
         };
         assert_eq!(sprite.rgba8.as_ref(), [color, 0, 80, 255]);
+    }
+}
+
+/// Packs hide an item's flat icon with alpha 1 texels, which the inventory page draws solid.
+#[test]
+fn faint_pack_icons_never_become_slabs_in_drops_or_frames() {
+    let (mut icons, stream) = fixture(0);
+    install_artwork(
+        &mut icons,
+        Some(Arc::new(SessionIcons {
+            icons: vec![SessionIcon {
+                identifier: ITEM.into(),
+                metadata: 0,
+                width: 2,
+                height: 1,
+                rgba8: [90_u8, 0, 80, 1].repeat(2).into(),
+            }],
+            cut_out: [Arc::from(ITEM)].into(),
+            ..Default::default()
+        })),
+    );
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    world.insert_resource(render_scene::StaticItemPlacementsResource(
+        render_model::StaticItemPlacements(vec![render_model::StaticItemPlacement {
+            shield_pattern: None,
+            trim: None,
+            allow_block_models: false,
+            identifier: ITEM.into(),
+            metadata: 0,
+            potted_block: None,
+            carried_block: None,
+            world_from_item: render_model::dropped_item_transform([10.0, 2.0, 3.0], 0.0, 1.0),
+            world_from_block: None,
+            light: None,
+        }]),
+    ));
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    publisher.get_mut(&mut world).unwrap().publish(
+        Some(&icons),
+        Some(&stream),
+        None,
+        (None, None),
+        Default::default(),
+        (None, Default::default()),
+    );
+    let scene = world.resource::<DroppedItemScene>();
+    assert_eq!(scene.instances.len(), 2);
+    for instance in scene.instances.iter() {
+        let (DroppedItemModel::NativeSprite(sprite) | DroppedItemModel::Sprite(sprite)) =
+            &scene.models[instance.model as usize]
+        else {
+            panic!("a flat pack icon stays a sprite");
+        };
+        assert_eq!(
+            sprite.rgba8.as_ref(),
+            [90_u8, 0, 80, 0].repeat(2),
+            "every texel must be a hole"
+        );
     }
 }
 
@@ -349,7 +414,7 @@ fn carried_fixture() -> (
             .into(),
     });
     let catalog = assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             assets.provenance().source_manifest_sha256,
             &[
                 assets::IconSprite {
@@ -365,6 +430,9 @@ fn carried_fixture() -> (
                 sprite: 0,
             }],
             &[assets::IconBlockSheet { visual, sprite: 1 }],
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )

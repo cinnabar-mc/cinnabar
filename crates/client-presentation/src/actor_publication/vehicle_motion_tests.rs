@@ -126,6 +126,7 @@ fn picks_read_the_steered_boat_this_frame_predicts() {
     let authority = stream.authority();
     let (min, max) = authority
         .pick_hit_boxes(authority.actor(BOAT).unwrap())
+        .into_inner()
         .next()
         .unwrap();
     assert!(((min[0] + max[0]) / 2.0 - moved[0]).abs() < 1.0e-3);

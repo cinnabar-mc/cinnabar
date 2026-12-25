@@ -124,19 +124,18 @@ fn progress_animation_keeps_explicit_none_and_custom_uncertainty() {
             .apply_registry(&registry);
         assert!(
             app.world_mut()
-                .resource_mut::<crate::runtime::world::ClientWorld>()
-                .stream
-                .as_mut()
+                .resource_mut::<session_world::ClientWorld>()
+                .stream_mut()
                 .unwrap()
                 .seed_item_registry(registry)
         );
         let player = app.world().resource::<client_state::PlayerRuntime>();
-        let selected = client_interaction::mining::verified_selection(player).unwrap();
-        let client = app.world().resource::<crate::runtime::world::ClientWorld>();
+        let selected = gameplay::mining::verified_selection(player).unwrap();
+        let client = app.world().resource::<session_world::ClientWorld>();
         assert_eq!(
-            client_interaction::item_use::selection::progress_animation(
+            gameplay::item_use::selection::progress_animation(
                 player,
-                client.stream.as_ref().unwrap(),
+                client.stream().unwrap().authority(),
                 &selected,
             ),
             expected

@@ -13,7 +13,10 @@ use bevy::{
 };
 use semantic_input::{TouchContact, TouchControlRegion, TouchControlState, touch};
 
-use crate::{camera::freeform_pick::FreeformPickPoint, semantic_controls::SemanticTouchTargets};
+use crate::{
+    camera::freeform_pick::FreeformPickPoint,
+    semantic_controls::{SemanticTouchTargets, TouchFood},
+};
 use client_shell::{
     menu::MenuRuntime,
     ui_resources::{UiPresentationResource, UiRuntimeResource},
@@ -134,6 +137,39 @@ fn apply_touch_events(
     Ok(frame)
 }
 
+/// Return the selected food only when a world touch can start eating it.
+fn edible_food(
+    held: &[TouchContact],
+    player: &client_state::PlayerRuntime,
+    stream: &chunk_pipeline::WorldStream,
+) -> Option<TouchFood> {
+    if !held
+        .iter()
+        .any(|sample| sample.hit_id == Some(touch::LOOK_SURFACE))
+    {
+        return None;
+    }
+    let item = player.selected_stack()?.network_id;
+    let profile = stream.authority().item_use_profile(item);
+    if profile.consumption != assets::item_use::ItemConsumption::Eat {
+        return None;
+    }
+    let creative = player.facts.player_game_mode() == Some(protocol::PlayerGameMode::Creative);
+    if !creative
+        && !gameplay::item_use::selection::needs_met(
+            player,
+            stream.authority(),
+            profile.requirement,
+        )
+    {
+        return None;
+    }
+    Some(TouchFood {
+        slot: player.selected_hotbar_slot()?,
+        item,
+    })
+}
+
 fn scale_touch_look(sample: TouchContact) -> TouchContact {
     if sample.hit_id.is_some_and(touch::is_look_source) {
         TouchContact {
@@ -198,7 +234,7 @@ pub(crate) fn drive_gameplay_touch_targets(
     windows: Query<&Window, With<PrimaryWindow>>,
     mut state: Local<TouchControlState>,
     mut mod_button_epoch: Local<u64>,
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
     mut world_touches: WorldTouchContext,
 ) {
     targets.release_all();
@@ -222,8 +258,9 @@ pub(crate) fn drive_gameplay_touch_targets(
     let (Some(window), Some(mut player)) = (gameplay, player) else {
         state.clear();
         world_touches.forget();
-        presentation.set_touch_contacts(Vec::new());
-        presentation.close_touch_utilities();
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            presentation.set_touch_contacts(Vec::new()) | presentation.close_touch_utilities()
+        });
         return;
     };
     // Panels and modals over the world own touches, so mod buttons beneath them never fire.
@@ -267,7 +304,7 @@ pub(crate) fn drive_gameplay_touch_targets(
                 touch::INVENTORY => {
                     let authority = world
                         .as_deref()
-                        .and_then(|world| world.stream.as_ref())
+                        .and_then(|world| world.stream())
                         .map(|stream| stream.authority());
                     let _ = ui
                         .toggle_inventory(&mut player, authority.map(|world| world.inventory_ui()));
@@ -284,7 +321,9 @@ pub(crate) fn drive_gameplay_touch_targets(
                     ui.toggle_touch_player_list();
                     presentation.close_touch_utilities();
                 }
-                touch::DISMISS_UTILITIES => presentation.close_touch_utilities(),
+                touch::DISMISS_UTILITIES => {
+                    presentation.close_touch_utilities();
+                }
                 touch::EMOTE => {
                     ui.emotes_mut().open();
                     presentation.close_touch_utilities();
@@ -329,9 +368,13 @@ pub(crate) fn drive_gameplay_touch_targets(
         for id in cancelled {
             world_touches.touches.cancel(id);
         }
+        let food = world
+            .as_deref()
+            .and_then(|world| edible_food(&held, &player, world.stream()?));
         let frame = world_touches
             .touches
-            .apply(&mut held, &mut lifted, now, size, target);
+            .apply(&mut held, &mut lifted, now, size, target, food);
+        targets.food_hold = frame.food_hold;
         for hit_id in frame.pressed {
             targets.press(hit_id);
         }
@@ -342,7 +385,10 @@ pub(crate) fn drive_gameplay_touch_targets(
     } else {
         world_touches.forget();
     }
-    presentation.set_touch_contacts(held.clone());
+    // Fingers that rest keep the presentation unchanged, so publication may repeat the last frame.
+    client_shell::ui_resources::update(&mut presentation, |presentation| {
+        presentation.set_touch_contacts(held.clone())
+    });
     for sample in held
         .iter()
         .filter(|sample| !sample.hit_id.is_some_and(completes_on_release))

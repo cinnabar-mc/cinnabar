@@ -190,7 +190,7 @@ fn shield_preview_sprite_fallbacks_preserve_each_hands_pattern_and_cached_edges(
                     &repeated[index].as_ref().unwrap().vertices
                 ));
                 if index == 0 {
-                    let raster = ui.player_preview_gear.held.as_ref().unwrap();
+                    let raster = ui.preview.player_preview_gear.held.as_ref().unwrap();
                     assert_eq!(
                         [u32::from(raster.width), u32::from(raster.height)],
                         [pixels.width, pixels.height]
@@ -202,9 +202,9 @@ fn shield_preview_sprite_fallbacks_preserve_each_hands_pattern_and_cached_edges(
                 models[0].as_ref().unwrap().source,
                 models[1].as_ref().unwrap().source
             );
-            let first = ui.player_preview_gear.held.clone().unwrap();
+            let first = ui.preview.player_preview_gear.held.clone().unwrap();
             dress(&mut ui, None);
-            assert_ne!(first, ui.player_preview_gear.held.clone().unwrap());
+            assert_ne!(first, ui.preview.player_preview_gear.held.clone().unwrap());
             let plain = ui.preview_held_models([true; 2]);
             for model in plain {
                 let model = model.expect("plain shields retain their ordinary fallback");

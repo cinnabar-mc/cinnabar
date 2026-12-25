@@ -10,6 +10,34 @@ struct FlightWorld {
     water: bool,
 }
 
+/// Water below `surface`, then air or another block without liquid.
+struct Pool {
+    surface: i32,
+    air_above: bool,
+}
+
+impl CollisionWorld for Pool {
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        FlightWorld { water: true }.collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+        FlightWorld {
+            water: block[1] < self.surface,
+        }
+        .block_physics(block)
+    }
+
+    fn primary_is_air(
+        &self,
+        block: [i32; 3],
+    ) -> Result<Option<CollisionQuery<bool>>, WorldQueryError> {
+        Ok(Some(CollisionQuery::synthetic(
+            block[1] >= self.surface && self.air_above,
+        )))
+    }
+}
+
 impl CollisionWorld for FlightWorld {
     fn collision_boxes(&self, _query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
         Ok(CollisionQuery::synthetic(Vec::new()))
@@ -181,7 +209,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
             true,
             flying(),
             0x3e51_a9fd,
-            true,
+            false,
         ),
         (
             "other ground hover",
@@ -194,7 +222,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
                 ..flying()
             },
             0x3ed1_a9fd,
-            true,
+            false,
         ),
         (
             "moving on ground",
@@ -204,7 +232,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
             true,
             moving,
             0x3f0b_c6a9,
-            true,
+            false,
         ),
         (
             "takeoff keeps starting friction",
@@ -240,7 +268,7 @@ fn flight_ground_friction_uses_start_contact_and_native_support_probe() {
             true,
             moving,
             0x3f64_4d02,
-            true,
+            false,
         ),
     ];
     for (name, height, surface_block_y, friction, grounded, input, expected, final_grounded) in
@@ -317,6 +345,54 @@ fn vertical_controls_and_hover_precede_movement_with_independent_drag() {
             },
             1.0,
             [[0, 0], [0, 0]],
+        ),
+        (
+            "slow climb replaces hover damping",
+            MovementInput {
+                fly_up_slow: true,
+                ..flying()
+            },
+            1.0,
+            [[0x3f86_6666, 0x3f21_47ae], [0x3f2e_147b, 0x3ed0_e561]],
+        ),
+        (
+            "slow descent replaces hover damping",
+            MovementInput {
+                fly_down_slow: true,
+                ..flying()
+            },
+            1.0,
+            [[0x3f59_999a, 0x3f02_8f5d], [0x3eb8_51ed, 0x3e5d_2f1d]],
+        ),
+        (
+            "slow climb adds to held jump",
+            MovementInput {
+                jumping: true,
+                fly_up_slow: true,
+                ..flying()
+            },
+            0.0,
+            [[0x3e4c_cccd, 0x3df5_c290], [0x3ea3_d70a, 0x3e44_9ba6]],
+        ),
+        (
+            "slow descent adds to held sneak",
+            MovementInput {
+                sneaking: true,
+                fly_down_slow: true,
+                ..flying()
+            },
+            0.0,
+            [[0xbebd_70a4, 0xbe63_53f9], [0xbf17_8d50, 0xbeb5_dcc7]],
+        ),
+        (
+            "opposed slow controls sum",
+            MovementInput {
+                fly_up_slow: true,
+                fly_down_slow: true,
+                ..flying()
+            },
+            0.0,
+            [[0xbdcc_ccce, 0xbd75_c291], [0xbe23_d70b, 0xbdc4_9ba7]],
         ),
         (
             "custom vertical ability",
@@ -444,9 +520,63 @@ fn ability_flight_in_water_keeps_flight_controls_and_drag() {
     }
 }
 
-/// Ground survives only an exact-zero vertical request while collisions are enabled.
 #[test]
-fn flight_retains_ground_only_for_exact_zero_vertical_request() {
+fn a_flyer_that_kept_swimming_steers_by_its_look() {
+    let moved = |world: Pool, height: f64, input: MovementInput| {
+        let mut player = PlayerState::new(Vec3::new(0.5, height, 0.5));
+        Simulator::default()
+            .tick(
+                &mut player,
+                MovementInput {
+                    forward: 1.0,
+                    swim_flag: true,
+                    horizontal_pose: true,
+                    liquid_attach_height: Some(0.4),
+                    ..input
+                },
+                &world,
+            )
+            .unwrap()
+            .movement
+            .y as f32
+    };
+    let deep = || Pool {
+        surface: 64,
+        air_above: true,
+    };
+    let looking = |pitch_degrees| MovementInput {
+        pitch_degrees,
+        ..flying()
+    };
+    let steered = |pitch: f32, velocity: f32| {
+        let target = sim::minecraft_sin(f64::from(-pitch.to_radians())) as f32;
+        1.3_f32 * (target - velocity) + velocity
+    };
+    assert_eq!(moved(deep(), 5.0, looking(30.0)), steered(30.0, 0.0));
+    assert_eq!(moved(deep(), 5.0, looking(-30.0)), steered(-30.0, 0.0));
+    let rising = MovementInput {
+        jumping: true,
+        ..looking(-30.0)
+    };
+    assert_eq!(moved(deep(), 5.0, rising), steered(-30.0, 0.15));
+
+    // The body touches water while the eyes are in the cell above it.
+    let shallow = |air_above| Pool {
+        surface: 5,
+        air_above,
+    };
+    assert_eq!(moved(shallow(true), 4.65, looking(-30.0)), 0.0);
+    assert!(moved(shallow(false), 4.65, looking(-30.0)) > 0.5);
+    let descending = MovementInput {
+        fly_down_slow: true,
+        ..looking(-30.0)
+    };
+    assert!(moved(shallow(true), 4.65, descending) > 0.5);
+}
+
+/// A resting flyer requests the smallest upward move, so only a collision grounds flight.
+#[test]
+fn flight_leaves_the_ground_without_a_downward_collision() {
     for no_clip in [false, true] {
         for requested_y in [0.0, -0.0, f32::EPSILON / 2.0, -f32::EPSILON / 2.0] {
             let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
@@ -469,13 +599,68 @@ fn flight_retains_ground_only_for_exact_zero_vertical_request() {
                     },
                 )
                 .unwrap();
-            assert_eq!(state.requested_movement.y, f64::from(requested_y));
+            let lifted = if requested_y == 0.0 {
+                f32::from_bits(1)
+            } else {
+                requested_y
+            };
+            assert_eq!(state.requested_movement.y, f64::from(lifted));
             assert!(!result.collisions.y);
-            assert_eq!(
-                result.on_ground,
-                !no_clip && requested_y == 0.0,
+            assert!(
+                !result.on_ground,
                 "request {requested_y}, no_clip {no_clip}"
             );
         }
+    }
+}
+
+#[test]
+fn a_flight_toggle_moves_the_controls_a_tick_before_the_physics() {
+    let holding_jump = MovementInput {
+        jumping: true,
+        ..flying()
+    };
+    let start = MovementInput {
+        travel_mode: Some(MovementMode::Walking),
+        ..holding_jump
+    };
+    let stop = MovementInput {
+        mode: MovementMode::Walking,
+        travel_mode: Some(MovementMode::Flying),
+        ..holding_jump
+    };
+    // Vertical velocities the retail 1.26.70 client reported around each toggle.
+    for (name, before, input, after) in [
+        ("start", 0.164_773_29_f32, start, 0.230_077_83_f32),
+        ("cruise", 0.230_077_83, holding_jump, 0.228_046_72),
+        ("stop", 0.001_983_000_4, stop, 0.001_189_800_3),
+    ] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+        state.velocity.y = f64::from(before);
+        let output = Simulator::default()
+            .tick(&mut state, input, &FlightWorld { water: false })
+            .unwrap();
+        assert_eq!(output.velocity.y, f64::from(after), "{name}");
+    }
+}
+
+#[test]
+fn hover_friction_follows_the_flight_controls_across_a_toggle() {
+    let start = MovementInput {
+        travel_mode: Some(MovementMode::Walking),
+        ..flying()
+    };
+    let stop = MovementInput {
+        mode: MovementMode::Walking,
+        travel_mode: Some(MovementMode::Flying),
+        ..flying()
+    };
+    for (name, input, friction) in [("start", start, 0.375_f32 * 0.91), ("stop", stop, 0.91)] {
+        let mut state = PlayerState::new(Vec3::new(0.5, 5.0, 0.5));
+        state.velocity.x = 0.5;
+        let output = Simulator::default()
+            .tick(&mut state, input, &FlightWorld { water: false })
+            .unwrap();
+        assert_eq!(output.velocity.x, f64::from(0.5 * friction), "{name}");
     }
 }

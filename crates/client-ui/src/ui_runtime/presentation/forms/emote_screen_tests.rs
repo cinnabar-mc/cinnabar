@@ -120,7 +120,7 @@ fn occupied_native_image_routes_the_live_player_marker_without_fabricating_empty
     runtime.emotes_mut().open();
     let nodes = draw(&mut presentation, &runtime);
     assert_eq!(
-        presentation.player_preview_view,
+        presentation.preview.player_preview_view,
         super::super::super::player_preview::PreviewView::Hud
     );
     assert_eq!(nodes.iter().filter(|node| matches!(node.visual(), ui::UiVisual::Sprite { texture_page, uv, .. } if *texture_page == marker.page && *uv == marker.uv)).count(), runtime.emotes().slots().iter().flatten().count(), "only occupied native emote images use the live model marker");
