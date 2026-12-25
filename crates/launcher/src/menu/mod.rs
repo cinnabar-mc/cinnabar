@@ -33,10 +33,10 @@ pub use profile::{
 };
 pub use view::{
     ButtonArt, CatalogFile, CatalogFriend, CatalogServer, EXPERIENCE_ADDRESS_PREFIX,
-    FRIEND_ADDRESS_PREFIX, InboxItem, JoinKind, JoinProgress, JoinStage, LiveEventCard,
-    LocalWorldCard, MenuCaret, MenuFeeds, MenuFriendCard, MenuGameCard, MenuHome, MenuProfile,
-    MenuRealmCard, MenuServerCard, MenuView, PingInfo, REALM_ADDRESS_PREFIX, SavedServer,
-    ServerDetails, ServerTrustPrompt, is_nethernet_target, joined_realm, pingable,
+    FRIEND_ADDRESS_PREFIX, InboxItem, JoinKind, JoinProgress, JoinStage, LocalWorldCard, MenuCaret,
+    MenuFeeds, MenuFriendCard, MenuGameCard, MenuHome, MenuProfile, MenuRealmCard, MenuServerCard,
+    MenuView, PingInfo, REALM_ADDRESS_PREFIX, SavedServer, ServerDetails, ServerTrustPrompt,
+    is_nethernet_target, joined_realm, pingable,
 };
 pub use worlds_tab::{LocalWorldAction, civil_date, file_size};
 
@@ -147,7 +147,6 @@ pub enum MenuAction {
     ServerList(server_list::ServerListAction),
     SelectProfileTab(ProfileTab),
     RefreshProfile,
-    RefreshCatalog,
     StartSignIn,
     CancelSignIn,
     /// The sign-in header's close control, with feedback independent of the cancel button.
@@ -248,10 +247,6 @@ pub enum MenuAction {
     ServerDetail(view::ServerDetailPart),
     /// Show a Realm's details on the Realms tab.
     SelectRealm(usize),
-    /// Flip the info panel's description (0) or news (1) past "read more".
-    ToggleReadMore(u8),
-    /// The start screen's live-event button.
-    OpenLiveEvent,
     GlobalResources(crate::global_resources::Action),
     /// A press on the Settings Mods tab.
     Mods(crate::mods::Action),

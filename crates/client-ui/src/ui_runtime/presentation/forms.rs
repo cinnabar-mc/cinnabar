@@ -77,10 +77,6 @@ pub mod scene_policy;
 mod screen_registry;
 pub mod server_pack;
 #[cfg(test)]
-mod settings_reset_tests;
-#[cfg(test)]
-pub mod settings_snapshots;
-#[cfg(test)]
 pub mod settings_storage_support_tests;
 pub mod sign_editor;
 #[cfg(any(test, feature = "test-support"))]
@@ -129,11 +125,6 @@ pub(super) struct ScreenStates {
     menu_sound_capture: Option<menu_sounds::CapturedMenuSounds>,
     /// Where the installed catalog's title image draws from.
     menu_title: Option<menu_title::TitleSource>,
-    /// The title splash, picked once per resource reload.
-    splash: std::sync::OnceLock<Option<String>>,
-    splash_sources: Arc<[ui_screens::menu_renderers::splashes::SplashSource]>,
-    /// The menu clock when the splash first drew, which its pulse runs from.
-    splash_epoch: std::sync::OnceLock<f64>,
     /// The form whose render path was last logged, so each form logs once.
     logged: Option<ServerFormIdentity>,
     /// Menu screens and dialogs that failed to paint under the installed pack.
@@ -320,9 +311,8 @@ impl UiPresentationRuntime {
             (self.images.textures.dynamic_start() + pages::SERVER_UI_PAGE) as u16;
         self.engine = Some(Box::new(engine));
         self.engine_pack = None;
-        // A new carrier reads its own credits files and splashes.
+        // A new carrier reads its own credits files.
         self.screens.credits.forget_content();
-        self.screens.splash = std::sync::OnceLock::new();
         self.refresh_menu_title();
         self.refresh_screen_settings();
         self.sync_hotbar_texture_setting();
@@ -340,11 +330,6 @@ impl UiPresentationRuntime {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        if self.screens.splash_sources != pack.splashes {
-            self.screens.splash_sources = pack.splashes.clone();
-            self.screens.splash = std::sync::OnceLock::new();
-            self.screens.splash_epoch = std::sync::OnceLock::new();
-        }
         engine.server_ui = pack.ui_layers.iter().any(|layer| !layer.is_empty());
         if let Some(catalog) = &pack.catalog {
             engine.install_pack_catalog(catalog.clone(), pack.builtin_screen_catalog.clone());

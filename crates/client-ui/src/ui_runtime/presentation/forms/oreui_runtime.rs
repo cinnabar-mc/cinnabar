@@ -99,7 +99,6 @@ impl UiPresentationRuntime {
             self.projections.menu_focus = focus;
         }
         if paint.settings_input {
-            self.menu.settings_slider_drag_targets.clear();
             self.projections.oreui_settings_input = true;
         }
         let mut hits = self.window_hits(output.hits)?;

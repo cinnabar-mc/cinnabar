@@ -1,70 +1,14 @@
-//! Bind vanilla option controls to the menu's persisted settings snapshot.
+//! Bind the chat settings popup's option controls to the persisted settings snapshot.
 
 use json_ui::{DataSource, HitKind, HitRegion, Scalar};
 use launcher::menu::settings_options::SettingId;
 
+use launcher::menu::MenuAction;
 use launcher::menu::settings_options::{
     SETTINGS_OPTIONS, SettingDefinition, SettingKind, SettingsOptions,
 };
-use launcher::menu::{MenuAction, MenuView};
 
-/// Inserts a registry-backed dropdown after an existing control in the requested Video section.
-pub(super) fn install_video_dropdown(
-    catalog: &mut json_ui::Catalog,
-    id: SettingId,
-    section: &str,
-    after: &str,
-) {
-    let option = id.definition();
-    let SettingKind::Dropdown(choices) = option.kind else {
-        return;
-    };
-    let name = option.name;
-    let choices = choices
-        .iter()
-        .map(|choice| {
-            serde_json::json!({
-                "@settings_common.radio_with_label": {
-                    "$toggle_state_binding_name": format!("#{}", choice.name),
-                    "$radio_label_text": choice.label
-                }
-            })
-        })
-        .collect::<Vec<_>>();
-    let overlay = serde_json::json!({
-        "namespace": "general_section",
-        format!("{name}_dropdown_content@settings_common.option_radio_dropdown_group"): {
-            "$radio_buttons": choices
-        },
-        section: {
-            "modifications": [{
-                "array_name": "controls", "operation": "insert_after", "control_name": after,
-                "value": [{ format!("{name}@settings_common.option_dropdown"): {
-                    "$option_label": option.label,
-                    "$dropdown_content": format!("general_section.{name}_dropdown_content"),
-                    "$dropdown_area": "content_area", "$dropdown_name": format!("{name}_dropdown"),
-                    "$option_enabled_binding_name": format!("#{name}_dropdown_enabled"),
-                    "$options_dropdown_toggle_label_binding": format!("#{name}_dropdown_toggle_label")
-                }}]
-            }]
-        }
-    });
-    catalog.overlay_text(&format!("ui/cinnabar_{name}.json"), &overlay.to_string());
-}
-
-/// Supply control values, labels and enabled states using the pack's binding names.
-pub(super) fn bind(view: &MenuView, data: &mut DataSource, translate: &dyn Fn(&str) -> String) {
-    bind_values(
-        &view.settings_options,
-        view.settings.dropdown,
-        data,
-        translate,
-    );
-    super::vsync_setting::bind(view, data);
-    bind_visibility(view, data, translate);
-}
-
-/// Shares persisted control values with settings popups hosted outside the menu.
+/// Supplies control values, labels and enabled states under the pack's binding names.
 pub(super) fn bind_values(
     options: &SettingsOptions,
     dropdown: Option<u16>,
@@ -136,51 +80,6 @@ pub(super) fn bind_values(
     }
 }
 
-/// Supplies capability flags and section-only labels for the full settings host.
-fn bind_visibility(view: &MenuView, data: &mut DataSource, translate: &dyn Fn(&str) -> String) {
-    for flag in [
-        "#hint_toggles_enabled",
-        "#screen_animations_visible",
-        "#keyboard_show_standard_keyboard_options",
-        "#gui_scale_visible",
-        "#show_render_distance",
-        "#show_msaa",
-        "#max_framerate_slider_visible",
-        "#advanced_graphics_options_button_visible",
-    ] {
-        data.set_global(flag, Scalar::Bool(true));
-    }
-    // Without Vibrant Visuals or ray tracing support vanilla locks those rows.
-    for flag in [
-        "#graphics_mode_radio_deferred_enabled",
-        "#graphics_mode_radio_ray_traced_enabled",
-    ] {
-        data.set_global(flag, Scalar::Bool(false));
-    }
-    data.set_global(
-        "#advanced_graphics_options_grid_visible",
-        Scalar::Bool(view.settings.advanced_graphics),
-    );
-    // controls_section.json binds these captions separately from the toggle values.
-    for (binding, label) in [
-        ("#swap_gamepad_ab", "options.swapGamepadAB"),
-        ("#swap_gamepad_xy", "options.swapGamepadXY"),
-        ("#swap_gamepad_ab_tts", "options.swapGamepadAB.tts"),
-        ("#swap_gamepad_xy_tts", "options.swapGamepadXY.tts"),
-    ] {
-        data.set_global(binding, Scalar::Text(translate(label)));
-    }
-    let graphics_label = if view.settings_options.value(SettingId::GraphicsMode) == 0 {
-        "options.graphicsModeOptions.simple"
-    } else {
-        "options.graphicsModeOptions.fancy"
-    };
-    data.set_global(
-        "#graphics_mode_toggle_label",
-        Scalar::Text(translate(graphics_label)),
-    );
-}
-
 /// Format controller units; volume labels contain only the percentage in vanilla.
 fn display_value(
     option: &SettingDefinition,
@@ -204,15 +103,7 @@ fn display_value(
     }
 }
 
-/// Translate the vanilla toggle or dropdown identity into a persisted option edit.
-pub fn action(view: &MenuView, region: &HitRegion) -> Option<MenuAction> {
-    if region.pressed.as_deref() == Some("button.expand_advanced_graphics") {
-        return Some(MenuAction::SettingsAdvancedGraphics);
-    }
-    action_values(&view.settings_options, region)
-}
-
-/// Maps a control edit without requiring a visible launcher menu.
+/// Translates a toggle or dropdown identity into a persisted option edit.
 pub(super) fn action_values(options: &SettingsOptions, region: &HitRegion) -> Option<MenuAction> {
     let name = region.control_name.as_deref()?.trim_start_matches('#');
     for (index, option) in SETTINGS_OPTIONS.iter().enumerate() {
@@ -266,4 +157,60 @@ pub(super) fn slider_actions(
             .map(|value| MenuAction::SettingsOption(index as u16, value))
             .collect(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use json_ui::RectOut;
+
+    use super::*;
+
+    // The chat popup's sliders split into one hit per value from the option's lowest to highest.
+    #[test]
+    fn sliders_split_into_their_settings_values() {
+        let options = SettingsOptions::default();
+        let rect = RectOut {
+            x: 0.0,
+            y: 0.0,
+            w: 10.0,
+            h: 10.0,
+        };
+        for (index, option) in SETTINGS_OPTIONS.iter().enumerate() {
+            if !matches!(option.kind, SettingKind::Slider) {
+                continue;
+            }
+            let region = HitRegion {
+                key: "/screen/slider".to_owned(),
+                name: "slider".to_owned(),
+                kind: HitKind::Slider,
+                rect,
+                clip: rect,
+                layer: 0,
+                order: 0,
+                follows_cursor: false,
+                pressed: None,
+                control_name: Some(option.name.to_owned()),
+                collection_index: None,
+                collection: None,
+                enabled: true,
+                checked: None,
+                max_length: None,
+                group_index: None,
+                radio_index: None,
+                renderer: None,
+                drag_axes: [false; 2],
+                sound: None,
+                input: Default::default(),
+                focus: None,
+                widget: Default::default(),
+                collections: Vec::new(),
+                modal_root: None,
+                transform: None,
+            };
+            let actions = slider_actions(&options, &region).unwrap();
+            let edit = |value| MenuAction::SettingsOption(index as u16, value);
+            assert_eq!(actions.first(), Some(&edit(option.min)), "{}", option.name);
+            assert_eq!(actions.last(), Some(&edit(option.max)), "{}", option.name);
+        }
+    }
 }

@@ -21,16 +21,13 @@ use super::account_control::{
     AccountControl, AccountEvent, RealmLeaveResponse, RealmMembershipResponse,
 };
 use launcher::menu::view::{
-    ButtonArt, InboxItem, JoinStage, LiveEventCard, MenuGameCard, MenuHome, MenuProfile, PingInfo,
-    ServerDetails, ServerTrustPrompt,
+    ButtonArt, InboxItem, JoinStage, MenuGameCard, MenuHome, MenuProfile, PingInfo, ServerDetails,
+    ServerTrustPrompt,
 };
 use launcher::menu::{
     auth::AuthState,
     view::{MenuFriendCard, MenuRealmCard, MenuServerCard},
 };
-
-#[cfg(test)]
-mod home_promo;
 
 mod artwork;
 mod cinnabar_players;
@@ -567,30 +564,13 @@ fn report_impressions(
 }
 
 /// The start screen's view of the core's home feed.
-pub fn menu_home(home: &Home, now_unix: i64) -> MenuHome {
+pub fn menu_home(home: &Home) -> MenuHome {
     let art = |surface: &str| {
         home.messages
             .iter()
             .find(|message| message.surface == surface)
             .map(button_art)
     };
-    let live_event = home
-        .live_events
-        .iter()
-        .find(|event| event.end_unix == 0 || now_unix < event.end_unix)
-        .map(|event| LiveEventCard {
-            button_text: if event.button_text.is_empty() {
-                "gathering.button.liveEventFallback".to_owned()
-            } else {
-                event.button_text.clone()
-            },
-            caption: event.caption_text.clone(),
-            countdown: event.caption_countdown,
-            start_unix: event.start_unix,
-            badge_path: event.badge.path.clone(),
-            address: event.address.clone(),
-            route_to_servers: event.route_to_servers,
-        });
     MenuHome {
         play_art: art(bridge::contract::MESSAGE_SURFACE_PLAY_BUTTON),
         inbox_unread: home
@@ -613,7 +593,6 @@ pub fn menu_home(home: &Home, now_unix: i64) -> MenuHome {
             })
             .collect(),
         realm_invites: home.realm_invites,
-        live_event,
         persona_head: home.persona_head.path.clone(),
         inbox: home
             .messages
@@ -805,11 +784,8 @@ impl AccountControl for LauncherAccount {
     }
 
     fn home(&mut self) -> Option<MenuHome> {
-        let home = self.with(|snapshot| snapshot.home.take())?;
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs() as i64);
-        Some(menu_home(&home, now))
+        self.with(|snapshot| snapshot.home.take())
+            .map(|home| menu_home(&home))
     }
 
     fn set_ping_targets(&mut self, targets: Arc<[String]>) {

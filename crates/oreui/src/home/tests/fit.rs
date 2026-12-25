@@ -21,22 +21,14 @@ fn assert_fits(
     dpi: f32,
     preference: Option<u8>,
     artwork: Option<IconRef>,
-    event: bool,
     update_ready: bool,
 ) {
     let physical = size.map(|value| (value * dpi).round() as u32);
     let metrics = TextMetrics::for_viewport(physical, DpiScale::new(dpi).unwrap(), preference);
     let rem = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32 * GUI_PIXELS_PER_REM;
-    let layout = layout::Layout::new(rem, size, artwork, event, update_ready);
+    let layout = layout::Layout::new(rem, size, artwork, update_ready);
     let action_width = layout.width * if layout.compact { 1.0 } else { 0.59 };
-    let content_height = rem
-        * layout.scale
-        * (layout::action_group_height(layout.compact)
-            + if event {
-                layout::LIVE_EVENT_HEIGHT
-            } else {
-                0.0
-            })
+    let content_height = rem * layout.scale * layout::action_group_height(layout.compact)
         + layout::action_padding(rem * layout.scale, action_width, layout.compact) * 2.0;
     assert!(
         content_height <= layout.height,
@@ -56,12 +48,6 @@ fn assert_fits(
             switching: false,
             writable: true,
             protocol_required: false,
-        });
-    }
-    if event {
-        view.feeds.home.live_event = Some(launcher::menu::LiveEventCard {
-            button_text: "Live event".into(),
-            ..Default::default()
         });
     }
     let mut targets = Vec::new();
@@ -92,10 +78,7 @@ fn assert_fits(
         header.bounds().min().y() >= 0.0 && header.bounds().max().y() <= viewport.height() + 0.001,
         "action header is clipped at {size:?}, DPI {dpi}, preference {preference:?}"
     );
-    assert_eq!(
-        hits.len(),
-        9 + usize::from(event) + usize::from(update_ready)
-    );
+    assert_eq!(hits.len(), 9 + usize::from(update_ready));
     if update_ready {
         assert!(
             hits.iter().any(|(action, _)| *action
@@ -129,25 +112,14 @@ fn assert_fits(
 #[test]
 fn reported_short_window_fits_every_action_without_scrolling() {
     for artwork in [None, Some(title(400, 80)), Some(title(300, 100))] {
-        for event in [false, true] {
-            assert_fits([1000.0, 560.0], 1.0, None, artwork, event, false);
-        }
+        assert_fits([1000.0, 560.0], 1.0, None, artwork, false);
     }
 }
 
 #[test]
 fn smallest_supported_window_fits_every_action_without_scrolling() {
     for artwork in [None, Some(title(400, 80)), Some(title(300, 100))] {
-        for event in [false, true] {
-            assert_fits(
-                ui::MIN_WINDOW_LOGICAL_SIZE,
-                1.0,
-                None,
-                artwork,
-                event,
-                false,
-            );
-        }
+        assert_fits(ui::MIN_WINDOW_LOGICAL_SIZE, 1.0, None, artwork, false);
     }
 }
 
@@ -170,7 +142,7 @@ fn fit_survives_compact_breakpoints_and_display_scales() {
                     .map(|choice| Some(desktop.scale_for_offset(choice.offset))),
             );
             for preference in preferences {
-                assert_fits(size, dpi, preference, Some(title(300, 100)), true, false);
+                assert_fits(size, dpi, preference, Some(title(300, 100)), false);
             }
         }
     }
@@ -190,10 +162,8 @@ fn every_native_gui_scale_choice_fits_common_window_sizes() {
             for choice in desktop.choices() {
                 let preference = Some(desktop.scale_for_offset(choice.offset));
                 for artwork in [None, Some(title(400, 80)), Some(title(300, 100))] {
-                    for event in [false, true] {
-                        for update_ready in [false, true] {
-                            assert_fits(size, dpi, preference, artwork, event, update_ready);
-                        }
+                    for update_ready in [false, true] {
+                        assert_fits(size, dpi, preference, artwork, update_ready);
                     }
                 }
             }
@@ -202,17 +172,15 @@ fn every_native_gui_scale_choice_fits_common_window_sizes() {
 }
 
 #[test]
-fn update_notice_and_live_event_fit_without_clipping_or_scrolling() {
+fn update_notice_fits_without_clipping_or_scrolling() {
     for size in [
         ui::MIN_WINDOW_LOGICAL_SIZE,
         [1000.0, 560.0],
         [1920.0, 1080.0],
     ] {
         for artwork in [None, Some(title(400, 80)), Some(title(300, 100))] {
-            for event in [false, true] {
-                for dpi in [1.0, 2.0, 8.0] {
-                    assert_fits(size, dpi, None, artwork, event, true);
-                }
+            for dpi in [1.0, 2.0, 8.0] {
+                assert_fits(size, dpi, None, artwork, true);
             }
         }
     }
@@ -222,7 +190,7 @@ fn update_notice_and_live_event_fit_without_clipping_or_scrolling() {
 fn desktop_home_aligns_panel_headings_and_keeps_account_in_footer() {
     let size = [1920.0, 1080.0];
     let artwork = title(400, 80);
-    let layout = layout::Layout::new(10.0, size, Some(artwork), false, false);
+    let layout = layout::Layout::new(10.0, size, Some(artwork), false);
     assert_eq!(layout.scale, 1.0);
     assert!(!layout.compact && !layout.compact_footer);
     let (_, hits, nodes) = paint(HashMap::new(), |canvas| {
@@ -253,13 +221,13 @@ fn desktop_home_aligns_panel_headings_and_keeps_account_in_footer() {
 fn portrait_menu_does_not_stretch_as_the_window_grows() {
     let mut previous = None;
     for size in [[480.0, 640.0], [720.0, 1280.0], [1080.0, 1920.0]] {
-        let layout = layout::Layout::new(5.0, size, Some(title(400, 80)), false, false);
+        let layout = layout::Layout::new(5.0, size, Some(title(400, 80)), false);
         assert!(layout.compact);
         if let Some((width, height)) = previous {
             assert_eq!(layout.width, width);
             assert_eq!(layout.height, height);
         }
         previous = Some((layout.width, layout.height));
-        assert_fits(size, 1.0, Some(2), Some(title(400, 80)), false, true);
+        assert_fits(size, 1.0, Some(2), Some(title(400, 80)), true);
     }
 }

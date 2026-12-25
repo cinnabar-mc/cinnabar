@@ -35,7 +35,6 @@ pub mod item_gui;
 pub mod item_sprite;
 pub mod item_viewmodel;
 mod local_player_identity;
-pub mod menu;
 pub mod menu_artwork;
 pub mod menu_branding;
 pub mod menu_scroll;
@@ -297,8 +296,6 @@ struct MenuPresentation {
     menu_skin_thumbnail_indices: Vec<usize>,
     menu_cape_thumbnail_indices: Vec<usize>,
     menu_cosmetic_thumbnail_indices: Vec<usize>,
-    /// Full settings slider geometry, including steps clipped from view.
-    settings_slider_drag_targets: Vec<(MenuAction, UiRect)>,
     menu_scrolls: ui_engine::menu_scroll::MenuScrolls<launcher::menu::MenuAction>,
 }
 

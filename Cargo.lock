@@ -2688,7 +2688,6 @@ dependencies = [
  "test-time",
  "ui",
  "ui-engine",
- "ui-screens",
  "wgpu",
  "zip",
 ]
@@ -2907,7 +2906,6 @@ dependencies = [
  "ui",
  "ui-engine",
  "ui-screens",
- "update-manifest",
  "url",
  "uuid",
  "wasm-bindgen",

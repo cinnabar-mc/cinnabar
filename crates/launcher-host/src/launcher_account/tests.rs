@@ -91,7 +91,7 @@ fn tile_images_sort_into_button_layers() {
         realm_invites: 2,
         ..Home::default()
     };
-    let menu = menu_home(&home, 0);
+    let menu = menu_home(&home);
     let art = menu.play_art.expect("play art");
     assert_eq!(art.default_background, "/art/background.img");
     assert_eq!(art.hover_foreground, "/art/hoverForeground.img");
@@ -265,7 +265,7 @@ fn home_counts_and_messages_include_only_available_inbox_categories() {
         ]
     }))
     .unwrap();
-    let menu = menu_home(&home, 0);
+    let menu = menu_home(&home);
     assert_eq!(menu.inbox_unread, 5);
     assert_eq!(menu.inbox_counts.get(&3), Some(&3));
     assert_eq!(menu.inbox.len(), 1);

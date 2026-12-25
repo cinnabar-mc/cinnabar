@@ -828,7 +828,7 @@ fn profile_art(view: &launcher::menu::MenuView) -> Vec<(String, u32)> {
     paths
 }
 
-/// The start screen's service art: messaging tile layers, the event badge and the persona head.
+/// The start screen's service art: messaging tile layers and the persona head.
 fn home_art(home: &launcher::menu::MenuHome) -> Vec<String> {
     let mut paths = vec![home.persona_head.clone()];
     if let Some(art) = &home.play_art {
@@ -839,9 +839,6 @@ fn home_art(home: &launcher::menu::MenuHome) -> Vec<String> {
             art.default_foreground.clone(),
             art.hover_foreground.clone(),
         ]);
-    }
-    if let Some(event) = &home.live_event {
-        paths.push(event.badge_path.clone());
     }
     paths
 }
