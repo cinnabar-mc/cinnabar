@@ -105,8 +105,16 @@ public final class WindowTests extends Instrumentation {
                 .setRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT,
                         new RoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, 50, 965, 450));
         checkInsets(builder.build(), 0, new int[] {30, 30, 0, 15});
+        // Insets for a smaller window can arrive before the decor has resized.
+        builder.setRoundedCorner(RoundedCorner.POSITION_TOP_RIGHT,
+                new RoundedCorner(RoundedCorner.POSITION_TOP_RIGHT, 80, 620, 80));
+        builder.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT,
+                new RoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT, 60, 60, 240));
+        builder.setRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT,
+                new RoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT, 0, 0, 0));
+        checkInsets(builder.build(), 0, new int[] {30, 30, 24, 18});
         builder.setDisplayCutout(new DisplayCutout(new Rect(96, 0, 0, 12), Collections.emptyList()));
-        checkInsets(builder.build(), 360, new int[] {96, 30, 0, 360});
+        checkInsets(builder.build(), 360, new int[] {96, 30, 24, 360});
     }
 
     /** Checks that cutouts and bottom obstructions combine without double-counting overlap. */

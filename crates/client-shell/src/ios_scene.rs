@@ -21,10 +21,21 @@ use winit::raw_window_handle::RawWindowHandle;
 
 thread_local! {
     // UIKit and winit can supply their halves in either order, including on reconnection.
+    static SCENE: RefCell<Option<ConnectedScene>> = const { RefCell::new(None) };
     static WINDOW: RefCell<Weak<UIWindow>> = RefCell::default();
+}
+
+struct ConnectedScene {
+    scene: Weak<UIWindowScene>,
     // A frame-created winit window can retain portrait insets after attachment in landscape.
     // UIKit gives a scene-created window the scene's current insets, even while hidden.
-    static LAYOUT_WINDOW: RefCell<Option<Retained<UIWindow>>> = const { RefCell::new(None) };
+    layout_window: Retained<UIWindow>,
+}
+
+impl Drop for ConnectedScene {
+    fn drop(&mut self) {
+        self.layout_window.setWindowScene(None);
+    }
 }
 
 define_class!(
@@ -48,26 +59,28 @@ define_class!(
             _options: &UISceneConnectionOptions,
         ) {
             if let Some(scene) = scene.downcast_ref::<UIWindowScene>() {
-                LAYOUT_WINDOW.with_borrow_mut(|window| {
-                    *window = Some(UIWindow::initWithWindowScene(
+                SCENE.replace(Some(ConnectedScene {
+                    scene: Weak::new(scene),
+                    layout_window: UIWindow::initWithWindowScene(
                         UIWindow::alloc(self.mtm()),
                         scene,
-                    ));
-                });
+                    ),
+                }));
                 attach_window();
             }
         }
 
         #[unsafe(method(sceneDidDisconnect:))]
         fn disconnect(&self, scene: &UIScene) {
-            LAYOUT_WINDOW.with_borrow_mut(|current| {
-                if current
-                    .as_ref()
-                    .and_then(|w| w.windowScene())
-                    .is_some_and(|s| std::ptr::eq(s.as_super(), scene))
-                {
-                    *current = None;
-                }
+            // UIKit may have detached the window already. A late disconnect from the
+            // previous scene must leave the replacement alone.
+            SCENE.with_borrow_mut(|current| {
+                current.take_if(|connected| {
+                    connected
+                        .scene
+                        .load()
+                        .is_none_or(|s| std::ptr::eq(s.as_super(), scene))
+                })
             });
         }
     }
@@ -75,7 +88,11 @@ define_class!(
 
 /// Returns the obstructions for the game scene in UIKit points.
 pub(crate) fn safe_area_insets() -> Option<UIEdgeInsets> {
-    LAYOUT_WINDOW.with_borrow(|window| window.as_ref().map(|window| window.safeAreaInsets()))
+    SCENE.with_borrow(|current| {
+        let window = &current.as_ref()?.layout_window;
+        window.windowScene()?;
+        Some(window.safeAreaInsets())
+    })
 }
 
 pub(crate) fn configure(app: &mut App) {
@@ -101,8 +118,7 @@ fn register_window(
 }
 
 fn attach_window() {
-    let Some(scene) = LAYOUT_WINDOW.with_borrow(|w| w.as_ref().and_then(|w| w.windowScene()))
-    else {
+    let Some(scene) = SCENE.with_borrow(|current| current.as_ref()?.scene.load()) else {
         return;
     };
     let Some(window) = WINDOW.with_borrow(Weak::load) else {

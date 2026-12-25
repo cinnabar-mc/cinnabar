@@ -57,7 +57,7 @@ closes_when = "Each works on a phone."
 id = "platform-ios-support"
 kind = "defect"
 paths = ["docs/ios.md", "crates/client-shell/src/ios_scene.rs"]
-summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT), safe-area insets and a render-scale option; shader faults can terminate the app, and 120 Hz, Game Mode, input and the device-code page lack device evidence."
+summary = "iOS lacks first-run preparation, crash capture, clipboard, local worlds, mods (no JIT) and a render-scale option. Shader faults can terminate the app. Safe-area handling across rotation and scene reconnection, 120 Hz, Game Mode, input and the device-code page lack device evidence."
 closes_when = "Each works on a device."
 
 [[gap]]

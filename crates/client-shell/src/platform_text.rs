@@ -69,7 +69,9 @@ pub(crate) fn update_safe_area(
             if bounds.is_empty() || view.window().is_none() {
                 return None;
             }
-            let edges = crate::ios_scene::safe_area_insets()?;
+            // The game view can be attached before the scene delegate connects.
+            let view_edges = view.safeAreaInsets();
+            let edges = crate::ios_scene::safe_area_insets().unwrap_or(view_edges);
             let guide = view.keyboardLayoutGuide();
             if guide.usesBottomSafeArea() {
                 guide.setUsesBottomSafeArea(false);
@@ -77,16 +79,17 @@ pub(crate) fn update_safe_area(
             let frame = guide.layoutFrame();
             // A floating keyboard leaves the bottom of the game accessible.
             let overlap = bounds.max().y - frame.min().y.max(bounds.min().y);
-            let bottom = if !frame.is_empty()
+            let keyboard = if !frame.is_empty()
                 && frame.max().y >= bounds.max().y - 1.0
-                && overlap > view.safeAreaInsets().bottom
+                && overlap > view_edges.bottom
             {
-                edges.bottom.max(overlap)
+                overlap
             } else {
-                edges.bottom
+                0.0
             };
             Some(ios_logical_safe_area(
-                [edges.left, edges.top, edges.right, bottom],
+                [edges.left, edges.top, edges.right, edges.bottom],
+                keyboard,
                 [
                     window.width() / bounds.size.width as f32,
                     window.height() / bounds.size.height as f32,
@@ -99,12 +102,16 @@ pub(crate) fn update_safe_area(
 
 /// Converts UIView points into the logical coordinates used for menu drawing and hit tests.
 #[cfg(any(target_os = "ios", test))]
-fn ios_logical_safe_area([left, top, right, bottom]: [f64; 4], [x, y]: [f32; 2]) -> SafeArea {
+fn ios_logical_safe_area(
+    [left, top, right, bottom]: [f64; 4],
+    keyboard: f64,
+    [x, y]: [f32; 2],
+) -> SafeArea {
     SafeArea::new(
         left as f32 * x,
         top as f32 * y,
         right as f32 * x,
-        bottom as f32 * y,
+        bottom.max(keyboard) as f32 * y,
     )
     .unwrap_or(SafeArea::ZERO)
 }
@@ -229,11 +236,22 @@ mod tests {
 
     #[test]
     fn ios_view_insets_follow_each_axis_into_menu_coordinates() {
-        let safe = ios_logical_safe_area([50.0, 4.0, 12.0, 21.0], [0.5, 2.0]);
+        let safe = ios_logical_safe_area([50.0, 4.0, 12.0, 21.0], 0.0, [0.5, 2.0]);
         assert_eq!(
             [safe.left(), safe.top(), safe.right(), safe.bottom()],
             [25.0, 8.0, 6.0, 42.0]
         );
+    }
+
+    #[test]
+    fn docked_keyboard_and_home_indicator_share_the_bottom_edge() {
+        for (keyboard, expected) in [(240.0, 120.0), (12.0, 10.0), (0.0, 10.0)] {
+            let safe = ios_logical_safe_area([44.0, 0.0, 44.0, 20.0], keyboard, [0.5, 0.5]);
+            assert_eq!(
+                [safe.left(), safe.bottom(), safe.right()],
+                [22.0, expected, 22.0]
+            );
+        }
     }
 
     #[test]
