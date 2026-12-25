@@ -18,8 +18,8 @@ const PING_INTERVAL: Duration = Duration::from_secs(15);
 /// Pings in flight at once; the core's control endpoint drops requests past 32.
 const MAX_PINGS: usize = 16;
 
-/// Pings the shown rows every [`PING_INTERVAL`] until the link is gone. New rows are pinged on
-/// the next tick instead of a round later.
+/// Pings the shown rows every [`PING_INTERVAL`] until the link is gone. A changed list is pinged on
+/// the next tick, or once the round in progress finishes.
 pub(super) fn poll(socket_dir: &Path, shared: &Mutex<Snapshot>, stop: &Receiver<()>) {
     let Some(runtime) = runtime() else {
         return;
