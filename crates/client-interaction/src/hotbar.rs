@@ -188,6 +188,7 @@ mod tests {
             raw_movement: [0.0; 2],
             analogue_movement: [0.0; 2],
             movement_buttons: Default::default(),
+            touch_steering: false,
             look_delta: [0.0; 2],
             input_mode: InputMode::GamePad,
             phases,
