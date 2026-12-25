@@ -714,6 +714,63 @@ fn touch_recipe_search_requests_a_keyboard_until_tapping_outside() {
     assert_eq!(runtime.screen_state().search, "iron");
 }
 
+/// Clicking a slot or the background takes typing from the search box, so the inventory key closes
+/// the screen instead of typing its letter.
+#[test]
+fn the_inventory_key_closes_the_screen_after_clicking_out_of_search() {
+    use bevy::input::keyboard::KeyboardInput;
+    use client_ui::ui_runtime::inventory_drag::PointerAction;
+
+    for on_slot in [true, false] {
+        let (mut player, mut runtime) = ordered::stone_session(2);
+        player
+            .inventory
+            .set_inventory_options(protocol::InventoryOptions {
+                inventory_layout: protocol::InventoryLayout::RecipeBook,
+                ..Default::default()
+            });
+        runtime.toggle_inventory(&mut player, None);
+        ordered::admit_personal(&mut player, &mut runtime);
+        runtime.perform_pointer_action(
+            &mut player,
+            PointerAction::Click(InventoryCellHit::CreativeSearch),
+        );
+        let presentation = client_ui::test_support::drawn_container(None, SIZE);
+        let at = if on_slot {
+            ordered::player_slot_point(&presentation, 0)
+        } else {
+            Vec2::new(1.0, 1.0)
+        };
+        let (mut app, window) = ordered::inventory_app(player, runtime, presentation, at);
+        let press_inventory_key = |app: &mut App| {
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::KeyE,
+                logical_key: Key::Character("e".into()),
+                state: ButtonState::Pressed,
+                text: Some("e".into()),
+                repeat: false,
+                window,
+            });
+            app.update();
+            let runtime = app.world().resource::<UiRuntimeResource>();
+            (
+                runtime.inventory_open(),
+                runtime.screen_state().search.clone(),
+            )
+        };
+        assert_eq!(press_inventory_key(&mut app), (true, "e".to_owned()));
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        assert_eq!(
+            press_inventory_key(&mut app),
+            (false, "e".to_owned()),
+            "on_slot={on_slot}"
+        );
+    }
+}
+
 #[test]
 fn book_text_reopens_the_keyboard_after_tapping_outside() {
     let mut player = client_state::PlayerRuntime(player_state::PlayerState::new(1));

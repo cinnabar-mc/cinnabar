@@ -260,6 +260,14 @@ summary = "The container cursor lacks its sensitivity and hide options, LT and R
 closes_when = "Each matches a physical controller."
 
 [[gap]]
+id = "ui-inventory-text-boxes"
+kind = "defect"
+gate = "P5.1-UI"
+paths = ["crates/client-ui/src/ui_runtime/screen_state.rs", "app/src/ui_runtime/interaction.rs"]
+summary = "In a focused search or anvil name box, the vanilla pack maps Escape and Enter to leaving the box; ours close the screen and do nothing. Clicking out, with or without Shift, lacks a retail comparison."
+closes_when = "Both keys leave the box and the clicks match retail."
+
+[[gap]]
 id = "ui-controller-start"
 kind = "unverified"
 gate = "P5.1-UI"
