@@ -1,126 +1,110 @@
-//! Client-owned ambient events for the current remote actor lifetimes.
+//! Client-owned ambient calls of remote actors with synced ambient metadata.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    sync::Arc,
+};
 
 use actor_animation::AnimatedActor;
-use assets::SoundEventTables;
-use client_world::{ActorSnapshot, WorldAuthority};
+use assets::{FloatRange, SoundEventTables, SoundRoute};
+use chunk_pipeline::WorldStream;
+use client_world::ActorSnapshot;
 use protocol::{ActorKind, ActorMetadataValue};
 use protocol_ids::{ActorDataKey, ActorFlag};
 
-use super::{
-    ACTOR_ECHO_SECONDS, AudioCategory, AudioEngine, EchoOrigin, SoundRequest, actor_subject,
-};
-use crate::audio::echo::EchoLedger;
+use super::{AudioEngine, SoundRequest, ambience::eye_in_stream_water};
+use crate::observations::CollisionLookup;
 
-const DEFAULT_EVENT: &str = "ambient";
+const AMBIENT_EVENT: &str = "ambient";
+const BABY_EVENT: &str = "ambient.baby";
+const WATER_EVENT: &str = "ambient.in.water";
+const AIR_EVENT: &str = "ambient.in.air";
+/// Interval and range in seconds every actor starts with, until the server syncs its own.
+const DEFAULT_INTERVAL: f32 = 8.0;
+const DEFAULT_RANGE: f32 = 16.0;
+/// Shortest delay between two calls of one actor.
+const MINIMUM_TICKS: u32 = simulation_clock::TICKS_PER_SECOND;
+/// Replaces the pack volume when `ambient` stands in for a missing underwater call.
+const WATER_FALLBACK_VOLUME: FloatRange = FloatRange { min: 0.2, max: 0.2 };
 
-/// Component defaults apply per missing field. An explicit empty event disables the cue.
+/// Synced ambient timing in ticks.
 #[derive(PartialEq)]
 struct Interval {
-    seconds: f32,
-    range: f32,
+    minimum: u32,
+    range: u32,
+    /// `None` keeps the default event.
     event: Option<Arc<str>>,
 }
 
 impl Interval {
-    /// Accept numeric metadata only when both interval bounds are finite and positive.
+    /// `None` when the server synced none of the three ambient keys.
     fn read(actor: &ActorSnapshot) -> Option<Self> {
-        let number = |key: ActorDataKey, default| match actor.metadata.get(&key.wire_value()) {
-            None => Some(default),
-            Some(ActorMetadataValue::Float(value)) => Some(*value),
-            Some(ActorMetadataValue::Int(value)) => Some(*value as f32),
-            _ => None,
-        };
-        let seconds = number(ActorDataKey::AmbientSoundInterval, 8.0)?;
-        let range = number(ActorDataKey::AmbientSoundIntervalRange, 16.0)?;
-        if seconds <= 0.0 || range < 0.0 || !(seconds + range).is_finite() {
+        let value = |key: ActorDataKey| actor.metadata.get(&key.wire_value());
+        let seconds = value(ActorDataKey::AmbientSoundInterval);
+        let range = value(ActorDataKey::AmbientSoundIntervalRange);
+        let event = value(ActorDataKey::AmbientSoundEventName);
+        if seconds.is_none() && range.is_none() && event.is_none() {
             return None;
         }
-        let event = match actor
-            .metadata
-            .get(&ActorDataKey::AmbientSoundEventName.wire_value())
-        {
-            None => None,
-            Some(ActorMetadataValue::String(name)) if !name.is_empty() => Some(name.clone()),
-            _ => return None,
-        };
         Some(Self {
-            seconds,
-            range,
-            event,
+            minimum: whole_ticks(seconds, DEFAULT_INTERVAL).max(MINIMUM_TICKS),
+            range: whole_ticks(range, DEFAULT_RANGE),
+            event: match event {
+                Some(ActorMetadataValue::String(name)) => Some(name.clone()),
+                _ => None,
+            },
         })
     }
 
-    /// Widen the deadline so even a saturated actor clock cannot retrigger every frame.
-    fn deadline(&self, age: u64, unit: f32) -> u64 {
-        let seconds = self.seconds + self.range * unit;
-        // A fractional tick must not shorten the component's minimum delay.
-        let ticks = (seconds * simulation_clock::TICKS_PER_SECOND as f32).ceil() as u32;
-        age + u64::from(ticks.max(1))
+    /// Ticks until the next call for a `roll` in `[0, 1)`, uniform over the whole range.
+    fn delay(&self, roll: f32) -> u32 {
+        let extra = (f64::from(roll) * (f64::from(self.range) + 1.0)) as u32;
+        self.minimum + extra.min(self.range)
     }
 }
 
-#[derive(Default)]
+/// Whole ticks in a synced float, or in `default` seconds without one. Negative, NaN and
+/// signed-overflow values read zero.
+fn whole_ticks(value: Option<&ActorMetadataValue>, default: f32) -> u32 {
+    let seconds = match value {
+        Some(ActorMetadataValue::Float(seconds)) => *seconds,
+        _ => default,
+    };
+    simulation_clock::whole_ticks_from_seconds(seconds)
+        .filter(|ticks| i32::try_from(*ticks).is_ok())
+        .unwrap_or(0)
+}
+
 struct Timer {
-    spawn: u64,
-    metadata: Option<u64>,
-    interval: Option<Interval>,
-    next: Option<u64>,
+    metadata: u64,
+    interval: Interval,
+    /// Actor age already counted.
+    age: u32,
+    /// Unpaused ticks left before the next call.
+    remaining: u32,
     seen: bool,
 }
 
+/// Countdowns by runtime ID and spawn revision, so a replaced actor starts afresh.
 #[derive(Default)]
 pub(super) struct Timers {
-    active: HashMap<u64, Timer>,
+    active: HashMap<(u64, u64), Timer>,
     last_tick: Option<u32>,
-    // Keep active calls and their outstanding copies separate from damage, launch and block
-    // prediction even when a pack reuses an event name.
-    events: HashMap<Arc<str>, AmbientEvent>,
-}
-
-#[derive(Default)]
-struct AmbientEvent {
-    seen: bool,
-    echoes: EchoLedger,
 }
 
 impl Timers {
-    /// A server copy must match the event, resolved definition and actor (or exact position).
-    pub(super) fn admit_packet(
+    /// Resolves each due call against the active pack, so a pack change applies to the next one.
+    pub(super) fn advance(
         &mut self,
-        engine: &AudioEngine,
-        level: &protocol::LevelAudioEvent,
-        request: &SoundRequest,
-    ) -> bool {
-        if level.is_global || level.actor_identifier.is_empty() {
-            return true;
-        }
-        let Some(event) = self.events.get_mut(&level.sound_event) else {
-            return true;
-        };
-        event.echoes.admit(
-            EchoOrigin::Packet,
-            &request.name,
-            actor_subject(level.actor_unique_id, level.position),
-            ACTOR_ECHO_SECONDS,
-            engine.playback_seconds(),
-        )
-    }
-
-    /// Stop-all cancels queued cues and their outstanding echoes without restarting timers.
-    pub(super) fn clear_echoes(&mut self) {
-        for event in self.events.values_mut() {
-            event.echoes.clear();
-        }
-    }
-
-    /// Resolve against the active pack at the deadline, never retaining routes across pack changes.
-    pub(super) fn advance(&mut self, world: &WorldAuthority, engine: &mut AudioEngine) {
+        stream: &WorldStream,
+        collisions: Option<&dyn CollisionLookup>,
+        engine: &mut AudioEngine,
+    ) {
         if !engine.has_bank() {
             *self = Self::default();
             return;
         }
+        let world = stream.authority();
         // All admitted actors age together. Skip extra render frames between simulation ticks.
         let tick = world
             .actor(world.local_player_runtime_id())
@@ -130,110 +114,115 @@ impl Timers {
         }
         self.last_tick = tick;
         for actor in world.remote_actors() {
-            let Some((event, due)) = Self::visit(&mut self.active, actor, || engine.unit()) else {
+            let Some(event) = self.due_event(actor, || engine.unit()) else {
                 continue;
             };
-            let entry = if let Some(entry) = self.events.get_mut(event) {
-                entry
-            } else {
-                self.events.entry(event.into()).or_default()
-            };
-            entry.seen = true;
-            if !due {
-                continue;
-            }
-            let Some(request) = engine.bank().and_then(|bank| {
-                let request = request(bank.tables(), actor, event)?;
-                let category = bank.definition(&request.name)?.category.as_deref();
-                (!matches!(
-                    AudioCategory::from_definition(category),
-                    AudioCategory::Music | AudioCategory::Records | AudioCategory::Ui
-                ))
-                .then_some(request)
-            }) else {
-                continue;
-            };
-            if entry.echoes.admit(
-                EchoOrigin::Client,
-                &request.name,
-                actor_subject(actor.unique_id, actor.position),
-                ACTOR_ECHO_SECONDS,
-                engine.playback_seconds(),
-            ) {
+            let request = engine.bank().and_then(|bank| {
+                request(bank.tables(), actor, event, || {
+                    head_in_water(stream, collisions, actor)
+                })
+            });
+            if let Some(request) = request {
                 engine.enqueue(request);
             }
         }
-        self.events.retain(|_, event| {
-            std::mem::take(&mut event.seen)
-                || event
-                    .echoes
-                    .has_pending_client_echo(ACTOR_ECHO_SECONDS, engine.playback_seconds())
-        });
         self.active
             .retain(|_, timer| std::mem::take(&mut timer.seen));
     }
 
-    /// Actor age stops with simulation. Reschedule from now, never replay overdue intervals.
-    fn visit<'a>(
-        active: &'a mut HashMap<u64, Timer>,
-        actor: &ActorSnapshot,
-        unit: impl FnOnce() -> f32,
-    ) -> Option<(&'a str, bool)> {
+    /// Counts down `actor`, returning its synced event name when a call is due. A long frame makes
+    /// one call, never one per missed interval.
+    fn due_event(&mut self, actor: &ActorSnapshot, mut roll: impl FnMut() -> f32) -> Option<&str> {
         let ActorKind::Entity { identifier } = &actor.kind else {
             return None;
         };
-        if identifier.as_ref() == super::PLAYER
-            || actor.status.dead
-            || actor.entity_fact.projectile
-            || actor.flag(ActorFlag::Silent.wire_value())
-        {
+        if identifier.as_ref() == super::PLAYER || actor.status.dead {
             return None;
         }
-        let age = u64::from(actor.status.age_ticks);
-        let timer = active.entry(actor.runtime_id).or_default();
-        timer.seen = true;
-        if timer.spawn != actor.spawn_revision || timer.metadata != Some(actor.metadata_revision) {
-            let interval = Interval::read(actor);
-            if timer.spawn != actor.spawn_revision || timer.interval != interval {
-                timer.next = None;
+        let age = actor.status.age_ticks;
+        let timer = match self.active.entry((actor.runtime_id, actor.spawn_revision)) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let interval = Interval::read(actor)?;
+                entry.insert(Timer {
+                    metadata: actor.metadata_revision,
+                    remaining: interval.delay(roll()),
+                    interval,
+                    age,
+                    seen: true,
+                })
             }
-            timer.spawn = actor.spawn_revision;
-            timer.metadata = Some(actor.metadata_revision);
-            timer.interval = interval;
+        };
+        timer.seen = true;
+        let elapsed = age.saturating_sub(timer.age);
+        timer.age = age;
+        if timer.metadata != actor.metadata_revision {
+            timer.metadata = actor.metadata_revision;
+            if let Some(interval) = Interval::read(actor)
+                && interval != timer.interval
+            {
+                timer.remaining = interval.delay(roll());
+                timer.interval = interval;
+                return None;
+            }
         }
-        let interval = timer.interval.as_ref()?;
-        let due = timer.next.is_some_and(|next| age >= next);
-        if timer.next.is_none() || due {
-            timer.next = Some(interval.deadline(age, unit()));
+        if actor.flag(ActorFlag::NoAI.wire_value()) {
+            return None;
         }
-        Some((interval.event.as_deref().unwrap_or(DEFAULT_EVENT), due))
+        timer.remaining = timer.remaining.saturating_sub(elapsed);
+        if timer.remaining > 0 {
+            return None;
+        }
+        timer.remaining = timer.interval.delay(roll());
+        // Silence mutes the call without pausing its timer.
+        if actor.flag(ActorFlag::Silent.wire_value()) {
+            return None;
+        }
+        Some(timer.interval.event.as_deref().unwrap_or(AMBIENT_EVENT))
     }
 }
 
-/// Only entity events qualify. A missing or muted route must not trigger a block or individual cue.
-fn request(tables: &SoundEventTables, actor: &ActorSnapshot, event: &str) -> Option<SoundRequest> {
+/// Whether water covers the actor's breathing point.
+fn head_in_water(
+    stream: &WorldStream,
+    collisions: Option<&dyn CollisionLookup>,
+    actor: &ActorSnapshot,
+) -> bool {
+    let (Some(collisions), Some(probe)) = (collisions, actor.fluid_probe()) else {
+        return false;
+    };
+    eye_in_stream_water(stream, collisions, probe.breathing_point().into())
+}
+
+/// The actor's call where it is now. Only entity routes qualify, never a block or individual cue.
+fn request(
+    tables: &SoundEventTables,
+    actor: &ActorSnapshot,
+    event: &str,
+    head_in_water: impl FnOnce() -> bool,
+) -> Option<SoundRequest> {
     let ActorKind::Entity { identifier } = &actor.kind else {
         return None;
     };
-    // Without a synced component, a shared fallback is no evidence this actor makes a call.
-    let synced = [
-        ActorDataKey::AmbientSoundInterval,
-        ActorDataKey::AmbientSoundIntervalRange,
-        ActorDataKey::AmbientSoundEventName,
-    ]
-    .into_iter()
-    .any(|key| actor.metadata.contains_key(&key.wire_value()));
-    let route = if synced {
-        tables.entity(identifier, event, None)?
+    let is_baby = actor.flag(ActorFlag::Baby.wire_value());
+    let lookup = |event: &str| tables.entity(identifier, event, None);
+    let route = if head_in_water() {
+        lookup(WATER_EVENT).or_else(|| {
+            Some(SoundRoute {
+                volume: WATER_FALLBACK_VOLUME,
+                ..lookup(AMBIENT_EVENT)?
+            })
+        })
+    } else if actor.on_ground == Some(false) {
+        lookup(AIR_EVENT).or_else(|| lookup(AMBIENT_EVENT))
+    } else if is_baby && matches!(event, AMBIENT_EVENT | "") {
+        lookup(BABY_EVENT)
     } else {
-        tables
-            .explicit_entity_lookup(identifier, event, None)
-            .route()?
-    };
-    Some(super::route::from_actor_route(
+        lookup(event)
+    }?;
+    Some(crate::audio::route::from_actor_route(
         route,
-        event,
         Some(actor.position),
-        actor.flag(ActorFlag::Baby.wire_value()),
+        is_baby,
     ))
 }

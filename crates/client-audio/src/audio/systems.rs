@@ -243,7 +243,6 @@ pub fn ingest_audio_events(
                 }
                 if stop.stop_all_sounds {
                     engine.stop_all();
-                    state.actor_ambience.clear_echoes();
                 } else {
                     engine.stop_named(&stop.name);
                 }
@@ -278,11 +277,7 @@ pub fn ingest_audio_events(
                     } else {
                         admit_level_echo(&mut engine, level)
                     };
-                if let Some(request) = &request
-                    && (!admitted
-                        || (!event.client_generated
-                            && !state.actor_ambience.admit_packet(&engine, level, request)))
-                {
+                if request.is_some() && !admitted {
                     continue;
                 }
                 if level.sound_event.as_ref() == "thunder" {
@@ -318,7 +313,7 @@ pub fn ingest_audio_events(
     }
     state
         .actor_ambience
-        .advance(stream.authority(), &mut engine);
+        .advance(stream, collisions, &mut engine);
 }
 
 /// Whether a server level sound should play, or is the copy of a sound the client already voiced.
@@ -358,14 +353,11 @@ fn admit_level_echo(engine: &mut AudioEngine, level: &protocol::LevelAudioEvent)
 
 /// Keeps launch echoes tied to a named actor, or exact coordinates for anonymous packets.
 fn launch_subject(level: &protocol::LevelAudioEvent) -> EchoSubject {
-    actor_subject(level.actor_unique_id, level.position)
-}
-
-/// Pair by unique ID, with an exact position fallback for anonymous actor packets.
-fn actor_subject(unique_id: i64, position: [f32; 3]) -> EchoSubject {
     EchoSubject::ActorAt {
-        unique_id,
-        position: position.map(|axis| if axis == 0.0 { 0 } else { axis.to_bits() }),
+        unique_id: level.actor_unique_id,
+        position: level
+            .position
+            .map(|axis| if axis == 0.0 { 0 } else { axis.to_bits() }),
     }
 }
 

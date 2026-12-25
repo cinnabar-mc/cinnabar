@@ -95,13 +95,6 @@ impl EchoLedger {
         true
     }
 
-    /// A removed actor can still receive the packet copy of a recent local cue.
-    pub(super) fn has_pending_client_echo(&self, window: f64, now: f64) -> bool {
-        self.echoes
-            .iter()
-            .any(|echo| echo.origin == EchoOrigin::Client && now - echo.at <= window)
-    }
-
     pub fn clear(&mut self) {
         self.echoes.clear();
     }

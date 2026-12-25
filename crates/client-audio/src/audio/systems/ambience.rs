@@ -72,6 +72,22 @@ fn eye_in_water(
         .is_ok_and(|id| is_water(registry, id))
 }
 
+/// [`eye_in_water`] in the stream's current dimension.
+pub(super) fn eye_in_stream_water(
+    stream: &chunk_pipeline::WorldStream,
+    collisions: &dyn crate::observations::CollisionLookup,
+    eye: bevy::prelude::Vec3,
+) -> bool {
+    let registry = collisions.registry(stream.network_id_mode());
+    let world = PaletteWorld::new(
+        stream.collision_store(),
+        registry,
+        stream.current_dimension(),
+        Default::default(),
+    );
+    eye_in_water(&world, registry, eye)
+}
+
 /// Advances environmental loops and music from current world and player observations.
 #[allow(clippy::too_many_arguments)]
 pub fn drive_ambience(
@@ -95,16 +111,7 @@ pub fn drive_ambience(
         .is_some_and(|mode| matches!(mode, protocol::PlayerGameMode::Creative));
 
     let underwater = match (stream, collisions) {
-        (Some(stream), Some(collisions)) => {
-            let registry = collisions.registry(stream.network_id_mode());
-            let palette = PaletteWorld::new(
-                stream.collision_store(),
-                registry,
-                stream.current_dimension(),
-                Default::default(),
-            );
-            eye_in_water(&palette, registry, eye)
-        }
+        (Some(stream), Some(collisions)) => eye_in_stream_water(stream, collisions, eye),
         _ => false,
     };
     if underwater != state.underwater {
