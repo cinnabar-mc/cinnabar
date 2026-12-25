@@ -10,6 +10,7 @@ use super::{
     emitter::{Emitter, Outputs, ParticleSound, SpawnRequest},
     event_budget::{EventOverflows, MAX_QUEUED_SOUNDS},
     library::EffectLibrary,
+    material::ParticleMaterials,
     world::ParticleWorld,
 };
 
@@ -88,11 +89,27 @@ impl ParticleSystem {
     /// Builds the system from the compiled carrier; effects parse eagerly.
     #[must_use]
     pub fn from_assets(assets: &RuntimeParticleAssets) -> Self {
+        Self::from_assets_with_materials(assets, ParticleMaterials::default())
+    }
+
+    /// Loads the catalog with the particle materials its resource packs declare.
+    #[must_use]
+    pub fn from_assets_with_materials(
+        assets: &RuntimeParticleAssets,
+        materials: ParticleMaterials,
+    ) -> Self {
         Self {
-            library: EffectLibrary::from_assets(assets),
+            library: EffectLibrary::from_assets(assets, materials),
             atlas: ParticleAtlas::from_assets(assets),
             ..Self::default()
         }
+    }
+
+    /// Drops every registered effect; those registered later read their materials from `materials`.
+    #[must_use]
+    pub fn with_materials(mut self, materials: ParticleMaterials) -> Self {
+        self.library = EffectLibrary::with_materials(materials);
+        self
     }
 
     /// Registers or overrides an effect from raw json (joined server packs).
