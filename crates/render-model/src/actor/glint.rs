@@ -86,6 +86,13 @@ impl ActorGlint {
 }
 
 impl ActorGlint {
+    /// Follows the selected combat profile; item glint keeps its modern scroll in both.
+    pub fn select_profile(&mut self, profile: render_api::CombatVisuals) {
+        if self.texture == GlintTexture::Actor {
+            self.profile = profile;
+        }
+    }
+
     /// Returns profile-selected scrolls at unit UV scale and the clamped strength.
     pub fn scroll(self) -> [f32; 3] {
         let time = if self.time_seconds.is_finite() {
@@ -231,6 +238,12 @@ mod legacy_tests {
     #[test]
     fn default_and_each_legacy_clock_boundary_follow_the_shared_profile() {
         assert_eq!(ActorGlint::default().profile, DEFAULT_COMBAT_VISUALS);
+        let mut worn = ActorGlint::default();
+        worn.select_profile(CombatVisuals::Modern);
+        assert_eq!(worn.profile, CombatVisuals::Modern);
+        let mut held = ActorGlint::item(0.0, [1.0; 2]);
+        held.select_profile(CombatVisuals::Legacy112);
+        assert_eq!(held.profile, CombatVisuals::Modern);
         let [first, second] = BEDROCK_112.glint_period_ms;
         for milliseconds in [
             0,

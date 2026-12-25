@@ -16,7 +16,7 @@ pub(super) fn reconcile(hosts: &mut ModHosts, context: &GameplayContext<'_>) {
     let authority = context
         .world
         .as_ref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority());
     let Some(authority) = authority else { return };
     let dimension = authority.current_dimension();
@@ -108,18 +108,18 @@ pub(super) fn publish(
             actors,
             &GlobalTransform::from(*camera),
             |session, dimension, runtime_id| {
-                let authority = context.world.as_ref()?.stream.as_ref()?.authority();
+                let authority = context.world.as_ref()?.stream()?.authority();
                 if authority.actor_session_id() != session
                     || authority.current_dimension() != dimension
                 {
                     return None;
                 }
-                authority.actor(runtime_id)?.interpolated_position(
-                    context
-                        .actor_partial
-                        .as_deref()
-                        .map_or(0., |partial| partial.0),
-                )
+                let partial = context
+                    .actor_partial
+                    .as_deref()
+                    .map_or(0., |partial| partial.0);
+                let actor = authority.actor(runtime_id)?;
+                Some(actor.interpolated_position(partial)?.into_inner())
             },
         );
     }
@@ -143,7 +143,7 @@ pub(super) fn publish(
 /// Rebuilds availability once from every current contributor, even without personal publishers.
 pub(crate) fn publish_frame(
     scene: Res<render_scene::ModRenderScene>,
-    world: Res<crate::runtime::world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut published: ResMut<DrawingFrame>,
     cameras: Query<&Transform, With<client_presentation::camera::FlyCamera>>,
@@ -160,15 +160,14 @@ pub(crate) fn publish_frame(
 /// Rebuilds this frame's drawing availability into `drawing`, reusing its allocations.
 fn rebuild_drawing_frame(
     scene: &render_scene::ModRenderScene,
-    world: &crate::runtime::world::ClientWorld,
+    world: &session_world::ClientWorld,
     actors: Option<&render_scene::ActorRenderFrame>,
     drawing: &mut DrawingFrame,
     cameras: &Query<&Transform, With<client_presentation::camera::FlyCamera>>,
 ) {
     let authority = world
-        .stream
-        .as_ref()
-        .filter(|_| !world.dimension_transfer.active())
+        .stream()
+        .filter(|_| !world.dimension_transfer_active())
         .map(|stream| stream.authority());
     super::drawing_policy::rebuild_frame(&scene.retained, authority, drawing);
     let Some(authority) = authority else { return };
@@ -228,7 +227,7 @@ mod tests {
         struct Seen(Vec<bool>);
         let mut app = App::new();
         app.init_resource::<render_scene::ModRenderScene>()
-            .init_resource::<crate::runtime::world::ClientWorld>()
+            .init_resource::<session_world::ClientWorld>()
             .init_resource::<DrawingFrame>()
             .init_resource::<Seen>()
             .add_systems(

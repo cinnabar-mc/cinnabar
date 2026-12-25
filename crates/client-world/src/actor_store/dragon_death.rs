@@ -34,7 +34,7 @@ impl ActorStore {
                 if !actor.is_dying_dragon() || actor.status.death_ticks() < 2 {
                     return None;
                 }
-                let owner_position = actor.interpolated_position(partial_tick)?;
+                let owner_position = actor.interpolated_position(partial_tick)?.into_inner();
                 let height = match actor.metadata.get(&ActorDataKey::Height.wire_value()) {
                     Some(ActorMetadataValue::Float(height))
                         if height.is_finite() && *height > 0.0 =>

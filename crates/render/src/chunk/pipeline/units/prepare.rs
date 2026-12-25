@@ -39,12 +39,13 @@ pub(in crate::chunk) fn prepare_units(
         for (stream, batch) in view.streams.iter_mut().enumerate() {
             batch.scratch.clear();
             let sections = &view.sources.streams[stream];
-            let lookup = &view.sources.lookup[stream];
             if view.stale {
                 #[cfg(feature = "tracy")]
                 let _span =
                     bevy::log::info_span!("terrain.unit_descriptor_deltas", stream).entered();
-                batch.indexed = batch.descriptors.synchronize(sections, lookup, capacity);
+                batch.indexed = batch
+                    .descriptors
+                    .synchronize(&view.sources, stream, capacity);
             }
             let early = occlusion
                 .as_ref()
@@ -111,10 +112,9 @@ pub(in crate::chunk) fn prepare_units(
                     );
                 } else {
                     for entity in &batch.selected {
-                        let Some(&index) = lookup.get(entity) else {
+                        let Some(section) = view.sources.section(stream, *entity) else {
                             continue;
                         };
-                        let section = &sections[index];
                         let mask = super::descriptors::facing(section.key, view.camera);
                         TerrainUnit::compact(
                             &section.units,
@@ -212,10 +212,9 @@ fn prepare_occluders(
     stream.indexed = false;
     stream.fallback.clear();
     for &(entity, _) in order {
-        let Some(&index) = view.sources.lookup[0].get(&entity) else {
+        let Some(section) = view.sources.section(0, entity) else {
             continue;
         };
-        let section = &view.sources.streams[0][index];
         let facing = super::descriptors::facing(section.key, view.camera);
         stream.fallback.extend(
             section

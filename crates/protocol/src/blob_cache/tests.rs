@@ -96,16 +96,12 @@ fn ready_subchunk_accounting_uses_retained_entry_capacity_and_payload_bytes() {
             .as_ref()
             .expect("fixture payload")
             .len();
-    let value = BlobCacheReady::Packet(crate::Packet::new(SubChunk {
-        cache_enabled: false,
+    let packet = PendingPacket::SubChunk(Box::new(SubChunk {
         sub_chunk_data: entries,
         ..Default::default()
     }));
 
-    assert_eq!(
-        ready_value_accounted_bytes(&ResolverReady::from(value)),
-        Ok(expected)
-    );
+    assert_eq!(packet.retained_bytes(), Ok(expected));
 }
 
 #[test]
@@ -423,9 +419,20 @@ fn retained_cached_subchunk_emits_admission_before_reconstruction() {
             positions: vec![[4, -3, 8], [5, -2, 9]],
         })
     );
+    let Some(BlobCacheReady::Packet(ready)) = resolver.pop_ready() else {
+        panic!("the all-air column does not wait for another column's body");
+    };
+    let packets::Packet::SubChunk(ready) = &*ready.data else {
+        panic!("expected SubChunk");
+    };
+    assert_eq!(ready.sub_chunk_data.len(), 1);
+    assert_eq!(
+        ready.sub_chunk_data[0].sub_chunk_request_result,
+        SubChunkRequestResult::SuccessAllAir
+    );
     assert!(
         resolver.pop_ready().is_none(),
-        "reconstructed SubChunks remain behind the unresolved miss"
+        "reconstructed SubChunks remain behind their own unresolved miss"
     );
 }
 

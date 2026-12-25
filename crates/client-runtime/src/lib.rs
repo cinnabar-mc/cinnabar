@@ -11,6 +11,8 @@ pub mod item_diagnostics;
 pub mod network;
 pub mod pack_admission;
 pub mod pack_geometry;
+#[cfg(target_arch = "wasm32")]
+pub mod pack_jobs;
 pub mod publication;
 pub mod session;
 #[cfg(not(target_arch = "wasm32"))]

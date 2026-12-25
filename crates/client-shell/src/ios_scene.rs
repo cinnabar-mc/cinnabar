@@ -7,18 +7,35 @@ use bevy::{
     prelude::*,
     window::{PrimaryWindow, RawHandleWrapper},
 };
-use objc2::{ClassType, MainThreadOnly, define_class, rc::Weak, runtime::NSObjectProtocol};
+use objc2::{
+    ClassType, MainThreadOnly, define_class,
+    rc::{Retained, Weak},
+    runtime::NSObjectProtocol,
+};
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{
-    UICoordinateSpace, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UIView,
-    UIWindow, UIWindowScene, UIWindowSceneDelegate,
+    UICoordinateSpace, UIEdgeInsets, UIScene, UISceneConnectionOptions, UISceneDelegate,
+    UISceneSession, UIView, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use winit::raw_window_handle::RawWindowHandle;
 
 thread_local! {
     // UIKit and winit can supply their halves in either order, including on reconnection.
-    static SCENE: RefCell<Weak<UIWindowScene>> = RefCell::default();
+    static SCENE: RefCell<Option<ConnectedScene>> = const { RefCell::new(None) };
     static WINDOW: RefCell<Weak<UIWindow>> = RefCell::default();
+}
+
+struct ConnectedScene {
+    scene: Weak<UIWindowScene>,
+    // A frame-created winit window can retain portrait insets after attachment in landscape.
+    // UIKit gives a scene-created window the scene's current insets, even while hidden.
+    layout_window: Retained<UIWindow>,
+}
+
+impl Drop for ConnectedScene {
+    fn drop(&mut self) {
+        self.layout_window.setWindowScene(None);
+    }
 }
 
 define_class!(
@@ -28,8 +45,11 @@ define_class!(
     #[name = "CinnabarGameSceneDelegate"]
     struct GameSceneDelegate;
 
+    // SAFETY: The superclass, NSObject, implements the protocol.
     unsafe impl NSObjectProtocol for GameSceneDelegate {}
+    // SAFETY: Every method of the protocol is optional.
     unsafe impl UIWindowSceneDelegate for GameSceneDelegate {}
+    // SAFETY: Each method below has the signature UIKit declares for its selector.
     unsafe impl UISceneDelegate for GameSceneDelegate {
         #[unsafe(method(scene:willConnectToSession:options:))]
         fn connect(
@@ -39,24 +59,41 @@ define_class!(
             _options: &UISceneConnectionOptions,
         ) {
             if let Some(scene) = scene.downcast_ref::<UIWindowScene>() {
-                SCENE.with_borrow_mut(|current| *current = Weak::new(scene));
+                SCENE.replace(Some(ConnectedScene {
+                    scene: Weak::new(scene),
+                    layout_window: UIWindow::initWithWindowScene(
+                        UIWindow::alloc(self.mtm()),
+                        scene,
+                    ),
+                }));
                 attach_window();
             }
         }
 
         #[unsafe(method(sceneDidDisconnect:))]
         fn disconnect(&self, scene: &UIScene) {
+            // UIKit may have detached the window already. A late disconnect from the
+            // previous scene must leave the replacement alone.
             SCENE.with_borrow_mut(|current| {
-                if current
-                    .load()
-                    .is_some_and(|s| std::ptr::eq(s.as_super(), scene))
-                {
-                    *current = Weak::default();
-                }
+                current.take_if(|connected| {
+                    connected
+                        .scene
+                        .load()
+                        .is_none_or(|s| std::ptr::eq(s.as_super(), scene))
+                })
             });
         }
     }
 );
+
+/// Returns the obstructions for the game scene in UIKit points.
+pub(crate) fn safe_area_insets() -> Option<UIEdgeInsets> {
+    SCENE.with_borrow(|current| {
+        let window = &current.as_ref()?.layout_window;
+        window.windowScene()?;
+        Some(window.safeAreaInsets())
+    })
+}
 
 pub(crate) fn configure(app: &mut App) {
     // UIKit looks up the delegate by its Objective-C name during UIApplicationMain.
@@ -81,7 +118,7 @@ fn register_window(
 }
 
 fn attach_window() {
-    let Some(scene) = SCENE.with_borrow(Weak::load) else {
+    let Some(scene) = SCENE.with_borrow(|current| current.as_ref()?.scene.load()) else {
         return;
     };
     let Some(window) = WINDOW.with_borrow(Weak::load) else {

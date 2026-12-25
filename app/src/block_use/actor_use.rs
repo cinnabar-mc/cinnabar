@@ -1,5 +1,4 @@
 //! Actor use shares the pre-physics pick and press admission with block use.
-use client_world::game_mode_capabilities::SURVIVAL_ATTACK_REACH;
 use gameplay::block_use::PickResult;
 use simulation_clock::identity::SessionGeneration;
 use {
@@ -12,7 +11,7 @@ use {
 pub(crate) struct ActorUse {
     packet: protocol::Packet,
     actor_runtime_id: u64,
-    local_use: LocalUse,
+    decision: client_world::ActorUseDecision,
     tick: u64,
     due: std::time::Duration,
     clock: RepeatClock,
@@ -24,16 +23,15 @@ pub(super) fn prepare(
     context: &BlockUseContext,
     origin: &InteractionOriginSnapshot,
     selection: &FrozenMiningSelection,
-    player: &client_state::PlayerRuntime,
     pick: FramePick,
     state: &gameplay::movement::UnsentSampleView,
     input_mode: PlayerInputMode,
     due: std::time::Duration,
     clock: RepeatClock,
 ) -> Option<ActorUse> {
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let ray = origin.outbound_ray()?;
-    if !crate::interaction_authority::ray_is_current(
+    if !session_world::interaction_authority::ray_is_current(
         ray,
         SessionGeneration::new(context.ui.session_id()),
         stream,
@@ -53,23 +51,7 @@ pub(super) fn prepare(
     };
     let actor = super::pick::live_actor(stream.authority(), identity)?;
     let runtime_id = identity.runtime_id;
-    let cap = player
-        .facts
-        .game_mode_capabilities()
-        .map_or(SURVIVAL_ATTACK_REACH, |caps| caps.attack_reach);
-    let hit = gameplay::melee::ActorHit {
-        runtime_id,
-        point,
-        distance: f64::from(gameplay::melee::pick_distance(
-            pick.origin.to_array(),
-            point,
-        )),
-    };
-    if !matches!(
-        gameplay::melee::classify(Some(hit), None, cap),
-        gameplay::melee::Crosshair::Actor(_)
-    ) || matches!(refreshed.trimmed(state.position, reach), PickResult::Miss)
-    {
+    if matches!(refreshed.trimmed(state.position, reach), PickResult::Miss) {
         return None;
     }
     let packet = protocol::use_actor_packet(protocol::ActorUseRequest {
@@ -81,82 +63,49 @@ pub(super) fn prepare(
         hit_position: point,
     })
     .ok()?;
-    let local_use = LocalUse::for_actor(
-        &actor.kind,
-        context.ui.gameplay_hud().has_interact_text(),
-        stream
-            .authority()
-            .offered_use(runtime_id, &use_equipment(player, &selection.item)),
-    );
     Some(ActorUse {
         packet,
         actor_runtime_id: runtime_id,
-        local_use,
+        decision: stream.authority().actor_use(actor, &selection.item),
         tick: state.tick.saturating_add(1),
         due,
         clock,
     })
 }
 
-/// Reads the hands and armor that actor offerings test, keeping unobserved gear unknown.
-fn use_equipment(
-    player: &client_state::PlayerRuntime,
-    main_hand: &protocol::VerifiedNetworkItemStack,
-) -> client_world::UseEquipment {
-    use inventory::{PlayerInventorySlot, inventory_ledger::InventoryTarget};
-    let ledger = player.inventory.ledger();
-    let gear = |target| match ledger.gear_slot_state(target) {
-        Some(PlayerInventorySlot::Present(stack)) => Some(Some(stack)),
-        Some(PlayerInventorySlot::Empty) => Some(None),
-        Some(PlayerInventorySlot::Unknown) | None => None,
-    };
-    let offhand = gear(InventoryTarget::Offhand);
-    let armor = (0..4).map(|slot| gear(InventoryTarget::Armor(slot)));
-    client_world::UseEquipment {
-        main_hand: client_world::HandStack::verified(main_hand),
-        offhand: offhand
-            .map(|stack| stack.map_or_else(Default::default, client_world::HandStack::of)),
-        enchantments: client_world::equipment_enchantments(
-            std::iter::once(Some(main_hand.extra_data()))
-                .chain(std::iter::once(offhand).chain(armor).map(gear_extra_data)),
-        ),
-    }
-}
-
-/// An observed gear slot's user data, empty for an empty slot.
-fn gear_extra_data(slot: Option<Option<&protocol::NetworkItemStack>>) -> Option<&[u8]> {
-    slot.map(|stack| stack.map_or(&[][..], |stack| &stack.extra_data[..]))
-}
-
 /// Commits the current actor use only after its packet enters the session FIFO.
 pub(crate) fn advance(
-    context: &BlockUseContext,
+    context: &mut BlockUseContext,
     runtime: &mut BlockUseRuntime,
-    attempt: &mut ActorUse,
+    attempt: &ActorUse,
 ) -> bool {
     match context
         .network
         .send_inventory_packets(vec![attempt.packet.clone()])
     {
         Ok(()) => {
+            if let Some(stream) = context.client_world.stream_mut() {
+                stream.commit_actor_use(attempt.decision);
+            }
             runtime.record_actor_use(
                 context.ui.session_id(),
                 attempt.actor_runtime_id,
                 context.time.elapsed(),
             );
+            let outcome = attempt.decision.outcome;
             runtime.admit(
                 ItemUseTrigger::PlayerInput,
                 attempt.due,
                 attempt.tick,
-                attempt.local_use,
-                attempt.local_use == LocalUse::Interact,
+                LocalUse::for_actor(outcome),
+                outcome.takes_press(),
                 attempt.clock,
                 true,
             );
             true
         }
-        Err(client_session::BatchSendError::Full) => false,
-        Err(client_session::BatchSendError::Closed) => {
+        Err(protocol::BatchSendError::Full) => false,
+        Err(protocol::BatchSendError::Closed) => {
             runtime.clear_press();
             true
         }
@@ -166,10 +115,9 @@ pub(crate) fn advance(
 /// Handles an actor press through the shared immediate admission boundary.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn produce(
-    context: &BlockUseContext,
+    context: &mut BlockUseContext,
     runtime: &mut BlockUseRuntime,
     selection: &FrozenMiningSelection,
-    player: &client_state::PlayerRuntime,
     pick: FramePick,
     state: &gameplay::movement::UnsentSampleView,
     input_mode: PlayerInputMode,
@@ -180,11 +128,10 @@ pub(super) fn produce(
     if trigger == ItemUseTrigger::SimulationTick {
         return false;
     }
-    let Some(mut attempt) = prepare(
+    let Some(attempt) = prepare(
         context,
         &context.origin,
         selection,
-        player,
         pick,
         state,
         input_mode,
@@ -193,6 +140,6 @@ pub(super) fn produce(
     ) else {
         return false;
     };
-    advance(context, runtime, &mut attempt);
+    advance(context, runtime, &attempt);
     true
 }

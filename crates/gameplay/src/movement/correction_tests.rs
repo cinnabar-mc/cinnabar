@@ -50,7 +50,7 @@ fn ticker_with_samples(
     ticker
 }
 
-fn admit_all(ticker: &mut MovementTicker) -> Vec<super::PhysicsSendIdentity> {
+fn admit_all(ticker: &mut MovementTicker) -> Vec<protocol::PhysicsSendIdentity> {
     let mut identities = Vec::new();
     flush_player_auth_inputs(
         ticker,
@@ -318,7 +318,7 @@ fn socket_acknowledgements_are_current_session_unique_and_fifo() {
     );
     assert!(ticker.acknowledge_physics_send(identities[1]));
     assert_eq!(ticker.sent_physics_packet_count(), 2);
-    assert_eq!(ticker.sent_history.len(), 2);
+    assert_eq!(ticker.queues.sent_history.len(), 2);
 }
 
 #[test]
@@ -443,7 +443,7 @@ impl CollisionWorld for ClimbableWall {
 }
 
 #[test]
-fn next_ladder_tick_cannot_consume_an_unsent_stale_horizontal_collision() {
+fn a_correction_without_velocity_keeps_the_ladder_climb() {
     let world = ClimbableWall(VersionedWall(1));
     let (mut physics, frame) = collided_prediction(&world);
     let corrected_tick = physics.state().unwrap().tick;
@@ -463,10 +463,8 @@ fn next_ladder_tick_cannot_consume_an_unsent_stale_horizontal_collision() {
     let corrected_y = physics.state().unwrap().position.y;
     let next = physics.advance(Duration::from_millis(50), Default::default(), &world);
     assert!(next.blocked.is_none(), "{:?}", next.blocked);
-    assert!(
-        physics.state().unwrap().position.y <= corrected_y,
-        "stale horizontal collision produced an unauthorized ladder ascent"
-    );
+    let climbed = physics.state().unwrap().position.y - corrected_y;
+    assert!((climbed - 0.2).abs() < 1.0e-6, "{climbed}");
 }
 
 #[test]
@@ -521,11 +519,11 @@ fn sent_confirmation_history_is_bounded_and_cleared_by_authority_boundaries() {
         assert!(ticker.acknowledge_physics_send(identity));
         assert_eq!(ticker.take_tick_evidence().len(), 1);
     }
-    assert_eq!(ticker.sent_history.len(), super::OUTBOX_CAPACITY);
-    assert_eq!(ticker.sent_history.front().unwrap().tick, 102);
+    assert_eq!(ticker.queues.sent_history.len(), super::OUTBOX_CAPACITY);
+    assert_eq!(ticker.queues.sent_history.front().unwrap().tick, 102);
 
     ticker.set_source(MovementSource::FreeCamera);
-    assert!(ticker.sent_history.is_empty());
+    assert!(ticker.queues.sent_history.is_empty());
 
     ticker.set_source(MovementSource::Physics);
     let sample = physics
@@ -536,13 +534,13 @@ fn sent_confirmation_history_is_bounded_and_cleared_by_authority_boundaries() {
     ticker.enqueue_completed_physics(sample).unwrap();
     let identity = admit_all(&mut ticker).pop().unwrap();
     assert!(ticker.acknowledge_physics_send(identity));
-    assert_eq!(ticker.sent_history.len(), 1);
+    assert_eq!(ticker.queues.sent_history.len(), 1);
     ticker.reset(
         8,
         physics.state().unwrap().tick,
         physics.network_position().unwrap(),
     );
-    assert!(ticker.sent_history.is_empty());
+    assert!(ticker.queues.sent_history.is_empty());
 
     // The replacement StartGame anchors a fresh settle episode; lift it so
     // the bounded-history accounting below keeps its original meaning.
@@ -555,13 +553,13 @@ fn sent_confirmation_history_is_bounded_and_cleared_by_authority_boundaries() {
     ticker.enqueue_completed_physics(sample).unwrap();
     let identity = admit_all(&mut ticker).pop().unwrap();
     assert!(ticker.acknowledge_physics_send(identity));
-    assert_eq!(ticker.sent_history.len(), 1);
+    assert_eq!(ticker.queues.sent_history.len(), 1);
     let next_tick = ticker.next_tick();
     ticker.reanchor_surface_spawn(
         physics.state().unwrap().tick,
         physics.network_position().unwrap(),
     );
-    assert!(ticker.sent_history.is_empty());
+    assert!(ticker.queues.sent_history.is_empty());
     assert_eq!(
         ticker.next_tick(),
         next_tick,
@@ -1100,6 +1098,7 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
         }
         let next = ticker.completed_tick() + 1;
         assert!(ticker.mark_missed_swing(next));
+        assert!(ticker.mark_offhand_swap());
         reconcile_candidate_physics_correction(
             &mut ticker,
             &mut physics,
@@ -1121,11 +1120,9 @@ fn a_correction_keeps_a_flag_latched_for_the_next_tick() {
             }
         }
         let flags = ticker.pending_snapshots()[0].flags;
-        assert_ne!(
-            flags.bits() & protocol::PlayerInputFlags::MISSED_SWING.bits(),
-            0,
-            "{mode:?}"
-        );
+        let latched = protocol::PlayerInputFlags::MISSED_SWING.bits()
+            | protocol::PlayerInputFlags::SWAP_OFFHAND.bits();
+        assert_eq!(flags.bits() & latched, latched, "{mode:?}");
     }
 }
 

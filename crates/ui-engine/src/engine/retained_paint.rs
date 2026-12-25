@@ -1,13 +1,12 @@
-//! Reuses a screen's last paint while everything it read is unchanged and its animations have
-//! settled, repeating only the paint's bookkeeping: animation clocks and destroyed roots, mask
-//! rasters and outlines it keeps resident.
+//! Reuses a screen's last paint while everything it read is unchanged and its animations settled
+//! or only wait, repeating only the paint's bookkeeping: animation clocks and destroyed roots.
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use json_ui::{AnimationRecord, DrawNode, FormRender};
+use json_ui::{AnimationRecord, DrawNode, FormRender, ViewState};
 use ui::{SafeArea, UiNode};
 
-use super::{Art, ScreenArt, masks::PreparedRasters, screen::PaintFrame};
+use super::{Art, ScreenArt, screen::PaintFrame};
 use crate::{frame::EngineFrame, text_metrics::TextMetrics, textures::TextureRevision};
 
 #[cfg(test)]
@@ -31,8 +30,7 @@ pub(super) struct Painted {
     pub(super) textures: TextureRevision,
     pub(super) events_fired: u64,
     pub(super) animation: AnimationRecord,
-    pub(super) rasters: PreparedRasters,
-    /// The nodes the paint appended, mask sprites resolved.
+    /// The nodes the paint appended.
     pub(super) nodes: Vec<UiNode>,
     pub(super) next: u32,
     pub(super) frame: EngineFrame,
@@ -52,6 +50,7 @@ pub(super) struct PaintInputs {
     opacity_scale: Option<f32>,
     pixel_snap_offset: [f64; 2],
     clocks: Option<BTreeMap<String, f64>>,
+    view: Option<ViewState>,
 }
 
 impl PaintInputs {
@@ -69,6 +68,7 @@ impl PaintInputs {
             opacity_scale: art.opacity_scale,
             pixel_snap_offset: art.pixel_snap_offset,
             clocks: art.clocks.cloned(),
+            view: art.view.cloned(),
         }
     }
 
@@ -84,15 +84,18 @@ impl PaintInputs {
             && self.opacity_scale == art.opacity_scale
             && self.pixel_snap_offset == art.pixel_snap_offset
             && self.clocks.as_ref() == art.clocks
+            && match (&self.view, art.view) {
+                (Some(painted), Some(view)) => painted.same_drawing(view),
+                (painted, view) => painted.is_none() && view.is_none(),
+            }
     }
 }
 
-/// Whether a paint under `art` reads only state a retained paint compares: no pointer, hover,
-/// focus, edit feedback, caller overlay, omitted controls, downloaded images or bounds observer.
+/// Whether a paint under `art` reads only state a retained paint compares: no pointer, tooltip,
+/// edit feedback, caller overlay, omitted controls, downloaded images or bounds observer.
 pub(super) fn reusable(art: &ScreenArt<'_>) -> bool {
     art.paint_bounds.is_none()
         && art.omit_controls.is_empty()
-        && art.view.is_none()
         && art.tooltip.is_none()
         && art.pointer.is_none()
         && art.images.is_none()
@@ -107,36 +110,36 @@ impl RetainedPaint {
         self.required.clear();
     }
 
-    /// Keeps a completed paint whose animations have all settled.
+    /// Keeps a completed paint whose animations have all settled or only wait.
     pub(super) fn remember(&mut self, painted: Painted) {
         debug_assert!(!painted.animation.playing());
         self.last = Some(painted);
     }
 
-    /// Whether the last paint was kept and, its other inputs unchanged, would be reused at any
-    /// later time: no animation it drew or ticked is still running.
-    /// Whether the last paint was kept and, its other inputs unchanged, would be reused: every
-    /// animation it drew has settled. Animations it only ticked may still run; repeating the
-    /// paint's bookkeeping each frame (see [`Self::repeat`]) keeps them advancing.
-    pub(super) fn settled(&self, animator: &std::sync::Mutex<json_ui::Animator>) -> bool {
-        self.last.as_ref().is_some_and(|last| {
-            animator
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .can_replay(&last.animation)
-        })
+    /// Until when the last paint, its other inputs unchanged, would be reused; see
+    /// [`json_ui::Animator::holds_until`]. Animations it only ticked may still run; repeating the
+    /// paint's bookkeeping each frame (see [`Self::repeat`]) keeps them and its waits advancing.
+    pub(super) fn holds_until(
+        &self,
+        animator: &std::sync::Mutex<json_ui::Animator>,
+    ) -> Option<f64> {
+        animator
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .holds_until(&self.last.as_ref()?.animation)
     }
 
     /// Repeats the kept paint's animation bookkeeping at `now` for a frame that is not painted,
-    /// as reusing it would; `false` when the paint would now draw differently: a ticked
-    /// animation fired an event or destroyed a control.
+    /// as reusing it would; `false` when the paint would now draw differently: a button event
+    /// fired, a `wait` it drew ended, or a ticked animation fired an event or destroyed a control.
     pub(super) fn repeat(&self, animator: &std::sync::Mutex<json_ui::Animator>, now: f64) -> bool {
         let Some(last) = self.last.as_ref() else {
             return false;
         };
         let mut animator = animator.lock().unwrap_or_else(|poison| poison.into_inner());
         let events = animator.pending_events();
-        animator.can_replay(&last.animation)
+        animator.events_fired() == last.events_fired
+            && animator.can_replay(&last.animation)
             && animator.replay(&last.animation, now)
             && animator.pending_events() == events
     }
@@ -154,7 +157,7 @@ impl RetainedPaint {
         if !Arc::ptr_eq(&last.layout, &render.nodes) || !last.inputs.matches(frame, &art) {
             return None;
         }
-        let mut atlas = textures.set.lock();
+        let atlas = textures.set.lock();
         let mut animator = textures
             .animator
             .lock()
@@ -163,15 +166,6 @@ impl RetainedPaint {
             || animator.events_fired() != last.events_fired
             || !animator.can_replay(&last.animation)
         {
-            return None;
-        }
-        // The paint read these outlines and published these rasters; doing so again keeps
-        // them as recently used as painting would, and reveals any that went missing.
-        for (key, size) in last.rasters.sources() {
-            atlas.original_outline(key, size);
-        }
-        last.rasters.repeat(&mut atlas, textures.set);
-        if textures.set.revision(&atlas) != last.textures {
             return None;
         }
         if !animator.replay(&last.animation, frame.now) {

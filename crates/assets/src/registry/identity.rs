@@ -1,4 +1,4 @@
-//! Borrowed identities and model families from the startup-validated block registry.
+//! Borrowed identities and header facts from the hash-checked pinned block registry.
 
 use std::{str, sync::OnceLock};
 
@@ -9,14 +9,39 @@ use super::{
         REGISTRY_MAGIC, read_collision_box, read_record_header, read_registry_metadata,
     },
 };
-use crate::{AssetError, ModelFamily};
+use crate::{
+    AssetError, BeaconTint, BlockFlags, ContributorRole, ModelFamily, RegistryRecord,
+    registry::BlockTraits,
+};
 
-/// Borrowed identity text and model class, without decoded collision or state facts.
-pub(super) struct RegistryIdentity<'a> {
-    pub(super) sequential_id: u32,
-    pub(super) name: &'a str,
-    pub(super) canonical_state: &'a str,
-    pub(super) model_family: ModelFamily,
+/// Borrowed identity text and header facts, without decoded collision or state facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistryIdentity<'a> {
+    pub sequential_id: u32,
+    pub network_hash: u32,
+    pub name: &'a str,
+    pub canonical_state: &'a str,
+    pub flags: BlockFlags,
+    pub model_family: ModelFamily,
+    pub contributor_role: ContributorRole,
+    pub beacon_tint: BeaconTint,
+    pub traits: BlockTraits,
+}
+
+impl<'a> From<&'a RegistryRecord> for RegistryIdentity<'a> {
+    fn from(record: &'a RegistryRecord) -> Self {
+        Self {
+            sequential_id: record.sequential_id,
+            network_hash: record.network_hash,
+            name: &record.name,
+            canonical_state: &record.canonical_state,
+            flags: record.flags,
+            model_family: record.model_family,
+            contributor_role: record.contributor_role,
+            beacon_tint: record.beacon_tint,
+            traits: record.traits,
+        }
+    }
 }
 
 /// Returns exact pinned name/state text without decoding the registry's semantic facts.
@@ -33,31 +58,31 @@ pub fn pinned_block_model_family(sequential_id: u32) -> Option<ModelFamily> {
 
 /// Shares the borrowed identity index across name, state and family lookups.
 fn pinned_identity(sequential_id: u32) -> Option<&'static RegistryIdentity<'static>> {
-    let identity = pinned_identities().get(sequential_id as usize)?;
+    let identity = pinned_block_identities().get(sequential_id as usize)?;
     (identity.sequential_id == sequential_id).then_some(identity)
 }
 
 /// Returns the first pinned state of an exact block name without decoding semantic facts.
 pub fn pinned_block_state_by_name(name: &str) -> Option<u32> {
-    pinned_identities()
+    pinned_block_identities()
         .iter()
         .find(|identity| identity.name == name)
         .map(|identity| identity.sequential_id)
 }
 
-/// Shares the borrowed identity index between lookups by state ID and block name.
-fn pinned_identities() -> &'static [RegistryIdentity<'static>] {
+/// Every pinned block state in registry order, read once and shared by all pinned lookup tables.
+pub fn pinned_block_identities() -> &'static [RegistryIdentity<'static>] {
     static IDENTITIES: OnceLock<Box<[RegistryIdentity<'static>]>> = OnceLock::new();
     IDENTITIES.get_or_init(|| {
         read_identities(
             crate::pinned_block_registry_bytes(),
             crate::active_content_registry_protocol(),
         )
-        .unwrap_or_default()
+        .expect("valid pinned block registry; rebuild with make assets")
     })
 }
 
-/// Reads borrowed text and the model class from bounded current-format framing.
+/// Reads borrowed text and header facts from bounded current-format framing.
 pub(super) fn read_identities(
     bytes: &[u8],
     expected_protocol: u32,
@@ -113,9 +138,16 @@ pub(super) fn read_identities(
             })?;
         identities.push(RegistryIdentity {
             sequential_id: header.sequential_id,
+            network_hash: header.network_hash,
             name,
             canonical_state,
+            flags: BlockFlags::from_bits(header.raw_flags)
+                .ok_or(AssetError::InvalidRegistryFlags(header.raw_flags))?,
             model_family: ModelFamily::read(header.model_family)?,
+            contributor_role: ContributorRole::read(header.contributor_role)?,
+            beacon_tint: BeaconTint::read(header.beacon_tint)?,
+            traits: BlockTraits::from_bits(header.raw_traits)
+                .ok_or(AssetError::InvalidRegistryFlags(0xff))?,
         });
     }
     if reader.remaining() != 0 {

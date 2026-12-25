@@ -1,16 +1,14 @@
+//! Detached touch-control previews behind the share and import footers in Settings.
+
+use super::super::{fallback::clip, menu_sounds::MenuSounds};
 use super::*;
 use launcher::menu::{MenuAction, MenuView, settings_options::touch_layout::TouchLayoutPreview};
+use oreui::touch_layout_preview::Footer;
 use ui::UiRect;
 use ui_engine::engine::rect;
 
-use super::super::fallback::{clip, solid};
-
 impl UiPresentationRuntime {
     /// Paints a detached HUD and its settings actions without publishing gameplay hit regions.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "The preview shares the menu paint frame."
-    )]
     pub(in super::super::super) fn append_touch_layout_preview(
         &mut self,
         runtime: &UiRuntime,
@@ -33,7 +31,26 @@ impl UiPresentationRuntime {
             state.base_viewport = None;
         }
         state.saved = setup.layout;
-        let height = oreui::touch_layout_preview::controls_height(content, metrics);
+        let translate = |key: &str| runtime.translation(key);
+        let footer = Footer::begin(
+            view,
+            preview,
+            &mut PaintFrame {
+                layouts: &mut self.text.layouts,
+                font: &self.text.font,
+                metrics,
+                solid_page: self.images.solid_texture_page,
+                safe_area: self.safe_area,
+                content,
+                translate: &translate,
+                language: runtime.text_generation(),
+                now: self.time.clock.seconds(),
+                nodes: &mut *nodes,
+                next: &mut *next,
+                renderers: &mut [],
+            },
+        )?;
+        let height = footer.controls_height();
         let scale = height / content[1];
         let stage = [content[0] * scale, height];
         let margin = (content[0] - stage[0]) * 0.5;
@@ -49,25 +66,14 @@ impl UiPresentationRuntime {
         stage_metrics.scale = ui::UiScale::new_display(metrics.scale.get() * scale)
             .map_err(UiPresentationError::Geometry)?;
         stage_metrics.gui_scale *= scale;
-        solid(
-            nodes,
-            next,
-            self.solid_texture_page,
-            rect(0., 0., content[0], height)?,
-            ui::oreui_theme::NEUTRAL100,
-        );
         let stage_root = clip(nodes, next, rect(margin, 0., margin + stage[0], height)?);
         let start = nodes.len();
         self.paint_touch_controls(runtime, nodes, next, stage_metrics, stage, Some(stage_safe))?;
-        let touch = nodes.split_off(start);
-        nodes.extend(touch.into_iter().map(|node| {
-            if node.parent().is_some() {
-                node
-            } else {
-                let id = node.id();
-                node.with_identity(id, Some(stage_root))
+        for node in &mut nodes[start..] {
+            if node.parent().is_none() {
+                *node = node.clone().with_identity(node.id(), Some(stage_root));
             }
-        }));
+        }
         let window = [
             content[0] + safe.left() + safe.right(),
             content[1] + safe.top() + safe.bottom(),
@@ -77,42 +83,49 @@ impl UiPresentationRuntime {
             .touch_preview
             .frame
             .as_ref()
-            .is_some_and(|frame| {
-                let bounds: Vec<_> = frame
-                    .hits
-                    .iter()
-                    .filter_map(|hit| {
-                        let id = control_id(hit.pressed.as_deref())
-                            .filter(|&id| placeable_control(id))?;
-                        region_bounds(frame, hit, window, id).map(|region| region.bounds)
-                    })
-                    .collect();
-                bounds.iter().enumerate().any(|(index, a)| {
-                    bounds[..index].iter().any(|b| {
-                        (0..2).all(|axis| a.min[axis] < b.max[axis] && b.min[axis] < a.max[axis])
-                    })
-                })
-            });
-        let translate = |key: &str| runtime.translation(key);
-        let hits = oreui::touch_layout_preview::paint(
+            .is_some_and(|frame| controls_overlap(frame, window));
+        let targets = footer.paint(
             view,
             preview,
             overlapping,
             &mut PaintFrame {
-                layouts: &mut self.layouts,
-                font: &self.font,
+                layouts: &mut self.text.layouts,
+                font: &self.text.font,
                 metrics,
-                solid_page: self.solid_texture_page,
+                solid_page: self.images.solid_texture_page,
                 safe_area: self.safe_area,
                 content,
                 translate: &translate,
                 language: runtime.text_generation(),
-                now: self.clock.seconds(),
+                now: self.time.clock.seconds(),
                 nodes,
                 next,
                 renderers: &mut [],
             },
         )?;
-        self.window_hits(hits)
+        self.screens.menu_sounds = MenuSounds::OreUi;
+        self.projections.menu_focus_geometry = self.window_focus_targets(targets.focus)?;
+        self.window_hits(targets.hits)
     }
 }
+
+/// Whether any two placeable controls share screen space.
+fn controls_overlap(frame: &EngineFrame, window: [f32; 2]) -> bool {
+    let bounds: Vec<_> = frame
+        .hits
+        .iter()
+        .filter_map(|hit| {
+            let id = control_id(hit.pressed.as_deref()).filter(|&id| placeable_control(id))?;
+            region_bounds(frame, hit, window, id).map(|region| region.bounds)
+        })
+        .collect();
+    bounds.iter().enumerate().any(|(index, a)| {
+        bounds[..index]
+            .iter()
+            .any(|b| (0..2).all(|axis| a.min[axis] < b.max[axis] && b.min[axis] < a.max[axis]))
+    })
+}
+
+#[cfg(test)]
+#[path = "preview_tests.rs"]
+mod tests;

@@ -6,9 +6,9 @@ use crate::ModUi;
 use ui::mod_hud::HiddenElements;
 
 impl ModUi {
-    /// Vanilla HUD elements loaded mods hide, combined.
-    pub fn set_hidden_hud_elements(&mut self, hidden: HiddenElements) {
-        self.hidden_elements = hidden;
+    /// Vanilla HUD elements loaded mods hide, combined. Whether they changed.
+    pub fn set_hidden_hud_elements(&mut self, hidden: HiddenElements) -> bool {
+        std::mem::replace(&mut self.hidden_elements, hidden) != hidden
     }
 
     /// Vanilla HUD elements not drawn while the gameplay HUD shows.

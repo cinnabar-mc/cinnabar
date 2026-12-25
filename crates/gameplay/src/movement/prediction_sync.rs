@@ -7,7 +7,7 @@ mod presentation_tests;
 
 pub(super) use countdown::PredictionSyncCountdown;
 
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use protocol::{ActorMetadataValue, MovementPredictionSync, client_movement_prediction_sync};
 
@@ -198,6 +198,11 @@ fn predicted_bounding_box(
         size[2] = size[1];
     }
     size
+}
+
+/// The server's scale of an actor's box, or one while absent or non-finite.
+pub(super) fn box_scale(metadata: &HashMap<u32, ActorMetadataValue>) -> f32 {
+    bounding_box(metadata)[0]
 }
 
 /// Reads the server-supplied model, with defaults for absent or non-finite fields.

@@ -829,3 +829,47 @@ fn post_move_block_reads_share_the_budget_spent_by_the_exit_probe() {
     assert!(result.velocity.y > 0.0);
     assert!(world.calls.get() <= sim::MAX_BLOCK_SAMPLES_PER_TICK);
 }
+
+/// Lava below `air_from`, air from there up.
+struct LavaPool {
+    lava: FluidWorld,
+    air_from: i32,
+}
+
+impl CollisionWorld for LavaPool {
+    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+        self.lava.collision_boxes(query)
+    }
+
+    fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
+        self.lava.block_physics(block)
+    }
+
+    fn primary_is_air(
+        &self,
+        block: [i32; 3],
+    ) -> Result<Option<CollisionQuery<bool>>, WorldQueryError> {
+        Ok(Some(CollisionQuery::synthetic(block[1] >= self.air_from)))
+    }
+}
+
+#[test]
+fn lava_pulls_a_player_without_gravity_only_near_air() {
+    // The upper probe is 2.52 above the feet and the lower one 0.72.
+    let pull = |has_gravity, air_from| {
+        let world = LavaPool {
+            lava: fluid(BlockPhysicsFlags::LAVA, SurfaceResponse::None),
+            air_from,
+        };
+        let mut state = PlayerState::new(Vec3::new(0.5, 10.0, 0.5));
+        let mut input = MovementInput::default();
+        input.vertical_physics.has_gravity = has_gravity;
+        Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+        state.velocity.y as f32
+    };
+    assert_eq!(pull(false, 13), 0.0);
+    assert_eq!(pull(false, 12), -0.02);
+    assert_eq!(pull(true, 13), -0.02);
+}

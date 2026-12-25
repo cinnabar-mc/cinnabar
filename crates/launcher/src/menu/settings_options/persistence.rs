@@ -4,7 +4,9 @@ pub mod writer;
 
 use super::{
     SettingId,
+    control_bindings::decode_control,
     favorites::{Favorite, Favorites},
+    keybindings::row_accepts,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,39 +15,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{ANIMATIONS_OPTION, SETTINGS_OPTIONS, SettingsOptions};
+use super::{SETTINGS_OPTIONS, SettingsOptions};
 
-const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
+pub(super) const MAX_SETTINGS_BYTES: u64 = 64 * 1024;
 pub const SETTINGS_FILE: &str = "settings.json";
 /// Version written with the current settings format.
-pub const SETTINGS_SCHEMA: u32 = 2;
+pub const SETTINGS_SCHEMA: u32 = 4;
 
 /// Files without a version predate the removal of the saved GL choice.
 pub(super) fn legacy_schema() -> u32 {
     1
-}
-
-/// Accepts legacy inline lists and pending individual edits from a failed save.
-pub(super) fn deserialize_favorites<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Favorites, D::Error> {
-    use serde::Deserialize;
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Inline {
-        Empty(()),
-        List(BTreeSet<String>),
-        Choices(BTreeMap<String, Favorite>),
-    }
-    Ok(match Inline::deserialize(deserializer)? {
-        Inline::Empty(()) => BTreeMap::new(),
-        Inline::List(names) => names
-            .into_iter()
-            .map(|name| (name, Favorite::Pin))
-            .collect(),
-        Inline::Choices(choices) => choices,
-    }
-    .into())
 }
 
 impl SettingsOptions {
@@ -54,40 +33,14 @@ impl SettingsOptions {
         self.favorites.clone_from(&current.favorites);
     }
 
-    /// Only the launcher's own config directory can contain its earlier adjacent pin list.
-    pub fn load_user_profile(layout: &crate::install_layout::InstallLayout) -> Self {
-        let path = layout.user_config_root.join(SETTINGS_FILE);
-        let adjacent = path
-            .is_file()
-            .then(|| read_document(&path.with_added_extension("favorites.json")).ok())
-            .flatten()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        Self::load_profile(&path, adjacent)
-    }
-
     /// Loads known settings and rejects malformed values without losing defaults.
     pub fn load(path: &Path) -> Self {
-        Self::load_profile(path, BTreeSet::new())
-    }
-
-    fn load_profile(path: &Path, mut adjacent: BTreeSet<String>) -> Self {
         let mut settings = read_document(path)
             .ok()
             .and_then(|bytes| Self::decode(&bytes))
             .unwrap_or_default();
-        settings.favorites = if let Some(names) = persisted_favorites(path) {
-            favorites_from_names(names, Favorite::Stored)
-        } else {
-            for (name, choice) in settings.favorites.choices() {
-                if choice == Favorite::Unpin {
-                    adjacent.remove(name);
-                } else {
-                    adjacent.insert(name.to_owned());
-                }
-            }
-            favorites_from_names(adjacent, Favorite::Legacy)
-        };
+        let names = persisted_favorites(path).unwrap_or_else(|| settings.favorites.names());
+        settings.favorites = stored_favorites(names);
         settings
     }
 
@@ -104,11 +57,11 @@ impl SettingsOptions {
                 choice => choice,
             };
         }
-        if let Some(toggle) = saved.values.remove("java_animations") {
-            saved
-                .values
-                .entry(ANIMATIONS_OPTION.name.to_owned())
-                .or_insert(1 - toggle.clamp(0, 1));
+        if saved.schema < 4 {
+            saved.keep_unlimited_frame_rate();
+        }
+        if saved.schema < 3 {
+            saved.keep_platform_render_resolution();
         }
         saved.favorites.retain_known();
         let mut validated = Self {
@@ -120,10 +73,12 @@ impl SettingsOptions {
                 continue;
             }
             if let Some(value) = saved.values.get(option.name) {
-                if matches!(option.id, SettingId::MaxFramerate | SettingId::GraphicsApi)
-                    && !(option.min..=option.max).contains(value)
+                if matches!(
+                    option.id,
+                    SettingId::MaxFramerate | SettingId::GraphicsApi | SettingId::FarTerrain
+                ) && !(option.min..=option.max).contains(value)
                 {
-                    // Clamping would pick one FPS or a graphics API the user never chose.
+                    // Clamping would pick one FPS, a graphics API or a far mode the user never chose.
                     continue;
                 }
                 if option.id == SettingId::RenderDistance && *value == 4 {
@@ -145,6 +100,10 @@ impl SettingsOptions {
         }
         validated.graphics_api_revision = saved.graphics_api_revision;
         validated.keys = saved.keys;
+        // A refused control returns its row to the default and keeps the rest of the layout.
+        validated.keys.retain(|name, code| {
+            decode_control(*code).is_none_or(|control| row_accepts(name, control))
+        });
         validated.server_list = saved.server_list;
         validated.set_touch_layout(saved.touch_layout);
         saved.touch_profiles.validate();
@@ -160,6 +119,16 @@ impl SettingsOptions {
 
     /// Saves edits to the open profile. To back it up, copy the profile and Favorites directories.
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.save_profile(path, false)
+    }
+
+    /// Unlike a routine save, an import must leave the old profile intact on any error.
+    pub fn save_import(&self, path: &Path) -> io::Result<()> {
+        self.save_profile(path, true)
+    }
+
+    /// Routine edits can still reach disk while a separate favorites file needs repair.
+    fn save_profile(&self, path: &Path, require_favorites: bool) -> io::Result<()> {
         let mut profile = self.clone();
         profile.favorites = Default::default();
         let bytes = profile_bytes(&profile)?;
@@ -168,48 +137,33 @@ impl SettingsOptions {
         }
 
         let lease = crate::accounts::lease(&path.with_file_name(".cinnabar-favorites.lock"));
-        let inline = read_document(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-            .and_then(|mut document| document.as_object_mut()?.remove("favorites"));
-        let legacy = inline
-            .as_ref()
-            .and_then(|value| deserialize_favorites(value).ok())
-            .unwrap_or_default();
         let pins = lease
             .as_ref()
             .map_err(|error| io::Error::new(error.kind(), error.to_string()))
-            .and_then(|_| self.save_favorites(path, &legacy));
-        if let (true, Some(inline)) = (pins.is_err(), inline) {
-            let mut document = serde_json::to_value(&profile).map_err(io::Error::other)?;
-            document["favorites"] = inline;
-            replace(path, &profile_bytes(&document)?)?;
-        } else {
-            replace(path, &bytes)?;
+            .and_then(|_| self.save_favorites(path));
+        if require_favorites && pins.is_err() {
+            return pins;
         }
+        replace(path, &bytes)?;
         pins
     }
 
-    fn save_favorites(&self, path: &Path, inline: &Favorites) -> io::Result<()> {
-        let choices = self.favorites.choices();
-        let names = inline.names();
+    fn save_favorites(&self, path: &Path) -> io::Result<()> {
         let dirty = self
             .favorites
             .choices()
             .any(|(_, choice)| choice != Favorite::Stored);
-        if !dirty && names.is_empty() {
+        if !dirty {
             return Ok(());
         }
         let (destination, saved) = read_favorites(path)?;
         let missing = saved.is_none();
-        let migrate_legacy = missing && (destination == favorites_path(path) || !names.is_empty());
-        let mut updated = saved.unwrap_or(names);
-        let mut changed = migrate_legacy && !updated.is_empty();
-        for (name, choice) in choices {
+        let mut updated = saved.unwrap_or_default();
+        let mut changed = false;
+        for (name, choice) in self.favorites.choices() {
             changed |= match choice {
                 Favorite::Stored => false,
-                Favorite::Legacy if !migrate_legacy => false,
-                Favorite::Pin | Favorite::Legacy => updated.insert(name.to_owned()),
+                Favorite::Pin => updated.insert(name.to_owned()),
                 Favorite::Unpin => updated.remove(name) || missing,
             };
         }
@@ -221,16 +175,18 @@ impl SettingsOptions {
     }
 }
 
-fn favorites_from_names(names: BTreeSet<String>, value: Favorite) -> Favorites {
+/// Marks the names this client knows as already saved.
+fn stored_favorites(names: BTreeSet<String>) -> Favorites {
     let choices: BTreeMap<_, _> = names
         .into_iter()
-        .filter(|name| value == Favorite::Legacy || SettingId::from_name(name).is_some())
-        .map(|name| (name, value))
+        .filter(|name| SettingId::from_name(name).is_some())
+        .map(|name| (name, Favorite::Stored))
         .collect();
     choices.into()
 }
 
-fn profile_bytes(profile: &impl serde::Serialize) -> io::Result<Vec<u8>> {
+/// Encodes a profile within the size the reader accepts, compactly only when it must.
+pub(super) fn profile_bytes(profile: &impl serde::Serialize) -> io::Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(profile).map_err(io::Error::other)?;
     if bytes.len() as u64 > MAX_SETTINGS_BYTES {
         bytes = serde_json::to_vec(profile).map_err(io::Error::other)?;
@@ -370,13 +326,11 @@ mod persistence_tests {
     }
 
     #[test]
-    fn favorites_migrate_and_bad_favorites_leave_ordinary_settings_usable() {
-        let root = crate::test_support::scratch("favorite-migration").user_config_root;
+    fn bad_favorites_leave_ordinary_settings_usable() {
+        let root = crate::test_support::scratch("favorite-bad-list").user_config_root;
         let path = root.join(SETTINGS_FILE);
-        fs::create_dir_all(&root).unwrap();
-        fs::write(&path, br#"{"favorites":["gamma"]}"#).unwrap();
-        let mut options = SettingsOptions::load(&path);
-        assert!(options.favorite(SettingId::Gamma));
+        let mut options = SettingsOptions::default();
+        options.toggle_favorite(SettingId::Gamma);
         options.set(SettingId::Gamma.index(), 70);
         options.save(&path).unwrap();
         let pins = favorites_path(&path);
@@ -750,27 +704,6 @@ mod persistence_tests {
     }
 
     #[test]
-    fn blocked_legacy_migration_keeps_inline_pins_until_restart() {
-        let root = crate::test_support::scratch("favorite-blocked-migration").user_config_root;
-        let path = root.join(SETTINGS_FILE);
-        let pins = favorites_path(&path);
-        fs::create_dir_all(&pins).unwrap();
-        fs::write(&path, br#"{"favorites":["gamma"]}"#).unwrap();
-        let mut settings = SettingsOptions::load(&path);
-        settings.set(SettingId::MainVolume.index(), 45);
-        assert!(settings.save(&path).is_err());
-        assert!(SettingsOptions::load(&path).favorite(SettingId::Gamma));
-        assert_eq!(
-            SettingsOptions::load(&path).value(SettingId::MainVolume),
-            45
-        );
-        fs::remove_dir(&pins).unwrap();
-        SettingsOptions::load(&path).save(&path).unwrap();
-        assert!(SettingsOptions::load(&path).favorite(SettingId::Gamma));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
     fn an_ordinary_save_does_not_restore_a_stale_pin_through_recovery() {
         let root = crate::test_support::scratch("favorite-broken-after-removal").user_config_root;
         let path = root.join(SETTINGS_FILE);
@@ -829,118 +762,6 @@ mod persistence_tests {
         let loaded = SettingsOptions::load(&path);
         assert!(!loaded.favorite(SettingId::Gamma));
         assert!(loaded.favorite(SettingId::GuiScale));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn launcher_shows_the_adjacent_list_if_migration_is_blocked() {
-        let layout = crate::test_support::scratch("favorite-adjacent-blocked");
-        let path = layout.user_config_root.join(SETTINGS_FILE);
-        fs::create_dir_all(path.with_file_name(".cinnabar-favorites.lock")).unwrap();
-        fs::write(&path, b"{}").unwrap();
-        fs::write(path.with_added_extension("favorites.json"), br#"["gamma"]"#).unwrap();
-        assert!(SettingsOptions::load_user_profile(&layout).favorite(SettingId::Gamma));
-        assert!(!favorites_path(&path).exists());
-        fs::remove_dir_all(layout.user_config_root).unwrap();
-    }
-
-    #[test]
-    fn launcher_migrates_legacy_sources_together_on_the_first_edit() {
-        let layout = crate::test_support::scratch("favorite-migrate-both");
-        let path = layout.user_config_root.join(SETTINGS_FILE);
-        let lock = path.with_file_name(".cinnabar-favorites.lock");
-        fs::create_dir_all(&lock).unwrap();
-        fs::write(&path, br#"{"favorites":["gamma"]}"#).unwrap();
-        fs::write(
-            path.with_added_extension("favorites.json"),
-            br#"["gui_scale","main_volume","future_setting"]"#,
-        )
-        .unwrap();
-        let mut settings = SettingsOptions::load_user_profile(&layout);
-        assert!(settings.favorite(SettingId::Gamma));
-        assert!(settings.favorite(SettingId::GuiScale));
-        assert!(settings.favorite(SettingId::MainVolume));
-        fs::remove_dir(lock).unwrap();
-        settings.toggle_favorite(SettingId::GuiScale);
-        settings.save(&path).unwrap();
-        let loaded = SettingsOptions::load_user_profile(&layout);
-        assert!(loaded.favorite(SettingId::Gamma));
-        assert!(!loaded.favorite(SettingId::GuiScale));
-        assert!(loaded.favorite(SettingId::MainVolume));
-        let saved = persisted_favorites(&path).unwrap();
-        assert!(saved.contains("future_setting"));
-        fs::remove_dir_all(layout.user_config_root).unwrap();
-    }
-
-    #[test]
-    fn a_stale_legacy_snapshot_does_not_create_a_recovery_list() {
-        let root = crate::test_support::scratch("favorite-legacy-after-removal").user_config_root;
-        let path = root.join(SETTINGS_FILE);
-        fs::create_dir_all(&root).unwrap();
-        fs::write(&path, br#"{"favorites":["gamma"]}"#).unwrap();
-        let mut stale = SettingsOptions::load(&path);
-        let mut current = SettingsOptions::load(&path);
-        current.toggle_favorite(SettingId::Gamma);
-        current.save(&path).unwrap();
-        let pins = favorites_path(&path);
-        fs::write(&pins, b"invalid").unwrap();
-        stale.set(SettingId::MainVolume.index(), 45);
-        stale.save(&path).unwrap();
-        assert!(!recovery_path(&path).exists());
-        fs::write(&pins, b"[]").unwrap();
-        let saved = SettingsOptions::load(&path);
-        assert!(!saved.favorite(SettingId::Gamma));
-        assert_eq!(saved.value(SettingId::MainVolume), 45);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn malformed_primary_allows_inline_pins_to_migrate_to_recovery() {
-        let root = crate::test_support::scratch("favorite-inline-to-recovery").user_config_root;
-        let path = root.join(SETTINGS_FILE);
-        let pins = favorites_path(&path);
-        fs::create_dir_all(pins.parent().unwrap()).unwrap();
-        fs::write(&path, br#"{"favorites":["gamma"]}"#).unwrap();
-        fs::write(&pins, b"invalid").unwrap();
-        let mut settings = SettingsOptions::load(&path);
-        settings.toggle_favorite(SettingId::GuiScale);
-        settings.save(&path).unwrap();
-        let saved = SettingsOptions::load(&path);
-        assert!(saved.favorite(SettingId::Gamma));
-        assert!(saved.favorite(SettingId::GuiScale));
-        assert_eq!(fs::read(&pins).unwrap(), b"invalid");
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn blocked_migration_keeps_a_near_limit_inline_list_in_its_original_format() {
-        let root = crate::test_support::scratch("favorite-inline-limit").user_config_root;
-        let path = root.join(SETTINGS_FILE);
-        fs::create_dir_all(favorites_path(&path)).unwrap();
-        let mut settings = SettingsOptions::default();
-        settings.set(SettingId::MainVolume.index(), 45);
-        settings.toggle_catalog_pin("x");
-        let mut document = serde_json::to_value(&settings).unwrap();
-        document["favorites"] = serde_json::json!(["gamma"]);
-        let size = serde_json::to_vec(&document).unwrap().len();
-        settings.toggle_catalog_pin("x");
-        settings.toggle_catalog_pin(&"x".repeat(MAX_SETTINGS_BYTES as usize - size + 1));
-        let mut document = serde_json::to_value(&settings).unwrap();
-        document["favorites"] = serde_json::json!(["gamma"]);
-        let bytes = serde_json::to_vec(&document).unwrap();
-        assert_eq!(bytes.len(), MAX_SETTINGS_BYTES as usize);
-        fs::write(&path, bytes).unwrap();
-        let mut loaded = SettingsOptions::load(&path);
-        loaded.set(SettingId::MainVolume.index(), 48);
-        assert!(loaded.save(&path).is_err());
-        let mut saved = SettingsOptions::load(&path);
-        assert!(saved.favorite(SettingId::Gamma));
-        assert_eq!(saved.value(SettingId::MainVolume), 48);
-        saved.set(SettingId::MainVolume.index(), 100);
-        assert!(saved.save(&path).is_err());
-        let intact = SettingsOptions::load(&path);
-        assert!(intact.favorite(SettingId::Gamma));
-        assert_eq!(intact.value(SettingId::MainVolume), 48);
         fs::remove_dir_all(root).unwrap();
     }
 }

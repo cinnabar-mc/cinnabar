@@ -49,9 +49,10 @@ fn resolve(
                 .get_or_compile(
                     EntityInputs {
                         stack: crate::stack_fingerprint(stack),
-                        vanilla: None,
-                        equipment: Some(catalog.clone()),
-                        vanilla_pack_dir: None,
+                        context: super::super::CompileContext {
+                            base_equipment: Some(catalog.clone()),
+                            ..Default::default()
+                        },
                         fancy_graphics: true,
                     },
                     view,
@@ -171,9 +172,7 @@ fn a_fresh_compile_shares_equal_actor_and_equipment_pixels_without_changing_enco
         .get_or_compile(
             EntityInputs {
                 stack: Vec::new(),
-                vanilla: None,
-                equipment: None,
-                vanilla_pack_dir: None,
+                context: Default::default(),
                 fancy_graphics: true,
             },
             &view,

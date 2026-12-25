@@ -6,8 +6,8 @@ use launcher::menu::view::SavedServer;
 impl MenuRuntime {
     /// Builds the endpoint while keeping a typed port or NetherNet target intact.
     pub(super) fn draft_endpoint(&self) -> String {
-        let host = self.address.as_str().trim();
-        let port = self.port.as_str().trim();
+        let host = self.text.address.as_str().trim();
+        let port = self.text.port.as_str().trim();
         let own_port = launcher::menu::is_nethernet_target(host)
             || host.contains("]:")
             || host.split_once(':').is_some_and(|(_, rest)| {
@@ -26,7 +26,7 @@ impl MenuRuntime {
 
     /// Saves and selects a nonempty draft, returning whether it was accepted.
     pub(super) fn save_draft(&mut self) -> bool {
-        let name = self.name.as_str().trim();
+        let name = self.text.name.as_str().trim();
         let endpoint = self.draft_endpoint();
         let address = endpoint.trim();
         if name.is_empty() || address.is_empty() {
@@ -39,17 +39,22 @@ impl MenuRuntime {
             favorite: false,
             last_joined_unix: 0,
         };
-        let saved = if let Some(index) = self.editing.filter(|&index| index < self.servers.len()) {
-            let existing = &mut self.servers[index];
+        let saved = if let Some(index) = self
+            .text
+            .editing
+            .filter(|&index| index < self.catalog.servers.len())
+        {
+            let existing = &mut self.catalog.servers[index];
             existing.name = server.name;
             existing.address = server.address;
             index
         } else if let Some(index) = self
+            .catalog
             .servers
             .iter()
             .position(|existing| existing.address.eq_ignore_ascii_case(&server.address))
         {
-            let existing = &mut self.servers[index];
+            let existing = &mut self.catalog.servers[index];
             *existing = SavedServer {
                 favorite: existing.favorite,
                 last_joined_unix: existing.last_joined_unix,
@@ -57,16 +62,16 @@ impl MenuRuntime {
             };
             index
         } else {
-            self.servers.push(server);
-            self.servers.len() - 1
+            self.catalog.servers.push(server);
+            self.catalog.servers.len() - 1
         };
         // The server just saved replaces whichever one was selected before.
-        self.feeds.select_saved(saved);
+        self.catalog.feeds.select_saved(saved);
         if let Some(external) = &mut self.external {
             external.preferences_dirty = true;
             return true;
         }
-        if let Err(error) = self.saves.save(&self.servers) {
+        if let Err(error) = self.catalog.saves.save(&self.catalog.servers) {
             self.message = Some(format!("Could not save server: {error}"));
             return false;
         }
@@ -79,14 +84,14 @@ impl MenuRuntime {
             external.preferences_dirty = true;
             return;
         }
-        if let Err(error) = self.saves.save(&self.servers) {
+        if let Err(error) = self.catalog.saves.save(&self.catalog.servers) {
             bevy::log::warn!("saved servers not written: {error:#}");
         }
     }
 
     /// Surfaces a saved-server write that failed on the worker.
     pub fn poll_saves(&mut self) {
-        if let Some(error) = self.saves.take_error() {
+        if let Some(error) = self.catalog.saves.take_error() {
             self.message = Some(format!("Could not save servers: {error}"));
         }
     }

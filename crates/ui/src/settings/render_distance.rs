@@ -1,7 +1,8 @@
 //! Device inputs and the ordinary desktop render-distance recommendation.
 
+use render_api::MAX_DEVICE_VIEW_DISTANCE_CHUNKS;
+
 pub const MIN_RENDER_DISTANCE_CHUNKS: u8 = 5;
-const MAX_DEVICE_DISTANCE: u8 = 96;
 const SHARED_MEMORY_DISTANCE: u8 = 16;
 const ANDROID_DEFAULT_RENDER_DISTANCE_CAP: u8 = 8;
 const SHARED_MEMORY_THRESHOLD_BYTES: u64 = 350 * 1024 * 1024;
@@ -43,6 +44,15 @@ impl Default for RenderDistanceDefaults {
     }
 }
 
+/// The farthest view distance vanilla offers a device with this much memory, whatever its GPU.
+pub fn device_view_distance_chunks(physical_memory_bytes: u64) -> u8 {
+    let device = RenderDistanceDevice {
+        physical_memory_bytes,
+        ..Default::default()
+    };
+    device.defaults().native_maximum
+}
+
 impl RenderDistanceDevice {
     /// Computes the recommendation separately from the RAM-limited list of levels.
     pub fn defaults(self) -> RenderDistanceDefaults {
@@ -57,7 +67,7 @@ impl RenderDistanceDevice {
         let ram_units = (self.physical_memory_bytes >> 10).wrapping_sub(0x180000) / 0xa00;
         let native_maximum = ((ram_units as f32).sqrt() as u32).clamp(
             MIN_RENDER_DISTANCE_CHUNKS as u32,
-            MAX_DEVICE_DISTANCE as u32,
+            MAX_DEVICE_VIEW_DISTANCE_CHUNKS as u32,
         ) as u8;
         let shared = self.dedicated_graphics_memory_bytes < SHARED_MEMORY_THRESHOLD_BYTES;
         let graphics_limit = if shared {
@@ -66,7 +76,7 @@ impl RenderDistanceDevice {
             let bytes =
                 self.dedicated_graphics_memory_bytes >> u32::from(!self.use_full_graphics_memory);
             ((bytes as f64 / GPU_BYTES_PER_CHUNK_SQUARED).sqrt().round() as u32)
-                .min(MAX_DEVICE_DISTANCE as u32) as u8
+                .min(MAX_DEVICE_VIEW_DISTANCE_CHUNKS as u32) as u8
         };
         let limit = native_maximum.min(graphics_limit).max(7);
         let recommended = (MIN_RENDER_DISTANCE_CHUNKS + (limit - MIN_RENDER_DISTANCE_CHUNKS) / 2)
@@ -101,6 +111,15 @@ mod tests {
             }
             .defaults_for_platform(false);
             assert_eq!((defaults.recommended, defaults.native_maximum), expected);
+        }
+    }
+
+    // Retail 1.26.63 logins claim 76 with the top memory tier. Their RAM was not recorded; 76 is
+    // what a 16 GB PC gets once firmware reserves its part.
+    #[test]
+    fn device_view_distance_matches_a_retail_login() {
+        for (mib, chunks) in [(16_256, 76), (32 << 10, 96)] {
+            assert_eq!(device_view_distance_chunks(mib << 20), chunks);
         }
     }
 

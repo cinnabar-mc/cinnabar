@@ -1,3 +1,5 @@
+//! Named touch layout slots and one-step restore.
+
 use super::{SettingsOptions, TouchLayout};
 use crate::menu::settings_options::{SettingId, touch_control_mode::TOUCH_CONTROL_MODES};
 use semantic_input::TouchControlMode;
@@ -243,5 +245,36 @@ mod tests {
         assert_eq!(settings.value(SettingId::Gamma), 65);
         assert!(settings.restore_touch_setup());
         assert_eq!(settings.touch_setup(), previous);
+    }
+
+    /// A Control mode edit is not a Restore step, so it returns with the setup Restore replaced.
+    #[test]
+    fn restore_skips_control_mode_edits_without_losing_them() {
+        let mut settings = SettingsOptions::default();
+        assert!(settings.switch_touch_profile(TouchProfile::Pvp));
+        let classic = mode_index(TouchControlMode::Classic);
+        settings.set(SettingId::TouchControlMode.index(), i32::from(classic));
+        let edited = settings.touch_setup();
+        assert!(settings.restore_touch_setup());
+        assert_eq!(settings.touch_profile(), TouchProfile::Survival);
+        assert!(settings.restore_touch_setup());
+        assert_eq!(settings.touch_profile(), TouchProfile::Pvp);
+        assert_eq!(settings.touch_setup(), edited);
+    }
+
+    /// Slots and codes carry no tap-to-toggle choice, so the player's own stays put.
+    #[test]
+    fn switching_and_importing_keep_the_tap_to_toggle_choices() {
+        let mut settings = SettingsOptions::default();
+        for id in [SettingId::TouchToggleSprint, SettingId::TouchToggleSneak] {
+            settings.set(id.index(), 1);
+        }
+        assert!(settings.switch_touch_profile(TouchProfile::Bridging));
+        let code = TouchProfile::Pvp.starter().share_code();
+        let shared = TouchSetup::from_share_code(&code).unwrap();
+        assert!(settings.apply_shared_touch_setup(shared));
+        assert!(settings.restore_touch_setup());
+        let gameplay = settings.user_settings().gameplay;
+        assert!(gameplay.touch_toggle_sprint && gameplay.touch_toggle_sneak);
     }
 }

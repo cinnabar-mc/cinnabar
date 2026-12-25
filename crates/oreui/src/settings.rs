@@ -26,6 +26,8 @@ mod world;
 mod localization_tests;
 #[cfg(test)]
 mod row_tests;
+#[cfg(test)]
+mod transfer_tests;
 
 use super::focus;
 use super::paint::{Bounds, Canvas};
@@ -237,7 +239,7 @@ fn draw_fitted(
             canvas.scrolls.len(),
             canvas.focus_hits.len(),
             canvas.focus_targets.len(),
-            canvas.focus_landmarks.len(),
+            canvas.landmarks.regions.len(),
             canvas.slider_tracks.len(),
         );
         let content_right = panel[2] - canvas.r(EDGE);
@@ -295,7 +297,7 @@ fn draw_fitted(
         canvas.scrolls.truncate(rollback.3);
         canvas.focus_hits.truncate(rollback.4);
         canvas.focus_targets.truncate(rollback.5);
-        canvas.focus_landmarks.truncate(rollback.6);
+        canvas.landmarks.regions.truncate(rollback.6);
         canvas.slider_tracks.truncate(rollback.7);
         canvas.offsets.insert(key.clone(), max);
     }
@@ -655,11 +657,16 @@ impl Content<'_, '_> {
         if id == SettingId::GraphicsApi && platform.backends().len() < 2 {
             return false;
         }
+        // The browser build has no pacing or GPU timing to drive it.
+        if id == SettingId::DynamicResolution && cfg!(target_arch = "wasm32") {
+            return false;
+        }
         id.definition()
             .section
             .iter()
             .all(|(panel, _)| match panel {
                 SettingPanel::Touch => self.view.touch_available,
+                SettingPanel::Replays => self.view.replays.available,
                 SettingPanel::Updates => self.view.updates.active && !self.view.updates.managed,
                 _ => true,
             })
@@ -686,7 +693,7 @@ impl Content<'_, '_> {
         let value = self.view.settings_options.get(index);
         let (title, description) = self.option_text(id);
         if id == SettingId::Vsync
-            && let Some(on) = self.view.vsync_override
+            && let Some(on) = self.view.vsync.forced
         {
             return self.boolean(
                 &title,
@@ -718,6 +725,12 @@ impl Content<'_, '_> {
                     SettingId::RenderDistance | SettingId::CloudDistance => self
                         .word("options.renderDistanceFormat")
                         .replace("%s", &value.to_string()),
+                    SettingId::FullDetailDistance => {
+                        launcher::menu::settings_options::full_detail_label(value, &|chunks| {
+                            self.word("options.renderDistanceFormat")
+                                .replace("%s", &chunks.to_string())
+                        })
+                    }
                     SettingId::MaxFramerate => {
                         launcher::menu::settings_options::frame_rate_label(value, &|key: &str| {
                             self.word(key)

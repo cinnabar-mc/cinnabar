@@ -20,6 +20,9 @@ pub use display::FirstPersonHand;
 pub(crate) use display::LAYER_OFF_HAND;
 /// Rig layer identity used by the main-hand equipment submission.
 pub(crate) const LAYER_MAIN_HAND: u8 = 1;
+#[cfg(test)]
+pub(crate) use input::REMOTE_RESOLUTIONS;
+pub(crate) use input::RemoteEquipment;
 pub use input::{
     LocalInputCache, local_held_map_ids, local_input, local_input_cached, remote_input,
 };
@@ -40,6 +43,23 @@ const _: () = assert!(BODY_EQUIPMENT_LAYER > super::cape::ACTOR_LAYER_CAPE);
 /// Worn-wing material groups after the first, in the ids free below the cape.
 const ELYTRA_GROUP_LAYERS: std::ops::Range<u8> =
     display::LAYER_BOOTS + 1..super::cape::ACTOR_LAYER_CAPE;
+
+/// Layers per hand for what a held model's controllers after the first draw. Provisional: the
+/// native limit is unknown, and controllers past this one are logged and left out.
+pub(crate) const HELD_OVERLAY_LAYERS: u8 = 15;
+const HELD_OVERLAY_BASE: u8 = render_model::hats::ACTOR_LAYER_HAT_END;
+/// Exclusive end of both hands' controller layers; an actor's own extra controllers start here.
+pub(crate) const HELD_OVERLAY_END: u8 = HELD_OVERLAY_BASE + 2 * HELD_OVERLAY_LAYERS;
+
+/// The layer of controller `index` of the model held in one hand.
+fn held_layer(off_hand: bool, index: u8) -> u8 {
+    let first = HELD_OVERLAY_BASE + u8::from(off_hand) * HELD_OVERLAY_LAYERS;
+    match index.checked_sub(1) {
+        Some(overlay) => first + overlay,
+        None if off_hand => LAYER_OFF_HAND,
+        None => LAYER_MAIN_HAND,
+    }
+}
 
 /// Whether an instance draws one of the worn wings' material groups.
 pub(crate) fn is_elytra_layer(layer: u8) -> bool {

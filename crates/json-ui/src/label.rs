@@ -23,6 +23,10 @@ pub struct TextOptions {
     pub backup_font_type: Option<String>,
     /// `enable_profanity_filter`.
     pub profanity_filter: bool,
+    /// The drawn text ends in the edit box's blinking [`CARET_GLYPH`](crate::CARET_GLYPH),
+    /// which neither sizes the label nor picks its font.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caret: bool,
 }
 
 /// The measured shape of a label's text.
@@ -31,6 +35,8 @@ pub struct LabelShape {
     pub scale: f64,
     pub line_padding: f64,
     pub hide_hyphen: bool,
+    /// Selected edit box text: a break at its end keeps the line its caret moves to.
+    pub caret_line: bool,
 }
 
 impl LabelShape {
@@ -39,6 +45,9 @@ impl LabelShape {
             scale: font_scale(control),
             line_padding: widgets::bound_number(control, "line_padding").unwrap_or(0.0),
             hide_hyphen: widgets::bound_bool(control, "hide_hyphen") == Some(true),
+            // Not the caret's own property, which would resize the label with every blink.
+            caret_line: widgets::bound_bool(control, crate::component::TEXT_EDIT_SELECTED)
+                == Some(true),
         }
     }
 }
@@ -66,11 +75,8 @@ pub(crate) fn localizes(control: &ResolvedControl) -> bool {
 /// The label's text as it draws; binding already emptied an unbound `#name`,
 /// so a bound payload starting with `#` is literal text.
 pub(crate) fn text(control: &ResolvedControl) -> String {
-    let texts = |key: &str| control.properties.get(key).and_then(Value::as_array);
-    // A `label_cycler` shows its first `text_labels` entry until it cycles.
     if control.control_type.as_deref() == Some("label_cycler") {
-        return texts("text_labels")
-            .and_then(|labels| labels.first())
+        return crate::component::current_entry(control)
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
@@ -123,6 +129,7 @@ pub(crate) fn options(control: &ResolvedControl) -> TextOptions {
         font_type: string("font_type"),
         backup_font_type: string("backup_font_type"),
         profanity_filter: widgets::bound_bool(control, "enable_profanity_filter") == Some(true),
+        caret: false,
     }
 }
 

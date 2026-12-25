@@ -43,6 +43,8 @@ mod profile;
 mod progress;
 mod radio;
 mod realm_membership;
+pub mod replay_editor;
+mod replays;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]

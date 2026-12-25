@@ -532,3 +532,36 @@ fn imported_bridging_layout_keeps_four_controls_reachable_across_safe_areas() {
         }
     }
 }
+
+#[test]
+fn toggled_touch_buttons_look_held_after_the_finger_lifts() {
+    let mut p = crate::test_support::mini_engine_presentation();
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    p.enable_touch_controls(true);
+    let idle = paint_touch(&mut p, &runtime, size);
+    for button in [touch::SPRINT, touch::SNEAK] {
+        let finger = TouchContact {
+            contact_id: 1,
+            activity_sequence: 1,
+            hit_id: Some(button),
+            position: [0.5; 2],
+            delta: [0.; 2],
+        };
+        p.set_touch_contacts(vec![finger]);
+        let held = paint_touch(&mut p, &runtime, size);
+        assert_ne!(held, idle);
+        p.set_touch_toggles((button == touch::SPRINT, button == touch::SNEAK));
+        p.set_touch_contacts(Vec::new());
+        assert_eq!(paint_touch(&mut p, &runtime, size), held);
+        p.set_touch_toggles((false, false));
+        assert_eq!(paint_touch(&mut p, &runtime, size), idle);
+    }
+}
+
+#[test]
+fn saved_sizes_shrink_only_when_they_leave_the_viewport() {
+    let viewport = [400., 200.];
+    assert_eq!(utilities::fitted_scale(1.5, [100., 50.], viewport), 1.5);
+    assert_eq!(utilities::fitted_scale(3., [100., 100.], viewport), 2.);
+}

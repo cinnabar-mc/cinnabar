@@ -124,18 +124,21 @@ fn a_replay_recovers_wear_before_discarding_its_carrier_tick() {
     let original = ledger.backing_stack(0).unwrap().clone();
     attach_wear(&mut ticker, &mut ledger, 101, 251);
     ticker
-        .apply_correction_plan(&PhysicsCorrectionPlan {
-            outcome: PhysicsCorrectionOutcome::Replayed {
+        .apply_correction_plan(
+            &PhysicsCorrectionPlan {
+                outcome: PhysicsCorrectionOutcome::Replayed {
+                    corrected_tick: 101,
+                    replayed_ticks: 1,
+                },
                 corrected_tick: 101,
-                replayed_ticks: 1,
+                final_tick: 102,
+                final_position: completed(102).position,
+                anchor_input: Default::default(),
+                corrected_sample: Some(completed(101)),
+                replayed_samples: vec![completed(102)],
             },
-            corrected_tick: 101,
-            final_tick: 102,
-            final_position: completed(102).position,
-            anchor_input: Default::default(),
-            corrected_sample: Some(completed(101)),
-            replayed_samples: vec![completed(102)],
-        })
+            crate::movement::correction_plan::UnsentInputs::Rewrite,
+        )
         .unwrap();
     ticker
         .take_revoked_mining()

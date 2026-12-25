@@ -45,7 +45,7 @@ pub(crate) fn show_keyboard_requests(
     }
 }
 
-/// Reads the keyboard guide from the rendered view on UIKit's main thread before UI layout.
+/// Publishes the primary view's safe area on UIKit's main thread before layout.
 #[cfg(target_os = "ios")]
 pub(crate) fn update_safe_area(
     windows: Query<(&Window, &bevy::window::RawHandleWrapper), With<bevy::window::PrimaryWindow>>,
@@ -69,32 +69,51 @@ pub(crate) fn update_safe_area(
             if bounds.is_empty() || view.window().is_none() {
                 return None;
             }
-            let insets = view.safeAreaInsets();
+            // The game view can be attached before the scene delegate connects.
+            let view_edges = view.safeAreaInsets();
+            let edges = crate::ios_scene::safe_area_insets().unwrap_or(view_edges);
             let guide = view.keyboardLayoutGuide();
             if guide.usesBottomSafeArea() {
                 guide.setUsesBottomSafeArea(false);
             }
             let frame = guide.layoutFrame();
-            // A hidden guide can retain the home-indicator strip. A floating keyboard
-            // does not obstruct the entire bottom of the game.
+            // A floating keyboard leaves the bottom of the game accessible.
             let overlap = bounds.max().y - frame.min().y.max(bounds.min().y);
-            let keyboard = if frame.is_empty() || frame.max().y < bounds.max().y - 1.0 {
-                0.0
-            } else {
+            let keyboard = if !frame.is_empty()
+                && frame.max().y >= bounds.max().y - 1.0
+                && overlap > view_edges.bottom
+            {
                 overlap
+            } else {
+                0.0
             };
-            let horizontal = f64::from(window.width()) / bounds.size.width;
-            let vertical = f64::from(window.height()) / bounds.size.height;
-            SafeArea::new(
-                (insets.left * horizontal) as f32,
-                (insets.top * vertical) as f32,
-                (insets.right * horizontal) as f32,
-                (insets.bottom.max(keyboard) * vertical) as f32,
-            )
-            .ok()
+            Some(ios_logical_safe_area(
+                [edges.left, edges.top, edges.right, edges.bottom],
+                keyboard,
+                [
+                    window.width() / bounds.size.width as f32,
+                    window.height() / bounds.size.height as f32,
+                ],
+            ))
         })
         .unwrap_or(SafeArea::ZERO);
     crate::ui_resources::update(&mut presentation, |view| view.set_safe_area(safe));
+}
+
+/// Converts UIView points into the logical coordinates used for menu drawing and hit tests.
+#[cfg(any(target_os = "ios", test))]
+fn ios_logical_safe_area(
+    [left, top, right, bottom]: [f64; 4],
+    keyboard: f64,
+    [x, y]: [f32; 2],
+) -> SafeArea {
+    SafeArea::new(
+        left as f32 * x,
+        top as f32 * y,
+        right as f32 * x,
+        bottom.max(keyboard) as f32 * y,
+    )
+    .unwrap_or(SafeArea::ZERO)
 }
 
 /// The touch driving the UI pointer, as delivered to screens this frame.
@@ -190,9 +209,10 @@ mod android {
             .ok_or(jni::errors::Error::NullPtr(
                 "Android activity is unavailable",
             ))?;
-        // Bevy keeps the VM and this activity's global reference alive for the native loop.
+        // SAFETY: Bevy keeps the VM and this activity's global reference alive for the native loop.
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
         let mut env = vm.attach_current_thread()?;
+        // SAFETY: As above, the global reference outlives this borrow.
         let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
         let result = env.with_local_frame(1, |env| -> jni::errors::Result<[i32; 4]> {
             let array = jni::objects::JIntArray::from(
@@ -213,6 +233,26 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ios_view_insets_follow_each_axis_into_menu_coordinates() {
+        let safe = ios_logical_safe_area([50.0, 4.0, 12.0, 21.0], 0.0, [0.5, 2.0]);
+        assert_eq!(
+            [safe.left(), safe.top(), safe.right(), safe.bottom()],
+            [25.0, 8.0, 6.0, 42.0]
+        );
+    }
+
+    #[test]
+    fn docked_keyboard_and_home_indicator_share_the_bottom_edge() {
+        for (keyboard, expected) in [(240.0, 120.0), (12.0, 10.0), (0.0, 10.0)] {
+            let safe = ios_logical_safe_area([44.0, 0.0, 44.0, 20.0], keyboard, [0.5, 0.5]);
+            assert_eq!(
+                [safe.left(), safe.bottom(), safe.right()],
+                [22.0, expected, 22.0]
+            );
+        }
+    }
 
     #[test]
     fn cutout_insets_follow_rotation_and_window_dpi() {

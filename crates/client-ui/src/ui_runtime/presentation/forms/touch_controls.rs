@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use json_ui::{Catalog, Context, DataSource, HitRegion, Scalar, ViewState, hit_test};
+use json_ui::{Catalog, Context, DataSource, HitRegion, Scalar, ScreenEvent, ViewState, hit_test};
 use semantic_input::{TouchBounds, TouchContact, TouchControlMode, TouchControlRegion, touch};
 use ui::{FONT_DESIGN_PIXEL_TEXELS, UiNode, UiPoint};
 use ui_engine::{
@@ -11,6 +11,7 @@ use ui_engine::{
     frame::EngineFrame,
     text_metrics::TextMetrics,
 };
+use ui_screens::hud::{HudAction, HudContact, HudTouchPhase, press_target};
 
 use super::super::{UiPresentationError, UiPresentationRuntime};
 use crate::ui_runtime::UiRuntime;
@@ -72,12 +73,12 @@ pub(in super::super) struct TouchControls {
     /// a build that paints neither leaves none.
     frame: Option<EngineFrame>,
     pub(super) hud: Option<EngineFrame>,
-    /// Session that produced the retained HUD input geometry.
-    pub(super) hud_session: Option<u64>,
     /// The stick knob's drag key and size from the last overlay paint.
     knob: Option<(String, [f64; 2])>,
     /// Held contacts, which press their controls and move the stick's knob.
     contacts: Vec<TouchContact>,
+    sprint_toggled: bool,
+    sneak_toggled: bool,
     /// Presented mod buttons in load order; a button's index is its slot.
     mod_buttons: Vec<ui::mod_touch::TouchButton>,
     /// Owner token of each presented slot.
@@ -100,7 +101,45 @@ impl TouchControls {
     pub(super) fn begin_frame(&mut self) {
         self.frame = None;
         self.hud = None;
-        self.hud_session = None;
+    }
+
+    /// The overlay control painted under `point`, which is `position` in window pixels.
+    fn overlay_region(
+        &self,
+        point: UiPoint,
+        position: [f32; 2],
+        window: [f32; 2],
+    ) -> Option<TouchControlRegion> {
+        let frame = self.frame.as_ref()?;
+        let hit = hit_test(&frame.hits, frame.to_virtual(point))?;
+        let hit_id = control_id(hit.pressed.as_deref())
+            .or_else(|| (hit.name == "knob").then_some(touch::JOYSTICK))?;
+        if hit_id == touch::DPAD {
+            return dpad_region(frame, hit, position, window);
+        }
+        // The knob moves, so the stick's activation area is its frame.
+        let region = if hit_id == touch::JOYSTICK {
+            frame
+                .hits
+                .iter()
+                .find(|region| control_id(region.pressed.as_deref()) == Some(hit_id))?
+        } else {
+            hit
+        };
+        region_bounds(frame, region, window, hit_id)
+    }
+
+    /// Whether an overlay `control` takes a finger at `position` before the HUD under it: buttons
+    /// and D-pad arrows do, but not the stick, the look surface or the D-pad's empty corners.
+    fn on_screen_button(&self, control: &TouchControlRegion, position: [f32; 2]) -> bool {
+        match control.hit_id {
+            touch::LOOK_SURFACE | touch::JOYSTICK => false,
+            touch::DPAD => {
+                let forward = dpad_delta(&self.contacts)[1] > 0.0;
+                control.bounds.dpad_steers(position, forward)
+            }
+            _ => true,
+        }
     }
 }
 
@@ -110,6 +149,7 @@ impl UiPresentationRuntime {
         self.screens.touch.enabled = enabled;
         if !enabled {
             self.close_touch_utilities();
+            self.cancel_hud_touch();
         }
     }
 
@@ -154,12 +194,85 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) {
+    /// Replaces the held contacts. Whether any was added, lifted or moved.
+    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) -> bool {
+        if self.screens.touch.contacts == contacts {
+            return false;
+        }
         self.screens.touch.contacts = contacts;
+        true
     }
 
-    /// The control under a normalized `position` in a `window` of logical pixels: a hotbar slot,
-    /// then an overlay control, whose bounds are the painted rectangle.
+    /// Updates the pressed artwork after movement resolves this frame's toggles.
+    pub fn set_touch_toggles(&mut self, (sprint, sneak): (bool, bool)) -> bool {
+        let state = &mut self.screens.touch;
+        if state.sprint_toggled == sprint && state.sneak_toggled == sneak {
+            return false;
+        }
+        state.sprint_toggled = sprint;
+        state.sneak_toggled = sneak;
+        true
+    }
+
+    /// Passes one finger's step at a normalized `position` to the HUD's own controls, which show
+    /// the press, flip toggles and play their sounds. Whether the HUD now draws differently.
+    pub fn touch_hud(
+        &mut self,
+        finger: u64,
+        phase: HudTouchPhase,
+        position: [f32; 2],
+        window: [f32; 2],
+        now: f64,
+    ) -> bool {
+        let state = &self.screens.touch;
+        let Some(frame) = &state.hud else {
+            return self.cancel_hud_touch();
+        };
+        // The layout editor and the open dropdown take every new press.
+        if phase == HudTouchPhase::Down && (state.editor.is_some() || state.utilities_open) {
+            return false;
+        }
+        let Ok(point) = UiPoint::new(position[0] * window[0], position[1] * window[1]) else {
+            return false;
+        };
+        if phase == HudTouchPhase::Down
+            && state
+                .overlay_region(point, position, window)
+                .is_some_and(|control| state.on_screen_button(&control, position))
+        {
+            return false;
+        }
+        let contact = HudContact {
+            finger,
+            phase,
+            point: frame.to_virtual(point),
+            now,
+        };
+        let touched = self.screens.hud.touch(&frame.hits, contact);
+        for event in &touched.events {
+            if let ScreenEvent::Sound {
+                name,
+                volume,
+                pitch,
+            } = event
+            {
+                crate::sound_requests::ui_sound(name, *volume, *pitch);
+            }
+        }
+        touched.changed
+    }
+
+    /// Lets go of a held HUD press without completing it, as when gameplay loses its touches.
+    /// Whether the HUD now draws differently.
+    pub fn cancel_hud_touch(&mut self) -> bool {
+        self.screens.hud.cancel_touch()
+    }
+
+    /// The control under a normalized `position` in a `window` of logical pixels: an on-screen
+    /// button or D-pad arrow, a HUD button, then the stick, an empty D-pad corner or the look
+    /// surface, whose bounds are the painted rectangle. A finger that starts on a HUD control
+    /// marked `prevent_touch_input` never turns the camera, and reaches neither the stick nor the
+    /// world.
     pub fn gameplay_touch_region(
         &self,
         position: [f32; 2],
@@ -178,39 +291,34 @@ impl UiPresentationRuntime {
             let hit = hit_test(&frame.hits, frame.to_virtual(point))?;
             return region_bounds(frame, hit, window, control_id(hit.pressed.as_deref())?);
         }
-        if let Some(frame) = &state.hud
-            && let Some(hit) = hit_test(&frame.hits, frame.to_virtual(point))
-        {
-            let id = if hit.pressed.as_deref() == Some("button.hotbar_inventory_button") {
-                Some(touch::INVENTORY)
-            } else if hit.collection.as_deref() == Some("hotbar_items") {
-                hit.collection_index
-                    .filter(|index| *index < 9)
-                    .map(|index| touch::HOTBAR_1 + index as u16)
-            } else {
-                None
-            };
-            if let Some(id) = id {
-                return region_bounds(frame, hit, window, id);
-            }
-        }
-        let frame = state.frame.as_ref()?;
-        let hit = hit_test(&frame.hits, frame.to_virtual(point))?;
-        let hit_id = control_id(hit.pressed.as_deref())
-            .or_else(|| (hit.name == "knob").then_some(touch::JOYSTICK))?;
-        if hit_id == touch::DPAD {
-            return dpad_region(frame, hit, position, window);
-        }
-        // The knob moves, so the stick's activation area is its frame.
-        let region = if hit_id == touch::JOYSTICK {
-            frame
-                .hits
-                .iter()
-                .find(|region| control_id(region.pressed.as_deref()) == Some(hit_id))?
-        } else {
-            hit
+        let control = state.overlay_region(point, position, window);
+        let Some(frame) = &state.hud else {
+            return control;
         };
-        region_bounds(frame, region, window, hit_id)
+        let point = frame.to_virtual(point);
+        let area = frame
+            .hits
+            .iter()
+            .rev()
+            .find(|hit| hit.input.prevent_touch_input && hit.contains(point));
+        let region = if control
+            .as_ref()
+            .is_some_and(|control| state.on_screen_button(control, position))
+        {
+            control
+        } else if let Some(hit) = press_target(&frame.hits, point)
+            && let Some(action) = HudAction::of(hit)
+        {
+            region_bounds(frame, hit, window, hud_action_id(action))
+        } else if let Some(hit) = area {
+            region_bounds(frame, hit, window, touch::HUD_AREA)
+        } else {
+            return control;
+        };
+        region.map(|region| TouchControlRegion {
+            can_look: area.is_none(),
+            ..region
+        })
     }
 
     pub(in super::super) fn append_touch_controls(
@@ -282,7 +390,7 @@ impl UiPresentationRuntime {
         );
         data.set_global(
             "#touch_debug_overlay_active",
-            Scalar::Bool(self.debug_lines.is_some()),
+            Scalar::Bool(self.debug.debug_lines.is_some()),
         );
         data.set_global(
             "#touch_player_list_active",
@@ -294,7 +402,15 @@ impl UiPresentationRuntime {
                 .contacts
                 .iter()
                 .any(|contact| contact.hit_id == Some(id));
-            data.set_global(format!("#touch_{name}_pressed"), Scalar::Bool(held));
+            let toggled = match id {
+                touch::SPRINT => state.sprint_toggled,
+                touch::SNEAK => state.sneak_toggled,
+                _ => false,
+            };
+            data.set_global(
+                format!("#touch_{name}_pressed"),
+                Scalar::Bool(held || (toggled && state.editor.is_none())),
+            );
         }
         for (slot, button) in state.mod_buttons.iter().enumerate() {
             data.set_global(
@@ -308,15 +424,16 @@ impl UiPresentationRuntime {
         let translate = |key: &str| runtime.translation(key);
         let language = runtime.text_generation();
         let mut paint = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area,
             content,
             translate: &translate,
             language,
-            now: self.clock.seconds(),
+            // The layout has no animations, so it paints alike until an input changes.
+            now: 0.0,
             nodes,
             next,
             renderers: &mut [],
@@ -410,13 +527,18 @@ fn set_mode_bindings(data: &mut DataSource, mode: TouchControlMode) {
     );
 }
 
+/// The direction the D-pad's finger holds.
+fn dpad_delta(contacts: &[TouchContact]) -> [f32; 2] {
+    contacts
+        .iter()
+        .find(|contact| contact.hit_id == Some(touch::DPAD))
+        .map_or([0.0; 2], |contact| contact.delta)
+}
+
 /// Publishes the D-pad's pressed arrows from its finger's direction. The forward diagonals show
 /// only while that finger moves forward.
 fn set_dpad_bindings(data: &mut DataSource, contacts: &[TouchContact]) {
-    let [x, y] = contacts
-        .iter()
-        .find(|contact| contact.hit_id == Some(touch::DPAD))
-        .map_or([0.0; 2], |contact| contact.delta);
+    let [x, y] = dpad_delta(contacts);
     for (name, pressed) in [
         ("up", x == 0.0 && y > 0.0),
         ("down", y < 0.0),
@@ -455,6 +577,7 @@ fn dpad_region(
         TouchControlRegion {
             hit_id: touch::JUMP,
             bounds: centre,
+            ..whole
         }
     } else {
         whole
@@ -537,7 +660,18 @@ fn region_bounds(
             min: normalized(left, top),
             max: normalized(right, bottom),
         },
+        can_look: true,
     })
+}
+
+/// The touch control that carries out a HUD button's action.
+fn hud_action_id(action: HudAction) -> u16 {
+    match action {
+        HudAction::SelectSlot(slot) => touch::HOTBAR_1 + u16::from(slot),
+        HudAction::PreviousSlot => touch::HOTBAR_PREVIOUS,
+        HudAction::NextSlot => touch::HOTBAR_NEXT,
+        HudAction::OpenInventory => touch::INVENTORY,
+    }
 }
 
 /// Only permanent controls and mod buttons participate in saved placement and the editor.
@@ -560,6 +694,9 @@ mod layout_tests;
 
 #[cfg(test)]
 mod editor_tests;
+
+#[cfg(test)]
+mod hud_button_tests;
 
 #[cfg(test)]
 mod tests {

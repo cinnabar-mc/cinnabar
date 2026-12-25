@@ -12,9 +12,13 @@ pub struct ActorCoverageRequests {
 }
 
 /// Publishes incarnation keys and the admitted body/equipment cost without model or pose data.
+/// The first-person hand's layers belong to no actor a mod could name.
 pub fn mask_targets(frame: &crate::ActorRenderFrame) -> Vec<(mod_api::drawing::MaskEntity, u64)> {
     let mut targets = std::collections::BTreeMap::<_, u64>::new();
     for (entry, instance) in frame.rig.manifest.iter().zip(frame.rig.instances.iter()) {
+        if entry.identity.runtime_id == render_model::hand::HAND_LAYER_RUNTIME_ID {
+            continue;
+        }
         let key = mod_api::drawing::MaskEntity {
             connection: entry.identity.session_id,
             dimension: entry.identity.dimension,

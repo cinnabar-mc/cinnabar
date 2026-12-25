@@ -9,13 +9,17 @@ import (
 
 // The tint table must load when the generator runs from the repository root or below it.
 func TestBeaconTintTableLoadsFromAnyCheckoutDirectory(t *testing.T) {
-	for _, start := range []string{filepath.Join("..", ".."), ".", "cmd"} {
+	want, err := loadBeaconTints(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, start := range []string{filepath.Join("..", ".."), "cmd"} {
 		tints, err := loadBeaconTints(start)
 		if err != nil {
 			t.Fatalf("load from %s: %v", start, err)
 		}
-		if len(tints) != len(beaconTints) {
-			t.Fatalf("load from %s: got %d tints, want %d", start, len(tints), len(beaconTints))
+		if len(tints) != len(want) {
+			t.Fatalf("load from %s: got %d tints, want %d", start, len(tints), len(want))
 		}
 	}
 }
@@ -31,6 +35,10 @@ func TestGlassStatesHaveCompiledBeaconTints(t *testing.T) {
 	}
 	// The independent canonical palette supplies the complete admitted identity inventory.
 	source, err := v2259SourceRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	beaconTints, err := loadBeaconTints(".")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -28,6 +28,8 @@ pub struct PublicationServiceConfig {
     pub urgent_zero_byte_reserve: usize,
     /// Render-thread time one frame may spend preparing uploads; the first upload always runs.
     pub maximum_frame_preparation_time: Duration,
+    /// The same limit while a loading screen hides the world and no gameplay frame needs pacing.
+    pub covered_frame_preparation_time: Duration,
 }
 
 impl PublicationServiceConfig {
@@ -44,6 +46,8 @@ impl PublicationServiceConfig {
         urgent_zero_byte_reserve: 16,
         // Half the 240 Hz render-CPU p99 budget, leaving the rest of the frame to cull and draw.
         maximum_frame_preparation_time: Duration::from_millis(1),
+        // About half a 60 Hz frame, so the loading screen keeps animating and the window responds.
+        covered_frame_preparation_time: Duration::from_millis(8),
     };
 }
 

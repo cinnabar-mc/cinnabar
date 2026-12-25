@@ -99,7 +99,7 @@ func TestReferenceRejectsInvalidFiles(t *testing.T) {
 // Equal identity and size do not permit returning an older archive's bytes.
 func TestStoreReplacesChangedBytesOnlyAfterReferenceRelease(t *testing.T) {
 	cache := newTestCache(t, 1<<20)
-	first, key, data := testPack(t, uuid.New(), "1.0.0", "payload")
+	_, key, data := testPack(t, uuid.New(), "1.0.0", "payload")
 	// A ZIP comment changes the archive checksum without changing its identity or size.
 	data = append(data, 'a')
 	data[len(data)-3] = 1

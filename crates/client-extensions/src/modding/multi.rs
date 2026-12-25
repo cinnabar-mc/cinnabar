@@ -69,7 +69,7 @@ struct SetEntry {
     component: Option<PathBuf>,
     #[serde(default)]
     package: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     grants: ModGrants,
 }
 
@@ -360,6 +360,13 @@ impl ModHosts {
         }
     }
 
+    /// Supplies the effects that show nothing to every loaded mod's `facts` reads.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        for host in &mut self.hosts {
+            host.set_invisible_effects(effects);
+        }
+    }
+
     /// Counts every loaded component.
     pub fn host_count(&self) -> usize {
         self.hosts.len()
@@ -384,6 +391,33 @@ impl ModHosts {
         }
         (0..self.host_count())
             .find(|&index| self.host(index).panel().is_some())
+            .unwrap_or(0)
+    }
+
+    /// Drains committed playback in rounds, starting at the rotating frame priority.
+    /// Excess requests expire here so a second drain cannot replay them.
+    pub fn take_sounds(&mut self) -> impl Iterator<Item = mod_host::ModSound> {
+        let mut rounds = [const { Vec::new() }; mod_api::MAX_SOUNDS_PER_FRAME];
+        let first = self.frame_priority();
+        let (earlier, later) = self.hosts.split_at_mut(first);
+        for host in later.iter_mut().chain(earlier).filter(|h| h.is_active()) {
+            for (round, sound) in rounds.iter_mut().zip(host.take_sounds()) {
+                if round.len() < mod_api::TOTAL_SOUNDS_PER_FRAME {
+                    round.push(sound);
+                }
+            }
+        }
+        rounds
+            .into_iter()
+            .flatten()
+            .take(mod_api::TOTAL_SOUNDS_PER_FRAME)
+    }
+
+    /// Preserves the next mod's turn across changes in load order.
+    fn frame_priority(&self) -> usize {
+        self.hosts
+            .iter()
+            .position(|host| Some(host.frame_owner()) == self.next_frame_priority)
             .unwrap_or(0)
     }
 
@@ -669,7 +703,7 @@ pub struct FrameInput<'a> {
     pub chat: &'a [mod_host::ObservedChatMessage],
     /// Clicked chat-action spans, reported only to [`ModHosts::chat_action_owner`].
     pub chat_events: &'a [ControlEvent],
-    /// Camera, relayed position and use-control facts; each import checks its own grant.
+    /// Camera and use-control facts; each import checks its own grant.
     pub gameplay_facts: mod_host::GameplayFacts,
 }
 
@@ -707,9 +741,7 @@ pub fn run_frame_callbacks(
     let (snapshot, movement) = if active { world(&union) } else { (None, None) };
     let owner = runtime.panel_owner();
     let chat_owner = runtime.chat_action_owner();
-    let priority = (0..runtime.host_count())
-        .find(|&index| Some(runtime.host(index).frame_owner()) == runtime.next_frame_priority)
-        .unwrap_or(0);
+    let priority = runtime.frame_priority();
     let first = (0..runtime.host_count())
         .map(|offset| (priority + offset) % runtime.host_count())
         .find(|&index| runtime.host(index).is_active() && !runtime.host(index).is_recovering())
@@ -817,8 +849,8 @@ pub fn collect_frame_outputs(runtime: &mut ModHosts) -> Merged {
 /// One frame's combined output; for single-valued outputs the earliest mod wins.
 #[derive(Default)]
 pub struct Merged {
-    /// The earliest active, granted mod supplies the complete control vector.
-    pub movement_input: Option<mod_host::GameplayMovementInput>,
+    /// The earliest active, granted mod supplies the whole override, unset axes included.
+    pub movement_input: Option<mod_host::GameplayMovementOverride>,
     pub rig: Option<GameplayCameraRig>,
     pub yaw_offset: Option<f32>,
     pub perspective: Option<mod_api::native_camera::Perspective>,

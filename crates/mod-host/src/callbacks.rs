@@ -209,6 +209,11 @@ impl ModHost {
         self.instance.take_cues()
     }
 
+    /// Consumes the last successful frame's requested sounds once.
+    pub fn take_sounds(&mut self) -> Vec<crate::ModSound> {
+        self.instance.take_sounds()
+    }
+
     /// Queues committed preferences on the active persistence lane without waiting for disk.
     pub(super) fn queue_settings(&mut self) {
         if let Some(writer) = &self.settings_writer
@@ -225,11 +230,6 @@ impl ModHost {
         self.settings_writer
             .as_ref()
             .and_then(settings::SettingsWriter::take_error)
-    }
-
-    /// Retained request from a successful callback, independent of UI focus.
-    pub fn packet_delay_ms(&self) -> u32 {
-        self.instance.packet_delay_ms()
     }
 
     /// Whether this mod retains authority and can resume callbacks.

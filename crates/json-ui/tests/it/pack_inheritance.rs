@@ -149,9 +149,8 @@ fn local_sidebar_pack_inheritance_omits_scores() {
             rows: (0..8)
                 .map(|index| (format!("Row {index}"), index.to_string()))
                 .collect(),
-            background_opacity: 0.3,
-            title_background_opacity: 0.4,
         }),
+        text_background_alpha: 0.5,
         ..Default::default()
     };
     let original = sidebar_texts(&catalog, &model);

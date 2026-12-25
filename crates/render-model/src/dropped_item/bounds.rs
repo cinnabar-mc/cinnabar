@@ -3,7 +3,7 @@ use glam::{Mat4, Vec3, Vec4};
 use std::sync::OnceLock;
 
 /// Covers rounding in the products and sums used by affine and clip-space transforms.
-const ROUNDING_ALLOWANCE: f32 = 8.0 * f32::EPSILON;
+pub(crate) const ROUNDING_ALLOWANCE: f32 = 8.0 * f32::EPSILON;
 
 /// Bounds of the actual uploaded item mesh, in model or world coordinates.
 #[derive(Clone, Copy, Debug)]
@@ -162,6 +162,11 @@ impl DroppedItemBounds {
             max = max.max(position);
         }
         Some(Self { min, max })
+    }
+
+    /// Whether the box lies within `reach` units of the origin on every axis.
+    pub fn within(self, reach: f32) -> bool {
+        self.min.cmpge(Vec3::splat(-reach)).all() && self.max.cmple(Vec3::splat(reach)).all()
     }
 
     /// Transforms the box by intervals, padding for rounding in the shader's affine dot products.

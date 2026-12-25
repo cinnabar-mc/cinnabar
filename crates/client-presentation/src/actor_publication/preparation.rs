@@ -3,6 +3,7 @@ use super::hand::hand_motion_matrix;
 use super::*;
 use crate::{
     actor_clock::{ActorFrameClock, publish_local_actor_visibility},
+    environment::visual_world_time,
     presentation::{actors::ActorRigPresentation, equipment::StagedSessionIcons},
 };
 use bevy::math::Mat4;
@@ -134,6 +135,7 @@ pub fn advance_actor_frame(
 ) {
     let ActorFramePublication {
         time,
+        world_clock,
         mut scene,
         mut state,
         presentation,
@@ -185,6 +187,7 @@ pub fn advance_actor_frame(
         mut local_visibility,
         settings,
         server_camera,
+        spectator,
         view,
         camera,
         pack_cameras: _,
@@ -284,6 +287,9 @@ pub fn advance_actor_frame(
             equipment.set_session_items(items.as_deref(), staged, locations);
         }
     }
+    let inputs = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::ActorInputs));
     let artwork = session_artwork.as_ref().unwrap_or(&artwork);
     let step = early.unwrap_or_else(|| actor_clock.advance(time.delta()));
     partial_tick.0 = step.partial_tick;
@@ -299,8 +305,8 @@ pub fn advance_actor_frame(
     layer_poses.begin_frame();
     let first_person = crate::camera::hand_first_person(Some(&*settings), server_camera.as_deref());
     let java_mode = settings.feel().java_animations;
-    // Java selects poses and items; the shared combat profile always owns bob, hurt and glint.
-    let combat_visuals = render_api::DEFAULT_COMBAT_VISUALS;
+    // Java selects poses and items; the combat profile always owns bob, hurt and glint.
+    let combat_visuals = settings.feel().combat_visuals;
     let mut local_feed = input.local_feed.take();
     if let Some(feed) = local_feed.as_mut() {
         feed.first_person = first_person;
@@ -323,6 +329,7 @@ pub fn advance_actor_frame(
             .map(|item| item.as_ref().map(|item| item.variant).unwrap_or_default());
     }
     if let Some(stream) = client_world.stream.as_mut() {
+        stream.set_actor_combat_visuals(combat_visuals);
         if let Some(equipment) = equipment.as_deref() {
             stream.set_item_use_overlays(equipment.item_use_overlays());
             stream.set_item_use_durations(equipment.item_use_durations());
@@ -349,21 +356,36 @@ pub fn advance_actor_frame(
         if let Some(feed) = &local_feed {
             stream.sync_local_player_pose(feed);
         }
-        // Attacks, mining and use swing the local arm at once; the server echoes no swing.
-        if let Some(progress) = input.swing_progress {
-            stream.sync_local_swing(progress);
-        }
+        let watched = spectator
+            .and_then(|spectator| {
+                let target = spectator.target?;
+                let authority = stream.authority();
+                authority
+                    .actor(target.runtime_id)
+                    .filter(|_| authority.actor_lifetime(target.runtime_id) == Some(target))
+            })
+            .and_then(|actor| crate::camera::spectated_player_pose(actor, 1.0, 0.0));
         stream.set_actor_camera_rotation(views::actor_camera_rotation(
-            view.camera_rotation(&settings),
+            watched.map_or_else(|| view.camera_rotation(&settings), |pose| pose.rotation),
         ));
-        if let Ok((transform, _)) = camera.single() {
+        let sampled = camera
+            .single()
+            .ok()
+            .map(|(transform, projection)| (watched.unwrap_or(*transform), projection));
+        stream.set_actor_world_time(
+            world_clock
+                .as_deref()
+                .filter(|clock| clock.server_time().is_some())
+                .map(|clock| visual_world_time(*clock, time.elapsed_secs_f64()).floor() as i64),
+        );
+        if let Some((transform, _)) = sampled {
             stream.set_actor_camera_position(transform.translation.to_array());
         }
-        stream.set_actor_animation_view(
-            camera.single().ok().and_then(|(transform, projection)| {
-                animation_view_memo.view(transform, projection)
-            }),
-        );
+        stream.set_actor_animation_view(sampled.and_then(|(transform, projection)| {
+            let view = animation_view_memo.view(&transform, projection)?;
+            Some(views::limit_entities(view, settings.actor_distance()))
+        }));
+        drop(inputs);
         let _animation = profiler
             .as_deref()
             .map(|profiler| profiler.time(render_scene::RuntimeStage::ActorAnimation));
@@ -372,6 +394,15 @@ pub fn advance_actor_frame(
             sample_world(stream);
         }
         stream.advance_actor_interpolation_frame(step.ticks);
+        // The tick reads the swing drawn last frame, so this frame's lands after it. Final
+        // preparation then repeats these samples and reuses the pose readiness took.
+        if let Some(swing) = input.swing_progress.take() {
+            stream.sync_local_swing_motion(swing.authority, swing.motion);
+            stream.sync_local_swing(swing.progress);
+            stream.refresh_local_view();
+        }
+    } else {
+        drop(inputs);
     }
     let authoritative_subject_eye = authoritative_local_actor_eye(
         input.predicted_eye,
@@ -412,6 +443,9 @@ pub fn advance_actor_frame(
         )
     });
     input.local_feed = local_feed;
+    let readying = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::ActorHandReadiness));
     let mut geometries = Vec::new();
     let hand_visible = first_person && input.renders_game && !input.hide_hand;
     let canonical_local = hand_visible
@@ -554,6 +588,7 @@ pub fn advance_actor_frame(
         _ => hand::is_ready(&hand_builder.0, hand_source.as_ref(), fov),
     };
     hand_reuse.ready = Some((ready_key, *hand_ready));
+    drop(readying);
     *captured_view = *view;
     *captured_sampling_camera = sampling_camera;
     *captured_aspect = aspect;

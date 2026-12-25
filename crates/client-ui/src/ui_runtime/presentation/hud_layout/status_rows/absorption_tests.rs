@@ -285,3 +285,26 @@ fn captured_hunger_has_row_artwork() {
     let hunger = hunger(&runtime, None);
     assert!(hunger.sprites.is_some());
 }
+
+/// Simple graphics and a missing world draw no vignette; sleep lightens an active one.
+#[test]
+fn captured_vignette_follows_graphics_mode_brightness_and_sleep() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    let (player, runtime) = absorbed(0.0, 20.0);
+    let light = |frame: &HudFrame, options: &SettingsOptions, now: u64| {
+        let clock = crate::ui_runtime::presentation::frame_clock::FrameClock::new(now);
+        capture(&player, &runtime, frame, &clock, None, options).vignette
+    };
+    let fancy = SettingsOptions::default();
+    let mut simple = SettingsOptions::default();
+    assert!(simple.set(SettingId::GraphicsMode.index(), 0));
+    let mut frame = HudFrame::default();
+    assert_eq!(light(&frame, &fancy, 0), None);
+    frame.ambient_brightness = Some(0.25);
+    assert_eq!(light(&frame, &simple, 0), None);
+    assert_eq!(light(&frame, &fancy, 0), Some(0.25));
+    frame.sleep.observe(true, 1_000);
+    assert_eq!(light(&frame, &fancy, 1_000), Some(0.25));
+    let asleep = light(&frame, &fancy, 4_000).unwrap();
+    assert!((asleep - 0.95).abs() < 1e-6);
+}

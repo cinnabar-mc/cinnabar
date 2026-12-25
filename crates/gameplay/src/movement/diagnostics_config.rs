@@ -6,7 +6,6 @@ use std::sync::OnceLock;
 pub struct MovementDiagnostics {
     pub movement_trace: &'static str,
     pub teleport_ack: &'static str,
-    pub anchor_probe: &'static str,
 }
 
 static DIAGNOSTICS: OnceLock<MovementDiagnostics> = OnceLock::new();
@@ -22,5 +21,5 @@ pub(super) fn value(
 ) -> Option<std::ffi::OsString> {
     DIAGNOSTICS
         .get()
-        .and_then(|config| env_compat::var_os(name(config)))
+        .and_then(|config| std::env::var_os(name(config)))
 }

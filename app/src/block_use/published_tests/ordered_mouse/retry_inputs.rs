@@ -6,8 +6,8 @@ const TARGET: [i32; 3] = [4, 2, 6];
 /// Reads or replaces the fixture's target through the collision owner.
 fn block(world: &mut World, replacement: Option<u32>) -> u32 {
     let collisions = world.resource::<PhysicsCollisionRegistries>();
-    let client = world.resource::<crate::runtime::world::ClientWorld>();
-    let stream = client.stream.as_ref().unwrap();
+    let client = world.resource::<session_world::ClientWorld>();
+    let stream = client.stream().unwrap();
     let before = sim::PaletteWorld::new(
         stream.collision_store(),
         collisions.registry(stream.network_id_mode()),
@@ -18,9 +18,8 @@ fn block(world: &mut World, replacement: Option<u32>) -> u32 {
     .unwrap();
     if let Some(replacement) = replacement {
         world
-            .resource_mut::<crate::runtime::world::ClientWorld>()
-            .stream
-            .as_mut()
+            .resource_mut::<session_world::ClientWorld>()
+            .stream_mut()
             .unwrap()
             .predict_block(TARGET, 0, replacement);
     }
@@ -30,9 +29,8 @@ fn block(world: &mut World, replacement: Option<u32>) -> u32 {
 /// Clears the block behind the fixture actor without losing its collision column.
 fn clear_block(world: &mut World) -> u32 {
     let air = world
-        .resource::<crate::runtime::world::ClientWorld>()
-        .stream
-        .as_ref()
+        .resource::<session_world::ClientWorld>()
+        .stream()
         .unwrap()
         .air_block_id();
     block(world, Some(air))
@@ -81,7 +79,10 @@ fn ordered_mouse_retry_inputs_held_actor_or_air_attack_can_start_mining() {
             block(app.world_mut(), Some(original));
         }
         let mut sent = Vec::new();
-        for tick in 102..106 {
+        for tick in 102..108 {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(simulation_clock::TICK_DURATION);
             attack_progress_tests::ticks(app.world_mut(), tick, tick + 1);
             frame(&mut app);
             sent.extend(captured.drain());
@@ -181,12 +182,9 @@ fn ordered_mouse_retry_inputs_clear_actor_pick_rechecks_terrain() {
         assert!(!crate::ordered_interactions::pending(app.world()));
         captured.drain();
         if obstruct {
-            let mut client = app
-                .world_mut()
-                .resource_mut::<crate::runtime::world::ClientWorld>();
+            let mut client = app.world_mut().resource_mut::<session_world::ClientWorld>();
             client
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .predict_block([4, 2, 8], 0, original);
         }

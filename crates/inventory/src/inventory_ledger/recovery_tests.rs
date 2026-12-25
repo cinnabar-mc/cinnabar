@@ -297,6 +297,133 @@ fn an_unanswered_anvil_take_stops_refusing_gestures_after_the_recovery_window() 
     assert_recovered(&mut ledger);
 }
 
+/// How long after the first surface the second one is marked in the staggered tests.
+const STAGGER_MILLIS: u64 = INVENTORY_RECOVERY_WINDOW_MILLIS - 100;
+
+/// A surface marked late in another's window must not be trusted when that window ends.
+#[test]
+fn each_surface_waits_out_its_own_recovery_window() {
+    let mut ledger = anvil_ledger();
+    ledger.mark_cell_recovery(Cell::Inventory(0));
+    ledger.poll_timeout(0);
+    ledger.mark_cell_recovery(Cell::Cursor);
+    assert!(ledger.timeout_work_due(STAGGER_MILLIS));
+    ledger.poll_timeout(STAGGER_MILLIS);
+
+    let first_lifts = INVENTORY_RECOVERY_WINDOW_MILLIS;
+    assert!(!ledger.timeout_work_due(first_lifts - 1));
+    ledger.poll_timeout(first_lifts - 1);
+    assert!(ledger.surface_flagged(CellSurface::Player));
+    assert!(ledger.timeout_work_due(first_lifts));
+    ledger.poll_timeout(first_lifts);
+    assert!(!ledger.surface_flagged(CellSurface::Player));
+    assert!(ledger.surface_flagged(CellSurface::Cursor));
+
+    let second_lifts = STAGGER_MILLIS + INVENTORY_RECOVERY_WINDOW_MILLIS;
+    assert!(!ledger.timeout_work_due(second_lifts - 1));
+    ledger.poll_timeout(second_lifts - 1);
+    assert!(ledger.surface_flagged(CellSurface::Cursor));
+    ledger.poll_timeout(second_lifts);
+    assert!(!ledger.resync_required());
+    assert!(!ledger.timeout_work_due(second_lifts));
+}
+
+/// A restated surface marked again before the next poll starts over; others keep their timers.
+#[test]
+fn restating_a_surface_clears_only_its_recovery_window() {
+    let mut ledger = anvil_ledger();
+    ledger.mark_cell_recovery(Cell::Inventory(0));
+    ledger.mark_cell_recovery(Cell::Cursor);
+    ledger.poll_timeout(0);
+    ledger.apply(&InventoryEvent::Content(InventoryContentEvent {
+        container: ContainerIdentity::window(0),
+        slots: Arc::from(vec![
+            NetworkItemStack::default();
+            PLAYER_INVENTORY_SLOT_COUNT
+        ]),
+        storage_item: NetworkItemStack::default(),
+    }));
+    assert!(!ledger.surface_flagged(CellSurface::Player));
+    assert!(ledger.surface_flagged(CellSurface::Cursor));
+
+    ledger.mark_cell_recovery(Cell::Inventory(0));
+    ledger.poll_timeout(STAGGER_MILLIS);
+    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
+    assert!(!ledger.surface_flagged(CellSurface::Cursor));
+    assert!(ledger.surface_flagged(CellSurface::Player));
+    ledger.poll_timeout(STAGGER_MILLIS + INVENTORY_RECOVERY_WINDOW_MILLIS);
+    assert!(!ledger.resync_required());
+}
+
+/// A new session must not inherit any surface's running window.
+#[test]
+fn a_new_session_clears_every_recovery_window() {
+    let mut ledger = anvil_ledger();
+    let cells = [Cell::Inventory(0), Cell::Cursor];
+    for cell in cells {
+        ledger.mark_cell_recovery(cell);
+    }
+    ledger.poll_timeout(0);
+    ledger.begin_session(2);
+    assert!(!ledger.resync_required());
+    assert!(!ledger.timeout_work_due(INVENTORY_RECOVERY_WINDOW_MILLIS));
+
+    for cell in cells {
+        ledger.mark_cell_recovery(cell);
+    }
+    ledger.poll_timeout(STAGGER_MILLIS);
+    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
+    for cell in cells {
+        assert!(ledger.surface_flagged(cell.surface()));
+    }
+}
+
+/// One timed-out request gates several surfaces; each gate ends with its own window.
+#[test]
+fn a_timed_out_request_releases_each_surface_on_its_own_window() {
+    let mut ledger = anvil_ledger();
+    ledger.begin_click(1).unwrap();
+    send_all(&mut ledger, 10);
+    let timed_out = 10 + INVENTORY_REQUEST_TIMEOUT_MILLIS;
+    let marked = timed_out - STAGGER_MILLIS;
+    ledger.mark_cell_recovery(Cell::Inventory(0));
+    ledger.poll_timeout(marked);
+    ledger.poll_timeout(timed_out);
+
+    ledger.poll_timeout(marked + INVENTORY_RECOVERY_WINDOW_MILLIS);
+    assert!(!ledger.surface_flagged(CellSurface::Player));
+    assert!(ledger.surface_flagged(CellSurface::Cursor));
+    ledger.poll_timeout(timed_out + INVENTORY_RECOVERY_WINDOW_MILLIS);
+    assert!(!ledger.resync_required());
+    assert_eq!(
+        ledger.cursor_stack().map(|held| held.network_id),
+        Some(SWORD),
+        "the unanswered prediction stays"
+    );
+}
+
+/// Lifting one surface must not forget the abandoned request still gating another.
+#[test]
+fn a_late_rejection_still_answers_a_surface_whose_window_is_running() {
+    let mut ledger = anvil_ledger();
+    let take = ledger.begin_click(1).unwrap();
+    send_all(&mut ledger, 0);
+    ledger.mark_cell_recovery(Cell::Inventory(0));
+    ledger.poll_timeout(0);
+    ledger.apply(&InventoryEvent::Close(protocol::ContainerCloseEvent {
+        container: ContainerIdentity::window(ANVIL_WINDOW),
+        window_type: protocol::WINDOW_TYPE_ANVIL,
+        server_initiated: true,
+    }));
+    ledger.poll_timeout(STAGGER_MILLIS);
+    ledger.poll_timeout(INVENTORY_RECOVERY_WINDOW_MILLIS);
+    assert!(!ledger.surface_flagged(CellSurface::Player));
+    assert!(ledger.surface_flagged(CellSurface::Cursor));
+
+    respond(&mut ledger, take, StackResponseStatus::Rejected, vec![]);
+    assert!(!ledger.resync_required());
+}
+
 /// Deterministic xorshift so failures replay by seed.
 struct Rng(u64);
 

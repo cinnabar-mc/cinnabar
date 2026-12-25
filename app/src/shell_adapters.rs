@@ -1,12 +1,13 @@
 //! Drives account, world and settings services from the menu.
-use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
 use bevy::prelude::*;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::{blob_cache::ClientBlobCacheOwner, network::NetworkHandle};
 use client_shell::ui_resources::UiRuntimeResource;
 use client_shell::{
     menu::{LauncherCoreSlot, MenuRuntime, launcher_account},
     player_skin::LocalPlayerSkin,
 };
+use session_world::ClientWorld;
 /// Drives the launcher's own services: catalog, saves, settings, the account core and local worlds.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drive_menu_services(
@@ -29,7 +30,7 @@ pub(crate) fn drive_menu_services(
     if menu.fixture_active() {
         return;
     }
-    if !menu.services_due(client_world.stream.is_some(), std::time::Instant::now()) {
+    if !menu.services_due(client_world.session.is_some(), std::time::Instant::now()) {
         return;
     }
     let send = network
@@ -37,13 +38,14 @@ pub(crate) fn drive_menu_services(
         .map(|network| move |generation, packet| network.send_settings_packet(generation, packet));
     menu.poll_dressing_room(
         local_skin.as_deref_mut(),
-        client_world.stream.as_mut(),
+        client_world.stream_mut(),
         send.as_ref().map(|send| send as &dyn Fn(_, _) -> _),
         runtime.session_id(),
     );
     menu.poll_catalog(launcher_account.is_some());
     menu.poll_saves();
     menu.poll_storage();
+    menu.poll_settings_transfer();
     menu.poll_accounts();
     sync_audio_settings(&menu, audio_settings);
     if let Some(support) = antialiasing {
@@ -57,7 +59,7 @@ pub(crate) fn drive_menu_services(
         client_shell::menu::sync_cinnabar_players(account, &mut runtime);
     }
     if let Some(worlds) = local_worlds.as_deref() {
-        worlds.set_player_name(if client_world.stream.is_some() {
+        worlds.set_player_name(if client_world.session.is_some() {
             runtime.chat_source_name()
         } else {
             ""
@@ -69,7 +71,7 @@ pub(crate) fn drive_menu_services(
         &mut commands,
         client_blob_cache.enables_upstream_client_cache(),
         &player_runtime,
-        client_world.stream.is_some(),
+        client_world.session.is_some(),
         launcher,
         launcher_account,
         local_worlds.as_deref_mut(),
@@ -109,15 +111,14 @@ pub(crate) fn configure_observations(app: &mut App) {
 /// Samples session presence at the same end-of-frame boundary as the Discord driver.
 pub(crate) fn publish_presence_observation(
     world: Res<ClientWorld>,
-    fatal_error: Res<crate::runtime::shutdown::FatalError>,
+    fatal_error: Res<session_world::FatalError>,
     session: Res<crate::session::SessionController>,
     mut observation: ResMut<client_state::PresenceObservation>,
 ) {
-    observation.has_world = world.stream.is_some();
+    observation.has_world = world.session.is_some();
     observation.failed = fatal_error.0.is_some();
     observation.players = world
-        .stream
-        .as_ref()
+        .stream()
         .map(|stream| u32::try_from(stream.authority().player_count()).unwrap_or(u32::MAX));
     if observation.target.as_ref() != session.presence_target() {
         observation.target = session.presence_target().cloned();
@@ -133,7 +134,7 @@ pub(crate) fn publish_crash_state(
     mut last: Local<Option<launcher_host::lifecycle::crash::state::GameState>>,
 ) {
     use launcher_host::lifecycle::crash::state::{GameState, SessionPhase};
-    let stream = world.stream.as_ref();
+    let stream = world.stream();
     let phase = if stream.is_some() {
         SessionPhase::InWorld
     } else if session.status().connecting {

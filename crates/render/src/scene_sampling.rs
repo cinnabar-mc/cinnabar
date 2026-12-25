@@ -33,6 +33,7 @@ pub(crate) struct ResolvedDepth {
     pub(crate) _texture: Texture,
     pub(crate) view: TextureView,
     source: TextureViewId,
+    input: (wgpu::TextureFormat, u32), // Source format and sample count behind `pipeline`.
     stage: RuntimeStage,
     pipeline: wgpu::RenderPipeline,
     binding: wgpu::BindGroup,
@@ -40,11 +41,13 @@ pub(crate) struct ResolvedDepth {
 
 impl ResolvedDepth {
     /// Samples depth instead of copying it and attributes the pass to its consumer.
+    /// Keeps `previous`'s compiled pipeline unless the source format or sample count changed.
     /// `None` when the device is out of memory.
     pub(crate) fn new(
         device: &RenderDevice,
         depth: &ViewDepthStencilTexture,
         stage: RuntimeStage,
+        previous: Option<&Self>,
     ) -> Option<Self> {
         let size = depth.texture().size();
         let bytes = u64::from(size.width) * u64::from(size.height) * 4;
@@ -64,53 +67,31 @@ impl ResolvedDepth {
                 })
             })?;
         let view = texture.create_view(&Default::default());
-        let gpu = device.wgpu_device();
-        let shader = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("resolved scene depth"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("scene_depth.wgsl").into()),
-        });
-        let multi = depth.texture().sample_count() > 1;
-        let pipeline = gpu.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("resolved scene depth"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vertex"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(if multi { "multisampled" } else { "single" }),
-                compilation_options: Default::default(),
-                targets: &[],
-            }),
-            primitive: Default::default(),
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-        let binding = gpu.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("resolved scene depth input"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: u32::from(multi),
-                resource: wgpu::BindingResource::TextureView(crate::scene_sampling::view_depth(
-                    depth,
-                )),
-            }],
-        });
+        let input = (depth.texture().format(), depth.texture().sample_count());
+        let multi = input.1 > 1;
+        let pipeline = previous
+            .filter(|previous| previous.input == input)
+            .map_or_else(
+                || resolve_pipeline(device, multi),
+                |previous| previous.pipeline.clone(),
+            );
+        let binding = device
+            .wgpu_device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("resolved scene depth input"),
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: u32::from(multi),
+                    resource: wgpu::BindingResource::TextureView(
+                        crate::scene_sampling::view_depth(depth),
+                    ),
+                }],
+            });
         Some(Self {
             _texture: texture,
             view,
             source: crate::scene_sampling::view_depth(depth).id(),
+            input,
             stage,
             pipeline,
             binding,
@@ -163,4 +144,40 @@ impl ResolvedDepth {
         pass.set_bind_group(0, &self.binding, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+/// Compiles the full-target depth resolve for single or multisampled sources.
+fn resolve_pipeline(device: &RenderDevice, multi: bool) -> wgpu::RenderPipeline {
+    let gpu = device.wgpu_device();
+    let shader = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("resolved scene depth"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("scene_depth.wgsl").into()),
+    });
+    gpu.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("resolved scene depth"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vertex"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some(if multi { "multisampled" } else { "single" }),
+            compilation_options: Default::default(),
+            targets: &[],
+        }),
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        multiview_mask: None,
+        cache: None,
+    })
 }

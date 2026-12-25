@@ -57,7 +57,7 @@ pub(crate) fn sample_liquid_contacts(
     Ok((water && !lava, lava))
 }
 
-/// Compares the point with this primary material's liquid surface using f32 arithmetic.
+/// Compares the point with this material's liquid surface using f32 arithmetic.
 pub(crate) fn material_submersion(
     facts: BlockPhysicsFacts,
     point: Vec3,
@@ -68,6 +68,11 @@ pub(crate) fn material_submersion(
         return false;
     }
     (point.y as f32) < liquid_surface_y(facts, block[1])
+}
+
+/// Whether a liquid block is a source. Falling liquid and bubble columns are not.
+pub(crate) fn is_source(facts: BlockPhysicsFacts) -> bool {
+    (facts.fluid_height_blocks as f32 * LIQUID_LEVEL_DIVISOR).round() == LIQUID_LEVEL_DIVISOR - 1.0
 }
 
 /// Height of a liquid block's surface: the block top lowered by its depth state, where a

@@ -14,18 +14,36 @@ pub enum InventoryContext {
 pub struct InventoryController {
     pub options: InventoryOptions,
     pub context: InventoryContext,
+    plain_on_open: bool,
 }
 
 impl InventoryController {
-    /// Captures stored options, resolving only the active Classic layout and guarded tabs.
-    pub fn new(mut options: InventoryOptions, context: InventoryContext, creative: bool) -> Self {
+    /// Applies tab restrictions without resolving either stored layout.
+    fn snapshot(mut options: InventoryOptions, context: InventoryContext, creative: bool) -> Self {
         if options.left_tab == InventoryTab::Survival {
             options.left_tab = InventoryTab::Search;
         }
         if !creative && options.right_tab == InventoryRightTab::Fullscreen {
             options.right_tab = InventoryRightTab::Crafting;
         }
-        let mut controller = Self { options, context };
+        Self {
+            options,
+            context,
+            plain_on_open: false,
+        }
+    }
+
+    /// Hides the book until a layout is selected, keeping even an unset preference intact.
+    pub fn plain_personal(options: InventoryOptions, creative: bool) -> Self {
+        Self {
+            plain_on_open: options.inventory_layout != InventoryLayout::InventoryOnly,
+            ..Self::snapshot(options, InventoryContext::Personal, creative)
+        }
+    }
+
+    /// Captures stored options, resolving only the active Classic layout and guarded tabs.
+    pub fn new(options: InventoryOptions, context: InventoryContext, creative: bool) -> Self {
+        let mut controller = Self::snapshot(options, context, creative);
         let layout = controller.layout();
         let default = if controller.allows_recipe_book_only(creative) {
             InventoryLayout::RecipeBookOnly
@@ -44,8 +62,11 @@ impl InventoryController {
         controller
     }
 
-    /// Reads the active layout while retaining the other context's value verbatim.
+    /// Returns the displayed layout, including any temporary opening choice.
     pub fn layout(self) -> InventoryLayout {
+        if self.plain_on_open {
+            return InventoryLayout::InventoryOnly;
+        }
         match self.context {
             InventoryContext::Personal => self.options.inventory_layout,
             InventoryContext::Workbench => self.options.crafting_layout,
@@ -54,6 +75,7 @@ impl InventoryController {
 
     /// Changes only this controller's active layout.
     pub fn set_layout(&mut self, layout: InventoryLayout) {
+        self.plain_on_open = false;
         match self.context {
             InventoryContext::Personal => self.options.inventory_layout = layout,
             InventoryContext::Workbench => self.options.crafting_layout = layout,

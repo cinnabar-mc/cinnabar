@@ -1,8 +1,6 @@
 use super::*;
-use client_world::ingestion::{
-    HeightmapDiagnostic, SubChunkBatchEvent, SubChunkResult, SubChunkUnavailable, dimension_slots,
-    prepare_sub_chunks,
-};
+use client_world::ingestion::{dimension_slots, prepare_sub_chunks};
+use protocol::{HeightmapDiagnostic, SubChunkBatchEvent, SubChunkResult, SubChunkUnavailable};
 
 /// Commits decoded column fixtures through the same prepared-event route as network workers.
 fn column(stream: &mut WorldStream, mode: LevelChunkMode) {
@@ -130,6 +128,7 @@ fn out_of_bounds_reply_preserves_the_source_of_preexisting_known_air() {
     );
     assert!(
         stream
+            .residency
             .known_air
             .contains(&SubChunkKey::from_chunk(key, base))
     );

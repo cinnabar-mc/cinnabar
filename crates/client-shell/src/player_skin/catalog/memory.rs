@@ -52,7 +52,8 @@ pub(crate) fn deletion_fallback(skins: &[DressingRoomSkin]) -> Result<usize, Str
 
 /// Keeps a partially decoded archive private until every entry has passed validation.
 pub(crate) struct Import {
-    next: DressingRoomView,
+    view: DressingRoomView,
+    library: custom::Additions,
     entries: Inputs,
     input: Option<skin_import::SkinPackEntry>,
     prepared: Option<custom::PreparedSkin>,
@@ -89,7 +90,8 @@ impl Import {
             ))
         };
         Ok(Self {
-            next: view.clone(),
+            view: view.clone(),
+            library: custom::Additions::new(view),
             entries,
             input: None,
             prepared: None,
@@ -103,7 +105,7 @@ impl Import {
             prepared
         } else if let Some(input) = self.input.take() {
             self.prepared = Some(custom::decode_entry(input, |model| {
-                geometry(&self.next, model)
+                geometry(&self.view, model)
             })?);
             return Ok(false);
         } else {
@@ -113,37 +115,15 @@ impl Import {
             };
             return Ok(self.input.is_none());
         };
-        if let Some(index) = self
-            .next
-            .skins
-            .iter()
-            .position(|entry| entry.id == prepared.entry.id)
-        {
-            self.next.selected = Some(index);
-            return Ok(false);
+        if self.library.admit(&prepared.entry.id)? {
+            self.library.push(prepared.entry);
         }
-        if self
-            .next
-            .skins
-            .iter()
-            .filter(|entry| entry.imported)
-            .count()
-            >= MAX_IMPORTED_ITEMS
-        {
-            return Err(format!(
-                "The skin library already contains {MAX_IMPORTED_ITEMS} imported skins."
-            ));
-        }
-        let mut skins = self.next.skins.to_vec();
-        skins.push(prepared.entry);
-        self.next.selected = Some(skins.len() - 1);
-        self.next.skins = skins.into();
         Ok(false)
     }
 
     /// Returns the immutable replacement after the caller has exhausted all input steps.
     pub(crate) fn finish(self) -> DressingRoomView {
-        self.next
+        self.library.finish(&self.view)
     }
 }
 
@@ -185,9 +165,9 @@ pub(crate) fn import_cape(
         view.selected_cape = Some(index);
         return Ok(());
     }
-    if view.capes.iter().filter(|entry| entry.imported).count() >= MAX_IMPORTED_ITEMS {
+    if view.capes.iter().filter(|entry| entry.imported).count() >= MAX_IMPORTED_CAPES {
         return Err(format!(
-            "The cape library already contains {MAX_IMPORTED_ITEMS} imported capes."
+            "The cape library already contains {MAX_IMPORTED_CAPES} imported capes."
         ));
     }
     let mut capes = view.capes.to_vec();

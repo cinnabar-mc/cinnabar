@@ -3,19 +3,23 @@ use super::*;
 use render_model::{ActorEmitterTransform, sampled_locator_transform};
 
 /// Resolves an authored locator in a sampled render layer through the placed model; absent or
-/// unresolved locators use the actor's interpolated position with the model's axes.
+/// unresolved locators use the actor's interpolated position with the model's axes. Also returns
+/// what 32-bit rounding took from the position, for drawing only.
 pub fn actor_emitter_transform(
     actor: &ActorSnapshot,
     rig: Option<&ActorRigSnapshot<'_>>,
     layers: &[actor_animation::RenderTextureLayer],
     locator: Option<&str>,
     alpha: f32,
-) -> Option<ActorEmitterTransform> {
+) -> Option<(ActorEmitterTransform, [f32; 3])> {
+    let alpha = alpha.clamp(0.0, 1.0);
+    let remainder = actor.interpolated_position_remainder(alpha);
     let Some(rig) = rig else {
-        return Some(ActorEmitterTransform {
-            position: actor.interpolated_position(alpha)?,
+        let transform = ActorEmitterTransform {
+            position: actor.interpolated_position(alpha)?.into_inner(),
             basis: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        });
+        };
+        return Some((transform, remainder));
     };
     let authored = layers
         .iter()
@@ -28,13 +32,14 @@ pub fn actor_emitter_transform(
         ]);
     let placement = sampled_rig_placement(rig, actor, alpha, authored)?;
     let world = placement.world_from_model;
-    let origin = ActorEmitterTransform {
+    let unlocated = ActorEmitterTransform {
         position: placement.position,
         basis: std::array::from_fn(|axis| world.map(|row| row[axis])),
     };
     let (Some(name), Some((assets, base))) = (locator, rig.geometry_source()) else {
-        return Some(origin);
+        return Some((unlocated, remainder));
     };
+    let around_model = world.map(|[x, y, z, _]| [x, y, z, 0.0]);
     for layer in layers
         .iter()
         .rev()
@@ -64,9 +69,10 @@ pub fn actor_emitter_transform(
             binding.pivot,
             convert(previous.get(index)?)?,
             convert(current.get(index)?)?,
-            world,
+            around_model,
             alpha,
-        );
+        )?
+        .placed_at(placement.model_origin(), remainder);
     }
-    Some(origin)
+    Some((unlocated, remainder))
 }

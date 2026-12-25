@@ -29,7 +29,7 @@ pub(super) fn observe_use_target(
     } else {
         creative_reach(input_mode)
     };
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let ray = origin.outbound_ray()?;
     let pick = pick.filter(|pick| {
         pick.session_generation == ray.session_generation()
@@ -47,7 +47,7 @@ pub(super) fn observe_use_target(
         .filter(|held| gameplay::block_use::orientation_sensitive(*held))
         .and_then(|_| runtime.intention.first_world_hit());
     let observe = |liquids| {
-        let mut observed = crate::interaction_authority::observe_block_ray_using(
+        let mut observed = session_world::interaction_authority::observe_block_ray_using(
             origin,
             &context.ui,
             &context.client_world,

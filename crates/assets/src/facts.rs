@@ -12,6 +12,8 @@ pub use block::{
 mod placement;
 pub use placement::{BLOCK_PLACEMENT_SOURCE_PATH, PlacementRule, SupportKind, placement_catalog};
 pub mod shape;
+mod vessel;
+pub use vessel::VesselKind;
 
 pub(crate) mod family_routing;
 mod properties;
@@ -31,12 +33,13 @@ mod item_carrier;
 pub use block_aux::block_item_has_aux_states;
 pub use item::{
     ARROW_IDENTIFIER, ArmourMaterial, BANNER_IDENTIFIER, BRUSH_IDENTIFIER, ContainerRoles,
-    EMPTY_BUCKET_IDENTIFIER, FILLED_MAP_IDENTIFIER, FIREWORK_ROCKET_IDENTIFIER,
-    FIREWORK_STAR_IDENTIFIER, FISHING_ROD_IDENTIFIER, FROG_SPAWN_IDENTIFIER,
-    GLASS_BOTTLE_IDENTIFIER, HARNESS_TAG, ItemFact, ItemFactRecord, ItemFactsPayload,
-    ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet, ItemTier, ItemTraits,
-    ItemUseAnimationFact, LEGACY_ITEM_ALIASES, PotionForm, SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX,
-    TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER, harness_color, has_bucket_name, is_boat_item,
+    EMPTY_BUCKET_IDENTIFIER, ENDER_EYE_IDENTIFIER, FILLED_MAP_IDENTIFIER,
+    FIREWORK_ROCKET_IDENTIFIER, FIREWORK_STAR_IDENTIFIER, FISHING_ROD_IDENTIFIER,
+    FROG_SPAWN_IDENTIFIER, GLASS_BOTTLE_IDENTIFIER, GOAT_HORN_IDENTIFIER, HARNESS_TAG, ItemFact,
+    ItemFactRecord, ItemFactsPayload, ItemRepairMaterial, ItemTag, ItemTagDefinition, ItemTagSet,
+    ItemTier, ItemTraits, ItemUseAnimationFact, LEGACY_ITEM_ALIASES, LILY_PAD_IDENTIFIER,
+    PotionForm, SPAWN_EGG_IDENTIFIER, SPAWN_EGG_SUFFIX, TIPPED_ARROW_ATLAS_KEY, TOTEM_IDENTIFIER,
+    harness_color, has_bucket_name, is_boat_item, is_bundle_item, native_interact_text,
 };
 pub use item_carrier::{
     ITEM_FACTS_EXPANSION_PATH, ITEM_FACTS_FILENAME, ITEM_FACTS_INPUTS, ITEM_FACTS_SOURCE_PATH,

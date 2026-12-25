@@ -69,6 +69,7 @@ pub(super) fn head_feed() -> client_world::LocalPlayerFeed {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,
@@ -130,7 +131,6 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
     stream.advance_actor_interpolation_frame(1);
     let rig = stream.authority().actor_rig(1).unwrap();
     let actor = stream.authority().actor(1).unwrap();
-    let equipment = ActorEquipmentInput::default();
     assert!(
         rig.skin_geometry.is_some(),
         "the uploaded model must be parsed"
@@ -143,7 +143,8 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
             &stream,
             &rig,
             actor,
-            Some(&equipment),
+            None,
+            true,
             0.5,
             &mut PoseScratch::default()
         )
@@ -158,7 +159,8 @@ fn third_person_keeps_authored_pack_poses_and_accepts_uploaded_skin_geometry() {
             &stream,
             &authored,
             actor,
-            Some(&equipment),
+            None,
+            true,
             0.5,
             &mut PoseScratch::default()
         )
@@ -824,7 +826,6 @@ fn world_bits(pose: &[BoneTransform]) -> Vec<u32> {
 fn retained_java_poses_match_fresh_retargeting_across_ticks() {
     let mut stream = head_stream();
     let mut feed = uploaded_skin_feed(true);
-    let equipment = ActorEquipmentInput::default();
     let mut scratch = PoseScratch::default();
     let parts = [0, 1, 2, 3, 4, 5];
     let mut compared = 0;
@@ -841,7 +842,7 @@ fn retained_java_poses_match_fresh_retargeting_across_ticks() {
             let rig = stream.authority().actor_rig(1).unwrap();
             let actor = stream.authority().actor(1).unwrap();
             let posed =
-                third_person(&stream, &rig, actor, Some(&equipment), alpha, &mut scratch).unwrap();
+                third_person(&stream, &rig, actor, None, true, alpha, &mut scratch).unwrap();
             let pose = java::java_biped(&third_person_input(&posed.rig, actor, None, alpha, true));
             let fresh = retargeted(&stream, &posed.rig, &pose, &parts, alpha).unwrap();
             assert_eq!(
@@ -885,20 +886,20 @@ fn java_frames_between_ticks_allocate_only_published_poses() {
         stream.advance_actor_interpolation_frame(1);
         let rig = stream.authority().actor_rig(1).unwrap();
         let actor = stream.authority().actor(1).unwrap();
-        let equipment = ActorEquipmentInput::default();
         let mut scratch = PoseScratch::default();
         scratch.begin_frame();
         drop(third_person(
             &stream,
             &rig,
             actor,
-            Some(&equipment),
+            None,
+            true,
             0.25,
             &mut scratch,
         ));
         scratch.begin_frame();
         let before = test_alloc::thread_allocations();
-        let posed = third_person(&stream, &rig, actor, Some(&equipment), 0.5, &mut scratch);
+        let posed = third_person(&stream, &rig, actor, None, true, 0.5, &mut scratch);
         let allocations = test_alloc::thread_allocations() - before;
         let layers = posed.unwrap().posed.skin_layers.len() as u64;
         assert_eq!(layers, u64::from(animated));

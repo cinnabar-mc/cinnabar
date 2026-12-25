@@ -12,7 +12,7 @@ pub use declarations::{
     declarations_snapshot,
 };
 pub mod helper;
-pub use grants::{Capability, ModGrants};
+pub use grants::{Capability, ModGrants, saved_grants};
 mod action_filter;
 mod handlers;
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
@@ -66,7 +66,7 @@ pub use runtime::cinnabar::extension::gameplay::{
     BlockPosition as GameplayBlockPosition, CameraPose as GameplayCameraPose,
     CameraRig as GameplayCameraRig, ControlModes as GameplayControlModes,
     MovementInput as GameplayMovementInput, MovementIntents as GameplayMovementIntents,
-    Vector3 as GameplayVector3,
+    MovementOverride as GameplayMovementOverride, Vector3 as GameplayVector3,
 };
 pub use runtime::cinnabar::extension::player_state::{
     Actor as ActorObservation, ActorLife, Bounds as ActorObservationBounds,
@@ -107,8 +107,6 @@ pub struct GameplayFacts {
     /// The player's own cycled perspective, before mod and presentation overrides, while a
     /// world streams outside a dimension transfer.
     pub perspective: Option<mod_api::native_camera::Perspective>,
-    /// The local feet position last relayed to the server, in a connected world.
-    pub relayed_position: Option<GameplayVector3>,
     /// A physical binding holds the use control.
     pub use_held: bool,
     /// Current physical attack control, before mod outputs.
@@ -127,6 +125,15 @@ pub struct InteractionOutput {
     pub block_mining: bool,
     /// A one-frame destination for physically held mining, independent of the view.
     pub block_mining_target: Option<GameplayVector3>,
+}
+
+/// A non-positional, one-shot sound committed with a mod frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModSound {
+    /// A sound definition name, validated by the host.
+    pub name: String,
+    pub volume: f32,
+    pub pitch: f32,
 }
 
 /// A vanilla inventory request a player mod committed, consumed once; the client makes it as

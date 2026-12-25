@@ -210,10 +210,10 @@ public final class CinnabarActivity extends NativeActivity {
             bottomObstruction = Math.max(0, location[1] + decor.getHeight() - visible.bottom);
             immersiveMode.keyboardVisibilityChanged(bottomObstruction > insets.getStableInsetBottom());
         }
-        safeAreaInsets = WindowGeometry.safeAreaInsetsPixels(insets, bottomObstruction);
+        safeAreaInsets = WindowGeometry.safeAreaInsetsPixels(insets, decor.getWidth(), decor.getHeight(), bottomObstruction);
     }
 
-    /** Returns a left, top, right, bottom snapshot in physical surface pixels. */
+    /** Returns the copied plain text, or null when there is none or it is longer than a code. */
     public String readTouchLayoutCode(int maximumLength) {
         android.content.ClipboardManager clipboard =
                 getSystemService(android.content.ClipboardManager.class);
@@ -225,6 +225,7 @@ public final class CinnabarActivity extends NativeActivity {
         return text != null && text.length() <= maximumLength ? text.toString() : null;
     }
 
+    /** Copies a layout code and returns whether the clipboard was available. */
     public boolean copyTouchLayoutCode(String code) {
         android.content.ClipboardManager clipboard =
                 getSystemService(android.content.ClipboardManager.class);
@@ -235,6 +236,7 @@ public final class CinnabarActivity extends NativeActivity {
         return true;
     }
 
+    /** Returns a left, top, right, bottom snapshot in physical surface pixels. */
     public int[] safeAreaInsetsPixels() {
         return safeAreaInsets;
     }

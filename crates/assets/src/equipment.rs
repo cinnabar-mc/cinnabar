@@ -289,6 +289,7 @@ pub struct RuntimeEquipmentCatalog {
     source_manifest_sha256: [u8; 32],
     entity_blob_sha256: [u8; 32],
     bindings: Arc<[EquipmentBinding]>,
+    items: item_index::ItemIndex,
     textures: Arc<[EquipmentTexture]>,
     texture_paths_sha256: [u8; 32],
     item_use: Arc<[ItemUseDuration]>,
@@ -298,6 +299,7 @@ pub struct RuntimeEquipmentCatalog {
 
 #[path = "equipment/decode.rs"]
 mod decode;
+mod item_index;
 mod session;
 pub(crate) use session::SessionEquipmentEncoding;
 
@@ -319,6 +321,7 @@ impl RuntimeEquipmentCatalog {
         Ok(Self {
             source_manifest_sha256: identity,
             entity_blob_sha256: identity,
+            items: item_index::ItemIndex::new(&bindings),
             bindings: Arc::from(bindings),
             texture_paths_sha256: texture_paths_sha256(&textures),
             textures: Arc::from(textures),
@@ -406,21 +409,6 @@ impl RuntimeEquipmentCatalog {
             .binary_search_by(|texture| texture.identifier.as_ref().cmp(identifier))
             .ok()
             .map(|index| &self.textures[index])
-    }
-
-    #[must_use]
-    pub fn binding(&self, identifier: &str) -> Option<&EquipmentBinding> {
-        self.bindings_for(identifier).last()
-    }
-
-    /// Returns every owner-specific definition of an item in stable definition order.
-    pub fn bindings_for(&self, identifier: &str) -> &[EquipmentBinding] {
-        let start = self
-            .bindings
-            .partition_point(|binding| binding.identifier.as_ref() < identifier);
-        let count = self.bindings[start..]
-            .partition_point(|binding| binding.identifier.as_ref() == identifier);
-        &self.bindings[start..start + count]
     }
 }
 

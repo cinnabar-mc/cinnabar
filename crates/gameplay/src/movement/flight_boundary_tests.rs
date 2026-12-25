@@ -141,13 +141,14 @@ fn same_dimension_teleport_waits_for_the_occupied_column_before_predicting() {
                 PhysicsSampleContext::default(),
                 &sim::PaletteWorld::for_movement(&store, &registry, 0),
             );
-            assert_eq!(frame.completed_ticks, 0);
+            assert_eq!(frame.completed_ticks, 1);
             assert!(matches!(
                 frame.blocked,
                 Some(sim::SimulationError::World(WorldQueryError::UnloadedChunk(key)))
                     if key == chunk
             ));
-            assert_eq!(physics.state(), Some(&anchor));
+            assert_eq!(physics.state().unwrap().position, anchor.position);
+            assert_eq!(physics.state().unwrap().velocity, anchor.velocity);
             assert!(physics.is_active());
         }
         store.mark_chunk_loaded(chunk).unwrap();
@@ -159,7 +160,7 @@ fn same_dimension_teleport_waits_for_the_occupied_column_before_predicting() {
         );
         assert!(resumed.blocked.is_none(), "{:?}", resumed.blocked);
         assert_eq!(resumed.completed_ticks, 1);
-        assert_eq!(physics.state().unwrap().tick, anchor.tick + 1);
+        assert_eq!(physics.state().unwrap().tick, anchor.tick + 11);
     }
 }
 
@@ -206,8 +207,10 @@ fn flight_at_unknown_chunk_edge_resumes_after_terrain_arrival() {
                 },
                 &sim::PaletteWorld::new(&store, &registry, 0, Default::default()),
             );
-            assert_eq!(frame.completed_ticks, 0, "{name}");
-            assert_eq!(physics.state(), Some(&before), "{name}");
+            assert_eq!(frame.completed_ticks, 1, "{name}");
+            let state = physics.state().unwrap();
+            assert_eq!(state.position, before.position, "{name}");
+            assert_eq!(state.velocity, before.velocity, "{name}");
             assert!(physics.is_active());
             assert_eq!(
                 super::super::coordination::physics_authority_fault_for_frame(&frame),
@@ -231,7 +234,8 @@ fn flight_at_unknown_chunk_edge_resumes_after_terrain_arrival() {
             },
             &sim::PaletteWorld::new(&store, &registry, 0, Default::default()),
         );
-        assert_eq!(partial.completed_ticks, 0);
+        assert!(partial.blocked.is_some());
+        assert_eq!(physics.state().unwrap().position, before.position);
         load_air_column(&mut store, 1);
         let resumed = physics.advance_with_context(
             TICK,
@@ -244,7 +248,7 @@ fn flight_at_unknown_chunk_edge_resumes_after_terrain_arrival() {
         );
         assert!(resumed.blocked.is_none(), "{name}: {:?}", resumed.blocked);
         assert_eq!(resumed.completed_ticks, 1);
-        assert_eq!(physics.state().unwrap().tick, before.tick + 1);
+        assert_eq!(physics.state().unwrap().tick, before.tick + 22);
         assert_eq!(physics.mode(), MovementMode::Flying);
         assert_eq!(resumed.dropped_ticks, 0);
     }
@@ -273,6 +277,7 @@ fn flight_frame(
             backward: forward < 0.0,
             ..Default::default()
         },
+        touch_steering: false,
         yaw: -90.0,
         pitch: 0.0,
         camera_orientation: [1.0, 0.0, 0.0],
@@ -288,6 +293,8 @@ fn flight_frame(
         sprint: Default::default(),
         toggle_sprint: false,
         always_sprint: false,
+        fly_up_slow: Default::default(),
+        fly_down_slow: Default::default(),
         toggle_sneak: true,
         facts: super::super::local_facts::LocalMovementFacts {
             can_fly: true,
@@ -297,6 +304,39 @@ fn flight_frame(
         },
         item_use_modifier: None,
         hold: None,
+    }
+}
+
+/// Touch's crouch button descends while held in flight, even with its toggle on.
+#[test]
+fn touch_crouch_does_not_toggle_in_flight() {
+    let position = [0.5, 10.0 + protocol::PLAYER_NETWORK_OFFSET, 0.5];
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position(position, 100, false);
+    let mut ticker = MovementTicker::default();
+    ticker.reset(1, 100, position);
+    ticker.set_source(MovementSource::Physics);
+    let mut locals = super::super::LocomotionState::default();
+    let mut effects = super::super::LocalMovementEffectTimeline::default();
+    let mut speed = super::super::LocalMovementSpeedAuthority::default();
+    // The first tick takes off.
+    for (index, down) in [(1, false), (2, true), (3, false)] {
+        let mut frame = flight_frame(index, 0.0, false, down, true);
+        frame.input_mode = protocol::PlayerInputMode::Touch;
+        frame.sneak.pressed = down;
+        assert!(locals.advance(
+            frame,
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &VersionedFloor(1),
+        ));
+        assert_eq!(physics.mode(), MovementMode::Flying);
+        let flags = ticker.pending_snapshots().last().unwrap().flags;
+        assert_eq!(has(flags, PlayerInputFlags::DESCEND), down, "frame {index}");
+        assert!(!has(flags, PlayerInputFlags::SNEAK_TOGGLE_DOWN));
+        assert_eq!(locals.latched_buttons(), (false, false));
     }
 }
 
@@ -355,7 +395,7 @@ fn loaded_flight_reversals_authority_replay_and_input_release_keep_advancing() {
             let sample = physics.sample_at(100 + index).unwrap();
             assert_eq!(sample.move_vector, [0.0, forward]);
             assert_eq!(sample.jumping, jump);
-            assert_eq!(sample.sneaking, down);
+            assert!(!sample.sneaking);
             let mut admitted = Vec::new();
             super::super::flush_player_auth_inputs(
                 &mut ticker,

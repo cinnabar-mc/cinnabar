@@ -295,4 +295,19 @@ mod tests {
             .is_valid()
         );
     }
+
+    #[test]
+    fn bedrock_view_angles_round_trip_both_pitch_conventions() {
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (180.0, -60.0), (270.0, 89.9)] {
+            let [bedrock_yaw, bedrock_pitch] = crate::bedrock_view_angles(yaw, pitch);
+            assert!((bedrock_yaw - (180.0 - yaw).rem_euclid(360.0)).abs() < 0.001);
+            assert!((bedrock_pitch + pitch).abs() < 0.001);
+            let [engine_yaw, engine_pitch] = crate::bedrock_view_angles(bedrock_yaw, bedrock_pitch);
+            assert!((engine_yaw - yaw).abs() < 0.001, "{yaw} -> {engine_yaw}");
+            assert!(
+                (engine_pitch - pitch).abs() < 0.001,
+                "{pitch} -> {engine_pitch}"
+            );
+        }
+    }
 }

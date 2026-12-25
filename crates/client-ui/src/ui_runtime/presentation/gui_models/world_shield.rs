@@ -122,7 +122,7 @@ impl UiPresentationRuntime {
     ) -> Option<WorldShieldArtwork> {
         Some(WorldShieldArtwork {
             source: Arc::clone(self.gui_models.sources.shield.as_ref()?),
-            startup: Arc::clone(self.equipment_catalog.as_ref()?),
+            startup: Arc::clone(self.preview.equipment_catalog.as_ref()?),
             active: self.gui_models.pack_equipment.source.clone(),
             appearance: appearance.cloned(),
             max_pixels: assets::texture::policy::MAX_SUBSCRIBER_BYTES / 4,

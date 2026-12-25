@@ -19,11 +19,12 @@ use bevy::{prelude::*, render::render_resource::TextureFormat, time::TimeUpdateS
 use developer_control::{
     clock::{FixedStepClock, RealTimePacer},
     protocol::RecordSettings,
-    recorder::{Frame, FrameSink, PixelLayout, Recorder, Summary, VideoSettings},
+    recorder::{Frame, FrameSink, Recorder, Summary, VideoSettings},
     server::Reply,
     wav::{WavWriter, samples_for_frame},
 };
 use serde_json::{Value, json};
+use video_encode::PixelLayout;
 
 use client_audio::named_audio::{AudioDevice, CAPTURE_CHANNELS, CaptureMixer};
 
@@ -694,7 +695,7 @@ mod tests {
                 developer_control::recorder::VideoSettings {
                     path: std::path::PathBuf::from("stalled.mp4"),
                     fps: 10,
-                    codec: developer_control::recorder::Codec::H264,
+                    codec: video_encode::Codec::H264,
                 },
                 move |settings, frames, _| {
                     let _ = gate.recv();
@@ -743,7 +744,7 @@ mod tests {
             developer_control::recorder::VideoSettings {
                 path: std::path::PathBuf::from("ordered.mp4"),
                 fps: 10,
-                codec: developer_control::recorder::Codec::H264,
+                codec: video_encode::Codec::H264,
             },
             move |settings, frames, _| {
                 let _ = gate.recv();

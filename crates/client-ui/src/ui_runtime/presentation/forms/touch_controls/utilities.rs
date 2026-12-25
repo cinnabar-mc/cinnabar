@@ -7,9 +7,10 @@ impl UiPresentationRuntime {
         self.screens.touch.utilities_open = !self.screens.touch.utilities_open;
     }
 
-    /// Dismisses the dropdown when gameplay loses input or a menu choice is selected.
-    pub fn close_touch_utilities(&mut self) {
-        self.screens.touch.utilities_open = false;
+    /// Dismisses the dropdown when gameplay loses input or a menu choice is selected. Whether it
+    /// was open.
+    pub fn close_touch_utilities(&mut self) -> bool {
+        std::mem::take(&mut self.screens.touch.utilities_open)
     }
 
     /// Finds the largest vertical roster region clear of placed utility controls.
@@ -119,14 +120,12 @@ pub(super) fn place_controls(
             saved.position(&name).map_or_else(
                 || (origin, factory_scale),
                 |position| {
-                    let size = [hit.rect.w, hit.rect.h];
-                    let scale = (factory_scale * f64::from(saved.scale(&name)))
-                        .min(available[0] / size[0])
-                        .min(available[1] / size[1]);
+                    let size = [hit.rect.w * factory_scale, hit.rect.h * factory_scale];
+                    let scale = fitted_scale(saved.scale(&name), size, available);
                     let at = std::array::from_fn(|axis| {
                         f64::from(position[axis]) * (available[axis] - size[axis] * scale).max(0.)
                     });
-                    (at, scale)
+                    (at, factory_scale * scale)
                 },
             )
         };
@@ -146,6 +145,13 @@ pub(super) fn scale_of(scales: &[(String, f64)], hit: &HitRegion) -> f64 {
         .and_then(|pressed| pressed.strip_prefix("cinnabar.touch."))
         .and_then(|name| scales.iter().find(|(scaled, _)| scaled == name))
         .map_or(1., |(_, scale)| *scale)
+}
+
+/// The saved scale of a control of factory `size`, reduced until it fits inside `viewport`.
+pub(super) fn fitted_scale(saved: f32, size: [f64; 2], viewport: [f64; 2]) -> f64 {
+    f64::from(saved)
+        .min(viewport[0] / size[0])
+        .min(viewport[1] / size[1])
 }
 
 /// Sizes height-relative controls by the shorter safe dimension and fits their factory position.

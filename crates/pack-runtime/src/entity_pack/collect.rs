@@ -138,6 +138,11 @@ pub fn collect_files(
     collect_files_reporting(view, vanilla, vanilla_pack_dir).0
 }
 
+/// Each client entity definition the stack's layers load, merged over vanilla's.
+pub fn client_entities(view: &LayeredPackView, vanilla: Option<&VanillaEntityRefs>) -> Vec<Value> {
+    entities::entity_documents(view, &entities::VanillaEntities::new(view, vanilla, None))
+}
+
 /// One `(pack-relative path, bytes)` file entity compilation reads.
 pub type CollectedFile = (Box<str>, Vec<u8>);
 
@@ -184,12 +189,12 @@ pub(super) fn collect_files_for_graphics_unless(
     }
     let mut report = assets::EntityMaterialDiagnostics::default();
     let mut files = Vec::new();
+    let vanilla_entities = entities::VanillaEntities::new(view, vanilla, vanilla_pack_dir);
     let CollectedEntities {
         files: mut entities,
         mut references,
-    } = unique_entities(view);
-    complete_inert_overrides(&mut entities, &mut references, vanilla_pack_dir);
-    collect_material_binding_entities(view, &mut entities, &mut references, vanilla_pack_dir);
+    } = entities::layered_entities(view, &vanilla_entities);
+    collect_material_binding_entities(view, &mut entities, &mut references, &vanilla_entities);
     let mut geometry = unshadowed_geometry(view);
     let mut pack_geometry = BTreeSet::new();
     for batch in bounded_batches(&geometry, |(_, bytes)| bytes.len() as u64) {
@@ -249,16 +254,7 @@ pub(super) fn collect_files_for_graphics_unless(
                 }
             }
         }
-        if definitions.is_empty() {
-            continue;
-        }
-        let mut root = Map::new();
-        root.insert("format_version".to_owned(), Value::from("1.8.0"));
-        root.insert(key.to_owned(), Value::Object(definitions));
-        files.push((
-            merged.into(),
-            serde_json::to_vec(&Value::Object(root)).unwrap_or_default(),
-        ));
+        files.extend(definition_files::split(merged, key, definitions));
     }
     if let Some(vanilla) = vanilla {
         // Geometry the actors reference (and its parents) that the stack does not define.
@@ -698,120 +694,12 @@ fn merged_definitions(view: &LayeredPackView, prefix: &str, key: &str) -> Map<St
     merged
 }
 
-/// The highest layer's entity file and extracted references for each client entity identifier.
-fn unique_entities(view: &LayeredPackView) -> CollectedEntities {
-    let mut owners = BTreeMap::new();
-    for layer in view.layers() {
-        let paths = layer.files_under("entity/");
-        for batch in bounded_batches(&paths, |path| json_size(path, layer.file_size(path))) {
-            let entities = batch
-                .par_iter()
-                .copied()
-                .map(|path| {
-                    if !path.ends_with(".json") {
-                        return None;
-                    }
-                    let bytes = layer.read_file(path).ok()??;
-                    let document = parse_pack_json(&bytes)?;
-                    let identifier = document
-                        .pointer("/minecraft:client_entity/description/identifier")?
-                        .as_str()?
-                        .to_owned();
-                    let canonical = serde_json::to_vec(&document).ok()?;
-                    let mut references = References::default();
-                    references.read(&document);
-                    Some((identifier, (Box::<str>::from(path), canonical, references)))
-                })
-                .collect::<Vec<_>>();
-            #[cfg(test)]
-            PEAK_ENTITY_PAYLOAD_BYTES.update(|peak| {
-                peak.max(
-                    entities
-                        .iter()
-                        .flatten()
-                        .map(|(_, (_, bytes, _))| bytes.len())
-                        .sum::<usize>()
-                        + owners
-                            .values()
-                            .map(|(_, bytes, _): &(Box<str>, Vec<u8>, References)| bytes.len())
-                            .sum::<usize>(),
-                )
-            });
-            for (identifier, file) in entities.into_iter().flatten() {
-                owners.insert(identifier, file);
-            }
-        }
-    }
-    let mut seen = BTreeSet::new();
-    let mut references = References::default();
-    let files = owners
-        .into_values()
-        .filter_map(|(path, bytes, extracted)| {
-            if !seen.insert(path.clone()) {
-                return None;
-            }
-            references.extend(extracted);
-            Some((path, bytes))
-        })
-        .collect();
-    CollectedEntities { files, references }
-}
-
-/// A server definition of a vanilla client entity that declares no animation activation
-/// cannot be a complete replacement: packs ship such files only to add animations or
-/// textures. Each one is laid over the installed vanilla definition of the same identifier, so
-/// the vanilla scripts and animations stay and every field the pack declares wins. Where no
-/// vanilla source is installed (installs keep only the compiled vanilla entities), the file is
-/// dropped so the compiled vanilla definition stays in use.
-fn complete_inert_overrides(
-    entities: &mut Vec<(Box<str>, Vec<u8>)>,
-    references: &mut References,
-    vanilla_pack_dir: Option<&Path>,
-) {
-    let mut installed = None;
-    entities.retain_mut(|(_, bytes)| {
-        let Some(document) = parse_pack_json(bytes) else {
-            return true;
-        };
-        let description = &document["minecraft:client_entity"]["description"];
-        if !description["scripts"]["animate"].is_null()
-            || pack_entity_compiler::has_entity_animation_roots(&document)
-        {
-            return true;
-        }
-        let Some(identifier) = description["identifier"]
-            .as_str()
-            .filter(|identifier| identifier.starts_with("minecraft:"))
-        else {
-            return true;
-        };
-        let installed = installed.get_or_insert_with(|| {
-            vanilla_pack_dir
-                .and_then(|root| pack_entity_compiler::load_vanilla_entity_definitions(root).ok())
-                .unwrap_or_default()
-        });
-        let Some(mut base) = installed.remove(identifier) else {
-            return false;
-        };
-        let overlay = description.clone();
-        overlay_json(&mut base["minecraft:client_entity"]["description"], overlay);
-        match serde_json::to_vec(&base) {
-            Ok(merged) => {
-                references.read(&base);
-                *bytes = merged;
-                true
-            }
-            Err(_) => false,
-        }
-    });
-}
-
 /// Loads installed definitions and their references for binding targets the pack does not define.
 fn collect_material_binding_entities(
     view: &LayeredPackView,
     entities: &mut Vec<(Box<str>, Vec<u8>)>,
     references: &mut References,
-    vanilla_pack_dir: Option<&Path>,
+    vanilla: &entities::VanillaEntities<'_>,
 ) {
     let Some(document) = material_bindings_document(view) else {
         return;
@@ -831,21 +719,16 @@ fn collect_material_binding_entities(
     if targets.is_empty() {
         return;
     }
-    let Some(installed) = vanilla_pack_dir
-        .and_then(|root| pack_entity_compiler::load_vanilla_entity_definitions(root).ok())
-    else {
-        return;
-    };
     let mut paths = entities
         .iter()
         .map(|(path, _)| path.clone())
         .collect::<BTreeSet<_>>();
     let mut index = 0;
     for target in targets {
-        let Some(document) = installed.get(&target) else {
+        let Some(document) = vanilla.get(&target) else {
             continue;
         };
-        let Ok(bytes) = serde_json::to_vec(document) else {
+        let Ok(bytes) = serde_json::to_vec(&document) else {
             continue;
         };
         let path = loop {
@@ -855,12 +738,23 @@ fn collect_material_binding_entities(
                 break path;
             }
         };
-        references.read(document);
+        references.read(&document);
+        vanilla.reference_skin_animations(&target, references);
         entities.push((path, bytes));
     }
 }
 
-/// Lays `overlay` over `base`: objects merge key by key, any other value replaces.
+/// Lays an entity description over `base`: a map field takes the overlay's names one by one and
+/// stays under a value of another shape, which names none; any other field is replaced.
+fn overlay_description(base: &mut Value, mut overlay: Value) {
+    if let Value::Object(fields) = &mut overlay {
+        fields.retain(|field, value| value.is_object() || !base[field.as_str()].is_object());
+    }
+    overlay_json(base, overlay);
+}
+
+/// Lays `overlay` over `base`: objects merge key by key, and any other value replaces the one
+/// below. An object stays under anything but a string, which is how a name gives its value.
 fn overlay_json(base: &mut Value, overlay: Value) {
     match (base, overlay) {
         (Value::Object(base), Value::Object(overlay)) => {
@@ -873,6 +767,7 @@ fn overlay_json(base: &mut Value, overlay: Value) {
                 }
             }
         }
+        (Value::Object(_), overlay) if !overlay.is_string() => {}
         (base, overlay) => *base = overlay,
     }
 }
@@ -982,6 +877,8 @@ fn collect_texture_strings(value: &Value, stems: &mut BTreeSet<String>) {
 
 mod attachables;
 mod bindings;
+mod definition_files;
+mod entities;
 
 #[cfg(test)]
 mod harness_tests;

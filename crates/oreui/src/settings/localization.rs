@@ -65,6 +65,9 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "Controlled by the launch options. Remove the VSync override to change it here." => {
             "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
         }
+        super::labels::REFRESH_CAP_HINT => {
+            "La fréquence d’images semble limitée à celle de votre écran même sans V-Sync. Vérifiez les réglages de synchronisation verticale ou G-SYNC du pilote graphique."
+        }
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {
@@ -111,6 +114,16 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.notificationDuration.Chat.description" => {
             "Durée pendant laquelle les messages restent visibles sur le HUD"
         }
+        "Dynamic Resolution" => "Résolution dynamique",
+        "Dynamic Resolution.description" => {
+            "Réduit la résolution du monde quand votre carte graphique n'atteint pas votre fréquence d'images, puis la rétablit. La résolution de rendu est le maximum. Non utilisé avec les packs de shaders."
+        }
+        "Upscaling" => "Mise à l’échelle",
+        "Upscaling.description" => {
+            "Agrandit le monde lorsque son rendu est inférieur à 100 % de la résolution. Rapide préserve le mieux la fréquence d’images. FSR1 donne des contours plus nets et FSR1 + netteté accentue l’image, mais les deux réduisent la fréquence d’images, surtout sur les écrans haute résolution."
+        }
+        "Fast" => "Rapide",
+        "FSR1 + Sharpness" => "FSR1 + netteté",
         "Chat Position" => "Position du chat",
         "Chat Position.description" => "Positionner le chat en bas ou en haut de l'écran",
         "Bottom" => "Bas",
@@ -176,6 +189,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.on" | "On" | "gui.yes" | "True" | "true" => "Oui",
         "options.off" | "Off" | "gui.no" | "False" | "false" => "Non",
         "Automatic" => "Automatique",
+        "Latest Bedrock" => "Dernière version de Bedrock",
         "Low" => "Faible",
         "Medium" => "Moyen",
         "High" => "Élevé",
@@ -557,6 +571,12 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "options.f5SelfVisuals.description" => {
             "Display nametag, score, badges, and status overhead on your own player in third-person view."
+        }
+        "Dynamic Resolution.description" => {
+            "Lowers world resolution when your graphics hardware can't reach your frame rate, then restores it. Render Resolution is the maximum. Not used with shader packs."
+        }
+        "Upscaling.description" => {
+            "Enlarges the world when it renders below 100% resolution. Fast keeps the most frame rate. FSR1 gives cleaner edges and FSR1 + Sharpness also sharpens the image, but both lower the frame rate, most on high-resolution displays."
         }
         "Chat Position" => "Chat Position",
         "Chat Position.description" => "Position the chat HUD at the bottom or top of the screen",

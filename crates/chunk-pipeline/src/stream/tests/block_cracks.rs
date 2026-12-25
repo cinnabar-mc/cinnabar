@@ -117,8 +117,8 @@ fn synced_packet(
     layer: usize,
     ids: &[u32],
     repetitions: usize,
-) -> Vec<client_world::ingestion::SyncedBlockUpdateEvent> {
-    use client_world::ingestion::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
+) -> Vec<protocol::SyncedBlockUpdateEvent> {
+    use protocol::{ActorBlockSyncMessage, SyncedBlockUpdateEvent};
     (0..repetitions)
         .flat_map(|_| ids.iter().copied())
         .map(|network_id| SyncedBlockUpdateEvent {
@@ -141,12 +141,12 @@ fn synced_packet(
 fn drain_synced_burst(
     stream: &mut WorldStream,
     first_sequence: u64,
-    packets: [Vec<client_world::ingestion::SyncedBlockUpdateEvent>; 2],
+    packets: [Vec<protocol::SyncedBlockUpdateEvent>; 2],
     worker: bool,
 ) {
-    stream.polling = true;
-    stream.poll_heavy_guarantee = false;
-    stream.poll_deadline = Some(Instant::now());
+    stream.budget.polling = true;
+    stream.budget.poll_heavy_guarantee = false;
+    stream.budget.poll_deadline = Some(Instant::now());
     for (index, packet) in packets.into_iter().enumerate() {
         stream
             .submit(
@@ -156,9 +156,9 @@ fn drain_synced_burst(
             .unwrap();
     }
     assert_eq!(stream.order.heavy_count(), 2);
-    stream.poll_deadline = None;
+    stream.budget.poll_deadline = None;
     stream.apply_ready();
-    assert_eq!(stream.pending_decode.len(), usize::from(worker));
+    assert_eq!(stream.decode.pending_decode.len(), usize::from(worker));
     complete_pending_decode_jobs(stream);
     assert_eq!(stream.committed_sequence(), first_sequence + 1);
     assert_eq!(stream.order.heavy_count(), 0);
@@ -247,7 +247,7 @@ fn synced_secondary_layer_removal_and_restore_retires_other_targets() {
         key,
         stream.authority.terrain().sub_chunk(key).as_deref(),
         &[BlockUpdate::new(0, 0, 0, 1, 1)],
-        stream.classifier.air_network_id(),
+        stream.mesh_inputs.classifier.air_network_id(),
     )
     .unwrap();
     stream

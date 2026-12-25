@@ -1,3 +1,5 @@
+//! Touch settings rows for switching, editing, sharing and importing layouts.
+
 use super::{Content, TEXT_DIMMER, action_row, action_row_text, widgets};
 use crate::theme::CAPTION;
 use launcher::menu::{
@@ -36,7 +38,7 @@ pub(super) fn draw(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         action_row(
             content,
             "Previous setup",
-            "Restore the layout before your last change.",
+            "Go back to before your last switch, saved edit or import.",
             "Restore",
             Some(MenuAction::TouchLayout(Action::Restore)),
         )?;

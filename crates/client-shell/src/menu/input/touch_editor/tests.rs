@@ -17,7 +17,7 @@ fn fixture() -> Option<(App, Entity)> {
         return None;
     };
     let mut menu = MenuRuntime::new(false, 2, "Player".into());
-    menu.touch_available = true;
+    menu.nav.touch_available = true;
     menu.activate(MenuAction::Navigate(MenuScreen::Settings));
     menu.activate(MenuAction::EditTouchControls);
     assert!(menu.touch_editor_active());
@@ -34,7 +34,7 @@ fn fixture() -> Option<(App, Entity)> {
             1,
         )))
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(PreUpdate, touch_screen_input_system)
         .add_systems(Update, drive_menu_input);
     let window = app
@@ -124,6 +124,7 @@ fn touch_editor_second_finger_cannot_steal_drag_and_cancellation_rolls_it_back()
     assert!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .touch_layout()
             .position("jump")
@@ -163,12 +164,13 @@ fn touch_editor_save_button_commits_only_the_completed_draft() {
     let menu = app.world().resource::<MenuRuntime>();
     assert!(!menu.touch_editor_active());
     assert!(
-        menu.settings_options
+        menu.preferences
+            .settings_options
             .touch_layout()
             .position("chat")
             .is_some()
     );
-    assert!(menu.settings_dirty);
+    assert!(menu.preferences.settings_dirty);
     assert_eq!(menu.screen(), MenuScreen::Settings);
 }
 
@@ -193,7 +195,12 @@ fn touch_editor_toolbar_swipe_does_not_save_or_close_the_draft() {
     );
     touch(&mut app, window, 1, TouchPhase::Ended, save);
     assert!(app.world().resource::<MenuRuntime>().touch_editor_active());
-    assert!(!app.world().resource::<MenuRuntime>().settings_dirty);
+    assert!(
+        !app.world()
+            .resource::<MenuRuntime>()
+            .preferences
+            .settings_dirty
+    );
 }
 
 /// Physical mouse hold state survives the menu's per-frame button consumption.
@@ -239,6 +246,7 @@ fn touch_editor_mouse_drag_survives_frames_without_repeated_button_events() {
     assert!(
         app.world()
             .resource::<MenuRuntime>()
+            .preferences
             .settings_options
             .touch_layout()
             .position("jump")
@@ -276,7 +284,12 @@ fn touch_editor_release_outside_toolbar_without_move_does_not_activate() {
             "{action}"
         );
         assert_eq!(bounds(&app, "jump"), edited, "{action}");
-        assert!(!app.world().resource::<MenuRuntime>().settings_dirty);
+        assert!(
+            !app.world()
+                .resource::<MenuRuntime>()
+                .preferences
+                .settings_dirty
+        );
     }
 }
 
@@ -353,4 +366,42 @@ fn touch_editor_touch_undo_and_redo_restore_completed_gestures() {
         touch(&mut app, window, 2, TouchPhase::Ended, at);
         assert_eq!(bounds(&app, "jump"), expected, "{action}");
     }
+}
+
+/// A Discord approval takes the screen from the editor, whose unsaved edits return afterwards.
+#[test]
+fn touch_editor_draft_survives_answering_a_join_request() {
+    let Some((mut app, window)) = fixture() else {
+        return;
+    };
+    let original = bounds(&app, "jump");
+    let at = center(original);
+    let moved = [at[0] - 140., at[1] - 80.];
+    touch(&mut app, window, 1, TouchPhase::Started, at);
+    touch(&mut app, window, 1, TouchPhase::Ended, moved);
+    let edited = bounds(&app, "jump");
+    assert!(edited[0] < original[0] - 100.);
+
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .push_join_request(7, "Alex".into(), std::time::Duration::ZERO);
+    app.update();
+    paint(&mut app);
+    for answer in [true, false] {
+        assert!(
+            app.world()
+                .resource::<UiPresentationResource>()
+                .menu_action_bounds(MenuAction::JoinRequest(answer))
+                .is_some()
+        );
+    }
+    app.world_mut()
+        .resource_mut::<MenuRuntime>()
+        .activate(MenuAction::JoinRequest(true));
+    app.update();
+    paint(&mut app);
+    let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
+    assert_eq!(menu.take_join_reply(), Some((7, true)));
+    assert!(menu.touch_editor_active());
+    assert_eq!(bounds(&app, "jump"), edited);
 }

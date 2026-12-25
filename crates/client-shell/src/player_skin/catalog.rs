@@ -1,6 +1,7 @@
 //! Runtime skin catalog and private imported-image and model persistence.
 
 use launcher::dressing_room::{DressingRoomSkin, DressingRoomView, SkinModel};
+use launcher::skin_import::MAX_IMPORTED_SKINS;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Cursor, Read};
@@ -8,8 +9,9 @@ use std::path::{Component, PathBuf};
 use {super::*, launcher::install_layout::InstallLayout};
 
 pub(crate) const MAX_PNG_BYTES: u64 = resource_pack::MAX_PACK_TEXTURE_BYTES;
-const MAX_IMPORTED_ITEMS: usize = launcher::skin_import::MAX_IMPORTED_SKINS;
-const MAX_PREFERENCES_BYTES: u64 = 1024 * 1024;
+const MAX_IMPORTED_CAPES: usize = 256;
+/// Lets a full library save, at 2 KiB per item.
+const MAX_PREFERENCES_BYTES: u64 = (MAX_IMPORTED_SKINS + MAX_IMPORTED_CAPES) as u64 * 2048;
 
 #[path = "catalog/cosmetics.rs"]
 mod cosmetic_catalog;
@@ -38,23 +40,8 @@ struct Preferences {
     selected_cape: Option<String>,
     #[serde(default)]
     selected_cosmetics: cosmetics::Slots,
-    #[serde(default, skip_serializing)]
-    selected_hat: Option<String>,
     #[serde(default)]
     capes: Vec<ImportedCape>,
-}
-
-impl Preferences {
-    /// Restores historical hat identifiers without overriding a current head-slot choice.
-    fn migrate_legacy_hat(&mut self) {
-        if let Some(hat) = self.selected_hat.take()
-            && matches!(hat.as_str(), "bunny_ears" | "crown")
-        {
-            self.selected_cosmetics
-                .entry("head".into())
-                .or_insert_with(|| Some(format!("cinnabar:{hat}")));
-        }
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -93,13 +80,30 @@ struct Starter {
     geometries: [Arc<render_api::SkinGeometrySource>; 2],
 }
 
+/// Loads and decodes the whole library.
 pub fn load(layout: &InstallLayout, fallback: &LocalPlayerSkin) -> DressingRoomView {
+    read_library(layout, fallback, false)
+}
+
+/// Loads the library without its unequipped imported skins, so startup decodes only one.
+pub(crate) fn load_equipped(
+    layout: &InstallLayout,
+    fallback: &LocalPlayerSkin,
+) -> DressingRoomView {
+    read_library(layout, fallback, true)
+}
+
+/// Reads the saved library; `equipped_only` skips imported skins other than the saved selection.
+fn read_library(
+    layout: &InstallLayout,
+    fallback: &LocalPlayerSkin,
+    equipped_only: bool,
+) -> DressingRoomView {
     cosmetic_catalog::load(layout);
-    let mut preferences = read_bounded(&layout.skin_selection_file(), MAX_PREFERENCES_BYTES)
+    let preferences = read_bounded(&layout.skin_selection_file(), MAX_PREFERENCES_BYTES)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Preferences>(&bytes).ok())
         .unwrap_or_default();
-    preferences.migrate_legacy_hat();
     let mut skins = Vec::new();
     let starter = starter(layout);
     let geometries = starter.as_ref().map(|starter| starter.geometries.clone());
@@ -126,7 +130,15 @@ pub fn load(layout: &InstallLayout, fallback: &LocalPlayerSkin) -> DressingRoomV
             skin,
         });
     }
-    for entry in preferences.imported.into_iter().take(MAX_IMPORTED_ITEMS) {
+    for entry in preferences.imported.into_iter().take(MAX_IMPORTED_SKINS) {
+        if equipped_only
+            && preferences
+                .selected
+                .as_ref()
+                .is_some_and(|id| *id != entry.id)
+        {
+            continue;
+        }
         if !single_filename(&entry.file) || !custom::valid_engine_version(&entry.engine_version) {
             continue;
         }
@@ -299,7 +311,6 @@ fn save(layout: &InstallLayout, view: &DressingRoomView) -> Result<(), String> {
             .collect(),
         selected_cape: view.selected_cape().map(|entry| entry.id.clone()),
         selected_cosmetics: view.selected_cosmetics.clone(),
-        selected_hat: None,
         capes: view
             .capes
             .iter()

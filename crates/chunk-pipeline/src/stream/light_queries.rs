@@ -8,6 +8,16 @@ pub(super) const fn dimension_default_light(dimension: i32) -> [u8; 2] {
     if dimension == 0 { [0, 15] } else { [0, 0] }
 }
 
+/// Nether and End, whose ambient brightness is always zero.
+const UNLIT_DIMENSIONS: [i32; 2] = [1, 2];
+/// Blocks above a dimension's floor below which the camera counts as deep.
+const DEEP_HEIGHT: f32 = 55.0;
+/// Light added to the sky light at a deep camera, and at any other.
+const DEEP_AMBIENT_LIGHT: f32 = 0.35;
+const AMBIENT_LIGHT: f32 = 3.5;
+/// Light at which ambient brightness is full.
+const FULL_AMBIENT_LIGHT: f32 = 10.0;
+
 impl WorldStream {
     /// Retained `(block, sky)` light in the current dimension. Outside its admitted
     /// height uses the dimension default; unresolved or non-finite positions read dark.
@@ -37,6 +47,28 @@ impl WorldStream {
             (Some(top), Some(bottom)) => Some((top.0.max(bottom.0), top.1.max(bottom.1))),
             (top, bottom) => top.or(bottom),
         }
+    }
+
+    /// Brightness in `0.0..=1.0` around `camera` from sky light alone: block light and the time of
+    /// day do not count. `None` while the camera's light is unresolved. The sky light at the
+    /// camera approximates the base game's share of drawn chunks that any sky light reaches.
+    #[must_use]
+    pub fn ambient_brightness_at(&self, camera: [f32; 3]) -> Option<f32> {
+        let dimension = self.authority.current_dimension();
+        if UNLIT_DIMENSIONS.contains(&dimension) {
+            return Some(0.0);
+        }
+        let (_, sky) = self.solved_light_at(camera)?;
+        let floor = self
+            .authority
+            .dimension_range(dimension)
+            .map_or(0, |range| range.base_sub_chunk_y * 16);
+        let added = if camera[1] < floor as f32 + DEEP_HEIGHT {
+            DEEP_AMBIENT_LIGHT
+        } else {
+            AMBIENT_LIGHT
+        };
+        Some((f32::from(sky) + added).min(FULL_AMBIENT_LIGHT) / FULL_AMBIENT_LIGHT)
     }
 
     /// Light that shades a rope. A lead takes the light of the actor it holds, as the base

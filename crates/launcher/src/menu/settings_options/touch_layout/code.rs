@@ -1,3 +1,5 @@
+//! Compact offline codes for sharing a touch setup.
+
 use super::{TouchLayout, TouchSetup};
 use crate::menu::settings_options::touch_control_mode::TOUCH_CONTROL_MODES;
 use ui::mod_touch::TOUCH_CONTROL_SCALE;
@@ -18,8 +20,10 @@ const CONTROLS: [&str; 10] = [
 const VERSION: u8 = 1;
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const HEADER: usize = 3;
+/// Bytes per placed control: x, y and scale.
+const RECORD: usize = 3;
 const CHECKSUM: usize = 1;
-const MAX_SYMBOLS: usize = ((HEADER + 3 * CONTROLS.len() + CHECKSUM) * 8).div_ceil(5);
+const MAX_SYMBOLS: usize = ((HEADER + RECORD * CONTROLS.len() + CHECKSUM) * 8).div_ceil(5);
 const GROUP: usize = 5;
 
 const SEPARATORS: usize = (MAX_SYMBOLS - 1) / GROUP;
@@ -116,21 +120,22 @@ impl TouchSetup {
         let mode = flags >> CONTROLS.len();
         let mask = flags & ((1 << CONTROLS.len()) - 1);
         if usize::from(mode) >= TOUCH_CONTROL_MODES.len()
-            || body.len() != HEADER + 3 * mask.count_ones() as usize
+            || body.len() != HEADER + RECORD * mask.count_ones() as usize
         {
             return Err(Invalid);
         }
         let mut layout = TouchLayout::default();
         let [min, max] = TOUCH_CONTROL_SCALE;
-        let mut records = body[HEADER..].chunks_exact(3);
+        let (records, _) = body[HEADER..].as_chunks::<RECORD>();
+        let mut records = records.iter();
         for (index, name) in CONTROLS.into_iter().enumerate() {
             if mask & (1 << index) != 0 {
-                let record = records.next().expect("validated placement count");
-                let position = [record[0], record[1]].map(|v| f32::from(v) / 255.);
-                let scale = if record[2] == unit_byte((1. - min) / (max - min)) {
+                let &[x, y, scale] = records.next().expect("validated placement count");
+                let position = [x, y].map(|v| f32::from(v) / 255.);
+                let scale = if scale == unit_byte((1. - min) / (max - min)) {
                     1.
                 } else {
-                    min + (max - min) * f32::from(record[2]) / 255.
+                    min + (max - min) * f32::from(scale) / 255.
                 };
                 layout.set_scaled(name, position, scale);
             }
@@ -184,6 +189,25 @@ mod tests {
             assert_eq!(y, 1.);
             assert!((decoded.layout.scale(name) - 2.3).abs() < 0.006);
         }
+    }
+
+    /// A renamed or new placeable control must reach the code, under a new version if needed.
+    #[test]
+    fn every_placeable_control_has_a_code_bit() {
+        let document = serde_json::from_slice(assets::TOUCH_LAYOUT).unwrap();
+        let mut authored = std::collections::BTreeSet::new();
+        super::super::control_names(&document, &mut authored);
+        for fixed in [
+            "look",
+            "emote",
+            "debug_overlay",
+            "player_list",
+            "dismiss_utilities",
+        ] {
+            assert!(authored.remove(fixed), "{fixed}");
+        }
+        let shared: std::collections::BTreeSet<_> = CONTROLS.into_iter().collect();
+        assert_eq!(authored, shared);
     }
 
     #[test]

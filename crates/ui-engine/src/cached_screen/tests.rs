@@ -3,6 +3,8 @@ use crate::{engine::pixel_snap, text_metrics::TextMetrics};
 use json_ui::{Draw, LayoutEnv, Rect, Scalar, TextMeasure, TextureMeta, TextureSource, resolve};
 use ui::{DpiScale, FONT_DESIGN_PIXEL_TEXELS};
 
+mod animation;
+
 struct DisplayMeasure {
     metrics: TextMetrics,
     px: f32,

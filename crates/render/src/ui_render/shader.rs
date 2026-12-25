@@ -27,10 +27,6 @@ pub(crate) fn source(raw: &str) -> String {
         &format!("{}u", render_api::UI_STYLE_MODEL_VERTEX),
     )
     .replace(
-        "UI_MODEL_LAYER_BITS",
-        &format!("{}u", render_model::UI_MODEL_LAYER_BITS),
-    )
-    .replace(
         "// ACTOR_SHADE_CONSTANTS",
         &format!(
             "const ACTOR_SHADE: array<f32, 5> = array({});",
