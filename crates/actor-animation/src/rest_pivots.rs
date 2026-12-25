@@ -3,10 +3,13 @@
 use super::*;
 use render::LayerSkeleton;
 
-/// Rest pivots of the models a rig's render controllers draw instead of its own. Vanilla keeps one
-/// skeleton per distinct model, in controller order, and reads one of the last it added, whichever
-/// model draws. Which one within a controller follows its hash table, so the latest model that has
-/// the bone answers here.
+/// Rest pivots of the distinct models a rig's render controllers name after its own.
+///
+/// Bedrock reads one skeleton, among the last distinct ones the controllers add. A worn skin takes
+/// the place of the rig's own model, so when that model is last the posed skeleton answers.
+///
+/// Incomplete: the order within one controller isn't predictable, so authored order stands in. A
+/// bone the last model lacks comes from an earlier one, where Bedrock reads 0.
 #[derive(Debug)]
 pub(super) struct RestPivots {
     names: Box<[Box<str>]>,
@@ -18,6 +21,7 @@ pub(super) struct RestPivots {
 pub(super) struct LayerModels {
     /// By geometry.
     pub(super) skeletons: BTreeMap<u32, Option<Arc<LayerSkeleton>>>,
+    /// Relative to the selected geometry, so they change with it.
     pub(super) rest_pivots: Arc<RestPivots>,
 }
 
@@ -31,32 +35,44 @@ impl RestPivots {
         skeletons: &[(u32, Option<Arc<LayerSkeleton>>)],
     ) -> Self {
         let geometries = &assets.render_data().geometries;
-        let layers = assets.render_layers(binding).iter().flat_map(|layer| {
+        let mut models = Vec::new();
+        for layer in assets.render_layers(binding) {
             let first = layer.first_geometry as usize;
-            geometries
+            let choices = geometries
                 .get(first..first + usize::from(layer.geometry_count))
-                .unwrap_or_default()
-        });
-        let models = layers.filter_map(|choice| {
-            let index = skeletons
-                .binary_search_by_key(&choice.geometry, |(geometry, _)| *geometry)
-                .ok()?;
-            skeletons[index].1.as_deref().map(LayerSkeleton::rest)
-        });
+                .unwrap_or_default();
+            // A controller without choices draws the rig's own model.
+            if choices.is_empty() {
+                models.push(own);
+            }
+            for choice in choices {
+                let index =
+                    skeletons.binary_search_by_key(&choice.geometry, |(geometry, _)| *geometry);
+                if let Ok(index) = index
+                    && let Some(skeleton) = &skeletons[index].1
+                {
+                    models.push(skeleton.rest());
+                }
+            }
+        }
         Self::of(own, models)
     }
 
-    /// Pivots of `models`, in controller order, past the rig's `own`.
-    fn of<'a>(own: Skeleton<'a>, models: impl Iterator<Item = Skeleton<'a>>) -> Self {
-        let mut added = vec![own];
+    /// Pivots of `models`, in controller order, that come after the rig's `own`.
+    fn of<'a>(own: Skeleton<'a>, models: impl IntoIterator<Item = Skeleton<'a>>) -> Self {
+        let mut added: Vec<Skeleton<'a>> = Vec::new();
         for model in models {
             if !added.iter().any(|earlier| same_skeleton(*earlier, model)) {
                 added.push(model);
             }
         }
+        let after_own = added
+            .iter()
+            .rev()
+            .take_while(|model| !same_skeleton(**model, own));
         let mut names: Vec<Box<str>> = Vec::new();
         let mut pivots = Vec::new();
-        for (bones, model_names) in added[1..].iter().rev() {
+        for (bones, model_names) in after_own {
             for (bone, name) in bones.iter().zip(*model_names) {
                 if !names.contains(name) {
                     names.push(name.clone());
@@ -70,7 +86,7 @@ impl RestPivots {
         }
     }
 
-    /// The rest pivot of `bone`; none when only the rig's own model can have it.
+    /// The rest pivot of `bone`; none leaves it to the posed skeleton.
     pub(super) fn pivot(&self, bone: &str) -> Option<[f32; 3]> {
         self.names
             .iter()

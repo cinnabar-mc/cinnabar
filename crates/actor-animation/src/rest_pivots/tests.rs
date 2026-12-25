@@ -1,4 +1,10 @@
 use super::*;
+use crate::test_support::{SKIN_MODEL, scalar, skin_source};
+use assets::{
+    CompiledMolangExpression, EntityRenderGeometry, EntityRenderSlot, EntityRigGeometryBinding,
+    MolangCall, MolangSymbol, MolangSymbolKind,
+};
+use protocol_ids::ActorFlag;
 
 type Model = (Vec<RuntimeBone>, Vec<Box<str>>);
 
@@ -24,12 +30,14 @@ fn glow() -> Model {
     (bones, names)
 }
 
+/// The body's hand joint.
 const HAND: [f32; 3] = [6.0, 15.0, 1.0];
 const GUN: [f32; 3] = [5.0, 13.0, -1.0];
 const RIFLE: [f32; 3] = [5.0, 12.0, -1.0];
 
-fn hand(models: &[Model]) -> Option<[f32; 3]> {
-    pivots(models).pivot("rightItem")
+/// The hand joint a rig whose controllers name `models` reads, posing the body.
+fn hand(models: &[Model]) -> [f32; 3] {
+    pivots(models).pivot("rightItem").unwrap_or(HAND)
 }
 
 fn pivots(models: &[Model]) -> RestPivots {
@@ -42,14 +50,17 @@ fn pivots(models: &[Model]) -> RestPivots {
 
 #[test]
 fn the_last_distinct_controller_model_answers_rest_pivots() {
-    assert_eq!(hand(&[]), None);
-    assert_eq!(hand(&[model(GUN)]), Some(GUN));
-    assert_eq!(hand(&[model(GUN), model(RIFLE)]), Some(RIFLE));
+    assert_eq!(hand(&[]), HAND);
+    assert_eq!(hand(&[model(GUN)]), GUN);
+    assert_eq!(hand(&[model(HAND), model(GUN)]), GUN);
+    assert_eq!(hand(&[model(GUN), model(HAND)]), HAND);
+    assert_eq!(hand(&[model(GUN), model(HAND), model(RIFLE)]), RIFLE);
     // A model sharing an earlier skeleton adds none.
-    assert_eq!(hand(&[model(GUN), model(RIFLE), model(GUN)]), Some(RIFLE));
-    assert_eq!(hand(&[model(GUN), model(HAND)]), Some(GUN));
+    assert_eq!(hand(&[model(GUN), model(RIFLE), model(GUN)]), RIFLE);
+    assert_eq!(hand(&[model(HAND), model(GUN), model(HAND)]), GUN);
 }
 
+// Provisional: Bedrock reads 0 for a bone the answering model lacks.
 #[test]
 fn a_model_without_the_bone_leaves_it_to_an_earlier_one() {
     let pivots = pivots(&[model(GUN), glow()]);
@@ -58,48 +69,147 @@ fn a_model_without_the_bone_leaves_it_to_an_earlier_one() {
     assert_eq!(pivots.pivot("cape"), None);
 }
 
-#[test]
-fn a_controllers_own_model_sets_the_players_rest_pivots() {
-    let mut compiled = crate::test_support::counting_random_compiled("minecraft:player");
-    let mut gun = compiled.geometries[0].clone();
-    gun.identifier = "geometry.layer".into();
-    gun.bones[0].pivot = Some([5.0, 13.0, -1.0].map(crate::test_support::scalar));
-    let mut symbols = compiled.symbols.into_vec();
-    symbols.insert(
-        2,
-        assets::EntityAssetSymbol {
-            kind: assets::EntityAssetKind::Geometry,
-            identifier: gun.identifier.clone(),
-            source_index: gun.source_index,
-            dependencies: Box::new([]),
-            mount_equipment: assets::entity::mount::MountEquipment::Unresolved,
-        },
+/// The body's index in a [`store`]'s geometries, and the gun's.
+const BODY_MODEL: u32 = 0;
+const GUN_MODEL: u32 = 1;
+
+/// Rigs that store their hand joint's rest height every tick. Each controller names one geometry,
+/// and an entity's own geometry is the gun while it is a baby.
+fn store(identifier: &str, controllers: [u32; 2]) -> ActorAnimationStore {
+    let mut compiled = crate::render_frame::tests::add_layer_geometry(
+        crate::test_support::counting_random_compiled(identifier),
     );
-    compiled.symbols = symbols.into();
-    compiled.geometries = vec![compiled.geometries[0].clone(), gun].into();
-    *compiled.rig_bindings[0].render_controller.as_mut().unwrap() += 1;
-    compiled.animation_clips[0].symbol += 1;
-    compiled.render.layers[0].geometry_count = 2;
-    compiled.render.geometries = [(Some(1), 0), (None, 1)]
-        .map(|(condition, geometry)| assets::EntityRenderGeometry {
-            condition,
+    for (geometry, pivot) in compiled.geometries.iter_mut().zip([HAND, GUN]) {
+        geometry.bones[0].pivot = Some(pivot.map(scalar));
+    }
+    let render = &mut compiled.render;
+    render.layers[0].color = None;
+    let mut layer = render.layers[0];
+    layer.first_slot = 1;
+    layer.first_geometry = 1;
+    render.layers = vec![render.layers[0], layer].into();
+    let slot = EntityRenderSlot {
+        first_candidate: 1,
+        ..render.slots[0]
+    };
+    render.slots = vec![render.slots[0], slot].into();
+    render.candidates = vec![render.candidates[0]; 2].into();
+    render.geometries = controllers
+        .map(|geometry| EntityRenderGeometry {
+            condition: None,
             geometry,
         })
         .into();
+    for keyframe in &mut compiled.animation_keyframes {
+        keyframe.expressions = [None; 3];
+    }
+    compiled.molang_symbols = [
+        (MolangSymbolKind::Name, "wield"),
+        (MolangSymbolKind::Query, "query.get_default_bone_pivot"),
+        (MolangSymbolKind::Query, "query.is_baby"),
+        (MolangSymbolKind::Variable, "variable.height"),
+        (MolangSymbolKind::String, "rightItem"),
+    ]
+    .map(|(kind, identifier)| MolangSymbol {
+        kind,
+        identifier: identifier.into(),
+    })
+    .into();
+    compiled.molang_ops = [
+        MolangOp::PushString(4),
+        MolangOp::Push(scalar(1.0)),
+        MolangOp::CallQuery(MolangCall {
+            symbol: 1,
+            arguments: 2,
+        }),
+        MolangOp::StoreVariable(3),
+        MolangOp::Push(scalar(0.0)),
+        MolangOp::LoadQuery(2),
+        MolangOp::Truthy,
+    ]
+    .into();
+    compiled.molang_expressions = [(0, 5, 2), (5, 2, 1)]
+        .map(|(first_op, op_count, max_stack)| CompiledMolangExpression {
+            first_op,
+            op_count,
+            max_stack,
+        })
+        .into();
+    let baby = EntityRigGeometryBinding {
+        geometry: GUN_MODEL,
+        condition: Some(1),
+        first_animation: compiled.rig_animations.len() as u32,
+        animation_count: 0,
+        ..compiled.rig_geometries[0]
+    };
+    compiled.rig_geometries = vec![compiled.rig_geometries[0], baby].into();
+    compiled.rig_bindings[0].geometry_count = 2;
+    ActorAnimationStore::with_assets(Arc::new(
+        RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+    ))
+}
+
+/// The height the actor's script reads through the query on its next tick.
+fn read_height(
+    store: &mut ActorAnimationStore,
+    actor: &TestActor,
+    context: &ActorTickContext,
+) -> f32 {
+    let actors = HashMap::from([(actor.runtime_id, actor.clone())]);
+    store.advance_tick(&actors, None, None, true, true, |_| context.clone());
+    let slot = store
+        .layout
+        .named_slot(store.assets.as_ref().unwrap(), "variable.height");
+    let state = store.rigs.values().next().unwrap();
+    state.variables.get(slot).unwrap()
+}
+
+#[test]
+fn a_players_scripts_read_the_last_controllers_model_or_the_worn_skin() {
     let mut actor = crate::tests::actor_with_metadata(HashMap::new());
     actor.kind = ActorKind::Player {
         uuid: [1; 16],
         username: "Fixture".into(),
     };
-    let mut store = ActorAnimationStore::with_assets(Arc::new(
-        RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
-    ));
-    store.insert(1, 0, &actor);
-    let state = store.rigs.values().next().unwrap();
-    let name = state.posed_bone_names()[0].clone();
-    assert_eq!(
-        state.layer_models.rest_pivots.pivot(&name).unwrap()[1],
-        13.0
-    );
-    assert_ne!(state.posed_bones()[0].pivot[1], 13.0);
+    // The skin's joint rests at 12, unlike either pack model's.
+    let skin = skin_source(&SKIN_MODEL.replace("body", "rightitem"));
+    let worn = ActorTickContext {
+        skin_geometry: Some(Arc::clone(&skin)),
+        ..ActorTickContext::default()
+    };
+    for (controllers, bare, skinned) in [
+        ([BODY_MODEL, GUN_MODEL], GUN[1], GUN[1]),
+        ([GUN_MODEL, BODY_MODEL], HAND[1], 12.0),
+    ] {
+        let mut store = store("minecraft:player", controllers);
+        store.request_skin_preparation(&skin);
+        store.submit_skin_preparation();
+        store.finish_skin_fixture_batch();
+        store.insert(1, 0, &actor);
+        let context = ActorTickContext::default();
+        assert_eq!(read_height(&mut store, &actor, &context), bare);
+        assert_eq!(read_height(&mut store, &actor, &worn), skinned);
+    }
+}
+
+#[test]
+fn rest_pivots_do_not_depend_on_the_geometry_an_entity_selects() {
+    for (controllers, last) in [
+        ([BODY_MODEL, GUN_MODEL], GUN[1]),
+        ([GUN_MODEL, BODY_MODEL], HAND[1]),
+    ] {
+        let mut store = store("minecraft:test", controllers);
+        let adult = TestActor::default();
+        let baby = crate::tests::actor_with_metadata(HashMap::from([(
+            0,
+            ActorMetadataValue::Flags(1 << ActorFlag::Baby.wire_value()),
+        )]));
+        store.insert(1, 0, &baby);
+        for (actor, geometry) in [(&baby, 1), (&adult, 0), (&baby, 1)] {
+            let height = read_height(&mut store, actor, &ActorTickContext::default());
+            let state = store.rigs.values().next().unwrap();
+            assert_eq!(state.geometry_binding, geometry);
+            assert_eq!(height, last, "{controllers:?} selecting {geometry}");
+        }
+    }
 }

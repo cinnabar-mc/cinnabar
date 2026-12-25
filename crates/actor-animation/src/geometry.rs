@@ -630,6 +630,7 @@ fn reselect_geometry_with_checkpoint(
     state.bone_names = bone_names;
     state.channel_bindings = Arc::clone(&plan.channels);
     state.attachment_bindings = Arc::clone(&plan.attachments);
+    state.layer_models.rest_pivots = Arc::clone(&plan.rest_pivots);
     state.controllers = controllers;
     state.head_rotation = HeadRotation::rest(actor, &state.bones, &state.bone_names);
     state.reset_to_skeleton(pose);

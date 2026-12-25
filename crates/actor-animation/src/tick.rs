@@ -377,6 +377,38 @@ pub(super) fn local_use_counter(
     })
 }
 
+impl ActorRigState {
+    /// The previous and current tick's swing and equip progress; rest before any tick.
+    pub(super) fn hand_phases(&self) -> [HandPhase; 2] {
+        let phase = |input: &ActorTickInput| HandPhase {
+            attack_time: input.attack_time,
+            arm_height: input.arm_height,
+            use_ticks: input.item_use_ticks,
+        };
+        let mut recent = self.history.iter().rev().map(phase);
+        let current = recent.next().unwrap_or_default();
+        let mut phases = [recent.next().unwrap_or(current), current];
+        if let Some(progress) = self.local_swing {
+            for (phase, attack_time) in phases.iter_mut().zip(progress.bedrock) {
+                phase.attack_time = attack_time;
+            }
+        }
+        phases
+    }
+
+    /// A remote rig's previous and current attack progress while it swings.
+    pub(super) fn remote_swing(&self) -> Option<[f32; 2]> {
+        let pair = self.hand_phases().map(|phase| phase.attack_time);
+        (self.local_swing.is_none() && pair != [0.0; 2]).then_some(pair)
+    }
+
+    /// Whether layers are sampled between ticks. A burning actor's are, so a hit replaces its
+    /// fire tint at once.
+    pub(super) fn samples_layers(&self, actor: &dyn AnimatedActor) -> bool {
+        self.samples_render_frames || actor.shows_fire()
+    }
+}
+
 pub(super) struct EvaluationInheritance<'a> {
     pub variables: ActorAnimationVariables<'a>,
     pub overrides: &'a [(&'a str, f32)],
@@ -778,6 +810,7 @@ pub(super) fn evaluate_state(
         frame.motion_layers = motion_layers
             .into_iter()
             .map(|(geometry, local)| {
+                let skeleton = state.layer_models.skeletons[&geometry].as_ref().unwrap();
                 (
                     geometry,
                     super::render_frame::MotionPoses {
@@ -786,10 +819,7 @@ pub(super) fn evaluate_state(
                         current: local,
                         mask: state.motion_sampling.as_ref().unwrap().mask(
                             assets,
-                            &state.layer_models.skeletons[&geometry]
-                                .as_ref()
-                                .unwrap()
-                                .names,
+                            &skeleton.names,
                             None,
                             weighted_clips.iter().copied(),
                             Some(geometry),
