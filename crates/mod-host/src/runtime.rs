@@ -791,7 +791,7 @@ impl Instance {
     /// Installs a validated local catalog outside guest callbacks.
     pub(super) fn set_panel_bundle(
         &mut self,
-        bundle: Arc<ui::mod_panel::PanelBundle>,
+        bundle: Arc<ui::mod_panel::ValidPanelBundle>,
     ) -> Result<()> {
         anyhow::ensure!(
             self.is_active() && self.store.data().grants.controls,
@@ -804,7 +804,7 @@ impl Instance {
         Ok(())
     }
     /// Keeps the local catalog available when a component reload creates a fresh instance.
-    pub(super) fn panel_bundle(&self) -> Option<Arc<ui::mod_panel::PanelBundle>> {
+    pub(super) fn panel_bundle(&self) -> Option<Arc<ui::mod_panel::ValidPanelBundle>> {
         self.store.data().controls.bundle.clone()
     }
     pub(super) fn panel_open_order(&self) -> u64 {

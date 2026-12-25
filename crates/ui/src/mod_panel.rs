@@ -12,9 +12,11 @@ pub use control::{
     Control, Event, FIELD_NAVIGATION_KEYS, FieldEvent, FieldKey, FieldModifiers,
     MAX_PANEL_VALUE_CHARS, TextEvent, is_field_navigation_key, validate_text_value,
 };
+mod route_workers;
 pub(crate) mod surface;
 mod update;
 pub use axis::{AxisExtent, AxisRoute};
+pub use route_workers::try_map_routes;
 pub use surface::{
     ActorPoint, CollectionArt, CollectionDefinition, CollectionItem, HudIndex, ItemValue,
     MAX_HUD_SURFACE_BINDINGS, MAX_SURFACE_BINDINGS, MAX_SURFACE_NODES, MAX_SURFACE_PATCH_BYTES,
@@ -24,7 +26,7 @@ pub use surface::{
 };
 pub use update::{
     CollectionReveal, CollectionRevealRequest, MAX_PANEL_BUNDLE_BYTES, MAX_PANEL_PATCH_BYTES,
-    MAX_PANEL_SURFACES, PanelBundle, PanelPatch,
+    MAX_PANEL_SURFACES, PanelBundle, PanelPatch, ValidPanelBundle,
 };
 
 /// A whole panel's JSON: its surface document escaped once, bindings and controls.

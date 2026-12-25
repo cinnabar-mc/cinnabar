@@ -6140,6 +6140,7 @@ name = "mod-ui"
 version = "0.4.1"
 dependencies = [
  "assets",
+ "criterion",
  "glam",
  "json-ui",
  "render-model",

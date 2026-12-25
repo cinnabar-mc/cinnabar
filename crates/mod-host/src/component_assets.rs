@@ -3,12 +3,12 @@
 use crate::{MAX_COMPONENT_BYTES, MAX_COMPONENT_SOURCE_BYTES};
 use anyhow::{Context, Result, bail, ensure};
 use std::{borrow::Cow, collections::BTreeSet, io::Read, sync::Arc};
-use ui::mod_panel::PanelBundle;
+use ui::mod_panel::{PanelBundle, ValidPanelBundle};
 use wasmparser::{Encoding, Parser, Payload};
 
 pub(super) struct ComponentAssets<'a> {
     pub(super) executable: Cow<'a, [u8]>,
-    pub(super) panel_bundle: Option<Arc<PanelBundle>>,
+    pub(super) panel_bundle: Option<Arc<ValidPanelBundle>>,
     pub(super) font: Option<Arc<[u8]>>,
     pub(super) logo: Option<Arc<[u8]>>,
     pub(super) title: Option<Arc<str>>,

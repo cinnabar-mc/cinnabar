@@ -346,7 +346,7 @@ fn fuel_recovery_seeds_the_initial_panel_before_sparse_init() {
         "control_schemas":{"other":[{"kind":"toggle","id":"other","label":"Other","value":false}]}
     }))
     .unwrap();
-    bundle.validate().unwrap();
+    let bundle = bundle.validated().unwrap();
     let patch = r#"{"controls":[{"id":"initial","value":true}]}"#;
     let mut instance = Instance::new(
         &engine,

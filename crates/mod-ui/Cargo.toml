@@ -23,8 +23,13 @@ ui = { path = "../ui" }
 ui-engine = { path = "../ui-engine" }
 
 [dev-dependencies]
+criterion.workspace = true
 ui-engine = { path = "../ui-engine", features = ["test-support"] }
 test-alloc = { path = "../test-alloc" }
+
+[[bench]]
+name = "panel_load"
+harness = false
 
 [lints]
 workspace = true
