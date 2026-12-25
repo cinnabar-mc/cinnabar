@@ -141,3 +141,45 @@ fn large_script_crowds_match_serial_through_world_exhaustion_and_warmups() {
         }
     });
 }
+
+#[test]
+fn a_local_rig_playing_over_a_thousand_clips_poses_its_world_and_hud_models() {
+    const CLIPS: u16 = 1_100;
+    for (scripted, drawn_apart) in [(false, false), (false, true), (true, true)] {
+        let mut compiled = crate::test_support::counting_random_compiled("minecraft:test");
+        if !scripted {
+            compiled.animation_keyframes[0].expressions = [None; 3];
+        }
+        compiled.rig_animations = vec![compiled.rig_animations[0]; CLIPS.into()].into();
+        compiled.rig_geometries[0].animation_count = CLIPS;
+        if drawn_apart {
+            compiled = crate::render_frame::tests::add_layer_geometry(compiled);
+        }
+        let assets = Arc::new(
+            RuntimeEntityAssets::from_compiled(compiled.with_unresolved_admissions()).unwrap(),
+        );
+        let mut store = ActorAnimationStore::with_assets(assets);
+        let actor = TestActor::default();
+        let local = actor.runtime_id;
+        store.insert(1, 0, &actor);
+        let actors = HashMap::from([(local, actor)]);
+        for tick in 1..=2 {
+            store.advance_tick(&actors, None, Some(local), true, false, |_| {
+                ActorTickContext::default()
+            });
+            let state = store.rigs.values().next().unwrap();
+            assert!(state.initialized);
+            assert_eq!(state.completed_tick, tick);
+            assert!(!state.ui_pose.as_ref().unwrap().is_empty());
+            assert!(
+                !state
+                    .paper_doll_animation
+                    .as_ref()
+                    .unwrap()
+                    .render
+                    .is_empty()
+            );
+        }
+        assert_eq!(store.stats().actor_budget_exhaustions, 0);
+    }
+}

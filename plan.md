@@ -585,6 +585,9 @@ Equipment and attachables:
     against the vanilla client remain incomplete.
   - Open: rendered qualification of server-modified skins, including standard 64-pixel appearances,
     and matched post-change in-game qualification of received skin transparency.
+  - Incomplete, with no matched retail comparison: every reference to an animation controller shares
+    one state (native: one each), and a tick chains up to `MAX_CONTROLLER_TRANSITIONS_PER_TICK`
+    transitions until it re-enters a state (native: at most one per frame).
   - The graphics-mode, pack-setting and bone-orientation queries read their idle zero: there are no
     pack settings or bone transform readback yet. Loop-heavy scripts, rigs exceeding the shared
     world budget and hardware frame-work acceptance are incomplete. The large-script per-actor
