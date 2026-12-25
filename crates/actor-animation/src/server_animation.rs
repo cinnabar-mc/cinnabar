@@ -160,7 +160,7 @@ impl ActorAnimationStore {
                 state.rig_binding,
                 state.geometry_binding,
                 &state.controllers,
-                &dependency_clips(assets, state.geometry_binding, &state.server_animations),
+                &state.dependency_clips(assets),
             ));
         }
         if let Some(ui) = state.ui_animation.as_mut() {

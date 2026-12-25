@@ -716,6 +716,7 @@ fn evaluate_job(
         }
     }
     state.refresh_skin_drivers();
+    state.bind_skin_clips(assets, layout);
     let result = evaluate_state(
         assets,
         layout,

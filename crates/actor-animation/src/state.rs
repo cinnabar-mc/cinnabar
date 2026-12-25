@@ -107,6 +107,7 @@ pub(super) struct ActorRigState {
     pub(super) off_hand_animation: [ItemAnimationState; 2],
     /// The worn skin's own model, when it names one.
     pub(super) skin: Option<skin::SkinModel>,
+    pub(super) skin_clips: skin::SkinClips,
     pub(super) skin_layers: Vec<SkinRenderLayer>,
     pub(super) variables: MolangVariables,
     pub(super) replay: Option<replay::Replay>,

@@ -384,3 +384,50 @@ fn an_equal_minimum_merges_named_fields_and_replaces_render_controllers() {
         );
     }
 }
+
+/// A skin can ask for a vanilla animation that no entity names, so a stack that brings its own
+/// player has to bring those too.
+#[test]
+fn a_stack_with_its_own_player_keeps_the_animations_only_skins_name() {
+    let entity = |identifier: &str, animation: &str| {
+        json!({"format_version": "1.10.0", "minecraft:client_entity": {"description": {
+            "identifier": identifier,
+            "animations": {"move.arms": animation}
+        }}})
+    };
+    let mut vanilla = assets::VanillaEntityRefs::new();
+    for (identifier, animation) in [
+        ("minecraft:player", "animation.fixture.arms"),
+        ("minecraft:cow", "animation.fixture.cow"),
+    ] {
+        vanilla
+            .entities
+            .insert(identifier.into(), vec![entity(identifier, animation)]);
+    }
+    for name in ["arms", "arms.zombie", "cow"] {
+        vanilla
+            .animations
+            .insert(format!("animation.fixture.{name}"), json!({"loop": true}));
+    }
+    for (identifier, expected) in [
+        (
+            "minecraft:player",
+            &["animation.fixture.arms", "animation.fixture.arms.zombie"][..],
+        ),
+        ("minecraft:cow", &["animation.fixture.cow"][..]),
+    ] {
+        let source = entity(identifier, expected[0]).to_string();
+        let view = resource_pack::LayeredPackView::new(crate::test_support::stack(&[(
+            "entity/fixture.entity.json",
+            source.as_bytes(),
+        )]));
+        let files = super::super::collect_files(&view, Some(&vanilla), None);
+        let (_, bytes) = files
+            .iter()
+            .find(|(path, _)| path.as_ref() == "animations/_pack.json")
+            .unwrap();
+        let animations = serde_json::from_slice::<serde_json::Value>(bytes).unwrap();
+        let names = animations["animations"].as_object().unwrap().keys();
+        assert_eq!(names.collect::<Vec<_>>(), expected, "{identifier}");
+    }
+}

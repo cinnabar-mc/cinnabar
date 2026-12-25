@@ -188,6 +188,7 @@ pub(super) fn resolve_binding(
             arm_height: 0.0,
         }; 2],
         skin: None,
+        skin_clips: Default::default(),
         skin_layers: Vec::new(),
         variables,
         replay: None,

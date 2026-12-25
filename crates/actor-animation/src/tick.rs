@@ -620,6 +620,7 @@ pub(super) fn evaluate_state(
         selection::Input {
             clocks: previous_clocks,
             geometry: state.geometry_binding,
+            skin: &state.skin_clips,
             blink: blink_controller,
             journal: &mut journal,
             replay: false,

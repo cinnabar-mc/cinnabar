@@ -4,6 +4,8 @@ use render_api::SkinGeometrySource;
 
 use super::{pose::LocalDelta, *};
 
+mod clips;
+pub(super) use clips::SkinClips;
 mod preparation;
 use preparation::PreparedSkin;
 pub(super) mod queue;
@@ -265,7 +267,7 @@ pub(super) fn sync_skin(
     };
     if let (Some(model), Some(source)) = (&mut state.skin, source) {
         let shares_preparation = match (model, outcome.as_ref()) {
-            (SkinModel::Parsed(skeleton), Some((Some(prepared), _))) => {
+            (SkinModel::Parsed(skeleton), Some((Some(prepared), ..))) => {
                 Arc::ptr_eq(&skeleton.prepared, prepared)
             }
             _ => false,
@@ -282,10 +284,12 @@ pub(super) fn sync_skin(
             return false;
         }
     }
+    let aliases = outcome.as_ref().map(|(.., aliases)| Arc::clone(aliases));
+    state.skin_clips.wear(aliases.unwrap_or_default());
     let had_skeleton = state.skin_skeleton().is_some();
     let mut rejected = false;
     state.skin = source.map(|source| {
-        let (prepared, invalid) = outcome
+        let (prepared, invalid, _) = outcome
             .clone()
             .expect("a source requires completed preparation");
         rejected = invalid;

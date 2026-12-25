@@ -253,6 +253,7 @@ fn compiled_entity_assets(fallback: EntityRigFallback) -> CompiledEntityAssets {
         controller_animations: vec![EntityControllerAnimation {
             target: assets::EntityControllerAnimationTarget::Clip(0),
             weight: None,
+            alias: None,
         }]
         .into_boxed_slice(),
         controller_transitions: vec![EntityControllerTransition {

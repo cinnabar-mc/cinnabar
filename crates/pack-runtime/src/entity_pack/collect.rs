@@ -739,6 +739,7 @@ fn collect_material_binding_entities(
             }
         };
         references.read(&document);
+        vanilla.reference_skin_animations(&target, references);
         entities.push((path, bytes));
     }
 }
