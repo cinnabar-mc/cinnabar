@@ -7,7 +7,9 @@
 
 use std::collections::VecDeque;
 
-use sim::{BoatBody, BoatBuoyancy, BoatFloat, BoatState, CollisionWorld, WorldQueryError};
+use sim::{BoatBody, BoatBuoyancy, BoatFloat, BoatState, CollisionWorld, Vec3, WorldQueryError};
+
+use super::physics::visual_correction::VisualCorrection;
 
 /// The boat the local player steers from its controlling seat.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,72 +81,6 @@ pub struct CorrectedSeat {
     pub previous: [f32; 3],
 }
 
-/// A render-only shift of the boat's pose and of the seat on it.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct PoseShift {
-    position: [f32; 3],
-    yaw: f32,
-    seat: [f32; 3],
-}
-
-impl PoseShift {
-    /// The shift `alpha` of the way from `self` to `to`.
-    fn toward(self, to: Self, alpha: f32) -> Self {
-        Self {
-            position: std::array::from_fn(|axis| {
-                self.position[axis] + (to.position[axis] - self.position[axis]) * alpha
-            }),
-            yaw: self.yaw + (to.yaw - self.yaw) * alpha,
-            seat: std::array::from_fn(|axis| {
-                self.seat[axis] + (to.seat[axis] - self.seat[axis]) * alpha
-            }),
-        }
-    }
-}
-
-/// What the render of a boat still owes a server correction. A correction moves the boat's
-/// latest and previous poses; the shift keeps each rendered pose where it was and fades out
-/// over the next ticks, so the boat and the view that follows it do not jump.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct RenderBlend {
-    previous: PoseShift,
-    current: PoseShift,
-}
-
-impl RenderBlend {
-    /// The share of the shift that is left after each tick.
-    const KEPT_PER_TICK: f32 = 0.5;
-
-    /// Adds the shift that keeps the latest and previous poses rendering where they did.
-    fn add(&mut self, current: PoseShift, previous: PoseShift) {
-        for (shift, add) in [(&mut self.current, current), (&mut self.previous, previous)] {
-            for axis in 0..3 {
-                shift.position[axis] += add.position[axis];
-                shift.seat[axis] += add.seat[axis];
-            }
-            shift.yaw += add.yaw;
-        }
-    }
-
-    /// Fades the shift for the next tick, rendering on from the one that just ended.
-    fn tick(&mut self) {
-        self.previous = self.current;
-        let kept = Self::KEPT_PER_TICK;
-        self.current.position = self.current.position.map(|axis| axis * kept);
-        self.current.seat = self.current.seat.map(|axis| axis * kept);
-        self.current.yaw *= kept;
-    }
-
-    /// Holds the shift where the tick left it while no tick follows.
-    fn finish_interpolation(&mut self) {
-        self.previous = self.current;
-    }
-
-    fn at(&self, alpha: f32) -> PoseShift {
-        self.previous.toward(self.current, alpha)
-    }
-}
-
 /// Identifies one prediction session: the steered boat and the pose revision it started from.
 /// A change of owner starts a new session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,8 +104,8 @@ struct Session {
     /// Corrections at or before this tick belong to an earlier session or are already
     /// applied; `None` until the session's first tick completes.
     stale_through: Option<u64>,
-    /// What rendering still owes the corrections applied to this session.
-    blend: RenderBlend,
+    /// Eases corrections of the drawn position. The heading has no such offset.
+    visual_correction: VisualCorrection,
 }
 
 /// What one boat tick consumed besides the preceding state.
@@ -251,10 +187,10 @@ impl VehiclePrediction {
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: None,
-                blend: RenderBlend::default(),
+                visual_correction: VisualCorrection::default(),
             },
         };
-        session.blend.tick();
+        session.visual_correction.tick();
         session.seat = vehicle.seat;
         session.state.body = vehicle.body;
         let wave_draw = next_draw(&mut self.wave_seed);
@@ -315,7 +251,7 @@ impl VehiclePrediction {
         if let Some(session) = &mut self.session {
             session.previous_yaw = session.state.yaw;
             session.previous_position = session.state.position;
-            session.blend.finish_interpolation();
+            session.visual_correction.finish_interpolation();
         }
     }
 
@@ -352,15 +288,14 @@ impl VehiclePrediction {
             .as_ref()
             .filter(|session| session.stale_through.is_some())?;
         let turn = (session.state.yaw - session.previous_yaw + 180.0).rem_euclid(360.0) - 180.0;
-        let alpha = alpha.clamp(0.0, 1.0);
-        Some(session.previous_yaw + turn * alpha + session.blend.at(alpha).yaw)
+        Some(session.previous_yaw + turn * alpha.clamp(0.0, 1.0))
     }
 
-    /// How far the rider's render is shifted `alpha` of the way through the current tick, so it
-    /// fades out a correction in step with the boat it rides.
-    pub(super) fn seat_shift(&self, alpha: f32) -> [f32; 3] {
-        self.session.as_ref().map_or([0.0; 3], |session| {
-            session.blend.at(alpha.clamp(0.0, 1.0)).seat
+    /// The correction offset the boat draws with, which also carries its rider; zero without a
+    /// boat.
+    pub(super) fn visual_offset(&self, alpha: f32) -> Vec3 {
+        self.session.as_ref().map_or(Vec3::ZERO, |session| {
+            session.visual_correction.offset(alpha)
         })
     }
 
@@ -379,10 +314,10 @@ impl VehiclePrediction {
             ]
         };
         let alpha = alpha.clamp(0.0, 1.0);
-        let shift = session.blend.at(alpha).position;
+        let offset = session.visual_correction.offset(alpha);
         let shown = std::array::from_fn(|axis| {
             let from = session.previous_position[axis];
-            from + (session.state.position[axis] - from) * alpha + shift[axis]
+            from + (session.state.position[axis] - from) * alpha + offset[axis] as f32
         });
         Some(client_world::LocalVehicleFeed {
             runtime_id: session.owner.runtime_id,
@@ -400,10 +335,10 @@ impl VehiclePrediction {
 
     /// Corrects the boat at the correction's tick, replays the retained ticks after it and
     /// returns the rider's seat feet on the result. An unretained tick, or terrain missing
-    /// from the replay, continues from the corrected state instead. The boat keeps rendering
-    /// where it did and eases onto the result over the next ticks. A correction of another
-    /// vehicle, from before this session or its revision, no newer than one already applied,
-    /// or with non-finite state is ignored.
+    /// from the replay, continues from the corrected state instead. The drawn position eases
+    /// onto the result; the heading takes it at once. A correction of another vehicle, from
+    /// before this session or its revision, no newer than one already applied, or with
+    /// non-finite state is ignored.
     pub(super) fn correct(
         &mut self,
         correction: &VehicleCorrection,
@@ -429,21 +364,7 @@ impl VehiclePrediction {
         session.owner.pose_revision = correction.revision.pose;
         session.motion_revision = correction.revision.motion;
         session.stale_through = Some(correction.tick);
-        let seat_at = |session: &Session, position: [f32; 3], yaw: f32| {
-            let mut pose = session.state;
-            (pose.position, pose.yaw) = (position, yaw);
-            seat_feet(&pose, session.seat)
-        };
-        let shown = (
-            session.state.position,
-            session.state.yaw,
-            session.previous_position,
-            session.previous_yaw,
-        );
-        let shown_seats = (
-            seat_at(session, shown.0, shown.1),
-            seat_at(session, shown.2, shown.3),
-        );
+        let [drawn, drawn_previous] = [session.state.position, session.previous_position].map(vec3);
         self.pending = None;
         while self
             .history
@@ -475,26 +396,15 @@ impl VehiclePrediction {
         session.previous_yaw = previous.yaw;
         session.previous_position = previous.position;
         session.state = latest;
-        let wrap = |degrees: f32| (degrees + 180.0).rem_euclid(360.0) - 180.0;
-        let moved =
-            |from: [f32; 3], to: [f32; 3]| std::array::from_fn(|axis| from[axis] - to[axis]);
-        let seats = CorrectedSeat {
-            seat: seat_feet(&session.state, session.seat),
-            previous: seat_at(session, session.previous_position, session.previous_yaw),
-        };
-        session.blend.add(
-            PoseShift {
-                position: moved(shown.0, session.state.position),
-                yaw: wrap(shown.1 - session.state.yaw),
-                seat: moved(shown_seats.0, seats.seat),
-            },
-            PoseShift {
-                position: moved(shown.2, session.previous_position),
-                yaw: wrap(shown.3 - session.previous_yaw),
-                seat: moved(shown_seats.1, seats.previous),
-            },
+        session.visual_correction.correct(
+            drawn - vec3(latest.position),
+            drawn_previous - vec3(previous.position),
+            vec3(latest.velocity),
         );
-        Some(seats)
+        Some(CorrectedSeat {
+            seat: seat_feet(&latest, session.seat),
+            previous: seat_feet(&previous, session.seat),
+        })
     }
 }
 
@@ -554,7 +464,7 @@ impl VehiclePrediction {
                 previous_yaw: vehicle.yaw,
                 previous_position: vehicle.position,
                 stale_through: Some(completed),
-                blend: RenderBlend::default(),
+                visual_correction: VisualCorrection::default(),
             }),
             ..Self::default()
         }
@@ -575,6 +485,10 @@ fn seat_feet(state: &BoatState, seat: [f32; 3]) -> [f32; 3] {
     let offset = client_world::seat_world_offset(seat, state.yaw);
     let [x, _, z] = state.position;
     [x + offset[0], state.feet_y() + offset[1], z + offset[2]]
+}
+
+fn vec3([x, y, z]: [f32; 3]) -> Vec3 {
+    Vec3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
 /// A uniform draw in `[0, 1)` for the wave's big-wave chance.

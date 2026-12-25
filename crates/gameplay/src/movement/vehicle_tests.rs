@@ -1,11 +1,6 @@
 use super::*;
-use sim::{
-    Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
-    SurfaceResponse, WorldQueryError,
-};
-
-/// Still water up to y = 63 over a floor at y = 58.
-struct Lake;
+use crate::test_support::lake::{Lake, OAK, boat};
+use sim::{Aabb, BlockPhysicsSample, CollisionQuery, WorldQueryError};
 
 /// A lake whose terrain beyond x = 100 is unloaded.
 struct EdgeLake;
@@ -35,68 +30,8 @@ impl CollisionWorld for EdgeLake {
     }
 }
 
-impl CollisionWorld for Lake {
-    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
-        let mut boxes = Vec::new();
-        for x in query.min.x.floor() as i32..=query.max.x.floor() as i32 {
-            for y in query.min.y.floor() as i32..=query.max.y.floor().min(58.0) as i32 {
-                for z in query.min.z.floor() as i32..=query.max.z.floor() as i32 {
-                    let min = sim::Vec3::new(f64::from(x), f64::from(y), f64::from(z));
-                    boxes.push(Aabb::new(min, min + sim::Vec3::ONE));
-                }
-            }
-        }
-        Ok(CollisionQuery::synthetic(boxes))
-    }
-
-    fn primary_is_air(
-        &self,
-        block: [i32; 3],
-    ) -> Result<Option<CollisionQuery<bool>>, WorldQueryError> {
-        Ok(Some(CollisionQuery::synthetic(block[1] > 62)))
-    }
-
-    fn block_physics(&self, block: [i32; 3]) -> Result<BlockPhysicsSample, WorldQueryError> {
-        let water = (59..=62).contains(&block[1]);
-        Ok(BlockPhysicsSample {
-            layers: Box::new([BlockPhysicsFacts {
-                friction: 0.6,
-                horizontal_speed_factor: 1.0,
-                vertical_speed_factor: 1.0,
-                fluid_height_blocks: if water { 8.0 / 9.0 } else { 0.0 },
-                flags: if water {
-                    BlockPhysicsFlags::WATER
-                } else {
-                    BlockPhysicsFlags::default()
-                },
-                surface_response: SurfaceResponse::None,
-            }]),
-            identity: CollisionQuery::synthetic(()).identity,
-        })
-    }
-}
-
 const HISTORY: usize = 40;
 const FORWARD: [f32; 2] = [0.0, 1.0];
-/// An oak boat's collision box and origin, as its entity facts give them.
-const OAK: sim::BoatBody = sim::BoatBody {
-    width: 1.4,
-    height: 0.455,
-    height_offset: 0.375,
-};
-
-fn boat() -> SteeredVehicle {
-    SteeredVehicle {
-        runtime_id: 7,
-        unique_id: -7,
-        body: OAK,
-        position: [0.5, 62.6, 0.5],
-        yaw: 0.0,
-        velocity: [0.0; 3],
-        seat: [0.0, -0.2, 0.0],
-        revision: client_world::VehicleRevision { pose: 0, motion: 0 },
-    }
-}
 
 /// Steps and commits ticks `first..first + ticks`, returning the last sample.
 fn drive(
@@ -664,219 +599,72 @@ fn a_new_session_renders_where_its_rider_is_seated() {
     assert_ne!(continued.render_position, continued.position);
 }
 
-/// A correction that disagrees with the prediction changes where the boat is, but not where it
-/// is drawn this frame: the drawn pose carries on from where it was and gives way to the
-/// corrected one over the next ticks, so the view that follows the boat does not jump or hold.
+/// A correction moves the drawn boat over the next ticks, not in the frame it arrives.
 #[test]
-fn a_correction_eases_the_drawn_boat_into_the_corrected_pose() {
+fn a_correction_eases_the_drawn_boat_into_the_corrected_position() {
     let mut predicted = VehiclePrediction::default();
-    let ticks = drive_turning(&mut predicted, 1, 30);
-    let (_, latest) = ticks[29];
-    let alpha = 0.4;
-    let drawn = predicted.feed(alpha).unwrap();
+    let (_, latest) = drive_turning(&mut predicted, 1, 30)[29];
+    let drawn = predicted.feed(0.4).unwrap().render_position;
+    let [x, y, z] = latest.position;
     let correction = VehicleCorrection {
         runtime_id: 7,
         revision: client_world::VehicleRevision { pose: 0, motion: 0 },
         tick: 30,
-        position: [
-            latest.position[0] + 0.2,
-            latest.position[1],
-            latest.position[2],
-        ],
+        position: [x + 1.0, y, z],
         velocity: latest.velocity,
-        rotation: [0.0, latest.yaw + 4.0],
+        rotation: [0.0, latest.yaw],
         angular_velocity: Some(latest.angular_velocity),
         on_ground: latest.on_ground,
     };
     predicted.correct(&correction, &Lake).unwrap();
-    let after = predicted.feed(alpha).unwrap();
-    assert!((after.yaw - latest.yaw - 4.0).abs() < 1.0e-3, "{after:?}");
-    assert!((after.render_yaw - drawn.render_yaw).abs() < 1.0e-3);
+    let after = predicted.feed(0.4).unwrap();
+    assert!((after.position[0] - x - 1.0).abs() < 1.0e-3, "{after:?}");
     for axis in 0..3 {
         assert!(
-            (after.render_position[axis] - drawn.render_position[axis]).abs() < 1.0e-3,
+            (after.render_position[axis] - drawn[axis]).abs() < 1.0e-3,
             "{axis}: {after:?} {drawn:?}"
         );
     }
-    // The boat keeps turning through the tick after, rather than holding at the corrected yaw.
-    drive_turning(&mut predicted, 31, 31);
-    let yaw_before = predicted.render_yaw(0.0).unwrap();
-    let yaw_after = predicted.render_yaw(1.0).unwrap();
-    assert!(
-        (yaw_after - yaw_before).abs() > 1.0,
-        "{yaw_before} {yaw_after}"
-    );
-    // The shift is gone a few ticks on, leaving the boat at its own pose.
-    drive_turning(&mut predicted, 32, 45);
-    let settled = predicted.feed(0.5).unwrap();
-    let state = &predicted.session.as_ref().unwrap().state;
-    let own = next_yaw_midpoint(predicted.session.as_ref().unwrap());
-    assert!(
-        (settled.render_yaw - own).abs() < 0.05,
-        "{settled:?} {state:?}"
-    );
+    let mut left = 1.0;
+    for tick in 31..=33 {
+        drive_turning(&mut predicted, tick, tick);
+        let offset = -predicted.visual_offset(1.0).x as f32;
+        assert!(offset < left, "tick {tick}: {offset} of {left} left");
+        left = offset;
+    }
+    let settled = predicted.feed(1.0).unwrap();
+    for axis in 0..3 {
+        assert!((settled.render_position[axis] - settled.position[axis]).abs() < 1.0e-4);
+    }
 }
 
-/// The yaw midway between a session's previous and latest tick.
-fn next_yaw_midpoint(session: &Session) -> f32 {
-    let turn = (session.state.yaw - session.previous_yaw + 180.0).rem_euclid(360.0) - 180.0;
-    session.previous_yaw + turn * 0.5
-}
-
-/// A boat that turns while the server corrects it every few ticks, as it does in play, draws
-/// its heading at an even rate: no frame turns much further than an ordinary one, and none
-/// holds still.
+/// The drawn heading takes a corrected yaw at once and keeps to the predicted one after it. It
+/// turns the seat's view lock, so a fade here would reach the yaw the rider sends.
 #[test]
-fn the_drawn_heading_stays_even_while_the_server_corrects_a_turning_boat() {
-    let mut predicted = VehiclePrediction::default();
-    let mut drawn = Vec::new();
-    for tick in 1..=120_u64 {
-        predicted
-            .step(Some(boat()), [-1.0, 1.0], &Lake)
-            .unwrap()
-            .unwrap();
-        predicted.commit(tick, HISTORY).unwrap();
-        let frames = [0.0_f32, 0.25, 0.5, 0.75];
-        for (index, alpha) in frames.into_iter().enumerate() {
-            // The server's view of an earlier tick arrives mid-tick, a few degrees off.
-            if tick > 20 && tick % 6 == 0 && index == 2 {
-                let reported = tick - 3;
-                let state = predicted
-                    .history
-                    .iter()
-                    .find(|record| record.tick == reported)
-                    .unwrap()
-                    .state;
-                let off = if tick % 12 == 0 { 3.0 } else { -3.0 };
-                let correction = VehicleCorrection {
-                    runtime_id: 7,
-                    revision: client_world::VehicleRevision { pose: 0, motion: 0 },
-                    tick: reported,
-                    position: [
-                        state.position[0] + 0.1,
-                        state.position[1],
-                        state.position[2],
-                    ],
-                    velocity: state.velocity,
-                    rotation: [0.0, state.yaw + off],
-                    angular_velocity: Some(state.angular_velocity),
-                    on_ground: state.on_ground,
-                };
-                predicted.correct(&correction, &Lake).unwrap();
-            }
-            if tick > 20 {
-                drawn.push(predicted.render_yaw(alpha).unwrap());
-            }
+fn a_yaw_correction_leaves_the_drawn_heading_on_the_predicted_one() {
+    for turn in [4.0, 180.0] {
+        let mut predicted = VehiclePrediction::default();
+        let (_, latest) = drive_turning(&mut predicted, 1, 30)[29];
+        let mut heading = latest.yaw + turn;
+        let correction = VehicleCorrection {
+            runtime_id: 7,
+            revision: client_world::VehicleRevision { pose: 0, motion: 0 },
+            tick: 30,
+            position: latest.position,
+            velocity: latest.velocity,
+            rotation: [0.0, heading],
+            angular_velocity: Some(latest.angular_velocity),
+            on_ground: latest.on_ground,
+        };
+        predicted.correct(&correction, &Lake).unwrap();
+        assert_eq!(predicted.render_yaw(0.4), Some(heading));
+        for tick in 31..=34 {
+            let (_, state) = drive_turning(&mut predicted, tick, tick)[0];
+            assert_eq!(predicted.render_yaw(0.0), Some(heading));
+            let end = predicted.render_yaw(1.0).unwrap();
+            assert!((end - state.yaw).abs() < 1.0e-3, "tick {tick}: {end}");
+            heading = state.yaw;
         }
-    }
-    let steps: Vec<f32> = drawn
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0] + 180.0).rem_euclid(360.0) - 180.0)
-        .collect();
-    let mean = steps.iter().sum::<f32>() / steps.len() as f32;
-    assert!(mean.abs() > 0.5, "the boat turns: {mean}");
-    for (index, step) in steps.iter().enumerate() {
-        assert!(
-            *step > mean * 0.4 && *step < mean * 2.0,
-            "frame {index} turned {step} against a mean of {mean}"
-        );
-    }
-}
-
-/// The rider's eye on a turning boat the server keeps correcting moves at an even pace: the
-/// correction snaps the rider to its seat, and neither a jump nor a pause follows.
-#[test]
-fn the_riders_eye_stays_even_while_the_server_corrects_a_turning_boat() {
-    use crate::movement::{ModeIntent, PhysicsSampleContext, RideKind};
-    let mut physics = crate::movement::LocalPhysicsController::default();
-    physics.reanchor_network_position([0.5, 62.4 + protocol::PLAYER_NETWORK_OFFSET, 0.5], 1, true);
-    let context = PhysicsSampleContext {
-        mode_intent: ModeIntent {
-            ride: Some(RideKind::Boat),
-            vehicle: Some(boat()),
-            ..ModeIntent::default()
-        },
-        ..Default::default()
-    };
-    let input = sim::MovementInput {
-        strafe: -1.0,
-        forward: 1.0,
-        ..sim::MovementInput::default()
-    };
-    let mut eyes: Vec<[f32; 3]> = Vec::new();
-    let mut ticks_seen = 0_u64;
-    let mut last_tick = physics.state().map_or(0, |state| state.tick);
-    for _ in 0..2400 {
-        let frame = physics.advance_with_context(
-            std::time::Duration::from_micros(3_125),
-            input,
-            context,
-            &Lake,
-        );
-        assert!(frame.blocked.is_none());
-        let tick = physics.state().unwrap().tick;
-        if tick != last_tick {
-            last_tick = tick;
-            ticks_seen += 1;
-        }
-        // Mid-tick, the server reports the latest tick a few degrees and a tenth of a block off.
-        if ticks_seen > 20 && ticks_seen.is_multiple_of(6) && physics.tick_alpha() > 0.9 {
-            ticks_seen += 1;
-            let feed = physics.predicted_vehicle_feed().unwrap();
-            let shown = physics.rider_render().unwrap();
-            let corrected = physics
-                .correct_vehicle(
-                    &VehicleCorrection {
-                        runtime_id: 7,
-                        revision: client_world::VehicleRevision { pose: 0, motion: 0 },
-                        tick,
-                        position: [
-                            feed.position[0] + 0.1,
-                            feed.position[1] + OAK.height_offset,
-                            feed.position[2],
-                        ],
-                        velocity: feed.velocity,
-                        rotation: [
-                            0.0,
-                            feed.yaw + if ticks_seen % 12 == 1 { 3.0 } else { -3.0 },
-                        ],
-                        angular_velocity: None,
-                        on_ground: false,
-                    },
-                    &Lake,
-                )
-                .unwrap();
-            let seat = corrected.seat;
-            // A snap lands the rider on the corrected seat at the local tick.
-            physics.reanchor_network_position(
-                [seat[0], seat[1] + protocol::PLAYER_NETWORK_OFFSET, seat[2]],
-                tick,
-                false,
-            );
-            physics.resume_vehicle_render(shown, corrected.previous);
-        }
-        if ticks_seen > 20 {
-            eyes.push(physics.render_eye_position().unwrap());
-            // The eye stays on the boat it rides, wherever in a tick the frame falls.
-            let boat = physics.predicted_vehicle_feed().unwrap().render_position;
-            let eye = physics.render_feet_position().unwrap();
-            assert!(
-                (eye[0] - boat[0]).abs() < 0.01 && (eye[2] - boat[2]).abs() < 0.01,
-                "the eye left the boat: {eye:?} {boat:?}"
-            );
-        }
-    }
-    let steps: Vec<f32> = eyes
-        .windows(2)
-        .map(|pair| (pair[1][0] - pair[0][0]).hypot(pair[1][2] - pair[0][2]))
-        .collect();
-    let mean = steps.iter().sum::<f32>() / steps.len() as f32;
-    assert!(mean > 0.01, "the boat moves: {mean}");
-    for (index, step) in steps.iter().enumerate() {
-        assert!(
-            *step > mean * 0.4 && *step < mean * 2.0,
-            "frame {index} moved {step} against a mean of {mean}"
-        );
     }
 }
 

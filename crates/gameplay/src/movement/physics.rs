@@ -34,7 +34,7 @@ mod movement_lerp;
 mod posture;
 pub(in crate::movement) use posture::ClimberFlags;
 mod timeline;
-mod visual_correction;
+pub(in crate::movement) mod visual_correction;
 
 #[cfg(test)]
 mod fall_tests;
@@ -545,20 +545,16 @@ impl LocalPhysicsController {
         (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0) as f32
     }
 
-    /// The interpolated actor origin, independent of the camera's stance offset.
+    /// The interpolated actor origin, independent of the camera's stance offset. A steered
+    /// boat's correction offset carries its rider.
     #[must_use]
     pub fn render_feet_position(&self) -> Option<[f32; 3]> {
         let state = self.state.as_ref()?;
         let alpha = (self.clock.accumulated_seconds / LOCAL_PHYSICS_TICK_SECONDS).clamp(0.0, 1.0);
-        let seat_shift = self.vehicle.seat_shift(alpha as f32);
         let feet = self.view.previous_position
             + (state.position - self.view.previous_position) * alpha
             + self.view.visual_correction.offset(alpha as f32)
-            + Vec3::new(
-                f64::from(seat_shift[0]),
-                f64::from(seat_shift[1]),
-                f64::from(seat_shift[2]),
-            );
+            + self.vehicle.visual_offset(alpha as f32);
         Some([feet.x as f32, feet.y as f32, feet.z as f32])
     }
 

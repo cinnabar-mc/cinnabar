@@ -220,17 +220,13 @@ impl CommittedGameplayState<'_> {
             ..
         } = control
         {
-            // The boat replays from the corrected tick and the rider snaps to its seat at
-            // the local tick, discarding stale inputs as a teleport does. A snap resets the
-            // local frame and camera history like any other correction, but the render clock
-            // resumes where it was so the boat and its rider do not jump back a fraction of a
-            // tick.
             if !self.movement.physics_is_authorized() {
                 return ControlDisposition::Handled;
             }
             let previous = self.physics.network_position();
-            let shown = self.physics.rider_render();
-            let Some(corrected) = self.physics.correct_vehicle(
+            let Some(corrected) = movement::reconcile_vehicle_correction(
+                self.movement,
+                self.physics,
                 &movement::vehicle::VehicleCorrection {
                     runtime_id: vehicle_runtime_id,
                     revision: vehicle_revision,
@@ -245,27 +241,8 @@ impl CommittedGameplayState<'_> {
             ) else {
                 return ControlDisposition::Handled;
             };
-            let seat = corrected.seat;
-            let position = [seat[0], seat[1] + protocol::PLAYER_NETWORK_OFFSET, seat[2]];
-            return match movement::reconcile_physics_anchor(
-                self.movement,
-                self.physics,
-                movement::PhysicsAnchor {
-                    network_position: position,
-                    tick: correction.tick,
-                    on_ground: false,
-                    velocity: Some([0.0; 3]),
-                },
-                movement::PhysicsCorrectionMode::Snap,
-                world,
-            ) {
-                Ok(outcome) => {
-                    if let (PhysicsCorrectionOutcome::Snapped { .. }, Some(shown)) =
-                        (&outcome, shown)
-                    {
-                        self.physics
-                            .resume_vehicle_render(shown, corrected.previous);
-                    }
+            return match corrected {
+                Ok((outcome, position)) => {
                     observe(ControlObservation::Correction {
                         outcome,
                         previous: previous.unwrap_or(position),

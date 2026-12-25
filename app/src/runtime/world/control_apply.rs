@@ -26,16 +26,30 @@ pub(super) fn rotation_filter() -> impl FnMut(MovePlayerRotation) -> Option<[f32
     |_| None
 }
 
-/// How far a corrected boat may sit from the rider's eye, horizontally, for the view to stay
-/// continuous through the correction.
+/// How far a vehicle correction may move its rider for the view to stay continuous.
 const VEHICLE_CORRECTION_CONTINUOUS_BLOCKS: f32 = 2.0;
+
+/// Restarts the camera's motion history, such as the hand's sway, when a vehicle correction
+/// moved the rider from `previous` to `position` too far to stay continuous. The view keeps its
+/// position source.
+pub(super) fn apply_vehicle_correction(
+    view: &mut LocalViewPose,
+    previous: [f32; 3],
+    position: [f32; 3],
+) {
+    let [previous, position] = [previous, position].map(bevy::prelude::Vec3::from_array);
+    if previous.distance(position) > VEHICLE_CORRECTION_CONTINUOUS_BLOCKS {
+        view.reanchor_camera();
+    }
+}
 
 /// Applies one committed local-player control event to the view pose, camera
 /// authority, and pending spawn anchor.
 ///
 /// MovePlayer owns rotation, which `rotation_filter` may replace; position follows the
 /// server except for rotation-only moves, which take [`apply_committed_aim`].
-/// Prediction corrections only reconcile movement.
+/// Prediction corrections only reconcile movement. [`apply_vehicle_correction`] takes vehicle
+/// corrections, which depend on how far the rider moved.
 pub(crate) fn apply_committed_control(
     control: CommittedControlEvent,
     view: &mut LocalViewPose,
@@ -89,18 +103,8 @@ pub(crate) fn apply_committed_control(
             }
             resolved
         }
-        // The rider snapped to its corrected seat; the view keeps its position source. A boat
-        // the server nudges a little leaves the view continuous, so its motion history, such as
-        // the hand's sway, carries on; one it moves far restarts that history.
-        CommittedControlEvent::VehicleMovementCorrection { correction, .. } => {
-            let eye = view.eye_translation();
-            let apart = (correction.position[0] - eye.x).hypot(correction.position[2] - eye.z);
-            if apart.is_nan() || apart > VEHICLE_CORRECTION_CONTINUOUS_BLOCKS {
-                view.reanchor_camera();
-            }
-            return;
-        }
-        CommittedControlEvent::SetTime { .. }
+        CommittedControlEvent::VehicleMovementCorrection { .. }
+        | CommittedControlEvent::SetTime { .. }
         | CommittedControlEvent::DimensionChangeAck { .. }
         | CommittedControlEvent::WorldClocks { .. }
         | CommittedControlEvent::DaylightCycle { .. }
@@ -515,67 +519,42 @@ mod tests {
         assert_eq!(view.eye_translation(), Vec3::new(3.0, 64.0, 8.0));
         assert_eq!(anchor, Some([3, 8]));
     }
+
     #[test]
-    fn a_vehicle_snap_reanchors_camera_history_without_moving_the_eye() {
-        let mut settings = CameraSettingsAuthority::default();
-        let mut view = LocalViewPose::new(Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY);
+    fn a_far_vehicle_snap_reanchors_camera_history_without_moving_the_eye() {
+        let eye = Vec3::new(1.0, 2.0, 3.0);
+        let mut view = LocalViewPose::new(eye, Quat::IDENTITY);
         let previous_epoch = view.camera_reanchor_epoch();
-        let mut anchor = None;
-        apply_committed_control(
-            CommittedControlEvent::VehicleMovementCorrection {
-                sequence: 1,
-                correction: protocol::PlayerMovementCorrectionEvent {
-                    position: [40.0, 64.0, 40.0],
-                    delta: [0.0; 3],
-                    pitch: 0.0,
-                    yaw: 0.0,
-                    subject: protocol::MovementCorrectionSubject::Vehicle,
-                    on_ground: false,
-                    tick: 5,
-                    vehicle_angular_velocity: None,
-                },
-                vehicle_runtime_id: 7,
-                vehicle_revision: client_world::VehicleRevision { pose: 0, motion: 0 },
-            },
-            &mut view,
-            &mut settings,
-            &mut anchor,
-            &mut server_rotation,
-        );
+        apply_vehicle_correction(&mut view, eye.to_array(), [40.0, 64.0, 40.0]);
         assert_ne!(view.camera_reanchor_epoch(), previous_epoch);
-        assert_eq!(view.eye_translation(), Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(anchor, None);
+        assert_eq!(view.eye_translation(), eye);
     }
 
-    /// A boat the server nudges leaves the view continuous, so the hand's sway and the camera's
-    /// motion history are not restarted at every correction.
+    /// A report of a tick the boat has rowed blocks past leaves the rider where it is when it
+    /// agrees with the prediction, so the hand's sway and the camera's motion history carry on.
     #[test]
-    fn a_small_vehicle_correction_keeps_the_camera_motion_history() {
-        let mut settings = CameraSettingsAuthority::default();
-        let mut view = LocalViewPose::new(Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY);
-        let previous_epoch = view.camera_reanchor_epoch();
-        let mut anchor = None;
-        apply_committed_control(
-            CommittedControlEvent::VehicleMovementCorrection {
-                sequence: 1,
-                correction: protocol::PlayerMovementCorrectionEvent {
-                    position: [1.3, 0.6, 3.2],
-                    delta: [0.0; 3],
-                    pitch: 0.0,
-                    yaw: 0.0,
-                    subject: protocol::MovementCorrectionSubject::Vehicle,
-                    on_ground: false,
-                    tick: 5,
-                    vehicle_angular_velocity: None,
-                },
-                vehicle_runtime_id: 7,
-                vehicle_revision: client_world::VehicleRevision { pose: 0, motion: 0 },
-            },
-            &mut view,
-            &mut settings,
-            &mut anchor,
-            &mut server_rotation,
+    fn a_delayed_agreeing_vehicle_correction_keeps_the_camera_motion_history() {
+        use gameplay::test_support::lake;
+        let (mut movement, mut physics) = lake::boarded();
+        let forward = sim::MovementInput {
+            forward: 1.0,
+            ..sim::MovementInput::default()
+        };
+        let mut samples = Vec::new();
+        for _ in 0..20 {
+            let tick = simulation_clock::TICK_DURATION;
+            samples.extend(lake::row(&mut movement, &mut physics, tick, forward));
+        }
+        let correction = lake::agreeing_correction(&samples[11]);
+        let eye = Vec3::from_array(physics.render_eye_position().unwrap());
+        assert!(
+            eye.x - correction.position[0] > VEHICLE_CORRECTION_CONTINUOUS_BLOCKS,
+            "the boat rowed on from the reported tick: {eye} {correction:?}"
         );
+        let mut view = LocalViewPose::new(eye, Quat::IDENTITY);
+        let previous_epoch = view.camera_reanchor_epoch();
+        let [previous, position] = lake::correct(&mut movement, &mut physics, correction);
+        apply_vehicle_correction(&mut view, previous, position);
         assert_eq!(view.camera_reanchor_epoch(), previous_epoch);
     }
 
