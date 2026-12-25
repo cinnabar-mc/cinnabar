@@ -187,9 +187,7 @@ impl Instance {
         }
         crate::execution::complete(init.call_async(&mut *store, ()))?;
         crate::execution::complete(init.post_return_async(&mut *store))?;
-        // Recovery keeps the state, and `init` cannot renew the movement output it retains. Its
-        // GUI scale waits for the restarted guest's first frame.
-        store.data_mut().world.hold_movement();
+        store.data_mut().world.prepare_init_commit();
         store.data_mut().presentation.hold_gui_scale();
         commit(store);
         let last_fuel = armed - store.get_fuel().unwrap_or(0).min(armed)

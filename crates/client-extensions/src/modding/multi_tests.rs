@@ -408,24 +408,26 @@ fn removing_the_last_host_is_rejected() {
 }
 
 /// A guest that labels, sets time, a rig and a command, emits a cue, and checks polled cues.
-struct Probe {
-    label: &'static str,
+struct Probe<'a> {
+    label: &'a str,
     ticks: u32,
     rig_x: f32,
     command: String,
     second_frame_cues: usize,
-    extra: &'static str,
+    init: &'a str,
+    extra: &'a str,
 }
 
-impl Probe {
+impl<'a> Probe<'a> {
     /// Creates a component probe with the selected presentation output.
-    fn new(label: &'static str, ticks: u32, rig_x: f32) -> Self {
+    fn new(label: &'a str, ticks: u32, rig_x: f32) -> Self {
         Self {
             label,
             ticks,
             rig_x,
             command: "/ability flash".into(),
             second_frame_cues: 2,
+            init: "",
             extra: "",
         }
     }
@@ -451,6 +453,7 @@ impl Probe {
             .replace("$TICKS", &self.ticks.to_string())
             .replace("$RIG_X", &self.rig_x.to_string())
             .replace("$SECOND_FRAME_CUES", &self.second_frame_cues.to_string())
+            .replace("$INIT", self.init)
             .replace("$EXTRA", self.extra);
         let path = directory.join(format!("{}.wat", self.label));
         std::fs::write(&path, source).unwrap();
@@ -461,6 +464,7 @@ impl Probe {
 /// Grants the capabilities exercised by the load-order probes.
 fn granted() -> ModGrants {
     ModGrants {
+        audio: true,
         environment: true,
         camera: true,
         commands: vec!["ability".into()],
@@ -486,7 +490,7 @@ fn snapshot() -> GameplaySnapshot {
 }
 
 /// Loads `probes` as one set and runs `frames` frames, returning the last merge and failures.
-fn run(probes: &[Probe], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
+fn run(probes: &[Probe<'_>], frames: usize) -> (ModHosts, Merged, Vec<usize>) {
     let directory = tempfile::tempdir().unwrap();
     let set = probes
         .iter()

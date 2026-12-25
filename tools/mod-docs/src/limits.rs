@@ -20,7 +20,7 @@ pub(super) fn render() -> String {
         mod_api::HANDLER_CALL_FUEL => "Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller.",
         mod_api::TOTAL_SOUND_HANDLER_FUEL => "Guest fuel shared by all sound handlers per audio frame.",
         mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
-        mod_api::MAX_SOUND_NAME_BYTES => "Bytes in one offered sound-definition name.",
+        mod_api::MAX_SOUND_NAME_BYTES => "Bytes in a sound definition name for playback or filtering.",
         mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame."
     );
     section!("Execution and packages",
@@ -144,6 +144,11 @@ pub(super) fn render() -> String {
         mod_api::MAX_CUE_NAME_BYTES => "Cue name bytes.",
         mod_api::MAX_CUE_VALUES => "Scalar values per cue.",
         mod_api::MAX_INCOMING_CUES => "Incoming cues per callback.",
+        mod_api::MAX_SOUNDS_PER_FRAME => "Playback attempts per frame, including rejected calls.",
+        mod_api::TOTAL_SOUNDS_PER_FRAME => "Playback requests shared across all mods per audio frame.",
+        mod_api::MAX_PLAYED_SOUND_VOLUME => "Loudest volume a requested sound may have.",
+        mod_api::MIN_PLAYED_SOUND_PITCH => "Lowest pitch a requested sound may have.",
+        mod_api::MAX_PLAYED_SOUND_PITCH => "Highest pitch a requested sound may have.",
     );
     section!("Drawing, masks and shaders",
         mod_api::MAX_RENDER_CALLS => "Render and retained-drawing calls per callback, including refusals.",

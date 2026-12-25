@@ -254,19 +254,30 @@ pub(crate) fn pump_audio(
             .and_then(|camera| camera.active_listener()),
     );
     #[cfg(not(target_arch = "wasm32"))]
+    let mut engine = engine;
+    #[cfg(not(target_arch = "wasm32"))]
     if let Some(hosts) = mods
         .as_deref_mut()
-        .and_then(crate::modding::ModRuntime::sound_handlers)
+        .and_then(crate::modding::ModRuntime::audio_hosts)
     {
-        client_audio::audio::systems::pump_audio_filtered(
-            time,
-            listener,
-            settings,
-            engine,
-            device,
-            |events| Some(super::filter::apply(hosts, events)),
-        );
-        return;
+        // Built-in cues have already queued. Mod playback never occupies a UI slot.
+        for sound in hosts.take_sounds() {
+            engine.enqueue(
+                client_audio::audio::engine::SoundRequest::new(sound.name)
+                    .scaled(sound.volume, sound.pitch),
+            );
+        }
+        if hosts.has_sound_handlers() {
+            client_audio::audio::systems::pump_audio_filtered(
+                time,
+                listener,
+                settings,
+                engine,
+                device,
+                |events| Some(super::filter::apply(hosts, events)),
+            );
+            return;
+        }
     }
     client_audio::audio::systems::pump_audio(time, listener, settings, engine, device);
 }

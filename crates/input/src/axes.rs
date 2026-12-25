@@ -127,6 +127,21 @@ pub(crate) fn touch_dpad_direction(frame: &DeviceFrame) -> Option<[f32; 2]> {
         .map(|contact| contact.delta)
 }
 
+/// The stick or D-pad finger steering the player: `held` until it lifts, or one that moves.
+pub(crate) fn steering_touch(frame: &DeviceFrame, held: Option<u64>) -> Option<u64> {
+    frame
+        .touches
+        .iter()
+        .filter(|contact| {
+            matches!(
+                contact.hit_id,
+                Some(crate::touch::JOYSTICK | crate::touch::DPAD)
+            )
+        })
+        .find(|contact| held == Some(contact.contact_id) || contact.delta != [0.0; 2])
+        .map(|contact| contact.contact_id)
+}
+
 pub(crate) fn synthesize_directions(
     strengths: &mut [f32; Action::COUNT],
     value: [f32; 2],
