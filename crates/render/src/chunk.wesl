@@ -417,7 +417,7 @@ fn sealed_cube_vertex(vertex_index: u32, instance_index: u32, seal_pixels: f32) 
     let animation_sample = select_animation_frames_gpu(material);
 
     var out: VertexOutput;
-    out.clip_position = camera_offset_clip(view.clip_from_world, view.world_position, camera_offset);
+    out.clip_position = camera_offset_clip(view.clip_from_world, view.clip_from_view[3], camera_offset);
     let uv_flags = material_uv_flags(material.flags, cube.chunk_origin.xyz + vec3<i32>(local_origin));
     let corner_position = quad_position(face, local_position - local_origin);
     out.uv = greedy_uv(face, corner_position, width, height, uv_flags);

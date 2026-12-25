@@ -31,7 +31,7 @@ use protocol::{
     PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
-use crate::{item::ItemStateStore, timing::Presented};
+use crate::item::ItemStateStore;
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
 
 /// Every tracked actor keeps an animation rig.
@@ -232,33 +232,6 @@ impl ActorSnapshot {
     #[must_use]
     pub fn native_velocity(&self) -> [f32; 3] {
         self.status.native_velocity
-    }
-
-    /// The render position `alpha` of the way from the previous tick's pose to the current one,
-    /// or `None` when a component is not finite.
-    #[must_use]
-    pub fn interpolated_position(&self, alpha: f32) -> Option<Presented<[f32; 3]>> {
-        let mut position = std::array::from_fn(|axis| {
-            self.previous_pose.position[axis]
-                + (self.position[axis] - self.previous_pose.position[axis]) * alpha
-        });
-        if self.previous_pose.y_origin.native_y.is_some()
-            || self
-                .status
-                .movement_interpolation
-                .current_y_origin
-                .native_y
-                .is_some()
-        {
-            let offset = self.network_position_offset();
-            let from = self.previous_pose.native_position(offset)[1];
-            let to = self.native_position()[1];
-            position[1] = from + (to - from) * alpha - offset;
-        }
-        position
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(Presented::new(position))
     }
 
     fn current_pose(&self) -> ActorPose {

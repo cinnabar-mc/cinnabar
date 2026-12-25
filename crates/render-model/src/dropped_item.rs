@@ -15,6 +15,7 @@ pub(crate) mod native;
 mod rope;
 pub use atlas::atlas_layer_limit;
 pub use block::block_mesh;
+pub(crate) use bounds::ROUNDING_ALLOWANCE;
 pub use bounds::{DroppedItemBounds, DroppedItemCullView, DroppedItemFrustum};
 pub use budget::ItemModelBudget;
 pub use carried::{enderman_carried_block_transform, snow_golem_pumpkin_transform};
@@ -67,6 +68,9 @@ pub enum DroppedItemModel {
 pub struct DroppedItemInstance {
     pub model: u32,
     pub world_from_item: [[f32; 4]; 3],
+    /// World-space part of the position that rounding `world_from_item` to 32 bits took away,
+    /// for drawing only.
+    pub position_remainder: [f32; 3],
     pub block_level: u32,
     pub sky_level: u32,
     /// Packed RGBA8 colour blended over the lit result (see `pack_overlay_rgba8`); 0 disables it.

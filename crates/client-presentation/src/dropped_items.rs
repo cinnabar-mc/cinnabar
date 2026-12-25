@@ -750,26 +750,14 @@ impl DroppedItemPublisher<'_, '_> {
                     {
                         continue;
                     }
-                    let rows = match &cache.models[model as usize] {
-                        DroppedItemModel::Block(_)
-                            if placement.identifier.as_ref()
-                                == assets::gui_item::SHIELD_IDENTIFIER =>
-                        {
-                            render_model::equipment::shield::framed_transform(
-                                placement.world_from_item,
-                            )
-                        }
-                        DroppedItemModel::Block(_) | DroppedItemModel::Cube(_) => placement
-                            .world_from_block
-                            .unwrap_or(placement.world_from_item),
-                        _ => placement.world_from_item,
-                    };
+                    let rows = special::held_rows(&cache.models[model as usize], placement);
                     let (block_level, sky_level) = placement.light.unwrap_or_else(|| {
                         stream.light_level_at([rows[0][3], rows[1][3], rows[2][3]])
                     });
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: rows,
+                        position_remainder: [0.0; 3],
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,
@@ -819,6 +807,7 @@ impl DroppedItemPublisher<'_, '_> {
                             0.0,
                             base_scale * view.scale,
                         ),
+                        position_remainder: view.center_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: if view.flash {
@@ -864,6 +853,7 @@ impl DroppedItemPublisher<'_, '_> {
                     instances.push(DroppedItemInstance {
                         model,
                         world_from_item: carried.world_from_block,
+                        position_remainder: carried.position_remainder,
                         block_level: u32::from(block_level),
                         sky_level: u32::from(sky_level),
                         overlay_rgba8: 0,

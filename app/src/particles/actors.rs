@@ -113,13 +113,14 @@ fn spawn_request(
 ) -> Option<SpawnRequest> {
     let alpha = frame.alpha;
     let sample = frame.sample(actor.runtime_id);
-    let transform = client_presentation::presentation::actors::actor_emitter_transform(
-        actor,
-        sample.rig.as_ref(),
-        &sample.layers,
-        effect.locator,
-        alpha,
-    )?;
+    let (transform, position_remainder) =
+        client_presentation::presentation::actors::actor_emitter_transform(
+            actor,
+            sample.rig.as_ref(),
+            &sample.layers,
+            effect.locator,
+            alpha,
+        )?;
     let queries: std::collections::BTreeSet<_> = effect
         .initialization
         .into_iter()
@@ -143,6 +144,7 @@ fn spawn_request(
     Some(SpawnRequest {
         effect: effect.identifier.to_owned(),
         position: transform.position,
+        position_remainder,
         basis: effect.bound.then_some(transform.basis),
         initialization: effect.initialization.cloned(),
         queries,
@@ -216,7 +218,7 @@ fn sound_position(
         locator,
         alpha,
     )
-    .map_or(actor.position, |transform| transform.position)
+    .map_or(actor.position, |(transform, _)| transform.position)
 }
 
 /// Applies queued starts and stops and records each spawn attempt.
@@ -294,7 +296,7 @@ pub(super) fn follow_actor_particles(
             return ActorAttachmentUpdate::Removed;
         }
         let sample = frame.sample(actor.runtime_id);
-        let Some(mut transform) =
+        let Some((transform, position_remainder)) =
             client_presentation::presentation::actors::actor_emitter_transform(
                 actor,
                 sample.rig.as_ref(),
@@ -305,11 +307,10 @@ pub(super) fn follow_actor_particles(
         else {
             return ActorAttachmentUpdate::Pending;
         };
-        transform.position =
-            std::array::from_fn(|axis| transform.position[axis] + attachment.world_offset[axis]);
-        ActorAttachmentUpdate::Placed(
+        ActorAttachmentUpdate::Placed {
             transform,
-            actor_queries(actor, sample.rig.as_ref(), attachment, alpha),
-        )
+            position_remainder,
+            queries: actor_queries(actor, sample.rig.as_ref(), attachment, alpha),
+        }
     });
 }

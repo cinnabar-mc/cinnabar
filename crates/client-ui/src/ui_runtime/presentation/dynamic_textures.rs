@@ -334,6 +334,7 @@ pub(super) fn rebuild(runtime: &mut UiPresentationRuntime) {
     }));
     dynamic.extend(runtime.gui_models.player_layers.pages.iter().cloned());
     dynamic.extend(runtime.gui_models.live_equipment.pages.iter().cloned());
+    dynamic.extend(runtime.gui_models.npc_portrait.pages.iter().cloned());
     // Equal per-page identities preserve old immutable payload ownership.
     for (offset, page) in dynamic.iter_mut().enumerate() {
         if let Some(old) = previous.get(first_dynamic + offset)

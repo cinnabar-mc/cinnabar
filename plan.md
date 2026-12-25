@@ -295,6 +295,8 @@ Render Resolution and `HardwareTier`-sized Video presets, incomplete:
   acceptance.
 - Skipping terrain sections wholly past opaque fog, pending: matched live captures and frame-time
   measurements.
+- Far from spawn the world draws relative to the exact camera. Open: steered boats, server-driven
+  mounts, camera/entity mod anchors, entity shadows, shader packs and a live retail comparison.
 - Open: matched-scene encoding-time and target-GPU qualification of coalesced sorted water draws.
 - [ ] `P2.7-ATMOSPHERE` — Complete lighting, day/night, sky, fog, weather and cloud acceptance,
   together with the remaining terrain publication and remesh qualification.
@@ -1097,6 +1099,9 @@ NetherNet:
   adapter rule, and vanilla's server-reflexive gathering and offer timing.
 - Open: displayed-frame and reference-hardware leave latency (`CINNABAR_LEAVE`), live server latency
   impact and the complete transfer acceptance matrix.
+- The Worlds tab lists and joins NetherNet LAN worlds. Unverified against retail: the tab's
+  placement and row labels, and joins to vanilla hosts. Incomplete: skipping the player's own hosted
+  world and worlds already listed as friends' worlds.
 
 Realm membership: the leave endpoint follows community references, not a native capture. Incomplete:
 live remote acceptance and leave, pending-invitation acceptance, subscription creation, multiplayer

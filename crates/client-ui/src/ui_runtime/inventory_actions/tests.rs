@@ -608,3 +608,74 @@ fn auto_destroy_keeps_the_hotbar_stack_while_holding() {
     );
     assert!(player.inventory.ledger().displayed_stack(2).is_some());
 }
+
+const BUNDLE: InventoryCellHit = InventoryCellHit::Player(0);
+
+/// Points at a bundle holding 1, 2 and 3 stones, oldest first.
+fn hovered_bundle() -> (UiRuntime, player_state::PlayerState) {
+    let mut player = player_state::PlayerState::new(1);
+    let mut runtime = crate::test_support::bundle_session(&mut player, &[1, 2, 3]);
+    runtime.screen_state_mut().set_hover(Some(BUNDLE));
+    (runtime, player)
+}
+
+/// Right-clicks the bundle and returns the size of the stack that takes out.
+fn take_out(runtime: &mut UiRuntime, player: &mut player_state::PlayerState) -> u16 {
+    runtime
+        .try_pointer_action(player, PointerAction::SecondaryClick(BUNDLE))
+        .unwrap();
+    player.inventory.ledger().cursor_stack().unwrap().count
+}
+
+/// Every right-click took out the newest stack, whatever the wheel did before it.
+#[test]
+fn a_right_click_takes_out_the_stack_the_wheel_selected() {
+    let cases: [(&[f32], u16); 7] = [
+        (&[], 3),
+        (&[-1.0], 3),
+        (&[-1.0, -1.0], 2),
+        (&[1.0], 1),
+        (&[1.0, -1.0], 3),
+        // One event is one step, however far the wheel turned.
+        (&[-4.0, -0.25], 2),
+        (&[0.0, f32::NAN], 3),
+    ];
+    for (wheel, count) in cases {
+        let (mut runtime, mut player) = hovered_bundle();
+        runtime.scroll_bundle(&player, wheel.iter().copied());
+        assert_eq!(take_out(&mut runtime, &mut player), count, "{wheel:?}");
+        assert_eq!(runtime.screen_state().bundle_cell, None);
+    }
+}
+
+#[test]
+fn the_selection_ends_when_the_pointer_or_the_bundle_leaves() {
+    let (mut runtime, mut player) = hovered_bundle();
+    runtime.scroll_bundle(&player, [1.0]);
+    runtime.screen_state_mut().set_hover(Some(BUNDLE));
+    runtime.scroll_bundle(&player, []);
+    assert!(runtime.screen_state().bundle_cell.is_some());
+    runtime.screen_state_mut().set_hover(None);
+    runtime.screen_state_mut().set_hover(Some(BUNDLE));
+    assert_eq!(take_out(&mut runtime, &mut player), 3);
+
+    let (mut runtime, mut player) = hovered_bundle();
+    runtime.scroll_bundle(&player, [1.0]);
+    runtime
+        .inventory_ledger_mut(&mut player)
+        .begin_drop(
+            inventory::inventory_ledger::DropSource::Target(InventoryTarget::Player(0)),
+            None,
+        )
+        .unwrap();
+    runtime.scroll_bundle(&player, []);
+    assert_eq!(runtime.screen_state().bundle_cell, None);
+}
+
+#[test]
+fn the_wheel_selects_nothing_while_a_stack_is_held() {
+    let (mut runtime, mut player) = hovered_bundle();
+    take_out(&mut runtime, &mut player);
+    runtime.scroll_bundle(&player, [-1.0]);
+    assert_eq!(runtime.screen_state().bundle_cell, None);
+}

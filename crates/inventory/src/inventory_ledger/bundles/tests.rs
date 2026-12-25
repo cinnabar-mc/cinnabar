@@ -11,7 +11,8 @@ use protocol::{
 
 use super::*;
 use crate::inventory_ledger::{
-    INVENTORY_REQUEST_TIMEOUT_MILLIS, PERSONAL_INVENTORY_WINDOW_TYPE, PLAYER_INVENTORY_SLOT_COUNT,
+    DropSource, INVENTORY_REQUEST_TIMEOUT_MILLIS, PERSONAL_INVENTORY_WINDOW_TYPE,
+    PLAYER_INVENTORY_SLOT_COUNT,
 };
 use crate::{InventoryIngressError, InventorySession};
 
@@ -202,6 +203,29 @@ fn open_bundle(contents: Vec<NetworkItemStack>, held: NetworkItemStack) -> Playe
     ledger.apply(&holding(7, contents));
     ledger.apply(&holding_cursor(held));
     ledger
+}
+
+/// Stacks of 1 to `count` dirt, so a stack's count tells how new it is.
+fn stacks(count: u16) -> Vec<NetworkItemStack> {
+    (1..=count)
+        .map(|count| stack(DIRT, 100 + i32::from(count), count))
+        .collect()
+}
+
+/// The counts of the stacks that `steps` turns of the wheel select, in order.
+fn selections(ledger: &PlayerInventoryLedger, next: bool, steps: usize) -> Vec<u16> {
+    let bundle = ledger.target_stack(TARGET).unwrap();
+    let mut cell = None;
+    (0..steps)
+        .map(|_| {
+            cell = ledger.step_bundle_cell(TARGET, cell, next);
+            let (_, stack) = ledger
+                .bundle_tooltip(bundle)
+                .find(|(at, _)| Some(*at) == cell)
+                .expect("the selected cell shows a stack");
+            stack.count
+        })
+        .collect()
 }
 
 /// The items bundle 7 shows, without their stack ids.
@@ -540,7 +564,7 @@ fn gestures_build_on_unanswered_ones_and_settle_to_their_responses() {
         vec![stack(PEARL, 82, 1), stack(DIRT, 81, 3)],
         NetworkItemStack::empty(),
     );
-    let extract = ledger.begin_bundle_extract(TARGET).unwrap();
+    let extract = ledger.begin_bundle_extract(TARGET, None).unwrap();
     assert_eq!(shown(&ledger), [(PEARL, 1)]);
     let insert = ledger.begin_bundle_insert(TARGET).unwrap();
     assert_eq!(
@@ -581,7 +605,7 @@ fn a_settled_slot_is_renamed_in_later_unanswered_requests() {
         stack(PEARL, 60, 1),
     );
     let first = ledger.begin_bundle_insert(TARGET).unwrap();
-    let second = ledger.begin_bundle_extract(TARGET).unwrap();
+    let second = ledger.begin_bundle_extract(TARGET, None).unwrap();
     assert!(ledger.mark_transport_enqueued(0));
     assert!(ledger.mark_transport_enqueued(0));
     ledger.apply(&answer(
@@ -598,7 +622,7 @@ fn a_settled_slot_is_renamed_in_later_unanswered_requests() {
 
     // The third bundle request needs an empty cursor.
     ledger.begin_click(1).unwrap();
-    ledger.begin_bundle_extract(TARGET).unwrap();
+    ledger.begin_bundle_extract(TARGET, None).unwrap();
     let Some(StackRequestAction::Take { source, .. }) = ledger.newest_action() else {
         panic!("a take from the bundle");
     };
@@ -669,7 +693,7 @@ fn insert_refuses_to_name_a_stack_the_server_has_not_identified() {
 #[test]
 fn an_extracted_bundle_moves_under_the_id_its_registration_gave_it() {
     let mut ledger = open_bundle(vec![stack(BUNDLE, 33, 1)], NetworkItemStack::empty());
-    let extract = ledger.begin_bundle_extract(TARGET).unwrap();
+    let extract = ledger.begin_bundle_extract(TARGET, None).unwrap();
     assert!(ledger.mark_transport_enqueued(0));
     ledger.apply(&answer(
         extract,
@@ -712,4 +736,130 @@ fn a_crafted_bundle_moves_under_the_id_its_registration_gave_it() {
     register_held(&mut ledger, bundle_item(14, 8));
     assert_eq!(ledger.cursor_stack(), Some(&bundle_item(14, 8)));
     assert_held_moves_as(&mut ledger, 14);
+}
+
+#[test]
+fn the_wheel_walks_from_the_newest_stack_to_the_oldest_and_wraps() {
+    let mut contents = stacks(3);
+    contents.insert(1, NetworkItemStack::empty());
+    let ledger = open_bundle(contents, NetworkItemStack::empty());
+    assert_eq!(selections(&ledger, true, 4), [3, 2, 1, 3]);
+    assert_eq!(selections(&ledger, false, 4), [1, 2, 3, 1]);
+
+    let empty = open_bundle(Vec::new(), NetworkItemStack::empty());
+    assert_eq!(empty.step_bundle_cell(TARGET, None, true), None);
+    assert_eq!(empty.step_bundle_cell(TARGET, None, false), None);
+}
+
+/// Selecting a stack the tooltip only counts would take out an item the player cannot see.
+#[test]
+fn the_wheel_skips_stacks_the_tooltip_has_no_room_for() {
+    // Twelve stacks fill three rows of four. With more, the last cell counts what is left out.
+    for (count, shown, first) in [(1, 1, 3), (12, 12, 0), (13, 8, 3), (16, 11, 0), (17, 8, 3)] {
+        let ledger = open_bundle(stacks(count), NetworkItemStack::empty());
+        assert_eq!(ledger.step_bundle_cell(TARGET, None, true), Some(first));
+        let mut expected: Vec<u16> = (1..=count).rev().take(shown).collect();
+        expected.push(count);
+        assert_eq!(selections(&ledger, true, shown + 1), expected, "{count}");
+    }
+    // `(stacks, viewable)` against `(columns, shown)`; one row can leave room for the count only.
+    for (stacks, viewable, grid) in [(5, 4, (4, 0)), (64, 20, (5, 18)), (64, 64, (11, 64))] {
+        assert_eq!(tooltip_grid(stacks, viewable), grid);
+    }
+}
+
+/// Leaving the gap open would make later requests name slots the server has already emptied.
+#[test]
+fn taking_the_selected_stack_moves_later_stacks_down_in_the_same_request() {
+    let contents = [
+        stack(DIRT, 81, 5),
+        stack(PEARL, 82, 2),
+        stack(DIRT, 83, 6),
+        stack(PEARL, 84, 1),
+    ];
+    let mut ledger = open_bundle(contents.to_vec(), NetworkItemStack::empty());
+    let id = ledger.begin_bundle_extract(TARGET, Some(2)).unwrap();
+    let take = |amount, source, destination| StackRequestAction::Take {
+        amount,
+        source,
+        destination,
+    };
+    let actions = vec![
+        take(2, dynamic_slot(7, 1, 82), cursor(0)),
+        take(6, dynamic_slot(7, 2, 83), dynamic_slot(7, 1, id)),
+        take(1, dynamic_slot(7, 3, 84), dynamic_slot(7, 2, id)),
+    ];
+    assert_eq!(queued(&ledger), vec![(id, actions)]);
+    assert_eq!(shown(&ledger), [(DIRT, 5), (DIRT, 6), (PEARL, 1)]);
+    let held = ledger.cursor_stack().unwrap();
+    assert_eq!((held.network_id, held.count), (PEARL, 2));
+
+    assert!(ledger.mark_transport_enqueued(0));
+    let mut rejected = ledger.clone();
+    rejected.apply(&answer(id, StackResponseStatus::Rejected, &[]));
+    assert_eq!(rejected.bundle_contents(7).unwrap(), contents);
+    assert!(rejected.cursor_stack().is_none());
+
+    ledger.apply(&answer(
+        id,
+        StackResponseStatus::Accepted,
+        &[
+            (CURSOR, 0, 2, 82),
+            (dynamic(7), 1, 6, 83),
+            (dynamic(7), 2, 1, 84),
+            (dynamic(7), 3, 0, 0),
+        ],
+    ));
+    assert_eq!(
+        ledger.bundle_contents(7).unwrap(),
+        [stack(DIRT, 81, 5), stack(DIRT, 83, 6), stack(PEARL, 84, 1)]
+    );
+}
+
+#[test]
+fn stacks_past_a_gap_stay_where_they_are() {
+    let mut contents = stacks(3);
+    contents.insert(1, NetworkItemStack::empty());
+    let mut ledger = open_bundle(contents, NetworkItemStack::empty());
+    let oldest = ledger.step_bundle_cell(TARGET, None, false);
+    let id = ledger.begin_bundle_extract(TARGET, oldest).unwrap();
+    let action = StackRequestAction::Take {
+        amount: 1,
+        source: dynamic_slot(7, 0, 101),
+        destination: cursor(0),
+    };
+    assert_eq!(queued(&ledger), vec![(id, vec![action])]);
+}
+
+#[test]
+fn a_cell_that_shows_no_stack_takes_nothing() {
+    let mut ledger = open_bundle(stacks(3), NetworkItemStack::empty());
+    // Three stacks leave the first cell blank, and the grid ends at cell 3.
+    for cell in [0, 4] {
+        assert_eq!(
+            ledger.begin_bundle_extract(TARGET, Some(cell)),
+            Err(InventoryGestureError::EmptyGesture)
+        );
+    }
+    assert!(ledger.queue.is_empty());
+}
+
+/// Vanilla drops a selected item from the cursor; no drop names a bundle's slot.
+#[test]
+fn the_selected_stack_can_be_dropped_before_its_take_is_answered() {
+    let mut ledger = open_bundle(stacks(3), NetworkItemStack::empty());
+    let oldest = ledger.step_bundle_cell(TARGET, None, false);
+    let second = ledger.step_bundle_cell(TARGET, oldest, false);
+    let take = ledger.begin_bundle_extract(TARGET, second).unwrap();
+    ledger.begin_drop(DropSource::Cursor, None).unwrap();
+    assert_eq!(
+        ledger.newest_action(),
+        Some(StackRequestAction::Drop {
+            amount: 2,
+            source: cursor(take),
+            randomly: false,
+        })
+    );
+    assert!(ledger.cursor_stack().is_none());
+    assert_eq!(shown(&ledger), [(DIRT, 1), (DIRT, 3)]);
 }

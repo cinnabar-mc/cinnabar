@@ -58,6 +58,7 @@ impl HandSource {
             .find(|(model, _)| model.input.identity.layer == LAYER_MAIN_HAND)?;
         Some(ActorRigSubmission {
             world_from_actor: self.rig_placement(),
+            position_remainder: [0.0; 3],
             ..model.clone()
         })
     }
@@ -79,6 +80,7 @@ impl HandSource {
             model.input.identity.runtime_id = HAND_LAYER_RUNTIME_ID;
             model.input.identity.layer = ACTOR_LAYER_BODY + index as u8;
             model.world_from_actor = placement;
+            model.position_remainder = [0.0; 3];
             if model.light != render_model::pack_actor_light_without_lightmap() {
                 model.light = world_light;
             }

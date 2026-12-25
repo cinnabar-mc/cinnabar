@@ -46,6 +46,10 @@ impl ServerFormEntry {
     pub const fn fifo_sequence(&self) -> u64 {
         self.fifo_sequence
     }
+    /// The life of the actor an NPC dialogue is bound to.
+    pub const fn npc_actor(&self) -> Option<ActorLifetimeId> {
+        self.npc_actor
+    }
     /// Retains a protocol reply or local retirement until the response phase.
     fn dismissal(&self) -> RetainedAnswer {
         match &self.model {

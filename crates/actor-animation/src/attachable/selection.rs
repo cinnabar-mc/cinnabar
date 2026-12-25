@@ -249,7 +249,7 @@ impl AttachablesRuntime {
             &tick_input,
         );
         PreparedOwner {
-            input: tick::evaluation_input(tick_input, &context),
+            input: tick_input.evaluated_in(&context),
             context,
             frame_alpha,
         }

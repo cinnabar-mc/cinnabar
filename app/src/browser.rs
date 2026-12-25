@@ -81,6 +81,7 @@ pub fn run(
         .add_plugins((
             render::DepthSmaaPlugin,
             render::motion_blur::CameraMotionBlurPlugin,
+            render::ExactCameraPositionPlugin,
             render::startup_presentation::StartupPresentationPlugin,
         ));
     frame::configure(&mut app);

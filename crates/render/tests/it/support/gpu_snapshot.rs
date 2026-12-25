@@ -783,11 +783,45 @@ pub fn save(name: &str, pixels: &[u8]) {
     }
 }
 
-/// Packs the minimal imported View layout used by standalone shader validation.
+/// Packs the minimal imported View layout used by standalone shader validation. `matrix` projects
+/// world positions for a view whose axes are the world's.
 pub fn view(matrix: bevy::math::Mat4, eye: bevy::math::Vec3) -> Vec<f32> {
-    let mut words = matrix.to_cols_array().to_vec();
-    for _ in 0..5 {
-        words.extend(bevy::math::Mat4::IDENTITY.to_cols_array());
+    let clip_from_view = matrix.as_dmat4() * bevy::math::DMat4::from_translation(eye.as_dvec3());
+    pack_view(matrix, clip_from_view.as_mat4(), eye)
+}
+
+/// As [`view`] for an eye between two 32-bit positions, with the projection offset by what rounding
+/// took from it, as the renderer does. `matrix` projects offsets from the eye.
+pub fn exact_view(matrix: bevy::math::Mat4, eye: bevy::math::DVec3) -> Vec<f32> {
+    let rounded = eye.as_vec3();
+    let from = |origin: bevy::math::DVec3| {
+        (matrix.as_dmat4() * bevy::math::DMat4::from_translation(-origin)).as_mat4()
+    };
+    pack_view(
+        from(rounded.as_dvec3()),
+        from(eye - rounded.as_dvec3()),
+        rounded,
+    )
+}
+
+fn pack_view(
+    clip_from_world: bevy::math::Mat4,
+    clip_from_view: bevy::math::Mat4,
+    eye: bevy::math::Vec3,
+) -> Vec<f32> {
+    use bevy::math::{Mat4, Vec4};
+    // Sky rays cross the view plane one block ahead at their clip position.
+    let view_from_clip = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::W, Vec4::Z);
+    let mut words = Vec::new();
+    for matrix in [
+        clip_from_world,
+        Mat4::IDENTITY,
+        Mat4::IDENTITY,
+        Mat4::IDENTITY,
+        clip_from_view,
+        view_from_clip,
+    ] {
+        words.extend(matrix.to_cols_array());
     }
     words.extend([
         eye.x,

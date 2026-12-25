@@ -148,7 +148,7 @@ fn a_pack_fishing_rod_releases_its_line() {
 fn held_models_lead_the_actor_frame() {
     let (stream, mut equipment, pages, input) =
         held_pack_model(assets::gui_item::SHIELD_IDENTIFIER);
-    let source = native_tests::hand_source_for_mode(
+    let mut source = native_tests::hand_source_for_mode(
         &stream,
         &mut equipment,
         &pages,
@@ -158,6 +158,9 @@ fn held_models_lead_the_actor_frame() {
         false,
     );
     let actor = source.presentation.submission.clone();
+    for (model, _) in &mut source.held_models {
+        model.position_remainder = [0.004; 3];
+    }
     let mut batch = ActorPresentationBatch {
         submissions: vec![actor.clone()],
         skin_layers: Vec::new(),
@@ -172,6 +175,13 @@ fn held_models_lead_the_actor_frame() {
             .eq([hand, hand, actor.input.identity.runtime_id])
     );
     assert_eq!(batch.artwork.len(), 2);
+    // What rounding took from the player's world position has no place in the hand's space.
+    let models = &batch.submissions[..2];
+    assert!(
+        models
+            .iter()
+            .all(|model| model.position_remainder == [0.0; 3])
+    );
 }
 
 /// An empty hand's camera-posed arm obeys the pack's controllers. One they hide leaves no arm for
