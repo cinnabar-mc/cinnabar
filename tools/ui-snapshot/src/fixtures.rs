@@ -18,6 +18,7 @@ mod replays;
 mod roster;
 mod server_forms;
 mod settings_screens;
+mod settings_transfer;
 pub use settings_screens::settings;
 mod shader_options;
 mod shader_pack;
@@ -174,6 +175,7 @@ pub fn states() -> impl Iterator<Item = &'static State> {
         .chain(shader_pack::STATES)
         .chain(audio_output::STATES)
         .chain(social_settings::STATES)
+        .chain(settings_transfer::STATES)
         .chain(settings_screens::SEARCH_STATES)
         .chain(settings_screens::FAR_TERRAIN_STATES)
         .chain(settings_screens::WORLD_STATES)
