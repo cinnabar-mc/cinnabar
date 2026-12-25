@@ -31,7 +31,7 @@ use protocol::{
     PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
-use crate::{item::ItemStateStore, timing::Presented};
+use crate::item::ItemStateStore;
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
 
 /// Every tracked actor keeps an animation rig.
@@ -232,51 +232,6 @@ impl ActorSnapshot {
     #[must_use]
     pub fn native_velocity(&self) -> [f32; 3] {
         self.status.native_velocity
-    }
-
-    /// The render position `alpha` of the way from the previous tick's pose to the current one,
-    /// or `None` when a component is not finite.
-    #[must_use]
-    pub fn interpolated_position(&self, alpha: f32) -> Option<Presented<[f32; 3]>> {
-        let mut position = std::array::from_fn(|axis| {
-            self.previous_pose.position[axis]
-                + (self.position[axis] - self.previous_pose.position[axis]) * alpha
-        });
-        if self.previous_pose.y_origin.native_y.is_some()
-            || self
-                .status
-                .movement_interpolation
-                .current_y_origin
-                .native_y
-                .is_some()
-        {
-            let offset = self.network_position_offset();
-            let from = self.previous_pose.native_position(offset)[1];
-            let to = self.native_position()[1];
-            position[1] = from + (to - from) * alpha - offset;
-        }
-        position
-            .iter()
-            .all(|value| value.is_finite())
-            .then_some(Presented::new(position))
-    }
-
-    /// What 32-bit rounding took horizontally from [`Self::interpolated_position`] at the same
-    /// fraction, for drawing only. Heights stay small enough not to need it.
-    #[must_use]
-    pub fn interpolated_position_remainder(&self, alpha: f32) -> [f32; 3] {
-        let remainder = |axis: usize| {
-            let from = self.previous_pose.position[axis];
-            let to = self.position[axis];
-            let exact = f64::from(from) + (f64::from(to) - f64::from(from)) * f64::from(alpha);
-            (exact - f64::from(from + (to - from) * alpha)) as f32
-        };
-        let position = [remainder(0), 0.0, remainder(2)];
-        if position.iter().all(|value| value.is_finite()) {
-            position
-        } else {
-            [0.0; 3]
-        }
     }
 
     fn current_pose(&self) -> ActorPose {
