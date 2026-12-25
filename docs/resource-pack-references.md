@@ -16,6 +16,21 @@ owner requires downloading all packs to join, and `:8338` labels the switch as
 requiring players to download optional resource packs. No source found here
 establishes that this setting removes nonconflicting global resources.
 
+Vanilla looks each offered UUID and version up among the packs it already holds and downloads only
+the missing ones; the archive size is not compared. An empty archive cached under an offer's
+identity still counts as held ([mcpelauncher-manifest #2190](https://github.com/minecraft-linux/mcpelauncher-manifest/issues/2190)).
+So an active global pack with an unencrypted server pack's UUID and version is read in that pack's
+place, at the server's position and with the server's subpack. Any other UUID or version stays below
+the server's packs. Differences from vanilla:
+
+- The core uses an installed copy as the server's, active or not, only when its size also matches the
+  offer (`core/packcache/installed.go`). Otherwise it uses the server's download.
+- An installed copy of any other size stands in only while it is active.
+- The server's copy still supplies the experience marker and entity property defaults.
+
+Unverified on the retail client: an edited imported copy on a server that requires its packs, and
+a plain copy of an encrypted pack, for which Cinnabar keeps the server's.
+
 The global page labels are “Global Resources” (`V:texts/en_US.lang:6428`), “My
 Packs”/“Activate” (`:8299`–`:8300`), and “Active”/“Deactivate” (`:8315`–`:8316`).
 Its descriptions explain priority instead of assigning invented categories.
