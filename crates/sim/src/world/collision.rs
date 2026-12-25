@@ -396,7 +396,8 @@ mod tests {
         assert_eq!(state.position.y, -104.0);
     }
 
-    /// Getting off beside a column that has not arrived places no one until it does.
+    /// Getting off beside a column that has not arrived places no one until it does, whatever
+    /// the rider's height.
     #[test]
     fn a_dismount_beside_an_absent_column_waits_for_it() {
         let (store, registry) = terrain();
@@ -408,8 +409,13 @@ mod tests {
             rider_width: crate::PLAYER_WIDTH,
             rider_height: crate::PLAYER_HEIGHT,
         };
-        assert!(dismount(8.5).exit_feet(&world).is_some());
-        assert_eq!(dismount(15.5).exit_feet(&world), None);
+        assert!(dismount(8.5).exit_position(&world).is_some());
+        assert_eq!(dismount(15.5).exit_position(&world), None);
+        let giant = crate::Dismount {
+            rider_height: 2.0 * crate::MAX_COLLISION_QUERY_EXTENT,
+            ..dismount(8.5)
+        };
+        assert!(giant.exit_position(&world).is_some(), "a giant gets off");
     }
 
     #[test]

@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use super::Dismount;
 use crate::{
-    Aabb, CollisionQuery, CollisionWorld, PLAYER_HEIGHT, PLAYER_WIDTH, ProvenancedCollider, Vec3,
-    WorldQueryError,
+    Aabb, CollisionQuery, CollisionWorld, PLAYER_HEIGHT, PLAYER_NETWORK_OFFSET, PLAYER_WIDTH,
+    ProvenancedCollider, Vec3, WorldQueryError,
 };
 
 /// Ground top in every test: the grass layer fills the cells at `GROUND - 1`.
@@ -120,13 +120,18 @@ fn floating_boat(surface: i32) -> Dismount {
 fn lifted_off(boat: &Dismount) -> [f32; 3] {
     [
         boat.seat.x as f32,
-        (boat.seat.y + PLAYER_HEIGHT * 0.5 + 0.001) as f32,
+        (boat.seat.y + boat.rider_height * 0.5 + 0.001) as f32,
         boat.seat.z as f32,
     ]
 }
 
-fn assert_feet(actual: Vec3, expected: [f32; 3]) {
-    let actual = [actual.x as f32, actual.y as f32, actual.z as f32];
+/// The feet of a rider at the network position `exit`.
+fn feet([x, y, z]: [f32; 3]) -> [f32; 3] {
+    [x, y - PLAYER_NETWORK_OFFSET, z]
+}
+
+fn assert_feet(exit: [f32; 3], expected: [f32; 3]) {
+    let actual = feet(exit);
     for axis in 0..3 {
         assert!(
             (actual[axis] - expected[axis]).abs() < 1.0e-4,
@@ -142,7 +147,7 @@ fn wall(world: &mut World, x: i32, z: i32) {
 
 #[test]
 fn a_rider_leaving_a_boat_on_land_stands_on_the_ground_beside_it() {
-    let exit = still_boat().exit_feet(&World::ground()).unwrap();
+    let exit = still_boat().exit_position(&World::ground()).unwrap();
     // A still vehicle tries north first, and the rider stands on the ground top.
     assert_feet(exit, [0.5, GROUND as f32 + 0.001, -0.5]);
 }
@@ -152,7 +157,7 @@ fn a_blocked_side_moves_the_rider_to_the_next_free_side() {
     let mut world = World::ground();
     wall(&mut world, 0, -1);
     assert_feet(
-        still_boat().exit_feet(&world).unwrap(),
+        still_boat().exit_position(&world).unwrap(),
         [0.5, GROUND as f32 + 0.001, 1.5],
     );
 }
@@ -162,8 +167,11 @@ fn sides_are_tried_across_the_heading_then_diagonally_then_behind_and_ahead() {
     let mut world = World::ground();
     let mut exits = Vec::new();
     for _ in 0..8 {
-        let exit = still_boat().exit_feet(&world).unwrap();
-        let offset = [(exit.x - 0.5).round() as i32, (exit.z - 0.5).round() as i32];
+        let exit = still_boat().exit_position(&world).unwrap();
+        let offset = [
+            (exit[0] - 0.5).round() as i32,
+            (exit[2] - 0.5).round() as i32,
+        ];
         exits.push(offset);
         wall(&mut world, offset[0], offset[1]);
     }
@@ -190,13 +198,13 @@ fn a_moving_vehicle_puts_its_rider_across_its_heading() {
     boat.vehicle_motion = Vec3::new(0.3, 0.0, 0.1);
     // Heading east, the first side is south.
     assert_feet(
-        boat.exit_feet(&World::ground()).unwrap(),
+        boat.exit_position(&World::ground()).unwrap(),
         [0.5, GROUND as f32 + 0.001, 1.5],
     );
     boat.vehicle_motion = Vec3::new(0.1, 0.0, -0.3);
     // Heading north, the first side is east.
     assert_feet(
-        boat.exit_feet(&World::ground()).unwrap(),
+        boat.exit_position(&World::ground()).unwrap(),
         [1.5, GROUND as f32 + 0.001, 0.5],
     );
 }
@@ -212,7 +220,7 @@ fn walled_in_at_its_level_the_rider_climbs_onto_the_walls() {
         }
     }
     assert_feet(
-        still_boat().exit_feet(&world).unwrap(),
+        still_boat().exit_position(&world).unwrap(),
         [0.5, GROUND as f32 + 1.001, -0.5],
     );
 }
@@ -225,7 +233,7 @@ fn a_low_block_beside_the_vehicle_is_the_floor() {
         Aabb::new(Vec3::ZERO, Vec3::new(1.0, 0.5, 1.0)),
     );
     assert_feet(
-        still_boat().exit_feet(&world).unwrap(),
+        still_boat().exit_position(&world).unwrap(),
         [0.5, GROUND as f32 + 0.501, -0.5],
     );
 }
@@ -235,17 +243,44 @@ fn a_low_block_beside_the_vehicle_is_the_floor() {
 #[test]
 fn a_rider_leaving_a_boat_on_open_water_rises_onto_it() {
     let boat = floating_boat(SURFACE);
-    let exit = boat.exit_feet(&World::ground()).unwrap();
+    let exit = boat.exit_position(&World::ground()).unwrap();
     assert_feet(exit, lifted_off(&boat));
     let hull_top = boat.vehicle.y - BOAT_ORIGIN + BOAT_HEIGHT;
-    assert!(exit.y > hull_top, "{exit:?} is inside the hull");
+    let [_, y, _] = feet(exit);
+    assert!(f64::from(y) > hull_top, "{exit:?} is inside the hull");
+}
+
+/// The lift is half the rider's scaled height, not half a standing player's.
+#[test]
+fn a_scaled_rider_rises_half_its_own_height() {
+    for (scale, lift) in [(0.5, 0.451), (2.0, 1.801)] {
+        let mut boat = floating_boat(SURFACE);
+        boat.rider_width *= scale;
+        boat.rider_height *= scale;
+        let expected = [0.5, (boat.seat.y + lift) as f32, 0.5];
+        assert_feet(boat.exit_position(&World::ground()).unwrap(), expected);
+    }
+}
+
+/// The server reads the exit, so its last bit follows vanilla's `f32` sums: the height offset
+/// joins before the clearance, on open water and beside the boat alike.
+#[test]
+fn the_exit_height_matches_vanilla_to_the_last_bit() {
+    let mut world = World::default();
+    let height = |boat: Dismount, world: &World| boat.exit_position(world).unwrap()[1].to_bits();
+    assert_eq!(height(boat_at(6.377), &world), 0x410a_c4a7);
+    world.solid([0, 0, -1]);
+    assert_eq!(height(boat_at(1.0), &world), 0x4027_bea0);
 }
 
 /// A submerged boat out of reach of the bed lifts its rider as one on the surface does.
 #[test]
 fn a_rider_leaving_a_submerged_boat_rises_off_its_seat() {
     let boat = boat_at(f64::from(SURFACE - 1) + 0.1);
-    assert_feet(boat.exit_feet(&World::ground()).unwrap(), lifted_off(&boat));
+    assert_feet(
+        boat.exit_position(&World::ground()).unwrap(),
+        lifted_off(&boat),
+    );
 }
 
 /// Water makes no floor of its own, so a bed a block below the boat's level takes the rider,
@@ -255,7 +290,7 @@ fn a_bed_within_reach_under_water_takes_the_rider() {
     let sunk = boat_at(f64::from(GROUND) + 1.0);
     for boat in [floating_boat(GROUND + 1), sunk, still_boat()] {
         assert_feet(
-            boat.exit_feet(&World::ground()).unwrap(),
+            boat.exit_position(&World::ground()).unwrap(),
             [0.5, GROUND as f32 + 0.001, -0.5],
         );
     }
@@ -267,7 +302,7 @@ fn a_shore_beside_a_floating_boat_takes_its_rider() {
     let mut world = World::ground();
     world.solid([0, SURFACE, 1]);
     assert_feet(
-        floating_boat(SURFACE).exit_feet(&world).unwrap(),
+        floating_boat(SURFACE).exit_position(&world).unwrap(),
         [0.5, SURFACE as f32 + 1.001, 1.5],
     );
 }
@@ -283,10 +318,10 @@ fn a_wall_beside_a_floating_boat_takes_no_rider() {
         }
     }
     let boat = floating_boat(SURFACE);
-    assert_feet(boat.exit_feet(&world).unwrap(), lifted_off(&boat));
+    assert_feet(boat.exit_position(&world).unwrap(), lifted_off(&boat));
     world.solid([0, SURFACE, 1]);
     assert_feet(
-        boat.exit_feet(&world).unwrap(),
+        boat.exit_position(&world).unwrap(),
         [0.5, SURFACE as f32 + 1.001, 1.5],
     );
 }
@@ -298,12 +333,12 @@ fn a_slowly_drifting_vehicle_counts_as_still() {
     let mut boat = still_boat();
     boat.vehicle_motion = Vec3::new(0.009, 0.0, 0.0);
     assert_feet(
-        boat.exit_feet(&World::ground()).unwrap(),
+        boat.exit_position(&World::ground()).unwrap(),
         [0.5, GROUND as f32 + 0.001, -0.5],
     );
     boat.vehicle_motion = Vec3::new(0.011, 0.0, 0.0);
     assert_feet(
-        boat.exit_feet(&World::ground()).unwrap(),
+        boat.exit_position(&World::ground()).unwrap(),
         [0.5, GROUND as f32 + 0.001, 1.5],
     );
 }
@@ -317,7 +352,7 @@ fn actors_and_scaffolding_neither_block_nor_floor_a_position() {
     ));
     world.scaffolding([0, GROUND, -1]);
     assert_feet(
-        still_boat().exit_feet(&world).unwrap(),
+        still_boat().exit_position(&world).unwrap(),
         [0.5, GROUND as f32 + 0.001, -0.5],
     );
     // A floor of scaffolding alone holds no rider.
@@ -325,7 +360,7 @@ fn actors_and_scaffolding_neither_block_nor_floor_a_position() {
     world.blocks.remove(&[0, GROUND - 1, -1]);
     world.scaffolding([0, GROUND - 1, -1]);
     assert_feet(
-        still_boat().exit_feet(&world).unwrap(),
+        still_boat().exit_position(&world).unwrap(),
         [0.5, GROUND as f32 + 0.001, 1.5],
     );
 }
@@ -335,13 +370,13 @@ fn a_taller_rider_skips_a_side_too_low_for_it() {
     let mut world = World::ground();
     world.solid([0, GROUND + 2, -1]);
     assert_feet(
-        still_boat().exit_feet(&world).unwrap(),
+        still_boat().exit_position(&world).unwrap(),
         [0.5, GROUND as f32 + 0.001, -0.5],
     );
     let mut tall = still_boat();
     tall.rider_height = 2.4;
     assert_feet(
-        tall.exit_feet(&world).unwrap(),
+        tall.exit_position(&world).unwrap(),
         [0.5, GROUND as f32 + 0.001, 1.5],
     );
 }
@@ -355,5 +390,5 @@ fn blocks_still_streaming_in_place_no_one() {
             Err(WorldQueryError::QueryExtentExceeded)
         }
     }
-    assert_eq!(still_boat().exit_feet(&Streaming), None);
+    assert_eq!(still_boat().exit_position(&Streaming), None);
 }

@@ -274,25 +274,25 @@ impl LocomotionState {
         let (origin, motion) =
             current.map_or((placement.position, placement.motion), |(feed, vehicle)| {
                 let [x, feet, z] = feed.position;
-                ([x, feet + vehicle.body.height_offset, z], feed.velocity)
+                (
+                    [x, feet + vehicle.body.height_offset, z],
+                    physics.predicted_vehicle_travel(),
+                )
             });
-        let [width, height] = physics.body_size();
+        let [width, height] = physics
+            .body_size()
+            .map(|side| (side * placement.rider_scale).max(client_world::MIN_COLLISION_DIMENSION));
         // Blocks still streaming in around the mount keep the player seated until they arrive.
-        let Some(exit) = (sim::Dismount {
+        let Some(position) = (sim::Dismount {
             vehicle: vec3(origin),
             vehicle_motion: vec3(motion),
             seat,
             rider_width: f64::from(width),
             rider_height: f64::from(height),
         })
-        .exit_feet(world) else {
+        .exit_position(world) else {
             return false;
         };
-        let position = [
-            exit.x as f32,
-            exit.y as f32 + protocol::PLAYER_NETWORK_OFFSET,
-            exit.z as f32,
-        ];
         let Ok(packet) = protocol::stop_riding_packet(mount, position) else {
             self.pending_dismount = None;
             return false;

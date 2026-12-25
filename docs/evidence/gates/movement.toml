@@ -546,7 +546,7 @@ id = "movement-dismount-placement"
 kind = "defect"
 gate = "P3-MOVEMENT"
 paths = ["crates/sim/src/dismount.rs"]
-summary = "Dismount placement counts each block as one box, exempts only scaffolding by flag, and lacks legacy exit patterns and activator-rail ejection; server-moved mounts use the drawn position, not vanilla's interpolation target; passing through the vehicle and open-water exits lack a retail comparison."
+summary = "Dismount placement counts each block as one box, exempts only scaffolding by flag, and lacks legacy exit patterns and activator-rail ejection; server-moved mounts use the stored current pose, not vanilla's interpolation target; passing through the vehicle, open-water exits and the still-vehicle threshold lack a retail comparison."
 closes_when = "Each matches native."
 
 [[gap]]

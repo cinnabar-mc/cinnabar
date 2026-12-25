@@ -5,7 +5,7 @@
 //! fits the rider among the block shapes there. Liquids have no shape, so they make no floor.
 //! Without one the rider's feet rise to the middle of the box it sat in, clear of a boat's hull.
 
-use crate::{Aabb, CollisionWorld, Vec3};
+use crate::{Aabb, CollisionWorld, PLAYER_NETWORK_OFFSET, Vec3};
 
 /// Lifts the placed feet clear of the floor under them.
 const FLOOR_CLEARANCE: f32 = 0.001;
@@ -28,18 +28,19 @@ pub struct Dismount {
     pub vehicle_motion: Vec3,
     /// The rider's feet on its seat.
     pub seat: Vec3,
+    /// The rider's box as the server scales it.
     pub rider_width: f64,
     pub rider_height: f64,
 }
 
 impl Dismount {
-    /// The rider's feet once it is off the vehicle: beside the vehicle on the first free
-    /// position with a floor, or half its height above its seat when none is free. Block shapes
-    /// the world cannot attribute to a cell, such as actors, never block a position or make a
-    /// floor. `None` until the world holds every block the search or the rider's first steps
-    /// from it could touch, such as while their columns stream in.
+    /// The rider's network position once it is off the vehicle: beside the vehicle on the
+    /// first free position with a floor, or half its height above its seat when none is free.
+    /// Block shapes the world cannot attribute to a cell, such as actors, never block a position
+    /// or make a floor. `None` until the world holds every block the search or the rider's first
+    /// steps from it could touch, such as while their columns stream in.
     #[must_use]
-    pub fn exit_feet(&self, world: &impl CollisionWorld) -> Option<Vec3> {
+    pub fn exit_position(&self, world: &impl CollisionWorld) -> Option<[f32; 3]> {
         let vehicle = self.vehicle.rounded();
         let base = [
             (vehicle.x as f32).floor() + 0.5,
@@ -47,14 +48,10 @@ impl Dismount {
             (vehicle.z as f32).floor() + 0.5,
         ];
         // The search, and the rider's first steps from where it stands, stay within two
-        // blocks of the vehicle's block.
+        // blocks of the vehicle's block. Columns arrive whole, so the rider's height adds none.
         let around = Aabb::new(
             vec3([base[0] - 2.5, base[1] - 2.0, base[2] - 2.5]),
-            vec3([
-                base[0] + 2.5,
-                base[1] + 2.0 + self.rider_height as f32,
-                base[2] + 2.5,
-            ]),
+            vec3([base[0] + 2.5, base[1] + 2.0, base[2] + 2.5]),
         );
         if world
             .collision_boxes_with_provenance(around)
@@ -64,6 +61,14 @@ impl Dismount {
         {
             return None;
         }
+        // Vanilla builds the rider's box around its network position in `f32`. The sums below keep
+        // its order, which decides the last bit the server reads.
+        let rider = [
+            self.seat.x as f32,
+            self.seat.y as f32 + PLAYER_NETWORK_OFFSET,
+            self.seat.z as f32,
+        ];
+        let bottom = rider[1] - PLAYER_NETWORK_OFFSET;
         for level in LEVELS {
             for offset in self.candidates() {
                 let probe = [base[0] + offset[0], base[1] + level, base[2] + offset[2]];
@@ -74,19 +79,22 @@ impl Dismount {
                 if self.fits(world, [probe[0], probe[1] + floor, probe[2]]) {
                     // Vanilla tests the block-centred probe but places the rider relative to
                     // its seat, so a seat off its block's centre lands off the tested spot.
-                    return Some(Vec3::new(
-                        f64::from(self.seat.x as f32 + offset[0]),
-                        f64::from(base[1] + floor + level + FLOOR_CLEARANCE),
-                        f64::from(self.seat.z as f32 + offset[2]),
-                    ));
+                    return Some([
+                        rider[0] + offset[0],
+                        floor + (rider[1] + (base[1] - bottom)) + level + FLOOR_CLEARANCE,
+                        rider[2] + offset[2],
+                    ]);
                 }
             }
         }
-        Some(Vec3::new(
-            self.seat.x,
-            f64::from(self.seat.y as f32 + self.rider_height as f32 * 0.5 + FLOOR_CLEARANCE),
-            self.seat.z,
-        ))
+        let half_width = self.rider_width as f32 * 0.5;
+        let middle = |min: f32, max: f32| min + (max - min) * 0.5;
+        let middle_y = middle(bottom, bottom + self.rider_height as f32);
+        Some([
+            middle(rider[0] - half_width, rider[0] + half_width),
+            middle_y + PLAYER_NETWORK_OFFSET + FLOOR_CLEARANCE,
+            middle(rider[2] - half_width, rider[2] + half_width),
+        ])
     }
 
     /// Horizontal offsets in trial order: the two sides across the vehicle's heading, the

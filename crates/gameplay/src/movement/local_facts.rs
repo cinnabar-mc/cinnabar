@@ -75,11 +75,13 @@ impl LocalMovementFacts {
 /// Where the player's mount is and how it moves, as getting off it reads them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MountFacts {
-    /// The mount's native origin where the client shows it, which a boat or minecart keeps
+    /// The mount's native origin in its stored current pose, which a boat or minecart keeps
     /// above its feet.
     pub position: [f32; 3],
     /// How far the mount moved over its last actor tick.
     pub motion: [f32; 3],
+    /// The server's scale of the player's own box.
+    pub rider_scale: f32,
     /// Only the server moves riders off this mount.
     pub server_owns_dismount: bool,
 }
@@ -158,6 +160,11 @@ pub fn read(
                 motion: std::array::from_fn(|axis| {
                     mount.position[axis] - mount.previous_pose.position[axis]
                 }),
+                rider_scale: stream
+                    .actor(stream.local_player_runtime_id())
+                    .map_or(1.0, |rider| {
+                        super::prediction_sync::box_scale(&rider.metadata)
+                    }),
                 server_owns_dismount: mount.server_owns_dismount(),
             }),
         vehicle: (ride == Some(super::RideKind::Boat))
@@ -301,14 +308,33 @@ mod tests {
             [0.0; 3],
             None,
         );
-        let spawn = protocol::ActorSpawnEvent {
+        let boat = protocol::ActorKind::Entity {
+            identifier: "minecraft:boat".into(),
+        };
+        let spawn = spawn_event(70, 7, boat, [x, 64.0, 0.0]);
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
+                Some(1),
+            )
+            .unwrap();
+        authority
+    }
+
+    /// A resting actor's spawn at `position`, without metadata.
+    fn spawn_event(
+        unique_id: i64,
+        runtime_id: u64,
+        kind: protocol::ActorKind,
+        position: [f32; 3],
+    ) -> protocol::ActorSpawnEvent {
+        use std::sync::Arc;
+        protocol::ActorSpawnEvent {
             dimension: 0,
-            unique_id: 70,
-            runtime_id: 7,
-            kind: protocol::ActorKind::Entity {
-                identifier: "minecraft:boat".into(),
-            },
-            position: [x, 64.0, 0.0],
+            unique_id,
+            runtime_id,
+            kind,
+            position,
             velocity: [0.0; 3],
             pitch: 0.0,
             yaw: 0.0,
@@ -319,14 +345,7 @@ mod tests {
             attributes: Arc::from([]),
             properties: Arc::from([]),
             links: Arc::from([]),
-        };
-        authority
-            .apply_ordered_event(
-                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
-                Some(1),
-            )
-            .unwrap();
-        authority
+        }
     }
 
     /// A boat spawned at `x`, through the authority that admits it.
@@ -385,6 +404,40 @@ mod tests {
         assert_eq!(mount.position, [0.0, 64.0, 0.0]);
         let feet = authority.actor(7).expect("spawn committed").position;
         assert!(feet[1] < mount.position[1], "{feet:?}");
+    }
+
+    /// Getting off reads the scale the server gave the player's own box, one until it does.
+    #[test]
+    fn a_ridden_mount_carries_the_rider_s_scale() {
+        let mut authority = authority_with_boat_at(0.0);
+        ride_boat(&mut authority, 2);
+        let mut player = PlayerState::new(1);
+        player.facts.set_mount(Some(70));
+        let scale = |authority: &client_world::WorldAuthority| {
+            read(Some(&player), authority, false)
+                .mount
+                .expect("a ridden boat")
+                .rider_scale
+        };
+        assert_eq!(scale(&authority), 1.0);
+        let rider = protocol::ActorKind::Player {
+            uuid: [0; 16],
+            username: "Rider".into(),
+        };
+        let spawn = protocol::ActorSpawnEvent {
+            metadata: std::sync::Arc::from([protocol::ActorMetadata {
+                key: protocol_ids::ActorDataKey::Scale.wire_value(),
+                value: protocol::ActorMetadataValue::Float(2.0),
+            }]),
+            ..spawn_event(1, 1, rider, [0.0; 3])
+        };
+        authority
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
+                Some(3),
+            )
+            .unwrap();
+        assert_eq!(scale(&authority), 2.0);
     }
 
     #[test]

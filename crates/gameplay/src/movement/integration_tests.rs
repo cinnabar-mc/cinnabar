@@ -164,6 +164,7 @@ mod mod_sprint_controls;
 mod sample_time;
 mod sprint_hold;
 include!("integration_tests/dismount.rs");
+include!("integration_tests/dismount_placement.rs");
 include!("integration_tests/immobile.rs");
 include!("integration_tests/input_locks.rs");
 include!("integration_tests/connected_shapes.rs");
