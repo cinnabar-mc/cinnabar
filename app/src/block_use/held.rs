@@ -79,6 +79,10 @@ pub(super) fn maintain_block_use(
             .stream()
             .map(|stream| stream.authority()),
     );
+    if context.food_hold.captured().is_some() {
+        runtime.clear_press();
+        use_phase = Default::default();
+    }
     if vetoed {
         use_phase.pressed = false;
     }

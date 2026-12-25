@@ -438,6 +438,11 @@ Touch and aim:
 - Incomplete: a touch control pressed twice within one frame presses once, as touch has no ordered
   event stream like desktop, and a control handed from one finger to another stays held instead of
   releasing as vanilla's does.
+- With Touch or Classic controls, a hold over blocks or air eats held food when allowed, and an actor
+  gets the first interaction. A fresh hold on a block mines when full with ordinary food, as observed
+  on iOS with cooked pork. Incomplete: whether vanilla begins mining without lifting after eating is
+  unverified; drinks (milk, potions, honey) still mine; an eating hold on a block starts without an
+  arm swing.
 - The touch control that toggles flight height, and touch descend, are missing.
 - Vanilla reports the normal play mode for about the first second of input after joining, then the
   screen mode, which Cinnabar reports from its first input; what ends the first phase is
