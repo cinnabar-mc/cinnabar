@@ -4,9 +4,9 @@
 
 A world names the host imports and guest exports of a component. Included worlds are expanded below. Each imported interface documents its own grants.
 
-<a id="chat-handler"></a>
+<a id="chat-send-handler"></a>
 
-## chat-handler
+## chat-send-handler
 
 See `sound-handler` for the shared handler contract.
 
@@ -16,7 +16,7 @@ See `sound-handler` for the shared handler contract.
 
 ### Exports
 
-<a id="chat-handler-handle-chat-send"></a>
+<a id="chat-send-handler-handle-chat-send"></a>
 
 ### `handle-chat-send`
 
@@ -24,8 +24,9 @@ See `sound-handler` for the shared handler contract.
 handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
 ```
 
-One call per line the player submits, before anything reaches the server. Each line has
-its own `TOTAL_CHAT_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
 next `frame`, where host imports are available.
 
 Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
@@ -534,8 +535,9 @@ Types: [`teleport-context`](teleport-handling.md#type-teleport-context).
 handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
 ```
 
-One call per line the player submits, before anything reaches the server. Each line has
-its own `TOTAL_CHAT_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+One call per line the client's send limit admits, before it reaches the server. Lines the
+limit refuses are never offered, and a retried send is not offered again. Each line has
+its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
 next `frame`, where host imports are available.
 
 Types: [`chat-send-context`](chat-handling.md#type-chat-send-context).
@@ -935,8 +937,9 @@ The optional event handlers. Each receives a context of the event's facts and ch
 values and returns it; the host applies only the changeable values. Handlers run in load
 order, each receiving the previous handler's changes. They cannot call host imports and
 each call has full callback fuel within a shared per-event allowance; handlers without a
-full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-invalid values quarantine the component and keep the context it received.
+full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+the context it received.
 A component exporting a handler world must implement every handler in it; include only
 the handlers a component uses.
 

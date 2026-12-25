@@ -99,9 +99,9 @@ impl ModRuntime {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
     }
 
-    /// Borrows chat handlers only while personal components are running and opted in.
-    pub(crate) fn chat_handlers(&mut self) -> Option<&mut ModHosts> {
-        (!self.suspended && self.hosts.has_chat_handlers()).then_some(&mut self.hosts)
+    /// Borrows chat-send handlers only while personal components are running and opted in.
+    pub(crate) fn chat_send_handlers(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended && self.hosts.has_chat_send_handlers()).then_some(&mut self.hosts)
     }
 
     /// Whether a running mod's grants let it outline any drawn actor.

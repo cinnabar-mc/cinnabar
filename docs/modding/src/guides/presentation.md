@@ -85,15 +85,16 @@ So a mod loaded later cannot restyle what an earlier mod owns, but its tooltip l
 Some host events can be changed or cancelled by an optional `handle-<event>` export.
 Each handler receives a context with the event's facts and its changeable values and
 returns it. The host applies only the changeable values. Include the handler worlds
-you implement (`sound-handler`, `teleport-handler`, `chat-handler`) in your component's world, or use
-`handled-player-mod`, which also includes the action filter.
+you implement (`sound-handler`, `teleport-handler`, `chat-send-handler`) in your
+component's world, or use `handled-player-mod`, which also includes the action filter.
 
 Handlers run in load order, each receiving the previous handler's changes, and
 cancellation is sticky. They cannot call host imports, so cache any other facts during
 ordinary frame callbacks. Each call has `HANDLER_CALL_FUEL` within a shared allowance
 per event family; handlers that the remaining allowance cannot cover are skipped.
-Missing grants and absent handlers leave the event unchanged. Traps and invalid values
-quarantine the component and keep the context it received.
+Missing grants and absent handlers leave the event unchanged. Traps, invalid values and
+results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep the context it
+received.
 
 ### Sounds
 
@@ -115,16 +116,22 @@ rotation, the view's rotation just before the move, and the rotation about to ap
 Change `rotation` to replace it, for example to `presented` to keep the current view.
 Position, physics and the teleport acknowledgment always follow the server.
 
-### Chat
+### Outgoing chat
 
-With the `chat` grant, `handle-chat-send` receives each line the player submits
-before anything reaches the server: typed chat, slash commands and command macros, but
-not mods' own `gameplay.request-command` requests. Set `cancelled` to drop the line
-instead of sending it; it stays in the player's chat history. This is how a mod adds its
-own command: match `/mymod` and its arguments, cancel the line, keep the text in guest
-memory and act on it in the next `frame`, answering with `hud.local-message`. Each line
-has its own `TOTAL_CHAT_HANDLER_FUEL`. Leave every line you do not recognise unchanged.
+With the `chat` grant, `handle-chat-send` receives lines the player submits before they
+reach the server: typed chat, slash commands, command macros and clicked chat commands,
+but not mods' own `gameplay.request-command` requests. Set `cancelled` to drop the line
+instead of sending it; it stays in the player's chat history.
 
-In Rust, `mod_api::chat_handler` binds only this handler. Implement its `Guest` and call
-`export_chat_handler!` beside your world's own export macro; packing combines both worlds,
-so you do not take on the action filter that `handled-player-mod` claims.
+The client's send limit applies first. A line it refuses never reaches a handler, so your
+own command can be refused right after a burst of messages. Each admitted line is offered
+once, even if its send is retried, and a cancelled line no longer counts toward the limit.
+
+To add a command, match `/mymod` and its arguments, cancel the line, keep the text in
+guest memory and act on it in the next `frame`, answering with `hud.local-message`. Each
+line has its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Leave lines you do not recognise
+unchanged.
+
+In Rust, `mod_api::chat_send_handler` binds only this handler. Implement its `Guest` and
+call `export_chat_send_handler!` beside your world's own export macro; packing combines
+both worlds, so you do not take on the action filter that `handled-player-mod` claims.

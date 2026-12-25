@@ -72,7 +72,7 @@ pub(super) struct Exports {
     filter: Option<TypedFunc<(super::ActionFrame,), (super::ActionVerdict,)>>,
     sound_handler: Option<Handler<crate::SoundContext>>,
     teleport_handler: Option<Handler<crate::TeleportContext>>,
-    chat_handler: Option<Handler<crate::ChatSendContext>>,
+    chat_send_handler: Option<Handler<crate::ChatSendContext>>,
 }
 
 impl Exports {
@@ -115,7 +115,7 @@ impl Exports {
                 filter: typed(store, instance, "filter-actions")?,
                 sound_handler: typed(store, instance, "handle-sound")?,
                 teleport_handler: typed(store, instance, "handle-teleport")?,
-                chat_handler: typed(store, instance, "handle-chat-send")?,
+                chat_send_handler: typed(store, instance, "handle-chat-send")?,
             },
         ))
     }
@@ -131,8 +131,8 @@ impl Exports {
     }
 
     /// Whether this component explicitly exports `handle-chat-send`.
-    pub(super) fn has_chat_handler(&self) -> bool {
-        self.chat_handler.is_some()
+    pub(super) fn has_chat_send_handler(&self) -> bool {
+        self.chat_send_handler.is_some()
     }
 
     /// Calls `handle-sound` without publishing ordinary frame output.
@@ -164,7 +164,12 @@ impl Exports {
         store: &mut Store<State>,
         ctx: crate::ChatSendContext,
     ) -> Result<crate::ChatSendContext> {
-        call_handler(self.chat_handler.as_ref(), store, ctx, "handle-chat-send")
+        call_handler(
+            self.chat_send_handler.as_ref(),
+            store,
+            ctx,
+            "handle-chat-send",
+        )
     }
 
     /// Whether this component explicitly opts into action filtering.
@@ -219,7 +224,7 @@ impl Exports {
         self.has_filter()
             || self.has_sound_handler()
             || self.has_teleport_handler()
-            || self.has_chat_handler()
+            || self.has_chat_send_handler()
     }
 
     pub(super) fn event(&self, store: &mut Store<State>, event: &ModEvent) -> Result<()> {
@@ -328,7 +333,8 @@ where
         .transpose()
 }
 
-/// Calls one exported handler and finishes it before its returned context is used.
+/// Calls one exported handler and finishes it before its returned context is used. Errors name
+/// the handler.
 fn call_handler<
     C: wasmtime::component::Lower + wasmtime::component::Lift + Send + Sync + 'static,
 >(
@@ -338,7 +344,9 @@ fn call_handler<
     name: &str,
 ) -> Result<C> {
     let handler = handler.with_context(|| format!("component lacks {name}"))?;
-    let (returned,) = crate::execution::complete(handler.call_async(&mut *store, (ctx,)))?;
-    crate::execution::complete(handler.post_return_async(store))?;
+    let failed = || format!("{name} failed");
+    let (returned,) =
+        crate::execution::complete(handler.call_async(&mut *store, (ctx,))).with_context(failed)?;
+    crate::execution::complete(handler.post_return_async(store)).with_context(failed)?;
     Ok(returned)
 }

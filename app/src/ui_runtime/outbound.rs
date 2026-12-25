@@ -59,7 +59,7 @@ pub(crate) fn flush_inventory_network(
     }
 }
 
-/// Offers submitted lines to chat handlers, then sends the remaining chat and wake requests
+/// Offers submitted lines to chat-send handlers, then sends the remaining chat and wake requests
 /// without crossing a replaced session.
 pub(crate) fn flush_chat_network(
     #[cfg(not(target_arch = "wasm32"))] mut mods: Option<ResMut<crate::modding::ModRuntime>>,
@@ -83,7 +83,7 @@ pub(crate) fn flush_chat_network(
     if runtime.pending_chat_sends().len() > runtime.in_flight_chat_sends() {
         runtime.decide_chat_sends(|request| {
             mods.as_deref_mut()
-                .and_then(crate::modding::ModRuntime::chat_handlers)
+                .and_then(crate::modding::ModRuntime::chat_send_handlers)
                 .is_none_or(|hosts| hosts.handle_chat_send(&request.message))
         });
     }
