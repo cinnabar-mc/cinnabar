@@ -137,7 +137,8 @@ impl RuntimeStage {
             | Self::UiPreparation
             | Self::Particles
             | Self::Audio
-            | Self::BlockEntities => (Main, NestedUnder(Self::MainUpdate)),
+            | Self::BlockEntities
+            | Self::FarTerrain => (Main, NestedUnder(Self::MainUpdate)),
             Self::UpdateInput
             | Self::UpdateGameplay
             | Self::UpdateWorld
@@ -464,6 +465,35 @@ mod tests {
             Some(Duration::from_millis(1))
         );
         assert_eq!(unattributed(FrameLane::Diagnostic), None);
+    }
+
+    /// Far terrain's CPU time is a named part of the update, apart from its GPU pass.
+    #[test]
+    fn far_terrain_is_attributed_within_the_main_update() {
+        let means = means(
+            &[
+                (RuntimeStage::MainFrame, 9),
+                (RuntimeStage::MainUpdate, 8),
+                (RuntimeStage::FarTerrain, 5),
+                (RuntimeStage::UpdateWorld, 3),
+                (RuntimeStage::GpuFarTerrain, 4),
+            ],
+            0,
+        );
+        assert!(NAMED_IN_UPDATE[RuntimeStage::FarTerrain as usize]);
+        assert!(RuntimeStage::FarTerrain.is_frame_work());
+        assert_eq!(
+            means
+                .rows(FrameLane::Main)
+                .iter()
+                .map(|row| (row.name, row.depth))
+                .collect::<Vec<_>>(),
+            [("main_update", 0), ("far_terrain", 1), ("update_world", 1)]
+        );
+        assert_eq!(
+            means.unattributed(FrameLane::Main),
+            Some(Duration::from_millis(1))
+        );
     }
 
     /// The tail runs after the render frame, so it must not use up the frame's unnamed time.

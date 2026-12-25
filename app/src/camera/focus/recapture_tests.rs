@@ -36,7 +36,7 @@ fn pause_app(scale: f32) -> (App, Entity) {
         .init_resource::<Touches>()
         .add_message::<KeyboardInput>()
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(
             Update,
@@ -98,6 +98,96 @@ fn escape_from_pause_recentres_a_pointer_outside_the_focused_window() {
             assert!(!app.world().resource::<MenuRuntime>().is_visible());
             assert_centred_capture(&app, window);
         }
+    }
+}
+
+/// macOS folds the recentring warp into the next motion delta; it must not turn the camera.
+/// A warp from outside the window has unknown travel, so that whole motion is dropped.
+#[test]
+fn recentring_warp_travel_is_removed_from_the_next_mouse_motion() {
+    let player = Vec2::new(3.0, -2.0);
+    // The OS backing scale sets the unit of the travel; the override must not.
+    for (backing, scale) in [(1.0, 1.0), (1.0, 2.0), (2.0, 1.0), (2.0, 2.0)] {
+        for start in [Some(Vec2::new(100.0, 50.0)), None] {
+            let (mut app, window) = pause_app(scale);
+            app.world_mut().resource_mut::<WarpMotionCarry>().enabled = true;
+            {
+                let mut window = app.world_mut().get_mut::<Window>(window).unwrap();
+                window.resolution.set_scale_factor(backing);
+                window.set_cursor_position(start);
+            }
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::Escape);
+            app.world_mut().write_message(KeyboardInput {
+                key_code: KeyCode::Escape,
+                logical_key: Key::Escape,
+                state: ButtonState::Pressed,
+                text: None,
+                repeat: false,
+                window,
+            });
+            app.update();
+            assert_centred_capture(&app, window);
+
+            // The window is 1280x720 physical pixels; macOS reports the travel in points.
+            let (reported, expected) = match start {
+                Some(start) => (
+                    (Vec2::new(640.0, 360.0) - start * scale) / backing + player,
+                    player,
+                ),
+                None => (Vec2::new(500.0, 300.0) + player, Vec2::ZERO),
+            };
+            for (reported, expected) in [(reported, expected), (player, player)] {
+                app.world_mut()
+                    .resource_mut::<AccumulatedMouseMotion>()
+                    .delta = reported;
+                app.update();
+                assert_eq!(
+                    app.world().resource::<AccumulatedMouseMotion>().delta,
+                    expected,
+                    "backing {backing}, scale {scale}, start {start:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Travel left over from before a focus loss must not be subtracted from later motion.
+#[test]
+fn focus_loss_clears_pending_warp_travel_even_while_driven() {
+    let player = Vec2::new(3.0, -2.0);
+    for driven in [false, true] {
+        let (mut app, window) = focus_app();
+        app.world_mut().resource_mut::<WarpMotionCarry>().enabled = true;
+        app.world_mut()
+            .get_mut::<Window>(window)
+            .unwrap()
+            .set_cursor_position(Some(Vec2::new(100.0, 50.0)));
+        app.update();
+        assert_centred_capture(&app, window);
+        assert_eq!(
+            app.world().resource::<WarpMotionCarry>().pending,
+            Some(Vec2::new(540.0, 310.0))
+        );
+        if driven {
+            app.init_resource::<DrivenInput>();
+        }
+
+        for focused in [false, true] {
+            app.world_mut().get_mut::<Window>(window).unwrap().focused = focused;
+            app.update();
+        }
+        app.world_mut()
+            .resource_mut::<AccumulatedMouseMotion>()
+            .delta = player;
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<AccumulatedMouseMotion>().delta,
+            player,
+            "driven {driven}"
+        );
     }
 }
 

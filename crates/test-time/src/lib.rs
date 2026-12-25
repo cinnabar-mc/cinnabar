@@ -15,6 +15,7 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BACKOFF: Duration = Duration::from_millis(20);
 
 /// Polls `condition` with a short backoff until it holds; false if `timeout` passes first.
+#[must_use = "a timed-out wait returns false; assert it, or use `eventually`"]
 pub fn wait_until(timeout: Duration, mut condition: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + timeout;
     let mut backoff = Duration::from_micros(100);

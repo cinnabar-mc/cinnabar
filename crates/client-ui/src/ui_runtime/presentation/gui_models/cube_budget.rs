@@ -87,11 +87,14 @@ fn catalog(sheets: Vec<IconSprite>) -> (RuntimeEntityAssets, RuntimeIconCatalog)
         })
         .collect();
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_block_sheets(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sheets,
             &entries,
             &blocks,
+            &[],
+            &[],
+            &[],
         )
         .unwrap(),
     )

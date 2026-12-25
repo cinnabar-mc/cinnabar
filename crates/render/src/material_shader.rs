@@ -216,6 +216,7 @@ pub(crate) fn source(source: &str) -> String {
         .replace("MODEL_LILY_PAD_FLAG", &format!("{}u", assets::MODEL_TEMPLATE_FLAG_LILY_PAD))
         .replace("MODEL_WORLD_ALIGNED_UV_FLAG", &format!("{}u", assets::MODEL_QUAD_FLAG_WORLD_ALIGNED_UV))
         .replace("MATERIAL_DISABLE_AO_FLAG", &format!("{}u", assets::MATERIAL_FLAG_DISABLE_AO))
+        .replace("MATERIAL_NORMAL_DIMMING_FLAG", &format!("{}u", assets::MATERIAL_FLAG_NORMAL_DIMMING))
         .replace("MATERIAL_DISABLE_FACE_DIMMING_FLAG", &format!("{}u", assets::MATERIAL_FLAG_DISABLE_FACE_DIMMING))
         .replace("MATERIAL_CAULDRON_WATER_FLAG", &format!("{}u", assets::MATERIAL_FLAG_CAULDRON_WATER))
         .replace("CAULDRON_WATER_COLOUR", &format!("vec4<f32>({}) / 255.0", assets::CAULDRON_WATER_COLOUR.map(|c| format!("{c}.0")).join(", ")))

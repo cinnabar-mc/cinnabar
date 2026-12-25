@@ -557,6 +557,9 @@ func (s *Account) PlayFab(ctx context.Context) (*playfab.Client, error) {
 // Closed reports whether shutdown, cancellation or a replaced sign-in ended this runtime.
 func (s *Account) Closed() bool { return s.ctx.Err() != nil }
 
+// Context ends when the account is signed out or shut down, as Close begins.
+func (s *Account) Context() context.Context { return s.ctx }
+
 // Close cancels account operations, waits for those already running, ends the PlayFab session and
 // refuses further calls.
 func (s *Account) Close() error {

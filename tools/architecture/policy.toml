@@ -14,6 +14,8 @@ forbidden_artifacts = [
     "*.bmp",
     "*.mcpack",
     "*.mcworld",
+    "docs/*.csv",
+    "docs/*build-timings.json",
 ]
 
 # The only crates that may reach Bevy or wgpu, directly or through another crate, tests included.
@@ -107,13 +109,6 @@ ending_param = "SessionWorld"
 target = "assets/bedrock-target.json"
 directories = ["assets", "crates/assets/data"]
 exceptions = [
-    { path = "assets/biome-coverage-v1001.json", reason = "registrygen's biome projection test reads the v1001 coverage" },
-    { path = "assets/block-entity-renderers-v1001.json", reason = "blockentitygen's reviewed renderer manifest, not yet migrated" },
-    { path = "assets/vanilla-fallback-source-v1001.json", reason = "provenance of the v1001 inventory the fallback rekey starts from" },
-    { path = "crates/assets/data/biome-registry-v1001.bin", reason = "legacy registry decode and biome projection fixture" },
-    { path = "crates/assets/data/block-entities-v1001.json", reason = "still backs the runtime block entity facts, not yet migrated" },
-    { path = "crates/assets/data/block-item-routes-v1001.json", reason = "registrygen's legacy route fixture" },
-    { path = "crates/assets/data/block-light-registry-v1001.bin", reason = "legacy light registry decode fixture" },
     { path = "crates/assets/data/block-registry-v1001.bin", reason = "fallback rekey input and compiler test registry" },
     { path = "crates/assets/data/gui-cube-lighting-v2193.json", reason = "GUI cube lighting not yet re-extracted for the current target" },
     { path = "crates/assets/data/neutral-actor-materials-v1.json", reason = "the number is the file's schema version" },
@@ -344,7 +339,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "block-overlay"
 path = "crates/block-overlay"
-allowed_dependencies = ["assets", "block-transform", "pack-compile-input", "pack-compiler", "pack-entity-compiler", "pack-json", "pack-runtime", "protocol", "protocol-ids", "render-model", "resource-pack"]
+allowed_dependencies = ["assets", "block-transform", "pack-compile-input", "pack-compiler", "pack-entity-compiler", "pack-json", "pack-runtime", "protocol", "protocol-ids", "resource-pack"]
 forbidden_dependencies = ["asset-compiler", "bevy", "wgpu"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-ui", "client-presentation", "client-world", "render", "bevy", "bevy_*", "wgpu*"]
 test_support_features = ["test-support"]
@@ -448,7 +443,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "client-runtime", "clien
 name = "client-ui"
 path = "crates/client-ui"
 # Extension edges support presentation adapters; render data comes from render-model, never render.
-allowed_dependencies = ["update-manifest", "particles", "cosmetics", "pack-json", "simulation-clock", "actor-animation", "launcher-host", "bridge", "assets", "chunk-pipeline", "client-world", "player-state", "launcher", "inventory", "json-ui", "oreui", "protocol", "render-api", "render-model", "resource-pack", "semantic-input", "ui", "ui-engine", "ui-screens", "mod-ui", "world", "mod-host", "mod-api", "server-experience", "test-time", "protocol-ids"]
+allowed_dependencies = ["particles", "cosmetics", "pack-json", "simulation-clock", "actor-animation", "launcher-host", "bridge", "assets", "chunk-pipeline", "client-world", "player-state", "launcher", "inventory", "json-ui", "oreui", "protocol", "render-api", "render-model", "resource-pack", "semantic-input", "ui", "ui-engine", "ui-screens", "mod-ui", "world", "mod-host", "mod-api", "server-experience", "test-time", "protocol-ids"]
 forbidden_dependencies = ["asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-session", "render"]
 forbidden_production_transitive_dependencies = ["chunk-pipeline", "meshing", "far-terrain"]
@@ -475,7 +470,7 @@ test_support_features = ["test-support"]
 [[crates]]
 name = "client-audio"
 path = "crates/client-audio"
-allowed_dependencies = ["pack-json", "simulation-clock", "actor-animation", "assets", "chunk-pipeline", "client-ui", "client-world", "inventory", "particles", "player-state", "protocol", "resource-pack", "server-experience", "session-scope", "sim", "world", "test-time", "protocol-ids"]
+allowed_dependencies = ["pack-json", "simulation-clock", "actor-animation", "assets", "chunk-pipeline", "client-ui", "client-world", "inventory", "particles", "player-state", "protocol", "resource-pack", "server-experience", "sim", "world", "test-time", "protocol-ids"]
 forbidden_dependencies = ["asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler", "client-presentation", "render"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-session", "acceptance", "client-presentation", "render", "asset-compiler"]
 test_support_features = ["test-support"]
@@ -491,15 +486,14 @@ forbidden_transitive_dependencies = ["reqwest", "tokio", "hyper*"]
 [[crates]]
 name = "diagnostics"
 path = "crates/diagnostics"
-allowed_dependencies = ["assets", "chunk-pipeline", "crash-report", "libc", "meshing", "render-model", "rustix", "test-time", "windows-sys", "world"]
+allowed_dependencies = ["assets", "crash-report", "libc", "meshing", "render-model", "rustix", "test-time", "windows-sys", "world"]
 forbidden_dependencies = ["protocol"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "gameplay", "client-session", "acceptance", "client-presentation", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler", "render"]
 
 [[crates]]
 name = "acceptance"
 path = "crates/acceptance"
-test_support_features = ["test-support"]
-allowed_dependencies = ["client-audio", "chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "render-model", "semantic-input", "world"]
+allowed_dependencies = ["chunk-pipeline", "client-presentation", "client-world", "diagnostics", "protocol", "render-scene", "world"]
 forbidden_transitive_dependencies = ["render", "app", "cinnabar", "gameplay", "client-session", "asset-compiler", "pack-compiler", "pack-compile-input", "pack-entity-compiler", "pack-font-compiler"]
 
 [[crates]]
@@ -588,11 +582,11 @@ forbidden_dependencies = ["asset-compiler"]
 # Also reject game-state edges hidden behind another local crate or test dependency.
 forbidden_transitive_dependencies = ["client-world", "chunk-pipeline", "protocol"]
 
-# The native render-mode setting, shader-pack host and authored Enhanced maps; only the client composes it.
+# The native render-mode setting and shader-pack host; only the client composes it.
 [[crates]]
 name = "render-mode"
 path = "crates/render-mode"
-allowed_dependencies = ["assets", "client-presentation", "client-shell", "client-state", "client-ui", "launcher", "launcher-host", "pack-compiler", "player-state", "render", "render-model", "render-scene", "shaderpack", "test-alloc", "test-time", "ui"]
+allowed_dependencies = ["client-presentation", "client-shell", "client-state", "client-ui", "launcher", "launcher-host", "player-state", "render", "render-scene", "shaderpack", "test-alloc", "test-time", "ui"]
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "client-runtime", "client-interaction", "client-extensions", "client-audio"]
 
@@ -600,7 +594,7 @@ forbidden_transitive_dependencies = ["app", "cinnabar", "asset-compiler", "clien
 [[crates]]
 name = "client-packs"
 path = "crates/client-packs"
-allowed_dependencies = ["actor-animation", "assets", "block-overlay", "block-transform", "bridge", "chunk-pipeline", "client-audio", "client-presentation", "client-runtime", "client-session", "client-state", "client-ui", "client-world", "gameplay", "inventory", "json-ui", "launcher", "launcher-host", "meshing", "pack-compile-input", "pack-entity-compiler", "pack-runtime", "particles", "player-state", "protocol", "render-model", "render-scene", "resource-pack", "semantic-input", "server-experience", "simulation-clock", "test-time", "ui", "ui-engine", "ui-screens"]
+allowed_dependencies = ["actor-animation", "assets", "block-overlay", "block-transform", "bridge", "chunk-pipeline", "client-audio", "client-presentation", "client-runtime", "client-session", "client-state", "client-ui", "client-world", "gameplay", "inventory", "json-ui", "launcher", "launcher-host", "meshing", "pack-compile-input", "pack-entity-compiler", "pack-runtime", "particles", "player-state", "protocol", "render-model", "render-scene", "resource-pack", "semantic-input", "server-experience", "simulation-clock", "test-time", "ui", "ui-engine"]
 forbidden_dependencies = ["asset-compiler"]
 forbidden_transitive_dependencies = ["app", "cinnabar", "client-shell", "client-interaction", "client-extensions", "asset-compiler"]
 test_support_features = ["test-support"]
@@ -850,165 +844,39 @@ forbidden_dependencies = ["asset-compiler"]
 
 [[markers]]
 literal = "CINNABAR_ACCEPTANCE_RUNTIME_METADATA"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_CAMERA_COMMITTED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_FORCED_FULL_VIEW_REMESH_SETTLED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
 
 [[markers]]
 literal = "CINNABAR_FAST_TRANSFER_ACTION"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "scripts/acceptance/FastTransferWitnessValidation.ps1"
-
-[[markers]]
-literal = "CINNABAR_GALLERY_ANCHOR_READY"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_MODEL_WITNESS_COMPLETE"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVE_PLAYER_INGRESS"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
 
 [[markers]]
 literal = "CINNABAR_MUTATION_COORDINATE"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Orchestration/Execute.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_EVENT"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_CHUNK_PUBLICATION"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Load.ps1"
-
-[[markers]]
-literal = "CINNABAR_CHUNK_PUBLICATION_TIMING"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/FastTransferWitnessValidation.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_FRAME"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_IDENTITY"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
 
 [[markers]]
 literal = "CINNABAR_NETWORK_PUMP_TERMINAL"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/client-session/src/session.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_TERMINAL"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_MOVEMENT_VIOLATION"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/MovementEvidence.ps1"
-
-[[markers]]
-literal = "CINNABAR_TARGET_MUTATION_ARMED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
-
-[[markers]]
-literal = "CINNABAR_TELEPORT_SETTLED"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Proofs.ps1"
 
 [[markers]]
 literal = "CINNABAR_TRANSPARENT_SORT_COMMITTED"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_TRANSPARENT_WITNESS_COMPLETE"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
-
-[[markers]]
-literal = "CINNABAR_WORLD_PUBLICATION_SNAPSHOT"
-kind = "parsed"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Markers.ps1"
 
 [[markers]]
 literal = "CINNABAR_WORLD_READY"
-kind = "parsed"
+kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "scripts/acceptance/Resources.ps1"
 
 [[markers]]
 literal = "CINNABAR_ASSETS"
 kind = "environment_variable"
 producer = "crates/assets/src/carriers/startup/markers.rs"
 consumer = "crates/assets/src/carriers/startup.rs"
-
-[[markers]]
-literal = "CINNABAR_USE_ON_IDENTITY_EVIDENCE"
-kind = "environment_variable"
-producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "crates/client-ui/src/ui_runtime/use_on_identity_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_AUDIO_WIRE_EVIDENCE"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/audio_wire.rs"
-
-[[markers]]
-literal = "CINNABAR_FORM_SHAPE_PROBE"
-kind = "environment_variable"
-producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "crates/client-ui/src/ui_runtime/forms/shape_probe.rs"
-
-[[markers]]
-literal = "CINNABAR_CRAFT_OBSERVATION"
-kind = "environment_variable"
-producer = "crates/client-ui/src/diagnostic_markers.rs"
-consumer = "crates/client-ui/src/ui_runtime/crafting_observation.rs"
 
 [[markers]]
 literal = "CINNABAR_LOG"
@@ -1056,51 +924,10 @@ consumer = "crates/client-interaction/src/movement.rs"
 literal = "CINNABAR_BUILD_COMMIT"
 kind = "environment_variable"
 producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_SOURCE_DIRTY"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_RUN_ID"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_ENDPOINT"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_CORE_SHA256"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_CORE_PROCESS_ID"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_BRIDGE_ENDPOINT"
-kind = "environment_variable"
-producer = "crates/diagnostics/src/markers.rs"
-consumer = "crates/acceptance/src/movement_evidence.rs"
+consumer = "crates/diagnostics/src/session.rs"
 
 [[markers]]
 literal = "CINNABAR_ERROR_COUNTERS"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_FAST_TRANSFER_PACKET_TRACE"
 kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
 
@@ -1130,34 +957,9 @@ kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
 
 [[markers]]
-literal = "CINNABAR_TELEPORT_COHORT"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_TELEPORT_GLOBAL_STAGE_DIAGNOSTIC"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_TRANSPARENT_WITNESS_INCOMPLETE"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_TRANSPARENT_WITNESS_STAGE"
-kind = "log_only"
-producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
 literal = "CINNABAR_VISIBILITY_SNAPSHOT"
 kind = "log_only"
 producer = "crates/diagnostics/src/markers.rs"
-
-[[markers]]
-literal = "CINNABAR_ACCEPTANCE_TEST_LIBRARY_ONLY"
-kind = "harness_only"
-producer = "scripts/acceptance.ps1"
 
 [[markers]]
 literal = "CINNABAR_PACKET_CAPTURE"
@@ -1309,7 +1111,7 @@ forbidden_crate_modules = ["app", "runtime", "movement", "asset_startup"]
 [[module_boundaries]]
 path = "crates/gameplay/src"
 forbidden_modules = ["cinnabar", "bevy", "render", "client_ui", "client_session", "chunk_pipeline", "UiRuntime", "NetworkHandle"]
-forbidden_crate_modules = ["app", "runtime", "camera", "server_camera", "local_player", "semantic_controls", "settings_runtime", "acceptance", "audio", "session_audio", "presentation", "ui_runtime", "menu"]
+forbidden_crate_modules = ["app", "runtime", "camera", "server_camera", "local_player", "semantic_controls", "settings_runtime", "acceptance", "audio", "presentation", "ui_runtime", "menu"]
 forbidden_owned_types = ["InventorySession", "PlayerInventoryLedger", "LocalPlayerFacts", "PlayerState", "ChunkStore", "ActorStore", "WorldAuthority"]
 
 # This is sim::PlayerState (predicted position/velocity), not inventory/player authority.
@@ -1321,7 +1123,7 @@ owned_type = "PlayerState"
 [[module_boundaries]]
 path = "crates/client-session/src"
 forbidden_modules = ["pack_compiler", "pack_compile_input", "pack_entity_compiler", "pack_font_compiler", "pack_runtime", "cinnabar", "bevy", "render", "client_ui", "gameplay", "chunk_pipeline", "UiRuntime", "MovementTicker"]
-forbidden_crate_modules = ["app", "runtime", "movement", "camera", "local_player", "acceptance", "audio", "session_audio", "presentation", "ui_runtime", "menu"]
+forbidden_crate_modules = ["app", "runtime", "movement", "camera", "local_player", "acceptance", "audio", "presentation", "ui_runtime", "menu"]
 forbidden_owned_types = ["InventorySession", "PlayerInventoryLedger", "LocalPlayerFacts", "PlayerState", "ChunkStore", "ActorStore", "WorldAuthority"]
 
 [[module_boundaries]]
@@ -1385,7 +1187,6 @@ clock_free_crates = [
     "crates/world",
 ]
 sleep_exceptions = [
-    { path = "crates/client-ui/src/ui_runtime/presentation/forms/test_support.rs", reason = "warm snapshot frames give background menu artwork time to load; no ready signal" },
     { path = "crates/client-ui/src/ui_runtime/presentation/forms/menu_latency.rs", reason = "paces idle frames before measuring menu navigation latency" },
     { path = "crates/client-session/src/session/network_latency_bench.rs", reason = "paces movement packets at the simulation tick rate for a latency benchmark" },
     { path = "crates/server-experience/src/cache.rs", reason = "delays lease release and cancellation to exercise a pending cache replacement" },
@@ -1905,36 +1706,6 @@ reason = "JSON-UI renderer property key, not an actor identity."
 path = "crates/client-ui/src/ui_runtime/presentation/player_preview/controller.rs"
 literal = "rotation"
 reason = "JSON-UI renderer property key, not an actor identity."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "helmet"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "chestplate"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "leggings"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/presentation/publish/container.rs"
-literal = "boots"
-reason = "Empty-slot texture naming vocabulary in the JSON-UI item artwork contract."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/use_on_identity_evidence.rs"
-literal = "minecraft:stone"
-reason = "Opt-in acceptance fixture names the pinned stone target and its explicit diagnostic selector."
-
-[[identifier_literal_exceptions]]
-path = "crates/client-ui/src/ui_runtime/use_on_identity_evidence.rs"
-literal = "stone"
-reason = "Opt-in acceptance fixture names the pinned stone target and its explicit diagnostic selector."
 
 [[identifier_literal_exceptions]]
 path = "crates/experience-runtime/src/callback.rs"

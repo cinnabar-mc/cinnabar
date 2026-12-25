@@ -6,8 +6,6 @@
 mod scene_policy;
 pub mod tooltip;
 
-pub(crate) mod masks;
-
 use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
@@ -105,7 +103,7 @@ pub struct FormEngine {
 pub enum ImageUpdate {
     /// No image readiness or dimensions changed.
     None,
-    /// Artwork or masks settled without changing layout inputs.
+    /// Artwork settled without changing layout inputs.
     Readiness,
     /// Image dimensions or source metadata changed, including during the previous paint.
     Metadata,
@@ -269,7 +267,7 @@ impl FormEngine {
     }
 
     /// Everything paints resolve textures from, as a value that changes whenever any of it does:
-    /// residency, finished decodes, original sheets, outlines and the installed atlas.
+    /// residency, finished decodes, original sheets and the installed atlas.
     pub fn texture_stamp(&self) -> TextureStamp {
         TextureStamp(self.textures.revision(&self.textures.lock()))
     }
@@ -328,7 +326,8 @@ impl FormEngine {
         self.catalog = catalog;
         self.cache = None;
         self.form_paint.forget();
-        self.form_templates = json_ui::FormTemplates::default();
+        self.form_templates =
+            crate::prepared::take_forms(&self.catalog, &self.form_context).unwrap_or_default();
         self.screens = screen_cache::ScreenCache::default();
         *self
             .dependencies
@@ -421,7 +420,6 @@ impl FormEngine {
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let dpi_scale = frame.metrics.dpi_scale.get();
         let text = frame.language;
-        let texture_metadata = self.textures.metadata_revision();
         render_with(self.art(), frame, art, |env, root| {
             let key = screen_cache::ScreenKey {
                 reference,
@@ -433,7 +431,7 @@ impl FormEngine {
                 px,
                 dpi_scale,
                 text,
-                texture_metadata,
+                texture_metadata: env.textures.metadata_revision(),
             };
             self.screens.render(key, env, self.registry)
         })
@@ -497,7 +495,6 @@ impl ScreenArt<'_> {
 /// Turns draw nodes into retained UI nodes, opening a clip group per clip change to keep
 /// order; custom renderers draw through it.
 pub struct Canvas<'a> {
-    prepared: masks::PreparedRasters,
     edit: Option<host_edit::Target<'a>>,
     textures: Textures<'a>,
     solid_page: u16,
@@ -554,6 +551,11 @@ impl<'a> Canvas<'a> {
     /// The current clip group's bounds.
     pub fn clip(&self) -> Option<[f32; 4]> {
         self.clip.map(|(bounds, _)| bounds)
+    }
+
+    /// The id the next painted node takes; ids only grow while a frame paints.
+    pub fn next_id(&self) -> u32 {
+        *self.next
     }
 
     /// The pointer in virtual px, when the caller tracks one.

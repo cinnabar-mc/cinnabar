@@ -12,7 +12,8 @@ fn personal_craft_takes_planks_with_named_empty_registry_data() {
     let mut ledger = ledger(PERSONAL_INVENTORY_WINDOW_TYPE);
     let entries =
         [("minecraft:oak_log", LOG), ("minecraft:oak_planks", PLANKS)].map(|(identifier, id)| {
-            named_empty_item_registry(identifier, i16::try_from(id).unwrap()).entries[0].clone()
+            named_empty_item_registry(identifier, i16::try_from(id).unwrap(), false).entries[0]
+                .clone()
         });
     ledger.apply_registry(&ItemRegistryEvent {
         entries: Arc::from(entries),

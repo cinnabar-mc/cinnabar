@@ -85,6 +85,7 @@ impl AttachableState {
             axis_scale: scale.map_or([1.0; 3], |s| [s[1], s[2], s[3]]),
             bones: &state.bones,
             layer_skeletons: &state.layer_skeletons,
+            bound: &self.bound,
         })
     }
 }

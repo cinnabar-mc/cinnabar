@@ -1,6 +1,6 @@
 # Client registry generation
 
-The active protocol-2225 generator reads the palette, per-state collision boxes,
+The active protocol-2259 generator reads the palette, per-state collision boxes,
 light, friction and hardness from `protocolgen/generated/data`. Update its Go
 module pin to update those facts. Generation rejects a different game target,
 missing states or mismatched names. Registry and property catalogs must come
@@ -12,8 +12,8 @@ owns crossed-plane routes that older carriers did not record. The generator
 writes those families, and historical carrier admission uses the same catalog.
 The pack compiler consumes the recorded family without repairing it by name. The reviewed protocol-1001 block carrier is
 still the rendering-policy baseline. Its inherited collision and light facts
-are replaced by exact state lookups in the shared catalog. Historical
-protocol-1001 generation remains available for reproducing that baseline.
+are replaced by exact state lookups in the shared catalog. That baseline is
+frozen: no tool regenerates it.
 
 Run from the repository root:
 
@@ -31,7 +31,7 @@ sidecars and projection manifests in the selected directory, then compares their
 exact bytes with the committed outputs. CI runs the same check through the
 asset compiler's integration suite. The existing Go generation flags delegate
 the active passes to Rust, preserving callers that use explicit output paths.
-Historical encoders and the independent projection fixtures remain available.
+The Go tests keep independent block and movement projections as oracles.
 
 The block carrier also records `BlockTraits` and `SurvivalRule`. Ordered selectors
 in `registry-policy.json` own model families and native membership rules. The

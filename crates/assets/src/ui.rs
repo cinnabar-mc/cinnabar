@@ -27,7 +27,6 @@ pub const TOUCH_UTILITIES_ICON: (&str, &[u8]) = (
     "textures/ui/cinnabar_touch_utilities",
     include_bytes!("../../../assets/touch/cinnabar_touch_utilities.png"),
 );
-pub const SPLASH_RESOURCE_PATH: &str = "splashes.json";
 pub const MAX_UI_ATLAS_PAGES: usize = 16;
 /// Bound on an atlas page's width and height in pixels.
 pub const MAX_UI_ATLAS_SIDE: u32 = 4096;

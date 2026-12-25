@@ -246,8 +246,9 @@ pub const MOUSE_SENSITIVITY_OPTION: SettingDefinition =
 /// Lowest selectable frame-rate cap, in frames per second.
 pub const MIN_FIXED_FRAME_RATE: i32 = 1;
 /// Highest selectable frame-rate cap, in frames per second.
-pub const MAX_FIXED_FRAME_RATE: i32 = 240;
-/// Unlimited follows the numeric caps on the frame-rate slider.
+pub const MAX_FIXED_FRAME_RATE: i32 = 480;
+/// Unlimited follows the numeric caps on the frame-rate slider. Settings files store this number,
+/// so moving it needs a schema migration.
 pub const FRAME_RATE_UNLIMITED: i32 = MAX_FIXED_FRAME_RATE + 1;
 
 /// Supplies the common persisted fields; the registry adds section and reset membership.

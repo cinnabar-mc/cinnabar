@@ -641,7 +641,7 @@ impl ActorAnimationStore {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 mod orb_tests;

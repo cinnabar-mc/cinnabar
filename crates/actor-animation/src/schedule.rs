@@ -426,8 +426,14 @@ impl TickJob<'_> {
         } else {
             Some(catalogs.vanilla.0)
         };
+        // The local rig also poses its menu and paper doll models.
+        let evaluations = if catalogs.exempt == Some(self.actor.runtime_id()) {
+            3
+        } else {
+            1
+        };
         assets.map_or(MAX_MOLANG_OPS_PER_ACTOR_TICK, |assets| {
-            molang_tick_budget(assets, self.state.rig_binding)
+            evaluations_budget(assets, self.state.rig_binding, evaluations)
         })
     }
 }
@@ -713,9 +719,10 @@ fn evaluate_job(
     }) else {
         unreachable!("an evaluating rig's catalog was present when it was scheduled");
     };
+    let actor_left = job.molang_budget(catalogs);
     let (state, actor, context) = (&mut *job.state, job.actor, &job.context);
     let mut budget = EvalBudget {
-        actor_left: molang_tick_budget(assets, state.rig_binding),
+        actor_left,
         world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
         used: 0,

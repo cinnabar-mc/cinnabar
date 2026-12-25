@@ -132,7 +132,7 @@ pub(crate) fn arbitrate_gameplay_input_mode(
                 player,
                 Some(&ui_res.0),
                 menu_res,
-                presentation.as_deref().map(|p| &p.0),
+                presentation.as_deref().map(|p| &*p.0),
             );
             !absorbed
                 && !ui_res.ui_focused(player)
