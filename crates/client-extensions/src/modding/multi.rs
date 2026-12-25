@@ -69,7 +69,7 @@ struct SetEntry {
     component: Option<PathBuf>,
     #[serde(default)]
     package: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     grants: ModGrants,
 }
 
@@ -676,7 +676,7 @@ pub struct FrameInput<'a> {
     pub chat: &'a [mod_host::ObservedChatMessage],
     /// Clicked chat-action spans, reported only to [`ModHosts::chat_action_owner`].
     pub chat_events: &'a [ControlEvent],
-    /// Camera, relayed position and use-control facts; each import checks its own grant.
+    /// Camera and use-control facts; each import checks its own grant.
     pub gameplay_facts: mod_host::GameplayFacts,
 }
 

@@ -199,6 +199,39 @@ fn set_files_keep_order_and_per_mod_grants() {
 }
 
 #[test]
+fn set_files_with_a_retired_grant_keep_their_mods_and_other_grants() {
+    let directory = tempfile::tempdir().unwrap();
+    let set = directory.path().join("mods.json");
+    let camera = directory.path().join("camera.wasm");
+    let package = directory.path().join("package");
+    let write = |package_grants: serde_json::Value| {
+        let mods = serde_json::json!({"version":1,"mods":[
+            {"component":camera,"grants":{"camera":true,"packet_delay":true}},
+            {"package":package,"grants":package_grants},
+        ]});
+        std::fs::write(&set, mods.to_string()).unwrap();
+    };
+    write(serde_json::json!({"packet_delay":false,"commands":["ability"]}));
+    let camera_only = ModGrants {
+        camera: true,
+        ..Default::default()
+    };
+    let commands_only = ModGrants {
+        commands: vec!["ability".into()],
+        ..Default::default()
+    };
+    assert_eq!(
+        read_set(&set).unwrap(),
+        [
+            (ModSource::Component(camera.clone()), camera_only),
+            (ModSource::Package(package.clone()), commands_only),
+        ]
+    );
+    write(serde_json::json!({"packet_delay":true,"not_a_grant":true}));
+    assert!(read_set(&set).unwrap_err().contains("not_a_grant"));
+}
+
+#[test]
 fn set_entries_name_one_component_or_one_package() {
     let directory = tempfile::tempdir().unwrap();
     let set = directory.path().join("mods.json");
