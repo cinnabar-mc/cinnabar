@@ -650,6 +650,7 @@ fn settings_sliders_reach_both_limits_and_choose_the_nearest_stop() {
         ("video_forced_index", "gamma"),
         ("video_forced_index", "nametag_background_opacity"),
         ("video_forced_index", "field_of_view"),
+        ("video_forced_index", "max_framerate"),
         (
             "keyboard_and_mouse_forced_index",
             "keyboard_mouse_sensitivity",
@@ -1034,5 +1035,39 @@ fn video_render_resolution_slider_edits_every_integer_percentage() {
                     if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == caption
             )), "the slider must display the selected percentage");
         }
+    }
+}
+
+/// The caption beside the frame-rate slider names its highest cap, then Unlimited.
+#[test]
+fn max_framerate_slider_captions_the_top_cap_and_unlimited() {
+    use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SettingId};
+    let index = SettingId::MaxFramerate.index();
+    let size = [1280.0, 720.0];
+    let mut view = settings_view("video_forced_index");
+    let offsets = centered_option(&view, index, size);
+    for (value, caption) in [
+        (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
+        (FRAME_RATE_UNLIMITED, "Unlimited".to_owned()),
+    ] {
+        Arc::make_mut(&mut view.settings_options).set(index, value);
+        let (_, _, nodes) = super::review_tests::paint(offsets.clone(), |canvas| {
+            settings::draw(
+                canvas,
+                &view,
+                size,
+                &|_| None,
+                None,
+                &mut Default::default(),
+            )
+            .unwrap();
+        });
+        assert!(
+            nodes.iter().any(|node| matches!(node.visual(),
+                ui::UiVisual::Text { layout, .. }
+                    if layout.glyphs().iter().map(|glyph| glyph.codepoint).collect::<String>() == caption
+            )),
+            "{caption}"
+        );
     }
 }

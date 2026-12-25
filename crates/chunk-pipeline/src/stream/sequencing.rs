@@ -52,7 +52,6 @@ impl WorldStream {
         let now = Instant::now();
         for key in changed {
             self.reconcile_block_crack_column(key.chunk());
-            self.refresh_block_entity_visuals_for_sub_chunk(key);
             self.sync_resident(key);
             if mesh_neutral.contains(&key) {
                 self.mark_mesh_neutral_block_change(key);
@@ -174,7 +173,6 @@ impl WorldStream {
                 for air in air_keys {
                     self.record_known_air(air);
                 }
-                self.refresh_block_entity_visuals_for_chunk(key);
                 let now = Instant::now();
                 let preexpanded_dirty = applied.dirty;
                 let mut changed_sources = applied.changed.into_iter().collect::<BTreeSet<_>>();
@@ -302,17 +300,14 @@ impl WorldStream {
                                 .block_entity(key)
                                 .is_some_and(|previous| previous.cell_overlays().is_some());
                         match self.authority.commit_block_entity_update(key, nbt) {
-                            Ok(true) => {
-                                self.refresh_block_entity_visual(key);
-                                if remesh {
-                                    self.mark_dirty_exact_with_priority(
-                                        key.sub_chunk(),
-                                        Instant::now(),
-                                        true,
-                                    );
-                                }
+                            Ok(true) if remesh => {
+                                self.mark_dirty_exact_with_priority(
+                                    key.sub_chunk(),
+                                    Instant::now(),
+                                    true,
+                                );
                             }
-                            Ok(false) => {}
+                            Ok(_) => {}
                             Err(_) => {
                                 self.stats.decode_errors =
                                     self.stats.decode_errors.saturating_add(1);
@@ -459,7 +454,6 @@ impl WorldStream {
                 .saturating_add(1);
         }
         if committed {
-            self.refresh_block_entity_visuals_for_sub_chunk(key);
             self.reconcile_block_crack_column(key.chunk());
         }
         if completed {
@@ -568,7 +562,6 @@ impl WorldStream {
                 self.clear_block_events();
                 self.evict_all_resident();
                 self.reset_far_terrain_dimension();
-                self.block_entity_visuals.clear();
                 self.mesh_inputs.biome_records = None;
                 let resolved = self.authority.commit_dimension_change(sequence, change);
                 self.retention.local_player_chunk = None;
@@ -699,7 +692,6 @@ impl WorldStream {
             self.record_normalization_error(NormalizationErrorReason::BlockMutationFailure);
             return;
         }
-        self.refresh_block_entity_visuals_for_chunk(key);
         self.enqueue_request(key, range.base_sub_chunk_y, count, sequence);
         if has_authoritative_upper_air {
             let first_air_y = range
@@ -725,9 +717,6 @@ impl WorldStream {
                 let removed = removed.is_some();
                 let became_known = self.record_known_air(air);
                 self.diagnose_request_air_commit(air);
-                if removed {
-                    self.refresh_block_entity_visuals_for_sub_chunk(air);
-                }
                 if removed || became_known {
                     changed.insert(air);
                 }

@@ -156,6 +156,7 @@ fn lobby_replay_on_native_gpu() {
     let mut atlas = client_ui::ui_runtime::presentation::nametag_atlas::NametagAtlas::default();
     let mut clock = Instant::now();
     let mut next = 0;
+    let mut complete_actors = false;
     for frame in 0..120 {
         let due = rest.len() * (frame + 1) / 120;
         {
@@ -225,6 +226,7 @@ fn lobby_replay_on_native_gpu() {
             .resource::<RenderDevice>()
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
+        complete_actors |= render::publication_actor_frame_complete(&app);
     }
     let cache = app.sub_app(RenderApp).world().resource::<PipelineCache>();
     for pipeline in cache.pipelines() {
@@ -233,9 +235,7 @@ fn lobby_replay_on_native_gpu() {
         }
     }
     assert!(
-        !app.world()
-            .resource::<render_scene::ActorPresentationGate>()
-            .drain()
-            .is_empty()
+        complete_actors,
+        "one frame must draw every prepared actor and complete on the GPU"
     );
 }

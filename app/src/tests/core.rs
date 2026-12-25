@@ -34,66 +34,6 @@ fn remote_actor_clock_is_twenty_hertz_and_exposes_frame_fraction() {
 }
 
 #[test]
-fn actor_render_source_uses_only_remote_actor_pose_and_roster_skin() {
-    let skin = PlayerSkin::Standard(StandardSkin {
-        geometry: None,
-        cape: None,
-        width: 64,
-        height: 64,
-        rgba8: vec![23; 64 * 64 * 4].into(),
-    });
-    let mut actor = actor_snapshot(protocol::ActorSpawnEvent {
-        dimension: 0,
-        unique_id: 9,
-        runtime_id: 77,
-        kind: ActorKind::Player {
-            uuid: [7; 16],
-            username: "remote".into(),
-        },
-        position: [10.0, 64.0, -3.0],
-        velocity: [0.0; 3],
-        pitch: 15.0,
-        yaw: 45.0,
-        head_yaw: 60.0,
-        body_yaw: 45.0,
-        held_item: Default::default(),
-        metadata: Arc::from([]),
-        attributes: Arc::from([]),
-        properties: Arc::from([]),
-        links: Arc::from([]),
-    });
-    actor.spawn_revision = 19;
-    actor.movement_revision = 23;
-    actor.on_ground = Some(true);
-    actor.previous_pose = client_world::ActorPose {
-        y_origin: Default::default(),
-        position: [8.0, 64.0, -3.0],
-        pitch: 10.0,
-        yaw: 40.0,
-        head_yaw: 55.0,
-    };
-    let profile = client_world::PlayerProfile {
-        unique_id: 9,
-        username: "remote".into(),
-        verified: true,
-        xuid: "".into(),
-        skin,
-    };
-
-    let source = actor_render_source(&actor, Some(&profile));
-    assert_eq!(source.runtime_id, 77);
-    assert_eq!(source.unique_id, 9);
-    assert_eq!(source.spawn_revision, actor.render_spawn_revision);
-    assert_eq!(source.movement_revision, 23);
-    assert_eq!(source.previous_position, [8.0, 64.0, -3.0]);
-    assert_eq!(source.previous_yaw_degrees, 40.0);
-    assert_eq!(source.position, [10.0, 64.0, -3.0]);
-    assert_eq!(source.yaw_degrees, 45.0);
-    assert_eq!(source.head_yaw_degrees, 60.0);
-    assert_eq!(source.skin.unwrap().rgba8.as_ref(), &[23; 64 * 64 * 4]);
-}
-
-#[test]
 fn app_exit_arms_bounded_shutdown_with_the_requested_exit_code() {
     let (terminated, termination) = mpsc::channel();
     let watchdog = ShutdownWatchdog::new(Duration::from_millis(10), move |code| {

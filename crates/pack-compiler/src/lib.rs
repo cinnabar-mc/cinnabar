@@ -12,7 +12,6 @@ mod biome;
 pub mod block_geometry;
 mod compiler;
 mod hud;
-mod hud_extras;
 mod lang;
 mod oreui_icons;
 mod particle;
@@ -34,7 +33,6 @@ pub use audio_bank::{
 pub use biome::compile_biome_assets;
 pub use compiler::{compile_pack, compile_pack_with_biomes, compile_pack_with_material_keys};
 pub use hud::{CompiledHudCarrier, HudCompileError, HudCompileReport, compile_hud_assets};
-pub use hud_extras::compile_hud_extras_to_file;
 pub use lang::{
     CompiledLangCarrier, LangCompileError, LangCompileReport, compile_lang_assets,
     compile_language, vanilla_language_codes,

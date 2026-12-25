@@ -198,10 +198,10 @@ pub use icon::{
     encode_icon_catalog_with_gui_cube_sheets, spawn_egg_atlas,
 };
 pub use item::{
-    BlockVisualId, ItemActionPhase, ItemDisplayScalar, ItemDisplayTransform, ItemIconRef,
-    ItemStackIdentity, ItemStackIdentityError, ItemTextureReference, ItemVisualAlias,
-    ItemVisualDefinition, ItemVisualDefinitionRoute, ItemVisualId, ItemVisualKey, ItemVisualRoute,
-    MAX_BLOCK_VISUALS, MAX_ITEM_IDENTIFIER_BYTES, MAX_ITEM_VISUAL_ALIASES, MAX_ITEM_VISUALS,
+    BlockVisualId, ItemDisplayScalar, ItemDisplayTransform, ItemIconRef, ItemStackIdentity,
+    ItemStackIdentityError, ItemTextureReference, ItemVisualAlias, ItemVisualDefinition,
+    ItemVisualDefinitionRoute, ItemVisualId, ItemVisualKey, ItemVisualRoute, MAX_BLOCK_VISUALS,
+    MAX_ITEM_IDENTIFIER_BYTES, MAX_ITEM_VISUAL_ALIASES, MAX_ITEM_VISUALS,
 };
 pub use lang::{
     LangCatalogError, LangEntry, MAX_LANG_CARRIER_BYTES, MAX_LANG_ENTRIES, MAX_LANG_KEY_BYTES,

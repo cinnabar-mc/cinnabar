@@ -1,5 +1,4 @@
 use super::*;
-use render_scene::ActorDrawFrame;
 
 /// Camera identity and settings used to select actor render phases.
 type ActorQueueView = (
@@ -14,13 +13,12 @@ type ActorQueueView = (
 #[derive(SystemParam)]
 pub(super) struct QueueActorParams<'w, 's> {
     pipeline: Res<'w, ActorPipeline>,
-    gpu: ResMut<'w, ActorGpu>,
+    gpu: Res<'w, ActorGpu>,
     phases: ResMut<'w, ViewBinnedRenderPhases<Opaque3d>>,
     draw_functions: Res<'w, DrawFunctions<Opaque3d>>,
     transparent_phases: ResMut<'w, ViewSortedRenderPhases<Transparent3d>>,
     transparent_functions: Res<'w, DrawFunctions<Transparent3d>>,
     views: Query<'w, 's, ActorQueueView>,
-    draw_tracker: Res<'w, ActorDrawTracker>,
 }
 
 /// Phase distance of closing masks: before every drawn distance, so water and other transparency
@@ -39,18 +37,7 @@ fn distance(span: &crate::actor::gpu::ActorDrawSpan, distance: f32) -> f32 {
     }
 }
 
-pub(super) fn queue_actors(
-    mut params: QueueActorParams<'_, '_>,
-
-    mut next_draw_generation: Local<u64>,
-) {
-    params.draw_tracker.clear();
-    params.gpu.queued_draw = None;
-    #[cfg(test)]
-    params
-        .gpu
-        .executed_instances
-        .store(0, std::sync::atomic::Ordering::Relaxed);
+pub(super) fn queue_actors(mut params: QueueActorParams<'_, '_>) {
     if params.gpu.instance_count == 0 {
         return;
     }
@@ -59,8 +46,6 @@ pub(super) fn queue_actors(
         .transparent_functions
         .read()
         .id::<DrawTransparentActorCommands>();
-    let mut queued = false;
-    let mut intended_view = None;
     for (view_entity, main_entity, view, extracted_camera, msaa, _pack_view) in &params.views {
         let Some(phase) = params.phases.get_mut(&view.retained_view_entity) else {
             continue;
@@ -74,7 +59,6 @@ pub(super) fn queue_actors(
             continue;
         };
 
-        let mut view_queued = false;
         if params
             .gpu
             .spans
@@ -96,7 +80,6 @@ pub(super) fn queue_actors(
                 InputUniformIndex::default(),
                 BinnedRenderPhaseType::NonMesh,
             );
-            view_queued = true;
         }
         if let Some(transparent) = params
             .transparent_phases
@@ -138,34 +121,8 @@ pub(super) fn queue_actors(
                         indexed: false,
                     },
                 );
-                view_queued = true;
             }
         }
-        if !view_queued {
-            continue;
-        }
-        queued = true;
-        intended_view = Some(intended_view.map_or(view_entity.to_bits(), |current: u64| {
-            current.min(view_entity.to_bits())
-        }));
-    }
-    if queued {
-        let Some(draw_generation) = next_draw_generation.checked_add(1) else {
-            return;
-        };
-        *next_draw_generation = draw_generation;
-        params.gpu.queued_draw = params.draw_tracker.begin(
-            ActorDrawFrame {
-                artwork_identity: params.gpu.artwork_identity,
-                skin_revision: params.gpu.skin_revision,
-                geometry_revision: params.gpu.geometry_revision,
-                frame_generation: params.gpu.frame_generation,
-                draw_generation,
-                manifest: std::sync::Arc::clone(&params.gpu.main_manifest),
-            },
-            intended_view.expect("queued view exists"),
-            &params.gpu.spans,
-        );
     }
 }
 
@@ -277,19 +234,6 @@ impl ActorGpu {
                     .is_some_and(crate::shaderpack::actors::instance_supported)
             })
     }
-
-    /// Captures a queued receipt identity only while every prepared revision and manifest match.
-    /// A mismatch disables acknowledgement; commands must still encode their ordinary draws.
-    pub(super) fn draw_batch(&self, view: u64) -> Option<ActorDrawBatch> {
-        let batch = self.queued_draw.as_ref()?;
-        let draw = batch.frame(view)?;
-        (draw.artwork_identity == self.artwork_identity
-            && draw.skin_revision == self.skin_revision
-            && draw.geometry_revision == self.geometry_revision
-            && draw.frame_generation == self.frame_generation
-            && std::sync::Arc::ptr_eq(&draw.manifest, &self.main_manifest))
-        .then(|| batch.clone())
-    }
 }
 
 pub(crate) struct DrawActors<const SORTED: bool>;
@@ -297,7 +241,6 @@ pub(crate) struct DrawActors<const SORTED: bool>;
 impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
     type Param = (
         SRes<ActorGpu>,
-        SRes<ActorDrawTracker>,
         SRes<ActorPipeline>,
         SRes<PipelineCache>,
         crate::shaderpack::native_actors::NativeActorCoverage<'static>,
@@ -318,12 +261,11 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
         params: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let (gpu, tracker, pipeline, cache, coverage) = params;
+        let (gpu, pipeline, cache, coverage) = params;
         let gpu = gpu.into_inner();
         if gpu.instance_count == 0 {
             return RenderCommandResult::Skip;
         }
-        let tracker = tracker.into_inner();
         let pipeline = pipeline.into_inner();
         let cache = cache.into_inner();
         let pack_actors = coverage.actors(view.0);
@@ -350,17 +292,6 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
             None
         };
         let span_count = span_indices.map_or(gpu.spans.len(), |indices| indices.len());
-        let mut receipts = gpu
-            .draw_batch(view.0.to_bits())
-            .filter(|_| span_count <= render_model::MAX_ACTOR_RENDER_INSTANCES)
-            .map(|batch| {
-                let mut scratch = gpu
-                    .receipt_scratch
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                scratch.clear();
-                (batch, scratch)
-            });
         for ordinal in 0..span_count {
             let index = span_indices.map_or(ordinal, |indices| indices[ordinal]);
             let span = &gpu.spans[index];
@@ -389,16 +320,11 @@ impl<P: PhaseItem, const SORTED: bool> RenderCommand<P> for DrawActors<SORTED> {
                 bound_page = Some(span.page);
             }
             pass.draw(0..span.vertex_count, span.first..span.first + span.count);
-            if let Some((_, spans)) = &mut receipts {
-                spans.push(*span);
-            }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "publication-test-support"))]
             gpu.executed_instances
                 .fetch_add(span.count, std::sync::atomic::Ordering::Relaxed);
-        }
-        if let Some((batch, mut spans)) = receipts {
-            tracker.record_batch(&batch, view.0.to_bits(), &spans);
-            spans.record_usage();
+            #[cfg(test)]
+            gpu.drawn_spans.lock().unwrap().push(*span);
         }
         RenderCommandResult::Success
     }

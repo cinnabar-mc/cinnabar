@@ -33,8 +33,6 @@ impl EquipmentPreparation {
         world.insert_resource(device);
         world.insert_resource(queue);
         world.insert_resource(gpu);
-        world.init_resource::<ActorPresentationGate>();
-        world.init_resource::<ActorDrawTracker>();
         Self { world }
     }
 

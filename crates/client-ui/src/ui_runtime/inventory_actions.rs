@@ -2,7 +2,7 @@
 //! screen widgets, result cells and the creative catalog.
 
 use protocol::{CreativeItem, NetworkItemStack, RecipeHandle, WindowKind};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::UiRuntime;
 use super::inventory_drag::PointerAction;
@@ -59,9 +59,10 @@ pub(super) const fn gesture_target(hit: InventoryCellHit) -> Option<InventoryTar
 }
 
 /// What the engine-drawn recipe book lists on the current tab: the creative
-/// catalog in creative (a named group folds into its head until expanded;
-/// search lists flat), else the craftable recipes whose output the catalog
-/// files under that tab (every one without a catalog), or matching the search.
+/// catalog in creative (a group of several items with a name and a known icon
+/// folds into its head until expanded; search lists flat), else the craftable
+/// recipes whose output the catalog files under that tab (every one without a
+/// catalog), or matching the search.
 pub fn recipe_book_entries<'a>(
     player_runtime: &'a player_state::PlayerState,
     runtime: &UiRuntime,
@@ -87,56 +88,30 @@ pub fn recipe_book_entries<'a>(
                 })
                 .collect();
         }
-        enum BookOrder<'a> {
-            Item(&'a CreativeItem),
-            Group(u32),
-        }
-
-        // Creative items are sorted by network id for lookup, not by group. Collect
-        // each named group before publishing rows so an interleaved catalog cannot
-        // emit the same group head once per network-id run.
-        let mut order = Vec::with_capacity(items.len());
-        let mut grouped = HashMap::<u32, Vec<&CreativeItem>>::new();
+        // Tabs list groups in catalog order, each group's items together.
+        let mut groups = BTreeMap::<u32, Vec<&CreativeItem>>::new();
         for item in items.iter() {
-            let group = catalog
-                .groups
-                .get(item.group as usize)
-                .filter(|group| !group.name.is_empty());
-            let Some(_) = group else {
-                order.push(BookOrder::Item(item));
-                continue;
-            };
-            if !grouped.contains_key(&item.group) {
-                order.push(BookOrder::Group(item.group));
-            }
-            grouped.entry(item.group).or_default().push(item);
+            groups.entry(item.group).or_default().push(item);
         }
+        let registry = ledger.item_registry_snapshot();
         let mut entries = Vec::with_capacity(items.len());
-        for entry in order {
-            match entry {
-                BookOrder::Item(item) => entries.push(BookEntry::Creative {
+        for (index, members) in groups {
+            let head = catalog.groups.get(index as usize).filter(|group| {
+                members.len() > 1 && registry.is_some_and(|registry| group.has_head(registry))
+            });
+            let expanded = state.creative_expanded.contains(&index);
+            if let Some(group) = head {
+                entries.push(BookEntry::Group {
+                    index,
+                    group,
+                    expanded,
+                });
+            }
+            if head.is_none() || expanded {
+                entries.extend(members.into_iter().map(|item| BookEntry::Creative {
                     item,
-                    grouped: false,
-                }),
-                BookOrder::Group(index) => {
-                    let Some(group) = catalog.groups.get(index as usize) else {
-                        continue;
-                    };
-                    let expanded = state.creative_expanded.contains(&index);
-                    entries.push(BookEntry::Group {
-                        index,
-                        group,
-                        expanded,
-                    });
-                    if expanded {
-                        entries.extend(grouped.remove(&index).into_iter().flatten().map(|item| {
-                            BookEntry::Creative {
-                                item,
-                                grouped: true,
-                            }
-                        }));
-                    }
-                }
+                    grouped: head.is_some(),
+                }));
             }
         }
         return entries;

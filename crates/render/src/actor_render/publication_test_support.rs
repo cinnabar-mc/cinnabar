@@ -50,6 +50,16 @@ pub fn publication_actor_preparation(app: &App) -> PublicationActorPreparation {
     }
 }
 
+/// Whether the last frame drew at least one actor and every instance its main pass prepared.
+/// Views share one count, so only an app with a single view can ask.
+pub fn publication_actor_frame_complete(app: &App) -> bool {
+    let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+    let drawn = gpu
+        .executed_instances
+        .load(std::sync::atomic::Ordering::Relaxed);
+    drawn != 0 && drawn as usize == gpu.main_manifest.len()
+}
+
 /// One prepared instance and the artwork binding its draw span selects.
 #[doc(hidden)]
 #[derive(Debug)]
@@ -79,8 +89,6 @@ pub fn prepare_actor_test_frame(frame: ActorRenderFrame) -> Vec<PreparedActorDra
     world.insert_resource(queue);
     world.insert_resource(frame);
     world.init_resource::<ActorPipeline>();
-    world.init_resource::<ActorPresentationGate>();
-    world.init_resource::<ActorDrawTracker>();
     world.init_resource::<ViewUniforms>();
     world.init_resource::<FrameCount>();
     let view = world.spawn_empty().id();

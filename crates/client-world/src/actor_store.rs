@@ -31,11 +31,7 @@ use protocol::{
     PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
-use crate::{
-    action::{ActorSourceTick, MAX_ACTION_EVENTS_PER_TICK, RemoteActionStore},
-    item::ItemStateStore,
-    timing::Presented,
-};
+use crate::{item::ItemStateStore, timing::Presented};
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
 
 /// Every tracked actor keeps an animation rig.
@@ -43,6 +39,9 @@ pub(crate) const MAX_TRACKED_ACTORS: usize = MAX_ANIMATED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYERS: usize = 4_096;
 pub(crate) const MAX_TRACKED_ACTOR_LINKS: usize = MAX_TRACKED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYER_SKIN_BYTES: usize = MAX_PLAYER_LIST_SKIN_BYTES;
+
+/// Remote swings and server animations admitted between completed ticks.
+pub(crate) const MAX_ACTION_EVENTS_PER_TICK: usize = 4_096;
 
 const DEFAULT_ACTOR_COLLISION_WIDTH: f32 = 0.6;
 const DEFAULT_ACTOR_COLLISION_HEIGHT: f32 = 1.8;
@@ -805,7 +804,7 @@ pub(crate) struct ActorStore {
     riding: Riding,
     animation: ActorAnimationStore,
     items: ItemStateStore,
-    actions: RemoteActionStore,
+    actions_this_tick: usize, // at most MAX_ACTION_EVENTS_PER_TICK
     remote_state_excluded_runtime_id: Option<u64>,
     /// The local player's persistent id, known from the session start before its actor exists.
     local_unique_id: Option<i64>,

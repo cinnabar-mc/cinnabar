@@ -395,7 +395,6 @@ pub(super) fn command(carrier: &Carrier, context: &Context) -> Result<Command, B
             report: report(),
         },
         Recipe::Weather => Command::WeatherAssets { pack, out },
-        Recipe::HudExtras => Command::HudExtrasAssets { pack, out },
         Recipe::OreUiIcons => Command::OreuiIconsAssets {
             source_manifest: manifest(),
             out,

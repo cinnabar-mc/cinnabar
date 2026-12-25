@@ -14,11 +14,10 @@ use meshing::{
     PackedModelDrawRef, PackedModelRef, PackedQuadLighting,
 };
 use protocol::{
-    ActorKind, BiomeDefinitionEvent, BiomeDefinitionsEvent, BlockUpdateEvent, LevelChunkEvent,
-    LevelChunkMode, PlayerMovementCorrectionEvent, PlayerSkin, SubChunkBatchEvent,
-    SubChunkEntryEvent, SubChunkResult, WorldBootstrap, WorldEvent,
+    BiomeDefinitionEvent, BiomeDefinitionsEvent, BlockUpdateEvent, LevelChunkEvent, LevelChunkMode,
+    PlayerMovementCorrectionEvent, SubChunkBatchEvent, SubChunkEntryEvent, SubChunkResult,
+    WorldBootstrap, WorldEvent,
 };
-use render_api::StandardSkin;
 use render_model::VisibilityKeyDigest;
 use std::{
     path::Path,
@@ -75,7 +74,6 @@ use {
 };
 use {
     crate::runtime::{
-        network::{actor_render_source, update_actor_render_scene},
         shutdown::{exit_on_window_close_requested, fatal_runtime_exit, window_close_exit},
         telemetry::{refresh_diagnostic_attribution, update_visibility_diagnostics},
         world::{apply_committed_control, flush_sub_chunk_requests, startup_biome_tints},
