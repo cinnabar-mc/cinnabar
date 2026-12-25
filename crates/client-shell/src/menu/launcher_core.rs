@@ -173,7 +173,7 @@ impl LauncherCoreSlot {
             if self.core.as_ref().is_some_and(|core| core.authenticated)
                 && matches!(menu.account.control_auth, Some(AuthState::Failed(_)))
             {
-                self.retire(commands, menu, worlds);
+                self.retire_detached(commands, menu, worlds);
                 menu.recheck_saved_sign_in();
                 return;
             }
@@ -184,23 +184,8 @@ impl LauncherCoreSlot {
                 .core
                 .as_ref()
                 .is_some_and(|core| core.auth_cache != auth_cache);
-            if path_changed && self.core.is_some() && menu.account.accounts.pending_ready {
-                let mut old = self.core.take().expect("account core");
-                commands.remove_resource::<LauncherAccount>();
-                menu.close_realm_membership();
-                if let Some(worlds) = worlds.as_deref_mut() {
-                    worlds.detach();
-                }
-                menu.account.control_auth = None;
-                menu.account.accounts.skip_control = true;
-                menu.catalog.feeds.profile = Default::default();
-                let (done, retired) = crossbeam_channel::bounded(1);
-                self.retiring = Some(retired);
-                let mut guard = std::mem::take(&mut old._guard);
-                guard.stop_detached(move || {
-                    drop(old);
-                    let _ = done.send(());
-                });
+            if path_changed && menu.account.accounts.pending_ready {
+                self.retire_detached(commands, menu, worlds);
                 return;
             }
             let restart_due = self.restart_at.is_none_or(|at| now >= at);
@@ -258,14 +243,27 @@ impl LauncherCoreSlot {
     ) {
         if let Some(old) = self.core.take() {
             drop(old);
-            commands.remove_resource::<LauncherAccount>();
-            menu.close_realm_membership();
-            if let Some(worlds) = worlds {
-                worlds.detach();
-            }
-            menu.account.control_auth = None;
-            menu.account.accounts.skip_control = true;
-            menu.catalog.feeds.profile = Default::default();
+            detach_clients(commands, menu, worlds);
+        }
+    }
+
+    /// [`Self::retire`] for a running core, stopped off the frame; [`Self::drive`] holds until
+    /// it is gone.
+    fn retire_detached(
+        &mut self,
+        commands: &mut Commands,
+        menu: &mut MenuRuntime,
+        worlds: Option<&mut LocalWorlds>,
+    ) {
+        if let Some(mut old) = self.core.take() {
+            detach_clients(commands, menu, worlds);
+            let (done, retired) = crossbeam_channel::bounded(1);
+            self.retiring = Some(retired);
+            let mut guard = std::mem::take(&mut old._guard);
+            guard.stop_detached(move || {
+                drop(old);
+                let _ = done.send(());
+            });
         }
     }
 
@@ -311,6 +309,22 @@ impl LauncherCoreSlot {
         }
         core.begin_join(address, local_world)
     }
+}
+
+/// Drops the clients and the account state a retired core served.
+fn detach_clients(
+    commands: &mut Commands,
+    menu: &mut MenuRuntime,
+    worlds: Option<&mut LocalWorlds>,
+) {
+    commands.remove_resource::<LauncherAccount>();
+    menu.close_realm_membership();
+    if let Some(worlds) = worlds {
+        worlds.detach();
+    }
+    menu.account.control_auth = None;
+    menu.account.accounts.skip_control = true;
+    menu.catalog.feeds.profile = Default::default();
 }
 
 impl MenuRuntime {

@@ -3,6 +3,7 @@ package authflow
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/url"
@@ -271,6 +272,41 @@ func TestOwnershipCheckRefreshesOnlyOnceWhenMicrosoftIsUnreachable(t *testing.T)
 	if got := last(runOwnership(t, path, false, licenses)); got.Result != ResultUnverifiable || refreshes != 1 {
 		t.Fatalf("result = %+v after %d refreshes, want unverifiable after one", got, refreshes)
 	}
+}
+
+// A check cancelled while the kept sign-in is saved ends as cancelled, not with an ownership result.
+func TestOwnershipCancelledWhileSavingReportsNoResult(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "license.json")
+	// A cache from before sign-in generations, which the check saves again with one.
+	stored, err := json.Marshal(&oauth2.Token{AccessToken: "old", RefreshToken: "refresh-sentinel", Expiry: time.Now().Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, stored, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	licenses := &fakeLicenses{t: t, refreshErr: &oauth2.RetrieveError{ErrorCode: "temporarily_unavailable"}}
+	var output bytes.Buffer
+	err = Ownership(cancelledOnceSaved{context.Background(), path}, OwnershipConfig{Path: path, Licenses: licenses, Writer: &output})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want cancellation", err)
+	}
+	if events := decodeEvents(t, output.Bytes()); len(events) != 1 {
+		t.Fatalf("events = %+v, want only the cache check", events)
+	}
+}
+
+// cancelledOnceSaved is cancelled as soon as the cache at path names a sign-in generation.
+type cancelledOnceSaved struct {
+	context.Context
+	path string
+}
+
+func (c cancelledOnceSaved) Err() error {
+	if authcache.SignInGeneration(c.path) != "" {
+		return context.Canceled
+	}
+	return c.Context.Err()
 }
 
 // changingLicenses serves every refresh from source.

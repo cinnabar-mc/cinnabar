@@ -166,6 +166,7 @@ impl MenuRuntime {
     /// sign-in Microsoft still refuses then prompts the player.
     pub(super) fn recheck_saved_sign_in(&mut self) {
         self.account.auth_process = None;
+        self.account.auth_restart_requested = false; // It waited on the helper dropped above.
         self.account.auth_attempted = false;
     }
 

@@ -92,10 +92,10 @@ func Ownership(ctx context.Context, config OwnershipConfig) error {
 		})
 	}
 	source, err := authcache.Source(ctx, authcache.Config{Path: config.Path, Writer: io.Discard, Request: request, Refresh: refresh})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
 		return finish(signInFailure(err))
 	}
 	if refreshErr != nil {

@@ -469,5 +469,18 @@ fn a_rejected_sign_in_retires_the_idle_core_and_checks_the_saved_account_again()
         menu.account.auth_process.is_none() && !menu.account.auth_attempted,
         "the menu must check the saved account again"
     );
+    assert!(
+        slot.retiring.is_some(),
+        "the frame must not wait for the core to stop"
+    );
+    test_time::eventually_within(Duration::from_secs(5), "the rejected core to stop", || {
+        if slot.retiring.is_none() {
+            return true;
+        }
+        assert!(slot.failed.is_none(), "a replacement waits for the core");
+        drive(&mut slot, &mut menu, &mut world, true);
+        false
+    });
+    assert_eq!(slot.failed, Some(false), "then the replacement is tried");
     std::fs::remove_dir_all(directory).unwrap();
 }
