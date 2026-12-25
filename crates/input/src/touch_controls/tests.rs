@@ -7,6 +7,7 @@ fn region(hit_id: u16) -> TouchControlRegion {
             min: [0.1, 0.6],
             max: [0.3, 1.0],
         },
+        can_look: true,
     }
 }
 
@@ -17,6 +18,7 @@ fn look() -> TouchControlRegion {
             min: [0.0; 2],
             max: [1.0; 2],
         },
+        can_look: true,
     }
 }
 
@@ -315,6 +317,23 @@ fn a_suppressed_button_drag_still_ends_without_a_tap() {
     assert_eq!(state.sample()[0].hit_id, Some(touch::LOOK_SURFACE));
 }
 
+/// A region that bars looking keeps its button held through a drag without turning the camera.
+#[test]
+fn a_button_that_cannot_look_stays_held_without_turning() {
+    let mut state = TouchControlState::default();
+    let slot = TouchControlRegion {
+        can_look: false,
+        ..region(touch::HOTBAR_7)
+    };
+    assert!(state.begin(1, [0.2, 0.8], 1, Some(slot)));
+    for x in [0.26, 0.4] {
+        state.move_to(1, [x, 0.8], 2);
+        let samples = state.sample();
+        assert_eq!(samples[0].hit_id, Some(touch::HOTBAR_7));
+        assert_eq!(samples[0].delta, [0.0; 2]);
+    }
+}
+
 #[test]
 fn releasing_a_surface_restarts_button_look_from_the_current_position() {
     let mut state = TouchControlState::default();
@@ -442,6 +461,7 @@ fn route_stick(offset: [f32; 2], sprint_button: bool) -> crate::ActionSnapshot {
             min: [0.125, 0.25],
             max: [0.375, 0.75],
         },
+        can_look: true,
     };
     let mut state = TouchControlState::default();
     assert!(state.begin(1, [0.25, 0.5], 1, Some(stick)));

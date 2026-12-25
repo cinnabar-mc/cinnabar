@@ -29,6 +29,7 @@ impl TouchPlayer {
                 min: [0.125, 0.25],
                 max: [0.375, 0.75],
             },
+            can_look: true,
         };
         assert!(fingers.begin(1, [0.25, 0.5], 1, Some(stick)));
         assert!(fingers.move_to(1, [0.25 + 108.0 / VIEWPORT[0], 0.5 - 63.0 / VIEWPORT[1]], 1));
@@ -47,6 +48,7 @@ impl TouchPlayer {
                 min: [0.75, 0.25],
                 max: [1.0, 0.75],
             },
+            can_look: true,
         };
         assert!(self.fingers.begin(2, [0.8, 0.5], 1, Some(button)));
     }

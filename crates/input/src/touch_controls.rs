@@ -88,6 +88,12 @@ impl TouchBounds {
             (fraction * 3.0).clamp(0.0, 2.0) as u8
         })
     }
+
+    /// Whether a new finger at `position` lands on a D-pad cell with a direction. `forward` is
+    /// whether the pad is already held forward, which adds the diagonals.
+    pub fn dpad_steers(self, position: [f32; 2], forward: bool) -> bool {
+        dpad_direction(self.dpad_cell(position), forward) != [0.0; 2]
+    }
 }
 
 /// The digital direction of a D-pad cell, positive Y forward. The forward diagonals in the top
@@ -108,6 +114,8 @@ fn dpad_direction([column, row]: [u8; 2], moving_forward: bool) -> [f32; 2] {
 pub struct TouchControlRegion {
     pub hit_id: u16,
     pub bounds: TouchBounds,
+    /// Whether dragging a finger that starts here may turn the camera.
+    pub can_look: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -329,7 +337,9 @@ fn sample_contact(contact: &mut CapturedContact) -> Option<TouchContact> {
     let delta = match region.hit_id {
         touch::JOYSTICK => region.bounds.joystick_deflection(contact.position),
         touch::DPAD => contact.dpad,
-        hit_id if touch::is_look_source(hit_id) => std::mem::take(&mut contact.look_delta),
+        hit_id if region.can_look && touch::is_look_source(hit_id) => {
+            std::mem::take(&mut contact.look_delta)
+        }
         _ => [0.0; 2],
     };
     Some(TouchContact {

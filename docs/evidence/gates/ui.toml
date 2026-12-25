@@ -429,6 +429,14 @@ summary = "Pack cursors hide the crosshair only when text switches them and by s
 closes_when = "Every pack cursor matches retail."
 
 [[gap]]
+id = "ui-hud-pack-touches"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/ui-screens/src/hud/touch.rs", "app/src/ui_runtime/gameplay_touch.rs"]
+summary = "HUD buttons select a slot on press, a confirmed difference from Bedrock 26.30, which selects it on release; without retail comparison, they also pan the camera when dragged unless marked `prevent_touch_input`, start no pack animations and take no mouse presses."
+closes_when = "HUD buttons select on release, and touches and clicks on a pack's HUD match retail."
+
+[[gap]]
 id = "ui-toast-audio"
 kind = "unverified"
 gate = "P5.2-HUD"

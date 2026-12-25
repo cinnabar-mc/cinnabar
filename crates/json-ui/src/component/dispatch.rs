@@ -187,9 +187,6 @@ impl Dispatcher {
                 if !region.contains(point) || !region.input.hover_enabled {
                     continue;
                 }
-                if input.mode == InputMode::Touch && region.input.prevent_touch_input {
-                    continue;
-                }
                 hovered.push(region.key.clone());
                 if cycler::passes_input(region) {
                     continue;
