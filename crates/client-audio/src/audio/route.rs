@@ -68,7 +68,7 @@ pub(super) fn level_sound_request_with_component_material(
     if name == NOTE_EVENT {
         return note_request(tables, event, position);
     }
-    if !actor.is_empty() || matches!(name, SPLASH_EVENT | "swim") {
+    if !actor.is_empty() || water_event(name) {
         match tables.entity_lookup(actor, name, None) {
             RouteLookup::Route(route) => {
                 return Some(from_level_route(route, event, position));
@@ -97,14 +97,34 @@ pub(super) fn level_sound_request_with_component_material(
         .map(|route| from_level_route(route, event, position))
 }
 
+/// Water cues keep the authored pitch and can arrive without an actor identifier.
+fn water_event(name: &str) -> bool {
+    matches!(name, SPLASH_EVENT | "swim")
+}
+
+/// Applies the same baby pitch to local and packet events, leaving water pitch to the pack.
+pub(super) fn from_actor_route(
+    route: SoundRoute,
+    event: &str,
+    position: Option<[f32; 3]>,
+    is_baby: bool,
+) -> SoundRequest {
+    let request = from_route(route, position);
+    if is_baby && !water_event(event) {
+        request.scaled(1.0, BABY_PITCH)
+    } else {
+        request
+    }
+}
+
 /// Water events carry their actor-computed volume and use the pack pitch without baby scaling.
 fn from_level_route(
     route: SoundRoute,
     event: &LevelAudioEvent,
     position: Option<[f32; 3]>,
 ) -> SoundRequest {
-    let mut request = from_route(route, position);
-    if matches!(event.sound_event.as_ref(), SPLASH_EVENT | "swim") {
+    let mut request = from_actor_route(route, &event.sound_event, position, event.is_baby);
+    if water_event(&event.sound_event) {
         let actor = event
             .actor_identifier
             .strip_prefix("minecraft:")
@@ -121,10 +141,8 @@ fn from_level_route(
                 max: volume,
             };
         }
-        request
-    } else {
-        request.scaled(1.0, if event.is_baby { BABY_PITCH } else { 1.0 })
     }
+    request
 }
 
 /// A `note` event: data packs `note | instrument << 8`; the note sets pitch in semitones from 12.

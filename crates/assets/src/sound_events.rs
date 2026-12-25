@@ -467,8 +467,22 @@ impl SoundEventTables {
         event: &str,
         variant: Option<&str>,
     ) -> RouteLookup {
+        match self.explicit_entity_lookup(identifier, event, variant) {
+            // Shared defaults keep their own ranges and never override explicit silence.
+            RouteLookup::Absent => lookup(&self.entity_defaults, event, None),
+            found => found,
+        }
+    }
+
+    /// Looks up only events declared by this entity or its variant, excluding shared defaults.
+    pub fn explicit_entity_lookup(
+        &self,
+        identifier: &str,
+        event: &str,
+        variant: Option<&str>,
+    ) -> RouteLookup {
         let Some(entity) = self.entities.get(bare(identifier)) else {
-            return lookup(&self.entity_defaults, event, None);
+            return RouteLookup::Absent;
         };
         let variant_set = variant
             .and_then(|key| entity.variants.get(key))
@@ -479,9 +493,7 @@ impl SoundEventTables {
         if entity.base.events.contains_key(event) {
             return lookup(&entity.base, event, None);
         }
-        // The shared defaults keep their own ranges; the entity's set ranges apply only to
-        // events the entity defines.
-        lookup(&self.entity_defaults, event, None)
+        RouteLookup::Absent
     }
 
     /// Footstep/fall/jump/land route of an actor moving over a block sound material. Block routes
@@ -596,6 +608,35 @@ mod tests {
             &*tables.entity("pig", "hurt", None).unwrap().sound,
             "game.hurt"
         );
+    }
+
+    #[test]
+    fn explicit_entity_lookup_distinguishes_omitted_and_silent_events() {
+        let tables = SoundEventTables::from_json(
+            &json!({"entity_sounds": {
+                "defaults": {"events": {"ambient": "shared.call"}},
+                "entities": {"example:mob": {
+                    "events": {"ambient": ""},
+                    "variants": {"map": {"young": {"events": {"ambient": "own.call"}}}}
+                }}
+            }}),
+            &json!({}),
+        );
+        assert_eq!(
+            tables.explicit_entity_lookup("other", "ambient", None),
+            RouteLookup::Absent
+        );
+        assert_eq!(
+            &*tables.entity("other", "ambient", None).unwrap().sound,
+            "shared.call"
+        );
+        assert_eq!(
+            tables.explicit_entity_lookup("example:mob", "ambient", None),
+            RouteLookup::Silent
+        );
+        assert!(tables.entity("example:mob", "ambient", None).is_none());
+        let young = tables.explicit_entity_lookup("example:mob", "ambient", Some("young"));
+        assert_eq!(&*young.route().unwrap().sound, "own.call");
     }
 
     /// The pinned pack gives the player no `eat`, so it plays the shared default's

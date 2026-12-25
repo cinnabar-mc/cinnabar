@@ -19,6 +19,7 @@ use super::{
     settings::AudioSettings,
 };
 
+mod actor_ambience;
 pub mod ambience;
 
 const PLAYER: &str = assets::facts::VanillaEntity::Player.identifier();
@@ -91,6 +92,7 @@ pub struct IngestState {
     last_sequence: u64,
     /// Jukebox cells whose record may still be playing, bounded by [`MAX_RECORDS`].
     records: HashSet<[i32; 3]>,
+    actor_ambience: actor_ambience::Timers,
 }
 
 impl IngestState {
@@ -103,6 +105,7 @@ impl IngestState {
             self.stream = session;
             self.epoch = epoch;
             self.records.clear();
+            self.actor_ambience = Default::default();
             engine.stop_world_sounds();
         }
     }
@@ -207,6 +210,7 @@ pub fn ingest_audio_events(
         if state.stream != 0 {
             state.stream = 0;
             state.records.clear();
+            state.actor_ambience = Default::default();
             engine.stop_world_sounds();
             engine.clear_server_if_current();
         }
@@ -239,6 +243,7 @@ pub fn ingest_audio_events(
                 }
                 if stop.stop_all_sounds {
                     engine.stop_all();
+                    state.actor_ambience.clear_echoes();
                 } else {
                     engine.stop_named(&stop.name);
                 }
@@ -273,7 +278,11 @@ pub fn ingest_audio_events(
                     } else {
                         admit_level_echo(&mut engine, level)
                     };
-                if request.is_some() && !admitted {
+                if let Some(request) = &request
+                    && (!admitted
+                        || (!event.client_generated
+                            && !state.actor_ambience.admit_packet(&engine, level, request)))
+                {
                     continue;
                 }
                 if level.sound_event.as_ref() == "thunder" {
@@ -307,6 +316,9 @@ pub fn ingest_audio_events(
             None => engine.stats.unrouted += 1,
         }
     }
+    state
+        .actor_ambience
+        .advance(stream.authority(), &mut engine);
 }
 
 /// Whether a server level sound should play, or is the copy of a sound the client already voiced.
@@ -346,11 +358,14 @@ fn admit_level_echo(engine: &mut AudioEngine, level: &protocol::LevelAudioEvent)
 
 /// Keeps launch echoes tied to a named actor, or exact coordinates for anonymous packets.
 fn launch_subject(level: &protocol::LevelAudioEvent) -> EchoSubject {
+    actor_subject(level.actor_unique_id, level.position)
+}
+
+/// Pair by unique ID, with an exact position fallback for anonymous actor packets.
+fn actor_subject(unique_id: i64, position: [f32; 3]) -> EchoSubject {
     EchoSubject::ActorAt {
-        unique_id: level.actor_unique_id,
-        position: level
-            .position
-            .map(|axis| if axis == 0.0 { 0 } else { axis.to_bits() }),
+        unique_id,
+        position: position.map(|axis| if axis == 0.0 { 0 } else { axis.to_bits() }),
     }
 }
 

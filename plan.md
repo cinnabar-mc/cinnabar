@@ -1123,6 +1123,11 @@ Audio:
   and the uneventful-navigation reject. A gamepad button aliased to a control and a held touch's
   release are unverified, and touch on a server list section sounds at once instead of after the
   resting delay. Open: audible capture of these clicks.
+- Actor ambience uses synced interval, range and event metadata with entity sound routes.
+  Inferring the [component defaults](https://learn.microsoft.com/en-us/minecraft/creator/reference/content/entityreference/examples/entitycomponents/minecraftcomponent_ambient_sound_interval?view=minecraft-bedrock-stable)
+  from an entity-specific route alone, first and repeat timing, and pairing server copies need
+  matched retail comparison. Conditional `event_names` remain unsupported. Simultaneous calls
+  beyond the per-event echo ledger capacity can leave the earliest server copies unpaired.
 - Whether jukebox records pass the 16-block start gate is unverified.
 - Incomplete: [overall audio admission budgets](docs/reference/audio-polyphony.md), native voice
   stealing, matched server-melody listening, comparative combat sound latency, server-pack

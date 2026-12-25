@@ -222,6 +222,11 @@ impl AudioEngine {
             .admit(origin, event, subject, window, self.clock)
     }
 
+    /// Elapsed mixer time shared with the actor ambience echo window.
+    pub(super) fn playback_seconds(&self) -> f64 {
+        self.clock
+    }
+
     pub fn note_server_thunder(&mut self) {
         self.last_server_thunder = self.clock;
     }
