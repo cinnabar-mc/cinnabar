@@ -52,16 +52,17 @@ fn inbox_categories_keep_independent_scroll_positions() {
     draw_inbox(&mut presentation, &view, 0);
     assert!(
         presentation
+            .menu
             .menu_scrolls
             .offsets()
             .values()
             .all(|offset| *offset == 0.0)
     );
     draw_inbox(&mut presentation, &view, 40);
-    let moving_offsets = presentation.menu_scrolls.offsets().clone();
+    let moving_offsets = presentation.menu.menu_scrolls.offsets().clone();
     assert!(moving_offsets.values().any(|offset| *offset > 0.0));
     draw_inbox(&mut presentation, &view, 200);
-    let saved_offsets = presentation.menu_scrolls.offsets().clone();
+    let saved_offsets = presentation.menu.menu_scrolls.offsets().clone();
     assert!(saved_offsets.iter().any(|(key, offset)| {
         moving_offsets
             .get(key)
@@ -72,6 +73,7 @@ fn inbox_categories_keep_independent_scroll_positions() {
         draw_inbox(&mut presentation, &view, now_millis);
         assert!(
             presentation
+                .menu
                 .menu_hit_targets
                 .iter()
                 .any(|(action, _)| { *action == MenuAction::Inbox(Action::Open(short_index)) }),
@@ -81,7 +83,10 @@ fn inbox_categories_keep_independent_scroll_positions() {
     view.feeds.inbox_state.category = 0;
     draw_inbox(&mut presentation, &view, 600);
     for (key, offset) in saved_offsets {
-        assert_eq!(presentation.menu_scrolls.offsets().get(&key), Some(&offset));
+        assert_eq!(
+            presentation.menu.menu_scrolls.offsets().get(&key),
+            Some(&offset)
+        );
     }
 }
 

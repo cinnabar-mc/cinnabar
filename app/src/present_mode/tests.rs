@@ -153,25 +153,28 @@ fn the_vsync_setting_applies_the_surface_latency_policy() {
     );
 }
 
-/// Published adaptive depths never reach the window: the queue depth stays fixed.
+/// Published adaptive depths never reach the window in either VSync state: each change would
+/// reconfigure the surface, which waits for the GPU to go idle.
 #[test]
 fn presentation_updates_keep_the_fixed_frame_latency() {
-    let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
-    publish_vsync(&mut app, true);
-    let policy = app.world().resource::<PresentModeRuntime>().policy();
-    for selected in [2, 1, 2] {
-        policy.publish_frame_latency(std::num::NonZeroU32::new(selected).unwrap());
-        for _ in 0..3 {
-            app.update();
-            let window = app
-                .world_mut()
-                .query::<&Window>()
-                .single(app.world())
-                .unwrap();
-            assert_eq!(
-                window.desired_maximum_frame_latency,
-                Some(render::frame_latency_for_vsync(true))
-            );
+    for vsync in [true, false] {
+        let mut app = vsync_app(PresentModeRuntime::from_startup(false, false, false, false));
+        publish_vsync(&mut app, vsync);
+        let policy = app.world().resource::<PresentModeRuntime>().policy();
+        for selected in [2, 1, 2] {
+            policy.publish_frame_latency(std::num::NonZeroU32::new(selected).unwrap());
+            for _ in 0..3 {
+                app.update();
+                let window = app
+                    .world_mut()
+                    .query::<&Window>()
+                    .single(app.world())
+                    .unwrap();
+                assert_eq!(
+                    window.desired_maximum_frame_latency,
+                    Some(render::frame_latency_for_vsync(vsync))
+                );
+            }
         }
     }
 }

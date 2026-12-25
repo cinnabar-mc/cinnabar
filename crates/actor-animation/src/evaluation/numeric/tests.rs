@@ -105,6 +105,7 @@ impl Harness {
                     state_time: 0.0,
                     bones: &[],
                     bone_names: &[],
+                    camera_read: None,
                 };
                 let mut variables = layout.fresh(7);
                 if let Some(value) = &value {

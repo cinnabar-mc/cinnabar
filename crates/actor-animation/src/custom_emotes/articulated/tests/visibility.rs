@@ -10,6 +10,7 @@ fn body_layer(hidden_bones: Arc<[u32]>) -> RenderTextureLayer {
         material: assets::EntityRenderMaterial::Default,
         material_state: None,
         source: 0,
+        trimmed: false,
         texture_slot: 0,
         multitexture: None,
         color: [1.0; 4],

@@ -1,7 +1,7 @@
 //! Java-style F3 diagnostics requested for Cinnabar. This is a developer tool,
 //! not a Bedrock parity screen; its visual reference is the supplied 19w05a image.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock};
 use client_runtime::network::NetworkHandle;
 mod bindings;
@@ -33,7 +33,6 @@ use render_scene::{
 use client_shell::{physical_input::keyboard_usage, ui_resources::UiPresentationResource};
 use client_ui::ui_runtime::presentation::DebugLines;
 use {
-    crate::runtime::{shutdown::FatalError, visibility::CaveVisibilityCache, world::ClientWorld},
     client_interaction::movement::{
         LocalPhysicsController, MovementTicker, PhysicsCollisionRegistries,
     },
@@ -42,6 +41,7 @@ use {
         local_player::{LocalPlayerFrameCarrier, LocalViewPose},
     },
     client_state::{ClientFrameSet, PlayerRuntime},
+    session_world::{ClientWorld, FatalError, visibility::CaveVisibilityCache},
 };
 
 /// Publish frame statistics once per second, independently of render frequency.
@@ -159,6 +159,7 @@ fn apply_debug_chords(
     mut state: ResMut<DebugOverlayState>,
     mut client_world: ResMut<ClientWorld>,
     mut ui: Option<ResMut<client_shell::ui_resources::UiRuntimeResource>>,
+    mut report: Option<ResMut<super::performance_report::ReportRequest>>,
 ) {
     let now = u64::try_from(time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let chords = state.chords;
@@ -173,7 +174,7 @@ fn apply_debug_chords(
                 };
                 Arc::from(format!("[Debug] Chunk borders: {status}"))
             }
-            bindings::DebugChord::ReloadChunks => Arc::from(match client_world.stream.as_mut() {
+            bindings::DebugChord::ReloadChunks => Arc::from(match client_world.stream_mut() {
                 Some(stream) => {
                     stream.remesh_all_resident(web_time::Instant::now());
                     "[Debug] Reloading all chunks"
@@ -185,6 +186,13 @@ fn apply_debug_chords(
                     ui.clear_chat_messages();
                 }
                 Arc::from("[Debug] Cleared chat")
+            }
+            // The report's own system confirms once the text is on the clipboard.
+            bindings::DebugChord::CopyPerformanceReport => {
+                if let Some(report) = report.as_deref_mut() {
+                    report.0 = true;
+                }
+                continue;
             }
             bindings::DebugChord::Help => {
                 if let Some(ui) = ui.as_deref_mut() {
@@ -223,11 +231,11 @@ fn gpu_line(frame: &GpuFrameTimes, line: &mut String) -> bool {
 }
 
 /// Retains the three slowest measured passes, including valid zero-duration samples.
-fn top_gpu_passes(
+pub(super) fn top_gpu_passes(
     passes: impl Iterator<Item = (RuntimeStage, Duration)>,
 ) -> [Option<(RuntimeStage, Duration)>; 3] {
     let mut top = [None; 3];
-    for (stage, elapsed) in passes.filter(|(stage, _)| *stage != RuntimeStage::GpuFrame) {
+    for (stage, elapsed) in passes.filter(|(stage, _)| stage.is_gpu_pass()) {
         if let Some(index) = top
             .iter()
             .position(|kept: &Option<(RuntimeStage, Duration)>| {
@@ -411,7 +419,7 @@ impl ChunkBorderKey {
     /// Reads the player's section and the active stream's admitted height range.
     fn from_context(context: &DebugContext) -> Option<Self> {
         let (pos, _, _) = spatial::player_origins(&context.frame, context.view.as_deref())?;
-        let stream = context.client_world.stream.as_ref()?;
+        let stream = context.client_world.stream()?;
         let dimension = stream.current_dimension();
         let side = world::SUB_CHUNK_SIDE as f32;
         Some(Self {

@@ -35,16 +35,17 @@ pub(super) struct ModHud {
 }
 
 impl ModUi {
-    /// Replaces the extension's bounded text, clearing all its UI on revocation.
-    pub fn set_mod_label(&mut self, label: Option<&str>) -> Result<(), String> {
+    /// Replaces the extension's bounded text, clearing all its UI on revocation. Whether it
+    /// changed.
+    pub fn set_mod_label(&mut self, label: Option<&str>) -> Result<bool, String> {
         let Some(label) = label.filter(|label| !label.is_empty()) else {
-            self.mod_hud = None;
-            return Ok(());
+            return Ok(self.mod_hud.take().is_some());
         };
         if let Some(hud) = self.mod_hud.as_mut() {
-            if hud.text != label {
-                hud.text = label.to_owned();
+            if hud.text == label {
+                return Ok(false);
             }
+            hud.text = label.to_owned();
         } else {
             let catalog = Catalog::from_files([
                 ("ui/_global_variables.json", &b"{}"[..]),
@@ -61,12 +62,7 @@ impl ModUi {
                 screen: CachedScreen::default(),
             });
         }
-        Ok(())
-    }
-
-    /// Whether a mod HUD is set, which its paint draws.
-    pub fn has_mod_hud(&self) -> bool {
-        self.mod_hud.is_some()
+        Ok(true)
     }
 
     /// Draws the extension's label; the caller shows it only while the gameplay HUD owns focus.

@@ -19,7 +19,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 )
@@ -79,7 +79,7 @@ func withLocalTarget(local LocalTargetFunc, online func(context.Context) (*resol
 // localNetherNetAPI includes same-device routes even when every external interface is down.
 // External candidates remain available for container port mappings.
 func localNetherNetAPI() *webrtc.API {
-	settings := netherNetSettings()
+	settings := nethernet.NewSettingEngine()
 	settings.SetIncludeLoopbackCandidate(true)
 	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 }

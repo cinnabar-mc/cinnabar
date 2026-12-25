@@ -29,9 +29,8 @@ const NAMED_SHAPES: u8 = 5;
 
 /// Lines for a rocket's flight duration and each explosion, or a star's explosion.
 ///
-/// The lines end once their text reaches `ui::UiLimits::MAX_TEXT_BYTES`: the hover label
-/// lays out only that many bytes, so later text is never shown, and stopping there keeps
-/// many colours with long pack translations from expanding without bound.
+/// The lines end once their text reaches `ui::UiLimits::MAX_TEXT_BYTES`, which keeps many
+/// colours with long pack translations from expanding without bound.
 pub(super) fn lines(runtime: &UiRuntime, identifier: &str, extra_data: &[u8]) -> Vec<TooltipLine> {
     let mut lines = Lines::new(runtime);
     if identifier == assets::facts::FIREWORK_ROCKET_IDENTIFIER {
@@ -63,7 +62,7 @@ pub(super) fn lines(runtime: &UiRuntime, identifier: &str, extra_data: &[u8]) ->
         .collect()
 }
 
-/// Firework hover lines built within the bytes the hover label can show.
+/// Firework hover lines built within one label's byte budget.
 struct Lines<'a> {
     runtime: &'a UiRuntime,
     texts: Vec<String>,
@@ -79,7 +78,7 @@ impl<'a> Lines<'a> {
         }
     }
 
-    /// Whether earlier lines already fill every byte the label lays out.
+    /// Whether earlier lines already spent the byte budget.
     fn is_full(&self) -> bool {
         self.remaining == 0
     }

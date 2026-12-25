@@ -113,3 +113,42 @@ fn missing_or_empty_indirect_batch_has_no_draw_arguments() {
     batches.0.get_mut(&view).unwrap().command_count = 3;
     assert_eq!(indirect_batch_draw_args(&batches, view), Some((40, 3)));
 }
+
+#[test]
+fn depth_liquid_direct_and_mdi_draws_share_exact_addresses() {
+    let allocation = GpuChunkAllocation {
+        cube_layout: CubeQuadLayout::default(),
+        key: SubChunkKey::new(0, 1, 2, 3),
+        generation: 4,
+        tint_identity: ChunkBiomeTintIdentity::default(),
+        quad_range: 0..0,
+        cube_lighting_range: None,
+        model_range: None,
+        model_lighting_range: None,
+        model_draw_range: None,
+        transparent_model_draw_range: None,
+        liquid_range: Some(40..64),
+        liquid_lighting_range: Some(64..76),
+        has_depth_liquid: true,
+        has_transparent_liquid: true,
+        depth_liquid_range: Some(10..16),
+        order_independent_liquid: false,
+        metadata_index: 7,
+    };
+    let direct = depth_liquid_direct_draw_command(&allocation).unwrap();
+    let mdi = depth_liquid_mdi_draw_command(&allocation).unwrap();
+    assert_eq!(direct.index_count, mdi.index_count);
+    assert_eq!(direct.instance_count, mdi.instance_count);
+    assert_eq!(direct.first_index, mdi.first_index);
+    assert_eq!(direct.base_vertex, mdi.base_vertex);
+    assert_eq!(direct.first_instance, mdi.first_instance);
+    assert_eq!(direct.index_count, 6);
+    assert_eq!(direct.instance_count, 6);
+    assert_eq!(direct.base_vertex, 28);
+    assert_eq!(direct.first_instance, 10);
+
+    let mut water_only = allocation;
+    water_only.has_depth_liquid = false;
+    assert!(depth_liquid_direct_draw_command(&water_only).is_none());
+    assert!(depth_liquid_mdi_draw_command(&water_only).is_none());
+}

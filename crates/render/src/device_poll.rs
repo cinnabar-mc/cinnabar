@@ -59,6 +59,14 @@ impl FramesInFlight {
         let poll = {
             let mut frames = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             frames.push_back(submission);
+            #[cfg(feature = "tracy")]
+            if let Some(client) = tracy_client::Client::running() {
+                use tracy_client::plot_name;
+                client.plot(
+                    plot_name!("render.tracked_submissions"),
+                    frames.len() as f64,
+                );
+            }
             if frames.len() > MAX_FRAMES_IN_FLIGHT {
                 PollType::Wait {
                     submission_index: frames.pop_front(),
@@ -87,7 +95,7 @@ type SubmittedHook = Box<dyn Fn() + Send + Sync>;
 
 impl FrameSubmitted {
     /// Runs `hook` after every later frame's submission, where the frame's poll runs.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     pub(crate) fn subscribe(&self, hook: impl Fn() + Send + Sync + 'static) {
         self.0
             .lock()
@@ -203,6 +211,7 @@ pub(crate) fn install(render_app: &mut SubApp) {
     {
         render_app.init_resource::<SubmitInFrameTail>();
     }
+    crate::swap_chain::install(render_app);
     render_app
         .init_resource::<DevicePolls>()
         .init_resource::<FramesInFlight>()

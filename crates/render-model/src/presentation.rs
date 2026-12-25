@@ -44,6 +44,18 @@ pub enum VrrStatus {
     Unknown,
 }
 
+impl VrrStatus {
+    /// What the platform reported; an unknown state must not read as confirmed off.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Inactive => "inactive",
+            Self::Unknown => "not detected",
+        }
+    }
+}
+
 /// What presentation knows about the display it targets.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct DisplayTiming {

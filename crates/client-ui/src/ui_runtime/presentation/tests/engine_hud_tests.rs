@@ -644,7 +644,7 @@ fn mount_jump_bar_replaces_the_experience_row_while_riding() {
         &runtime,
         presentation.hud_frame(),
         &crate::ui_runtime::presentation::frame_clock::FrameClock::default(),
-        presentation.hud_textures.as_ref(),
+        presentation.hud.hud_textures.as_ref(),
         &Default::default(),
     );
     let (_, _, filled) = paint.mount_jump.expect("jump bar");

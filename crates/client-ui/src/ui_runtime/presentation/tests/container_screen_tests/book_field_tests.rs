@@ -26,7 +26,12 @@ fn writable_book_page_draws_its_caret_and_selection_at_the_edit_point() {
         presentation
             .build(&player, runtime, now, [1280, 720], dpi)
             .unwrap();
-        let nodes = &presentation.last_frame.as_ref().expect("a frame").nodes;
+        let nodes = &presentation
+            .publication
+            .last_frame
+            .as_ref()
+            .expect("a frame")
+            .nodes;
         let highlights = nodes
             .iter()
             .filter(|node| matches!(node.visual(), ui::UiVisual::InvertedSprite { .. }))

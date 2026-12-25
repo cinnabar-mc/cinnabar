@@ -14,6 +14,7 @@ impl WorldStream {
     ) -> Vec<(PendingSchedulerCandidate, PendingMesh, MeshCandidateOrigin)> {
         let mut candidates = Vec::new();
         let budget = self
+            .mesh
             .mesh_jobs
             .retries
             .begin_poll()
@@ -24,10 +25,11 @@ impl WorldStream {
             if examined && self.poll_budget_exhausted() {
                 break;
             }
-            let Some(retry) = self.mesh_jobs.retries.pop() else {
+            let Some(retry) = self.mesh.mesh_jobs.retries.pop() else {
                 break;
             };
             let Some(pending) = self
+                .mesh
                 .mesh_jobs
                 .pending
                 .get(&retry.key)
@@ -40,29 +42,30 @@ impl WorldStream {
                 continue;
             }
             if already_probed.contains(&retry.key) {
-                self.mesh_jobs.retries.requeue(retry);
+                self.mesh.mesh_jobs.retries.requeue(retry);
                 continue;
             }
-            if self.mesh_jobs.has_dependency_notification(
+            if self.mesh.mesh_jobs.has_dependency_notification(
                 RESIDENT_MESH_LANE,
                 retry.key,
                 retry.revision,
             ) {
-                self.mesh_jobs.retries.requeue(retry);
+                self.mesh.mesh_jobs.retries.requeue(retry);
                 continue;
             }
-            if !self.mesh_jobs.retries.is_due(&retry) {
-                self.mesh_jobs.retries.requeue(retry);
+            if !self.mesh.mesh_jobs.retries.is_due(&retry) {
+                self.mesh.mesh_jobs.retries.requeue(retry);
                 continue;
             }
             let candidate =
                 PendingSchedulerCandidate::new(retry.key, retry.revision, view, pending.urgent);
-            let ready_leads = self.mesh_jobs.lanes[RESIDENT_MESH_LANE]
+            let ready_leads = self.mesh.mesh_jobs.lanes[RESIDENT_MESH_LANE]
                 .ready
                 .peek()
                 .copied()
                 .filter(|ready| {
-                    self.mesh_jobs
+                    self.mesh
+                        .mesh_jobs
                         .pending
                         .get(&ready.key)
                         .is_some_and(|pending| pending.revision == ready.revision)
@@ -72,7 +75,7 @@ impl WorldStream {
                     ready >= candidate
                 });
             if ready_leads {
-                self.mesh_jobs.retries.requeue(retry);
+                self.mesh.mesh_jobs.retries.requeue(retry);
                 continue;
             }
             examined = true;
@@ -80,9 +83,9 @@ impl WorldStream {
             let ready = self.mesh_retry_is_ready(retry.key, retry.revision, now);
             if ready {
                 candidates.push((candidate, pending, MeshCandidateOrigin::Retry));
-                self.mesh_jobs.retries.requeue(retry);
+                self.mesh.mesh_jobs.retries.requeue(retry);
             } else {
-                self.mesh_jobs.retries.defer(retry);
+                self.mesh.mesh_jobs.retries.defer(retry);
             }
         }
         candidates
@@ -97,8 +100,8 @@ impl WorldStream {
     ) -> bool {
         #[cfg(test)]
         MESH_READINESS_CHECKS.with(|checks| checks.set(checks.get() + 1));
-        self.revisions.is_current(key, revision)
-            && !self.mesh_jobs.in_flight.contains_key(&key)
+        self.mesh.revisions.is_current(key, revision)
+            && !self.mesh.mesh_jobs.in_flight.contains_key(&key)
             && !self.mesh_neighbour_is_due(key, now)
             && self.mesh_light_halo_is_ready(key)
             && self
@@ -106,7 +109,8 @@ impl WorldStream {
                 .terrain()
                 .sub_chunk(key)
                 .is_some_and(|source| {
-                    self.mesh_memory
+                    self.mesh
+                        .mesh_memory
                         .try_admit(
                             &source,
                             self.authority.runtime_assets(),

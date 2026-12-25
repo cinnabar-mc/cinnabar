@@ -1,5 +1,7 @@
 use {super::*, ui::IconRef};
 
+use crate::ui_runtime::screen_state::{BOOK_CELLS, GRID_COLUMNS};
+
 pub mod commit;
 pub mod item_icons;
 pub mod reuse;
@@ -67,6 +69,7 @@ pub fn capture_hud_frame(
             world?.canonical_item_stack(stack)
         });
     let mut inventory_cache = presentation
+        .hud
         .inventory_cache
         .take()
         .expect("inventory cache retained");
@@ -76,12 +79,14 @@ pub fn capture_hud_frame(
         authority: world,
     };
     let projections = inventory_cache.capture(player_runtime, &items, &icon_frames);
-    presentation.inventory_cache = Some(inventory_cache);
-    let mut window_icons = container::ghost_icons(presentation, runtime.inventory_open());
+    presentation.hud.inventory_cache = Some(inventory_cache);
+    let mut window_icons = container::retained_icons(presentation);
     window_icons.ui = projections
         .decorations
         .as_ref()
-        .map_or(presentation.hud_frame.window_icons.ui, |(_, icons)| *icons);
+        .map_or(presentation.hud.hud_frame.window_icons.ui, |(_, icons)| {
+            *icons
+        });
     runtime_changed |= observations::open_lectern(player_runtime, runtime, world);
     let items = ItemResolver {
         runtime,
@@ -165,12 +170,14 @@ pub fn capture_hud_frame(
     changed |= store(&mut frame.offhand_icon, equipment.offhand_icon);
     // The preview, hand and viewmodel carriers are publication's: it sets them before every
     // build from the preview and the returned icons.
+    // Stored even while undrawn, so the frame that hands the viewmodel to the HUD, itself a
+    // change, draws the current pitch.
     changed |= store(
         &mut frame.viewmodel_pitch_degrees,
         world
             .and_then(|world| world.local_player().actor())
             .map_or(0.0, |actor| actor.pitch),
-    );
+    ) && frame.owns_viewmodel();
     changed |= store(&mut frame.selected_item_name, equipment.selected_item_name);
     changed |= store(&mut frame.holding_filled_map, equipment.holding_filled_map);
     changed |= store(&mut frame.mount_jump, mount_jump);
@@ -244,8 +251,8 @@ pub fn hovered_stack(
             }
             Hit::CraftOutput => (ledger.created_output_stack(), None),
             Hit::CreativeGrid(index) => {
-                let position = runtime.screen_state().creative_row * super::screens::GRID_COLUMNS
-                    + usize::from(index);
+                let position =
+                    runtime.screen_state().creative_row * GRID_COLUMNS + usize::from(index);
                 let entries = crate::ui_runtime::inventory_actions::visible_creative_entries(
                     player_runtime,
                     runtime,
@@ -253,22 +260,17 @@ pub fn hovered_stack(
                 (entries.get(position).map(|item| &item.stack), None)
             }
             Hit::Widget(ui_screens::container_actions::Widget::BookRecipe(index)) => {
-                let skip = runtime.screen_state().book_page * super::screens::BOOK_CELLS
-                    + usize::from(index);
-                let output = runtime
+                let skip = runtime.screen_state().book_page * BOOK_CELLS + usize::from(index);
+                return runtime
                     .book_recipes(player_runtime, skip, 1)
                     .first()
-                    .map(|entry| entry.recipe.output());
-                return output.map(|output| {
-                    let stack = protocol::NetworkItemStack {
-                        network_id: output.network_id,
-                        metadata: u32::from(output.aux),
-                        count: u16::from(output.count),
-                        block_runtime_id: i32::from_ne_bytes(output.block_runtime_id.to_ne_bytes()),
-                        ..protocol::NetworkItemStack::empty()
-                    };
-                    (stack, None)
-                });
+                    .map(|entry| (entry.recipe.output().stack(), None));
+            }
+            Hit::Widget(ui_screens::container_actions::Widget::StonecutterRecipe(index)) => {
+                return runtime
+                    .stonecutter_options(player_runtime)
+                    .get(usize::from(index))
+                    .and_then(|recipe| Some((recipe.output.as_ref()?.stack(), None)));
             }
             Hit::Widget(ui_screens::container_actions::Widget::TradeOffer {
                 tier,

@@ -294,11 +294,50 @@ pub(super) fn topology_expressions(
     (expressions, clips)
 }
 
+/// Inputs that differ from the previous sample whenever the frame fraction does.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Moving {
+    /// Unset where the endpoint freezes its clock queries at the tick.
+    pub time: bool,
+    pub walk: bool,
+    pub rotation: bool,
+    pub swing: bool,
+}
+
+impl Moving {
+    /// Whether a script with these reads runs on new inputs every frame.
+    fn reaches(self, reads: evaluation::PresentationReads) -> bool {
+        (self.time && reads.time)
+            || (self.walk && reads.walk)
+            || (self.rotation && reads.rotation)
+            || (self.swing && reads.swing)
+    }
+}
+
+/// Runs the rig's setup script. A script that `moving` inputs reach cannot repeat its last
+/// result, so it runs without recording its reads and writes for a replay.
+pub(super) fn run_setup(
+    evaluator: &Evaluator<'_>,
+    script: usize,
+    moving: Moving,
+    variables: &mut MolangVariables,
+    budget: &mut EvalBudget<'_>,
+) -> Result<(), EvalError> {
+    if moving.reaches(evaluator.layout.expression_inputs(script)) {
+        variables.without_expression_cache(|variables| {
+            evaluator.run(script, variables, 0.0, budget).map(drop)
+        })
+    } else {
+        evaluator.run(script, variables, 0.0, budget).map(drop)
+    }
+}
+
 /// Replays the frame's shared variable setup before controller selection or pose sampling.
 pub(super) fn prepare_variables(
     evaluator: &Evaluator<'_>,
     state: &ActorRigState,
     swing: Option<f32>,
+    moving: Moving,
     variables: &mut MolangVariables,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Option<f32>, EvalError> {
@@ -309,7 +348,7 @@ pub(super) fn prepare_variables(
     let rig = &evaluator.assets.rig_bindings()[state.rig_binding];
     let held_item_scale = tick::scale::evaluate_held_item(evaluator, rig, variables, budget)?;
     if let Some(script) = rig.pre_animation {
-        evaluator.run(script as usize, variables, 0.0, budget)?;
+        run_setup(evaluator, script as usize, moving, variables, budget)?;
     }
     apply_spear_variables(evaluator, state, swing, variables);
     tick::set_item_rotation_factor(engine, variables);

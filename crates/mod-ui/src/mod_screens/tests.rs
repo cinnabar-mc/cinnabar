@@ -220,3 +220,47 @@ fn overlay_wheel_scrolls_blank_viewports_with_and_without_an_open_view() {
         assert_eq!(screens.overlay.view.scroll.get("rows"), Some(&10.0));
     }
 }
+
+/// A mod publishes its screens every frame, so only a new template, data revision, focus request
+/// or package may report a change.
+#[test]
+fn publishing_the_same_screens_reports_no_change() {
+    let mut ui = ModUi::default();
+    let files = Arc::new(screen::Files {
+        namespace: "input_test".into(),
+        templates: Default::default(),
+        textures: Vec::new(),
+    });
+    let overlay = "ui/overlay.json".to_owned();
+    let focus = (1, "search".to_owned());
+    let mut data = screen::Modal::default();
+    let publish = |ui: &mut ModUi, overlay, focus, data: &screen::Modal| {
+        let mut set = || {
+            let input = ModScreensInput {
+                id: "input_test",
+                files: &files,
+                overlay,
+                view: None,
+                focus,
+                data,
+            };
+            ui.set_mod_screens(Some(input), 0)
+        };
+        let changed = set();
+        assert!(!set(), "published again");
+        changed
+    };
+    assert!(!ui.set_mod_screens(None, 0));
+    assert!(publish(&mut ui, None, None, &data), "a new package");
+    assert!(publish(&mut ui, Some(&overlay), None, &data), "a template");
+    assert!(
+        publish(&mut ui, Some(&overlay), Some(&focus), &data),
+        "focus"
+    );
+    data.revision += 1;
+    assert!(
+        publish(&mut ui, Some(&overlay), Some(&focus), &data),
+        "data"
+    );
+    assert!(ui.set_mod_screens(None, 0));
+}

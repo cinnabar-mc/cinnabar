@@ -85,8 +85,6 @@ pub fn compile_part<T>(
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Changes {
-    /// Whether any file may read differently, so whole-stack facts are read again.
-    pub contents: bool,
     pub blocks: bool,
     pub block_entity_art: bool,
     pub atmosphere: bool,
@@ -104,7 +102,6 @@ impl Changes {
     /// Every subscriber compiles from scratch.
     pub const fn all() -> Self {
         Self {
-            contents: true,
             blocks: true,
             block_entity_art: true,
             atmosphere: true,
@@ -123,7 +120,6 @@ impl Changes {
     /// that also read StartGame facts compile again, and only when those facts differ.
     pub fn for_inputs(previous: &PackInputs, next: &PackInputs) -> Self {
         Self {
-            contents: false,
             blocks: !next.same_blocks(previous),
             block_entity_art: false,
             atmosphere: false,
@@ -189,7 +185,6 @@ impl Changes {
         );
         let changed = |subscriber: Subscriber| compared[&subscriber];
         Self {
-            contents: true,
             blocks,
             block_entity_art: changed(Subscriber::BlockEntityArt),
             atmosphere: changed(Subscriber::Atmosphere),
@@ -276,9 +271,10 @@ fn layer_fingerprint(
                         path,
                     }),
             ),
+            // Later reads ignore case, so other spellings of the prefix count too.
             PackDependency::Contents(prefix) => {
                 parts.extend(
-                    pack.files_under(prefix)
+                    pack.files_under_any_case(prefix)
                         .into_vec()
                         .into_iter()
                         .map(Part::Contents),

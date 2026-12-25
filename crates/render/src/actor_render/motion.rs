@@ -12,7 +12,8 @@ use buffer::MotionBuffer;
 
 pub(crate) const MOTION_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
-/// Shared actor bindings occupy groups zero and one; only the velocity pass binds group two.
+/// Shared actor bindings occupy groups zero to two; only the velocity pass binds this in group
+/// three.
 pub(super) fn layout() -> BindGroupLayoutDescriptor {
     BindGroupLayoutDescriptor::new(
         "previous rendered actor pose",
@@ -154,7 +155,6 @@ pub(crate) fn prepare(
     continuous: bool,
     depth: &ViewDepthStencilTexture,
     hdr: bool,
-    enhanced: bool,
     device: &RenderDevice,
     queue: &RenderQueue,
     cache: &PipelineCache,
@@ -237,7 +237,7 @@ pub(crate) fn prepare(
         }
     }
     state.draws.clear();
-    state.ready = gpu.bind_group.is_some();
+    state.ready = true;
     let msaa = match depth.texture().sample_count() {
         2 => Msaa::Sample2,
         4 => Msaa::Sample4,
@@ -249,12 +249,11 @@ pub(crate) fn prepare(
             continue;
         }
         state.ready &= pipeline
-            .draw_variant(msaa, hdr, enhanced, span.material, span.raster)
+            .draw_variant(msaa, hdr, span.material, span.raster)
             .is_some_and(|id| cache.get_render_pipeline(id).is_some());
         let key = ActorPipelineKey {
             msaa,
             hdr,
-            enhanced,
             material: span.material,
             raster: span.raster,
         };
@@ -263,13 +262,8 @@ pub(crate) fn prepare(
             continue;
         };
         state.ready &= cache.get_render_pipeline(id).is_some();
-        if span.page != 0 {
-            state.ready &= gpu.artwork_current
-                && gpu
-                    .artwork
-                    .page(usize::from(span.page) - 1)
-                    .is_some_and(|page| page.bind_group.is_some());
-        }
+        state.ready &=
+            (span.page == 0 || gpu.artwork_current) && gpu.bind_groups(span.page).is_some();
         state.draws.push((*span, id));
     }
     state.frame_generation = gpu.frame_generation;
@@ -351,23 +345,17 @@ pub(crate) fn draw(
         depth_range.end,
     );
     pass.set_bind_group(1, &lightmap.bind_group, &[]);
-    pass.set_bind_group(2, binding, &[]);
+    pass.set_bind_group(3, binding, &[]);
     for (span, id) in &state.draws {
         let Some(pipeline) = cache.get_render_pipeline(*id) else {
             return false;
         };
-        let binding = if span.page == 0 {
-            gpu.bind_group.as_ref()
-        } else {
-            gpu.artwork
-                .page(usize::from(span.page) - 1)
-                .and_then(|page| page.bind_group.as_ref())
-        };
-        let Some(binding) = binding else {
+        let Some((frame, artwork)) = gpu.bind_groups(span.page) else {
             return false;
         };
         pass.set_render_pipeline(pipeline);
-        pass.set_bind_group(0, binding, &[offset.offset]);
+        pass.set_bind_group(0, frame, &[offset.offset]);
+        pass.set_bind_group(2, artwork, &[]);
         pass.draw(0..span.vertex_count, span.first..span.first + span.count);
     }
     true

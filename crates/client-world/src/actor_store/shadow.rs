@@ -93,7 +93,9 @@ impl ActorStore {
         if !(radius > 0.0 && radius.is_finite()) {
             return None;
         }
-        let mut feet = actor.interpolated_position(alpha.clamp(0.0, 1.0))?;
+        let mut feet = actor
+            .interpolated_position(alpha.clamp(0.0, 1.0))?
+            .into_inner();
         feet[1] += actor.shadow_drop();
         Some(ActorShadowCaster {
             runtime_id: actor.runtime_id,

@@ -239,7 +239,7 @@ fn a_delayed_attribute_replays_the_liquid_speed_edge_and_updates_live_authority(
             movement_received: true,
             underwater: None,
             lava: None,
-            air_drag_modifier: None,
+            modifiers: Default::default(),
             tick: anchor,
         },
         &ShallowWater,

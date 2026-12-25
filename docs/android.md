@@ -1,6 +1,11 @@
 # Android (experimental)
 
-The Android client is the desktop client built for arm64-v8a Android 8+ devices with Vulkan.
+The Android client is the desktop client built for arm64-v8a Android 8+ devices.
+Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
+**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly. GLES requires
+`GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
+The APK cannot express that choice of drivers as a single install requirement. Startup
+checks the available drivers and reports an error if neither can run the renderer.
 The APK holds the client library, the Go core, `assetc` and the shader-pack compiler, plus
 the prep kit. It ships no game assets: first launch asks you to accept the Minecraft EULA,
 then downloads Mojang's sample resource pack and compiles the carriers into the app's private
@@ -21,6 +26,16 @@ duplicate log lines appear once with a repeat count. Include those details when 
 **Save report** writes a ZIP to Downloads with those details and Android's retained crash trace,
 when available. For native crashes on Android 12+, the trace is the original tombstone protobuf;
 attach the ZIP to the crash report. Nothing is uploaded automatically.
+
+On Android 15 and newer, a native crash during Vulkan graphics pipeline creation can include
+a `vkCreateGraphicsPipelines` entry in the tombstone's `crash_details`. Save the ZIP to keep
+this information. Each record gives the Vulkan caller’s thread ID (`tid`), pipeline label,
+sample count and shader entry points. Match `tid` to the crashing thread. If the driver
+crashes on a separate internal thread, treat the active pipelines as candidates only.
+The hex value after an entry point identifies SPIR-V generated for that stage within the
+same build. Raw shader modules omit it. The record may be absent if Android cannot supply
+a crash-detail handle. A pipeline can include several stages, so the record alone cannot
+tell which stage triggered a driver fault.
 
 ## Build and install
 
@@ -104,7 +119,7 @@ remote phone:
 ```sh
 min_sdk=$(python3 -c 'import json; print(json.load(open("packaging/android/runtime.json"))["min_sdk"])')
 cargo ndk -t arm64-v8a --platform "$min_sdk" test --locked -p render --lib \
-  --features bevy/android-native-activity --no-run
+  --features bevy/android-native-activity,wgpu/gles --no-run
 ```
 
 Use the test executable printed by Cargo, optionally stripping its debug information with
@@ -114,7 +129,8 @@ the NDK's `llvm-strip --strip-debug -o /tmp/terrain-test <test-executable>`. The
 bash packaging/android/test-terrain.sh /tmp/terrain-test <adb-serial> /tmp/terrain-capture
 ```
 
-Use a fresh output directory for each device. The runner checks the device's Vulkan GPU,
+Use a fresh directory for each run. Set `WGPU_BACKEND=gl` before the script to require
+a GLES capture. The runner defaults to Vulkan, checks the selected GPU,
 compares terrain across supported storage layouts and draw paths, and saves completed PNG
 frames with adapter metadata. Missing baseline GPU evidence fails the device run; unsupported
 optional paths remain named skips. Inspect those frames as well as the test result. The
@@ -170,14 +186,15 @@ test. This runtime test does not establish acceptance of the complete client APK
 Android asset setup acquires the official Linux server and pinned guest runtime after
 Minecraft EULA acceptance. It prepares reusable startup code before starting the client, using
 an isolated temporary world and the installed server binary. Saved worlds are never opened by
-setup. The first saved-world open and later starts load the prepared code without rewriting it
-at every stop. A changed server or packaged runtime needs preparation again. Preparation failures
+setup. Low available memory defers code generation until a later launch. Worlds can run
+uncached in the meantime. A changed server or packaged runtime needs preparation again. Preparation failures
 are recorded in the setup log and leave remote play available. BDS world opens
 continue without cached code when it is unavailable; they never run another scratch preparation.
 No server binaries or game assets ship in the APK. The guest runtime downloads only the required library, checks
 its size and SHA-256, and reuses verified cached copies. An older source-archive cache is removed
-after the library is verified. Cache writes are skipped before creating a file if they would
-exceed the 512 MiB cache budget or leave less than 512 MiB free. Physical-phone startup,
+after the library is verified. Startup code is produced only with twice the cache budget
+(`LIMIT_MIB` in `local_worlds/code_cache.rs`) free; cache writes are skipped before creating a
+file if they would exceed that budget or leave less free space than it. Physical-phone startup,
 shutdown, storage and executable-cache acceptance remain incomplete.
 Login, offline play, lifecycle and
 performance acceptance remain incomplete across supported Android versions, CPU vendors and

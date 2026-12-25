@@ -10,8 +10,8 @@ use super::device::{
     request_device, requested_adapter_name,
 };
 use super::selection::{
-    Candidate, VideoFallback, eligible, probe_backend, rank, summary, try_candidates,
-    with_recovery, with_video_fallback,
+    Candidate, FlaggedDrivers, VideoFallback, matches_request, probe_backend, rank, summary,
+    try_apis, try_candidates, with_recovery, with_video_fallback,
 };
 use anyhow::{Context, Result};
 use bevy::{
@@ -22,12 +22,14 @@ use bevy::{
     },
     render::{
         RenderPlugin,
+        error_handler::ErrorType,
         renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue},
         settings::{RenderCreation, WgpuSettings},
     },
 };
 use launcher::graphics_backend::{Backend, Platform, candidates};
 use launcher_host::renderer_startup::StartupGuard;
+use session_world::FatalError;
 
 /// The startup guard and the worker, if any, that is saving the working renderer with it.
 #[derive(Resource)]
@@ -50,6 +52,25 @@ impl RendererGuard {
             let _ = worker.join();
         }
         change(&mut self.guard.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// The adapters startup found and the one it settled on.
+#[derive(Resource, Clone, Debug)]
+pub(crate) struct RendererSelection {
+    /// Every adapter of every probed API, including incompatible ones.
+    pub adapters: Vec<wgpu::AdapterInfo>,
+    pub chosen: wgpu::AdapterInfo,
+    /// The requested API, the API in use, why, and how driver rules affected Auto.
+    pub reason: String,
+}
+
+impl session_scope::ProcessScoped for RendererSelection {}
+
+/// Adds an adapter once, since a retry probes the same API again.
+fn list_adapter(listed: &mut Vec<wgpu::AdapterInfo>, info: wgpu::AdapterInfo) {
+    if !listed.contains(&info) {
+        listed.push(info);
     }
 }
 
@@ -91,12 +112,17 @@ pub(super) fn render_plugin(
         .collect();
     let environment =
         std::env::var_os("WGPU_BACKEND").map(|_| backends(settings.backends.unwrap_or_default()));
-    let defaults = platform.backends();
+    if environment.is_some() {
+        guard.use_environment_override();
+    }
+    let defaults = platform.automatic_backends();
     let requested_name = requested_adapter_name(&settings);
     let software = force_fallback(&settings);
     let crashed = guard.recovery.crashed_choice();
     let automatic = candidates(defaults, &supported, None, None, &[]);
-    let ((creation, chosen), fallback) = with_video_fallback(
+    let listed = std::cell::RefCell::new(Vec::<wgpu::AdapterInfo>::new());
+    let drivers = std::cell::RefCell::new(FlaggedDrivers::default());
+    let ((creation, chosen, info), fallback) = with_video_fallback(
         environment.is_some(),
         video,
         crashed,
@@ -116,9 +142,10 @@ pub(super) fn render_plugin(
                 log(format_args!(
                     "Renderer trying {order:?} (allowed {allowed:?}; excluded after renderer failures: {failed:?})"
                 ));
-                let mut adapters = Vec::new();
                 let mut failures = Vec::new();
-                for backend in order {
+                try_apis(platform, &order, |apis| {
+                let mut adapters = Vec::new();
+                for &backend in apis {
                     let found = probe_backend(guard, backend, explicit, || {
                         let compiler = dx12_shader_compiler.borrow().clone();
                         log(format_args!(
@@ -151,6 +178,7 @@ pub(super) fn render_plugin(
                         }
                         let mut found = Vec::new();
                         for adapter in native {
+                            list_adapter(&mut listed.borrow_mut(), adapter.get_info());
                             if let Err(error) = meets_requirements(&adapter) {
                                 failures.push(format!(
                                     "{} ({backend:?}): {error:#}",
@@ -162,21 +190,19 @@ pub(super) fn render_plugin(
                                 ));
                                 continue;
                             }
-                            let candidate = Candidate {
+                            let mut candidate = Candidate {
                                 backend,
                                 identity: identity(&adapter),
                                 device_type: adapter.get_info().device_type,
+                                driver_rule: None,
                                 native: (instance.clone(), adapter),
                             };
-                            if eligible(
-                                &candidate,
-                                platform,
-                                requested_name.as_deref(),
-                                software,
-                                explicit,
-                            ) {
-                                found.push(candidate);
+                            if !matches_request(&candidate, requested_name.as_deref(), software) {
+                                continue;
                             }
+                            drivers.borrow_mut().flag(&mut candidate, platform, explicit);
+                            failures.extend(candidate.driver_rule.clone());
+                            found.push(candidate);
                         }
                         Ok(found)
                     });
@@ -190,18 +216,33 @@ pub(super) fn render_plugin(
                 }
                 rank(&mut adapters, platform, settings.power_preference);
                 try_candidates(adapters, guard, explicit, |candidate| {
+                    drivers.borrow_mut().trying(&candidate);
                     let backend = candidate.backend;
                     let compiler = dx12_shader_compiler.borrow().clone();
                     let (instance, adapter) = fxc_on_warp(app, &settings, &compiler, candidate)?;
+                    let info = adapter.get_info();
+                    if backend == Backend::Dx12 {
+                        let fxc = matches!(compiler, wgpu::Dx12Compiler::Fxc)
+                            || render::device_settings::software_adapter_requires_fxc(
+                                &compiler,
+                                &info,
+                            );
+                        log(format_args!(
+                            "{} {}",
+                            render_api::DX12_COMPILER_LOG,
+                            if fxc { "fxc" } else { "dxc" }
+                        ));
+                    }
                     bevy::tasks::block_on(create_renderer(instance, adapter, &settings))
-                        .map(|creation| (creation, backend))
+                        .map(|creation| (creation, backend, info))
+                })
                 })
                 .with_context(|| {
                     if failures.is_empty() {
                         "No compatible graphics adapter could be initialized".to_owned()
                     } else {
                         format!(
-                            "Graphics adapters lack required capabilities: {}",
+                            "No usable graphics adapter: {}",
                             failures.join("; ")
                         )
                     }
@@ -209,13 +250,24 @@ pub(super) fn render_plugin(
             })
         },
     )?;
-    log(format_args!(
-        "{}",
-        summary(environment.as_deref(), video, chosen, fallback.as_ref())
-    ));
+    let reason = summary(
+        environment.as_deref(),
+        video,
+        chosen,
+        fallback.as_ref(),
+        &drivers.into_inner(),
+    );
+    log(format_args!("{reason}"));
+    app.insert_resource(RendererSelection {
+        adapters: listed.into_inner(),
+        chosen: info,
+        reason,
+    });
     install_guard(app, guard);
     if let Some(fallback) = fallback {
         install_notice(app, notice(&fallback, chosen, platform));
+    } else if environment.is_none() {
+        install_choice_recovery(app, video, platform);
     }
     Ok(RenderPlugin {
         render_creation: creation,
@@ -318,6 +370,52 @@ fn record_device_loss(
     if let Err(error) = guard.settled(StartupGuard::device_lost) {
         log(format_args!(
             "Renderer could not save device-loss recovery: {error:#}"
+        ));
+    }
+}
+
+/// Watches a saved Video choice, or Auto on Android, for driver failures that appear only after
+/// selection. Auto elsewhere keeps its API unless the device is lost.
+fn install_choice_recovery(app: &mut App, video: Option<Backend>, platform: Platform) {
+    if video.is_none() && platform != Platform::Android {
+        return;
+    }
+    app.add_systems(
+        Last,
+        record_rejected_choice
+            .in_set(OnAppExitSystems)
+            .before(cancel_on_exit),
+    );
+}
+
+/// Persists an API the driver rejected, so the next launch tries another.
+/// A failed swap can still complete its GPU work during startup. Other validation errors and
+/// render-thread panics count only before the first completed frame.
+fn record_rejected_choice(
+    mut exits: MessageReader<AppExit>,
+    failure: Option<Res<render::GpuFailure>>,
+    session_failure: Option<Res<FatalError>>,
+    feedback: Res<render_scene::startup_presentation::StartupPresentation>,
+    mut guard: ResMut<RendererGuard>,
+) {
+    if !exits.read().any(AppExit::is_error) {
+        return;
+    }
+    let rejected = match failure.as_deref().and_then(render::GpuFailure::kind) {
+        Some(ErrorType::Internal) => true,
+        Some(ErrorType::Validation) => {
+            !feedback.has_presented()
+                || (!feedback.is_complete()
+                    && failure.is_some_and(|failure| failure.presentation_failed()))
+        }
+        Some(ErrorType::DeviceLost | ErrorType::OutOfMemory) => false,
+        None => {
+            !feedback.has_presented() && session_failure.is_none_or(|failure| failure.0.is_none())
+        }
+    };
+    if rejected && let Err(error) = guard.settled(StartupGuard::device_lost) {
+        log(format_args!(
+            "Renderer could not save the rejected Graphics API: {error:#}"
         ));
     }
 }

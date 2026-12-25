@@ -43,6 +43,8 @@ pub enum Action {
     /// Vanilla's "Open Notification": opens what the showing toast offers.
     InteractWithToast,
     PickItem,
+    FlyUpSlow,
+    FlyDownSlow,
 }
 
 impl Action {
@@ -88,6 +90,8 @@ impl Action {
             Self::Freelook => "freelook",
             Self::InteractWithToast => "interact-with-toast",
             Self::PickItem => "pick-item",
+            Self::FlyUpSlow => "fly-up-slow",
+            Self::FlyDownSlow => "fly-down-slow",
         }
     }
 
@@ -98,7 +102,7 @@ impl Action {
             .find(|action| action.binding_name() == name)
     }
 
-    pub const COUNT: usize = 39;
+    pub const COUNT: usize = 41;
 
     pub(crate) const ALL: [Self; Self::COUNT] = [
         Self::MoveForward,
@@ -140,6 +144,8 @@ impl Action {
         Self::Freelook,
         Self::InteractWithToast,
         Self::PickItem,
+        Self::FlyUpSlow,
+        Self::FlyDownSlow,
     ];
 
     pub(crate) const fn is_ui_preview(self) -> bool {
@@ -284,6 +290,10 @@ pub struct MovementButtons {
     pub backward: bool,
     pub left: bool,
     pub right: bool,
+    /// The D-pad's own forward-left cell, which presses neither `forward` nor `left`.
+    pub forward_left: bool,
+    /// The D-pad's own forward-right cell, which presses neither `forward` nor `right`.
+    pub forward_right: bool,
 }
 
 impl MovementButtons {
@@ -295,6 +305,29 @@ impl MovementButtons {
             Action::MoveLeft => self.left = true,
             Action::MoveRight => self.right = true,
             _ => {}
+        }
+    }
+
+    /// Presses a D-pad diagonal's two plain sides in place of its own cell.
+    pub(crate) fn split_diagonals(&mut self) {
+        let (left, right) = (
+            std::mem::take(&mut self.forward_left),
+            std::mem::take(&mut self.forward_right),
+        );
+        self.forward |= left || right;
+        self.left |= left;
+        self.right |= right;
+    }
+
+    pub(crate) fn from_dpad([right, forward]: [f32; 2]) -> Self {
+        let (ahead, left, right) = (forward > 0.0, right < 0.0, right > 0.0);
+        Self {
+            forward: ahead && !left && !right,
+            backward: forward < 0.0,
+            left: left && !ahead,
+            right: right && !ahead,
+            forward_left: ahead && left,
+            forward_right: ahead && right,
         }
     }
 }

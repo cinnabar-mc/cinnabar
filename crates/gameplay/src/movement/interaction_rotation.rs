@@ -27,7 +27,7 @@ pub(super) fn from_facing(pitch: f32, yaw: f32) -> [f32; 2] {
 impl MovementTicker {
     /// Sets the interaction model the touch control mode reports while input is touch.
     pub fn set_touch_control_mode(&mut self, mode: semantic_input::TouchControlMode) {
-        self.touch_interaction_model = match mode {
+        self.staged.touch_interaction_model = match mode {
             semantic_input::TouchControlMode::Touch => protocol::PlayerInteractionModel::Touch,
             semantic_input::TouchControlMode::Crosshair => {
                 protocol::PlayerInteractionModel::Crosshair
@@ -43,10 +43,21 @@ impl MovementTicker {
         input_mode: protocol::PlayerInputMode,
     ) -> protocol::PlayerInteractionModel {
         if input_mode == protocol::PlayerInputMode::Touch {
-            self.touch_interaction_model
+            self.staged.touch_interaction_model
         } else {
             protocol::PlayerInteractionModel::Crosshair
         }
+    }
+
+    /// The block breaking delay lane under default options, where the crosshair model turns
+    /// the delay off.
+    pub(super) fn block_breaking_delay_flag(
+        model: protocol::PlayerInteractionModel,
+    ) -> protocol::PlayerInputFlags {
+        protocol::PlayerInputFlags::NONE.with_mask(
+            protocol::PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED,
+            model != protocol::PlayerInteractionModel::Crosshair,
+        )
     }
 
     /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing.
@@ -57,6 +68,7 @@ impl MovementTicker {
             None => None,
         };
         let Some(sample) = self
+            .queues
             .outbox
             .iter_mut()
             .find(|sample| sample.snapshot.tick == tick)
@@ -89,6 +101,7 @@ mod tests {
             ticker.enqueue_completed_physics(sample).unwrap();
         }
         let models: Vec<_> = ticker
+            .queues
             .outbox
             .iter()
             .map(|sample| sample.snapshot.interaction_model)
@@ -100,6 +113,34 @@ mod tests {
                 PlayerInteractionModel::Crosshair
             ]
         );
+    }
+
+    #[test]
+    fn block_breaking_delay_follows_the_interaction_model() {
+        use crate::{movement::MovementSource, test_support::survival_mining::completed};
+        use protocol::{PlayerInputFlags, PlayerInputMode};
+        use semantic_input::TouchControlMode;
+        for (mode, input_mode, expected) in [
+            (TouchControlMode::Touch, PlayerInputMode::Touch, true),
+            (TouchControlMode::Classic, PlayerInputMode::Touch, true),
+            (TouchControlMode::Crosshair, PlayerInputMode::Touch, false),
+            (TouchControlMode::Touch, PlayerInputMode::Mouse, false),
+            (TouchControlMode::Touch, PlayerInputMode::GamePad, false),
+        ] {
+            let mut ticker = MovementTicker::default();
+            ticker.reset(7, 100, completed(101).position);
+            ticker.set_source(MovementSource::Physics);
+            ticker.set_touch_control_mode(mode);
+            let mut sample = completed(101);
+            sample.input_mode = input_mode;
+            ticker.enqueue_completed_physics(sample).unwrap();
+            let bits = ticker.queues.outbox[0].snapshot.flags.bits();
+            assert_eq!(
+                bits & PlayerInputFlags::BLOCK_BREAKING_DELAY_ENABLED.bits() != 0,
+                expected,
+                "{mode:?} {input_mode:?}",
+            );
+        }
     }
 
     #[test]

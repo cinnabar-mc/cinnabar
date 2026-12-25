@@ -115,7 +115,7 @@ fn geometry(
     );
     let atlas = frame.atlas.as_ref().unwrap();
     let mut pixels = atlas.static_rgba8.to_vec();
-    pixels.extend_from_slice(&frame.dynamic_rgba8);
+    pixels.resize((atlas.size[0] * atlas.size[1] * 4) as usize, 0);
     let mut vertices = frame.solid.to_vec();
     let rows = item_frame_item_transform(
         [0; 3],
@@ -219,7 +219,7 @@ fn render_face(
     let texture = texture.create_view(&Default::default());
     let sampler = gpu.device.create_sampler(&Default::default());
     let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
-    let atmosphere = gpu.buffer(&[0.0; 32], wgpu::BufferUsages::UNIFORM);
+    let atmosphere = gpu.buffer(&[0.0; 40], wgpu::BufferUsages::UNIFORM);
     let bindings = [
         wgpu::BindGroupEntry {
             binding: 0,

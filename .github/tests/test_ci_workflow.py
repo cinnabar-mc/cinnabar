@@ -1,0 +1,148 @@
+"""Check that ci.yml's required `ci-ok` job waits for every gating job and that its guardrails run."""
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import textwrap
+import unittest
+
+
+WORKFLOW = Path(__file__).resolve().parents[1] / "workflows/ci.yml"
+CACHE_WORKFLOW = WORKFLOW.with_name("ci-cache.yml")
+CANCEL_WORKFLOW = WORKFLOW.with_name("ci-cancel.yml")
+
+
+def jobs():
+    """Return each job's own lines by job id."""
+    body = WORKFLOW.read_text().split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([\w-]+):\n", body, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def step(job, command):
+    """Return the lines of the job's only step whose definition contains `command`."""
+    [found] = [lines for lines in re.split(r"^      - ", jobs()[job], flags=re.MULTILINE)[1:] if command in lines]
+    return found
+
+
+class AggregatorTests(unittest.TestCase):
+    def test_ci_ok_needs_every_job_that_is_not_report_only(self):
+        """A job missing from `ci-ok` could fail without failing the required check."""
+        found = jobs()
+        needed = re.findall(r"^      - ([\w-]+)$", found.pop("ci-ok").split("    steps:\n")[0], re.MULTILINE)
+        gating = [name for name, lines in found.items()
+                  if not re.search(r"^    continue-on-error: true$", lines, re.MULTILINE)]
+        self.assertTrue(gating)
+        self.assertCountEqual(needed, gating)
+
+
+class CancelTests(unittest.TestCase):
+    def test_closing_a_pull_request_joins_its_ci_group(self):
+        """A different group would leave the closed pull request's run going."""
+        number = "github.event.pull_request.number"
+        [ci] = re.findall(r"^  group: ci-\$\{\{ ([^}]+) \}\}$", WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(ci.split(" || ")[0], number)
+        [cancel] = re.findall(r"^  group: (.+)$", CANCEL_WORKFLOW.read_text(), re.MULTILINE)
+        self.assertEqual(cancel, f"ci-${{{{ {number} }}}}")
+
+
+class GuardrailTests(unittest.TestCase):
+    def test_scripts_are_tested_on_every_run(self):
+        """A path-filtered or Rust-only job would miss a change to a script."""
+        self.assertNotRegex(jobs()["preflight"], r"(?m)^    if:")
+        for tests in ("scripts/test_perf_paired.py", "discover -s scripts/tests"):
+            self.assertIn("if: ${{ !cancelled() }}\n", step("preflight", tests))
+
+    def test_preflight_queues_beside_plan(self):
+        """Each job in a chain waits for its own runner, which can take longer than the job."""
+        self.assertNotRegex(jobs()["preflight"], r"(?m)^    needs:")
+
+    def test_linux_go_tests_always_use_the_race_detector(self):
+        """A race found only after a merge would reach main first."""
+        lines = jobs()["go"]
+        flags = re.search(r"RACE_TEST_FLAGS: (.*)", lines).group(1)
+        self.assertEqual(flags, "${{ matrix.os == 'ubuntu-latest' && '-race' || '' }}")
+        for tests in ("go test ./core/...", "working-directory: tools/localserver"):
+            self.assertIn("GOFLAGS: ${{ env.RACE_TEST_FLAGS }}", step("go", tests))
+
+    def test_release_caches_leave_superseded_units_out(self):
+        """Cargo keeps every old unit, so an unpruned cache outgrows its budget and stops saving."""
+        steps = re.split(r"^      - ", WORKFLOW.with_name("package.yml").read_text(), flags=re.MULTILINE)
+        saves = [lines for lines in steps if lines.startswith("name: Save Rust release build cache\n")]
+        builds = [lines for lines in steps if "make package-binaries" in lines]
+        self.assertEqual(len(saves), len(builds))
+        for lines in saves:
+            self.assertIn("cargo-messages: ${{ runner.temp }}/cargo-units.jsonl\n", lines)
+        for lines in builds:
+            self.assertRegex(lines, r'make package-binaries [^>]*--message-format json-render-diagnostics"[^>]*'
+                                    r'> "\$RUNNER_TEMP/cargo-units\.jsonl"\n')
+
+    def test_cache_warms_the_staticcheck_version_ci_runs(self):
+        """A different pin would warm a build that CI never uses."""
+        [used], [warmed] = (re.findall(r"go install (\S+/staticcheck@\S+)", path.read_text())
+                            for path in (WORKFLOW, CACHE_WORKFLOW))
+        self.assertEqual(warmed, used)
+
+    def test_small_cache_lanes_are_saved_budgeted_and_awaited(self):
+        """A lane nobody saves leaves its job building cold; an unawaited one is never retried."""
+        used = {lane for name in ("preflight", "go") for lane in re.findall(r"^          lane: (\S+)$", jobs()[name], re.MULTILINE)}
+        saved = set(re.findall(r"^          - lane: (\S+)$", CACHE_WORKFLOW.read_text(), re.MULTILINE))
+        self.assertTrue(used)
+        self.assertEqual(saved, used)
+        budgets = json.loads((WORKFLOW.parents[1] / "actions/build-cache/budgets.json").read_text())["artifact"]
+        plan = (WORKFLOW.parents[1] / "scripts/ci_cache_plan.py").read_text()
+        for lane in used:
+            self.assertIn(f"build-v1-rust-Linux-X64-{lane}-", budgets)
+            self.assertIn(f'"Save {lane} build cache"', plan)
+
+    def test_fixtures_are_required_only_where_they_are_built(self):
+        """Requiring fixtures a job lacks would fail tests that should skip."""
+        self.assertEqual(WORKFLOW.read_text().count("CINNABAR_REQUIRE_FIXTURES:"), 1)
+        lines = step("rust-tests", "CINNABAR_REQUIRE_FIXTURES:")
+        for fixture in ("target/debug/bedrock-core", "target/debug/bedrock-local-server"):
+            self.assertRegex(lines, rf"go .*build -o \S*{fixture}")
+
+    def test_build_timing_uploads_never_fail_a_build(self):
+        """A network error while uploading this report failed whole release platforms."""
+        for path in (WORKFLOW, WORKFLOW.with_name("package.yml")):
+            uploads = [lines for lines in re.split(r"^      - ", path.read_text(), flags=re.MULTILINE)
+                       if "cargo-timings/cargo-timing.html" in lines]
+            self.assertTrue(uploads, path.name)
+            for lines in uploads:
+                self.assertIn("        continue-on-error: true\n", lines, path.name)
+
+
+class ScheduleTests(unittest.TestCase):
+    def plan(self, event, conclusions):
+        """Run the plan step with these earlier full runs on the commit; return its exit code and `run`."""
+        script = textwrap.dedent(step("changes", "id: plan\n").split("        run: |\n")[1])
+        with tempfile.TemporaryDirectory() as directory:
+            gh, output = Path(directory, "gh"), Path(directory, "output")
+            gh.write_text(f"#!/bin/sh\necho '{conclusions}'\n")
+            gh.chmod(0o755)
+            output.touch()
+            env = {"PATH": f"{directory}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output),
+                   "EVENT": event, "REPO": "o/r", "RUN_ID": "1", "SHA": "abc"}
+            code = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True).returncode
+            return code, dict(line.split("=", 1) for line in output.read_text().splitlines()).get("run")
+
+    def test_scheduled_run_retries_a_failure_once(self):
+        for earlier in ("", "failure", "cancelled failure", "cancelled cancelled"):
+            self.assertEqual(self.plan("schedule", earlier), (0, "true"), earlier)
+
+    def test_passed_commit_is_not_checked_again(self):
+        self.assertEqual(self.plan("schedule", "failure success"), (0, "false"))
+
+    def test_commit_that_failed_twice_stays_red_without_running(self):
+        """Skipping it instead would let `ci-ok` pass on a broken commit."""
+        self.assertEqual(self.plan("schedule", "failure cancelled failure"), (1, None))
+
+    def test_requested_run_ignores_earlier_runs(self):
+        self.assertEqual(self.plan("workflow_dispatch", "failure failure"), (0, "true"))
+
+
+if __name__ == "__main__":
+    unittest.main()

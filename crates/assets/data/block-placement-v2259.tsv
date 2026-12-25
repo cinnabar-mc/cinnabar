@@ -457,7 +457,7 @@ minecraft:flowering_azalea	Identity	Vanilla	-
 minecraft:flowing_lava	Unresolved	Lava	-
 minecraft:flowing_water	Unresolved	Water	-
 minecraft:frame	Unresolved	Vanilla	-
-minecraft:frog_spawn	FrogSpawn	Vanilla	-
+minecraft:frog_spawn	WaterSurface	Vanilla	-
 minecraft:frosted_ice	Unresolved	Vanilla	-
 minecraft:furnace	Unresolved	Vanilla	-
 minecraft:gilded_blackstone	Identity	Vanilla	-
@@ -527,6 +527,7 @@ minecraft:horn_coral_block	Identity	Vanilla	-
 minecraft:horn_coral_fan	Unresolved	Vanilla	-
 minecraft:horn_coral_wall_fan	Unresolved	Vanilla	-
 minecraft:ice	Identity	Vanilla	-
+minecraft:ice_crystal	Unresolved	Vanilla	-
 minecraft:infested_chiseled_stone_bricks	Identity	Vanilla	-
 minecraft:infested_cobblestone	Identity	Vanilla	-
 minecraft:infested_cracked_stone_bricks	Identity	Vanilla	-
@@ -1211,7 +1212,7 @@ minecraft:warped_trapdoor	Trapdoor	Vanilla	-
 minecraft:warped_wall_sign	WallSign	Vanilla	minecraft:warped_standing_sign
 minecraft:warped_wart_block	Identity	Vanilla	-
 minecraft:water	Unresolved	Water	-
-minecraft:waterlily	Identity	Vanilla	-
+minecraft:waterlily	WaterSurface	Vanilla	-
 minecraft:waxed_chiseled_copper	Identity	Vanilla	-
 minecraft:waxed_copper	Identity	Vanilla	-
 minecraft:waxed_copper_bars	Connections	Vanilla	-

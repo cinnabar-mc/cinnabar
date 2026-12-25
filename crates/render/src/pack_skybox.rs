@@ -7,7 +7,7 @@ use bevy::math::Vec4;
 use bevy::render::render_resource::ShaderType;
 use bytemuck::{Pod, Zeroable};
 
-use render_scene::{AtmosphereFrame, SkyKind};
+use render_scene::{AtmosphereFrame, AtmosphereTextureAssets, SkyKind};
 
 /// Bedrock translates the cube before scaling its authored half-unit extent.
 const NATIVE_SKYBOX_TRANSLATION: f32 = 256.0;
@@ -52,6 +52,13 @@ pub(crate) fn dimension(frame: AtmosphereFrame) -> SkyboxDimension {
         SkyKind::Nether => SkyboxDimension::Nether,
         SkyKind::End => SkyboxDimension::End,
     }
+}
+
+/// Bits of the pack faces the frame's dimension can draw; zero without a pack skybox.
+pub(crate) fn face_mask(frame: AtmosphereFrame, assets: &AtmosphereTextureAssets) -> u32 {
+    assets
+        .skybox(dimension(frame))
+        .map_or(0, assets::PackSkybox::face_mask)
 }
 
 #[cfg(test)]

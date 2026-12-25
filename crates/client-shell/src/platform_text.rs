@@ -1,4 +1,4 @@
-//! Platform keyboard requests and window obstruction geometry.
+//! Platform keyboard requests, window obstruction geometry and display refresh.
 
 use std::collections::HashSet;
 
@@ -135,6 +135,25 @@ pub(crate) fn update_safe_area(
     }
 }
 
+/// The activity display's current refresh rate, which winit does not report on Android; other
+/// platforms return `None`.
+pub fn display_refresh_millihertz() -> Option<u32> {
+    #[cfg(target_os = "android")]
+    {
+        crate::mobile_input::android::with_activity(|env, activity| {
+            env.call_method(activity, "displayRefreshMillihertz", "()I", &[])?
+                .i()
+        })
+        .inspect_err(|error| warn_once!("Android display refresh rate is unavailable: {error}"))
+        .ok()
+        .and_then(|millihertz| u32::try_from(millihertz).ok())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
 /// Preserves valid geometry and reports a failed read only once before falling back to zero.
 #[cfg(any(target_os = "android", test))]
 fn insets_or_warn_once<E>(
@@ -164,9 +183,10 @@ mod android {
             .ok_or(jni::errors::Error::NullPtr(
                 "Android activity is unavailable",
             ))?;
-        // Bevy keeps the VM and this activity's global reference alive for the native loop.
+        // SAFETY: Bevy keeps the VM and this activity's global reference alive for the native loop.
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
         let mut env = vm.attach_current_thread()?;
+        // SAFETY: As above, the global reference outlives this borrow.
         let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
         let result = env.with_local_frame(1, |env| -> jni::errors::Result<[i32; 4]> {
             let array = jni::objects::JIntArray::from(

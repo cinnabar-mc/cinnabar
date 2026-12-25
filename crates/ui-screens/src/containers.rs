@@ -1,9 +1,8 @@
-//! Container screens through the engine whenever the UI carrier loaded; without
-//! it, or after a failed render, the Java-styled screens draw. The personal inventory and workbench
-//! draw from the vanilla crafting screens in their classic survival layout; a
-//! storage window picks its screen from its container type. Slot data feeds the
-//! vanilla collections; item icons reach `inventory_item_renderer` through an
-//! index into this frame's icon table, and `#hover_text` feeds the tooltips.
+//! Container screens through the engine. The personal inventory and workbench draw from the
+//! vanilla crafting screens in their classic survival layout; a storage window picks its screen
+//! from its container type. Slot data feeds the vanilla collections; item icons reach
+//! `inventory_item_renderer` through an index into this frame's icon table, and `#hover_text`
+//! feeds the tooltips.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -15,7 +14,7 @@ use ui_engine::engine::layout_task::LayoutResources;
 use ui_engine::engine::{
     FormEngine, ScreenArt,
     item_renderer::ItemRenderer,
-    screen::{CustomRenderer, PaintFrame},
+    screen::{CustomRenderer, PaintError, PaintFrame},
 };
 use ui_engine::frame::EngineFrame;
 
@@ -33,6 +32,9 @@ mod cells;
 mod held_stack;
 #[cfg(test)]
 mod held_stack_tests;
+mod pack_fallback;
+#[cfg(test)]
+mod pack_fallback_tests;
 mod preparation;
 pub mod presses;
 mod storage_radio;
@@ -152,6 +154,8 @@ pub struct ContainerScreen {
     preparation_revision: u64,
     /// A readiness update requires another texture request over the retained layout.
     refresh_artwork: bool,
+    /// Screens drawn from the base catalog because the installed pack's failed.
+    failed: pack_fallback::FailedScreens,
     /// Screens resolved from the catalog, for cache tests.
     resolves: usize,
     /// Immutable creative rows reused across hover and scroll frames.
@@ -160,6 +164,7 @@ pub struct ContainerScreen {
 }
 
 /// What one container paint reads beyond the client's authority.
+#[derive(Clone, Copy)]
 pub struct ContainerInput<'a> {
     pub layout: ScreenLayout,
     /// The window's title; a custom name shows as stated.
@@ -177,23 +182,8 @@ pub struct ContainerInput<'a> {
 }
 
 impl ContainerScreen {
-    /// Draws the open inventory or container through `engine`; `None` leaves the screen to the
-    /// Java-styled path with nothing painted. `frame`'s renderers draw after the item renderer.
-    pub fn paint(
-        &mut self,
-        engine: &FormEngine,
-        source: &dyn ContainerSource,
-        items: &ContainerFrame<'_>,
-        input: ContainerInput<'_>,
-        frame: &mut PaintFrame<'_>,
-    ) -> Option<EngineFrame> {
-        if matches!(input.layout, ScreenLayout::Personal { .. }) {
-            let _ = self.collect_preparation(engine, true);
-        }
-        self.render(engine, source, items, input, frame, None)
-    }
-
-    /// Shares container data and layout preparation between prewarming and visible painting.
+    /// Shares container data and layout preparation between prewarming and visible painting. A
+    /// failed paint leaves `frame` as it was.
     fn render(
         &mut self,
         engine: &FormEngine,
@@ -202,7 +192,7 @@ impl ContainerScreen {
         input: ContainerInput<'_>,
         frame: &mut PaintFrame<'_>,
         prepare: Option<LayoutResources>,
-    ) -> Option<EngineFrame> {
+    ) -> Result<Option<EngineFrame>, PaintError> {
         let ContainerInput {
             layout,
             title,
@@ -282,7 +272,7 @@ impl ContainerScreen {
         };
         if let Some(resources) = prepare {
             self.start_preparing(engine, context, data, view, frame, resources);
-            return None;
+            return Ok(None);
         }
         let overlay = held_stack(
             source.player().inventory.ledger().cursor_stack(),
@@ -319,7 +309,7 @@ impl ContainerScreen {
         } else {
             &mut self.cache
         };
-        let catalog = engine.catalog();
+        let catalog = self.failed.catalog(engine, reference);
         let resolved = |cache: &Option<ScreenCache>| {
             cache.as_ref().map(|cached| Arc::as_ptr(&cached.resolved))
         };
@@ -343,20 +333,13 @@ impl ContainerScreen {
         if resolved(cache) != before {
             self.resolves += 1;
         }
-        match drawn {
-            Ok(Some(drawn)) => {
-                if let Some(cached) = cache {
-                    cached.live = true;
-                }
-                Some(drawn)
-            }
-            // A screen the engine cannot draw hands containers back to the Java path.
-            Ok(None) | Err(_) => {
-                frame.nodes.truncate(rollback.0);
-                *frame.next = rollback.1;
-                None
-            }
+        if !matches!(drawn, Ok(Some(_))) {
+            frame.nodes.truncate(rollback.0);
+            *frame.next = rollback.1;
+        } else if let Some(cached) = cache {
+            cached.live = true;
         }
+        drawn
     }
 
     /// Layouts the retained container screens have run.
@@ -608,14 +591,32 @@ impl ScreenCache {
     }
 }
 
-/// A stack's hover text: its name, then each lore line after `\n§5§o`, as
-/// `ItemStackBase::getFormattedHovertext` appends them. Server packs read lore out of this text.
-fn hover_text(mut name: String, extra_data: &[u8]) -> String {
-    for line in protocol::item_display(extra_data).lore {
-        name.push_str("\n§5§o");
-        name.push_str(&line);
+/// A stack's hover text as retail 1.26.70 binds it: `§o` for a custom name, a colour code, the
+/// name and `§r`, then each lore line after `\n§5§o`, then `§r§r`. Server packs read lore out of
+/// this text and slice it by byte offset, so the codes count.
+pub(crate) fn hover_text(
+    names: &std::collections::HashMap<(i32, u32), Arc<str>>,
+    stack: &NetworkItemStack,
+) -> String {
+    let custom = protocol::item_custom_name(&stack.extra_data);
+    let italic = if custom.is_some() { "§o" } else { "" };
+    let name = custom.or_else(|| names.get(&(stack.network_id, stack.metadata)).cloned());
+    let display = protocol::item_display(&stack.extra_data);
+    if name.is_none() && display.lore.is_empty() {
+        return String::new();
     }
-    name
+    let color = if protocol::item_has_enchantment_list(&stack.extra_data) {
+        "§b"
+    } else {
+        "§f"
+    };
+    let mut text = format!("{italic}{color}{}§r", name.as_deref().unwrap_or_default());
+    for line in display.lore {
+        text.push_str("\n§5§o");
+        text.push_str(&line);
+    }
+    text.push_str("§r§r");
+    text
 }
 
 /// Builds collections with one icon-table entry per cell, keeping later bindings stable.
@@ -646,13 +647,7 @@ impl Cells<'_> {
             item = item.with("#item_renderer_data", Scalar::Num(index as f64));
         }
         let count = stack.map_or(0, |stack| stack.count);
-        let name = stack
-            .and_then(|stack| {
-                protocol::item_custom_name(&stack.extra_data)
-                    .or_else(|| self.names.get(&(stack.network_id, stack.metadata)).cloned())
-            })
-            .map_or_else(String::new, |name| name.to_string());
-        let hover = stack.map_or_else(String::new, |stack| hover_text(name, &stack.extra_data));
+        let hover = stack.map_or_else(String::new, |stack| hover_text(self.names, stack));
         item.with(
             "#inventory_stack_count",
             Scalar::Text(if count > 1 {
@@ -776,7 +771,14 @@ pub fn screen_data(
                 .map(|index| {
                     let slot = first + index as u8;
                     match ledger.target_stack(InventoryTarget::Craft(slot)) {
-                        Some(stack) => cells.cell(Some(stack), icon(index), None),
+                        Some(stack) => {
+                            let bar = frame
+                                .ui_durability
+                                .get(usize::from(slot))
+                                .copied()
+                                .flatten();
+                            cells.cell(Some(stack), icon(index), bar)
+                        }
                         None => match ledger.crafting_ghost_stack(slot) {
                             Some(ghost) => ghost_cell(cells.cell(Some(ghost), icon(index), None)),
                             None => cells.cell(None, icon(index), None),
@@ -849,6 +851,8 @@ pub fn screen_data(
 
 #[cfg(test)]
 mod auto_place_tests;
+#[cfg(test)]
+mod crafting_grid_tests;
 #[cfg(test)]
 mod empty_cells_tests;
 #[cfg(test)]

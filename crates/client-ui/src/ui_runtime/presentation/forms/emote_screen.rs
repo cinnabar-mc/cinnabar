@@ -23,17 +23,17 @@ impl UiPresentationRuntime {
         let preview = self.player_preview_icon();
         // The native wheel authors image controls. Their dynamic texture marker
         // is replaced by the same animated player mesh used by the HUD doll.
-        self.player_preview_view = super::super::player_preview::PreviewView::Hud;
+        self.preview.player_preview_view = super::super::player_preview::PreviewView::Hud;
         let Some(renderer) = self.engine.as_deref() else {
             return Ok(());
         };
         let state = runtime.emotes();
         let translate = |key: &str| runtime.translation(key);
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content,
             translate: &translate,

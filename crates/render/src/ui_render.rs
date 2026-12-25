@@ -16,8 +16,8 @@ use bevy::{
     ecs::system::SystemChangeTick,
     mesh::VertexBufferLayout,
     prelude::{
-        App, BevyError, Commands, Component, Entity, FromWorld, Handle, Has, Msaa, Plugin, Query,
-        Res, ResMut, Resource, Result, Shader, World, default,
+        App, BevyError, Commands, Component, Entity, FromWorld, Handle, Msaa, Plugin, Query, Res,
+        ResMut, Resource, Result, Shader, World, default,
     },
     render::{
         Render, RenderApp, RenderStartup, RenderSystems,
@@ -96,7 +96,7 @@ pub(crate) mod shader;
 mod uploads;
 #[path = "ui_render/viewport.rs"]
 mod viewport;
-use batches::resolved_batches;
+use batches::{UiDrawState, draw_count, merge_draws, resolved_batches};
 
 use overlay::queue_ui_overlay;
 pub(crate) use overlay::{UiHandCoverage, UiOverlayLabel, UiWorldLabel, install_overlay_graph};

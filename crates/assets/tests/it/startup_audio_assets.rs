@@ -131,7 +131,7 @@ fn missing_audio_notice_names_the_exact_path_and_repairs_without_fatal_language(
     assert!(notice.contains("make assets"));
     // Optional binding must not claim the client refuses to start.
     assert!(!notice.contains("will not start"));
-    assert!(notice.contains("skips"));
+    assert!(notice.contains("silent"));
 }
 
 #[test]

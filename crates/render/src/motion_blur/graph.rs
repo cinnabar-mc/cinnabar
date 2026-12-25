@@ -195,11 +195,7 @@ pub(crate) fn motion_blur<const AFTER_PACK: bool>(
     }
     // Resolve only world colour, then write exposure back before sharp projected UI and hands.
     if scene.texture.sample_count() == 1 {
-        context.command_encoder().copy_texture_to_texture(
-            scene.texture.as_image_copy(),
-            target.main_texture().as_image_copy(),
-            scene.texture.size(),
-        );
+        scene.copy_to_main(context, target);
     } else {
         let attachments = [Some(
             scene.resolve_attachment(target.main_texture_view(), StoreOp::Store),

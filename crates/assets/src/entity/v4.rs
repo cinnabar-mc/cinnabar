@@ -491,6 +491,18 @@ impl RuntimeEntityAssets {
         &layers[start..start + length]
     }
 
+    /// Whether any material a rig's layers can select may draw behind terrain.
+    #[must_use]
+    pub fn may_draw_behind_terrain(&self, rig_binding: usize) -> bool {
+        self.render_layers(rig_binding)
+            .iter()
+            .flat_map(|layer| self.render.materials(layer))
+            .any(|(_, _, definition)| {
+                definition
+                    .is_some_and(|definition| definition.render_state().may_pass_behind_terrain())
+            })
+    }
+
     #[must_use]
     pub fn item_visuals(&self) -> &[ItemVisualDefinition] {
         &self.item_visuals

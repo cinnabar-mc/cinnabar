@@ -1,7 +1,8 @@
 //! Render-time retargeting: a rig's pose with model-space targets replacing some joints, every
 //! other bone keeping its animated transform relative to its parent.
 
-use std::{collections::HashMap, sync::Arc};
+use hashbrown::HashMap;
+use std::sync::Arc;
 
 use super::super::{
     ActorAnimationStore, BoneTransform, RuntimeBone, SkinRenderLayer,

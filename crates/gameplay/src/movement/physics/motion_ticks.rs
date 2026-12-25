@@ -97,7 +97,12 @@ impl LocalPhysicsController {
         after: Option<u64>,
         visit: &mut dyn FnMut(&PhysicsMotionSample, &sim::MovementEnvironment, [f32; 3]),
     ) {
-        for tick in self.motion_anchor.iter().chain(&self.motion_ticks) {
+        for tick in self
+            .motion
+            .motion_anchor
+            .iter()
+            .chain(&self.motion.motion_ticks)
+        {
             if after.is_none_or(|after| tick.sample.tick > after) {
                 visit(&tick.sample, &tick.environment, tick.entry_velocity);
             }
@@ -106,12 +111,19 @@ impl LocalPhysicsController {
 
     /// Updates pending presentation observations after correction replay.
     pub(super) fn refresh_motion_ticks(&mut self) {
-        for tick in self.motion_anchor.iter_mut().chain(&mut self.motion_ticks) {
+        for tick in self
+            .motion
+            .motion_anchor
+            .iter_mut()
+            .chain(&mut self.motion.motion_ticks)
+        {
             if let (Some(sample), Some(frame)) = (
-                self.sample_history
+                self.retained
+                    .sample_history
                     .iter()
                     .find(|sample| sample.tick == tick.sample.tick),
-                self.controller_history
+                self.retained
+                    .controller_history
                     .iter()
                     .find(|frame| frame.tick == tick.sample.tick),
             ) {

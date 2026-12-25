@@ -7,6 +7,7 @@ use diagnostics::{
     session_log::{Family, Retention, SessionLog},
 };
 use launcher::install_layout::InstallLayout;
+use std::path::Path;
 
 /// The client's session files: `logs/client.log`, earlier sessions as `client-<UTC time>.log`.
 const CLIENT_LOG_STEM: &str = "client";
@@ -15,15 +16,14 @@ const CORE_LOG_STEM: &str = "core";
 
 /// Starts this session's `client.log`, archiving the previous session's, before startup can
 /// fail; output logged since the subscriber was installed follows the session header.
-pub(super) fn capture(layout: &InstallLayout) {
+pub(super) fn capture(dir: &Path) {
     #[cfg(test)]
-    if !layout.log_dir().starts_with(std::env::temp_dir()) {
+    if !dir.starts_with(std::env::temp_dir()) {
         return;
     }
-    let dir = layout.log_dir();
     let header = session_header();
     let files = SessionFiles {
-        dir: &dir,
+        dir,
         stem: CLIENT_LOG_STEM,
         header: &header,
         json: diagnostics::logging::json_enabled(),
@@ -54,12 +54,12 @@ fn session_header() -> String {
 /// Starts this session's `core.log`, archiving the previous session's, and routes every core
 /// spawned afterwards into it at the `core` log category's level, with crash reports for cores
 /// that crash.
-pub(super) fn capture_core(layout: &InstallLayout) {
+pub(super) fn capture_core(dir: &Path) {
     #[cfg(test)]
-    if !layout.log_dir().starts_with(std::env::temp_dir()) {
+    if !dir.starts_with(std::env::temp_dir()) {
         return;
     }
-    let family = Family::new(layout.log_dir(), CORE_LOG_STEM, "log");
+    let family = Family::new(dir, CORE_LOG_STEM, "log");
     // Crash reports and `devtool diag` match sections to this session by exactly this header.
     let header = format!(
         "{CORE_SESSION_START} timestamp_ms={} session={}\n",
@@ -87,12 +87,14 @@ pub(super) fn capture_core(layout: &InstallLayout) {
 
 /// Captures every panic and native fault, flushing the client log around it; `monitor` starts
 /// the crash monitor, without which reports are written in-process. The packet log and the log
-/// flight recorder then move into the crash staging directory, where reports read them.
+/// flight recorder then move into the crash staging directory, where reports read them, along
+/// with the session logs in `log_dir`.
 ///
 /// When raw stderr is not captured, the default hook's panic text never reaches the client
 /// log, so it is recorded there with the report's backtrace.
 pub(super) fn install_crash_capture(
     layout: &InstallLayout,
+    log_dir: &Path,
     monitor: Option<&launcher_host::lifecycle::crash::monitor::MonitorCommand>,
 ) {
     let identity = crash_report::report::Identity {
@@ -117,7 +119,7 @@ pub(super) fn install_crash_capture(
         },
         drain_on_signal: diagnostics::console::drain_raw_stderr_on_signal,
     };
-    launcher_host::lifecycle::crash::install(layout, identity, hooks, monitor);
+    launcher_host::lifecycle::crash::install(layout, log_dir, identity, hooks, monitor);
     if let Some(staging) = launcher_host::lifecycle::crash::staging_dir() {
         if let Err(error) = client_session::packet_log::global().attach(staging) {
             bevy::log::warn!(%error, "packet ring stays out of crash reports");

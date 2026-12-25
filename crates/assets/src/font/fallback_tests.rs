@@ -29,8 +29,8 @@ fn catalog(codepoints: &[char], seed: u8) -> CompiledFontCatalog {
 }
 
 #[test]
-fn appended_fallbacks_resolve_last_and_share_the_chain_glyph_tables() {
-    let sans = Arc::new(catalog(&['B'], 2));
+fn prepended_fallbacks_resolve_before_the_chain_and_share_its_glyph_tables() {
+    let sans = Arc::new(catalog(&['B', 'C'], 2));
     let mut primary = catalog(&['A'], 1);
     primary.fallback = Some(Arc::clone(&sans));
     let mut alternative = primary.clone();
@@ -40,23 +40,25 @@ fn appended_fallbacks_resolve_last_and_share_the_chain_glyph_tables() {
         descent_64: 16,
     });
     primary.sizes = Arc::new(BTreeMap::from([(1, alternative)]));
-    let icons = Arc::new(catalog(&['A', '\u{e000}'], 3).private_use_subset());
-    assert!(icons.glyph('A').is_none());
+    let sheets = Arc::new(catalog(&['A', 'C', '\u{e000}'], 3).subset(|codepoint| codepoint != 'A'));
+    assert!(sheets.glyph('A').is_none());
     assert!(primary.glyph_source('\u{e000}').is_none());
 
     let served = std::cell::Cell::new(0);
-    let extended = primary.with_last_fallback(&|_| {
+    let extended = primary.with_first_fallback(&|_| {
         served.set(served.get() + 1);
-        Some(Arc::clone(&icons))
+        Some(Arc::clone(&sheets))
     });
     assert_eq!(served.get(), 2, "the face and its size alternative");
     for face in [&extended, &extended.sizes[&1]] {
         assert!(std::ptr::eq(face.glyph_source('A').unwrap().0, face));
-        let (source, _) = face.glyph_source('B').unwrap();
-        // The chained copy of the shared fallback keeps the same glyph table.
-        assert!(Arc::ptr_eq(&source.glyphs, &sans.glyphs));
+        // Inserted glyphs win over the face's existing fallback.
+        let (source, _) = face.glyph_source('C').unwrap();
+        assert!(Arc::ptr_eq(&source.glyphs, &sheets.glyphs));
         let (source, _) = face.glyph_source('\u{e000}').unwrap();
-        assert!(std::ptr::eq(source, &*icons));
+        assert!(Arc::ptr_eq(&source.glyphs, &sheets.glyphs));
+        let (source, _) = face.glyph_source('B').unwrap();
+        assert!(Arc::ptr_eq(&source.glyphs, &sans.glyphs));
         assert_ne!(face.identity(), primary.identity());
         assert!(Arc::ptr_eq(&face.glyphs, &primary.glyphs));
     }

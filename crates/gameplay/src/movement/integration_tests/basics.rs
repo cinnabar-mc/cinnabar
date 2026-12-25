@@ -596,7 +596,8 @@ fn review_encode_failure_keeps_the_exact_pending_sample() {
     ticker
         .enqueue_completed_physics(completed_sample(11, [1.0, 2.0, 3.0]))
         .unwrap();
-    ticker.outbox.front_mut().unwrap().snapshot.flags |= PlayerInputFlags::PERFORM_BLOCK_ACTIONS;
+    ticker.queues.outbox.front_mut().unwrap().snapshot.flags |=
+        PlayerInputFlags::PERFORM_BLOCK_ACTIONS;
     let expected = ticker.peek_pending().unwrap().clone();
     let result = flush_player_auth_inputs(
         &mut ticker,
@@ -633,7 +634,7 @@ fn review_full_send_evidence_does_not_fault_an_empty_outbox() {
     for identity in identities {
         assert!(ticker.acknowledge_physics_send(identity));
     }
-    assert_eq!(ticker.tick_evidence.len(), OUTBOX_CAPACITY);
+    assert_eq!(ticker.queues.tick_evidence.len(), OUTBOX_CAPACITY);
     assert_eq!(ticker.pending_count(), 0);
     assert_eq!(
         flush_player_auth_inputs(&mut ticker, 1, None, |_identity, _packet| Ok::<_, ()>(())),

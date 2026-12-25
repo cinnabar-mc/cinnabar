@@ -122,6 +122,7 @@
   "wandering_trader": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "warden": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "warden_bioluminescent_layer": {"alpha_test":true,"cull":false,"blend":true,"depth_write":true,"depth_equal":true},
+  "water_hole": {"alpha_test":false,"cull":true,"blend":false,"depth_write":true,"disable_color_write":true},
   "witch": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "wither_boss": {"alpha_test":true,"cull":false,"blend":false,"depth_write":true},
   "wither_boss_armor": {"alpha_test":true,"cull":false,"blend":true,"depth_write":true,"disable_overlay":true,"additive":true},

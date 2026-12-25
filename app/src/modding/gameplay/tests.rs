@@ -20,8 +20,8 @@ mod world_time;
 /// Launcher-owned endpoints stay readable until the connected network handle retires.
 #[test]
 fn core_observations_use_the_live_network_endpoint_without_directory_ownership() {
-    use crate::runtime::network::resource_packs::PackApplication;
     use bevy::ecs::system::RunSystemOnce;
+    use client_packs::resource_packs::PackApplication;
     use client_runtime::network::NetworkHandle;
     use std::path::{Path, PathBuf};
 
@@ -144,10 +144,7 @@ fn app() -> App {
     .init_resource::<ResultSnapshot>()
     .insert_resource(finalized_input(false))
     .insert_resource(LocalViewPose::new(Vec3::ZERO, Quat::IDENTITY))
-    .insert_resource(ClientWorld {
-        stream: Some(stream()),
-        ..Default::default()
-    })
+    .insert_resource(ClientWorld::with_stream(stream()))
     .add_systems(Update, capture);
     app
 }
@@ -302,10 +299,12 @@ fn missing_authority_or_gameplay_context_clears_the_snapshot() {
     assert!(app.world().resource::<ResultSnapshot>().0.is_none());
 
     app.world_mut().resource_mut::<Request>().grants.players = true;
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     assert!(app.world().resource::<ResultSnapshot>().0.is_none());
-    app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream());
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream());
     app.world_mut().remove_resource::<LocalViewPose>();
     app.update();
     assert!(app.world().resource::<ResultSnapshot>().0.is_none());

@@ -15,6 +15,7 @@ fn layer_pack_catalog(base: &Catalog, layers: &[Vec<(String, Vec<u8>)>]) -> Cata
 mod admitted_titles;
 mod effects;
 mod large_animation;
+mod mob_effects;
 mod native_precedence;
 mod nested_titles;
 mod retained_titles;
@@ -346,7 +347,6 @@ fn builtin_sidebar_preserves_its_position_for_different_row_counts() {
                 rows: (0..rows)
                     .map(|row| (format!("Player {row}"), row.to_string()))
                     .collect(),
-                ..Default::default()
             }),
             ..Default::default()
         };

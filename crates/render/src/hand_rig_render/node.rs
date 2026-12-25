@@ -12,7 +12,6 @@ type HandRigViewQuery = (
     &'static ViewTarget,
     &'static crate::scene_target::SceneTarget,
     &'static Msaa,
-    Has<render_scene::EnhancedRendering>,
     Has<render_scene::shaderpack::ShaderPackRendering>,
 );
 
@@ -28,7 +27,7 @@ pub(crate) fn hand_rig<const AFTER_PACK: bool>(
     if !crate::shaderpack::native_pass_enabled(world, view_entity, AFTER_PACK) {
         return Ok(());
     }
-    let (target, scene_target, msaa, enhanced, pack_view) = query.into_inner();
+    let (target, scene_target, msaa, pack_view) = query.into_inner();
     if pack_view
         && coverage.hand(view_entity)
         && world
@@ -67,8 +66,7 @@ pub(crate) fn hand_rig<const AFTER_PACK: bool>(
     let encoded = gpu.uniforms.as_ref().is_some_and(|(_, light)| {
         super::bindings::hand_uses_encoded_color(light, !scene_target.format().is_srgb())
     });
-    let final_world_draw =
-        !encoded && !(render_model::enhanced_rendering_enabled() && enhanced) && msaa.samples() > 1;
+    let final_world_draw = !encoded && msaa.samples() > 1;
     // While the erase pipeline compiles, the attachment is cleared and discarded as before.
     let erase = gpu
         .erase_pipeline

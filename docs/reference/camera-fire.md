@@ -14,7 +14,7 @@ Vanilla Bedrock 1.26.50.26.
 | Texture | Fire's destruction/Down binding, `fire_1`, including pack overrides. |
 | Sampling | Original point-sampled texels with perspective-correct face UVs. |
 | Animation | Retain frame order, repeated frames, ticks per frame and interpolation on the shared terrain clock. |
-| Composition | After first-person geometry and before the JSON-UI HUD, including Enhanced's post-grade route. |
+| Composition | After first-person geometry and before the JSON-UI HUD. |
 | Depth/blend | Always pass, no depth writes, alpha blending. |
 
 `ScreenFireTexture` resolves the admitted material and preserves its original

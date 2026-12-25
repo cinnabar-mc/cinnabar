@@ -102,10 +102,11 @@ static LAST_PANIC: Mutex<Option<String>> = Mutex::new(None);
 /// Starts the monitor from `monitor` when given, attaches the native crash handler and wraps the
 /// panic hook. Each panic captures one backtrace, hands `hooks.log_panic` the message and that
 /// backtrace and flushes; a panic or fault then asks the monitor for a dump, or writes its folder
-/// in-process without one. `identity` names the process in every report. Later calls change
-/// nothing.
+/// in-process without one. `identity` names the process in every report, which takes its logs
+/// from `log_dir`. Later calls change nothing.
 pub fn install(
     layout: &InstallLayout,
+    log_dir: &Path,
     identity: Identity,
     hooks: LogHooks,
     monitor: Option<&monitor::MonitorCommand>,
@@ -113,7 +114,7 @@ pub fn install(
     let mut installed = false;
     let context = CONTEXT.get_or_init(|| {
         installed = true;
-        context(layout, identity)
+        context(layout, log_dir, identity)
     });
     if !installed {
         return;
@@ -242,14 +243,14 @@ pub fn staging_dir() -> Option<&'static Path> {
     CONTEXT.get()?.staging.as_ref().map(Staging::dir)
 }
 
-fn context(layout: &InstallLayout, identity: Identity) -> Context {
+fn context(layout: &InstallLayout, log_dir: &Path, identity: Identity) -> Context {
     let crash_dir = layout.crash_dir();
     let staging = Staging::create(&crash_dir, &identity.session_id)
         .inspect_err(|error| tracing::warn!(%error, "crash staging directory unavailable"))
         .ok();
     Context {
-        client_log: layout.log_dir().join("client.log"),
-        core_log: layout.log_dir().join("core.log"),
+        client_log: log_dir.join("client.log"),
+        core_log: log_dir.join("core.log"),
         data_root: layout.user_data_root.clone(),
         identity,
         full_dump: std::env::var_os(FULL_DUMP_ENV).is_some_and(|value| value == "1"),

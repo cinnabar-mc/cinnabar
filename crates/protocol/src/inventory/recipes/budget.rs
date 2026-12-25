@@ -3,10 +3,13 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-/// Requested recipe-owned allocation policy, not an allocator or total-RSS limit.
-pub const RECIPE_OWNED_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MAX_UPDATE_BYTES: usize = 8 * 1024 * 1024;
-pub(super) const MAX_RECORDS: usize = 8192;
+/// A retained catalog and its queued replacement can each own four full updates.
+/// The snapshot and both sides of an incremental merge also hold separate indexes.
+pub const RECIPE_OWNED_BYTES: usize = 2 * MAX_GENERATION_BYTES + 3 * super::catalog::MAX_VIEW_BYTES;
+const MAX_GENERATION_BYTES: usize = 4 * MAX_UPDATE_BYTES;
+pub(super) const MAX_UPDATE_BYTES: usize = 10 * 1024 * 1024;
+/// Records one update, catalog, identity set or unlock state may hold; byte budgets bind first.
+pub(super) const MAX_RECORDS: usize = 65536;
 /// Maximum bytes in one recipe string and all strings in one update.
 pub(super) const MAX_STRING_BYTES: usize = 16384;
 pub(super) const MAX_STRING_TOTAL_BYTES: usize = 2 * 1024 * 1024;

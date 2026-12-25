@@ -7,6 +7,15 @@ const MAX_COLLECTION_VALUES: usize = 4_096;
 pub(super) const CANONICAL_EMPTY_COMPONENT_DATA: &[u8] = &[10, 0, 0];
 pub(super) const CREATIVE_CATEGORY_PROPERTY: &str = "creative_category";
 
+/// Whether the payload is a root compound with no entries. Its name carries no item data.
+pub(super) fn is_empty_root_compound(bytes: &[u8]) -> bool {
+    let mut reader = Reader::new(bytes);
+    reader.read_u8() == Ok(10)
+        && reader.read_string().is_ok()
+        && reader.read_u8() == Ok(0)
+        && reader.is_finished()
+}
+
 #[derive(Clone, Copy)]
 enum Scope {
     Root,

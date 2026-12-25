@@ -1,6 +1,6 @@
 //! The HUD's native renderers: the `custom` controls `hud_screen.json` places
 //! (hearts, armor, hunger, bubbles, mount hearts and jump bar, hotbar slot art,
-//! status effects, the crosshair) draw at their control's position, as the
+//! status effects, the crosshair, the vignette) draw at their control's position, as the
 //! client's renderers do, so a pack that moves the control moves the art. What
 //! each draws is captured once per frame into [`HudPaint`]; hunger motion is
 //! updated per control when painted. Native cells obey
@@ -22,6 +22,7 @@ pub use locator::{LocatorMarker, LocatorPaint, LocatorView};
 mod mob_effects;
 mod status;
 mod status_motion;
+pub mod vignette;
 pub use hunger_animation::HungerAnimation;
 pub use mob_effects::{EffectIcon, MobEffects};
 pub use status::{HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HungerPaint};
@@ -109,6 +110,8 @@ pub struct HudPaint {
     pub hotbar_cooldowns: [f32; 9],
     pub crosshair: Option<SheetSprite>,
     pub crosshair_blend: ui::UiBlendMode,
+    /// The smoothed light behind the vignette; `None` draws no vignette at all.
+    pub vignette: Option<f32>,
 }
 
 impl HudPaint {
@@ -151,6 +154,7 @@ impl HudPaint {
             hotbar_cooldowns,
             crosshair,
             crosshair_blend,
+            vignette,
         } = self;
         hearts.paints_as(&other.hearts)
             && *armor == other.armor
@@ -164,7 +168,17 @@ impl HudPaint {
             && *hotbar_cooldowns == other.hotbar_cooldowns
             && *crosshair == other.crosshair
             && *crosshair_blend == other.crosshair_blend
+            && vignette.map(vignette::drawn_alpha) == other.vignette.map(vignette::drawn_alpha)
     }
+}
+
+/// The side of a hotbar cell's cooldown overlay, in GUI px.
+const COOLDOWN_SIDE: f32 = 16.0;
+
+/// The least cooldown progress that draws as `progress` does: the overlay covers whole GUI px
+/// rows, so progress between two rows changes nothing.
+pub fn drawn_cooldown(progress: f32) -> f32 {
+    (COOLDOWN_SIDE * progress.clamp(0.0, 1.0)).ceil() / COOLDOWN_SIDE
 }
 
 /// Advance an admitted hunger control and return its render-update count.
@@ -338,10 +352,10 @@ fn paint(
                 && *progress > 0.0
             {
                 let px = canvas.px();
-                let side = 16.0;
+                let side = COOLDOWN_SIDE;
                 let left = (dest[0] + dest[2] - side * px) * 0.5;
                 let top = (dest[1] + dest[3] - side * px) * 0.5;
-                let progress = progress.min(1.0);
+                let progress = drawn_cooldown(*progress);
                 let start = (side * (1.0 - progress)).floor();
                 let height = (side * progress).ceil();
                 let _ = canvas.solid(
@@ -362,9 +376,14 @@ fn paint(
             }
             return PaintKind::Bottom;
         }
+        "vignette_renderer" => {
+            if let Some(light) = hud.vignette {
+                vignette::paint(canvas, light, data, dest);
+            }
+            return PaintKind::Other;
+        }
         // Renderers with no Cinnabar state draw nothing, as with no data.
         "dash_renderer"
-        | "vignette_renderer"
         | "progress_indicator_renderer"
         | "camera_renderer"
         | "editor_gizmo_renderer"
@@ -554,4 +573,24 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
     };
     let bounds = canvas.snap_sprite_bounds([x, y, x + side, y + side]);
     let _ = canvas.push(visual, bounds);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn_cooldown;
+
+    /// A cooldown running down must publish one value for each row it uncovers, not each tick.
+    #[test]
+    fn cooldowns_change_only_with_the_rows_they_cover() {
+        let ticks = 400_u16;
+        let mut drawn: Vec<f32> = (0..=ticks)
+            .map(|tick| drawn_cooldown(f32::from(tick) / f32::from(ticks)))
+            .collect();
+        for (tick, drawn) in drawn.iter().enumerate() {
+            let rows = (tick as f32 / f32::from(ticks) * 16.0).ceil();
+            assert_eq!(drawn * 16.0, rows, "tick {tick}");
+        }
+        drawn.dedup();
+        assert_eq!(drawn.len(), 17);
+    }
 }

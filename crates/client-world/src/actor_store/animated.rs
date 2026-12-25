@@ -1,6 +1,7 @@
 //! Supplies each tracked actor's authoritative state to the animation runtime.
+use hashbrown::HashMap;
 use protocol_ids::Attribute;
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use protocol::{ActorAttribute, ActorKind, ActorMetadataValue, GameModeUpdate};
 

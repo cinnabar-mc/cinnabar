@@ -13,9 +13,9 @@ impl MenuRuntime {
     /// runs once per [`SERVICE_POLL_INTERVAL`], the first such frame at once.
     pub fn services_due(&mut self, in_session: bool, now: std::time::Instant) -> bool {
         let waited_on = !in_session
-            || self.visible
+            || self.nav.visible
             || self.is_connecting()
-            || self.intents.disconnect
+            || self.play.intents.disconnect
             || self.core_decision_pending()
             || self.skin_change_in_progress();
         if waited_on {
@@ -53,7 +53,7 @@ impl MenuRuntime {
                 self.is_launcher(),
                 self.joining_past_sign_in(),
                 in_session,
-                self.local_world_joined,
+                self.play.local_world_joined,
             );
             slot.drive(
                 commands,
@@ -64,11 +64,11 @@ impl MenuRuntime {
                 std::time::Instant::now(),
             );
             // A held join waits for this core only while it may still start for that join.
-            self.account_core = (idle && self.is_launcher()).then(|| slot.account_core());
+            self.account.account_core = (idle && self.is_launcher()).then(|| slot.account_core());
         } else {
-            self.account_core = None;
+            self.account.account_core = None;
         }
-        if std::mem::take(&mut self.accounts.skip_control) {
+        if std::mem::take(&mut self.account.accounts.skip_control) {
             self.forget_launcher_trust();
             return;
         }

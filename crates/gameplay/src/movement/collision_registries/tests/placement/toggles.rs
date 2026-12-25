@@ -80,7 +80,9 @@ fn door_toggle_predicts_the_lower_open_state_from_either_half_in_both_palettes()
                 sim::PaletteWorld::new(&store, registries.registry(mode), 0, Default::default());
             for (position, clicked) in [(LOWER, source), (UPPER, upper_id)] {
                 assert_eq!(
-                    crate::block_use::predicted_toggle(registries, mode, &world, position, clicked,),
+                    crate::block_use::predicted_toggle(
+                        registries, mode, &world, position, clicked, 0.0
+                    ),
                     Some((LOWER, expected)),
                     "{} {} clicked {position:?} in {mode:?}",
                     record.name,
@@ -112,7 +114,7 @@ fn door_toggle_defers_when_the_partner_is_missing_or_another_block_type() {
             let world =
                 sim::PaletteWorld::new(&store, registries.registry(mode), 0, Default::default());
             assert_eq!(
-                crate::block_use::predicted_toggle(registries, mode, &world, LOWER, lower),
+                crate::block_use::predicted_toggle(registries, mode, &world, LOWER, lower, 0.0),
                 None,
             );
         }
@@ -133,7 +135,7 @@ fn single_cell_switch_toggle_keeps_the_clicked_position() {
         let world =
             sim::PaletteWorld::new(&store, registries.registry(mode), 0, Default::default());
         assert_eq!(
-            crate::block_use::predicted_toggle(registries, mode, &world, LOWER, source),
+            crate::block_use::predicted_toggle(registries, mode, &world, LOWER, source, 0.0),
             Some((LOWER, expected)),
         );
     }
@@ -167,7 +169,7 @@ fn door_toggle_reads_the_partner_across_a_subchunk_boundary_and_moves_both_shape
         let predict = |store: &ChunkStore| {
             let world =
                 sim::PaletteWorld::new(store, registries.registry(mode), 0, Default::default());
-            crate::block_use::predicted_toggle(registries, mode, &world, lower_position, lower)
+            crate::block_use::predicted_toggle(registries, mode, &world, lower_position, lower, 0.0)
         };
         assert_eq!(predict(&store), None, "unloaded upper cell");
         store
@@ -202,5 +204,69 @@ fn door_toggle_reads_the_partner_across_a_subchunk_boundary_and_moves_both_shape
         // An authoritative state restores both shapes without changing the upper field.
         put(&mut store, mode, lower_position, lower);
         assert_eq!(boxes(&store), before);
+    }
+}
+
+#[test]
+fn a_gate_opens_at_once_and_turns_only_when_it_faces_the_player() {
+    let registries = &fixtures().1;
+    let facing = P::MinecraftCardinalDirection.name();
+    let gate = |direction: &str, open: u8, mode| {
+        id(
+            record(
+                "minecraft:fence_gate",
+                &[
+                    (facing, direction.into()),
+                    (P::OpenBit.name(), open.into()),
+                    (P::InWallBit.name(), 0.into()),
+                ],
+            ),
+            mode,
+        )
+    };
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        for (before, yaw, after) in [
+            (("north", 0), 0.0, ("south", 1)),
+            (("south", 0), 0.0, ("south", 1)),
+            (("east", 0), 0.0, ("east", 1)),
+            (("east", 0), 90.0, ("west", 1)),
+            (("south", 0), -179.0, ("north", 1)),
+            (("north", 1), 0.0, ("north", 0)),
+        ] {
+            let source = gate(before.0, before.1, mode);
+            let mut store = store(mode);
+            put(&mut store, mode, LOWER, source);
+            let world =
+                sim::PaletteWorld::new(&store, registries.registry(mode), 0, Default::default());
+            assert_eq!(
+                crate::block_use::predicted_toggle(registries, mode, &world, LOWER, source, yaw),
+                Some((LOWER, gate(after.0, after.1, mode))),
+                "{before:?} at {yaw}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_cake_loses_a_slice_and_holds_a_candle_only_while_whole() {
+    let registries = &fixtures().1;
+    for mode in [NetworkIdMode::Sequential, NetworkIdMode::Hashed] {
+        let cake = |bites: u8| {
+            id(
+                record("minecraft:cake", &[(P::BiteCounter.name(), bites.into())]),
+                mode,
+            )
+        };
+        let eaten = |block| crate::block_use::eaten_cake(registries, mode, block);
+        assert_eq!(eaten(cake(0)), Some(cake(1)));
+        assert_eq!(eaten(cake(6)), Some(id(record("minecraft:air", &[]), mode)));
+        assert_eq!(eaten(id(record("minecraft:stone", &[]), mode)), None);
+        let candle = id(record("minecraft:red_candle", &[]), mode);
+        let lit = |block| crate::block_use::candle_cake(registries, mode, block, candle);
+        assert_eq!(
+            lit(cake(0)).and_then(|block| registries.block_identifier(mode, block)),
+            Some("minecraft:red_candle_cake")
+        );
+        assert_eq!(lit(cake(1)), None);
     }
 }

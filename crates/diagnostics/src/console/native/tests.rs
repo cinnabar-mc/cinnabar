@@ -40,8 +40,8 @@ fn missing_stderr_child() {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
-        // SAFETY: Only this fixture process loses its launcher-owned stderr handle.
         assert_ne!(
+            // SAFETY: Only this fixture process loses its launcher-owned stderr handle.
             unsafe { SetStdHandle(STD_ERROR_HANDLE, std::ptr::null_mut()) },
             0
         );

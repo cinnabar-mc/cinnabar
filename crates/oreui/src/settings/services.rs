@@ -113,7 +113,7 @@ fn account(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
             "menu.account.signIn.title",
             "",
             "menu.account.signIn.buttonLabel",
-            Some(MenuAction::StartSignIn),
+            Some(content.view.sign_in_action()),
         )?;
     }
     Ok(())

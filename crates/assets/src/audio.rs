@@ -53,7 +53,6 @@ pub struct RuntimeAudioCatalog {
     source_manifest_sha256: [u8; 32],
     sound_definitions_sha256: [u8; 32],
     envelope_sha256: [u8; 32],
-    carrier_sha256: [u8; 32],
     definitions: Box<[AudioDefinition]>,
 }
 
@@ -79,9 +78,9 @@ impl RuntimeAudioCatalog {
             return invalid("noncanonical carrier section lengths");
         }
         let hash_offset = bytes.len() - HASH_BYTES;
-        let Some(carrier_sha256) = crate::encoding::sealed_identity(bytes, hash_offset) else {
+        if crate::encoding::sealed_identity(bytes, hash_offset).is_none() {
             return invalid("carrier envelope hash mismatch");
-        };
+        }
 
         let source_manifest_sha256 = array_at(bytes, 24)?;
         let sound_definitions_sha256 = array_at(bytes, 56)?;
@@ -154,7 +153,6 @@ impl RuntimeAudioCatalog {
             source_manifest_sha256,
             sound_definitions_sha256,
             envelope_sha256: array_at(bytes, hash_offset)?,
-            carrier_sha256,
             definitions: definitions.into_boxed_slice(),
         })
     }
@@ -180,11 +178,6 @@ impl RuntimeAudioCatalog {
 
     pub fn envelope_sha256(&self) -> [u8; 32] {
         self.envelope_sha256
-    }
-
-    /// The SHA-256 of the whole carrier file.
-    pub fn carrier_sha256(&self) -> [u8; 32] {
-        self.carrier_sha256
     }
 }
 

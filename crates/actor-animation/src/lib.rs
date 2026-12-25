@@ -1,7 +1,8 @@
 //! Actor rigs, Molang evaluation, controllers and poses, driven by actor authority through
 //! the [`AnimatedActor`] seam. Bevy-free.
+use hashbrown::HashMap;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::Arc,
 };
 
@@ -48,7 +49,7 @@ pub use head_rotation::HeadRotation;
 mod rig;
 pub use rig::{
     ActorAnimationStats, ActorLifetimeId, ActorRigSnapshot, BoneTransform, EntityRigId, HandPhase,
-    ItemAnimationState, LocalSwingProgress, PresentationRevision,
+    ItemAnimationState, LocalSwingProgress, OwnerBoneNames, PresentationRevision,
 };
 mod rig_map;
 use rig_map::RigMap;
@@ -86,14 +87,16 @@ pub use particles::{ActorParticleController, ActorParticleQueries};
 mod query;
 mod render;
 mod render_frame;
-pub use render_frame::{ActorRenderFrame, ActorRenderLayers};
+pub use render_frame::{ActorRenderFrame, ActorRenderLayers, AnimationLod, AnimationWork};
 mod brandish;
 mod brush;
 mod replay;
 mod server_animation;
 mod shulker;
 pub use server_animation::ServerAnimationCompiler;
+pub use shulker::{advance_shulker_peek, shulker_lid_opening};
 mod schedule;
+pub use schedule::MAX_HELPERS;
 mod skin;
 mod skin_layers;
 mod skin_preparation;

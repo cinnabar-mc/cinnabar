@@ -22,13 +22,13 @@
   },
   "projection_bindings": {
     "block": {
-      "sha256": "958b1b6d5a4c3c35bba00c2ac18fdb1a6ad8e25345d8f98829e7a2c092028555"
+      "sha256": "06148d240ab54565e0f99aaceac174a893df8549d5b71cc45de22786d7f84dbe"
     },
     "biome": {
       "sha256": "ca51f064845d810c33226e4a50d438edd3e3f65bb3235247ea63de9b949e5992"
     },
     "light": {
-      "sha256": "78fb25f5ff7a87772d7c01337d481b0829844bb5fcca953a319faa0f54195884"
+      "sha256": "05cde745ca275925304a321928e818117f3c432dc8660efb980fe9a44d76d10d"
     }
   }
 }

@@ -43,6 +43,7 @@ pub fn draws_menu(view: &MenuView) -> bool {
                     | MenuScreen::Profile
                     | MenuScreen::Inbox
                     | MenuScreen::Friends
+                    | MenuScreen::Replays
                     | MenuScreen::Play
                     | MenuScreen::Social
                     | MenuScreen::Servers
@@ -309,8 +310,7 @@ impl Screen for OreUiScreen {
                     canvas.capture_focus = true;
                     let rollback = (canvas.nodes.len(), *canvas.next);
                     for attempt in 0..2 {
-                        character_preview =
-                            home::draw(&mut canvas, view, size, portrait, translate)?;
+                        character_preview = home::draw(&mut canvas, view, size, portrait)?;
                         if !scroll_focus::reveal(&mut canvas, scrolls, view) || attempt == 1 {
                             break;
                         }
@@ -360,16 +360,17 @@ impl Screen for OreUiScreen {
                     }
                     focus = Some(focus_actions(&canvas));
                 }
+                MenuScreen::Replays => {
+                    focus = Some(paint_revealing(&mut canvas, scrolls, view, |canvas| {
+                        super::replays::draw(canvas, view, size)
+                    })?);
+                }
                 MenuScreen::Settings => {
-                    if self.settings_state.query != view.settings_query {
-                        scrolls.scroll_to_start(settings::SEARCH_SCROLL_KEY);
-                        canvas
-                            .offsets
-                            .insert(settings::SEARCH_SCROLL_KEY.to_owned(), 0.0);
-                        self.settings_state.query.clone_from(&view.settings_query);
-                    }
                     let section = SettingSection::from_index(view.settings.section)
                         .unwrap_or(SettingSection::Accessibility);
+                    let focused = self
+                        .settings_state
+                        .prepare(&mut canvas, view, scrolls, section);
                     canvas
                         .transitions
                         .as_deref_mut()
@@ -385,7 +386,8 @@ impl Screen for OreUiScreen {
                             artwork.get(&view.feeds.profile.picture_path).copied(),
                             &mut self.settings_state,
                         )?;
-                        let adjusted = scroll_focus::reveal(&mut canvas, scrolls, view);
+                        let adjusted =
+                            scroll_focus::reveal_action(&mut canvas, scrolls, view, focused);
                         if !adjusted || attempt == 1 {
                             break;
                         }

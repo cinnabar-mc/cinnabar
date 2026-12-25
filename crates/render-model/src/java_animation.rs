@@ -14,7 +14,7 @@ mod reference_tests;
 #[cfg(test)]
 mod cape_tests;
 
-/// Java first-person hand sway, shared by both combat profiles.
+/// Java 1.7 first-person hand sway; both Bedrock profiles use [`crate::hand_sway`].
 #[derive(Clone, Copy, Debug)]
 pub struct JavaHandSwayRules {
     pub tick_follow: f64,

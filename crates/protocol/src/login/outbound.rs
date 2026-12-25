@@ -190,11 +190,20 @@ impl PlayOutbound {
     /// Cancellation retains every submitted batch until the next call resumes its write.
     pub async fn send_batch(
         &mut self,
-        packets: Vec<Packet>,
+        mut packets: Vec<Packet>,
         opportunity: Option<Moment>,
     ) -> Result<(), ProtocolError> {
         for packet in &packets {
             crate::codec::validate_packet(packet)?;
+        }
+        if let Some(now) = opportunity
+            && self
+                .cache_status
+                .lock()
+                .expect("cache status lock")
+                .take_startup_stall(now)
+        {
+            packets.append(&mut self.finish_loading);
         }
         if !packets.is_empty() || opportunity.is_some() {
             self.pending
