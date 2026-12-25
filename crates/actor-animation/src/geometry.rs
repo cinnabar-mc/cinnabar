@@ -270,6 +270,14 @@ pub(super) fn resolve_bones(
     assets: &RuntimeEntityAssets,
     geometry_index: usize,
 ) -> Option<(Vec<RuntimeBone>, Vec<Box<str>>)> {
+    skeleton(&merged_bones(assets, geometry_index)?)
+}
+
+/// Bone defaults of a geometry and its ancestors, in skeleton order.
+pub(super) fn merged_bones(
+    assets: &RuntimeEntityAssets,
+    geometry_index: usize,
+) -> Option<Vec<EntityGeometryBone>> {
     let parents = assets.geometry_parents();
     let mut chain = Vec::new();
     let mut current = geometry_index;
@@ -306,7 +314,7 @@ pub(super) fn resolve_bones(
             }
         }
     }
-    skeleton(&merged)
+    Some(merged)
 }
 
 /// Position of bone `name` in the skeleton [`resolve_bones`] builds for `geometry`: ancestors'

@@ -48,7 +48,7 @@ pub struct RuntimeEntityAssets {
     pub(super) controller_transitions: Arc<[EntityControllerTransition]>,
     pub(super) rig_bindings: Arc<[EntityRigBinding]>,
     pub(super) attachable_rigs: attachable::AttachableRigs,
-    pub(super) rig_script_ops: Arc<[u32]>,
+    pub(super) rig_costs: Arc<[script_ops::RigCost]>,
     pub(super) rig_geometries: Arc<[EntityRigGeometryBinding]>,
     pub(super) rig_animations: Arc<[EntityRigAnimationBinding]>,
     pub(super) clip_schedules: Arc<[EntityClipSchedule]>,
@@ -178,7 +178,7 @@ impl RuntimeEntityAssets {
         let geometry_parents = validate_compiled(&compiled)?;
         let locator_catalog = locator::compile(&compiled.geometries, &geometry_parents)?;
         let attachable_rigs = attachable::compile(&compiled.symbols, &compiled.rig_bindings);
-        let rig_script_ops = script_ops::compile(&compiled);
+        let rig_costs = script_ops::compile(&compiled);
         Ok(Self {
             carrier_identity: None,
             item_use_profiles: Arc::from(compiled.item_use_profiles),
@@ -206,7 +206,7 @@ impl RuntimeEntityAssets {
             controller_transitions: Arc::from(compiled.controller_transitions),
             rig_bindings: Arc::from(compiled.rig_bindings),
             attachable_rigs,
-            rig_script_ops,
+            rig_costs,
             rig_geometries: Arc::from(compiled.rig_geometries),
             rig_animations: Arc::from(compiled.rig_animations),
             clip_schedules: Arc::from(compiled.clip_schedules),
@@ -227,9 +227,17 @@ impl RuntimeEntityAssets {
     /// Molang operations one evaluation of the rig's own scripts, controllers and clips can need.
     #[must_use]
     pub fn rig_script_ops(&self, rig_binding: usize) -> usize {
-        self.rig_script_ops
+        self.rig_costs
             .get(rig_binding)
-            .map_or(0, |&ops| ops as usize)
+            .map_or(0, |cost| cost.ops as usize)
+    }
+
+    /// Bindings, transitions, clips, channels and draw choices one evaluation can visit.
+    #[must_use]
+    pub fn rig_pose_work(&self, rig_binding: usize) -> usize {
+        self.rig_costs
+            .get(rig_binding)
+            .map_or(0, |cost| cost.work as usize)
     }
 
     /// Each visibility rule's bone pattern as an id that equal patterns share.

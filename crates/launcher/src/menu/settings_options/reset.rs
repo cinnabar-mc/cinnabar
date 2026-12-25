@@ -150,7 +150,8 @@ mod tests {
     #[test]
     fn single_reset_preserves_other_values_and_pins_across_reload() {
         let mut options =
-            SettingsOptions::decode(br#"{"favorites":["gamma","removed_setting"]}"#).unwrap();
+            SettingsOptions::decode(br#"{"favorites":{"gamma":"Pin","removed_setting":"Pin"}}"#)
+                .unwrap();
         assert!(options.favorite(SettingId::Gamma));
         assert_eq!(options.favorites.choices().count(), 1);
         options.toggle_favorite(SettingId::GuiScale);

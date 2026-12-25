@@ -1,6 +1,6 @@
 use super::super::*;
 use super::visibility_tests::{advance, expression, fixture, mark, store};
-use assets::{EntityRenderVisibility, MolangSymbol, MolangSymbolKind};
+use assets::{EntityRenderVisibility, MolangFunction, MolangSymbol, MolangSymbolKind};
 use protocol_ids::ActorDataKey;
 
 /// Gives the fixture `layers` layers that each hide its bone through their own copy of `rules`.
@@ -148,4 +148,46 @@ fn a_rig_reserves_what_its_render_controllers_need_with_shared_conditions_counte
     let stats = store.stats();
     assert_eq!(stats.actor_budget_exhaustions, 0);
     assert_eq!(store.get(actor.runtime_id).unwrap().render.len(), 6);
+}
+
+/// A costly program that leaves `last` as its value.
+fn costly(ops: usize, last: impl IntoIterator<Item = MolangOp>) -> Vec<MolangOp> {
+    let mut program = vec![MolangOp::Push(crate::test_support::scalar(0.0))];
+    for _ in 0..ops / 2 {
+        program.extend([
+            MolangOp::Push(crate::test_support::scalar(0.0)),
+            MolangOp::Add,
+        ]);
+    }
+    program.push(MolangOp::Pop);
+    program.extend(last);
+    program
+}
+
+#[test]
+fn a_rig_reserves_every_run_of_a_script_its_render_controllers_repeat() {
+    let one = MolangOp::Push(crate::test_support::scalar(1.0));
+    let random = [one, one, MolangOp::Call(MolangFunction::Random)];
+    let check = |layers, visibility: &[EntityRenderVisibility], color, mut compiled| {
+        layered(&mut compiled, layers, visibility);
+        for layer in &mut compiled.render.layers {
+            layer.color = Some([color; 4]);
+        }
+        let (mut store, actor) = store(compiled);
+        advance(&mut store, &actor, false);
+        assert_eq!(store.stats().actor_budget_exhaustions, 0);
+        let rig = store.get(actor.runtime_id).unwrap();
+        assert!(rig.pose_evaluated);
+        assert_eq!(rig.render.len(), layers as usize);
+        assert!(rig.render.iter().all(|layer| layer.color == [1.0; 4]));
+    };
+    // One tint read for all four components.
+    let mut compiled = fixture(false);
+    let tint = expression(&mut compiled, costly(1_500, [one]));
+    check(1, &[], tint, compiled);
+    // One condition each layer asks again after a random tint.
+    let mut compiled = fixture(false);
+    let gate = expression(&mut compiled, costly(1_500, [one]));
+    let tint = expression(&mut compiled, random.to_vec());
+    check(4, &rules(gate, 1), tint, compiled);
 }

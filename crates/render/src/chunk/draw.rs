@@ -5,7 +5,7 @@ use crate::chunk::transparent::liquid::transparent_liquid_phase_distance;
 use crate::chunk::*;
 use render_scene::{
     ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets, MAX_VISIBILITY_DIAGNOSTIC_KEYS,
-    ModelWitnessRequest, ModelWorkloadMetrics, PresentedFrameGate, RuntimeStageProfiler,
+    ModelWorkloadMetrics, PresentedFrameGate, RuntimeStageProfiler,
 };
 
 /// World views shared by opaque and transparent chunk queues.
@@ -15,7 +15,6 @@ type ChunkViewQuery = (
     Read<ExtractedView>,
     Read<RenderVisibleEntities>,
     Read<Msaa>,
-    Option<Read<render_scene::EnhancedRendering>>,
     Read<bevy::render::camera::ExtractedCamera>,
 );
 
@@ -51,11 +50,7 @@ pub(in crate::chunk) fn queue_chunks(
         Res<ChunkGpuTextureAssets>,
         Res<ChunkGpuBiomeTints>,
     ),
-    mut model_witness_resources: ParamSet<(
-        Res<PresentedFrameGate>,
-        Res<ModelWitnessRequest>,
-        Res<ModelWorkloadMetrics>,
-    )>,
+    (presented_frame_gate, model_workload): (Res<PresentedFrameGate>, Res<ModelWorkloadMetrics>),
     mut probes: QueueFrameProbeParams,
     mut indirect_batch_sets: ParamSet<IndirectBatches>,
     mut gpu_culling: gpu_cull::GpuCullQueue,
@@ -75,7 +70,7 @@ pub(in crate::chunk) fn queue_chunks(
         .map(|profiler| profiler.time(RuntimeStage::OpaqueDiagnostics));
     let resident_models =
         retained.resident_models(&changes, || summarize_model_workload(allocations.iter()));
-    model_witness_resources.p2().begin_frame(resident_models);
+    model_workload.begin_frame(resident_models);
     drop(diagnostic_timer);
     let draw_mode = select_chunk_draw_mode(
         render_adapter.get_downlevel_capabilities().flags,
@@ -90,8 +85,8 @@ pub(in crate::chunk) fn queue_chunks(
     if probes.input.enabled() {
         let diagnostic_view = views
             .iter()
-            .min_by_key(|(_, main_entity, _, _, _, _, _)| main_entity.id().to_bits());
-        if let Some((view_entity, main_entity, view, visible_entities, _, _, _)) = diagnostic_view {
+            .min_by_key(|(_, main_entity, ..)| main_entity.id().to_bits());
+        if let Some((view_entity, main_entity, view, visible_entities, ..)) = diagnostic_view {
             let camera = extracted_camera_identity(main_entity, view);
             let generations = probes.camera_identity_tracker.observe(camera);
             let frustum_visible_opaque = visible_entities
@@ -147,9 +142,8 @@ pub(in crate::chunk) fn queue_chunks(
         return;
     }
     *unsupported_reported = false;
-    if let Some(expectation) = model_witness_resources.p0().expectation() {
-        let model_witness_request = (*model_witness_resources.p1()).clone();
-        frame_probe.begin(FrameProbe::begin_with_model_witness(
+    if let Some(expectation) = presented_frame_gate.expectation() {
+        frame_probe.begin(FrameProbe::begin(
             expectation,
             instances
                 .iter()
@@ -159,7 +153,6 @@ pub(in crate::chunk) fn queue_chunks(
                     generation: instance.generation,
                 }),
             arena.allocations.iter().map(|(&entity, allocation)| {
-                let model_ref_count = model_ref_count_for_witness(&allocation.gpu);
                 (
                     FrameAllocationIdentity {
                         entity,
@@ -167,10 +160,8 @@ pub(in crate::chunk) fn queue_chunks(
                         generation: allocation.gpu.generation,
                     },
                     allocation.expected_streams(),
-                    model_ref_count,
                 )
             }),
-            model_witness_request,
         ));
     } else {
         frame_probe.clear();
@@ -188,9 +179,7 @@ pub(in crate::chunk) fn queue_chunks(
         views
             .iter()
             .filter(|(entity, ..)| !pack_terrain(*entity))
-            .map(|(entity, main, view, _, _, enhanced, _)| {
-                (entity, main, view, enhanced.is_some())
-            }),
+            .map(|(entity, main, view, ..)| (entity, main, view)),
     );
     let direct_view = gpu_culling.select_direct(
         draw_mode,
@@ -198,9 +187,7 @@ pub(in crate::chunk) fn queue_chunks(
         views
             .iter()
             .filter(|(entity, ..)| !pack_terrain(*entity))
-            .map(|(entity, main, view, _, _, enhanced, _)| {
-                (entity, main, view, enhanced.is_some())
-            }),
+            .map(|(entity, main, view, ..)| (entity, main, view)),
     );
     let frame_probe = &frame_probe.scope();
     let tint_cache = pipeline.tint_cache
@@ -222,9 +209,7 @@ pub(in crate::chunk) fn queue_chunks(
                     },
                 )
             });
-    for (view_entity, view_main_entity, view, visible_entities, msaa, enhanced, extracted_camera) in
-        &views
-    {
+    for (view_entity, view_main_entity, view, visible_entities, msaa, extracted_camera) in &views {
         if pack_terrain(view_entity) {
             continue;
         }
@@ -234,7 +219,6 @@ pub(in crate::chunk) fn queue_chunks(
         let key = ChunkPipelineKey {
             msaa: *msaa,
             hdr: extracted_camera.hdr,
-            enhanced: enhanced.is_some(),
             tint_cache,
         };
         // Model and liquid programs never read the cache and keep one pipeline either way.
@@ -283,7 +267,7 @@ pub(in crate::chunk) fn queue_chunks(
                 Some(allocation)
             }))
         });
-        model_witness_resources.p2().record_visible(visible_models);
+        model_workload.record_visible(visible_models);
         drop(diagnostic_timer);
         let admit = |entity: Entity, main: MainEntity| {
             let allocation = allocations.get(entity).ok()?;
@@ -302,13 +286,8 @@ pub(in crate::chunk) fn queue_chunks(
             let raster = gpu_culling.raster_enabled();
             if raster {
                 lists.drawable(admit);
-                let sorted = refresh_indirect_batches(
-                    lists,
-                    &mut indirect_batch_sets,
-                    view_entity,
-                    view,
-                    enhanced.is_some(),
-                );
+                let sorted =
+                    refresh_indirect_batches(lists, &mut indirect_batch_sets, view_entity, view);
                 gpu_culling.set_raster_orders(lists.cull_orders(), &allocations);
                 retained.stats.cube_sorts += u64::from(sorted);
             }
@@ -379,13 +358,8 @@ pub(in crate::chunk) fn queue_chunks(
             if lists.drawable(admit).is_empty() {
                 continue;
             }
-            let sorted = refresh_indirect_batches(
-                lists,
-                &mut indirect_batch_sets,
-                view_entity,
-                view,
-                enhanced.is_some(),
-            );
+            let sorted =
+                refresh_indirect_batches(lists, &mut indirect_batch_sets, view_entity, view);
             retained.stats.cube_sorts += u64::from(sorted);
             indirect_views.push(view_entity);
 
@@ -455,8 +429,7 @@ pub(in crate::chunk) fn queue_chunks(
             continue;
         }
 
-        let use_units =
-            !probing && enhanced.is_none() && !units.disabled && pipeline.unit_supported;
+        let use_units = !probing && !units.disabled && pipeline.unit_supported;
         if use_units {
             lists.drawable(admit);
             let sources = lists.units(&allocations, &changes);
@@ -517,7 +490,7 @@ pub(in crate::chunk) fn queue_chunks(
             units.queue(
                 view_entity,
                 sources,
-                pipeline::solid::solid_cull_camera(view, false),
+                pipeline::solid::solid_cull_camera(view),
             );
             continue;
         }
@@ -611,7 +584,6 @@ fn refresh_indirect_batches(
     sets: &mut ParamSet<'_, '_, IndirectBatches>,
     view_entity: Entity,
     view: &ExtractedView,
-    enhanced: bool,
 ) -> bool {
     let requeue = !sets.p0().0.contains_key(&view_entity);
     let update = lists.indirect_lists(
@@ -638,7 +610,7 @@ fn refresh_indirect_batches(
         );
     }
     if let Some(solid) = sets.p3().0.get_mut(&view_entity) {
-        solid.camera = pipeline::solid::solid_cull_camera(view, enhanced);
+        solid.camera = pipeline::solid::solid_cull_camera(view);
     }
     sorted
 }
@@ -702,7 +674,7 @@ pub(in crate::chunk) fn queue_transparent_chunks(
     let direct_draw = draw_functions.id::<DrawTransparentLiquidCommands>();
     let record_draw = draw_functions.id::<DrawTransparentLiquidDirectCommands>();
     let mixed_draw = draw_functions.id::<DrawMixedTerrainCommands>();
-    for (view_entity, main_entity, view, _, msaa, enhanced, extracted_camera) in &views {
+    for (view_entity, main_entity, view, _, msaa, extracted_camera) in &views {
         if runtime.view_entity != Some(view_entity)
             || pack.replaces(view_entity, |drawn| drawn.terrain)
         {
@@ -714,7 +686,6 @@ pub(in crate::chunk) fn queue_transparent_chunks(
         let key = ChunkPipelineKey {
             msaa: *msaa,
             hdr: extracted_camera.hdr,
-            enhanced: enhanced.is_some(),
             // The transparent program never reads the tint cache.
             tint_cache: false,
         };
@@ -730,8 +701,6 @@ pub(in crate::chunk) fn queue_transparent_chunks(
         // Whether each model draws inside its water group's mixed order instead of alone.
         merged.clear();
         merged.resize(models.len(), false);
-        // Displaced water can overlap itself even when flat, so such views sort all of it.
-        let direct_order_independent = !view_displaces_water(enhanced.is_some());
         let snapshot = runtime.state.committed();
         let groups = snapshot.and_then(TransparentOrderedSnapshot::phase_groups);
         if snapshot.is_some() && groups.is_none() {
@@ -744,10 +713,9 @@ pub(in crate::chunk) fn queue_transparent_chunks(
             key: water_key,
             entity,
             main,
-            order_independent,
+            order_independent: direct,
         } in each_visible_key(visible.water(), &arena.transparent_liquids)
         {
-            let direct = direct_order_independent && order_independent;
             // Water that needs an order draws the committed snapshot's group for it; the
             // frustum only chooses which of the groups appear.
             let sorted = groups
@@ -779,8 +747,7 @@ pub(in crate::chunk) fn queue_transparent_chunks(
                 continue;
             };
             // Native deferred water uses layer 2, not ordinary blend layer 3.
-            if enhanced.is_none()
-                && let Ok(model_index) = models.binary_search_by_key(&group.key, |model| model.key)
+            if let Ok(model_index) = models.binary_search_by_key(&group.key, |model| model.key)
                 && let Some(&VisibleModel { entity, main, .. }) = models.get(model_index)
                 && let (Ok(instance), Ok(allocation)) =
                     (instances.get(entity), allocations.get(entity))

@@ -730,26 +730,6 @@ fn view_bobbing_preserves_toggle_values_and_persists_minimal() {
 }
 
 #[test]
-fn animations_migrate_legacy_toggle_without_overriding_a_saved_selection() {
-    for (toggle, choice) in [(0, 1), (1, 0)] {
-        let legacy = serde_json::json!({ "values": { "java_animations": toggle } });
-        let loaded = SettingsOptions::decode(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert_eq!(loaded.value(SettingId::Animations), choice);
-        let video = loaded.user_settings().video;
-        assert_eq!(video.java_animations, toggle != 0);
-        assert_eq!(video.combat_visuals, render_api::CombatVisuals::Legacy112);
-        let saved = serde_json::to_value(&loaded).unwrap();
-        assert!(saved["values"].get("java_animations").is_none());
-        assert_eq!(saved["values"]["animations"], choice);
-        let selected = serde_json::json!({
-            "values": { "java_animations": toggle, "animations": toggle }
-        });
-        let loaded = SettingsOptions::decode(&serde_json::to_vec(&selected).unwrap()).unwrap();
-        assert_eq!(loaded.value(SettingId::Animations), toggle);
-    }
-}
-
-#[test]
 fn crosshair_preferences_persist_and_reset_without_changing_legacy_defaults() {
     use super::{INVERT_CROSSHAIR_OPTION, SettingsGroup, THIRD_PERSON_CROSSHAIR_OPTION};
     let mut options = SettingsOptions::decode(br#"{"values":{"gamma":40}}"#).unwrap();

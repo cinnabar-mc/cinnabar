@@ -1,3 +1,6 @@
+#[cfg(feature = "acceptance")]
+use ::acceptance::AcceptanceRun;
+
 use super::equipment::{EquipmentIngress, route_equipment_ingress};
 use bevy::log::info;
 use bevy::prelude::{DetectChangesMut, ResMut};
@@ -17,19 +20,6 @@ use session_world::{
     ClientWorld, WorldSession, digger_registry::PendingRegistry, record_fatal_error,
 };
 use web_time::Instant;
-#[cfg(feature = "acceptance")]
-use {
-    acceptance::{
-        AcceptanceRun,
-        model_witness::ModelWitnessFileSource,
-        mutation::{
-            accepted_move_player_ingress_marker, move_player_ingress_marker,
-            write_move_player_ingress_before_source_capture,
-        },
-    },
-    diagnostics::write_stdout_marker,
-    session_world::visibility::AppMetrics,
-};
 
 /// Records a world event's commit in the latency trace; installed only while tracing.
 pub(super) fn trace_committed(fifo: u64) {
@@ -58,8 +48,6 @@ pub(super) fn drain(
     player_runtime: &mut ResMut<PlayerRuntime>,
     ui_runtime: &mut ResMut<UiRuntimeResource>,
     #[cfg(feature = "acceptance")] acceptance: &mut ResMut<AcceptanceRun>,
-    #[cfg(feature = "acceptance")] metrics: &AppMetrics,
-    #[cfg(feature = "acceptance")] model_witness_source: &ModelWitnessFileSource,
 ) {
     let mut drain = WorldIngressDrain::new(Instant::now() + WORLD_INGRESS_DRAIN_BUDGET);
     loop {
@@ -139,22 +127,6 @@ pub(super) fn drain(
                     );
                     continue;
                 };
-                #[cfg(feature = "acceptance")]
-                let observed_at = Instant::now();
-                #[cfg(feature = "acceptance")]
-                let metadata = WorldEvent::LevelChunk(event.clone());
-                #[cfg(feature = "acceptance")]
-                acceptance.observe_mutation(&metadata, observed_at);
-                #[cfg(feature = "acceptance")]
-                if acceptance.observe_full_view_teleport_ingress(
-                    &metadata,
-                    sequence,
-                    observed_at,
-                    stream.current_dimension(),
-                    metrics.0.frame_count(),
-                ) {
-                    stream.schedule_source_capture(sequence);
-                }
                 let submitted = stream.submit_level_chunk_bytes(sequence, event, payload);
                 stream.dispatch_ingress_decode();
                 if let Err(error) = submitted {
@@ -263,13 +235,7 @@ pub(super) fn drain(
             );
         }
         #[cfg(feature = "acceptance")]
-        observe_event(
-            acceptance,
-            metrics,
-            model_witness_source,
-            stream,
-            &sequenced,
-        );
+        acceptance.observe_mutation(&sequenced.event, Instant::now());
         let submitted = stream.submit(sequenced.sequence.get(), sequenced.event);
         stream.dispatch_ingress_decode();
         if let Err(error) = submitted {
@@ -337,48 +303,6 @@ fn route_player_ingress(
             return Err(format!("item registry ingress rejected: {error:?}"));
         }
         Ok(Some(sequenced))
-    }
-}
-
-/// Records ordinary ingress and schedules any requested source capture before submitting it.
-#[cfg(feature = "acceptance")]
-fn observe_event(
-    acceptance: &mut AcceptanceRun,
-    metrics: &AppMetrics,
-    model_witness_source: &ModelWitnessFileSource,
-    stream: &mut WorldStream,
-    sequenced: &client_session::SequencedWorldEvent,
-) {
-    let observed_at = Instant::now();
-    if model_witness_source.configured()
-        && let protocol::WorldEvent::MovePlayer(movement) = &sequenced.event
-        && let Some(marker) =
-            move_player_ingress_marker(sequenced.sequence.get(), movement.position)
-    {
-        let mut stdout = diagnostics::console::stdout();
-        write_stdout_marker(&mut stdout, &marker);
-    }
-    acceptance.observe_mutation(&sequenced.event, observed_at);
-    let accepted_binding_ingress = acceptance.observe_full_view_teleport_ingress(
-        &sequenced.event,
-        sequenced.sequence.get(),
-        observed_at,
-        stream.current_dimension(),
-        metrics.0.frame_count(),
-    );
-    if accepted_binding_ingress {
-        if let Some(ingress_marker) = accepted_move_player_ingress_marker(
-            accepted_binding_ingress,
-            sequenced.sequence.get(),
-            &sequenced.event,
-        ) {
-            let mut stdout = diagnostics::console::stdout();
-            write_move_player_ingress_before_source_capture(&mut stdout, &ingress_marker, || {
-                stream.schedule_source_capture(sequenced.sequence.get())
-            });
-        } else {
-            stream.schedule_source_capture(sequenced.sequence.get());
-        }
     }
 }
 

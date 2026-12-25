@@ -1,12 +1,14 @@
 //! Views of a rig's render layers the runtime computes once.
 use std::{collections::HashMap, sync::Arc};
 
-use super::{EntityRenderData, EntityRenderLayer};
+use super::{EntityRenderData, EntityRenderLayer, EntityRenderMaterialSelection};
 
 /// Every expression one layer can run. Its gates decide which of the others execute.
 pub struct EntityRenderExpressions {
     pub expressions: Vec<u32>,
     pub gates: Vec<u32>,
+    /// Those read as numbers; the others are conditions.
+    pub values: Vec<u32>,
 }
 
 impl EntityRenderData {
@@ -14,6 +16,7 @@ impl EntityRenderData {
     pub fn layer_expressions(&self, layer: &EntityRenderLayer) -> EntityRenderExpressions {
         let mut expressions = Vec::new();
         let mut gates = Vec::new();
+        let mut values = Vec::new();
 
         expressions.extend(layer.condition);
         gates.extend(layer.condition);
@@ -23,7 +26,12 @@ impl EntityRenderData {
             .collect();
         expressions.extend(material_expressions.iter().copied());
         gates.extend(material_expressions);
+        values.extend(self.material_nodes(layer).filter_map(|node| match node {
+            EntityRenderMaterialSelection::Array { index, .. } => Some(*index),
+            _ => None,
+        }));
         expressions.extend(layer.light_color_multiplier);
+        values.extend(layer.light_color_multiplier);
         for channels in [
             layer.color,
             layer.overlay_color,
@@ -35,6 +43,7 @@ impl EntityRenderData {
         .flatten()
         {
             expressions.extend(channels);
+            values.extend(channels);
         }
         let first = layer.first_geometry as usize;
         if let Some(choices) = self
@@ -64,7 +73,11 @@ impl EntityRenderData {
                 }
             }
         }
-        EntityRenderExpressions { expressions, gates }
+        EntityRenderExpressions {
+            expressions,
+            gates,
+            values,
+        }
     }
 
     /// One id per visibility rule, equal for equal bone patterns.

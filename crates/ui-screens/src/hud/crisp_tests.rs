@@ -36,6 +36,17 @@ fn engine() -> FormEngine {
 
 /// Builds an asset-independent HUD around the supplied original control definitions.
 fn engine_with_hud(hud: &str) -> FormEngine {
+    engine_with_screens(
+        hud,
+        r#"{"namespace":"hud_crosshair","hud_crosshair_screen":{"type":"screen","controls":[
+            {"cursor":{"type":"custom","renderer":"cursor_renderer","size":[16,16],
+                "anchor_from":"center","anchor_to":"center"}}
+        ]}}"#,
+    )
+}
+
+/// [`engine_with_hud`] with the crosshair overlay's definitions too.
+pub(super) fn engine_with_screens(hud: &str, cursor: &str) -> FormEngine {
     let mut files = [
         ("ui/_global_variables.json", "{}"),
         (
@@ -43,13 +54,7 @@ fn engine_with_hud(hud: &str) -> FormEngine {
             r#"{"ui_defs":["ui/hud.json","ui/cursor.json"]}"#,
         ),
         ("ui/hud.json", hud),
-        (
-            "ui/cursor.json",
-            r#"{"namespace":"hud_crosshair","hud_crosshair_screen":{"type":"screen","controls":[
-                {"cursor":{"type":"custom","renderer":"cursor_renderer","size":[16,16],
-                    "anchor_from":"center","anchor_to":"center"}}
-            ]}}"#,
-        ),
+        ("ui/cursor.json", cursor),
     ]
     .map(|(path, text)| UiFile {
         path: path.into(),

@@ -130,6 +130,7 @@ impl ActorAnimationStore {
             pack.layout.plans.clear();
         }
         self.rigs.clear();
+        self.clip_effects.clear();
         self.skin_preparation = skin::SkinPreparationQueue::default();
         self.prewarm_skin_catalog();
         self.local_motion_authority = None;

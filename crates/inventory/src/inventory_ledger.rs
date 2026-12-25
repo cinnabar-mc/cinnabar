@@ -62,6 +62,7 @@ mod quick_move;
 #[cfg(test)]
 mod quick_move_role_tests;
 mod recipe_allocation;
+pub(crate) use recipe_allocation::HeldIngredients;
 mod recovery;
 #[cfg(test)]
 mod recovery_tests;

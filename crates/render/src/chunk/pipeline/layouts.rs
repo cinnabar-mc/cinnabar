@@ -115,7 +115,6 @@ fn unit_descriptor(source: &RenderPipelineDescriptor) -> RenderPipelineDescripto
 pub(in crate::chunk) struct ChunkPipelineKey {
     pub(in crate::chunk) msaa: Msaa,
     pub(in crate::chunk) hdr: bool,
-    pub(in crate::chunk) enhanced: bool,
     /// Whether this frame binds a complete per-quad tint cache (see
     /// [`crate::chunk::gpu::tint_cache::TintCacheState::covers`]). Only cube programs
     /// carry the cache definition; callers pass false for every other program.
@@ -149,14 +148,13 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
                     || fragment.shader == MODEL_SHADER_HANDLE)
         });
         crate::alpha_coverage::apply(descriptor, cutout);
-        let native_gamma =
-            super::super::transparent::gamma_pass::admitted(key.hdr, key.msaa, key.enhanced)
-                && descriptor
-                    .fragment
-                    .as_ref()
-                    .unwrap()
-                    .shader_defs
-                    .contains(&"NATIVE_GAMMA_BLEND".into());
+        let native_gamma = super::super::transparent::gamma_pass::admitted(key.hdr, key.msaa)
+            && descriptor
+                .fragment
+                .as_ref()
+                .unwrap()
+                .shader_defs
+                .contains(&"NATIVE_GAMMA_BLEND".into());
         if !native_gamma {
             descriptor
                 .fragment
@@ -175,19 +173,6 @@ impl Specializer<RenderPipeline> for ChunkPipelineSpecializer {
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
-        #[cfg(feature = "enhanced")]
-        if render_model::enhanced_rendering_enabled() && key.enhanced {
-            descriptor
-                .layout
-                .push(crate::enhanced::enhanced_view_layout());
-            descriptor.vertex.shader_defs.push("ENHANCED".into());
-            descriptor
-                .fragment
-                .as_mut()
-                .unwrap()
-                .shader_defs
-                .push("ENHANCED".into());
-        }
         Ok(key)
     }
 }
@@ -505,69 +490,6 @@ pub(crate) fn chunk_bind_group_layout() -> BindGroupLayoutDescriptor {
 }
 
 #[cfg(test)]
-mod enhanced_tests {
-    use super::*;
-
-    /// Recreates the vanilla specialization before the Enhanced extension.
-    fn vanilla_descriptor(msaa: Msaa, hdr: bool) -> RenderPipelineDescriptor {
-        let mut descriptor = RenderPipelineDescriptor {
-            fragment: Some(FragmentState {
-                targets: vec![Some(ColorTargetState {
-                    format: render_scene::SCENE_COLOR_FORMAT,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-                ..default()
-            }),
-            ..default()
-        };
-        descriptor.multisample.count = msaa.samples();
-        descriptor.fragment.as_mut().unwrap().targets[0]
-            .as_mut()
-            .unwrap()
-            .format = if hdr {
-            render_scene::SCENE_HDR_FORMAT
-        } else {
-            render_scene::SCENE_COLOR_FORMAT
-        };
-        descriptor
-    }
-
-    #[test]
-    fn disabled_enhanced_keeps_vanilla_descriptor_and_shader_defs_identical() {
-        for msaa in [Msaa::Off, Msaa::Sample2, Msaa::Sample4, Msaa::Sample8] {
-            for hdr in [false, true] {
-                let mut before = vanilla_descriptor(Msaa::Off, false);
-                ChunkPipelineSpecializer
-                    .specialize(
-                        ChunkPipelineKey {
-                            msaa,
-                            hdr,
-                            enhanced: false,
-                            tint_cache: false,
-                        },
-                        &mut before,
-                    )
-                    .unwrap();
-                let mut after = vanilla_descriptor(Msaa::Off, false);
-                ChunkPipelineSpecializer
-                    .specialize(
-                        ChunkPipelineKey {
-                            msaa,
-                            hdr,
-                            enhanced: true,
-                            tint_cache: false,
-                        },
-                        &mut after,
-                    )
-                    .unwrap();
-                assert_eq!(format!("{before:?}"), format!("{after:?}"));
-            }
-        }
-    }
-}
-
-#[cfg(test)]
 mod review_tests {
     use super::*;
 
@@ -657,7 +579,6 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
         let key = |tint_cache| ChunkPipelineKey {
             msaa: view.msaa,
             hdr: view.hdr,
-            enhanced: view.enhanced,
             tint_cache,
         };
         for variants in [
@@ -669,7 +590,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
         ] {
             ids.push(variants.specialize(cache, key(false))?);
         }
-        if self.unit_supported && !view.enhanced {
+        if self.unit_supported {
             for variants in &mut self.unit_variants {
                 ids.push(variants.specialize(cache, key(false))?);
             }
@@ -679,7 +600,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for ChunkPipeline {
         if self.tint_cache {
             ids.push(self.variants.specialize(cache, key(true))?);
             ids.push(self.solid_variants.specialize(cache, key(true))?);
-            if self.unit_supported && !view.enhanced {
+            if self.unit_supported {
                 ids.push(self.unit_variants[0].specialize(cache, key(true))?);
                 ids.push(self.unit_variants[1].specialize(cache, key(true))?);
             }

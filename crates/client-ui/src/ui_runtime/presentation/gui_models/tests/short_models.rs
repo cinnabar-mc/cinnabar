@@ -175,12 +175,14 @@ fn icons(
         })
         .collect();
     assets::RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sprites,
             original.entries(),
             original.block_sheets(),
             &models,
+            &[],
+            &[],
         )
         .unwrap(),
     )

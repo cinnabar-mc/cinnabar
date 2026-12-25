@@ -17,7 +17,8 @@ use simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION;
 
 pub const MAX_RUNTIME_BONES_PER_RIG: usize = assets::MAX_ENTITY_GEOMETRY_BONES;
 const ANIMATION_TICK_SECONDS: f32 = ACTOR_TICK_DURATION.as_secs_f32();
-pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize = 8;
+pub const MAX_CONTROLLER_TRANSITIONS_PER_TICK: usize =
+    assets::entity::MAX_CONTROLLER_TRANSITIONS_PER_TICK;
 /// Ordinary actor allowance; large authored scripts reserve additional operations.
 pub const MAX_MOLANG_OPS_PER_ACTOR_TICK: usize = 4_096;
 pub const MAX_MOLANG_OPS_PER_WORLD_TICK: usize = 262_144;
@@ -40,6 +41,8 @@ pub use catalog::ActorAnimationCatalog;
 
 mod actor;
 pub use actor::{AnimatedActor, AnimatedActors, MAX_ANIMATED_ACTORS};
+mod fire;
+pub use fire::{FIRE_FADE_TICKS, default_on_fire_color};
 pub mod consumables;
 mod properties;
 mod rig_plans;
@@ -56,7 +59,8 @@ use rig_map::RigMap;
 mod state;
 use state::{
     ActorRigState, ActorTickInput, AttachableRootFrame, ControllerState, EvalBudget, EvalError,
-    EvaluatedState, OperandStack, RuntimeBone, molang_tick_budget,
+    EvaluatedState, EvaluationPass, OperandStack, RuntimeBone, evaluations_budget,
+    molang_tick_budget,
 };
 mod store;
 pub use store::ActorAnimationStore;

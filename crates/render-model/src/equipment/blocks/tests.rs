@@ -547,7 +547,7 @@ fn barrel_equipment_prefers_matching_authored_carried_faces() {
             [8; 32]
         };
         let icons = assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_block_sheets(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 source,
                 std::slice::from_ref(&sprite),
                 &[],
@@ -555,6 +555,9 @@ fn barrel_equipment_prefers_matching_authored_carried_faces() {
                     visual: block_visual,
                     sprite: 0,
                 }],
+                &[],
+                &[],
+                &[],
             )
             .unwrap(),
         )
@@ -812,12 +815,14 @@ fn held_non_cube_admission_uses_the_inventory_state_and_preserves_its_height() {
             .into_iter()
             .collect::<Vec<_>>();
         let icons = assets::RuntimeIconCatalog::decode(
-            &assets::encode_icon_catalog_with_blocks(
+            &assets::encode_icon_catalog_with_gui_cube_sheets(
                 world.provenance().source_manifest_sha256,
                 std::slice::from_ref(&sprite),
                 std::slice::from_ref(&entry),
                 &[],
                 &bindings,
+                &[],
+                &[],
             )
             .unwrap(),
         )

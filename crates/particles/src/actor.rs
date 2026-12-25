@@ -40,15 +40,28 @@ pub struct ActorEffectBindings {
 impl ActorEffectBindings {
     /// Replaces the winning client entity's aliases, including an explicitly empty set.
     pub fn insert_entity(&mut self, root: &Value) {
+        if let Some((entity, aliases)) = self.entity(root) {
+            *entity = aliases;
+        }
+    }
+
+    /// Adds a client entity's aliases to those already named for it.
+    pub fn extend_entity(&mut self, root: &Value) {
+        if let Some((entity, aliases)) = self.entity(root) {
+            entity.particles.extend(aliases.particles);
+            entity.sounds.extend(aliases.sounds);
+        }
+    }
+
+    /// The retained aliases of a client entity document beside the ones it names.
+    fn entity(&mut self, root: &Value) -> Option<(&mut EntityAliases, EntityAliases)> {
         let description = &root["minecraft:client_entity"]["description"];
-        let Some(identifier) = name(&description["identifier"]) else {
-            return;
-        };
+        let identifier = name(&description["identifier"])?;
         if self.entities.len() >= assets::MAX_ENTITY_ASSET_SYMBOLS
             && !self.entities.contains_key(identifier)
         {
             self.unsupported += 1;
-            return;
+            return None;
         }
         let aliases = |key: &str| {
             description[key]
@@ -59,13 +72,11 @@ impl ActorEffectBindings {
                 .take(assets::MAX_ENTITY_DEPENDENCIES)
                 .collect()
         };
-        self.entities.insert(
-            identifier.into(),
-            EntityAliases {
-                particles: aliases("particle_effects"),
-                sounds: aliases("sound_effects"),
-            },
-        );
+        let aliases = EntityAliases {
+            particles: aliases("particle_effects"),
+            sounds: aliases("sound_effects"),
+        };
+        Some((self.entities.entry(identifier.into()).or_default(), aliases))
     }
 
     /// Replaces each controller definition's state effects in pack priority order.

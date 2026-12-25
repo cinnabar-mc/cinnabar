@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::local_player::{CameraPose, CameraPublicationContext, LocalPlayerFrameCarrier};
 use crate::local_player_camera_receipt::{
-    CameraPublicationAttempt, begin_camera_publication_attempt, published_default_camera,
+    CameraPublicationAttempt, begin_camera_publication_attempt,
 };
 use crate::observations::{CollisionLookup, SessionObservation};
 
@@ -123,28 +123,6 @@ fn publish(
     );
 }
 
-/// Reads the camera through the same publication gate used by named audio.
-fn audio_camera(
-    world: Res<TestWorld>,
-    receipt: Res<CameraPublicationAttempt>,
-    frame: Res<LocalPlayerFrameCarrier>,
-    camera: Res<CameraPose>,
-    physics: Res<TestPhysics>,
-    cameras: Query<&Transform, With<FlyCamera>>,
-) -> Option<[f32; 3]> {
-    published_default_camera(
-        WorldObservation {
-            stream: Some(&world.0),
-        },
-        SESSION,
-        &receipt,
-        &frame,
-        &camera,
-        &*physics,
-        &cameras,
-    )
-}
-
 #[test]
 fn sleeping_pose_is_shared_before_camera_publication_and_reanchors_only_on_transitions() {
     let bed = BED;
@@ -250,11 +228,14 @@ fn sleeping_pose_is_shared_before_camera_publication_and_reanchors_only_on_trans
                             .pose(),
                         captured
                     );
-                    let eligible = app.world_mut().run_system_cached(audio_camera).unwrap();
+                    let proof = app
+                        .world()
+                        .resource::<CameraPublicationAttempt>()
+                        .published()
+                        .unwrap();
                     assert_eq!(
-                        eligible,
-                        (perspective == PerspectiveMode::FirstPerson)
-                            .then_some(captured.translation.to_array())
+                        (proof.transform, proof.perspective),
+                        (captured, perspective)
                     );
                     assert_eq!(*app.world().resource::<LocalViewPose>(), view);
                     assert_eq!(app.world().resource::<TestPhysics>().state, physics);

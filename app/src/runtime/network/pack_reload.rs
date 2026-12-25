@@ -481,7 +481,7 @@ impl PackReload {
         let work = move || {
             let start = Instant::now();
             let _zone = bevy::log::info_span!("pack_apply.prepare").entered();
-            let result = ValidatedPackStack::compose(&globals, &server)
+            let result = ValidatedPackStack::compose_session(&globals, &server)
                 .map_err(|error| error.to_string())
                 .map(|stack| {
                     let changes = {
@@ -506,6 +506,7 @@ impl PackReload {
                                     prepare_environment(
                                         &view,
                                         base,
+                                        entity_context.vanilla_refs.as_deref(),
                                         changes.atmosphere,
                                         changes.particles,
                                     )
@@ -629,6 +630,16 @@ impl PackReload {
                         elapsed,
                     }
                 });
+            // Without a previous application the compile may have read a kept stack instead.
+            let compiled = result.as_ref().ok().map(|prepared| &prepared.application);
+            resource_packs::reuse::release_reads(
+                [globals.as_ref(), server.as_ref()].into_iter().chain(
+                    [previous.as_ref(), compiled]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|application| application.admission.stack()),
+                ),
+            );
             let _ = tx.send(result);
         };
         #[cfg(not(target_arch = "wasm32"))]

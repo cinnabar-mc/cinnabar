@@ -190,6 +190,9 @@ pub struct TextWrap {
     /// reach device units without a second rounding.
     pub line_padding_65536: i32,
     pub chop: WordChop,
+    /// A label's last break starts the line an edit box's caret moves to, instead of only ending
+    /// the text.
+    pub caret_line: bool,
     /// Keeps a glyph wider than the line so the control can clip its ink.
     pub allow_visual_overflow: bool,
     /// Keeps the requested line boxes and baseline when glyph ink extends above or below them.

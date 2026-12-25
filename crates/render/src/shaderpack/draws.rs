@@ -269,6 +269,14 @@ impl DrawKind {
         }
     }
 
+    /// Draws rig layers whose material may drop a layer at the depth of an earlier one.
+    pub(crate) fn strict_layers(self) -> bool {
+        matches!(
+            self,
+            Self::Entities | Self::EntitiesTranslucent | Self::SpiderEyes | Self::ShadowEntities
+        )
+    }
+
     /// Its lightmap coordinates are raw `light × 16` values for `gl_TextureMatrix[1]`.
     pub(crate) fn lightmap_matrix(self) -> bool {
         matches!(self, DrawKind::Effect(_)) || self.category().is_some() || self.actor()
@@ -454,6 +462,9 @@ pub(crate) struct GeometryDraw {
     /// Index of its program in `PackGpu::programs`.
     pub program: usize,
     pub pipeline: wgpu::RenderPipeline,
+    /// The variant for layers that an earlier one at the same depth hides
+    /// (see [`DrawKind::strict_layers`]).
+    pub strict: Option<wgpu::RenderPipeline>,
     /// Its vertex stage reads the vertex or instance index.
     pub reads_draw_indices: bool,
     pub emulation: Option<super::geometry_shader::Pipelines>,
@@ -469,6 +480,16 @@ pub(crate) struct GeometryDraw {
     pub prepass: Option<wgpu::RenderPipeline>,
     /// The sky's depth-tested variant (see [`super::depth_prepass`]).
     pub behind_terrain: Option<wgpu::RenderPipeline>,
+}
+
+impl GeometryDraw {
+    /// The pipeline of a rig layer whose material compares depth strictly, or accepts a tie.
+    pub(crate) fn layer_pipeline(&self, strict: bool) -> &wgpu::RenderPipeline {
+        self.strict
+            .as_ref()
+            .filter(|_| strict)
+            .unwrap_or(&self.pipeline)
+    }
 }
 
 /// A geometry program's pipeline pieces, from which its draws' pipelines are built.
@@ -583,6 +604,7 @@ pub(crate) fn geometry_draws(
                 kind,
                 program: stage.program,
                 pipeline: built.pipeline,
+                strict: built.strict,
                 reads_draw_indices: stage.reads_draw_indices,
                 emulation,
                 outputs: built.outputs,

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"hash/crc32"
@@ -296,15 +297,15 @@ func startServer(t *testing.T, args []string) {
 	})
 }
 
-// freeAddr is a loopback UDP address nothing listens on.
+// freeAddr is a loopback TCP address nothing listens on.
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pc.Close()
-	return pc.LocalAddr().String()
+	defer l.Close()
+	return l.Addr().String()
 }
 
 // readUntil reads packets until match takes one, failing on a disconnect or after 10 seconds.
@@ -324,14 +325,16 @@ func readUntil(t *testing.T, conn *minecraft.Conn, what string, match func(packe
 	}
 }
 
-// Over real RakNet, a joined player's Hello gets the signed Accept from Dragonfly's wrapped
+// Over real NetherNet, a joined player's Hello gets the signed Accept from Dragonfly's wrapped
 // connection; a violation afterwards falls back without disconnecting the player.
-func TestClientPartHandshakeOverRakNet(t *testing.T) {
+func TestClientPartHandshakeOverNetherNet(t *testing.T) {
 	dir, addr := t.TempDir(), freeAddr(t)
 	startServer(t, append([]string{"-dir", dir, "-addr", addr}, clientPartFlags(t, addr)...))
 	offer, digest := offered(t, dir)
 
-	conn, err := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "Steve"}}.DialTimeout("raknet", addr, 20*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	conn, err := minecraft.Dialer{IdentityData: login.IdentityData{DisplayName: "Steve"}}.DialContextNetwork(ctx, minecraft.NetherNetHTTP{}, addr)
 	if err != nil {
 		t.Fatal(err)
 	}

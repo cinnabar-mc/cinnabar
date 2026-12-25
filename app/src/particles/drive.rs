@@ -101,6 +101,14 @@ impl ParticleInbox {
         *self = Self::default();
     }
 
+    /// Drops the actor effects and particle events queued for any other session or dimension.
+    fn retain_identity(&mut self, identity: (u64, i32)) {
+        self.actor_commands.clear();
+        self.clip_effects
+            .retain(|span| (span.actor.session_id, span.actor.dimension) == identity);
+        self.events.retain(|event| event.dimension == identity.1);
+    }
+
     pub(crate) fn take_status_audio(&mut self) -> Vec<ActorStatusNotice> {
         std::mem::take(&mut self.status_audio)
     }
@@ -724,11 +732,9 @@ fn drive_particles(
         *session = identity;
         *break_echoes = client_audio::audio::EchoLedger::default();
         system.clear();
-        inbox.actor_commands.clear();
-        inbox.clip_effects.clear();
+        inbox.retain_identity(identity);
         ambient.reset();
         cosmetics.reset();
-        inbox.events.retain(|event| event.dimension == identity.1);
     }
     let mode = stream.network_id_mode();
     let world = StreamParticleWorld::new(stream, collisions.registry(mode), Some(&collisions))

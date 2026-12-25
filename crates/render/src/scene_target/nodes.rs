@@ -198,8 +198,8 @@ pub(crate) fn scene_finish(
 /// Cinnabar pass after [`super::ScenePass::Finish`] calls `scene_target::ensure_resolved` before
 /// touching the main texture, and the UI output composite can resolve two samples itself through
 /// [`super::resolve_lut`]. Stock Bevy passes cannot ask, so views that run one keep the eager
-/// resolve: tonemapping and bloom only run for HDR cameras, and FXAA when enabled. Shader packs,
-/// Enhanced rendering and render scale keep it too.
+/// resolve: tonemapping and bloom only run for HDR cameras, and FXAA when enabled. Shader packs
+/// and render scale keep it too.
 pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
     world.contains_resource::<super::resolve_lut::ResolveLut>()
         && world.contains_resource::<crate::ui_render::composite::output::UiPresentInstalled>()
@@ -212,7 +212,6 @@ pub(super) fn resolves_lazily(world: &World, view: Entity) -> bool {
         && world
             .get::<render_scene::shaderpack::ShaderPackRendering>(view)
             .is_none()
-        && world.get::<render_scene::EnhancedRendering>(view).is_none()
         && world
             .get::<crate::render_scale::RenderScaleOutput>(view)
             .is_none()

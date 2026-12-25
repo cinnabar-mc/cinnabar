@@ -2,7 +2,6 @@ mod actor;
 mod atmosphere;
 mod audio;
 pub mod audio_category;
-mod audio_pcm;
 pub mod bamboo;
 pub mod banner;
 pub mod beacon;
@@ -92,11 +91,6 @@ pub use audio::{
     MAX_AUDIO_DEFINITIONS, MAX_AUDIO_IDENTIFIER_BYTES, MAX_AUDIO_PATH_BYTES,
     MAX_AUDIO_SUBTITLE_BYTES, RuntimeAudioCatalog, encode_audio_catalog,
 };
-pub use audio_pcm::{
-    AudioPcmError, AudioPcmExpectedIdentity, AudioPcmMode, MAX_AUDIO_PCM_CARRIER_BYTES,
-    MAX_AUDIO_PCM_SOURCE_BYTES, RuntimeAudioPcm, encode_audio_pcm, reviewed_audio_pcm_identity,
-    validate_audio_pcm_catalog,
-};
 pub use biome::{
     BIOME_REGISTRY_MAGIC, BIOME_RULE_FLAG_GRASS_SHADED, BIOME_TINT_FLAG_SEASONAL_FOLIAGE,
     BIOME_TINT_FLAG_SWAMP_GRASS, BiomeRegistryRecord, BiomeRule, CompiledBiomeAssets,
@@ -121,13 +115,13 @@ pub use compiled::{
     MATERIAL_FLAG_DRY_FOLIAGE, MATERIAL_FLAG_EVERGREEN_FOLIAGE, MATERIAL_FLAG_EXPOSED_FOLIAGE,
     MATERIAL_FLAG_FOLIAGE_CLASS_MASK, MATERIAL_FLAG_FOLIAGE_TINT, MATERIAL_FLAG_GRASS_TINT,
     MATERIAL_FLAG_ISOTROPIC, MATERIAL_FLAG_LIQUID_DEPTH_WRITE, MATERIAL_FLAG_NATIVE_LEAF_COLOUR,
-    MATERIAL_FLAG_OVERLAY_MASK, MATERIAL_FLAG_ROTATE_UV, MATERIAL_FLAG_SEASONAL_FOLIAGE,
-    MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_TWO_SIDED, MATERIAL_FLAG_UV_INVERT,
-    MATERIAL_FLAG_UV_MASK, MATERIAL_FLAG_UV_ROTATE_180, MATERIAL_FLAG_UV_ROTATE_270,
-    MATERIAL_FLAG_UV_ROTATION_MASK, MATERIAL_FLAG_WATER_TINT, MATERIAL_FLAGS_MASK,
-    MATERIAL_LEAF_METADATA_MASK, MAX_CARRIER_TEXTURE_LAYERS, MAX_CARRIER_TEXTURE_PAGES,
-    MAX_MATERIALS, MAX_TEXTURE_LAYERS, Material, NO_MASK, TEXTURE_LAYER_MASK,
-    material_position_random, positional_material_id,
+    MATERIAL_FLAG_NORMAL_DIMMING, MATERIAL_FLAG_OVERLAY_MASK, MATERIAL_FLAG_ROTATE_UV,
+    MATERIAL_FLAG_SEASONAL_FOLIAGE, MATERIAL_FLAG_TINT_MASK, MATERIAL_FLAG_TWO_SIDED,
+    MATERIAL_FLAG_UV_INVERT, MATERIAL_FLAG_UV_MASK, MATERIAL_FLAG_UV_ROTATE_180,
+    MATERIAL_FLAG_UV_ROTATE_270, MATERIAL_FLAG_UV_ROTATION_MASK, MATERIAL_FLAG_WATER_TINT,
+    MATERIAL_FLAGS_MASK, MATERIAL_LEAF_METADATA_MASK, MAX_CARRIER_TEXTURE_LAYERS,
+    MAX_CARRIER_TEXTURE_PAGES, MAX_MATERIALS, MAX_TEXTURE_LAYERS, Material, NO_MASK,
+    TEXTURE_LAYER_MASK, material_position_random, positional_material_id,
 };
 pub use effects::{effect_descriptor, effect_descriptor_by_identifier, effect_registry_version};
 pub use entity::{
@@ -143,8 +137,8 @@ pub use entity::{
     EntityGeometryFaceUv, EntityGeometryFaceUvs, EntityGeometryInheritance, EntityGeometryLocator,
     EntityGeometryPolyCorner, EntityGeometryPolyMesh, EntityGeometryScalar,
     EntityGeometryTextureMesh, EntityGeometryUv, EntityMaterialDiagnostics, EntityMaterialMasks,
-    EntityRenderCandidate, EntityRenderData, EntityRenderExpressions, EntityRenderGeometry,
-    EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
+    EntityOffscreenUpdate, EntityRenderCandidate, EntityRenderData, EntityRenderExpressions,
+    EntityRenderGeometry, EntityRenderLayer, EntityRenderMaterial, EntityRenderMaterialSelection,
     EntityRenderMaterialState, EntityRenderSlot, EntityRenderVisibility, EntityRigAnimationBinding,
     EntityRigBinding, EntityRigControllerBinding, EntityRigFallback, EntityRigGeometryBinding,
     LEGACY_ENTITY_GEOMETRY_PATH, MAX_ENTITY_ANIMATION_ENTRIES, MAX_ENTITY_ASSET_PATH_BYTES,
@@ -201,21 +195,20 @@ pub use icon::{
     IconBlockSheet, IconEntry, IconSprite, MAX_ICON_BLOCK_SHEETS, MAX_ICON_CARRIER_BYTES,
     MAX_ICON_ENTRIES, MAX_ICON_KEY_BYTES, MAX_ICON_SIDE, MAX_ICON_SPRITES, RuntimeIconCatalog,
     SpawnEggAtlas, compose_block_item_sheet, encode_icon_catalog,
-    encode_icon_catalog_with_block_sheets, encode_icon_catalog_with_blocks,
-    encode_icon_catalog_with_gui_cube_sheets, encode_icon_catalog_with_sources, spawn_egg_atlas,
+    encode_icon_catalog_with_gui_cube_sheets, spawn_egg_atlas,
 };
 pub use item::{
-    BlockVisualId, ItemActionPhase, ItemDisplayScalar, ItemDisplayTransform, ItemIconRef,
-    ItemStackIdentity, ItemStackIdentityError, ItemTextureReference, ItemVisualAlias,
-    ItemVisualDefinition, ItemVisualDefinitionRoute, ItemVisualId, ItemVisualKey, ItemVisualRoute,
-    MAX_BLOCK_VISUALS, MAX_ITEM_IDENTIFIER_BYTES, MAX_ITEM_VISUAL_ALIASES, MAX_ITEM_VISUALS,
+    BlockVisualId, ItemDisplayScalar, ItemDisplayTransform, ItemIconRef, ItemStackIdentity,
+    ItemStackIdentityError, ItemTextureReference, ItemVisualAlias, ItemVisualDefinition,
+    ItemVisualDefinitionRoute, ItemVisualId, ItemVisualKey, ItemVisualRoute, MAX_BLOCK_VISUALS,
+    MAX_ITEM_IDENTIFIER_BYTES, MAX_ITEM_VISUAL_ALIASES, MAX_ITEM_VISUALS,
 };
 pub use lang::{
     LangCatalogError, LangEntry, MAX_LANG_CARRIER_BYTES, MAX_LANG_ENTRIES, MAX_LANG_KEY_BYTES,
     MAX_LANG_VALUE_BYTES, RuntimeLangCatalog, VANILLA_EN_US_LANG_SHA256, encode_lang_catalog,
     is_language_code,
 };
-pub use light_registry::{LightProperties, read_light_registry, read_light_registry_for_protocol};
+pub use light_registry::{LightProperties, read_light_registry_for_protocol};
 pub use model::{
     ANIMATION_FLAG_BLEND, Animation, BLOCK_VISUAL_VARIANT_COVERED_GRASS,
     BLOCK_VISUAL_VARIANT_MATERIAL_MASK, BLOCK_VISUAL_VARIANT_NONSEASONAL_LEAF,
@@ -253,8 +246,8 @@ pub use particle::{
 };
 pub use physics_registry::{
     BlockPhysicsFlags, BlockPhysicsRecord, PhysicsRegistry, SurfaceResponse,
-    encode_physics_registry, physics_registry_header_protocol, read_physics_registry,
-    read_physics_registry_for_protocol, read_physics_registry_seed_for_protocol,
+    encode_physics_registry, physics_registry_header_protocol, read_physics_registry_for_protocol,
+    read_physics_registry_seed_for_protocol,
 };
 pub use pinned_content::{
     active_content_registry_protocol, pinned_block_registry_bytes, pinned_block_sequential_id,
@@ -289,9 +282,9 @@ pub use texture::{
     rebuild_legacy_terrain_mips,
 };
 pub use ui::{
-    MAX_UI_ATLAS_PAGES, MAX_UI_CARRIER_BYTES, MAX_UI_FILE_BYTES, RuntimeUiAssets,
-    SPLASH_RESOURCE_PATH, TOUCH_LAYOUT, TOUCH_UTILITIES_ICON, UI_CARRIER_VERSION, UI_CREDITS_FILES,
-    UiAtlasPage, UiFile, UiNineSlice, UiSidecar, UiTexturePlacement, encode_ui_catalog,
+    MAX_UI_ATLAS_PAGES, MAX_UI_CARRIER_BYTES, MAX_UI_FILE_BYTES, RuntimeUiAssets, TOUCH_LAYOUT,
+    TOUCH_UTILITIES_ICON, UI_CARRIER_VERSION, UI_CREDITS_FILES, UiAtlasPage, UiFile, UiNineSlice,
+    UiSidecar, UiTexturePlacement, encode_ui_catalog,
 };
 pub use vanilla_refs::{MAX_VANILLA_REFS_BYTES, VanillaEntityRefs, VanillaGeometryFile};
 pub use {beacon_tints::BeaconTintCatalog, effects::EffectDescriptor, glyph_sheet::texel_size_64};

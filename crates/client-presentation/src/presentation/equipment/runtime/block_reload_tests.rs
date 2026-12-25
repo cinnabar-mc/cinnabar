@@ -166,7 +166,7 @@ fn fixture_with_icons(
     };
     let (base, body, item) = block_fixture_with_visuals(vec![definition]);
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             carried.map_or([1; 32], |(manifest, _)| manifest),
             &std::iter::once(IconSprite {
                 width: 1,
@@ -203,6 +203,8 @@ fn fixture_with_icons(
                 sprite: 0,
                 visual: assets::BlockVisualId(7),
             }],
+            &[],
+            &[],
         )
         .unwrap(),
     )

@@ -7,10 +7,19 @@ use actor_animation::{
 use client_world::ActorSnapshot;
 
 use super::*;
+use crate::presentation::equipment::{HELD_OVERLAY_LAYERS, held_layer};
 
 /// Suppresses authored hand geometry only when it comes from a server pack.
 fn should_fallback_to_icon(show_custom_item_models: bool, from_pack: bool) -> bool {
     !show_custom_item_models && from_pack
+}
+
+/// One controller of an evaluated held model, before its artwork is resolved.
+pub(super) struct HeldDraw {
+    style: super::style::LayerStyle,
+    geometry: u32,
+    source: u32,
+    placed: [Arc<[RenderBoneTransform]>; 2],
 }
 
 /// A first-person definition admitted once for both hand placement and model drawing.
@@ -162,19 +171,11 @@ impl EquipmentRuntime {
         };
         let evaluated =
             runtime.evaluate(binding.attachable_identifier(), owner, owner_rig, input)?;
-        // Each hand has its own item texture page. Multi-layer attachables remain
-        // explicitly incomplete rather than accidentally displaying an enchantment layer.
-        let selected = evaluated
-            .render
-            .iter()
-            .find(|layer| layer.texture_slot == 0)?;
-        let style = super::style::LayerStyle::from_layer(selected);
-        let geometry_index = selected.geometry.unwrap_or(evaluated.geometry);
-        let pose = if selected.pose.is_empty() {
-            evaluated.pose
-        } else {
-            &selected.pose
-        };
+        let layers = super::style::held_draws(evaluated.render, evaluated.geometry);
+        let undrawn = layers
+            .clone()
+            .skip(1 + usize::from(HELD_OVERLAY_LAYERS))
+            .count();
         let held_scale = AttachableAnimationInput {
             held_item_scale: owner_rig.held_item_scale,
             ..input
@@ -183,72 +184,123 @@ impl EquipmentRuntime {
         let model_scale = std::array::from_fn::<_, 3, _>(|axis| {
             evaluated.scale * evaluated.axis_scale[axis] * held_scale
         });
-        let placed = self.poses.attachments.sample(
-            body,
-            (
-                false,
-                if input.off_hand {
-                    LAYER_OFF_HAND
-                } else {
-                    LAYER_MAIN_HAND
-                },
-            ),
-            self.poses.memo.frame,
-            placement_cache::Inputs {
-                assets: &assets,
-                bones: &body_bones,
-                owner_names: owner_rig.bone_names,
-                owner_revision: owner_rig.presentation_revision,
-                owner_layers: owner_rig.render,
-                geometry: (geometry_index, evaluated.geometry),
-                local: pose,
-                paired: !input.first_person,
-                hidden: &selected.hidden_bones,
-                scale: model_scale,
-                alpha: input
-                    .first_person
-                    .then(|| {
-                        placement_cache::alpha(
-                            body,
-                            owner_rig.render,
-                            &evaluated,
-                            geometry_index,
-                            pose.len(),
-                            input.frame_alpha,
-                        )
-                    })
-                    .flatten(),
-            },
-            |endpoint, index| {
-                if selected.hidden_bones.contains(&(index as u32)) {
-                    return Some(placement_cache::Placed::Fixed(hidden_bone()));
-                }
-                let root = evaluated.bone_parent(geometry_index, index)?;
-                compose_parent(
-                    parent_for_root(
-                        OwnerSkeleton::body(
-                            &body.input.previous_bones,
-                            &body.input.current_bones,
-                            &body_bones.names,
-                        )
-                        .with_layers(owner_rig),
-                        if input.first_person {
-                            input
-                        } else {
-                            AttachableAnimationInput {
-                                frame_alpha: endpoint as f32,
-                                ..input
-                            }
+        let mut draws = std::mem::take(&mut self.poses.held);
+        draws.extend(
+            (0..=HELD_OVERLAY_LAYERS)
+                .zip(layers)
+                .filter_map(|(index, layer)| {
+                    let geometry_index = layer.geometry.unwrap_or(evaluated.geometry);
+                    let pose = if layer.pose.is_empty() {
+                        evaluated.pose
+                    } else {
+                        &layer.pose
+                    };
+                    let placed = self.poses.attachments.sample(
+                        body,
+                        (false, held_layer(input.off_hand, index)),
+                        self.poses.memo.frame,
+                        placement_cache::Inputs {
+                            assets: &assets,
+                            bones: &body_bones,
+                            owner_names: owner_rig.bone_names,
+                            owner_revision: owner_rig.presentation_revision,
+                            owner_layers: owner_rig.render,
+                            geometry: (geometry_index, evaluated.geometry),
+                            local: pose,
+                            paired: !input.first_person,
+                            hidden: &layer.hidden_bones,
+                            scale: model_scale,
+                            alpha: input
+                                .first_person
+                                .then(|| {
+                                    placement_cache::alpha(
+                                        body,
+                                        owner_rig.render,
+                                        &evaluated,
+                                        geometry_index,
+                                        pose.len(),
+                                        input.frame_alpha,
+                                    )
+                                })
+                                .flatten(),
                         },
-                        root,
-                        model_scale,
-                    )?,
-                    pose[index],
-                )
-                .map(|bone| placement_cache::Placed::under(root, bone))
-            },
-        )?;
-        let texture_source = assets.sources().get(selected.source as usize)?;
+                        |endpoint, bone| {
+                            if layer.hidden_bones.contains(&(bone as u32)) {
+                                return Some(placement_cache::Placed::Fixed(hidden_bone()));
+                            }
+                            let root = evaluated.bone_parent(geometry_index, bone)?;
+                            compose_parent(
+                                parent_for_root(
+                                    OwnerSkeleton::body(
+                                        &body.input.previous_bones,
+                                        &body.input.current_bones,
+                                        &body_bones.names,
+                                    )
+                                    .with_layers(owner_rig),
+                                    if input.first_person {
+                                        input
+                                    } else {
+                                        AttachableAnimationInput {
+                                            frame_alpha: endpoint as f32,
+                                            ..input
+                                        }
+                                    },
+                                    root,
+                                    model_scale,
+                                )?,
+                                pose[bone],
+                            )
+                            .map(|bone| placement_cache::Placed::under(root, bone))
+                        },
+                    )?;
+                    Some(HeldDraw {
+                        style: super::style::LayerStyle::from_layer(layer),
+                        geometry: geometry_index,
+                        source: layer.source,
+                        placed,
+                    })
+                }),
+        );
+        self.note_undrawn_controllers(item, undrawn);
+        // The first controller with artwork takes the hand's own layer, which other passes find.
+        let mut index = 0;
+        let mut drawn = draws.drain(..).filter_map(|draw| {
+            let drawn = self.held_layer_item(
+                body, item, source, &assets, &input, java_hand, held_scale, index, draw,
+            )?;
+            index += 1;
+            Some(drawn)
+        });
+        let mut held = drawn.next();
+        let overlays = drawn.map(|overlay| overlay.presentation).collect();
+        if let Some(held) = &mut held {
+            held.overlays = overlays;
+        }
+        self.poses.held = draws;
+        held
+    }
+
+    /// Draws one controller of a held model with its own geometry, texture and material.
+    #[allow(clippy::too_many_arguments)]
+    fn held_layer_item(
+        &mut self,
+        body: &ActorRigSubmission,
+        item: &WornItem,
+        source: &pack::BindingSource,
+        assets: &assets::RuntimeEntityAssets,
+        input: &AttachableAnimationInput<'_>,
+        java_hand: Option<render_model::java_animation::JavaHand>,
+        held_scale: f32,
+        index: u8,
+        HeldDraw {
+            style,
+            geometry: geometry_index,
+            source: texture,
+            placed,
+        }: HeldDraw,
+    ) -> Option<FirstPersonItem> {
+        let from_pack = source.from_pack;
+        let texture_source = assets.sources().get(texture as usize)?;
         let texture_identifier = texture_source
             .path
             .strip_suffix(".png")
@@ -271,7 +323,7 @@ impl EquipmentRuntime {
                     .entry(key)
                     .or_insert_with(|| {
                         let (image_to_rig, pivots) = render_model::attachable_raster_frame(
-                            &assets,
+                            assets,
                             geometry_index as usize,
                             texture,
                         )?;
@@ -301,14 +353,10 @@ impl EquipmentRuntime {
             }
             None => (None, placed, bevy::math::Vec3::Z),
         };
-        let rig = self.attachable_mesh(&assets, key, texture)?;
+        let rig = self.attachable_mesh(assets, key, texture)?;
         let mut presentation = layer_presentation(
             body,
-            if input.off_hand {
-                LAYER_OFF_HAND
-            } else {
-                LAYER_MAIN_HAND
-            },
+            held_layer(input.off_hand, index),
             rig,
             placed,
             location,
@@ -320,6 +368,8 @@ impl EquipmentRuntime {
             camera_space: java_camera.is_some(),
             alpha_mode: render_model::HandItemAlphaMode::Cutout,
             emitted_light: 0,
+            overlays: Vec::new(),
+            pack_model: from_pack && java_camera.is_none(),
             java_camera,
             java_normal_axis,
         })

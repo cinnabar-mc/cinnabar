@@ -68,6 +68,7 @@ impl ActorAnimationStore {
         };
         let Some(frame) = state.render_frame.as_ref().filter(|frame| {
             (partial_tick > 0.0
+                || (actor.shows_fire() && actor.shows_damage())
                 || state.samples_camera_poses
                 || state.samples_swing_poses
                 || frame.needs_swell_sampling(actor)
@@ -114,7 +115,7 @@ impl ActorAnimationStore {
         let local_walk = frame.samples_local_walk(state);
         let walk_changed = frame.needs_walk_sampling() || local_walk;
         let motion_changed = swell_changed || rotation_changed || walk_changed;
-        if !state.samples_render_frames && !swing_changed && !motion_changed {
+        if !state.samples_layers(actor) && !swing_changed && !motion_changed {
             return Some(completed());
         }
         let camera_inputs_changed = std::iter::once(&frame.motion)
@@ -505,11 +506,18 @@ impl ActorAnimationStore {
         if sampled_local.is_none() && frame.retained_pose_effects.apply(&mut variables).is_err() {
             return Some(fallback());
         }
-        if frame.clip_event_effects.apply(&mut variables).is_err() {
+        // Scheduled scripts run after the bones, so their writes replace the pose's.
+        let scheduled = &frame.motion.clip_event_effects;
+        let applied = match endpoints.as_mut() {
+            Some((previous, current)) => previous_motion
+                .clip_event_effects
+                .apply(&mut previous.variables)
+                .and_then(|()| scheduled.apply(&mut current.variables))
+                .map(|()| current.variables.publish_writes(&mut variables)),
+            None => scheduled.apply(&mut variables),
+        };
+        if applied.is_err() {
             return Some(fallback());
-        }
-        if let Some((_, current)) = &endpoints {
-            current.variables.publish_writes(&mut variables);
         }
         let render_rig = render::RenderRig {
             binding: state.rig_binding,

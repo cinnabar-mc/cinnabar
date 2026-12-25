@@ -36,6 +36,8 @@ pub(super) struct ClipClocks {
     times: BTreeMap<(usize, u64, Basis), ClipClock>,
     /// By animation symbol, so another geometry's clip of the same animation continues it.
     pub(super) played: BTreeMap<(u32, u64, Basis), Played>,
+    /// Seconds each animation with a start delay waits, drawn when it started.
+    pub(super) delays: BTreeMap<(u32, u64, Basis), f32>,
 }
 
 impl ClipClocks {
@@ -48,21 +50,67 @@ impl ClipClocks {
 
     /// The clocks that outlive an actor reset.
     pub(super) fn lifetime(&self) -> Self {
+        fn kept<K: Copy + Ord, V: Copy>(
+            entries: &BTreeMap<(K, u64, Basis), V>,
+        ) -> BTreeMap<(K, u64, Basis), V> {
+            entries
+                .iter()
+                .filter(|((_, _, basis), _)| *basis == Basis::Lifetime)
+                .map(|(key, value)| (*key, *value))
+                .collect()
+        }
         Self {
-            times: self
-                .times
-                .iter()
-                .filter(|((_, _, basis), _)| *basis == Basis::Lifetime)
-                .map(|(key, value)| (*key, *value))
-                .collect(),
-            played: self
-                .played
-                .iter()
-                .filter(|((_, _, basis), _)| *basis == Basis::Lifetime)
-                .map(|(key, value)| (*key, *value))
-                .collect(),
+            times: kept(&self.times),
+            played: kept(&self.played),
+            delays: kept(&self.delays),
         }
     }
+
+    /// Seconds the clip's animation waits after this start; evaluates an authored delay once per
+    /// start, so a random one holds until the animation starts again.
+    fn draw_delay(
+        &mut self,
+        evaluator: &Evaluator<'_>,
+        variables: &mut MolangVariables,
+        weighted: &WeightedClip,
+        symbol: u32,
+        budget: &mut EvalBudget<'_>,
+    ) -> Result<f32, EvalError> {
+        let Some(expression) = authored_delay(evaluator.assets, symbol) else {
+            return Ok(0.0);
+        };
+        let key = (symbol, weighted.started_tick, weighted.clock);
+        if let Some(delay) = self.delays.get(&key) {
+            return Ok(*delay);
+        }
+        let seconds = evaluator.number(expression as usize, variables, 0.0, budget)?;
+        let delay = if seconds.is_finite() {
+            seconds.max(0.0)
+        } else {
+            0.0
+        };
+        self.delays.insert(key, delay);
+        Ok(delay)
+    }
+
+    /// The delay of this start, or `None` before one authored for the animation is drawn.
+    fn delay(
+        &self,
+        assets: &RuntimeEntityAssets,
+        weighted: &WeightedClip,
+        symbol: u32,
+    ) -> Option<f32> {
+        if authored_delay(assets, symbol).is_none() {
+            return Some(0.0);
+        }
+        self.delays
+            .get(&(symbol, weighted.started_tick, weighted.clock))
+            .copied()
+    }
+}
+
+fn authored_delay(assets: &RuntimeEntityAssets, symbol: u32) -> Option<u32> {
+    assets.clip_schedule(symbol)?.start_delay
 }
 
 impl std::ops::Deref for ClipClocks {
@@ -105,20 +153,20 @@ pub(super) fn prepare(
         entered(controllers, *started)
     });
     let assets = evaluator.assets;
-    clocks
-        .played
-        .retain(|(symbol, started, basis), _| match basis {
-            Basis::Lifetime => clips.iter().any(|weighted| {
-                weighted.clock == Basis::Lifetime
-                    && weighted.started_tick == *started
-                    && assets
-                        .animation_clips()
-                        .get(weighted.clip)
-                        .is_some_and(|clip| clip.symbol == *symbol)
-            }),
-            Basis::Direct => true,
-            Basis::Controller => entered(controllers, *started),
-        });
+    let plays = |(symbol, started, basis): &(u32, u64, Basis)| match basis {
+        Basis::Lifetime => clips.iter().any(|weighted| {
+            weighted.clock == Basis::Lifetime
+                && weighted.started_tick == *started
+                && assets
+                    .animation_clips()
+                    .get(weighted.clip)
+                    .is_some_and(|clip| clip.symbol == *symbol)
+        }),
+        Basis::Direct => true,
+        Basis::Controller => entered(controllers, *started),
+    };
+    clocks.played.retain(|key, _| plays(key));
+    clocks.delays.retain(|key, _| plays(key));
     let mut updated = std::collections::BTreeSet::new();
     for weighted in clips {
         budget.charge_work()?;
@@ -131,12 +179,14 @@ pub(super) fn prepare(
         if weighted.weight < f32::EPSILON {
             continue;
         }
+        if assets.clip_schedule(clip.symbol).is_some() {
+            // A start delay or scheduled script changes the draw with time alone.
+            budget.static_draw = None;
+        }
+        let delay = clocks.draw_delay(evaluator, variables, weighted, clip.symbol, budget)?;
         let retained = clip.anim_time_update.is_some() || weighted.clock == Basis::Direct;
         if retained && !updated.insert(key) {
-            weighted.assign(
-                clocks.get(&key).ok_or(EvalError::Invalid)?.time,
-                start_delay(evaluator.assets, clip),
-            );
+            weighted.assign(clocks.get(&key).ok_or(EvalError::Invalid)?.time, delay);
             continue;
         }
         let old = previous.and_then(|clocks| clocks.get(&key));
@@ -148,7 +198,6 @@ pub(super) fn prepare(
                 .map_or(0.0, |input| input.frame_alpha)
                 .to_bits(),
         );
-        let delay = start_delay(evaluator.assets, clip);
         let old_time = old.map_or(-delay, |clock| clock.time);
         let waiting = (old_time < 0.0 && clip.anim_time_update.is_some())
             .then(|| old_time + query::delta_time(evaluator.context))
@@ -239,7 +288,11 @@ pub(super) fn sample(
             .animation_clips()
             .get(weighted.clip)
             .ok_or(EvalError::Invalid)?;
-        let delay = start_delay(evaluator.assets, clip);
+        let Some(delay) = clocks.delay(evaluator.assets, weighted, clip.symbol) else {
+            // The next tick draws its delay; until then it waits.
+            weighted.weight = 0.0;
+            continue;
+        };
         let time = if let Some(clock) =
             clocks.get(&(weighted.clip, weighted.started_tick, weighted.clock))
         {
@@ -306,13 +359,6 @@ pub(super) fn sample_update(
     Ok(())
 }
 
-/// Seconds the clip's animation waits after it starts.
-fn start_delay(assets: &RuntimeEntityAssets, clip: &assets::EntityAnimationClip) -> f32 {
-    assets
-        .clip_schedule(clip.symbol)
-        .map_or(0.0, |schedule| schedule.start_delay.get())
-}
-
 impl WeightedClip {
     /// Sets the time to pose at. An animation still in its start delay does not pose.
     fn assign(&mut self, time: f32, delay: f32) {
@@ -338,11 +384,12 @@ fn elapsed_time(evaluator: &Evaluator<'_>, started_tick: u64, basis: Basis) -> f
     (tick as f32 + alpha) * ACTOR_TICK_DURATION.as_secs_f32()
 }
 
-/// How many ends of a looping clip unwrapped `time` lies beyond.
+/// How many passes of a looping clip [`wrapped_time`] took off `time`. Counted from its remainder,
+/// because a rounded quotient can land on the other side of a loop end.
 pub(super) fn loop_ends(clip: &assets::EntityAnimationClip, time: f32) -> f32 {
     let length = clip.length_seconds.get();
     if clip.loop_mode == EntityAnimationLoop::Loop && length > 0.0 && time > length {
-        ((time / length).ceil() - 1.0).max(1.0)
+        ((time - time % length) / length).round()
     } else {
         0.0
     }

@@ -197,7 +197,7 @@ fn complex_expressions_need_terminators_and_end_at_return() {
     let program = ops("v.x = 1;");
     assert_eq!(
         program.last(),
-        Some(&MolangOp::Push(EntityGeometryScalar::new(0.0).unwrap())),
+        Some(&MolangOp::Push(assets::EntityGeometryScalar::ZERO)),
         "a complex expression without return yields zero"
     );
 }
@@ -277,6 +277,17 @@ fn random_calls_are_never_folded() {
     let program = ops("math.random(1, 1)");
     assert!(program.contains(&MolangOp::Call(assets::MolangFunction::Random)));
     assert_eq!(ops("math.clamp(5, 0, 1) + math.abs(-2)").len(), 1);
+}
+
+/// Packs unpack several fields from one synced property in a pre-animation script.
+#[test]
+fn packed_property_constants_keep_the_whole_script() {
+    let entries = [
+        "v.before = q.life_time;",
+        "v.field = math.floor(q.property('example:packed') / 2097152);",
+        "v.after = v.field + 14680064;",
+    ];
+    assert_eq!(retained_assignments(&entries), entries.len());
 }
 
 #[test]

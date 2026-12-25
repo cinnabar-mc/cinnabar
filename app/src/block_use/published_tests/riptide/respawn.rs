@@ -70,11 +70,9 @@ pub(super) fn charging_world(charge_ticks: u64) -> (World, client_session::Captu
     world.init_resource::<client_presentation::camera::CameraSettingsAuthority>();
     world.init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>();
     world.init_resource::<client_presentation::server_camera::ServerCameraInstructions>();
-    world.init_resource::<crate::runtime::movement_evidence::MovementEvidenceEmitter>();
-    world.insert_resource(acceptance::model_witness::ModelWitnessFileSource::new(None));
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<AcceptanceRun>();
     item_phases(&mut world);

@@ -436,7 +436,13 @@ fn operation_and_work_budgets_are_aggregate() {
     assert_eq!(budget.charge(), Ok(()));
     assert_eq!(budget.charge(), Err(EvalError::WorldBudget));
     assert_eq!(budget.charge_work(), Ok(()));
+    // Work past its own allowance spends the operations left to the actor, then to the world.
+    assert_eq!(budget.charge_work(), Err(EvalError::WorldBudget));
+    *budget.world_left = 2;
+    assert_eq!(budget.charge_work(), Ok(()));
+    assert_eq!((budget.used, *budget.world_left), (2, 1));
     assert_eq!(budget.charge_work(), Err(EvalError::ActorBudget));
+    assert_eq!(budget.charge(), Err(EvalError::ActorBudget));
 }
 
 #[test]
@@ -489,6 +495,11 @@ fn item_and_vehicle_queries_read_equipment_and_links_with_vanilla_argument_forms
         1.0
     );
     assert_eq!(any(&[text("slot.weapon.mainhand"), text("crossbow")]), 0.0);
+    let mut many = vec![text("slot.weapon.mainhand"), MolangValue::Number(0.0)];
+    many.extend((0..77).map(|index| text(&format!("pack:item_{index}"))));
+    assert_eq!(any(&many), 0.0);
+    many.push(text("minecraft:crossbow"));
+    assert_eq!(any(&many), 1.0);
     let riding = |name: &str| {
         read(
             "query.is_riding_any_entity_of_type",

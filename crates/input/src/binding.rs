@@ -5,6 +5,9 @@ pub const MAX_BINDINGS: usize = 128;
 /// Vanilla's mouse sensitivity option default; the option spans `0.0..=1.0`.
 pub const DEFAULT_LOOK_SENSITIVITY: f32 = 0.5;
 
+/// How far a controller stick rests from its centre before it counts as pushed.
+pub const DEFAULT_GAMEPAD_DEADZONE: f32 = 0.15;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum MouseAxis {
     XPositive,
@@ -212,8 +215,8 @@ impl Default for ControlSettings {
             1.0,
             false,
             false,
-            0.15,
-            0.15,
+            DEFAULT_GAMEPAD_DEADZONE,
+            DEFAULT_GAMEPAD_DEADZONE,
         )
         .expect("built-in controls are valid")
     }

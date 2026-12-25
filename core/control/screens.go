@@ -114,7 +114,7 @@ type ProfileAchievement struct {
 	SuggestedOrder *int   `json:"suggested_order,omitempty"`
 }
 
-// PingResult is one server's RakNet pong as the server rows show it.
+// PingResult is one server's status as the server rows show it.
 type PingResult struct {
 	Address    string `json:"address"`
 	Online     bool   `json:"online"`

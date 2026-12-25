@@ -4,13 +4,11 @@ use super::{
     tick::WeightedClip,
     *,
 };
+use assets::entity::MAX_CLIP_RESTARTS_PER_TICK;
 use std::collections::BTreeSet;
 
 /// Occurrences that wait for a host which stopped presenting frames; later ones are dropped.
 const MAX_PENDING_CLIP_EFFECTS: usize = 1024;
-
-/// Loop ends one evaluation plays out; a loop shorter than a frame restarts once per frame.
-const MAX_RESTARTS: usize = 3;
 
 /// An animation that passed scheduled sounds or particles: those with a time in
 /// `(after, until]` are due once.
@@ -24,22 +22,23 @@ pub struct ActorClipEffects {
     pub until: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct ClipSpan {
     key: (u32, u64, Basis),
+    /// Loop ends its evaluation passed before this span.
+    pass: usize,
     after: f32,
     until: f32,
 }
 
 /// Runs the scripts each playing animation passed since its last evaluation, and returns the
-/// spans whose sounds and particles the host owes. A rig returning to view catches up on its
-/// scripts only.
+/// spans whose sounds and particles the host owes: none for a `silent` run.
 pub(super) fn play(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,
     clocks: &mut ClipClocks,
     clips: &[WeightedClip],
-    resumed: bool,
+    silent: bool,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Vec<ClipSpan>, EvalError> {
     let mut spans = Vec::new();
@@ -87,7 +86,8 @@ pub(super) fn play(
                 *evaluator
             }
         };
-        for (after, until) in passed(clip, before, weighted.time, restarts as usize) {
+        let passes = passed(clip, before, weighted.time, restarts as usize);
+        for (pass, (after, until)) in passes.enumerate() {
             let mut effects = false;
             for event in schedule.events.iter().filter(|event| {
                 let time = event.time_seconds.get();
@@ -100,8 +100,13 @@ pub(super) fn play(
                     None => effects = true,
                 }
             }
-            if effects && !resumed {
-                spans.push(ClipSpan { key, after, until });
+            if effects && !silent {
+                spans.push(ClipSpan {
+                    key,
+                    pass,
+                    after,
+                    until,
+                });
             }
         }
     }
@@ -122,7 +127,7 @@ fn passed(
     } else {
         time
     };
-    let restarts = restarts.min(MAX_RESTARTS);
+    let restarts = restarts.min(MAX_CLIP_RESTARTS_PER_TICK);
     (0..=restarts).map(move |pass| {
         (
             if pass == 0 { before } else { -1.0 },
@@ -143,6 +148,8 @@ pub(super) struct PendingSpan {
 #[derive(Debug, Default)]
 pub(super) struct ClipPlayback {
     pub(super) clocks: super::clock::ClipClocks,
+    /// Held out of view since its last committed tick, so the effects it missed stay unplayed.
+    pub(super) held: bool,
     /// Effects this tick already queued, so a replacing evaluation adds only new ones.
     queued: Vec<ClipSpan>,
 }
@@ -159,9 +166,17 @@ pub(super) fn commit(
     if !replaces {
         clips.queued.clear();
     }
-    for span in spans {
-        if replaces && clips.queued.contains(&span) {
-            continue;
+    for mut span in spans {
+        if replaces {
+            // Both evaluations start from the same clocks, so equal passes start together.
+            span.after = clips
+                .queued
+                .iter()
+                .filter(|queued| queued.key == span.key && queued.pass == span.pass)
+                .fold(span.after, |after, queued| after.max(queued.until));
+            if span.after >= span.until {
+                continue;
+            }
         }
         clips.queued.push(span);
         pending.push(PendingSpan {

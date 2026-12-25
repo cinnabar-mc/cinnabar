@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use world::{
     BlockPos, BoundaryLightSample, DimensionLightProfile, LightBlockAccess, LightBlockSample,
     LightBounds, LightChannel, LightProperties, LightReadAccess, LightSolveOutput,
-    LightSolverScratch, SUB_CHUNK_SIDE, SolverLimits, solve_light_with_scratch,
+    LightSolverScratch, SUB_CHUNK_SIDE, SolverLimits, solve_light_full_with_scratch,
 };
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -224,7 +224,7 @@ fn assert_matches_oracle(
         fixture,
     };
     let expected = scalar_fixed_point(fixture, &prior, profile);
-    let output = solve_light_with_scratch(
+    let output = solve_light_full_with_scratch(
         fixture,
         &prior,
         fixture.bounds,

@@ -17,7 +17,7 @@ pub(super) fn serial_reference(
     for (index, job) in jobs
         .iter_mut()
         .enumerate()
-        .filter(|(_, job)| job.evaluates() && job.state.culled && job.state.history.len() > 1)
+        .filter(|(_, job)| job.poses() && job.state.culled && job.state.history.len() > 1)
     {
         let elapsed = job.context.animation_elapsed_ticks;
         job.context.animation_elapsed_ticks = Some(elapsed.unwrap_or(1).saturating_sub(1));

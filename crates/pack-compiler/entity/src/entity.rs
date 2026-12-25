@@ -8,14 +8,13 @@ use assets::{
     AssetError, CompiledEntityAssets, EntityAssetKind, EntityAssetSource, EntityAssetSymbol,
     EntityDependency, EntityDependencyKind, EntityDependencyResolution, EntityGeometry,
     EntityGeometryBone, EntityGeometryInheritance, EquipmentBinding, MAX_ENTITY_ASSET_SOURCES,
-    MAX_ENTITY_ASSET_SYMBOLS, MAX_ENTITY_DEPENDENCIES, MAX_ENTITY_TOTAL_SOURCE_BYTES,
-    validate_entity_geometry_inheritance,
+    MAX_ENTITY_DEPENDENCIES, MAX_ENTITY_TOTAL_SOURCE_BYTES, validate_entity_geometry_inheritance,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 mod animation;
-pub use animation::roots::has_entity_animation_roots;
+pub use animation::roots::{has_entity_animation_roots, upgrade_legacy_entity};
 mod attachable;
 pub(crate) mod collect;
 mod geometry;
@@ -41,6 +40,7 @@ mod painting;
 mod policy_sources;
 mod sample_omissions;
 mod sanitize;
+mod symbols;
 mod vanilla_refs;
 mod versions;
 pub use item::spawn_eggs::{GenericSpawnEggSelector, generic_spawn_egg_selectors};
@@ -64,6 +64,7 @@ use pack_compile_input::json::parse_fully_unique_json;
 use pack_compile_input::json::{parse_semantic_json, parse_unique_json, validate_root_fields};
 use pack_compile_input::source::read_bounded_source;
 use pack_compile_input::source::validate_source_manifest;
+use symbols::{PendingSymbol, check_symbol_count, insert_symbol, parse_named_map};
 
 #[allow(unused_imports)] // Integration publishes this private leaf after review.
 pub use animation::{CompileReferenceOutcome, FallbackReason, RejectReason};
@@ -98,14 +99,6 @@ pub struct EntityAssetCompilation {
 }
 
 const MAX_ENTITY_SOURCE_DIRECTORY_DEPTH: usize = 32;
-
-#[derive(Clone)]
-struct PendingSymbol {
-    kind: EntityAssetKind,
-    identifier: Box<str>,
-    source_path: Box<str>,
-    dependencies: Box<[EntityDependency]>,
-}
 
 #[derive(Clone)]
 struct PendingGeometry {
@@ -424,9 +417,7 @@ fn assemble(
     sources.extend(policy_sources::records());
     mount::admit(&mut sources, include_items);
     sources.sort_by(|left, right| left.path.cmp(&right.path));
-    if symbols.len() > MAX_ENTITY_ASSET_SYMBOLS {
-        return Err(invalid("entity asset symbol count exceeds bound"));
-    }
+    check_symbol_count(symbols.len())?;
     let source_indices = sources
         .iter()
         .enumerate()
@@ -934,58 +925,6 @@ fn collect_string_leaves<'a>(
     }
     if output.len() > MAX_ENTITY_DEPENDENCIES {
         return Err(invalid("entity dependency count exceeds bound"));
-    }
-    Ok(())
-}
-fn parse_named_map(
-    relative_path: &str,
-    path: &Path,
-    value: &Value,
-    field: &'static str,
-    kind: EntityAssetKind,
-    symbols: &mut BTreeMap<(EntityAssetKind, Box<str>, Box<str>), PendingSymbol>,
-) -> Result<(), AssetError> {
-    validate_root_fields(
-        value,
-        path,
-        &["format_version", field],
-        &["format_version", field],
-    )?;
-    let entries = value
-        .get(field)
-        .and_then(Value::as_object)
-        .ok_or_else(|| invalid(format!("invalid {field} map in {}", path.display())))?;
-    for identifier in entries.keys() {
-        insert_symbol(symbols, kind, identifier, relative_path, Box::new([]))?;
-    }
-    Ok(())
-}
-
-fn insert_symbol(
-    symbols: &mut BTreeMap<(EntityAssetKind, Box<str>, Box<str>), PendingSymbol>,
-    kind: EntityAssetKind,
-    identifier: &str,
-    source_path: &str,
-    dependencies: Box<[EntityDependency]>,
-) -> Result<(), AssetError> {
-    let identifier: Box<str> = identifier.into();
-    let source_path: Box<str> = source_path.into();
-    let symbol = PendingSymbol {
-        kind,
-        identifier: identifier.clone(),
-        source_path: source_path.clone(),
-        dependencies,
-    };
-    if symbols
-        .insert((kind, identifier.clone(), source_path), symbol)
-        .is_some()
-    {
-        return Err(invalid(format!(
-            "duplicate {kind:?} entity asset symbol `{identifier}` within one source"
-        )));
-    }
-    if symbols.len() > MAX_ENTITY_ASSET_SYMBOLS {
-        return Err(invalid("entity asset symbol count exceeds bound"));
     }
     Ok(())
 }

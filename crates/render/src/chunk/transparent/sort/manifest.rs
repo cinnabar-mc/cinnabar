@@ -20,7 +20,6 @@ type NearBox = ([i32; 3], [i32; 3]);
 pub(in crate::chunk) struct TransparentManifest {
     /// The resident index revision it was selected at; `None` when seeded from elsewhere.
     revision: Option<u64>,
-    include_order_independent: bool,
     tint_identity: ChunkBiomeTintIdentity,
     /// The camera's sub-chunk, kept only while the ref ceiling makes the choice depend on it.
     camera_chunk: Option<[i32; 3]>,
@@ -29,11 +28,6 @@ pub(in crate::chunk) struct TransparentManifest {
     groups: TransparentGroups,
     /// Whether any allocation lies in the cached near box.
     near: Option<(NearBox, bool)>,
-}
-
-/// Whether the view displaces water surfaces, so even flat water can overlap itself on screen.
-pub(in crate::chunk) fn view_displaces_water(enhanced: bool) -> bool {
-    render_model::enhanced_rendering_enabled() && enhanced
 }
 
 /// Builds `resident`'s sort input from its instance, provided the instance still describes
@@ -89,18 +83,14 @@ impl TransparentSortRuntime {
     pub(in crate::chunk) fn resident_manifest(
         &mut self,
         arena: &ChunkGpuArena,
-        include_order_independent: bool,
         tint_identity: ChunkBiomeTintIdentity,
         camera_chunk: [i32; 3],
         mut build: impl FnMut(&TransparentLiquidResident) -> Option<TransparentGroupInput>,
         metrics: &TransparentSortMetrics,
     ) -> Arc<[TransparentAllocationIdentity]> {
-        let revision = arena
-            .transparent_liquids
-            .revision(include_order_independent);
+        let revision = arena.transparent_liquids.revision();
         if let Some(manifest) = self.manifest.as_ref().filter(|manifest| {
             manifest.revision == Some(revision)
-                && manifest.include_order_independent == include_order_independent
                 && manifest.tint_identity == tint_identity
                 && manifest
                     .camera_chunk
@@ -110,7 +100,6 @@ impl TransparentSortRuntime {
         }
         let selection = select_sorted_residents(
             &arena.transparent_liquids,
-            include_order_independent,
             tint_identity,
             camera_chunk,
             self.ref_ceiling,
@@ -161,7 +150,6 @@ impl TransparentSortRuntime {
         let allocations = Arc::<[TransparentAllocationIdentity]>::from(allocations);
         self.manifest = Some(TransparentManifest {
             revision: Some(revision),
-            include_order_independent,
             tint_identity,
             camera_chunk: selection.camera_dependent.then_some(camera_chunk),
             allocations: Arc::clone(&allocations),
@@ -177,12 +165,10 @@ impl TransparentSortRuntime {
         &mut self,
         allocations: Arc<[TransparentAllocationIdentity]>,
         groups: TransparentGroups,
-        include_order_independent: bool,
         tint_identity: ChunkBiomeTintIdentity,
     ) {
         self.manifest = Some(TransparentManifest {
             revision: None,
-            include_order_independent,
             tint_identity,
             camera_chunk: None,
             allocations,

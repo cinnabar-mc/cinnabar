@@ -88,6 +88,7 @@ fn batch() -> ActorPresentationBatch {
 fn profile(has_cape: bool) -> PlayerProfile {
     PlayerProfile {
         unique_id: 2,
+        listed_unique_id: 2,
         username: "cape-test".into(),
         verified: true,
         xuid: "".into(),

@@ -12,7 +12,7 @@ pub(crate) struct Input<'a> {
     pub expected: usize,
 }
 
-/// Collects authored weights; a zero transition budget preserves every controller's completed state.
+/// Collects authored weights for a tick, advancing the controllers it reaches.
 pub(crate) fn select(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,

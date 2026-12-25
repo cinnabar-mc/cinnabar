@@ -4,13 +4,28 @@ use super::*;
 /// Operations a rig may spend in one tick: rigs whose scripts and controllers need more than the
 /// ordinary allowance reserve what they can use, up to the world's.
 pub(super) fn molang_tick_budget(assets: &RuntimeEntityAssets, rig_binding: usize) -> usize {
+    evaluations_budget(assets, rig_binding, 1)
+}
+
+/// The allowance of a rig evaluated several times on one budget. Pose work past the ordinary
+/// allowance spends operations, so it is reserved with them.
+pub(super) fn evaluations_budget(
+    assets: &RuntimeEntityAssets,
+    rig_binding: usize,
+    evaluations: usize,
+) -> usize {
     #[cfg(test)]
     if ORDINARY_BUDGET.get() {
         return MAX_MOLANG_OPS_PER_ACTOR_TICK;
     }
-    let scripts = assets.rig_script_ops(rig_binding);
-    if scripts > MAX_MOLANG_OPS_PER_ACTOR_TICK {
-        (scripts + MAX_MOLANG_OPS_PER_ACTOR_TICK).min(MAX_MOLANG_OPS_PER_WORLD_TICK)
+    let work = evaluations.saturating_mul(assets.rig_pose_work(rig_binding));
+    let needed = evaluations
+        .saturating_mul(assets.rig_script_ops(rig_binding))
+        .saturating_add(work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK));
+    if needed > MAX_MOLANG_OPS_PER_ACTOR_TICK {
+        needed
+            .saturating_add(MAX_MOLANG_OPS_PER_ACTOR_TICK)
+            .min(MAX_MOLANG_OPS_PER_WORLD_TICK)
     } else {
         MAX_MOLANG_OPS_PER_ACTOR_TICK
     }
@@ -121,12 +136,24 @@ pub(super) struct RuntimeBone {
     pub(super) attachable_root: AttachableRootFrame,
 }
 
+impl RuntimeBone {
+    /// The bone this one is composed on. A bone bound to an owner bone starts its own frame.
+    pub(super) fn frame_parent(&self) -> Option<usize> {
+        self.parent
+            .filter(|_| matches!(self.attachable_root, AttachableRootFrame::Actor))
+    }
+}
+
+/// What an attachable bone hangs from: its own parent chain, or a bone of its owner.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) enum AttachableRootFrame {
     #[default]
     Actor,
     MatchingOwnerName,
+    /// The rendered slot's bone.
     BindingExpression,
+    /// Another owner bone that the binding names.
+    BindingTarget,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -166,6 +193,17 @@ pub(super) struct ActorTickInput {
     pub(super) off_hand_arm_height: f32,
     /// 0..1 swing progress after this tick's motion advance.
     pub(super) attack_time: f32,
+}
+
+/// Which inputs one evaluation starts from and how much of the rig it evaluates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EvaluationPass {
+    /// A new tick.
+    Tick,
+    /// The completed tick again, from the inputs it started with.
+    Replay,
+    /// A new tick's scripts, controllers, clocks and scheduled effects, without its bones.
+    Effects,
 }
 
 pub(super) struct EvaluatedState {
@@ -219,9 +257,10 @@ impl EvalBudget<'_> {
         Ok(())
     }
 
+    /// Work past the ordinary allowance spends operations, so the world's limit bounds it too.
     pub(super) fn charge_work(&mut self) -> Result<(), EvalError> {
         if self.work_left == 0 {
-            return Err(EvalError::ActorBudget);
+            return self.charge();
         }
         self.work_left -= 1;
         Ok(())
