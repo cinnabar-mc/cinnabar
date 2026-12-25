@@ -73,6 +73,15 @@ class GuardrailTests(unittest.TestCase):
         for fixture in ("target/debug/bedrock-core", "target/debug/bedrock-local-server"):
             self.assertRegex(lines, rf"go .*build -o \S*{fixture}")
 
+    def test_build_timing_uploads_never_fail_a_build(self):
+        """A network error while uploading this report failed whole release platforms."""
+        for path in (WORKFLOW, WORKFLOW.with_name("package.yml")):
+            uploads = [lines for lines in re.split(r"^      - ", path.read_text(), flags=re.MULTILINE)
+                       if "cargo-timings/cargo-timing.html" in lines]
+            self.assertTrue(uploads, path.name)
+            for lines in uploads:
+                self.assertIn("        continue-on-error: true\n", lines, path.name)
+
 
 if __name__ == "__main__":
     unittest.main()

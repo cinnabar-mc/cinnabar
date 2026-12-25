@@ -263,6 +263,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-macos-${{ matrix.arch }}
@@ -422,6 +424,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-windows-x64
@@ -582,6 +586,8 @@ jobs:
 
       - name: Upload Rust build timings
         if: ${{ !cancelled() }}
+        # Diagnostics only: a failed upload must not fail the build.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: build-timings-linux-${{ matrix.arch }}
