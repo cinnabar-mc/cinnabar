@@ -29,7 +29,7 @@ fn bed_collisions(app: &mut App, bed: [i32; 3], direction: usize) -> TestCollisi
 }
 
 #[derive(Resource, Default)]
-struct TestCollisions {
+pub(super) struct TestCollisions {
     registry: sim::CollisionRegistry,
     bed_rotation: Option<f32>,
 }
@@ -70,7 +70,7 @@ fn resolve_presentation(
 
 /// Runs the camera owner with completed physics and collision observations.
 #[allow(clippy::too_many_arguments)]
-fn resolve(
+pub(super) fn resolve(
     world: Res<TestWorld>,
     collisions: Res<TestCollisions>,
     settings: Res<CameraSettingsAuthority>,
@@ -78,7 +78,7 @@ fn resolve(
     published: ResMut<CameraPose>,
     physics: Res<TestPhysics>,
     receipt: ResMut<CameraPublicationAttempt>,
-    camera: Single<(Entity, &mut Transform), With<FlyCamera>>,
+    camera: Single<crate::camera::PlacedCamera, With<FlyCamera>>,
 ) {
     crate::local_player::resolve_camera_pose(
         WorldObservation {
@@ -261,14 +261,15 @@ fn sleeping_pose_is_shared_before_camera_publication_and_reanchors_only_on_trans
                         world.0.sync_local_player_pose(&feed);
                         let actor = world.0.authority().actor(2).unwrap();
                         for alpha in [0.0, 0.5, 1.0] {
-                            let attachment = crate::presentation::actors::actor_emitter_transform(
-                                actor,
-                                None,
-                                &[],
-                                None,
-                                alpha,
-                            )
-                            .unwrap();
+                            let (attachment, _) =
+                                crate::presentation::actors::actor_emitter_transform(
+                                    actor,
+                                    None,
+                                    &[],
+                                    None,
+                                    alpha,
+                                )
+                                .unwrap();
                             assert_eq!(
                                 attachment.position,
                                 if sleeping { feet } else { awake_feet }.to_array()

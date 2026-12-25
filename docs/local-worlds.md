@@ -162,7 +162,9 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
   services fail before the transport opens or the server reports missing account verification keys.
   A server the player adds at `localhost` or a loopback IP shares this retry; there, account authentication
   that outlasts `loopbackAccountWait` in `core/proxy/local_auth.go` also counts as failed.
-  Other server rejections, LAN and remote servers, and transfers before login never trigger this retry.
+  A LAN world on the Worlds tab that accepts both online and self-signed login gets the same retry and wait.
+  Other server rejections, LAN worlds that accept only online login, servers added at any other address,
+  and transfers before login never trigger it.
   The local retry has no account XUID or operator grant; player-data continuity between account-backed
   and local identities still needs acceptance. Player-data persistence needs a stable client identity.
 - **Offline:** the client includes loopback ICE candidates for both local HTTP and LAN joins, so

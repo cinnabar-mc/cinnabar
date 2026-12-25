@@ -959,6 +959,7 @@ pub(super) fn layer_presentation(
                 reset_generation: body.input.reset_generation,
             },
             world_from_actor: body.world_from_actor,
+            position_remainder: body.position_remainder,
             texture_layer: location.layer(),
             route: ActorRigRoute::Compiled,
             tint,

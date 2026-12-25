@@ -186,15 +186,7 @@ pub(crate) fn install(app: &mut App) {
     load_internal_asset!(app, GLINT_SHADER, "glint.wesl", |source, path| {
         crate::shader_safety::from_wesl(crate::material_shader::source(source), path)
     });
-    // Terrain, models, liquids and block overlays share one projection.
-    const WORLD_PROJECTION_SHADER: Handle<Shader> =
-        uuid_handle!("b6411dfb-6a07-4283-ab58-3aedb7cdb856");
-    load_internal_asset!(
-        app,
-        WORLD_PROJECTION_SHADER,
-        "world_projection.wesl",
-        crate::shader_safety::from_wesl
-    );
+    crate::world_projection::install_shader(app);
     app.sub_app_mut(RenderApp)
         .add_systems(Render, prepare.in_set(RenderSystems::PrepareResources));
 }

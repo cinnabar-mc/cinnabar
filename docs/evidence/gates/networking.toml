@@ -147,6 +147,20 @@ summary = "Deprecated IPv6 addresses are gathered, vanilla's cap on IPv6 network
 closes_when = "Candidates, the Windows adapter rule and offer timing match retail."
 
 [[gap]]
+id = "networking-lan-duplicate-worlds"
+kind = "defect"
+paths = ["core/lanworlds/lanworlds.go", "crates/client-shell/src/menu/lan_worlds.rs"]
+summary = "The LAN worlds on the Worlds tab include the player's own hosted world and worlds already listed as friends' worlds."
+closes_when = "The LAN rows leave out both."
+
+[[gap]]
+id = "networking-lan-acceptance"
+kind = "unverified"
+paths = ["core/proxy/lan_target.go", "crates/oreui/src/play/tabs.rs"]
+summary = "The Worlds tab's placement and row labels are uncompared with retail, and joins to vanilla LAN hosts lack live acceptance."
+closes_when = "A retail comparison settles the tab and a vanilla host's world is joined."
+
+[[gap]]
 id = "networking-realm-membership"
 kind = "defect"
 paths = ["core/launcher/realm_membership.go"]

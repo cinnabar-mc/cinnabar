@@ -66,6 +66,8 @@ type Config struct {
 	SessionTarget func(ctx context.Context, kind, value string) (string, error)
 	// Device, when set, is the install's device, claimed on every session login in place of the client's.
 	Device *device.Profile
+	// LAN, when set, resolves the NetherNet LAN worlds the launcher lists.
+	LAN LANWorlds
 
 	relayDialer relayDialer // replaces the account's signaling service in tests
 }
@@ -105,6 +107,9 @@ func Serve(ctx context.Context, cfg Config) (err error) {
 	relays.current() // so the first NetherNet join need not wait for the config
 	dial := func(ctx context.Context, address string) (*resolvedUpstreamTarget, error) {
 		account, relay := relays.current()
+		if isLANTarget(address) {
+			return resolveLANTarget(ctx, address, cfg.LAN, account, relay)
+		}
 		return resolveUpstreamTarget(ctx, address, account, logger, cfg.ServerTrust, relay)
 	}
 	online := func(ctx context.Context) (*resolvedUpstreamTarget, error) {

@@ -262,6 +262,35 @@ paths = ["crates/render/src/chunk/transparent"]
 summary = "Coalesced sorted water draws have no matched encoding-time or target-GPU measurement."
 closes_when = "A matched scene records both."
 
+# Far-from-spawn drawing and debug shapes
+[[gap]]
+id = "rendering-far-from-spawn"
+kind = "defect"
+paths = ["crates/render/src/world_projection.rs", "crates/client-presentation/src/presentation/actors.rs", "crates/client-presentation/src/entity_shadows.rs", "app/src/modding/anchors.rs"]
+summary = "Far from spawn, steered boats, server-driven mounts, camera and entity mod anchors, entity shadows and shader packs still draw from positions rounded to 32 bits."
+closes_when = "Each is as steady far out as at spawn."
+
+[[gap]]
+id = "rendering-far-from-spawn-comparison"
+kind = "unverified"
+paths = ["crates/render/src/world_projection.rs"]
+summary = "Drawing far from spawn has no live retail comparison."
+closes_when = "The same far-out scene is compared with retail."
+
+[[gap]]
+id = "rendering-debug-text-input-mode"
+kind = "defect"
+paths = ["crates/client-ui/src/ui_runtime/presentation/primitive_shapes.rs", "docs/reference/primitive-shapes.md"]
+summary = "Input-mode and interaction-model changes do not refresh a debug shape's resolved text."
+closes_when = "Either change resolves the text again, without per-frame shape scans."
+
+[[gap]]
+id = "rendering-debug-shape-acceptance"
+kind = "unverified"
+paths = ["docs/reference/primitive-shapes.md"]
+summary = "Server debug shapes lack a version-matched material witness and visual comparison."
+closes_when = "Both match retail."
+
 # Materials
 [[gap]]
 id = "rendering-material-matrix"

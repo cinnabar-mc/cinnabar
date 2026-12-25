@@ -202,16 +202,22 @@ fn linked_domains<'a>(roadmap: &'a str, roadmap_path: &str, ledger: &str) -> BTr
         .collect()
 }
 
-/// Gap IDs other than the name of the domain file holding them, a hyphen and a slug.
+/// Gap IDs other than the lowercase name of the domain file holding them, a hyphen and a slug.
 fn misnamed_gaps<'a>(domain: &'a str, gaps: &'a [Gap]) -> impl Iterator<Item = String> + 'a {
     gaps.iter()
         .filter(move |gap| {
-            gap.id
+            let slug = gap
+                .id
                 .strip_prefix(domain)
-                .and_then(|rest| rest.strip_prefix('-'))
-                .is_none_or(|slug| !is_slug(slug))
+                .and_then(|rest| rest.strip_prefix('-'));
+            !is_slug(&gap.id) || slug.is_none_or(|slug| !is_slug(slug))
         })
-        .map(move |gap| format!("gap `{}` must be named `{domain}-<slug>`", gap.id))
+        .map(move |gap| {
+            format!(
+                "gap `{}` must be named `{domain}-<slug>` in lowercase",
+                gap.id
+            )
+        })
 }
 
 /// Whether `slug` holds only lowercase ASCII letters, digits and inner hyphens.
@@ -650,6 +656,16 @@ mod tests {
         assert_eq!(
             diagnostics(|_, ledger| *ledger = ledger.replace("world-gap", "world-1-gap-2")),
             [""; 0]
+        );
+    }
+
+    /// A ledger with an uppercase file name would otherwise let uppercase IDs through.
+    #[test]
+    fn a_gap_id_with_an_uppercase_domain_is_reported() {
+        let ledger = toml::from_str::<Ledger>(&gap("UI-gap", "")).unwrap();
+        assert_eq!(
+            misnamed_gaps("UI", &ledger.gaps).collect::<Vec<_>>(),
+            ["gap `UI-gap` must be named `UI-<slug>` in lowercase"]
         );
     }
 

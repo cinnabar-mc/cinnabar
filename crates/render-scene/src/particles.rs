@@ -7,6 +7,9 @@ use particles::{
     ParticleWorld,
 };
 use std::sync::Arc;
+
+use crate::CameraPositionRemainder;
+
 /// The particle simulation as a Bevy resource.
 #[derive(Resource, Default, Deref, DerefMut)]
 pub struct ParticleSimulation(pub ParticleSystem);
@@ -76,9 +79,13 @@ fn republish(
     true
 }
 
-/// Camera frustum basis from a Bevy camera transform and projection.
+/// Camera frustum basis from a Bevy camera transform, its position remainder and projection.
 #[must_use]
-pub fn particle_view(transform: &GlobalTransform, projection: &Projection) -> ParticleView {
+pub fn particle_view(
+    transform: &GlobalTransform,
+    remainder: CameraPositionRemainder,
+    projection: &Projection,
+) -> ParticleView {
     let (right, up, forward) = (transform.right(), transform.up(), transform.forward());
     let half_diagonal = match projection {
         Projection::Perspective(perspective) => {
@@ -89,7 +96,7 @@ pub fn particle_view(transform: &GlobalTransform, projection: &Projection) -> Pa
         _ => std::f32::consts::FRAC_PI_2,
     };
     ParticleView {
-        position: transform.translation().to_array(),
+        position: remainder.exact(transform.translation()).to_array(),
         right: right.to_array(),
         up: up.to_array(),
         forward: forward.to_array(),
@@ -109,7 +116,7 @@ pub fn update_particle_frame(
     world: &dyn ParticleWorld,
     hides_box: impl FnMut([f32; 3], [f32; 3]) -> bool,
 ) -> bool {
-    system.set_camera(view.position);
+    system.set_camera(view.position.map(|value| value as f32));
     system.tick(dt, world);
     let lists = {
         // Profiler-only: an enabled span formats its fields for the log on every frame.

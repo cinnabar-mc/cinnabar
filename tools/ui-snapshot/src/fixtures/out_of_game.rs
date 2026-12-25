@@ -285,6 +285,27 @@ pub(super) fn play_worlds() -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Shows the Worlds tab with two LAN worlds above a saved world.
+pub(super) fn play_worlds_lan() -> Fixture {
+    let Fixture::Menu(mut view) = play_worlds() else {
+        unreachable!("play_worlds is a menu fixture")
+    };
+    let lan = |address: &str, game_mode: &str, players: &str| launcher::menu::MenuLanCard {
+        level_name: "Bedrock level".to_owned(),
+        server_name: "Dedicated Server".to_owned(),
+        game_mode: game_mode.to_owned(),
+        hardcore: false,
+        players: players.to_owned(),
+        address: address.to_owned(),
+    };
+    view.lan_worlds = vec![
+        lan("lan/12345", "Creative", "1/10 players"),
+        lan("lan/67890", "Survival", "0/10 players"),
+    ]
+    .into();
+    Fixture::Menu(view)
+}
+
 /// The Worlds tab while a controller drives the menu, showing the bumper hints.
 pub(super) fn play_worlds_gamepad() -> Fixture {
     let Fixture::Menu(mut view) = play_worlds() else {

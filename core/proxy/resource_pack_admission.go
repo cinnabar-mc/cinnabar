@@ -512,7 +512,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 				return upstream, err
 			}
-			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+			if (target.keylessFallback || target.lanFallback) && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
 				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
@@ -680,7 +680,7 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 		}
 		upstream, err = connections.dialTarget(dialCtx, target, dialer)
 		var localFailure *localBDSLoginError
-		if !target.keylessFallback || tokenSource == nil || dialCtx.Err() != nil ||
+		if !(target.keylessFallback || target.lanFallback) || tokenSource == nil || dialCtx.Err() != nil ||
 			!errors.As(err, &localFailure) || !localFailure.admitsOfflineRetry() {
 			break
 		}
@@ -690,8 +690,8 @@ func (connections *preparedConnections) connect(ctx context.Context, downstream 
 			err = errors.Join(err, cleanupErr)
 			break
 		}
-		// The server runs on this device, so no external server is refusing authentication.
-		// Keep account-backed player data whenever it can validate it.
+		// The server runs on this device or is a LAN host that admits self-signed login, so no external
+		// server is refusing authentication. Keep account-backed player data whenever it can validate it.
 		reason := "server_verification_keys_unavailable"
 		if localFailure.beforeTransport {
 			reason = "account_services_unavailable"

@@ -144,9 +144,14 @@ fn items_and_particles_compose_native_rgb_in_darkness_and_daylight() {
                     ..Default::default()
                 });
                 let record = ParticleInstance {
-                    center_light: [0.0, 0.0, 0.5, f32::from(block | (sky << 4))],
+                    center_light: [
+                        0.0,
+                        0.0,
+                        0.5,
+                        ParticleInstance::packed_light(block | (sky << 4), lit, false),
+                    ],
                     axis_x: [1.0, 0.0, 0.0, 0.0],
-                    axis_y: [0.0, 1.0, 0.0, f32::from(lit)],
+                    axis_y: [0.0, 1.0, 0.0, 0.0],
                     uv: [0.0, 0.0, 1.0, 1.0],
                     texture_bounds: [0.0; 4],
                     color: TINT,
@@ -392,8 +397,13 @@ fn particle_uvs_clamp_inside_their_texture_without_sampling_adjacent_atlas_sprit
         (0.875, 0.875, false, [0, 0, 255, 255]),
     ] {
         let record = ParticleInstance {
-            center_light: [0.0, 0.0, 0.5, 0.0],
-            axis_x: [1.0, 0.0, 0.0, 1.0],
+            center_light: [
+                0.0,
+                0.0,
+                0.5,
+                ParticleInstance::packed_light(0, false, true),
+            ],
+            axis_x: [1.0, 0.0, 0.0, 0.0],
             axis_y: [0.0, 1.0, 0.0, 0.0],
             uv: [u, v, 0.0, 0.0],
             color: [1.0; 4],
@@ -424,8 +434,13 @@ fn only_cutout_particles_discard_transparent_pixels() {
         (true, 128, true),
     ] {
         let record = ParticleInstance {
-            center_light: [0.0, 0.0, 0.5, 0.0],
-            axis_x: [1.0, 0.0, 0.0, f32::from(cutout)],
+            center_light: [
+                0.0,
+                0.0,
+                0.5,
+                ParticleInstance::packed_light(0, false, cutout),
+            ],
+            axis_x: [1.0, 0.0, 0.0, 0.0],
             axis_y: [0.0, 1.0, 0.0, 0.0],
             uv: [0.375, 0.375, 0.0, 0.0],
             color: [1.0; 4],
