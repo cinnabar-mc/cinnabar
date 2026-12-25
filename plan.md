@@ -756,6 +756,8 @@ Chat and HUD text:
 - [ ] `P5.1-UI` — Close pack-driven UI, bounded text/draw work, formatting, scaling, safe areas,
   focus/navigation and keyboard/mouse/controller/touch acceptance. Prove stable retained resources
   and correct supported DPI/aspect behavior.
+  - Deferred bindings preserve JSON float variables. Comparison with retail and the byte
+    limit after variable substitution remain open.
   - Open: broader text acceptance and matched native frames for [sliced
     backgrounds](docs/reference/ui-sprite-seams.md). In-game comparisons confirm the HUD seam fix
     and oversized bitmap glyph placement.
