@@ -136,6 +136,7 @@ fn request(path: &std::path::Path, previous: [u8; 32]) -> Request {
         previous,
         settings: None,
         drawing: None,
+        packets: None,
     }
 }
 
@@ -179,7 +180,7 @@ fn changed_source_atomically_replaces_host_and_prepared_resources_without_duplic
     let mut attempted = WorkerState::default();
     let update = prepare(request(&path, digest), &mut attempted, Instant::now()).unwrap();
     assert!(update.result.as_ref().unwrap().panel_ui.is_some());
-    let retired = apply(&mut world, update).unwrap();
+    let retired = apply(&mut world, update).host.unwrap();
     let runtime = world.resource::<ModRuntime>();
     assert_eq!(runtime.hosts.host_count(), 1);
     assert_eq!(
@@ -221,7 +222,7 @@ fn malformed_candidate_keeps_the_previous_guest_and_suppresses_identical_failed_
     let mut attempted = WorkerState::default();
     let update = prepare(request(&path, digest), &mut attempted, Instant::now()).unwrap();
     assert!(update.result.is_err());
-    assert!(apply(&mut world, update).is_none());
+    assert!(apply(&mut world, update).host.is_none());
     assert_eq!(
         world
             .resource::<ModRuntime>()
@@ -267,7 +268,7 @@ fn repairing_an_explicit_ui_override_retries_the_same_changed_component() {
         let mut attempted = WorkerState::default();
         let rejected = prepare(candidate(digest), &mut attempted, Instant::now()).unwrap();
         assert!(rejected.result.is_err());
-        assert!(apply(&mut world, rejected).is_none());
+        assert!(apply(&mut world, rejected).host.is_none());
         assert_eq!(
             world
                 .resource::<ModRuntime>()
@@ -289,7 +290,7 @@ fn repairing_an_explicit_ui_override_retries_the_same_changed_component() {
         let update = prepare(candidate(digest), &mut attempted, Instant::now())
             .expect("repaired override retries");
         assert!(update.result.as_ref().unwrap().panel_ui.is_some());
-        drop(apply(&mut world, update).unwrap());
+        drop(apply(&mut world, update).host.unwrap());
         let current = world.resource::<ModRuntime>().hosts.host(0);
         assert_eq!(current.panel().unwrap().surface.screen, "Repaired.root");
         let accepted = current.source_digest();
@@ -335,11 +336,11 @@ fn changed_committed_settings_retry_a_rejected_component() {
     let mut attempted = WorkerState::default();
     let rejected = prepare(candidate(invalid.clone()), &mut attempted, Instant::now()).unwrap();
     assert!(rejected.result.is_err());
-    assert!(apply(&mut world, rejected).is_none());
+    assert!(apply(&mut world, rejected).host.is_none());
     assert!(prepare(candidate(invalid), &mut attempted, Instant::now()).is_none());
     let update = prepare(candidate(committed), &mut attempted, Instant::now())
         .expect("new settings seed retries");
-    drop(apply(&mut world, update).unwrap());
+    drop(apply(&mut world, update).host.unwrap());
     assert_eq!(
         world
             .resource::<ModRuntime>()
@@ -382,12 +383,12 @@ fn repairing_settings_without_a_committed_seed_retries_the_changed_component() {
     let mut attempted = WorkerState::default();
     let rejected = prepare(candidate(), &mut attempted, Instant::now()).unwrap();
     assert!(rejected.result.is_err());
-    assert!(apply(&mut world, rejected).is_none());
+    assert!(apply(&mut world, rejected).host.is_none());
     assert!(prepare(candidate(), &mut attempted, Instant::now()).is_none());
     std::fs::write(&companion, b"").unwrap();
     let update = prepare(candidate(), &mut attempted, Instant::now())
         .expect("repaired settings source retries");
-    drop(apply(&mut world, update).unwrap());
+    drop(apply(&mut world, update).host.unwrap());
     assert_eq!(
         world
             .resource::<ModRuntime>()
@@ -482,7 +483,7 @@ fn stale_settings_candidate_is_retired_and_same_source_retries_with_current_pref
         json: "{\"value\":0}".into(),
     });
     let update = prepare(current, &mut attempted, Instant::now()).unwrap();
-    let rejected = apply(&mut world, update).unwrap();
+    let rejected = apply(&mut world, update).host.unwrap();
     assert_eq!(rejected.panel().unwrap().surface.screen, "Second.root");
     let old = world.resource::<ModRuntime>().hosts.host(0);
     assert_eq!(old.panel().unwrap().surface.screen, "First.root");
@@ -495,7 +496,7 @@ fn stale_settings_candidate_is_retired_and_same_source_retries_with_current_pref
     });
     let update = prepare(retry, &mut attempted, Instant::now())
         .expect("valid source retries after stale settings");
-    drop(apply(&mut world, update).unwrap());
+    drop(apply(&mut world, update).host.unwrap());
     drop(rejected);
     let current = world.resource::<ModRuntime>().hosts.host(0);
     assert_eq!(current.panel().unwrap().surface.screen, "Second.root");
@@ -541,7 +542,7 @@ fn supplied_embedded_font_and_ui_reload_as_one_accepted_snapshot() {
     let accepted = update.result.as_ref().unwrap();
     assert!(accepted.font.as_ref().unwrap().glyph('A').is_some());
     assert!(accepted.panel_ui.is_some());
-    assert!(apply(&mut world, update).is_some());
+    assert!(apply(&mut world, update).host.is_some());
     assert_eq!(
         world
             .resource::<ModRuntime>()
@@ -593,7 +594,7 @@ fn drawing_restart_prepares_changed_guest_and_presentation_as_one_snapshot() {
     assert!(prepared.panel_ui.is_some() && prepared.branding.is_some());
     assert!(prepared.host.is_active());
     assert_eq!(prepared.host.drawing_session(), Some(session));
-    apply(&mut world, update).unwrap();
+    apply(&mut world, update).host.unwrap();
     let runtime = world.resource::<ModRuntime>();
     assert_eq!(
         runtime.hosts.host(0).panel().unwrap().surface.screen,
@@ -658,7 +659,7 @@ fn unchanged_drawing_restart_deduplicates_failures_and_rejects_stale_fences() {
                 ..Default::default()
             });
     }
-    let retired = apply(&mut world, update).unwrap();
+    let retired = apply(&mut world, update).host.unwrap();
     assert!(retired.is_active());
     assert!(world.resource::<ModRuntime>().hosts.host(0).is_revoked());
 }
@@ -696,6 +697,7 @@ fn worker_sources_retain_loader_consent_before_a_component_requests_drawing() {
             previous: previous.host.source_digest(),
             settings: None,
             drawing: None,
+            packets: None,
         },
         &mut WorkerState::default(),
         Instant::now(),
@@ -876,7 +878,7 @@ fn replacement_init_uses_user_consent_independently_of_server_grants() {
         {
             grant.expires_unix = 0;
         }
-        let retired = apply(&mut world, update).unwrap();
+        let retired = apply(&mut world, update).host.unwrap();
         let current = world.resource::<ModRuntime>().hosts.host(0);
         assert_eq!(retired.source_digest(), old_digest);
         assert_eq!(current.source_digest(), new_digest);
@@ -1033,4 +1035,104 @@ fn removed_environment_sources_release_cached_components_and_packages() {
     state.files.retain_observed();
     assert!(component_bytes.upgrade().is_none());
     assert!(package_bytes.upgrade().is_none());
+}
+
+/// Has ordinary and packet callbacks.
+const BOTH: &str = include_str!("../../../../crates/mod-host/src/packet_mod/tests/both.wat");
+
+/// Loads `path` with the ordinary callbacks' own grants, and selects it for packets.
+fn combined(path: &std::path::Path, grants: ModGrants) -> (World, Source) {
+    let bytes = std::fs::read(path).unwrap();
+    let host = admission::prepare(path, &bytes, grants, None, None, None, None).unwrap();
+    let source = Source::from_host(mod_ui::PanelUiOwner::Environment(0), &host.host);
+    let mut world = world(host);
+    let mut packets = super::super::packets::PacketMods::default();
+    packets.select_environment(
+        client_extensions::modding::packet_relay::PacketModSelection {
+            path: path.to_owned(),
+            grants: ModGrants {
+                packets: true,
+                ..Default::default()
+            },
+        },
+    );
+    world.insert_resource(packets);
+    (world, source)
+}
+
+#[test]
+fn a_reload_keeps_a_packet_selection_that_has_its_own_grants() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("both.wasm");
+    std::fs::write(&path, wat::parse_str(BOTH).unwrap()).unwrap();
+    let (mut world, source) = combined(&path, ModGrants::default());
+    let next = BOTH.replace("settingsended", "replacedended");
+    for (file, handles_packets) in [(wat::parse_str(next).unwrap(), true), (executable(), false)] {
+        std::fs::write(&path, file).unwrap();
+        let request = queued_request(&mut world, source.clone());
+        let update = prepare(request, &mut WorkerState::default(), Instant::now()).unwrap();
+        assert!(apply(&mut world, update).host.is_some());
+        let relay = world
+            .resource::<super::super::packets::PacketMods>()
+            .session_relay(false);
+        assert_eq!(relay.is_some(), handles_packets);
+    }
+}
+
+#[test]
+fn a_reloaded_component_handles_packets_from_the_next_join_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("both.wasm");
+    std::fs::write(&path, wat::parse_str(BOTH).unwrap()).unwrap();
+    let grants = ModGrants {
+        packets: true,
+        ..Default::default()
+    };
+    let (mut world, source) = combined(&path, grants);
+    let join = |world: &World| {
+        let relay = world
+            .resource::<super::super::packets::PacketMods>()
+            .session_relay(false)
+            .unwrap();
+        let identity = protocol::session_wire::SessionIdentity {
+            display_name: "Steve".into(),
+            xuid: "1".into(),
+            uuid: "u".into(),
+        };
+        relay.start(&identity, "{}", &[1]);
+        relay
+    };
+    let frame = |world: &mut World| {
+        world.resource_scope(|world, mut runtime: Mut<ModRuntime>| {
+            world
+                .resource::<super::super::packets::PacketMods>()
+                .link_guests(&mut runtime);
+            let host = runtime.hosts.host_mut(0);
+            host.frame(false).unwrap();
+            host.label().map(str::to_owned)
+        })
+    };
+    let running = join(&world);
+    running.inbound(b"a");
+    assert_eq!(frame(&mut world).as_deref(), Some("a"));
+
+    let next = BOTH.replace("settingsended", "replacedended");
+    std::fs::write(&path, wat::parse_str(next).unwrap()).unwrap();
+    let changed = queued_request(&mut world, source);
+    let update = prepare(changed, &mut WorkerState::default(), Instant::now()).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let displaced = apply(&mut world, update);
+    assert!(displaced.host.is_some());
+    assert!(displaced.packets.is_some(), "the worker frees both");
+    world
+        .resource_mut::<super::super::packets::PacketMods>()
+        .authorize(&[]);
+    assert_eq!(running.inbound(b"b"), Some(b"settings".to_vec()));
+    assert_eq!(frame(&mut world), None, "the two files share no state");
+
+    let joined = join(&world);
+    assert_eq!(running.inbound(b"c"), None);
+    joined.inbound(b"d");
+    assert_eq!(frame(&mut world).as_deref(), Some("d"));
+    assert_eq!(joined.inbound(b"e"), Some(b"replaced".to_vec()));
 }

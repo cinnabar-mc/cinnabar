@@ -3,7 +3,9 @@
 mod declarations;
 mod panel_order;
 mod source;
-pub use source::{SourceKind, is_frame_source, is_packet_source, read_source, validate_source};
+pub use source::{
+    SourceKind, handles_packets, is_frame_source, is_packet_source, read_source, validate_source,
+};
 mod drawing_policy;
 use drawing_policy::DrawingRestart;
 mod grants;

@@ -14,7 +14,7 @@ Depending on the grants it holds, a mod can:
 - draw in the world with bounded primitives, retained geometry and sandboxed post-process passes, and read loaded terrain;
 - store its own settings in a small companion file.
 
-Personal mods have no direct world-editing API and get no raw packet access. Server guests can change their server's world; trusted packet mods can change session traffic. The latter's rules are covered in [Packet mods](guides/packet-mods.md).
+Personal mods have no direct world-editing API. Server guests can change their server's world. Raw packet access needs its own `packets` grant, whether for a packet mod or for an ordinary mod that also handles packets. The rules are covered in [Packet mods](guides/packet-mods.md).
 
 ## The kinds of mods
 
