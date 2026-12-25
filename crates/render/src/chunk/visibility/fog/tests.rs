@@ -121,12 +121,6 @@ fn views_that_read_fogged_terrain_never_cull() {
     assert_eq!(cull(&mut world, camera), None, "shader pack");
     world.entity_mut(camera).remove::<ShaderPackRendering>();
 
-    world
-        .entity_mut(camera)
-        .insert(EnhancedRendering::default());
-    assert_eq!(cull(&mut world, camera), None, "Enhanced");
-    world.entity_mut(camera).remove::<EnhancedRendering>();
-
     world.entity_mut(camera).insert(Smaa::default());
     assert_eq!(cull(&mut world, camera), None, "SMAA");
     world.entity_mut(camera).remove::<Smaa>();

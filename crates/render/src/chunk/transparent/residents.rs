@@ -49,25 +49,17 @@ impl TransparentLiquidResident {
     }
 }
 
-/// Refs resident under one tint table: all of them, and those whose faces need sorting.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct ResidentRefs {
-    all: usize,
-    order_dependent: usize,
-}
-
 /// Resident transparent water by sub-chunk, in key order.
 #[derive(Debug, Default)]
 pub(in crate::chunk) struct TransparentLiquidResidents {
     entries: BTreeMap<SubChunkKey, TransparentLiquidResident>,
     /// The residents whose faces must be sorted, iterated without key lookups.
     order_dependent: BTreeMap<SubChunkKey, TransparentLiquidResident>,
-    /// Running ref totals per tint table, so the ref ceiling is checked without a scan.
-    refs: HashMap<ChunkBiomeTintIdentity, ResidentRefs>,
-    /// Bumped by every change.
-    revision: u64,
+    /// Running totals of the refs to sort per tint table, so the ref ceiling is checked without a
+    /// scan.
+    refs: HashMap<ChunkBiomeTintIdentity, usize>,
     /// Bumped by changes that add, replace or remove order-dependent water.
-    order_dependent_revision: u64,
+    revision: u64,
 }
 
 impl TransparentLiquidResidents {
@@ -117,31 +109,26 @@ impl TransparentLiquidResidents {
             }
         }
         self.revision = self.revision.wrapping_add(1);
-        self.order_dependent_revision = self.order_dependent_revision.wrapping_add(1);
     }
 
-    /// Adds `resident`'s refs to its tint table's totals, or removes them.
+    /// Adds an order-dependent `resident`'s refs to its tint table's total, or removes them.
     fn count(&mut self, resident: &TransparentLiquidResident, add: bool) {
-        let totals = self.refs.entry(resident.tint_identity).or_default();
-        let dependent = if resident.order_independent {
-            0
-        } else {
-            resident.refs
-        };
+        if resident.order_independent {
+            return;
+        }
+        let total = self.refs.entry(resident.tint_identity).or_default();
         if add {
-            totals.all += resident.refs;
-            totals.order_dependent += dependent;
+            *total += resident.refs;
         } else {
-            totals.all -= resident.refs;
-            totals.order_dependent -= dependent;
-            if totals.all == 0 {
+            *total -= resident.refs;
+            if *total == 0 {
                 self.refs.remove(&resident.tint_identity);
             }
         }
     }
 
-    /// Keeps the order-dependent map, the ref totals and both revisions in step with one
-    /// entry change.
+    /// Keeps the order-dependent map, the ref totals and the revision in step with one entry
+    /// change.
     fn changed(
         &mut self,
         key: SubChunkKey,
@@ -154,9 +141,8 @@ impl TransparentLiquidResidents {
                 .is_some_and(|resident| !resident.order_independent)
         };
         if dependent(&previous) || dependent(&next) {
-            self.order_dependent_revision = self.order_dependent_revision.wrapping_add(1);
+            self.revision = self.revision.wrapping_add(1);
         }
-        self.revision = self.revision.wrapping_add(1);
         if let Some(previous) = &previous {
             self.count(previous, false);
         }
@@ -180,44 +166,19 @@ impl TransparentLiquidResidents {
         self.entries.get(&key)
     }
 
-    /// Changes whenever the residents [`Self::sortable`] yields for `include_order_independent`
-    /// may differ.
-    pub(in crate::chunk) const fn revision(&self, include_order_independent: bool) -> u64 {
-        if include_order_independent {
-            self.revision
-        } else {
-            self.order_dependent_revision
-        }
+    /// Changes whenever the residents [`Self::sortable`] yields may differ.
+    pub(in crate::chunk) const fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Refs [`Self::sortable`] yields under `tint_identity`, kept as a running total.
-    fn sortable_refs(
-        &self,
-        include_order_independent: bool,
-        tint_identity: ChunkBiomeTintIdentity,
-    ) -> usize {
-        self.refs.get(&tint_identity).map_or(0, |totals| {
-            if include_order_independent {
-                totals.all
-            } else {
-                totals.order_dependent
-            }
-        })
+    fn sortable_refs(&self, tint_identity: ChunkBiomeTintIdentity) -> usize {
+        self.refs.get(&tint_identity).copied().unwrap_or_default()
     }
 
-    /// Residents that need sorting in key order, or every resident when views displace water.
-    pub(in crate::chunk) fn sortable(
-        &self,
-        include_order_independent: bool,
-    ) -> impl Iterator<Item = &TransparentLiquidResident> {
-        let (all, dependent) = if include_order_independent {
-            (Some(self.entries.values()), None)
-        } else {
-            (None, Some(self.order_dependent.values()))
-        };
-        all.into_iter()
-            .flatten()
-            .chain(dependent.into_iter().flatten())
+    /// Residents that need sorting, in key order.
+    pub(in crate::chunk) fn sortable(&self) -> impl Iterator<Item = &TransparentLiquidResident> {
+        self.order_dependent.values()
     }
 }
 
@@ -236,16 +197,15 @@ pub(in crate::chunk) struct TransparentResidentSelection<'a> {
 /// Uses running totals to avoid sorting when every resident fits.
 pub(in crate::chunk) fn select_sorted_residents(
     residents: &TransparentLiquidResidents,
-    include_order_independent: bool,
     tint_identity: ChunkBiomeTintIdentity,
     camera_chunk: [i32; 3],
     ceiling: usize,
 ) -> TransparentResidentSelection<'_> {
     let mut selected = residents
-        .sortable(include_order_independent)
+        .sortable()
         .filter(|resident| resident.tint_identity == tint_identity)
         .collect::<Vec<_>>();
-    if residents.sortable_refs(include_order_independent, tint_identity) <= ceiling {
+    if residents.sortable_refs(tint_identity) <= ceiling {
         return TransparentResidentSelection {
             residents: selected,
             excluded: 0,
@@ -310,28 +270,28 @@ mod tests {
         let flat = SubChunkKey::new(0, 1, 0, 0);
         let shore = SubChunkKey::new(0, 2, 0, 0);
         residents.record(Entity::from_bits(1), &allocation(flat, 1, true));
-        let sorted = residents.revision(false);
+        let sorted = residents.revision();
         residents.record(Entity::from_bits(1), &allocation(flat, 2, true));
-        assert_eq!(residents.revision(false), sorted);
+        assert_eq!(residents.revision(), sorted);
         residents.record(Entity::from_bits(2), &allocation(shore, 1, false));
-        assert_ne!(residents.revision(false), sorted);
+        assert_ne!(residents.revision(), sorted);
         assert_eq!(
             residents
-                .sortable(false)
+                .sortable()
                 .map(|resident| resident.identity.key)
                 .collect::<Vec<_>>(),
             [shore]
         );
-        assert_eq!(residents.sortable(true).count(), 2);
+        assert!(residents.get(flat).is_some());
 
         // Re-recording the identical upload is not a change at all.
-        let all = residents.revision(true);
+        let sorted = residents.revision();
         residents.record(Entity::from_bits(2), &allocation(shore, 1, false));
-        assert_eq!(residents.revision(true), all);
+        assert_eq!(residents.revision(), sorted);
 
         // A shore that settles flat leaves the sorted set.
         residents.record(Entity::from_bits(2), &allocation(shore, 2, true));
-        assert_eq!(residents.sortable(false).count(), 0);
+        assert_eq!(residents.sortable().count(), 0);
     }
 
     #[test]
@@ -351,7 +311,7 @@ mod tests {
         residents.record(Entity::from_bits(3), &allocation(key, 2, false));
         residents.record(Entity::from_bits(3), &dry);
         assert!(residents.get(key).is_none());
-        assert_eq!(residents.sortable(false).count(), 0);
+        assert_eq!(residents.sortable().count(), 0);
     }
 
     #[test]
@@ -365,12 +325,12 @@ mod tests {
             );
         }
         let tint = ChunkBiomeTintIdentity::new(1, 1);
-        let all = select_sorted_residents(&residents, false, tint, [0, 0, 0], 28);
+        let all = select_sorted_residents(&residents, tint, [0, 0, 0], 28);
         assert_eq!((all.residents.len(), all.excluded), (7, 0));
         assert!(!all.camera_dependent);
 
         // Each resident has four faces, so a twelve-ref ceiling admits three sub-chunks.
-        let near = select_sorted_residents(&residents, false, tint, [2, 0, 0], 12);
+        let near = select_sorted_residents(&residents, tint, [2, 0, 0], 12);
         assert_eq!(
             near.residents
                 .iter()
@@ -383,7 +343,7 @@ mod tests {
 
         let other_tint = ChunkBiomeTintIdentity::new(9, 9);
         assert!(
-            select_sorted_residents(&residents, false, other_tint, [0; 3], 12)
+            select_sorted_residents(&residents, other_tint, [0; 3], 12)
                 .residents
                 .is_empty()
         );
@@ -392,9 +352,9 @@ mod tests {
     /// The running totals always equal a recount of the residents they describe.
     #[test]
     fn ref_totals_follow_every_upload_removal_and_rebuild() {
-        let recount = |residents: &TransparentLiquidResidents, all: bool, tint| {
+        let recount = |residents: &TransparentLiquidResidents, tint| {
             residents
-                .sortable(all)
+                .sortable()
                 .filter(|resident| resident.tint_identity == tint)
                 .map(|resident| resident.refs)
                 .sum::<usize>()
@@ -440,12 +400,7 @@ mod tests {
                 residents.rebuild(allocations.iter().map(|(entity, upload)| (*entity, upload)));
             }
             for tint in tints {
-                for all in [false, true] {
-                    assert_eq!(
-                        residents.sortable_refs(all, tint),
-                        recount(&residents, all, tint)
-                    );
-                }
+                assert_eq!(residents.sortable_refs(tint), recount(&residents, tint));
             }
         }
     }

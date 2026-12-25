@@ -486,7 +486,7 @@ impl ActorStore {
                     motion,
                     complete,
                 );
-                self.actions.advance_tick();
+                self.actions_this_tick = 0;
             }
         }
         self.riding.scratch = riding;

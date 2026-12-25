@@ -62,7 +62,6 @@ impl WorldStream {
             self.requests.collision_failures.remove(&column);
             self.retention.unmarked_neighbours.remove(&column);
         }
-        self.block_entity_visuals.remove_chunks(&columns);
         self.requests.purge_columns(&columns);
         // A sorted, deduplicated Vec visits keys in the same ascending order a BTreeSet
         // would, without a node allocation per key on a full-view teleport.

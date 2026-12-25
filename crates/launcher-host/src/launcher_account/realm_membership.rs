@@ -60,7 +60,7 @@ pub(super) fn start(
                             } else {
                                 realms.push(result.realm.clone());
                             }
-                            if let Some(wake) = &snapshot.catalog_wake { let _ = wake.try_send(()); }
+                            snapshot.catalogs.wake();
                         }
                         (result.code, realm_card(&result.realm))
                     });

@@ -110,6 +110,7 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
+        CACHE_WORKSPACE: ${{ inputs.workspace }}
         CACHE_PATHS: ${{ inputs.paths }}
         CACHE_CARGO_MESSAGES: ${{ inputs.cargo-messages }}
       run: python3 "$GITHUB_ACTION_PATH/cache.py" drop-linked-outputs
@@ -144,6 +145,7 @@ runs:
       env:
         CACHE_BUCKET: ${{ inputs.bucket }}
         CACHE_PREFIX: ${{ steps.storage.outputs.prefix }}
+        CACHE_WORKSPACE: ${{ inputs.workspace }}
         CACHE_PATHS: ${{ inputs.paths }}
         CACHE_CARGO_MESSAGES: ${{ inputs.cargo-messages }}
       run: python3 "$GITHUB_ACTION_PATH/cache.py" pack-artifact

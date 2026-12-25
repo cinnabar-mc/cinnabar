@@ -47,13 +47,13 @@ struct Prior<'a> {
 }
 
 impl LightReadAccess for Prior<'_> {
-    /// Retained interior samples exercise darkening after each edit.
+    /// Light from before the edit, which the solve must not keep.
     fn read_light(&self, _dimension: i32, position: BlockPos, channel: LightChannel) -> u8 {
         self.output
             .map_or(0, |output| output.light_at(position, channel))
     }
 
-    /// Retains downward-sky provenance from the previous solved field.
+    /// Provenance from before the edit, which the solve must not keep.
     fn has_direct_sky_provenance(&self, dimension: i32, position: BlockPos) -> bool {
         self.output
             .is_some_and(|output| output.has_direct_sky_provenance(dimension, position))
@@ -114,7 +114,7 @@ fn scalar_fixed_point(
         let before = field.clone();
         for (&position, cell) in &mut field {
             let filter = fixture.sample(position).filter().unwrap();
-            for offset in solve::NEIGHBOURS {
+            for offset in types::NEIGHBOURS {
                 let Some(source) = position.checked_offset(offset) else {
                     continue;
                 };
@@ -159,13 +159,6 @@ fn scalar_fixed_point(
 
 #[test]
 fn queued_propagation_matches_scalar_relaxation_across_edits_and_profiles() {
-    for full in [false, true] {
-        matches_scalar_relaxation(full);
-    }
-}
-
-/// Checks the incremental solve, or with `full` the solve that ignores retained light.
-fn matches_scalar_relaxation(full: bool) {
     for profile in [
         DimensionLightProfile::Nether,
         DimensionLightProfile::Overworld {
@@ -193,12 +186,7 @@ fn matches_scalar_relaxation(full: bool) {
                     fixture: &fixture,
                 };
                 let expected = scalar_fixed_point(&fixture, &prior, profile);
-                let solve = if full {
-                    solve_light_full_with_scratch
-                } else {
-                    solve_light_with_scratch
-                };
-                let output = solve(
+                let output = solve_light_full_with_scratch(
                     &fixture,
                     &prior,
                     bounds,

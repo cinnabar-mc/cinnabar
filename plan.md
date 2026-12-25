@@ -121,9 +121,6 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
 - Entity Distance hides far non-player entities and dropped items without affecting picks, hitboxes
   or ticks; while a mod may outline actors, only dropped items follow it. Frame-time captures in a
   mob farm are outstanding.
-- The optional `render/frame-generation` build feature has no production caller or Video control. It
-  lacks runtime composition, scheduling/bypass policy, and latency, hardware-cost and platform
-  visual acceptance; see the [backend contract](crates/render/src/frame_generation/README.md).
 
 ### Terrain, materials and biome acceptance
 
@@ -134,8 +131,8 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   application, not to loaded packs.
 - [ ] Defer or stream server block texture-set surface layers that exceed the overlay's remaining
   terrain byte budget or page capacity (incomplete). They are dropped and their set draws colour
-  only; that budget is an implementation limit, not a verified native one. Only the disabled
-  Enhanced renderer reads these layers.
+  only; that budget is an implementation limit, not a verified native one. No renderer reads
+  these layers yet.
 - [ ] Render stencil state. Entity materials carry the complete stencil fields, but scene depth has
   no stencil aspect, so tests and writes are not drawn. The stencil rows close only with a
   stencil-capable scene depth target.
@@ -224,14 +221,10 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
     rendering.
   - The body's up and down faces keep their own UV table, not yet reconciled with the shared flips
     for cropped spans.
-- [ ] Close gallery acceptance with exact GPU-completed stream witnesses:
-  - Two consecutive model-stream witnesses and native-gallery acceptance: chiseled bookshelves and
-    resin clumps.
-  - Two consecutive cube-stream witnesses and matched views: selector-alias opaque cubes for axes,
-    TNT and deprecated states.
-  - Stable model-stream witnesses and zero contamination counters: cactus overview, stacked, grazing
-    and inset-top views, cake at representative bite states, and farmland at representative moisture
-    states with matched native views.
+- [ ] Close gallery acceptance with matched native views of fixed-state client captures: chiseled
+  bookshelves, resin clumps, selector-alias opaque cubes for axes, TNT and deprecated states, cactus
+  overview, stacked, grazing and inset-top views, cake at representative bite states, and farmland
+  at representative moisture states.
 - [ ] Close candle and candle-cake native-world presentation acceptance, including smoke and flame
   placement against a native view.
 - [ ] Voice the lit candle's ambient crackle: its callback consumes the shared roll, but no ambient
@@ -242,9 +235,12 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
 - [ ] Select terrain-array entries for the remaining block classes. The families in the input
   crate's open-array check (copper bulbs, cocoa, eggs, nether wart and others) still draw entry zero
   until each class's variant source is verified.
-- [ ] Close all fixed slab/stair gallery poses with exact GPU witnesses, matched native views and a
-  clean mutation-to-visible/performance run. Isolate backend/presentation faults from geometry; do
-  not mask them with speculative renderer changes.
+- [ ] Draw the second crossed layer of open eyeblossoms (the orange eyes) and firefly bushes at its
+  fixed full brightness; model quads carry no fixed light, so only the first layer draws. Placed
+  eyeblossoms and pitcher plants have no side-by-side native render yet.
+- [ ] Close all fixed slab/stair gallery poses with matched native views and a clean
+  mutation-to-visible/performance run. Isolate backend/presentation faults from geometry; do not
+  mask them with speculative renderer changes.
 - [ ] Close vine attachment-mask, neighbour, connectivity and texture/UV acceptance. Adjudicate glow
   lichen and sculk vein separately rather than assuming identical rules.
 - [ ] Close the exhaustive residual-family inventory for the pinned target. Every non-air state
@@ -266,8 +262,8 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   standing/hanging sign board, post and support geometry, UVs and GPU/native evidence. Current
   dimensions are provisional.
 - [ ] Complete every exact-state GPU gallery page for the pinned inventory, with exact palette
-  readback, two consecutive completed frames and matched native views. Derive page/state totals from
-  the current inventory; support fixtures do not count as targets.
+  readback and matched native views. Derive page/state totals from the current inventory; support
+  fixtures do not count as targets.
 - [ ] Verify the separately versioned block-entity inventory and renderer manifest, including chunk
   NBT, live updates, required variants and explicit GPU/no-draw evidence.
 - [ ] Close every registered block-entity renderer route, gallery builder, required NBT variant and
@@ -312,8 +308,8 @@ Render Resolution and Video presets sized by `HardwareTier` are implemented. Inc
   - Vanilla dynamic light (default off, on in Quality and Ultra) is a lightmap-based prototype. Its
     strength/radius curve (2-8 blocks) is an incomplete approximation pending a version-matched
     behavior reference. Source color is fixed, nothing occludes or shadows it, the first-person hand
-    keeps vanilla lighting, and shader-pack and Enhanced renderers lack it. Open: rendered texture
-    contrast, source blending and performance acceptance.
+    keeps vanilla lighting, and the shader-pack renderer lacks it. Open: rendered texture contrast,
+    source blending and performance acceptance.
 - [ ] Classify and remove moving bands/static under camera motion using coherent resident, frustum,
   submitted and GPU-completed identities, and identical-scene release FIFO/Immediate presentation
   comparisons. Change culling only when evidence proves a missing draw.
@@ -749,6 +745,8 @@ Inventory sessions:
 - Stack merging ignores block runtime IDs. Incomplete: vanilla keeps a few block items, such as
   slabs and leaves, apart by block data, while Cinnabar separates them only by metadata. A
   version-matched retail packet comparison remains open.
+- Creative group heads (named groups of several items with a registered icon) and tab order have no
+  matched retail capture.
 
 Chat and HUD text:
 
@@ -1359,12 +1357,12 @@ Mod host and server experiences:
 - [Mod projects](docs/modding/src/appendix/paired-projects.md) (`devtool mod new/build/run`),
   incomplete: full rendered development-loop, complete server-helper delivery and personal-renderer
   port acceptance.
-- Server Experience worlds, transfers, timers and actors are implemented through Server WIT 0.11.
+- Server Experience worlds, transfers, timers and actors are implemented.
   Incomplete: the shared-ID ship sample, live seat positions/link acceptance and mixed-client
   rendering, client epoch receipt, rendered destination readiness, crash recovery and live transfer
   acceptance. A block container's player-focus range is a provisional, incomplete value: native's
   per-input and per-game-mode ranges are not yet known.
-- Cell overlays (Server WIT 0.10): text overlays (AE2's monitor amounts) are not implemented.
+- Cell overlays: text overlays (AE2's monitor amounts) are not implemented.
   Outstanding: headless captures of overlays on the developer client, and vanilla-client
   confirmation that the unknown block entity and hidden palette entries leave the host drawn alone.
 - Server policy can stop personal mods, list modules to turn off and stop native freelook without
@@ -1383,8 +1381,8 @@ Mod presentation:
   sneak intents, control modes, use pulses, view tilt, camera positions, block search, panel pointer
   and wheel).
 - Pending: displayed-frame pacing, complete rendering, populated-world and platform acceptance of
-  JSON-UI HUD surfaces, text metrics, panel previews, portraits, scroll views, motion preferences
-  and saturation overlays.
+  JSON-UI HUD surfaces, text metrics, panel previews, portraits, scroll views and motion
+  preferences.
 - Disabled crosshair inversion is verified in-world on Linux Vulkan only, with a resource-pack
   cursor; other platforms are unverified.
 - Unverified in a displayed client: interactive flight, perspective release, teleport, tilt and
@@ -1394,11 +1392,6 @@ Mod presentation:
 - Pending: executed GPU checks and measured frame-budget acceptance of backdrop and element blur;
   fresh live acceptance of dimension transfers retaining guest memory and HUD surfaces; and executed
   checks and populated-world acceptance of server-day HUD rows.
-
-Enhanced rendering stays restricted until its GPU faults and freezes are resolved; diagnostics or
-bounded fixtures do not establish safe general gameplay use. Its MSAA nametag composite blends
-against resolved scene colour, so labels partly occluded by world silhouettes get a dark edge
-fringe; per-sample composition is incomplete.
 
 Experimental Java shader packs (Iris/OptiFine format) are built into every client channel and start
 Off. `shaderpack` translates packs and the render host runs Iris's frame.
@@ -1498,8 +1491,8 @@ hardware. In-world screens with a free cursor still receive every raw report, an
 are handled one message at a time without the menus' bound.
 
 - [ ] GPU device loss is an app-wide gap: the renderer has no device-loss path or test seam, so no
-  subsystem recovers a lost device or the pipelines, bind groups and uploaded textures, materials
-  and Enhanced maps lost with it.
+  subsystem recovers a lost device or the pipelines, bind groups and uploaded textures and
+  materials lost with it.
 
 Release qualification starts from a clean install and covers sign-in, a server, a Realm and a
 friend's world, survival movement/building/mining/containers/crafting, chat/forms, resource packs,

@@ -158,7 +158,6 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         assets,
         actor,
         equipment,
-        authored_texture_loading,
     } = core;
     super::super::logging::loaded_assets(&assets);
     let entities = Arc::clone(assets.entities.runtime());
@@ -251,7 +250,6 @@ fn prepare(input: WorldInput, ui: WorldUi) -> Result<CommandQueue> {
         world.insert_resource(collision);
         world.insert_resource(biome);
         world.insert_resource(render_scene::ChunkTextureAssets::new(runtime));
-        world.insert_resource(authored_texture_loading);
         world.insert_resource(render_scene::BlockEntitySceneResource(block_scene));
         if let Some(geometry) = hand_geometry {
             world.insert_resource(render_scene::ViewmodelGeometryResource(geometry));

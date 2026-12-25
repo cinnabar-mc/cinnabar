@@ -360,19 +360,16 @@ fn publisher_identity_and_dimension_changes_reset_required_membership_epoch() {
         )
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    let first = stream.publication_snapshot(ChunkKey::new(0, 0, 0));
-    assert_eq!(first.publisher_epoch, 1);
-    assert_eq!(first.required_columns, 1);
+    assert_eq!(stream.publisher.epoch, 1);
+    assert_eq!(stream.required_columns().len(), 1);
 
     publish(&mut stream, 3, [0, 64, 0], 128);
-    let repeated = stream.publication_snapshot(ChunkKey::new(0, 0, 0));
-    assert_eq!(repeated.publisher_epoch, 1);
-    assert_eq!(repeated.required_columns, 1);
+    assert_eq!(stream.publisher.epoch, 1);
+    assert_eq!(stream.required_columns().len(), 1);
 
     publish(&mut stream, 4, [16, 64, 0], 128);
-    let moved = stream.publication_snapshot(ChunkKey::new(0, 1, 0));
-    assert_eq!(moved.publisher_epoch, 2);
-    assert_eq!(moved.required_columns, 0);
+    assert_eq!(stream.publisher.epoch, 2);
+    assert!(stream.required_columns().is_empty());
 
     stream
         .submit(
@@ -385,9 +382,8 @@ fn publisher_identity_and_dimension_changes_reset_required_membership_epoch() {
         )
         .unwrap();
     publish(&mut stream, 6, [0, 80, 0], 128);
-    let changed_dimension = stream.publication_snapshot(ChunkKey::new(1, 0, 0));
-    assert_eq!(changed_dimension.publisher_epoch, 3);
-    assert_eq!(changed_dimension.required_columns, 0);
+    assert_eq!(stream.publisher.epoch, 3);
+    assert!(stream.required_columns().is_empty());
 
     let other_session = WorldStream::new(WorldBootstrap {
         local_player_unique_id: 1,
@@ -400,47 +396,8 @@ fn publisher_identity_and_dimension_changes_reset_required_membership_epoch() {
     });
     assert_ne!(
         other_session.authority().actor_session_id(),
-        first.session_generation
+        stream.authority().actor_session_id()
     );
-}
-
-#[test]
-fn required_epoch_reports_stable_only_after_stream_work_drains() {
-    let target = super::ViewCohort::from_publisher(0, [0, 64, 0], 128);
-    let mut stream = WorldStream::new(WorldBootstrap {
-        local_player_unique_id: 1,
-        dimension: 0,
-        local_player_runtime_id: 1,
-        player_position: [0.0; 3],
-        world_spawn_position: [0; 3],
-        air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
-        block_network_ids_are_hashes: false,
-    });
-    stream.publisher.cohort = Some(target);
-    stream.publisher.epoch = 1;
-    stream
-        .publisher
-        .required_columns
-        .insert(ChunkKey::new(0, 0, 0));
-    stream
-        .residency
-        .loaded_columns
-        .insert(ChunkKey::new(0, 0, 0));
-
-    let drained = stream.publication_snapshot(ChunkKey::new(0, 0, 0));
-    assert!(drained.required_cohort_stable);
-
-    stream.requests.transport.insert(
-        1,
-        SubChunkRequestReceipt {
-            owner: stream.terrain_generation(),
-            id: 1,
-            dimension: stream.current_dimension(),
-            members: Arc::from([]),
-        },
-    );
-    let pending = stream.publication_snapshot(ChunkKey::new(0, 0, 0));
-    assert!(!pending.required_cohort_stable);
 }
 
 #[test]
@@ -473,12 +430,7 @@ fn announcements_follow_confirmed_grid_slack_but_not_unbounded_distance() {
         )
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    assert_eq!(
-        stream
-            .publication_snapshot(ChunkKey::new(0, 0, 0))
-            .required_columns,
-        0
-    );
+    assert!(stream.required_columns().is_empty());
 
     stream
         .submit(
@@ -487,12 +439,7 @@ fn announcements_follow_confirmed_grid_slack_but_not_unbounded_distance() {
         )
         .unwrap();
     complete_pending_decode_jobs(&mut stream);
-    assert_eq!(
-        stream
-            .publication_snapshot(ChunkKey::new(0, 0, 0))
-            .required_columns,
-        1
-    );
+    assert_eq!(stream.required_columns().len(), 1);
 }
 
 #[test]

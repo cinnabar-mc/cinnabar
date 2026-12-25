@@ -12,9 +12,7 @@ use std::{
 use bevy::{
     camera::primitives::{Aabb, Frustum},
     math::{Affine3A, Vec3},
-    prelude::{
-        Camera3d, Commands, Component, Entity, Has, Query, Res, ResMut, Resource, Time, With,
-    },
+    prelude::{Camera3d, Commands, Component, Entity, Query, Res, ResMut, Resource, Time, With},
     render::{
         render_resource::{
             BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindGroupLayoutEntry,
@@ -96,9 +94,9 @@ pub(super) enum FarPass {
 
 impl FarPass {
     /// Whether translucent surfaces of a scene in `format` blend encoded colour, as near ones do.
-    fn blends_gamma(format: TextureFormat, msaa: Msaa, enhanced: bool) -> bool {
+    fn blends_gamma(format: TextureFormat, msaa: Msaa) -> bool {
         let hdr = format == render_scene::SCENE_HDR_FORMAT;
-        crate::chunk::transparent::gamma_pass::admitted(hdr, msaa, enhanced)
+        crate::chunk::transparent::gamma_pass::admitted(hdr, msaa)
     }
 }
 
@@ -707,7 +705,7 @@ impl crate::pipeline_warmup::PrewarmPipelines for FarTerrainGpu {
         } else {
             render_scene::SCENE_COLOR_FORMAT
         };
-        let gamma = FarPass::blends_gamma(format, view.msaa, view.enhanced);
+        let gamma = FarPass::blends_gamma(format, view.msaa);
         for pass in [
             FarPass::Steady,
             FarPass::Fading,

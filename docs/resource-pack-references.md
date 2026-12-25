@@ -116,9 +116,7 @@ The host reads `MenuView.global_resources` (`Snapshot.available`, `active`,
 `MenuRuntime::activate(MenuAction::GlobalResources(Action::...))`. Actions include
 Import, Activate, Deactivate, MoveUp, MoveDown, Settings, Subpack, and Apply.
 Indexed commands carry the snapshot revision, so delayed clicks cannot operate
-on a different row. The complete binding module is
-`app/src/ui_runtime/presentation/forms/global_resources.rs`; the section host only
-calls `bind`, `overlay`, `action`, and `slider_actions` through its existing hooks.
+on a different row. `crates/oreui/src/settings/resources.rs` draws the section.
 
 The underlying `GlobalPackLibrary` exposes `available`, `active`, `import`,
 `activate`, `deactivate`, `move_pack`, `select_subpack`, `preview`, and
@@ -130,6 +128,4 @@ unacknowledged selection. This restriction is not asserted as vanilla parity.
 Vanilla declares dotted controller variables such as `$button.remove` and
 `$button.move_left` at `V:ui/settings_sections/general_section.json:1568` and
 `:1607`; their consumers include `V:ui/resource_packs_screen.json:181` and `:2272`.
-The JSON-UI variable lexer now recognizes the dot. Explicit collection defaults
-supply the empty lists' section visibility and counts without fabricating rows;
-the vanilla section and title controls bind these through their collections.
+The JSON-UI variable lexer now recognizes the dot.

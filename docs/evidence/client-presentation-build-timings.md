@@ -58,9 +58,8 @@ build_slot=/private/tmp/claude-501/-Users-hashim-Downloads-cinnabar/30f7cca3-953
 
 The limiter sets three jobs and `CARGO_PROFILE_DEV_DEBUG=0`. Clearing
 `RUSTC_WRAPPER` after entering it disables its default sccache wrapper. Cargo HTML
-reports exclude time waiting for the limiter; the JSON records limiter-inclusive
-wall time separately. No probe is committed and targets are not shared between
-source trees.
+reports exclude time waiting for the limiter. No probe is committed and targets are
+not shared between source trees.
 
 ## Validation
 
@@ -92,9 +91,7 @@ was involved. Gameplay and session implementation files remain unchanged.
 ## Artifacts
 
 The HTML reports, logs, `measure.py` runner and `summarize.py` parser remain in
-`/private/tmp/cinnabar-step5-timings/`. The
-[structured results](client-presentation-build-timings.json) record commands,
-profile settings, compiled units, report hashes and actual exit statuses.
+`/private/tmp/cinnabar-step5-timings/`.
 
 - [Before actor-edit report](/private/tmp/cinnabar-step5-timings/before-edit.html)
 - [After actor-edit report](/private/tmp/cinnabar-step5-timings/after-edit.html)

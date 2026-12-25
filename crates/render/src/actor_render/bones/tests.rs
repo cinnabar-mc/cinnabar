@@ -432,10 +432,7 @@ fn invalid_or_empty_publication_discards_proof_without_partial_draws() {
 }
 
 #[test]
-fn projected_receipts_keep_old_encoded_offsets_until_completion() {
-    use crate::actor::gpu::{ActorDrawSpan, ActorDrawTracker};
-    use render_scene::{ActorDrawFrame, ActorPresentationGate};
-    use std::time::Instant;
+fn a_held_manifest_keeps_its_encoded_offsets_after_a_replacement() {
     let mut cache = BoneResidency::default();
     prepare(&mut cache, &frame(&[(1, 2), (2, 3)]));
     let source = frame(&[(2, 3), (1, 2)]);
@@ -444,51 +441,12 @@ fn projected_receipts_keep_old_encoded_offsets_until_completion() {
         prepared.manifest[0].previous_bone_base,
         source.manifest[0].previous_bone_base
     );
-    let draw = ActorDrawFrame {
-        artwork_identity: [0; 32],
-        skin_revision: 1,
-        geometry_revision: 1,
-        frame_generation: 1,
-        draw_generation: 1,
-        manifest: Arc::clone(&prepared.manifest),
-    };
-    let tracker = ActorDrawTracker::default();
-    let spans = [ActorDrawSpan {
-        material: 0,
-        raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
-        page: 0,
-        first: 0,
-        count: 2,
-        vertex_count: 3,
-    }];
-    let batch = tracker.begin(draw, 7, &spans).unwrap();
-    assert!(!tracker.record_batch(&batch, 8, &spans));
-    assert!(tracker.record_batch(&batch, 7, &spans));
-    let drawn = tracker.take_drawn().unwrap();
-    let gate = ActorPresentationGate::default();
-    let token = gate.try_reserve_callback(drawn).unwrap();
-    assert!(gate.drain().is_empty());
+    let held = prepared.manifest.to_vec();
     let replacement = prepare(&mut cache, &frame(&[(2, 7), (1, 2)]));
     assert!(!Arc::ptr_eq(&replacement.manifest, &prepared.manifest));
     assert_eq!(prepared.manifest[0].bone_count, 3);
     assert_eq!(replacement.manifest[0].bone_count, 7);
-    let now = Instant::now();
-    assert!(gate.publish_reserved(token, now, now));
-    let ack = gate.drain().pop().unwrap();
-    assert_eq!(ack.manifest, prepared.manifest);
-    assert!(ack.is_exact());
-    let stale = gate
-        .try_reserve_callback(ActorDrawFrame {
-            artwork_identity: ack.artwork_identity,
-            skin_revision: ack.skin_revision,
-            geometry_revision: ack.geometry_revision,
-            frame_generation: ack.frame_generation,
-            draw_generation: ack.draw_generation,
-            manifest: ack.manifest,
-        })
-        .unwrap();
-    gate.clear();
-    assert!(!gate.publish_reserved(stale, now, now));
+    assert_eq!(&*prepared.manifest, held);
 }
 
 /// Reads a single matrix from fake GPU bytes without imposing alignment on the byte buffer.

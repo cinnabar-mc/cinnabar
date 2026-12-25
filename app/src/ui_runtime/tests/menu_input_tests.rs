@@ -42,7 +42,7 @@ pub(crate) fn menu_input_app_with(
     .init_resource::<ButtonInput<KeyCode>>()
     .init_resource::<ButtonInput<MouseButton>>()
     .init_resource::<Touches>()
-    .insert_resource(UiPresentationResource(presentation))
+    .insert_resource(UiPresentationResource(Box::new(presentation)))
     .insert_resource(MenuRuntime::new(true, 2, "test".into()))
     .insert_resource(clipboard)
     .add_systems(Update, drive_menu_input);
@@ -466,9 +466,9 @@ fn chat_focus_loss_preserves_draft_and_does_not_open_pause() {
         .init_resource::<MenuClipboard>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player)
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(menu)
         .add_systems(
             Update,

@@ -1,10 +1,7 @@
 use super::{NetworkLocalPlayerState, PackReload, bootstrap_timing, session::NetworkControlEvent};
 use crate::runtime::world::AppWorldState;
 #[cfg(feature = "acceptance")]
-use acceptance::{
-    AcceptanceRun, committed_control::acceptance_surface_anchor,
-    movement_evidence::MovementEvidenceEventKind,
-};
+use acceptance::{AcceptanceRun, committed_control::acceptance_surface_anchor};
 use bevy::{
     log::{debug, info},
     prelude::Mut,
@@ -77,8 +74,6 @@ pub(super) fn apply(
         settings,
         frame,
         interaction,
-        #[cfg(feature = "acceptance")]
-        evidence,
         authority: physics_authority,
         auto_fly,
     } = local_player;
@@ -161,8 +156,6 @@ pub(super) fn apply(
     acknowledgements.clear();
     frame.reset(LocalPlayerFrameReset::Session);
     interaction.invalidate();
-    #[cfg(feature = "acceptance")]
-    evidence.note_event(MovementEvidenceEventKind::Session);
     let mut timings = bootstrap_timing::BootstrapTimings::start();
     info!(
         runtime_id = bootstrap.local_player_runtime_id,
