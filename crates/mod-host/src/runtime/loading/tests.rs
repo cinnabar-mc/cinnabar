@@ -225,6 +225,7 @@ fn stage_world_output(state: &mut State) -> Result<()> {
     state.pulse_use()?.unwrap();
     state.fill_recipe(7)?.unwrap();
     state.request_command("/fixture".into())?.unwrap();
+    state.play_sound("fixture".into(), 1.0, 1.0)?.unwrap();
     state.emit("fixture".into(), vec![1.])?.unwrap();
     state
         .set_actor_tints(vec![presentation::ActorTint {
@@ -259,6 +260,7 @@ fn assert_no_world_output(host: &mut crate::ModHost) {
     assert!(!host.use_pulse_requested());
     assert!(host.take_inventory_requests().is_empty());
     assert!(host.take_commands().is_empty());
+    assert!(host.take_sounds().is_empty());
     assert!(host.take_cues().is_empty());
     assert!(
         host.instance
@@ -289,6 +291,7 @@ fn loading_gap_fences_all_world_producers_for_frames_and_events() {
             movement: true,
             interaction: true,
             inventory: true,
+            audio: true,
             commands: vec!["fixture".into()],
             ..Default::default()
         },

@@ -6,7 +6,7 @@
 
 Explicit local gameplay capabilities; no raw packet access.
 
-**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction` or `commands`; see each function.
+**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `audio`; see each function.
 
 ## Types
 
@@ -475,3 +475,19 @@ request-command: func(command: string) -> result<_, string>;
 ```
 
 Sent as a player command request after frame returns; the command must be granted by name.
+
+<a id="play-sound"></a>
+
+### `play-sound`
+
+```wit
+play-sound: func(name: string, volume: f32, pitch: f32) -> result<_, string>;
+```
+
+Requires `audio`. Requests a non-positional sound once when this frame commits.
+The name must be nonempty, contain only `[a-z0-9._-]` and fit in `MAX_SOUND_NAME_BYTES`.
+Unknown definitions play nothing. Volume ranges from 0 to `MAX_PLAYED_SOUND_VOLUME`
+and pitch from `MIN_PLAYED_SOUND_PITCH` to `MAX_PLAYED_SOUND_PITCH`.
+Every call counts toward `MAX_SOUNDS_PER_FRAME`, including rejected calls. Exceeding
+the limit traps. Mods share `TOTAL_SOUNDS_PER_FRAME` playback slots in round-robin
+order. Excess requests and requests from uncommitted frames are discarded.
