@@ -1070,7 +1070,8 @@ Server packs and featured servers:
 - Incomplete: the matching Gophertunnel transfer change for advertised pack identity and broader
   live acceptance.
 - Provisional: an active global pack with an unencrypted server pack's UUID and version is read in its
-  place. The core still downloads the server's copy, and the retail comparison is missing.
+  place. The core still downloads the server's copy unless an installed one, active or not, also
+  matches its size. The retail comparison is missing.
 
 Java Edition resource packs import through `java-resource-pack`, a Cinnabar feature without a
 vanilla counterpart. Translation holds at most 1 GiB of pixels, an implementation bound.

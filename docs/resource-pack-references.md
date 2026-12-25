@@ -23,9 +23,10 @@ So an active global pack with an unencrypted server pack's UUID and version is r
 place, at the server's position and with the server's subpack. Any other UUID or version stays below
 the server's packs. Differences from vanilla:
 
-- The core still downloads the server's copy unless the sizes match (`core/packcache/installed.go`).
-- Only an active pack stands in, so turning it off restores the server's copy.
-- The server's own copy still supplies the experience marker and entity property defaults.
+- The core uses an installed copy as the server's, active or not, only when its size also matches the
+  offer (`core/packcache/installed.go`). Otherwise it uses the server's download.
+- An installed copy of any other size stands in only while it is active.
+- The server's copy still supplies the experience marker and entity property defaults.
 
 Unverified on the retail client: an edited imported copy on a server that requires its packs, and
 a plain copy of an encrypted pack, for which Cinnabar keeps the server's.
