@@ -484,11 +484,59 @@ fn corrections_keep_a_sprint_the_server_stopped_while_waiting() {
     assert_eq!(context.input.server_sprinting, Some(false));
     for _ in 0..2 {
         let waited = tick(&mut physics, (input, context), &world).unwrap();
-        assert!(waited.processed.sprinting);
+        assert!(!waited.processed.sprinting);
         context.input.server_sprinting = None;
     }
     assert!(!physics.modes.sprinting());
     assert_correction_keeps_posture(&mut physics, 105, &world);
+}
+
+/// A sprint stop stamped before the terrain went missing also ends the sprint held since, so
+/// neither a replayed waiting tick nor a later one reports a new start.
+#[test]
+fn a_sprint_stop_stamped_before_the_wait_ends_the_held_sprint() {
+    let world = Ground::default();
+    let mut physics = LocalPhysicsController::default();
+    physics.reanchor_network_position([0.5, PLAYER_NETWORK_OFFSET, 0.5], 100, true);
+    let (mut input, mut context) = walking(0.0);
+    input.sprinting = true;
+    context.input.sprint_down = true;
+    for _ in 0..5 {
+        tick(&mut physics, (input, context), &world).unwrap();
+    }
+    world.missing.set(true);
+    for _ in 0..3 {
+        let waited = tick(&mut physics, (input, context), &world).unwrap();
+        assert!(waited.processed.sprinting);
+    }
+    let stopped = client_world::MovementFlagUpdate {
+        sprinting: Some(false),
+        ..Default::default()
+    };
+    assert_eq!(physics.apply_server_movement_flags(103, stopped), Some(103));
+    world.missing.set(false);
+    physics.replay_retained_from(103, &world).unwrap();
+    world.missing.set(true);
+    tick(&mut physics, (input, context), &world).unwrap();
+    world.missing.set(false);
+    tick(&mut physics, (input, context), &world).unwrap();
+    let start = PlayerInputFlags::START_SPRINTING.bits();
+    let edges = start | PlayerInputFlags::STOP_SPRINTING.bits();
+    for (completed, sprinting, edge) in [
+        (104, false, 0),
+        (105, false, 0),
+        (106, false, 0),
+        (107, false, 0),
+        (108, false, 0),
+        (109, false, 0),
+        (110, true, start),
+    ] {
+        let previous = physics.sample_at(completed - 1).unwrap().into();
+        let sample = physics.sample_at(completed).unwrap();
+        assert_eq!(sample.processed.sprinting, sprinting, "tick {completed}");
+        let flags = encoding::input_flags(sample, previous);
+        assert_eq!(flags.bits() & edges, edge, "tick {completed}");
+    }
 }
 
 /// A server move's ease and the turn it brings wait for terrain, live and in a replay.

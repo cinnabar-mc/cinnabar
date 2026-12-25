@@ -165,6 +165,107 @@ fn respawning_without_terrain_sends_none_of_the_controls_held_at_death() {
     }
 }
 
+/// A server sprint stop outlives a terrain wait, whether it comes before the teleport or during
+/// the wait, live or stamped. With terrain back, the held sprint key sends a new start, and
+/// forward alone does not sprint.
+#[test]
+fn a_server_sprint_stop_outlives_a_terrain_wait() {
+    let start = PlayerInputFlags::START_SPRINTING.bits();
+    let edges = start | PlayerInputFlags::STOP_SPRINTING.bits();
+    let key = semantic_input::ActionPhase {
+        held: true,
+        ..Default::default()
+    };
+    let stop = client_world::MovementFlagUpdate {
+        sprinting: Some(false),
+        ..Default::default()
+    };
+    for sprint in [key, Default::default()] {
+        for (before_teleport, stamped) in [(true, false), (false, false), (false, true)] {
+            let case = format!(
+                "key {}, before teleport {before_teleport}, stamped {stamped}",
+                sprint.held
+            );
+            let world = DeferredCollisionWorld::default();
+            world.set_available();
+            let (mut physics, mut ticker) = walked_physics(0);
+            let mut locals = super::LocomotionState::default();
+            let mut speed = super::LocalMovementSpeedAuthority::default();
+            let mut effects = super::LocalMovementEffectTimeline::default();
+            // Returns the newest tick's sprint and the sprint edges its packet carries.
+            let mut advance = |sprint: semantic_input::ActionPhase,
+                               physics: &mut LocalPhysicsController,
+                               ticker: &mut MovementTicker| {
+                assert!(locals.advance(
+                    speed_frame(sprint),
+                    physics,
+                    ticker,
+                    &mut effects,
+                    &mut speed,
+                    &world,
+                ));
+                let sprinting = physics
+                    .latest_sneak_sprint()
+                    .map(|(_, sprinting)| sprinting);
+                let packets = ticker.pending_snapshots();
+                (
+                    sprinting,
+                    packets.last().map(|packet| packet.flags.bits() & edges),
+                )
+            };
+            let started = advance(key, &mut physics, &mut ticker);
+            assert_eq!(started, (Some(true), Some(start)), "{case}");
+            let running = advance(sprint, &mut physics, &mut ticker);
+            assert_eq!(running, (Some(true), Some(0)), "{case}");
+            if before_teleport {
+                assert_eq!(physics.apply_server_movement_flags(0, stop), None);
+            }
+
+            world.available.set(false);
+            let tick = ticker.completed_tick();
+            reconcile_candidate_physics_correction(
+                &mut ticker,
+                &mut physics,
+                [32.5, 2.620_01, 32.5],
+                tick,
+                false,
+                PhysicsCorrectionMode::Snap,
+                &world,
+            )
+            .unwrap();
+            // The first frame after a snap runs no tick.
+            advance(sprint, &mut physics, &mut ticker);
+            for _ in 0..2 {
+                let waited = advance(sprint, &mut physics, &mut ticker);
+                assert_eq!(waited, (Some(!before_teleport), Some(0)), "{case}");
+            }
+            if !before_teleport {
+                let stamp = stamped.then(|| ticker.completed_tick() - 1);
+                let rewind = physics.apply_server_movement_flags(stamp.unwrap_or(0), stop);
+                assert_eq!(rewind, stamp, "{case}");
+                if let Some(tick) = rewind {
+                    reconcile_timeline_rewind(&mut ticker, &mut physics, tick, &world).unwrap();
+                }
+            }
+            for _ in 0..2 {
+                let waited = advance(sprint, &mut physics, &mut ticker);
+                assert_eq!(waited, (Some(false), Some(0)), "{case}");
+                let synced = physics.prediction_sync_flags().sprinting;
+                assert_eq!(synced, Some(false), "{case}");
+            }
+
+            world.set_available();
+            let resumed = advance(sprint, &mut physics, &mut ticker);
+            let expected = if sprint.held {
+                (Some(true), Some(start))
+            } else {
+                (Some(false), Some(0))
+            };
+            assert_eq!(resumed, expected, "{case}");
+        }
+    }
+}
+
 #[test]
 fn gameplay_frame_applies_local_sprint_modifier_once() {
     let (mut physics, mut ticker) = walked_physics(0);

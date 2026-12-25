@@ -5,6 +5,7 @@
 //! The processed controls, the analogue stick and the camera orientation stay as the last
 //! simulated tick left them, while the raw buttons, raw stick, head and aim keep following the
 //! device. The jump delay and a teleport's skipped travel wait for the first tick with terrain.
+//! The sprint flag is held too, but follows the server's writes and corrections meanwhile.
 
 use super::*;
 
@@ -59,6 +60,15 @@ impl HeldControls {
 }
 
 impl LocalPhysicsController {
+    /// Replaces the held sprint flag after a server write or a replay changed the live one.
+    pub(super) fn hold_sprinting(&mut self, sprinting: bool) {
+        if let Some(held) = &mut self.held_controls {
+            held.input.sprinting = sprinting;
+            held.sample.sprinting = sprinting;
+            held.sample.processed.sprinting = sprinting;
+        }
+    }
+
     /// Keeps `sample`, whose controls are neutral, for ticks that still miss their terrain.
     pub(super) fn hold_neutral_controls(&mut self, sample: PhysicsMovementSample) {
         // Collision authority belongs to the body, so it outlives the controls.

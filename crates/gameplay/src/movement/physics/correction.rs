@@ -537,13 +537,13 @@ impl LocalPhysicsController {
             let frame = controller_frames
                 .iter()
                 .find(|frame| frame.tick == result.tick);
-            // A tick without terrain still reports the controls and pose it held live, whatever
-            // the server has set since.
+            retained.sprinting = frame_input.sprinting;
+            retained.processed.sprinting = frame_input.sprinting;
+            // A tick without terrain still reports the other controls and the pose it held live,
+            // whatever the server has set since.
             if !frame_input.terrain_wait {
                 retained.sneaking = frame_input.sneaking;
-                retained.sprinting = frame_input.sprinting;
                 retained.processed.sneaking = frame_input.sneaking;
-                retained.processed.sprinting = frame_input.sprinting;
                 retained.processed.mode = frame_input.mode;
                 retained.processed.pose_flags = frame.map(|frame| frame.modes.pose_flags());
                 retained.processed.spin_started = frame_input.riptide.is_some()
@@ -613,6 +613,9 @@ impl LocalPhysicsController {
         }
         self.modes = modes;
         self.settle_rewound_sprint(prior_sprinting);
+        if replay.replayed_ticks != 0 {
+            self.hold_sprinting(self.modes.sprinting());
+        }
         if !keep_live_flags && let Some(using) = replayed_using {
             self.adopt_replayed_using_item(using);
         }

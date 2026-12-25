@@ -386,8 +386,9 @@ Movement and collision:
 - Waiting for late chunks, incomplete: a correction holds the waiting ticks already recorded instead
   of checking their chunks again, and any unloaded chunk a tick queries starts a wait, not only the
   player's own column. An earlier revision matched a 1.26.70 recording of teleports by phase.
-  Unverified: this revision's packets byte for byte, dimension changes, corrections around a wait,
-  and flying, gliding, swimming, riding, respawning or walking into missing chunks.
+  Unverified: this revision's packets byte for byte, dimension changes, corrections or server
+  flag writes around a wait, and flying, gliding, swimming, riding, respawning or walking into
+  missing chunks.
 - Auto-steps ignore ceilings above the starting head along the path. A retail packet comparison is
   outstanding.
 - Ejection and pushes out of overlapped blocks: only a teleport into one block has a retail packet

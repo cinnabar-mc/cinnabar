@@ -88,7 +88,7 @@ impl ControllerFrame {
 
     /// Re-evaluates pose, jump edges and ride placement from the corrected pre-tick state,
     /// stepping the ease this frame retained or, without one, `movement_lerp`. A tick without
-    /// terrain keeps its input and steps nothing.
+    /// terrain keeps its input, apart from the replayed sprint flag, and steps nothing.
     pub(super) fn prepare(
         &mut self,
         modes: &mut ModeTracker,
@@ -116,6 +116,7 @@ impl ControllerFrame {
         }
         if input.terrain_wait {
             // The live tick held its controls and its ease, and kept the server's posture.
+            input.sprinting = modes.sprinting();
             self.grounded_before_tick = state.on_ground;
             self.record_entry(state, modes, input);
             return Ok(());
