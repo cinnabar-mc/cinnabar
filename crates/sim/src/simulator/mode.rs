@@ -6,6 +6,8 @@ use crate::{Aabb, CollisionWorld, PLAYER_HEIGHT, PLAYER_WIDTH, Vec3, WorldQueryE
 const SNEAK_HEIGHT: f64 = 1.49_f32 as f64;
 /// First base game version whose sneaking pose lowers the collision box.
 pub const SNEAKING_HEIGHT_CHANGE_VERSION: [u16; 3] = [1, 20, 10];
+/// First base game version that crawls through gaps too low to sneak in.
+const LOW_SPACE_CRAWL_VERSION: [u16; 3] = [1, 20, 20];
 /// Vanilla's horizontal pose uses collision width as height.
 const LOW_POSE_HEIGHT: f64 = PLAYER_WIDTH;
 /// Vanilla's bounding-box input update shrinks all probe faces by this inset.
@@ -66,12 +68,12 @@ impl SneakProfile {
 }
 
 impl MovementMode {
-    /// Collision height of this pose; sneaking only changes walking, by `profile`.
+    /// Collision height of this pose; sneaking lowers the upright poses, by `profile`.
     #[must_use]
     pub fn hitbox_height(self, sneaking: bool, profile: SneakProfile) -> f64 {
         match self {
             Self::Swimming | Self::Crawling | Self::Gliding => LOW_POSE_HEIGHT,
-            Self::Walking if sneaking => profile.height(),
+            Self::Walking | Self::Flying if sneaking => profile.height(),
             Self::Walking | Self::Flying | Self::Riding => PLAYER_HEIGHT,
         }
     }
@@ -80,6 +82,13 @@ impl MovementMode {
     pub const fn is_walking(self) -> bool {
         matches!(self, Self::Walking)
     }
+}
+
+/// Whether a level crawls through gaps too low to sneak in. `None` is compatible with every
+/// version and therefore crawls.
+#[must_use]
+pub fn crawls_in_low_spaces(base_game_version: Option<[u16; 3]>) -> bool {
+    base_game_version.is_none_or(|version| version >= LOW_SPACE_CRAWL_VERSION)
 }
 
 /// Whether the player box for `mode` fits at `feet` without touching a solid.
@@ -103,7 +112,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn low_poses_share_one_height_and_sneak_only_shrinks_walking() {
+    fn low_poses_share_one_height_and_sneaking_lowers_the_upright_poses() {
         let current = SneakProfile::Current;
         assert_eq!(
             MovementMode::Swimming.hitbox_height(false, current),
@@ -127,7 +136,7 @@ mod tests {
         );
         assert_eq!(
             MovementMode::Flying.hitbox_height(true, current),
-            PLAYER_HEIGHT
+            f64::from(1.49_f32)
         );
     }
 

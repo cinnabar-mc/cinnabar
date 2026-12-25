@@ -94,12 +94,12 @@ fn newer_inline_chunk_is_validated_after_fifo_blocked_publisher_update_commits()
         .unwrap();
     stream.submit(3, inline_air_event(100)).unwrap();
 
-    assert_eq!(stream.pending_decode.len(), 2);
+    assert_eq!(stream.decode.pending_decode.len(), 2);
     complete_pending_decode_jobs(&mut stream);
 
     let key = SubChunkKey::new(0, 100, -4, 0);
     assert_eq!(stream.publisher.center, Some([1_600, 64, 0]));
-    assert!(stream.resident.contains(&key) || stream.known_air.contains(&key));
+    assert!(stream.residency.resident.contains(&key) || stream.residency.known_air.contains(&key));
 }
 
 #[test]
@@ -142,14 +142,12 @@ fn equal_loaded_count_with_missing_target_and_source_replacement_is_not_exact() 
     stream.publisher.required_columns = target_columns.clone();
     let missing = *target_columns.last().unwrap();
     let source = ChunkKey::new(0, 0, 0);
-    stream.loaded_columns.insert(source);
-    stream.capture_source_columns();
-    stream.loaded_columns = target_columns
+    stream.residency.loaded_columns = target_columns
         .iter()
         .copied()
         .filter(|column| *column != missing)
         .collect();
-    stream.loaded_columns.insert(source);
+    stream.residency.loaded_columns.insert(source);
 
     let status = stream.cohort_status(target);
 
@@ -157,11 +155,10 @@ fn equal_loaded_count_with_missing_target_and_source_replacement_is_not_exact() 
     assert_eq!(status.loaded_target, 4);
     assert_eq!(status.missing_target, 1);
     assert_eq!(status.foreign_loaded, 1);
-    assert_eq!(status.source_leftover, 1);
     assert!(!status.is_exact());
 
-    stream.loaded_columns.remove(&source);
-    stream.loaded_columns.insert(missing);
+    stream.residency.loaded_columns.remove(&source);
+    stream.residency.loaded_columns.insert(missing);
 
     assert!(stream.cohort_status(target).is_exact());
 }

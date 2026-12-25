@@ -1,11 +1,14 @@
 //! Prepared packet mods belong to new network sessions, never the frame callback host.
 
 use super::registration::{Entry, RegisteredHost, Retired, Watcher};
+use crate::runtime::network::session::packet_capture_choice;
 use bevy::prelude::*;
 use client_extensions::modding::packet_relay::{PacketModLoader, PacketModSelection};
+use launcher::menu::settings_options::{SETTINGS_FILE, SettingsOptions};
 use mod_host::packet_mod::CompiledPacketMod;
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -50,6 +53,33 @@ pub(crate) fn from_environment() -> PacketMods {
     mods
 }
 
+/// Withholds the blob cache from sessions that record their packets or run with
+/// [`client_session::markers::DISABLE_CHUNK_CACHE`], so servers send complete chunks.
+pub(crate) fn complete_chunk_cache(
+    cache: &client_runtime::blob_cache::ClientBlobCacheOwner,
+    record_setting: bool,
+) -> client_runtime::blob_cache::ClientBlobCacheOwner {
+    complete_chunk_cache_for(
+        cache,
+        std::env::var_os(client_session::markers::PACKET_CAPTURE).as_deref(),
+        std::env::var_os(client_session::markers::DISABLE_CHUNK_CACHE).as_deref(),
+        record_setting,
+    )
+}
+
+/// [`complete_chunk_cache`] for given variable values.
+pub(crate) fn complete_chunk_cache_for(
+    cache: &client_runtime::blob_cache::ClientBlobCacheOwner,
+    capture: Option<&OsStr>,
+    disable: Option<&OsStr>,
+    record_setting: bool,
+) -> client_runtime::blob_cache::ClientBlobCacheOwner {
+    let capturing = packet_capture_choice(capture, record_setting).on;
+    cache.for_session(client_session::connection::allows_chunk_cache(
+        disable, capturing,
+    ))
+}
+
 impl PacketMods {
     /// Captures the cache mode for enabled registration and developer-selected packet authority.
     pub(crate) fn connection_cache(
@@ -70,14 +100,16 @@ impl PacketMods {
         cache: &client_runtime::blob_cache::ClientBlobCacheOwner,
         config: &Path,
     ) -> client_runtime::blob_cache::ClientBlobCacheOwner {
-        Self::connection_cache(
+        let cache = Self::connection_cache(
             cache,
             Some(self),
             super::registration::selection::registered(config)
                 .into_iter()
                 .filter(|registered| registered.entry.enabled)
                 .map(|registered| registered.entry.grants),
-        )
+        );
+        let settings = SettingsOptions::load(&config.join(SETTINGS_FILE));
+        complete_chunk_cache(&cache, settings.record_network_session())
     }
 
     /// Whether snapshot construction is needed for this live packet session.

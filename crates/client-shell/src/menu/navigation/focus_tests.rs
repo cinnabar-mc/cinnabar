@@ -56,7 +56,7 @@ fn fixture_with(presentation: UiPresentationRuntime) -> (App, Entity) {
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_menu_input);
     let window = app
         .world_mut()
@@ -97,7 +97,7 @@ fn keyboard_back_restores_the_visible_home_control() {
         let action = MenuAction::Navigate(screen);
         {
             let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-            menu.input_mode = MenuInputMode::Keyboard;
+            menu.nav.input_mode = MenuInputMode::Keyboard;
             menu.focus_pointer(action);
         }
         key(&mut app, window, KeyCode::Enter);
@@ -126,7 +126,7 @@ fn gamepad_back_restores_home_without_changing_pointer_outline_admission() {
     let action = MenuAction::Navigate(MenuScreen::Settings);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Mouse;
+        menu.nav.input_mode = MenuInputMode::Mouse;
         menu.activate(action);
     }
     draw(&mut app);
@@ -140,7 +140,7 @@ fn gamepad_back_restores_home_without_changing_pointer_outline_admission() {
     let pad = app.world_mut().spawn(Gamepad::default()).id();
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Gamepad;
+        menu.nav.input_mode = MenuInputMode::Gamepad;
         menu.focus_pointer(action);
     }
     app.world_mut()
@@ -180,17 +180,17 @@ fn gamepad_back_restores_home_without_changing_pointer_outline_admission() {
 fn profile_return_preserves_available_focus_and_falls_back_when_removed() {
     for available in [true, false] {
         let mut menu = MenuRuntime::new(true, 2, "BugTest".into());
-        menu.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);
-        menu.feeds.profile.loaded = true;
-        menu.feeds.profile.avatar_loaded = true;
-        menu.feeds.profile.featured_screenshot_loaded = true;
+        menu.account.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);
+        menu.catalog.feeds.profile.loaded = true;
+        menu.catalog.feeds.profile.avatar_loaded = true;
+        menu.catalog.feeds.profile.featured_screenshot_loaded = true;
         menu.activate(MenuAction::Navigate(MenuScreen::Profile));
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         let action = MenuAction::Navigate(MenuScreen::DressingRoom);
         menu.focus_pointer(action);
         menu.activate_focused();
         assert_eq!(menu.screen(), MenuScreen::DressingRoom);
-        menu.feeds.profile.loaded = available;
+        menu.catalog.feeds.profile.loaded = available;
         menu.activate(MenuAction::AddBack);
         assert_eq!(menu.screen(), MenuScreen::Profile);
         assert_eq!(
@@ -212,7 +212,7 @@ fn first_settings_entry_keeps_its_painted_entry_focus() {
     };
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.focus_pointer(MenuAction::Navigate(MenuScreen::Settings));
     }
     key(&mut app, window, KeyCode::Enter);
@@ -235,7 +235,7 @@ fn changed_account_controls_and_modal_ownership_keep_focus_available() {
     };
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.focus_pointer(MenuAction::StartSignIn);
     }
     assert_eq!(
@@ -245,7 +245,7 @@ fn changed_account_controls_and_modal_ownership_keep_focus_available() {
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
         menu.enter(MenuScreen::Settings);
-        menu.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);
+        menu.account.control_auth = Some(launcher::menu::auth::AuthState::Authenticated);
     }
     draw(&mut app);
     key(&mut app, window, KeyCode::Escape);
@@ -391,15 +391,15 @@ fn borrowed_popup_ownership_matches_the_presented_prompt() {
         for requested in [false, true] {
             for context in 0..7 {
                 let mut menu = MenuRuntime::new(true, 2, "BugTest".into());
-                menu.control_auth = Some(auth.clone());
-                menu.sign_in_requested = requested;
+                menu.account.control_auth = Some(auth.clone());
+                menu.account.sign_in_requested = requested;
                 match context {
-                    1 => menu.dialog = Some(MenuDialog::Exit),
-                    2 => menu.dialog = Some(MenuDialog::Accounts),
-                    3 => menu.session.connecting = true,
-                    4 => menu.disconnect_message = Some("Disconnected".into()),
+                    1 => menu.nav.dialog = Some(MenuDialog::Exit),
+                    2 => menu.nav.dialog = Some(MenuDialog::Accounts),
+                    3 => menu.play.session.connecting = true,
+                    4 => menu.play.disconnect_message = Some("Disconnected".into()),
                     5 => menu.push_join_request(1, "Placeholder".into(), std::time::Duration::ZERO),
-                    6 => menu.presentation_accounts = true,
+                    6 => menu.account.presentation_accounts = true,
                     _ => {}
                 }
                 assert_eq!(
@@ -407,103 +407,14 @@ fn borrowed_popup_ownership_matches_the_presented_prompt() {
                     menu.view().popup_open(),
                     "auth={auth:?}, requested={requested}, context={context}"
                 );
+                assert_eq!(
+                    menu.input_owner(),
+                    menu.view().input_owner(),
+                    "auth={auth:?}, requested={requested}, context={context}"
+                );
             }
         }
     }
-}
-
-/// Paints an event with an original badge and keeps its temporary image alive.
-fn event_fixture(test: &str) -> Option<(App, Entity, tempfile::TempDir)> {
-    let (mut app, window) = fixture(test)?;
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("badge.png");
-    image::RgbaImage::from_pixel(4, 4, image::Rgba([80, 220, 70, 255]))
-        .save(&path)
-        .unwrap();
-    let badge = path.to_string_lossy().into_owned();
-    app.world_mut()
-        .resource_mut::<MenuRuntime>()
-        .feeds
-        .home
-        .live_event = Some(launcher::menu::LiveEventCard {
-        button_text: "Live event".into(),
-        badge_path: badge.clone(),
-        ..Default::default()
-    });
-    {
-        let mut presentation = app.world_mut().resource_mut::<UiPresentationResource>();
-        presentation.sync_menu_artwork(vec![(badge, 512)]);
-        presentation.finish_menu_artwork();
-    }
-    draw(&mut app);
-    draw(&mut app);
-    assert_eq!(
-        app.world()
-            .resource::<UiPresentationResource>()
-            .visible_menu_actions()
-            .filter(|action| *action == MenuAction::OpenLiveEvent)
-            .count(),
-        2,
-        "fixture must paint both event link and loaded badge"
-    );
-    Some((app, window, directory))
-}
-
-#[test]
-fn a_loaded_event_badge_does_not_trap_keyboard_navigation() {
-    let Some((mut app, window, _badge)) =
-        event_fixture("a_loaded_event_badge_does_not_trap_keyboard_navigation")
-    else {
-        return;
-    };
-    {
-        let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
-        menu.focus_pointer(MenuAction::OpenLiveEvent);
-    }
-    key(&mut app, window, KeyCode::Tab);
-    let selected = app.world().resource::<MenuRuntime>().view().focused_action;
-    assert_ne!(selected, Some(MenuAction::OpenLiveEvent));
-    assert!(
-        app.world()
-            .resource::<UiPresentationResource>()
-            .visible_menu_actions()
-            .any(|action| Some(action) == selected)
-    );
-}
-
-#[test]
-fn a_loaded_event_badge_does_not_trap_gamepad_navigation() {
-    let Some((mut app, _, _badge)) =
-        event_fixture("a_loaded_event_badge_does_not_trap_gamepad_navigation")
-    else {
-        return;
-    };
-    app.world_mut()
-        .resource_mut::<MenuRuntime>()
-        .focus_pointer(MenuAction::OpenLiveEvent);
-    let pad = app.world_mut().spawn(Gamepad::default()).id();
-    app.world_mut()
-        .get_mut::<Gamepad>(pad)
-        .unwrap()
-        .digital_mut()
-        .press(GamepadButton::DPadDown);
-    app.update();
-    app.world_mut()
-        .get_mut::<Gamepad>(pad)
-        .unwrap()
-        .digital_mut()
-        .clear();
-    draw(&mut app);
-    let view = app.world().resource::<MenuRuntime>().view();
-    assert_ne!(view.focused_action, Some(MenuAction::OpenLiveEvent));
-    assert!(view.navigation_focus_visible && view.gamepad_input);
-    assert!(
-        app.world()
-            .resource::<UiPresentationResource>()
-            .visible_menu_actions()
-            .any(|action| Some(action) == view.focused_action)
-    );
 }
 
 #[test]
@@ -517,19 +428,21 @@ fn arrow_down_from_add_server_walks_the_server_list_and_stops_at_its_end() {
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
         for index in 0..SAVED {
-            menu.servers.push(launcher::menu::view::SavedServer {
-                name: format!("Server {index}"),
-                address: format!("127.0.0.{index}:19132"),
-                favorite: false,
-                last_joined_unix: 0,
-            });
+            menu.catalog
+                .servers
+                .push(launcher::menu::view::SavedServer {
+                    name: format!("Server {index}"),
+                    address: format!("127.0.0.{index}:19132"),
+                    favorite: false,
+                    last_joined_unix: 0,
+                });
         }
         menu.activate(MenuAction::Navigate(MenuScreen::Servers));
     }
     draw(&mut app);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.focus_pointer(MenuAction::PlayAddServer);
         assert_eq!(menu.view().focused_action, Some(MenuAction::PlayAddServer));
     }
@@ -570,12 +483,14 @@ fn server_focus_moves_through_the_pin_to_play_and_back() {
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
         for index in 0..6 {
-            menu.servers.push(launcher::menu::view::SavedServer {
-                name: format!("Server {index}"),
-                address: format!("127.0.0.{index}:19132"),
-                favorite: false,
-                last_joined_unix: 0,
-            });
+            menu.catalog
+                .servers
+                .push(launcher::menu::view::SavedServer {
+                    name: format!("Server {index}"),
+                    address: format!("127.0.0.{index}:19132"),
+                    favorite: false,
+                    last_joined_unix: 0,
+                });
         }
         menu.activate(MenuAction::Navigate(MenuScreen::Servers));
         menu.activate(MenuAction::SelectSaved(3));
@@ -583,7 +498,7 @@ fn server_focus_moves_through_the_pin_to_play_and_back() {
     draw(&mut app);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.focus_pointer(MenuAction::SelectSaved(3));
     }
     let focused = |app: &App| app.world().resource::<MenuRuntime>().view().focused_action;
@@ -603,7 +518,7 @@ fn server_focus_moves_through_the_pin_to_play_and_back() {
         key(&mut app, window, input);
         assert_eq!(focused(&app), Some(expected), "after {input:?}");
     }
-    assert!(app.world().resource::<MenuRuntime>().servers[3].favorite);
+    assert!(app.world().resource::<MenuRuntime>().catalog.servers[3].favorite);
 }
 
 #[test]
@@ -620,7 +535,7 @@ fn left_and_right_cross_the_play_tabs_and_up_from_the_list_reaches_them() {
     draw(&mut app);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.focus_pointer(MenuAction::Navigate(MenuScreen::Servers));
     }
     let focused = |app: &App| app.world().resource::<MenuRuntime>().view().focused_action;
@@ -686,7 +601,7 @@ fn down_from_play_reads_each_part_of_the_details() {
     let address = "featured.test:19132".to_owned();
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.featured = vec![launcher::menu::MenuServerCard {
+        menu.catalog.featured = vec![launcher::menu::MenuServerCard {
             name: "Featured".into(),
             address: address.clone(),
             caption: String::new(),
@@ -694,7 +609,7 @@ fn down_from_play_reads_each_part_of_the_details() {
             icon: None,
         }]
         .into();
-        menu.feeds.details.insert(
+        menu.catalog.feeds.details.insert(
             address,
             launcher::menu::view::ServerDetails {
                 description: "A server.".into(),
@@ -709,7 +624,7 @@ fn down_from_play_reads_each_part_of_the_details() {
                 ..Default::default()
             },
         );
-        menu.feeds.selected_featured = Some(0);
+        menu.catalog.feeds.selected_featured = Some(0);
         menu.activate(MenuAction::Navigate(MenuScreen::Servers));
     }
     draw(&mut app);
@@ -721,7 +636,7 @@ fn down_from_play_reads_each_part_of_the_details() {
         .expect("the details draw a Play button");
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.focus_pointer(play);
     }
     use launcher::menu::view::ServerDetailPart::{Activity, Description, News};
@@ -766,7 +681,7 @@ fn up_and_down_move_between_worlds_and_right_reaches_edit() {
     draw(&mut app);
     {
         let mut menu = app.world_mut().resource_mut::<MenuRuntime>();
-        menu.input_mode = MenuInputMode::Keyboard;
+        menu.nav.input_mode = MenuInputMode::Keyboard;
         menu.focus_pointer(MenuAction::PlayLocalWorld(0));
     }
     let focused = |app: &App| app.world().resource::<MenuRuntime>().view().focused_action;

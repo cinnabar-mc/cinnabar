@@ -159,11 +159,11 @@ fn world() -> World {
     );
     let scene =
         ActorRenderScene::with_runtime_entity_assets_and_equipment(&entities, &geometries).unwrap();
-    let mut client = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client = session_world::ClientWorld::new_with_entity_assets(
         Arc::new(assets::RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
-    client.stream = Some(stream);
+    client.set_stream(stream);
     let mut world = super::actor_frame_allocations::actor_frame_world(
         client,
         scene,

@@ -69,7 +69,7 @@ and supported. Treatment toggles are true only when the service's treatment list
 | Dressing Room | classic skin selector | Owner-approved custom layout | OreUI character preview and skin cards; installed starter skins and imported PNGs |
 | Disconnected | `/disconnected` | JSON-UI unless treatment toggle 0x42 (default off) | `disconnect_screen.json` |
 | Send invites | invite screen | JSON-UI (dev override only) | not built |
-| Inventory, trade, containers | `/gameplay/inventory` ... | JSON-UI (dev option only) | Java-styled path (owner exception) |
+| Inventory, trade, containers | `/gameplay/inventory` ... | JSON-UI (dev option only) | JSON-UI container screens |
 | Profile, inbox, message, friends drawer, add friend, screenshots, storage, report | various | **OreUI-only** (no JSON-UI switch) | OreUI for profile, inbox, friends drawer |
 | Achievements | `/achievements` | OreUI, needs Xbox Live | not built |
 

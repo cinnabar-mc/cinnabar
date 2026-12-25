@@ -1,7 +1,7 @@
 //! Coalesced private core control, off the frame thread and independent of UI focus.
 use super::ModRuntime;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::*;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use crossbeam_channel::{Sender, bounded};
@@ -188,7 +188,7 @@ fn requested(extension: Option<&ModRuntime>, world_active: bool) -> u32 {
 }
 pub(super) fn publish_packet_delay(
     extension: Option<Res<ModRuntime>>,
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
     network: Option<Res<NetworkHandle<PackApplication>>>,
     ui: Option<Res<UiRuntimeResource>>,
     mut snapshot: ResMut<RealPositionSnapshot>,

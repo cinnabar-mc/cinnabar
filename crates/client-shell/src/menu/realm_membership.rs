@@ -40,15 +40,16 @@ impl MenuRuntime {
                 return;
             }
             self.enter(MenuScreen::Social);
-            self.realm_membership.ticket = self.realm_membership.ticket.wrapping_add(1);
-            self.realm_membership.code.clear();
-            self.realm_membership.account_generation = None;
-            self.realm_membership.state = Some(State::default());
-            self.focused = 0;
+            self.catalog.realm_membership.ticket =
+                self.catalog.realm_membership.ticket.wrapping_add(1);
+            self.catalog.realm_membership.code.clear();
+            self.catalog.realm_membership.account_generation = None;
+            self.catalog.realm_membership.state = Some(State::default());
+            self.nav.focused = 0;
             self.focus_field(MenuField::RealmCode);
             return;
         }
-        let Some(state) = self.realm_membership.state.as_mut() else {
+        let Some(state) = self.catalog.realm_membership.state.as_mut() else {
             return;
         };
         match action {
@@ -61,16 +62,17 @@ impl MenuRuntime {
             Action::Verify | Action::Accept => {
                 let accept = action == Action::Accept;
                 if state.begin(accept) {
-                    self.realm_membership.ticket = self.realm_membership.ticket.wrapping_add(1);
-                    self.realm_membership.request = Some(accept);
-                    self.field = None;
-                    self.focused = 0;
+                    self.catalog.realm_membership.ticket =
+                        self.catalog.realm_membership.ticket.wrapping_add(1);
+                    self.catalog.realm_membership.request = Some(accept);
+                    self.text.field = None;
+                    self.nav.focused = 0;
                 }
             }
             Action::Back if state.can_back() => {
                 use launcher::menu::realm_membership::Stage;
                 if state.stage == Stage::Confirm {
-                    state.code = self.realm_membership.code.as_str().to_owned();
+                    state.code = self.catalog.realm_membership.code.as_str().to_owned();
                     state.stage = Stage::Code;
                     state.realm = None;
                     state.error = None;
@@ -83,6 +85,7 @@ impl MenuRuntime {
                 let target = state.realm.as_ref().map(|realm| realm.target.clone());
                 self.close_realm_membership();
                 if let Some(index) = self
+                    .catalog
                     .realms
                     .iter()
                     .position(|realm| Some(&realm.target) == target.as_ref())
@@ -96,13 +99,14 @@ impl MenuRuntime {
 
     /// Retires pending previews on navigation or account changes.
     pub(super) fn close_realm_membership(&mut self) {
-        if self.realm_membership.state.take().is_some() {
-            self.realm_membership.ticket = self.realm_membership.ticket.wrapping_add(1);
-            self.realm_membership.request = None;
-            self.realm_membership.cancel = true;
-            self.realm_membership.account_generation = None;
-            self.field = None;
-            self.focused = 0;
+        if self.catalog.realm_membership.state.take().is_some() {
+            self.catalog.realm_membership.ticket =
+                self.catalog.realm_membership.ticket.wrapping_add(1);
+            self.catalog.realm_membership.request = None;
+            self.catalog.realm_membership.cancel = true;
+            self.catalog.realm_membership.account_generation = None;
+            self.text.field = None;
+            self.nav.focused = 0;
         }
     }
 
@@ -111,6 +115,7 @@ impl MenuRuntime {
         let generation = control.account_generation();
         if self.current_auth().as_ref() != &AuthState::Authenticated
             || self
+                .catalog
                 .realm_membership
                 .account_generation
                 .zip(generation)
@@ -118,16 +123,16 @@ impl MenuRuntime {
         {
             self.close_realm_membership();
         }
-        if self.realm_membership.state.is_some() {
-            self.realm_membership.account_generation = generation;
+        if self.catalog.realm_membership.state.is_some() {
+            self.catalog.realm_membership.account_generation = generation;
         }
-        if std::mem::take(&mut self.realm_membership.cancel) {
+        if std::mem::take(&mut self.catalog.realm_membership.cancel) {
             control.cancel_realm_membership();
         }
-        if let Some(accept) = self.realm_membership.request.take()
-            && let Some(state) = &self.realm_membership.state
+        if let Some(accept) = self.catalog.realm_membership.request.take()
+            && let Some(state) = &self.catalog.realm_membership.state
         {
-            let ticket = self.realm_membership.ticket;
+            let ticket = self.catalog.realm_membership.ticket;
             if !control.request_realm_membership(ticket, state.code.clone(), accept) {
                 self.receive_realm_membership(ticket, accept, Err(()));
             }
@@ -144,32 +149,33 @@ impl MenuRuntime {
         accept: bool,
         result: Result<(String, MenuRealmCard), ()>,
     ) {
-        if ticket != self.realm_membership.ticket
+        if ticket != self.catalog.realm_membership.ticket
             || self.current_auth().as_ref() != &AuthState::Authenticated
         {
             return;
         }
-        let Some(state) = self.realm_membership.state.as_mut() else {
+        let Some(state) = self.catalog.realm_membership.state.as_mut() else {
             return;
         };
         let success = state.finish(accept, result);
-        self.focused = 0;
+        self.nav.focused = 0;
         if success
             && accept
             && let Some(realm) = &state.realm
         {
             match self
+                .catalog
                 .realms
                 .iter()
                 .position(|old| old.target == realm.target)
             {
                 Some(index) => {
-                    self.realms[index] = realm.clone();
-                    self.feeds.selected_realm = Some(index);
+                    self.catalog.realms[index] = realm.clone();
+                    self.catalog.feeds.selected_realm = Some(index);
                 }
                 None => {
-                    self.feeds.selected_realm = Some(self.realms.len());
-                    self.realms.push(realm.clone());
+                    self.catalog.feeds.selected_realm = Some(self.catalog.realms.len());
+                    self.catalog.realms.push(realm.clone());
                 }
             }
         }

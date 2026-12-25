@@ -179,7 +179,7 @@ where
 
 /// Whether `CINNABAR_LOG_JSON=1` asks for the JSON Lines record.
 pub fn json_enabled() -> bool {
-    env_compat::var(markers::LOG_JSON).is_ok_and(|value| value == "1")
+    std::env::var(markers::LOG_JSON).is_ok_and(|value| value == "1")
 }
 
 /// Installs the global subscriber and forwards `log` records into it. Invalid `RUST_LOG` or
@@ -197,7 +197,7 @@ pub fn install(options: Options) -> Result<(), InstallError> {
             Vec::new()
         }
     };
-    let spec_text = env_compat::var(markers::LOG).unwrap_or_default();
+    let spec_text = std::env::var(markers::LOG).unwrap_or_default();
     let (directives, invalid) = category::expand_lossy(&spec_text);
     rejected.extend(invalid.into_iter().map(|invalid| (markers::LOG, invalid)));
     let (filter, handle) =

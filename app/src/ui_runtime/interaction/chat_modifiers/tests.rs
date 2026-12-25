@@ -58,9 +58,9 @@ fn mouse_back_closes_the_chat_popup_before_chat_and_consumes_its_press() {
         let mut h = Harness::new();
         h.app
             .add_message::<WindowEvent>()
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ));
+            )));
         h.press(KeyCode::KeyT, None);
         assert!(h.app.world().resource::<UiRuntimeResource>().chat_focused());
         h.app
@@ -130,7 +130,10 @@ impl Harness {
                     count.fetch_add(1, Ordering::Relaxed);
                     Some(text.lock().unwrap().clone())
                 },
-                move |text| *copied.lock().unwrap() = text,
+                move |text| {
+                    *copied.lock().unwrap() = text;
+                    true
+                },
             ))
             .add_systems(Update, drive_chat_keyboard_input);
         let window = app

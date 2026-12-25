@@ -1,6 +1,6 @@
 //! Per-controller samples owned by a completed animation frame.
-use super::*;
-use crate::render_frame::{cache::Inputs, sampling};
+use super::{pass::Pass, *};
+use crate::render_frame::cache::Inputs;
 
 #[derive(Debug)]
 struct Layer {
@@ -29,6 +29,7 @@ impl RenderCache {
         rig: RenderRig<'_>,
         layer: &assets::EntityRenderLayer,
         color: [f32; 4],
+        pass: &mut Pass,
         budget: &mut EvalBudget<'_>,
     ) -> Result<&LayerOutput, EvalError> {
         let hurt = evaluator.actor.shows_damage();
@@ -36,7 +37,11 @@ impl RenderCache {
             self.layers.push(Layer {
                 inputs: Inputs::new(
                     evaluator.assets,
-                    sampling::render_layer_expressions(evaluator.assets, layer).expressions,
+                    evaluator
+                        .assets
+                        .render_data()
+                        .layer_expressions(layer)
+                        .expressions,
                 ),
                 color,
                 hurt,
@@ -71,6 +76,7 @@ impl RenderCache {
                 rig,
                 layer,
                 color,
+                pass,
                 budget,
             )?;
             cached.camera_read = camera_read.get();

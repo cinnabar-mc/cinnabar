@@ -6,16 +6,8 @@ const MAX_TEXT_SCALE: f32 = 0.8;
 /// Keeps the shared editor chrome at its built-in appearance.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct EditorStyle {
-    /// Draws one measured name-and-scale caption for the selected widget.
-    pub selection_caption: bool,
-    /// Text on the selected-color caption background.
-    pub caption_text: [f32; 4],
-    /// Host-owned face used by editor labels and distance annotations.
-    pub font: ui::mod_hud::CardFont,
     /// Label scale, independent of each widget's gameplay scale.
     pub text_scale: f32,
-    /// Top toolbar band, in GUI pixels, reserved from selection and distance captions.
-    pub top_clearance: f32,
     /// Outline of a hovered card that is not selected.
     pub outline: [f32; 4],
     /// Outline of the selected card.
@@ -30,7 +22,7 @@ pub(super) struct EditorStyle {
     pub handle_radius: f32,
     /// Temporary alignment guide shown while dragging.
     pub guide: [f32; 4],
-    /// Built-in snapping grid lines, drawn only without an extension surface.
+    /// Built-in snapping grid lines.
     pub grid: [f32; 4],
     /// Fill of the distance measurement pills around the selected card.
     pub measurement: [f32; 4],
@@ -39,11 +31,7 @@ pub(super) struct EditorStyle {
 impl Default for EditorStyle {
     fn default() -> Self {
         Self {
-            selection_caption: false,
-            caption_text: [0.04, 0.04, 0.04, 1.],
-            font: ui::mod_hud::CardFont::Native,
             text_scale: MAX_TEXT_SCALE,
-            top_clearance: 0.,
             outline: [1., 1., 1., 0.55],
             selected: [0.3, 0.85, 1., 1.],
             handle: [0.3, 0.85, 1., 1.],

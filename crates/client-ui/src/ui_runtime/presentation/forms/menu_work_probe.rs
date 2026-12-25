@@ -25,8 +25,8 @@ fn oreui_work_probe() {
             let actions = bench.hits();
             let mut samples = Vec::with_capacity(400);
             let mut allocations = 0;
-            let before = bench.presentation.tree_builds;
-            let paints = bench.presentation.oreui_paints;
+            let before = bench.presentation.publication.tree_builds;
+            let paints = bench.presentation.publication.oreui_paints;
             for frame in 0..400 {
                 match scenario {
                     "hover" => {
@@ -73,8 +73,8 @@ fn oreui_work_probe() {
                 samples[395].as_secs_f64() * 1000.0,
                 samples[399].as_secs_f64() * 1000.0,
                 allocations as f64 / 400.0,
-                bench.presentation.tree_builds - before,
-                bench.presentation.oreui_paints - paints
+                bench.presentation.publication.tree_builds - before,
+                bench.presentation.publication.oreui_paints - paints
             );
             bench.view.screen = screen;
             bench.view.hovered = None;

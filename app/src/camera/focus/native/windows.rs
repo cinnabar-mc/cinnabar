@@ -29,6 +29,7 @@ impl Drop for NativeBinding {
     /// Removes the callback while the retained native window is still alive.
     fn drop(&mut self) {
         if let Some((window, _)) = &self.0 {
+            // SAFETY: The retained handle keeps the window alive on its own thread.
             unsafe {
                 RemoveWindowSubclass(*window, Some(focus_proc), focus_proc as *const () as usize);
             }
@@ -60,6 +61,7 @@ fn bind(
         return;
     };
     let window = handle.hwnd.get() as HWND;
+    // SAFETY: These queries only read window state.
     let focus = unsafe {
         NativeFocus::new(
             GetActiveWindow() == window,
@@ -67,6 +69,7 @@ fn bind(
             IsIconic(window) != 0,
         )
     };
+    // SAFETY: This runs on the event-loop thread, which owns the live window.
     ready.0 = unsafe {
         SetWindowSubclass(
             window,
@@ -104,16 +107,19 @@ unsafe extern "system" fn focus_proc(
         let mut focus = NativeFocus(data);
         let release = focus.change(bit, enabled);
         // Store the transition before ReleaseCapture can synchronously send another message.
+        // SAFETY: Windows passed this live window and the ID `bind` registered.
         unsafe {
             SetWindowSubclass(window, Some(focus_proc), id, focus.0);
         }
         if release {
+            // SAFETY: A null rectangle releases the clip.
             if unsafe { ClipCursor(std::ptr::null()) } == 0 {
                 warn!(
                     "could not release cursor clip: {}",
                     std::io::Error::last_os_error()
                 );
             }
+            // SAFETY: Both calls take no arguments and affect only this thread's capture.
             if unsafe { GetCapture() } == window && unsafe { ReleaseCapture() } == 0 {
                 warn!(
                     "could not release mouse capture: {}",
@@ -123,9 +129,11 @@ unsafe extern "system" fn focus_proc(
         }
     }
     if message == WM_NCDESTROY {
+        // SAFETY: Windows passed this live window and the ID `bind` registered.
         unsafe {
             RemoveWindowSubclass(window, Some(focus_proc), id);
         }
     }
+    // SAFETY: These are the unchanged arguments Windows passed to this callback.
     unsafe { DefSubclassProc(window, message, wparam, lparam) }
 }

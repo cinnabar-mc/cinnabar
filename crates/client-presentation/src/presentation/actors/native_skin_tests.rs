@@ -1,4 +1,5 @@
 use super::*;
+use render_model::MAX_RENDERED_PLAYERS;
 
 /// More remote appearances than the draw cap still share their source pixels with the hand.
 fn profiles(legacy: bool) -> Vec<PlayerProfile> {

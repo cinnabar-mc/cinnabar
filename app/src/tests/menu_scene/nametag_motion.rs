@@ -173,7 +173,7 @@ fn remote_move(position: Vec3, teleported: bool) -> WorldEvent {
 /// Keeps both actor timelines moving independently of the local render-pose carrier.
 fn prepare_actor_motion(world: &mut World) {
     let mut client = world.resource_mut::<ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     // The shared fixture contains a server-spawned actor, so its server flags must explicitly
     // admit names before prediction creates the primary flags word.
     stream
@@ -242,8 +242,7 @@ fn assert_own_subject(world: &World) {
         visibility.runtime_id(),
         world
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .authority()
             .local_player_runtime_id()
@@ -412,7 +411,7 @@ fn own_nametag_tracks_render_feet_through_fractional_motion_in_both_third_person
                 &format!("{perspective:?}, own sample {index}"),
             );
             let client = world.resource::<ClientWorld>();
-            let authority = client.stream.as_ref().unwrap().authority();
+            let authority = client.stream().unwrap().authority();
             let local_actor = authority.actor(1).unwrap();
             assert!(!feet.abs_diff_eq(Vec3::from_array(local_actor.previous_pose.position), 1.0));
             assert!(!feet.abs_diff_eq(Vec3::from_array(local_actor.position), 1.0));
@@ -421,7 +420,8 @@ fn own_nametag_tracks_render_feet_through_fractional_motion_in_both_third_person
                     .actor(2)
                     .unwrap()
                     .interpolated_position(alpha)
-                    .unwrap(),
+                    .unwrap()
+                    .into_inner(),
             );
             remote_changed |=
                 prior_remote.is_some_and(|prior: Vec3| !prior.abs_diff_eq(remote_feet, 1e-5));
@@ -529,7 +529,7 @@ fn own_score_remains_visible_after_body_correction_with_stale_player_frame() {
         // The server's synced score text is the only additional line in this plain-name fixture.
         {
             let mut client = world.resource_mut::<ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let stream = client.stream_mut().unwrap();
             stream
                 .submit(
                     7,
@@ -585,7 +585,7 @@ fn set_tag_metadata(
     feet: Vec3,
 ) {
     let mut client = world.resource_mut::<ClientWorld>();
-    let stream = client.stream.as_mut().unwrap();
+    let stream = client.stream_mut().unwrap();
     stream
         .submit(
             stream.committed_sequence() + 1,

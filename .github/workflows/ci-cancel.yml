@@ -1,18 +1,17 @@
 name: CI cancel
 
-# Closing or merging a pull request cancels its in-flight CI run: this joins ci.yml's concurrency
-# group for the pull request, and cancel-in-progress applies across workflows.
+# Closing or merging a pull request joins ci.yml's concurrency group for it, which cancels the
+# pull request's CI run if one is still waiting or running. GitHub doesn't start this for a pull
+# request closed while it conflicts with its base; that run goes on to its end.
 on:
-  # Only trusted inline cleanup runs; never check out or execute the PR's code.
-  pull_request_target:
+  pull_request:
     types: [closed]
 
 concurrency:
   group: ci-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-permissions:
-  actions: write
+permissions: {}
 
 jobs:
   cancel:
@@ -20,12 +19,4 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - run: echo "Superseded CI runs for this pull request were cancelled."
-      - name: Remove caches scoped to the closed pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          gh cache list --ref "refs/pull/$PR_NUMBER/merge" --limit 100 --json id --jq '.[].id' |
-            while read -r id; do gh cache delete "$id"; done
+      - run: echo "Any CI run for this pull request was cancelled."

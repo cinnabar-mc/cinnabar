@@ -3,8 +3,9 @@ use std::{collections::BTreeMap, sync::Arc};
 use world::{
     BlockPos, BoundaryLightSample, ChunkKey, DimensionLightProfile, EmptyLight, LightBlockAccess,
     LightBlockSample, LightBounds, LightChannel, LightNibbleStorage, LightProperties,
-    LightReadAccess, LightSolveError, LightSolveOutput, LightStore, LightSubChunkKind,
-    SolverLimits, SubChunkKey, SubChunkLight, solve_light,
+    LightReadAccess, LightSolveError, LightSolveOutput, LightSolverScratch, LightStore,
+    LightSubChunkKind, SolverLimits, SubChunkKey, SubChunkLight, solve_light_changes_with_scratch,
+    solve_light_full_with_scratch,
 };
 
 #[derive(Default)]
@@ -50,6 +51,26 @@ fn bounds(min: [i32; 3], max: [i32; 3]) -> LightBounds {
 
 fn limits() -> SolverLimits {
     SolverLimits::new(32_768, 1_000_000)
+}
+
+/// Solves `bounds` whole with fresh worker buffers.
+fn solve_light(
+    blocks: &impl LightBlockAccess,
+    prior: &impl LightReadAccess,
+    bounds: LightBounds,
+    generation: u64,
+    profile: DimensionLightProfile,
+    limits: SolverLimits,
+) -> Result<LightSolveOutput, LightSolveError> {
+    solve_light_full_with_scratch(
+        blocks,
+        prior,
+        bounds,
+        generation,
+        profile,
+        limits,
+        &mut LightSolverScratch::default(),
+    )
 }
 
 struct GuardedPrior<'a> {
@@ -406,7 +427,7 @@ fn unknown_cells_block_emission_and_never_accept_sky_seeds() {
 }
 
 #[test]
-fn emitter_removal_runs_darken_then_reseed_increase() {
+fn a_solve_after_emitter_removal_keeps_none_of_its_light() {
     let mut lit = FixtureAccess::default();
     lit.block(0, 0, 0, 15, 0);
     lit.air(1, 0, 0);
@@ -444,8 +465,6 @@ fn emitter_removal_runs_darken_then_reseed_increase() {
         second.light_at(BlockPos::new(2, 0, 0), LightChannel::Block),
         0
     );
-    assert_eq!(second.stats().darken_seeded, 1);
-    assert!(second.stats().darken_dequeued >= 3);
     assert_eq!(second.stats().increase_dequeued, 0);
 }
 
@@ -751,21 +770,26 @@ fn solver_enforces_voxel_and_queue_limits() {
 fn queue_limit_is_global_across_block_and_sky_channels() {
     let mut access = FixtureAccess::default();
     access.block(0, 0, 0, 15, 0);
+    access.air(1, 0, 0);
     access.sky(0, 0, 0, 15);
-    let result = solve_light(
-        &access,
-        &EmptyLight,
-        bounds([0, 0, 0], [0, 0, 0]),
-        31,
-        DimensionLightProfile::Overworld {
-            direct_sky_down: true,
-        },
-        SolverLimits::new(1, 1),
-    );
+    let solve = |profile| {
+        solve_light(
+            &access,
+            &EmptyLight,
+            bounds([0, 0, 0], [1, 0, 0]),
+            31,
+            profile,
+            SolverLimits::new(2, 2),
+        )
+    };
 
+    assert!(solve(DimensionLightProfile::Nether).is_ok());
     assert_eq!(
-        result.unwrap_err(),
-        LightSolveError::QueueLimitExceeded { max: 1 }
+        solve(DimensionLightProfile::Overworld {
+            direct_sky_down: true,
+        })
+        .unwrap_err(),
+        LightSolveError::QueueLimitExceeded { max: 2 }
     );
 }
 
@@ -800,16 +824,17 @@ impl world::LightReadAccess for InvalidInteriorPrior {
 }
 
 #[test]
-fn solver_rejects_out_of_range_interior_prior_light_without_panicking() {
+fn relight_rejects_out_of_range_prior_light_without_panicking() {
     let mut access = FixtureAccess::default();
     access.air(0, 0, 0);
-    let result = solve_light(
+    let result = solve_light_changes_with_scratch(
         &access,
         &InvalidInteriorPrior,
         bounds([0, 0, 0], [0, 0, 0]),
-        26,
         DimensionLightProfile::Nether,
         limits(),
+        &mut LightSolverScratch::default(),
+        &[BlockPos::new(0, 0, 0)],
     );
 
     assert_eq!(

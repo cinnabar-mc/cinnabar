@@ -194,11 +194,21 @@ fn dispatch_pending(world: &mut World, pending: Vec<Pending>) {
             Command::InventoryClose => inventory::close(world),
             Command::InventoryClick(click) => inventory::click(world, click),
             Command::Inventory => Ok(inventory::snapshot(world)),
+            Command::FormRespond { .. } => {
+                Err("only the renderer-free client takes form answers; click the form".into())
+            }
             Command::BenchmarkState => benchmark::snapshot(world),
             Command::WaitFor {
                 condition,
                 timeout_ms,
+                max_ticks,
             } => {
+                if max_ticks.is_some() || condition.renderer_free_only() {
+                    reply.send(Err(
+                        "only the renderer-free client evaluates this wait".into()
+                    ));
+                    continue;
+                }
                 state::wait(world, condition, timeout_ms, reply);
                 continue;
             }
@@ -259,13 +269,13 @@ fn global_packs(
         .get_resource_mut::<client_shell::menu::MenuRuntime>()
         .ok_or("the launcher menu is unavailable")?;
     if let Some(action) = action {
-        menu.global_resource_actions.push(match action {
+        menu.content.global_resource_actions.push(match action {
             GlobalPackAction::Activate { index } => Action::Activate(index),
             GlobalPackAction::Deactivate { index } => Action::Deactivate(index),
             GlobalPackAction::Apply => Action::Apply,
         });
     }
-    let snapshot = &menu.global_resources;
+    let snapshot = &menu.content.global_resources;
     let names = |packs: &[resource_pack::InstalledPack]| {
         packs
             .iter()

@@ -17,19 +17,17 @@ pub(super) fn apply(
         }
         let submission = &mut layer.submission;
         submission.material.glint.profile = profile;
-        if profile == CombatVisuals::Legacy112 {
-            if let Some(slot) = layer_id.checked_sub(LAYER_HELMET)
-                && let Some(Some(item)) = input.armor.get(usize::from(slot))
-                && item.has_glint()
-                && submission.material.state.is_none()
-            {
-                submission.material.kind = assets::EntityRenderMaterial::Glint;
-            }
-            if let Some(animation) = animation {
-                submission.material.glint.time_seconds = (animation.rig.completed_tick as f32
-                    + animation.frame_alpha)
-                    * simulation_clock::TICK_DURATION.as_secs_f32();
-            }
+        if let Some(slot) = layer_id.checked_sub(LAYER_HELMET)
+            && let Some(Some(item)) = input.armor.get(usize::from(slot))
+            && item.has_glint()
+            && submission.material.state.is_none()
+        {
+            submission.material.kind = assets::EntityRenderMaterial::Glint;
+        }
+        if let Some(animation) = animation {
+            submission.material.glint.time_seconds = (animation.rig.completed_tick as f32
+                + animation.frame_alpha)
+                * simulation_clock::TICK_DURATION.as_secs_f32();
         }
         if !submission.material.allows_overlay() {
             submission.overlay_rgba8 = 0;

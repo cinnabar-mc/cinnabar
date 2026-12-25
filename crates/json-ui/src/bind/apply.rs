@@ -23,8 +23,10 @@ impl Binder<'_> {
         native: &mut Native,
         memory: &mut Retained,
     ) {
-        // The control's own visible flag as it stood before this refresh.
-        let visible = declaration.uses_visibility && native.visible(control);
+        // Its own flag as it stood before this refresh, under its ancestors' visibility.
+        let visible = declaration.uses_visibility && scope.shown && native.visible(control);
+        // Bindings may not have run while ancestors hid it, so `seen` can miss that transition.
+        let reopened = visible && memory.hidden;
         for (index, binding) in declaration.bindings.iter().enumerate() {
             if matches!(binding.kind, Kind::View { .. }) {
                 continue;
@@ -33,7 +35,8 @@ impl Binder<'_> {
                 Condition::None | Condition::Always => true,
                 Condition::Visible | Condition::AlwaysWhenVisible => visible,
                 Condition::VisibilityChanged => {
-                    let changed = memory.seen.get(&index).copied().unwrap_or(false) != visible;
+                    let changed =
+                        reopened || memory.seen.get(&index).copied().unwrap_or(false) != visible;
                     memory.seen.insert(index, visible);
                     changed
                 }

@@ -9,6 +9,27 @@ fn player(position: Option<[f32; 3]>) -> LocatorEvent {
     }
 }
 
+/// The camera is sampled only for markers in its dimension, including ones experience covers.
+#[test]
+fn locator_view_samples_the_camera_only_while_the_dimension_has_markers() {
+    let mut runtime = crate::ui_runtime::UiRuntime::new(1);
+    let unused = || -> Option<LocatorView> { panic!("no marker to project") };
+    assert!(runtime.locator_view(0, unused).is_none());
+    let event = player(Some([1.0, 64.0, 2.0]));
+    runtime.session.locator.apply(event);
+    assert!(runtime.locator_view(1, unused).is_none());
+    runtime.session.locator.experience_changed(100);
+    for position in [[1.0, 63.0, 2.0], [2.0, 64.0, 3.0]] {
+        let view = LocatorView {
+            position,
+            ..Default::default()
+        };
+        assert_eq!(runtime.locator_view(0, || Some(view)), Some(view));
+    }
+    runtime.session.locator.apply(player(None));
+    assert!(runtime.locator_view(0, unused).is_none());
+}
+
 #[test]
 fn locator_hiding_and_experience_deadline_preserve_server_locations() {
     let mut state = LocatorState::default();

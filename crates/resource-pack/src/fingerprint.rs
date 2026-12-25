@@ -20,6 +20,16 @@ pub(crate) struct ContentHash {
 }
 
 impl ContentHash {
+    /// Adopts a digest already checked over the archive these bytes were admitted from.
+    #[cfg(feature = "handoff")]
+    pub(crate) fn verified(digest: [u8; 32]) -> Self {
+        Self {
+            digest: OnceLock::from(digest),
+            #[cfg(test)]
+            computations: Default::default(),
+        }
+    }
+
     /// Hashes an archive once; concurrent readers share the completed digest.
     pub(crate) fn get(&self, bytes: &[u8]) -> [u8; 32] {
         *self.digest.get_or_init(|| {

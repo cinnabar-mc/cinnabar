@@ -46,15 +46,15 @@ impl DroppedItemScene {
             self.models = models;
         }
         let count = instances.len().min(MAX_DROPPED_ITEM_INSTANCES);
-        replace_unless_both_empty(&mut self.instances, &instances[..count]);
+        replace_if_changed(&mut self.instances, &instances[..count]);
         // Whole triangles only.
         let dynamic_count = dynamic.len().min(MAX_DYNAMIC_ITEM_VERTICES) / 3 * 3;
-        replace_unless_both_empty(&mut self.dynamic, &dynamic[..dynamic_count]);
+        replace_if_changed(&mut self.dynamic, &dynamic[..dynamic_count]);
         let runs = dynamic_light
             .iter()
             .position(|run| run.end as usize >= dynamic_count)
             .map_or(dynamic_light.len(), |last| last + 1);
-        replace_unless_both_empty(&mut self.dynamic_light, &dynamic_light[..runs]);
+        replace_if_changed(&mut self.dynamic_light, &dynamic_light[..runs]);
         self.daylight = if daylight.is_finite() {
             daylight.clamp(0.0, 1.0)
         } else {
@@ -73,10 +73,10 @@ impl DroppedItemScene {
     }
 
     pub fn clear(&mut self) {
-        replace_unless_both_empty(&mut self.instances, &[]);
-        replace_unless_both_empty(&mut self.dynamic, &[]);
-        replace_unless_both_empty(&mut self.dynamic_light, &[]);
-        replace_unless_both_empty(&mut self.terrain_instances, &[]);
+        replace_if_changed(&mut self.instances, &[]);
+        replace_if_changed(&mut self.dynamic, &[]);
+        replace_if_changed(&mut self.dynamic_light, &[]);
+        replace_if_changed(&mut self.terrain_instances, &[]);
         self.terrain_session_id = None;
     }
 
@@ -88,13 +88,13 @@ impl DroppedItemScene {
     ) {
         self.terrain_session_id = Some(session_id);
         let count = instances.len().min(MAX_DROPPED_ITEM_INSTANCES);
-        replace_unless_both_empty(&mut self.terrain_instances, &instances[..count]);
+        replace_if_changed(&mut self.terrain_instances, &instances[..count]);
     }
 
     /// Whether `self` and `other` publish the same frame to the renderer. Lists compare by
-    /// allocation, since every replacement allocates. The glint scroll is compared only while
-    /// something is drawn: nothing samples it otherwise, and the frame that draws something again
-    /// carries the current scroll.
+    /// allocation, since every changed list allocates. The glint scroll is compared only while a
+    /// copy glints: nothing samples it otherwise, and the frame that adds a glint carries the
+    /// current scroll.
     #[must_use]
     pub fn publishes_same(&self, other: &Self) -> bool {
         let glint = match (&self.glint, &other.glint) {
@@ -104,9 +104,6 @@ impl DroppedItemScene {
             (None, None) => true,
             _ => false,
         };
-        let drawn = !(self.instances.is_empty()
-            && self.terrain_instances.is_empty()
-            && self.dynamic.is_empty());
         self.model_budget == other.model_budget
             && self.models_revision == other.models_revision
             && Arc::ptr_eq(&self.models, &other.models)
@@ -117,7 +114,16 @@ impl DroppedItemScene {
             && Arc::ptr_eq(&self.dynamic_light, &other.dynamic_light)
             && self.daylight == other.daylight
             && glint
-            && (!drawn || self.glint_scroll == other.glint_scroll)
+            && (self.glint_scroll == other.glint_scroll || !self.has_glint())
+    }
+
+    /// Whether any published copy, hidden terrain candidates included, samples the item glint.
+    fn has_glint(&self) -> bool {
+        self.instances.iter().any(|instance| instance.glint)
+            || self
+                .terrain_instances
+                .iter()
+                .any(|candidate| candidate.instance.glint)
     }
 
     #[must_use]
@@ -163,10 +169,10 @@ impl Drop for DroppedItemRepublish<'_, '_> {
     }
 }
 
-/// Publishes `next` into `published`, keeping the existing allocation when both are empty so
-/// frames without items allocate nothing.
-fn replace_unless_both_empty<T: Clone>(published: &mut Arc<[T]>, next: &[T]) {
-    if !(published.is_empty() && next.is_empty()) {
+/// Publishes `next` into `published`, keeping the existing allocation while the contents are equal
+/// so a settled frame publishes nothing new.
+fn replace_if_changed<T: Clone + PartialEq>(published: &mut Arc<[T]>, next: &[T]) {
+    if **published != *next {
         *published = Arc::from(next);
     }
 }

@@ -4,9 +4,14 @@ use anyhow::{Context, Result};
 use launcher_host::lifecycle::{crash, update};
 
 mod client_logs;
+#[cfg(any(windows, test))]
+pub mod dx12_shaders;
 pub(crate) mod heartbeat;
 
-use launcher::install_layout::InstallLayout;
+use launcher::{
+    install_layout::InstallLayout,
+    menu::settings_options::{SETTINGS_FILE, SettingsOptions},
+};
 use launcher_host::lifecycle::crash::protocol::Stage;
 use std::{
     sync::{
@@ -130,6 +135,7 @@ fn start_session(replay: bool) -> Result<InstallLayout> {
     LOGGING.call_once(|| crate::app::logging::install(crate::app::logging::Process::Client));
     let layout = InstallLayout::discover().context("resolve install layout")?;
     SESSION_FILES.call_once(|| {
+        seed_settings(&layout);
         crate::app::logging::apply_saved_verbose_setting(&layout);
         crash::prune_reports(&layout);
         // The monitor starts first, so it can report even a failure of the rest of startup. Android
@@ -149,6 +155,18 @@ fn start_session(replay: bool) -> Result<InstallLayout> {
         crash::logs_ready();
     });
     Ok(layout)
+}
+
+/// Writes a missing settings file before the renderer or a join leaves the files that mark an
+/// existing install, so a new player is not mistaken for one on the next launch.
+fn seed_settings(layout: &InstallLayout) {
+    let root = &layout.user_data_root;
+    let existing_install = launcher_host::renderer_startup::has_started(root)
+        || launcher_host::client_random_id::is_saved(root);
+    let path = layout.user_config_root.join(SETTINGS_FILE);
+    if let Err(error) = SettingsOptions::create_missing(&path, existing_install) {
+        bevy::log::warn!("could not create the settings file: {error}");
+    }
 }
 
 /// Shows why `main` failed when this build has no console for it: the crash monitor shows it
@@ -219,6 +237,30 @@ mod tests {
         mut acknowledgements: ResMut<Acknowledgements>,
     ) {
         acknowledge_if_presented(&presented, &mut sent, || acknowledgements.0 += 1);
+    }
+
+    /// Either file an earlier launch leaves behind keeps the old world resolution.
+    #[test]
+    fn only_a_new_install_starts_without_a_saved_world_resolution() {
+        use launcher::menu::settings_options::SettingId;
+        use launcher_host::{client_random_id, renderer_startup::StartupGuard};
+        let index = SettingId::RenderResolution.index();
+        let saved = |leave_files: fn(&std::path::Path)| {
+            let layout = launcher::test_support::scratch("seed-settings");
+            leave_files(&layout.user_data_root);
+            seed_settings(&layout);
+            SettingsOptions::load(&layout.user_config_root.join(SETTINGS_FILE))
+                .option_preference(index)
+        };
+        let unset = SettingsOptions::default().option_preference(index);
+        assert_eq!(saved(|_| {}), unset);
+        assert_ne!(saved(|root| drop(StartupGuard::open(root).unwrap())), unset);
+        assert_ne!(
+            saved(|root| {
+                client_random_id::load(root).unwrap();
+            }),
+            unset
+        );
     }
 
     #[test]

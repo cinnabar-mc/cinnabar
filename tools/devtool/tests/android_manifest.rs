@@ -47,6 +47,7 @@ fn android_manifest_renders_and_unknown_tokens_still_fail() {
     let xml = fs::read_to_string(&output).unwrap();
     let mut reader = quick_xml::Reader::from_str(&xml);
     let mut saw_manifest = false;
+    let mut app_category = None;
     loop {
         match reader.read_event().unwrap() {
             quick_xml::events::Event::Start(tag) if tag.name().as_ref() == b"manifest" => {
@@ -57,11 +58,24 @@ fn android_manifest_renders_and_unknown_tokens_still_fail() {
                 );
                 saw_manifest = true;
             }
+            quick_xml::events::Event::Start(tag) if tag.name().as_ref() == b"application" => {
+                app_category =
+                    tag.try_get_attribute("android:appCategory")
+                        .unwrap()
+                        .map(|category| {
+                            category
+                                .decode_and_unescape_value(reader.decoder())
+                                .unwrap()
+                                .into_owned()
+                        });
+            }
             quick_xml::events::Event::Eof => break,
             _ => {}
         }
     }
     assert!(saw_manifest);
+    // Without the category, Android's Game Mode treats the client as an ordinary app.
+    assert_eq!(app_category.as_deref(), Some("game"));
     let malformed = directory.path().join("unfilled.xml");
     fs::write(&malformed, "<manifest package=\"@UNKNOWN@\" />").unwrap();
     let result = render(&malformed);

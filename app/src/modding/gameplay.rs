@@ -9,9 +9,10 @@ use mod_host::{
     CameraDelta, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModGrants,
 };
 
-use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_state::SemanticInputSnapshot;
+use session_world::ClientWorld;
 
 #[derive(SystemParam)]
 pub(super) struct GameplayContext<'w> {
@@ -81,8 +82,8 @@ impl GameplayContext<'_> {
         ui: &client_ui::ui_runtime::UiRuntime,
     ) -> Option<mod_host::NativeFrame> {
         let world = self.world.as_ref()?;
-        if world.dimension_transfer.active()
-            || world.respawn.input_held()
+        if world.dimension_transfer_active()
+            || world.respawn_holds_input()
             || self.clock.as_ref()?.session_generation() != ui.session_id()
             || ui
                 .hud()
@@ -100,8 +101,8 @@ impl GameplayContext<'_> {
             let eye = self.view.as_ref()?.eye_translation().to_array();
             return Some(mod_host::NativeFrame {
                 version: mod_api::native_frame::VERSION,
-                session: world.stream.as_ref()?.authority().actor_session_id(),
-                dimension: world.stream.as_ref()?.current_dimension(),
+                session: world.stream()?.authority().actor_session_id(),
+                dimension: world.stream()?.current_dimension(),
                 eye,
                 yaw: 0.0,
                 pitch: 0.0,
@@ -121,7 +122,7 @@ impl GameplayContext<'_> {
         };
         let input = self.input.as_deref();
         let eye = Vec3::new(snapshot.eye.x, snapshot.eye.y, snapshot.eye.z);
-        let players = nearest_players(world.stream.as_ref()?.authority().remote_actors(), eye);
+        let players = nearest_players(world.stream()?.authority().remote_actors(), eye);
         Some(mod_host::NativeFrame {
             version: mod_api::native_frame::VERSION,
             session: snapshot.session,
@@ -153,10 +154,10 @@ impl GameplayContext<'_> {
             .clock
             .as_ref()
             .map_or(0, |clock| clock.session_generation());
-        world.stream.is_some()
+        world.session.is_some()
             && session != 0
             && session == ui.session_id()
-            && !world.dimension_transfer.active()
+            && !world.dimension_transfer_active()
     }
 
     /// Read-only current world identity and feet pose, independent of input capture.
@@ -168,7 +169,7 @@ impl GameplayContext<'_> {
             return None;
         }
         let world = self.world.as_ref()?;
-        let authority = world.stream.as_ref()?.authority();
+        let authority = world.stream()?.authority();
         let session = self.clock.as_ref()?.session_generation();
         let position = self.view.as_ref()?.feet_translation();
         if !position.is_finite() {
@@ -197,10 +198,10 @@ impl GameplayContext<'_> {
         player: &player_state::PlayerState,
         ui: &client_ui::ui_runtime::UiRuntime,
     ) -> Option<mod_host::PlayerStateSnapshot> {
-        if !enabled || self.world.as_ref()?.dimension_transfer.active() {
+        if !enabled || self.world.as_ref()?.dimension_transfer_active() {
             return None;
         }
-        let authority = self.world.as_ref()?.stream.as_ref()?.authority();
+        let authority = self.world.as_ref()?.stream()?.authority();
         let session = self.clock.as_ref()?.session_generation();
         // Effect event anchors use real elapsed time; virtual time may pause or clamp long frames.
         let now_millis = self.real_time.as_ref().map_or(0, |time| {
@@ -218,8 +219,8 @@ impl GameplayContext<'_> {
     ) -> Option<(u64, i32)> {
         self.input.as_ref()?.snapshot()?;
         let world = self.world.as_ref()?;
-        if world.dimension_transfer.active()
-            || world.respawn.input_held()
+        if world.dimension_transfer_active()
+            || world.respawn_holds_input()
             || !self.movement.as_ref()?.physics_is_authorized()
             || self.auto_fly.as_ref().is_some_and(|auto| auto.enabled())
             || self
@@ -242,7 +243,7 @@ impl GameplayContext<'_> {
         {
             return None;
         }
-        let authority = world.stream.as_ref()?.authority();
+        let authority = world.stream()?.authority();
         Some((authority.actor_session_id(), authority.current_dimension()))
     }
 
@@ -297,12 +298,6 @@ impl GameplayContext<'_> {
             jump_held: self.input.as_ref()?.snapshot()?.phases
                 [semantic_input::Action::Jump as usize]
                 .held,
-            sprint_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sprint as usize]
-                .held,
-            sneak_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sneak as usize]
-                .held,
             eligible: true,
             knockback_sequence: physics.knockback_sequence(),
         })
@@ -334,11 +329,11 @@ impl GameplayContext<'_> {
             return None;
         }
         let world = self.world.as_ref()?;
-        if world.dimension_transfer.active() {
+        if world.dimension_transfer_active() {
             return None;
         }
         let input = self.input.as_ref()?.snapshot()?;
-        let authority = world.stream.as_ref()?.authority();
+        let authority = world.stream()?.authority();
         let view = self.view.as_ref()?;
         let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
         let eye = view.eye_translation();
@@ -370,7 +365,7 @@ impl GameplayContext<'_> {
         if self
             .world
             .as_ref()
-            .is_some_and(|world| world.dimension_transfer.active())
+            .is_some_and(|world| world.dimension_transfer_active())
         {
             return Default::default();
         }
@@ -438,7 +433,7 @@ impl GameplayContext<'_> {
 
     /// Observes the current crosshair without applying any component mining request.
     fn block_target(&self) -> Option<GameplayVector3> {
-        let stream = self.world.as_ref()?.stream.as_ref()?;
+        let stream = self.world.as_ref()?.stream()?;
         let player = self.player.as_ref()?;
         let origin = self.origin.as_ref()?.outbound_ray()?;
         if origin.session_generation().get() != self.clock.as_ref()?.session_generation()
@@ -447,10 +442,10 @@ impl GameplayContext<'_> {
             return None;
         }
         let collisions = self.collisions.as_ref()?;
-        let selection = client_interaction::mining::hand_interaction_selection(player)?;
+        let selection = gameplay::mining::hand_interaction_selection(player)?;
         let mode = player.facts.player_game_mode();
-        let pick = crate::interaction_authority::pick_context(
-            stream,
+        let pick = gameplay::interaction_authority::pick_context(
+            stream.authority(),
             collisions,
             mode,
             Some(selection.item.block_runtime_id()),
@@ -478,7 +473,6 @@ impl GameplayContext<'_> {
         let actor = gameplay::melee::pick_actor_by(
             authority.pick_candidates(),
             |actor| authority.pick_hit_boxes(actor),
-            authority.local_mount_unique_id(),
             origin.origin().to_array(),
             origin.direction().to_array(),
             reach,
@@ -488,7 +482,10 @@ impl GameplayContext<'_> {
                 actor,
                 origin.origin().to_array(),
                 Some(&hit),
-                reach
+                gameplay::melee::TargetRange::for_player(
+                    player.facts.game_mode_capabilities(),
+                    input_mode
+                )
             ),
             gameplay::melee::Crosshair::Block
         ) {

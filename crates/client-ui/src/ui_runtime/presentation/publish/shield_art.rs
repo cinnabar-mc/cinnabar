@@ -5,7 +5,8 @@
 //! the same trim icons are requested in the same order, so the trim cache's mark-and-sweep keeps
 //! exactly what a fresh observation would, and the same shield appearances are prepared.
 
-use super::{ItemResolver, UiPresentationRuntime, recipes, screens};
+use super::{ItemResolver, UiPresentationRuntime, recipes};
+use crate::ui_runtime::screen_state::{GRID_CELLS, GRID_COLUMNS};
 use inventory::inventory_ledger::InventoryTarget;
 use protocol::NetworkItemStack;
 use std::sync::Arc;
@@ -46,6 +47,7 @@ pub(in crate::ui_runtime::presentation) fn prepare_shield_art(
     resolve: impl Fn(&NetworkItemStack) -> Option<client_world::CanonicalItemStack>,
 ) -> bool {
     let mut inventory_cache = presentation
+        .hud
         .inventory_cache
         .take()
         .expect("inventory cache retained");
@@ -96,7 +98,7 @@ pub(in crate::ui_runtime::presentation) fn prepare_shield_art(
     }
     presentation.prepare_shield_icons(requests.shields.iter().cloned());
     inventory_cache.shield_art = Some(ShieldArt { key, requests });
-    presentation.inventory_cache = Some(inventory_cache);
+    presentation.hud.inventory_cache = Some(inventory_cache);
     refreshed
         || presentation.gui_models.shield_icons.dirty()
         || presentation.gui_models.trim_icons.dirty()
@@ -134,8 +136,8 @@ fn observe(
             crate::ui_runtime::inventory_actions::visible_creative_entries(player, runtime);
         for item in creative
             .iter()
-            .skip(runtime.screen_state().creative_row * screens::GRID_COLUMNS)
-            .take(screens::GRID_CELLS)
+            .skip(runtime.screen_state().creative_row * GRID_COLUMNS)
+            .take(GRID_CELLS)
         {
             observe(&item.stack);
         }

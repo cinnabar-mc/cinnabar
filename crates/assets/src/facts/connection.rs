@@ -6,19 +6,27 @@
 
 use std::sync::OnceLock;
 
-use crate::{BlockFlags, ContributorRole, NetworkIdMode, RegistryRecord, facts::block_render_fact};
+use crate::{
+    BlockFlags, ContributorRole, NetworkIdMode, RegistryRecord, facts::block_render_fact,
+    registry::RegistryIdentity,
+};
 
 /// Whether panes and fences link to `record` as a unit cube: an opaque or leaf cube, glass,
 /// or one of the see-through cubes the registry leaves without a cube model family
 /// (ice, slime, honey, tinted glass, powder snow).
 #[must_use]
 pub fn links_as_unit_cube(record: &RegistryRecord) -> bool {
+    identity_links_as_unit_cube(&record.into())
+}
+
+/// [`links_as_unit_cube`] from the header facts alone.
+fn identity_links_as_unit_cube(record: &RegistryIdentity<'_>) -> bool {
     record.contributor_role == ContributorRole::Primary
         && !record.flags.contains(BlockFlags::AIR)
         && (record
             .flags
             .intersects(BlockFlags::CUBE_GEOMETRY | BlockFlags::LEAF_MODEL)
-            || block_render_fact(&record.name).kind.is_translucent_cube())
+            || block_render_fact(record.name).kind.is_translucent_cube())
 }
 
 /// [`links_as_unit_cube`] for a built-in block state. Custom and unknown states are `false`.
@@ -26,15 +34,11 @@ pub fn links_as_unit_cube(record: &RegistryRecord) -> bool {
 pub fn pinned_links_as_unit_cube(mode: NetworkIdMode, runtime_id: u32) -> bool {
     static LINKS: OnceLock<Box<[bool]>> = OnceLock::new();
     let links = LINKS.get_or_init(|| {
-        let records = crate::read_registry_for_protocol(
-            crate::pinned_block_registry_bytes(),
-            crate::active_content_registry_protocol(),
-        )
-        .expect("validated pinned block registry");
+        let records = crate::registry::pinned_block_identities();
         let mut links = vec![false; records.len()];
-        for record in &records {
+        for record in records {
             if let Some(link) = links.get_mut(record.sequential_id as usize) {
-                *link = links_as_unit_cube(record);
+                *link = identity_links_as_unit_cube(record);
             }
         }
         links.into_boxed_slice()

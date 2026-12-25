@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, str, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    str,
+    sync::Arc,
+};
 
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -149,6 +153,8 @@ pub struct CompiledFontCatalog {
     line_metrics: Option<FontLineMetrics>,
     kerning_64: Arc<BTreeMap<(char, char), i32>>,
     fallback: Option<Arc<Self>>,
+    /// Characters whose glyphs do not count as this face's coverage.
+    uncounted: Arc<BTreeSet<char>>,
 }
 
 pub type RuntimeFontCatalog = CompiledFontCatalog;
@@ -220,6 +226,7 @@ impl CompiledFontCatalog {
             line_metrics: None,
             kerning_64: Arc::default(),
             fallback: None,
+            uncounted: Arc::default(),
         })
     }
 
@@ -254,6 +261,8 @@ impl CompiledFontCatalog {
                 hash.update(value.to_le_bytes());
             }
         }
+        let uncounted = self.uncounted.iter().copied();
+        let uncounted = uncounted.filter(|ch| !added.contains_key(ch)).collect();
         Self {
             identity: FontCatalogIdentity {
                 carrier_sha256: hash.finalize().into(),
@@ -269,6 +278,7 @@ impl CompiledFontCatalog {
             line_metrics: self.line_metrics,
             kerning_64: Arc::clone(&self.kerning_64),
             fallback: self.fallback.clone(),
+            uncounted: Arc::new(uncounted),
         }
     }
 

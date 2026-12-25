@@ -18,7 +18,7 @@ const SECOND: [u8; 4] = [97, 181, 229, 255];
 const NEUTRAL: [u8; 4] = [0, 255, 255, 255];
 
 /// Original face texels with one opaque hat texel to exercise layered extraction.
-fn skin(color: [u8; 4]) -> StandardSkin {
+pub(in crate::ui_runtime::presentation) fn skin(color: [u8; 4]) -> StandardSkin {
     let side = render_api::CLASSIC_SKIN_SIDE;
     let mut rgba = vec![0; side * side * 4];
     for y in 8..16 {
@@ -39,7 +39,10 @@ fn skin(color: [u8; 4]) -> StandardSkin {
 }
 
 /// A live local actor's appearance feed, without carriers or network traffic.
-fn feed(name: &str, skin: PlayerSkin) -> client_world::LocalPlayerFeed {
+pub(in crate::ui_runtime::presentation) fn feed(
+    name: &str,
+    skin: PlayerSkin,
+) -> client_world::LocalPlayerFeed {
     client_world::LocalPlayerFeed {
         game_mode: None,
         uuid: [5; 16],
@@ -250,6 +253,7 @@ fn assert_painted_name(presentation: &UiPresentationRuntime, expected: &str) {
     let expected: [u8; 32] = Sha256::digest(expected.as_bytes()).into();
     let forged: [u8; 32] = Sha256::digest(b"UntrustedIdentity").into();
     let names: Vec<_> = presentation
+        .publication
         .last_frame
         .as_ref()
         .unwrap()

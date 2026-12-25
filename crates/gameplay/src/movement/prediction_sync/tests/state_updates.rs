@@ -193,7 +193,7 @@ fn sync_actor_replacement_replaces_reported_speed() {
         let mut speed = crate::movement::LocalMovementSpeedAuthority::default();
         speed.begin_session(1, 0);
         world.take_committed_controls();
-        let expected = attributes.last().map_or(0.0, |attribute| attribute.current);
+        let wire = attributes.last().map_or(0.0, |attribute| attribute.current);
         let predictable = attributes
             .last()
             .and_then(client_world::MovementSpeedAttribute::from_attribute)
@@ -226,10 +226,10 @@ fn sync_actor_replacement_replaces_reported_speed() {
         assert_eq!(world.actor(7).unwrap().spawn_revision, 3);
         for sprinting in [false, true] {
             speed.set_sprinting(sprinting);
-            let expected_speed = if sprinting && predictable {
-                expected * sim::SPRINT_SPEED_MULTIPLIER as f32
-            } else {
-                expected
+            let expected_speed = match (predictable, sprinting) {
+                (false, _) => wire,
+                (true, false) => crate::test_support::joined_speed(wire) as f32,
+                (true, true) => wire * sim::SPRINT_SPEED_MULTIPLIER as f32,
             };
             send_movement_prediction_sync(
                 &mut physics,

@@ -13,9 +13,9 @@ fn overlay_app() -> App {
         .insert_resource(ClientWorld::default())
         .init_resource::<FatalError>()
         .init_resource::<LocalPlayerFrameCarrier>()
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ))
+        )))
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
         .init_resource::<ModRenderScene>();
     configure(&mut app);
@@ -65,8 +65,8 @@ fn reload_chunks_reports_whether_a_world_is_loaded() {
     for world_loaded in [false, true] {
         let mut app = overlay_app();
         if world_loaded {
-            app.world_mut().resource_mut::<ClientWorld>().stream =
-                Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+            app.world_mut().resource_mut::<ClientWorld>().set_stream(
+                chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
                     dimension: 0,
                     local_player_runtime_id: 1,
                     local_player_unique_id: 1,
@@ -74,7 +74,8 @@ fn reload_chunks_reports_whether_a_world_is_loaded() {
                     world_spawn_position: [0; 3],
                     air_network_id: protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
                     block_network_ids_are_hashes: false,
-                }));
+                }),
+            );
         }
         {
             let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -97,6 +98,30 @@ fn reload_chunks_reports_whether_a_world_is_loaded() {
             }
         );
     }
+}
+
+#[test]
+fn performance_report_chord_requests_one_report() {
+    let mut app = overlay_app();
+    app.init_resource::<super::super::performance_report::ReportRequest>();
+    {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyP);
+    }
+    app.update();
+    let requested = |app: &App| {
+        app.world()
+            .resource::<super::super::performance_report::ReportRequest>()
+            .0
+    };
+    assert!(!requested(&app), "P alone stays a gameplay key");
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.reset_all();
+    keys.press(KeyCode::F3);
+    keys.press(KeyCode::KeyP);
+    app.update();
+    assert!(requested(&app));
+    assert!(!app.world().resource::<DebugOverlayState>().visible);
 }
 
 #[test]
@@ -171,6 +196,14 @@ fn debug_help_does_not_drop_the_held_stack() {
                 .iter()
                 .any(|line| line.message.as_ref() == "[Debug] F3 + Q = Show this help list")
         );
+        assert!(
+            app.world()
+                .resource::<UiRuntimeResource>()
+                .chat()
+                .messages()
+                .iter()
+                .any(|line| line.message.as_ref() == "[Debug] F3 + P = Copy performance report")
+        );
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()
@@ -210,7 +243,13 @@ fn remap_debug_key(app: &mut App, key: KeyCode) {
 
 #[test]
 fn debug_modifier_remapped_to_a_suffix_still_toggles_overlay() {
-    for key in [KeyCode::KeyG, KeyCode::KeyA, KeyCode::KeyD, KeyCode::KeyQ] {
+    for key in [
+        KeyCode::KeyG,
+        KeyCode::KeyA,
+        KeyCode::KeyD,
+        KeyCode::KeyP,
+        KeyCode::KeyQ,
+    ] {
         let mut app = overlay_app();
         remap_debug_key(&mut app, key);
         app.world_mut()
@@ -371,7 +410,9 @@ fn set_border_world(app: &mut App, dimension: i32, minimum_y: i32, maximum_y: i3
             }]),
         )
         .unwrap();
-    app.world_mut().resource_mut::<ClientWorld>().stream = Some(stream);
+    app.world_mut()
+        .resource_mut::<ClientWorld>()
+        .set_stream(stream);
     set_border_position(app, feet);
     app.world_mut()
         .resource_mut::<DebugOverlayState>()
@@ -426,7 +467,7 @@ fn chunk_borders_reuse_the_buffer_inside_a_section_and_clear_when_hidden() {
         &vertices,
         &app.world().resource::<ModRenderScene>().debug_vertices
     ));
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     assert!(
         app.world()

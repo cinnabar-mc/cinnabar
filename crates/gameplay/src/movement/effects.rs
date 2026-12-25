@@ -71,21 +71,24 @@ struct ActiveEffect {
     sequence: u64,
 }
 
-/// Movement boosts the simulator reads, from the server or a predicted rocket.
+/// Movement boosts the simulator reads, from the server or predicted from a rocket or geyser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MovementBoost {
     Glide,
     Dolphin,
+    Geyser,
 }
 
 impl MovementBoost {
+    pub(super) const ALL: [Self; 3] = [Self::Glide, Self::Dolphin, Self::Geyser];
+
     #[must_use]
     pub const fn from_kind(kind: protocol::MovementEffectKind) -> Option<Self> {
         match kind {
             protocol::MovementEffectKind::GlideBoost => Some(Self::Glide),
             protocol::MovementEffectKind::DolphinBoost => Some(Self::Dolphin),
-            protocol::MovementEffectKind::GeyserBoost
-            | protocol::MovementEffectKind::Unknown(_) => None,
+            protocol::MovementEffectKind::GeyserBoost => Some(Self::Geyser),
+            protocol::MovementEffectKind::Unknown(_) => None,
         }
     }
 
@@ -94,6 +97,7 @@ impl MovementBoost {
         match self {
             Self::Glide => &mut effects.glide_boost,
             Self::Dolphin => &mut effects.dolphin_boost,
+            Self::Geyser => &mut effects.geyser_boost,
         }
     }
 }
@@ -280,6 +284,7 @@ impl LocalMovementEffectTimeline {
             // The physics controller's boost timeline owns the boost lanes.
             glide_boost: false,
             dolphin_boost: false,
+            geyser_boost: false,
         }
     }
 

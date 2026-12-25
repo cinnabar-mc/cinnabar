@@ -3,7 +3,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde_json::Value;
 
-use crate::{Catalog, env::Env};
+use crate::{Catalog, InputMode, env::Env};
+
+const MOUSE: &str = "mouse";
+const GAME_PAD: &str = "game_pad";
 
 /// Screen context: the compile-time flags (`$desktop_screen`, `$touch`, …) and any
 /// extra variables that gate `ignored`/`variables[]` selection and `$var` values.
@@ -43,7 +46,6 @@ impl Context {
         ];
         let constant: &[(&str, bool)] = &[
             (Variable::IsDesktop.key(), true),
-            ("mouse", true),
             (Variable::IsPublish.key(), true),
             (Variable::TestInfrastructureDisabled.key(), true),
             (Variable::NewVideoSettings.key(), true),
@@ -74,7 +76,6 @@ impl Context {
             (Variable::PocketEdition.key(), false),
             (Variable::ConsoleEdition.key(), false),
             (Variable::IsConsole.key(), false),
-            ("game_pad", false),
             (Variable::CanSplitscreen.key(), false),
             (Variable::IsSecondaryClient.key(), false),
             (Variable::RequiresXblSigninToPlay.key(), false),
@@ -139,6 +140,27 @@ impl Context {
             .with_var(Variable::BottomVerticalSafezoneSize.key(), vertical())
             .with_var(Variable::LeftHorizontalSafezoneSize.key(), horizontal())
             .with_var(Variable::RightHorizontalSafezoneSize.key(), horizontal())
+            .with_input_mode(InputMode::Mouse)
+    }
+
+    /// This context for a player using `mode`, which packs read as `$mouse`, `$touch` and
+    /// `$game_pad`. `$pocket_screen` follows the UI profile instead.
+    pub fn with_input_mode(self, mode: InputMode) -> Self {
+        self.with_flag(MOUSE, mode == InputMode::Mouse)
+            .with_flag(Variable::Touch.key(), mode == InputMode::Touch)
+            .with_flag(GAME_PAD, mode == InputMode::Gamepad)
+    }
+
+    /// The mode set by [`Self::with_input_mode`], or the mouse when none was.
+    pub fn input_mode(&self) -> InputMode {
+        let set = |name: &str| self.vars.get(name) == Some(&Value::Bool(true));
+        if set(Variable::Touch.key()) {
+            InputMode::Touch
+        } else if set(GAME_PAD) {
+            InputMode::Gamepad
+        } else {
+            InputMode::Mouse
+        }
     }
 
     /// The variables set so far, keyed without `$`.
@@ -178,7 +200,37 @@ mod tests {
 
     use serde_json::Value;
 
-    use super::{Context, Variable};
+    use super::{Context, GAME_PAD, MOUSE, Variable};
+    use crate::InputMode;
+
+    // Exactly one mode flag holds, and repeating a mode keeps the variables shared.
+    #[test]
+    fn the_input_mode_sets_one_flag_and_an_unchanged_mode_writes_nothing() {
+        let retail = Context::retail(false);
+        assert_eq!(retail.input_mode(), InputMode::Mouse);
+        assert_eq!(Context::desktop().input_mode(), InputMode::Mouse);
+        for (mode, held) in [
+            (InputMode::Touch, Variable::Touch.key()),
+            (InputMode::Gamepad, GAME_PAD),
+            (InputMode::Mouse, MOUSE),
+        ] {
+            let context = retail.clone().with_input_mode(mode);
+            assert_eq!(context.input_mode(), mode);
+            for flag in [MOUSE, Variable::Touch.key(), GAME_PAD] {
+                assert_eq!(
+                    context.vars().get(flag),
+                    Some(&Value::Bool(flag == held)),
+                    "{flag} in {mode:?}"
+                );
+            }
+            assert_eq!(
+                context.vars().get(Variable::PocketScreen.key()),
+                Some(&Value::Bool(false))
+            );
+            let same = context.clone().with_input_mode(mode);
+            assert!(Arc::ptr_eq(&context.vars, &same.vars));
+        }
+    }
 
     #[test]
     fn clones_share_variables_until_a_write_changes_one() {

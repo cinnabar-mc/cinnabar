@@ -213,10 +213,33 @@ pub(in crate::presentation::equipment) struct ArmorGeometry {
 
 /// A controller's armour draw, including poses for bones absent from the owner's model.
 pub(super) struct WornRender {
-    pub texture: Box<str>,
-    pub geometry: Box<str>,
+    /// The catalog `layer` and `geometry` index.
+    pub assets: Arc<assets::RuntimeEntityAssets>,
+    pub geometry: u32,
     pub layer: actor_animation::RenderTextureLayer,
     pub pose: Arc<[render_model::RenderBoneTransform]>,
+    /// Bones named like a body bone that take `pose` instead, as they hang elsewhere.
+    pub off_body: Vec<u32>,
+}
+
+impl WornRender {
+    /// The selected model's identifier; `None` when the catalog lacks it.
+    pub(super) fn geometry(&self) -> Option<&str> {
+        let geometry = self.assets.geometries().get(self.geometry as usize)?;
+        Some(&geometry.identifier)
+    }
+
+    /// The selected texture without its extension; a trimmed piece keeps the binding's own.
+    pub(super) fn texture<'a>(&'a self, binding: &'a assets::EquipmentBinding) -> Option<&'a str> {
+        if self.layer.trimmed {
+            return Some(&binding.texture.identifier);
+        }
+        let source = self.assets.sources().get(self.layer.source as usize)?;
+        source
+            .path
+            .strip_suffix(".png")
+            .or_else(|| source.path.strip_suffix(".tga"))
+    }
 }
 
 impl EquipmentAnimation<'_> {

@@ -82,7 +82,7 @@ fn sprite_sidecar_advances_authored_frames_and_loops() {
             "sidecar frame did not advance at {seconds}: {uv:?}"
         );
     }
-    assert!(textures.aseprite_frames("textures/ui/effect").is_some());
+    assert!(textures.aseprite_sheet("textures/ui/effect").is_some());
 }
 
 fn admitted_pack() -> Option<super::super::super::ServerUiPack> {
@@ -207,7 +207,7 @@ fn admitted_effects_publish_from_raw_messages() {
                 ui::DpiScale::new(1.0).unwrap(),
             )
             .unwrap();
-        let frame = presentation.last_frame.as_ref().unwrap();
+        let frame = presentation.publication.last_frame.as_ref().unwrap();
         assert!(!pack_harness::drawn_texts(&frame.nodes).contains(&trigger.to_owned()));
         let drawn = presentation
             .hud_draw_nodes()
@@ -268,7 +268,7 @@ fn write_frozen_snapshot(
         !path.ends_with(".json")
             || serde_json::from_slice(bytes)
                 .ok()
-                .and_then(|value| json_ui::parse_aseprite_frames(&value))
+                .and_then(|value| json_ui::parse_aseprite_sheet(&value))
                 .is_none()
     });
     let mut presentation =
@@ -325,7 +325,8 @@ fn check_authored_timeline(
         atlas: &atlas,
         images: None,
     };
-    let frames = textures.aseprite_frames(path).unwrap();
+    let sheet = textures.aseprite_sheet(path).unwrap();
+    let frames = &sheet.frames;
     assert!(frames.len() >= 3);
     let node = presentation
         .hud_draw_nodes()
@@ -379,7 +380,8 @@ fn expected_sheet_uv(
         atlas: &atlas,
         images: None,
     };
-    let frames = textures.aseprite_frames(path).unwrap();
+    let sheet = textures.aseprite_sheet(path).unwrap();
+    let frames = &sheet.frames;
     let source = textures.texture(path).unwrap().pixels;
     let (_, placement) = textures.animation_sprite(path).expect("artwork is ready");
     let ms = (now * 1000.0) as i64;
@@ -402,7 +404,12 @@ fn expected_sheet_uv(
         .find(|node| matches!(&node.draw, json_ui::Draw::Sprite{texture, ..} if texture == path))
         .unwrap();
     let anim = node.anim.as_ref().unwrap();
-    let size = anim.uv_size_rest.unwrap();
+    let mut size = anim.uv_size_rest.unwrap();
+    for axis in 0..2 {
+        if sheet.size[axis] > 0.0 {
+            size[axis] *= source[axis] as f32 / sheet.size[axis];
+        }
+    }
     let frame_rect = [
         frame.x as f64,
         frame.y as f64,
@@ -422,9 +429,16 @@ fn assert_published_sheet_uv(
     expected: [u16; 4],
 ) {
     assert!(
-        presentation.last_frame.as_ref().unwrap().nodes.iter().any(
-            |node| matches!(node.visual(), ui::UiVisual::Sprite { uv, .. } if *uv == expected)
-        ),
+        presentation
+            .publication
+            .last_frame
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .any(
+                |node| matches!(node.visual(), ui::UiVisual::Sprite { uv, .. } if *uv == expected)
+            ),
         "authored sheet frame was not mapped to its atlas placement: {expected:?}"
     );
 }

@@ -51,7 +51,7 @@ impl UiPresentationRuntime {
         self.gui_models.clear_selected_hands();
         self.gui_models.shield_icons.clear();
         self.gui_models.trim_icons.clear();
-        self.inventory_cache = Some(Default::default());
+        self.hud.inventory_cache = Some(Default::default());
         self.gui_models.pack_equipment = PackEquipment {
             source: catalog,
             ..Default::default()
@@ -153,7 +153,7 @@ impl UiPresentationRuntime {
                     Some(_) => {}
                 }
             }
-            let start = (self.textures.dynamic_start()
+            let start = (self.images.textures.dynamic_start()
                 + render_model::UI_PACK_EQUIPMENT_PAGE_OFFSET) as u16;
             let pack = &mut self.gui_models.pack_equipment;
             pack.pages = placed.pages;

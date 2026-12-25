@@ -47,7 +47,7 @@ impl<R: bridge::FrameRead> PlaySession<R> {
         let retained =
             self.retain_server_disconnect(&packet) || self.retain_server_transfer(&packet);
         if retained && let Some(resolver) = self.blob_cache.as_mut() {
-            self.blob_recovery = None;
+            self.blob_recovery = Default::default();
             reset_cache_for_immediate_boundary(resolver, name)?;
             self.cache_status.lock().expect("cache status lock").reset();
         }
@@ -84,7 +84,6 @@ impl<R: bridge::FrameRead> PlaySession<R> {
     pub(super) fn absorb_terminal(&mut self, terminal: Terminal) -> Result<bool, ProtocolError> {
         let name = match terminal {
             Terminal::Transfer(transfer) => {
-                self.packet_id_trace.observe(PacketId::Transfer);
                 match ServerTransferEvent::from_target(
                     &transfer.address,
                     transfer.port,
@@ -99,12 +98,11 @@ impl<R: bridge::FrameRead> PlaySession<R> {
                 PacketId::Transfer
             }
             Terminal::Disconnect(disconnect) => {
-                self.packet_id_trace.observe(PacketId::Disconnect);
                 self.server_disconnect = Some(ServerDisconnectEvent::from_session(&disconnect));
                 PacketId::Disconnect
             }
         };
-        self.blob_recovery = None;
+        self.blob_recovery = Default::default();
         if let Some(resolver) = self.blob_cache.as_mut() {
             reset_cache_for_immediate_boundary(resolver, name)?;
             self.cache_status.lock().expect("cache status lock").reset();

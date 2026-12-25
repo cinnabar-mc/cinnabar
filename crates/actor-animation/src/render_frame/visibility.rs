@@ -452,7 +452,14 @@ pub(super) fn sample(
         Mode::Variables => {
             variables
                 .without_expression_cache(|variables| {
-                    sampling::prepare_variables(evaluator, state, swing, variables, budget)
+                    sampling::prepare_variables(
+                        evaluator,
+                        state,
+                        swing,
+                        sampling::Moving::default(),
+                        variables,
+                        budget,
+                    )
                 })
                 .ok()?;
         }

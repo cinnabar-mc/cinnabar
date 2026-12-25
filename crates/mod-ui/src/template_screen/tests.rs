@@ -6,7 +6,7 @@ use json_ui::{
 };
 use server_experience::screen;
 
-use super::{EngineFrame, MAX_UI_VALUES, TemplateScreen, data_source};
+use super::{EngineFrame, MAX_UI_VALUES, TemplateScreen, data_source, package_catalog};
 
 struct EmptyArt;
 
@@ -231,4 +231,27 @@ fn a_deselected_box_selects_again_on_the_next_press() {
     let second = screen.edit(on_box, true, &typed("stone"), false, 2.0);
     assert!(screen.text_activation().is_some());
     assert_eq!(second.edits, [("query".to_owned(), "stone".to_owned())]);
+}
+
+// A template sharing a vanilla file's path keeps its own namespace and leaves vanilla's alone.
+#[test]
+fn template_named_after_a_vanilla_file_keeps_its_namespace() {
+    let path = "ui/death_screen.json";
+    let mut vanilla = json_ui::Catalog::default();
+    vanilla.overlay_text(
+        path,
+        r#"{"namespace":"death","death_screen":{"type":"screen"}}"#,
+    );
+    let files = screen::Files {
+        namespace: "my_mod".into(),
+        templates: BTreeMap::from([(
+            path.to_owned(),
+            br#"{"namespace":"my_mod","death_screen":{"type":"panel"}}"#.to_vec(),
+        )]),
+        textures: Vec::new(),
+    };
+    let catalog = package_catalog(&vanilla, &files).unwrap();
+    let kind = |namespace| &catalog.lookup(namespace, "death_screen").unwrap().props["type"];
+    assert_eq!(kind("my_mod"), "panel");
+    assert_eq!(kind("death"), "screen");
 }

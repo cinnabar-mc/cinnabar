@@ -10,7 +10,7 @@ fn adjacent_light_jobs_converge_from_either_camera_priority() {
             .authority
             .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
             .unwrap();
-        stream.resident.insert(emitter);
+        stream.residency.resident.insert(emitter);
         stream.record_known_air(air);
         stream.mark_light_changed_sources([emitter, air]);
         assert_eq!(stream.dispatch_light_jobs(camera, 2), 1);
@@ -27,7 +27,7 @@ fn adjacent_light_jobs_converge_from_either_camera_priority() {
         );
         assert!(stream.light_is_current(emitter));
         assert!(stream.light_is_current(air));
-        assert!(stream.lighting.waiters.is_empty());
+        assert!(stream.lighting.waiters.inputs().is_empty());
     }
 }
 
@@ -44,7 +44,7 @@ fn mutually_dependent_lit_air_regions_converge() {
         .authority
         .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(emitter);
+    stream.residency.resident.insert(emitter);
     for key in air {
         stream.record_known_air(key);
     }
@@ -67,7 +67,7 @@ fn mutually_dependent_lit_air_regions_converge() {
     for key in std::iter::once(emitter).chain(air) {
         assert!(stream.light_is_current(key));
     }
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn staggered_emitter_region_converges_to_exact_light() {
                     .authority
                     .commit_sub_chunk(key, super::uniform_sub_chunk(1))
                     .unwrap();
-                stream.resident.insert(key);
+                stream.residency.resident.insert(key);
             } else {
                 stream.record_known_air(key);
             }
@@ -110,7 +110,7 @@ fn staggered_emitter_region_converges_to_exact_light() {
     assert_eq!(stream.stats().stale_light_jobs, 0);
     assert!(stream.lighting.jobs.pending.is_empty());
     assert!(stream.lighting.jobs.in_flight.is_empty());
-    assert!(stream.lighting.waiters.is_empty());
+    assert!(stream.lighting.waiters.inputs().is_empty());
     for key in keys {
         assert!(stream.light_is_current(key));
         for x in 0_u8..16 {
@@ -154,15 +154,7 @@ fn staggered_emitter_region_converges_to_exact_light() {
                         Some(0),
                         "wrong sky light at {position:?}"
                     );
-                    assert!(
-                        !stream
-                            .lighting
-                            .direct_sky
-                            .get(&key)
-                            .unwrap()
-                            .mask
-                            .get(x, y, z)
-                    );
+                    assert!(!stream.lighting.sections.sky(key).mask.get(x, y, z));
                 }
             }
         }
@@ -187,7 +179,7 @@ fn mixed_roof_and_air_columns_converge() {
                                 super::uniform_sub_chunk(if roof { 2 } else { 3 }),
                             )
                             .unwrap();
-                        stream.resident.insert(key);
+                        stream.residency.resident.insert(key);
                     } else {
                         stream.record_known_air(key);
                     }
@@ -224,7 +216,7 @@ fn adjacent_initial_emitter_and_air_converge_without_stale_completions() {
         .authority
         .commit_sub_chunk(emitter, super::uniform_sub_chunk(1))
         .unwrap();
-    stream.resident.insert(emitter);
+    stream.residency.resident.insert(emitter);
     stream.record_known_air(air);
     stream.mark_light_changed_sources([emitter, air]);
 

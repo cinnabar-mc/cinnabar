@@ -190,8 +190,8 @@ impl UiPresentationRuntime {
         base: Option<Arc<assets::RuntimeEntityAssets>>,
         pack: Option<Arc<assets::RuntimeEntityAssets>>,
     ) -> bool {
-        sync(&mut self.preview_equipment_selection.base, base)
-            | sync(&mut self.preview_equipment_selection.pack, pack)
+        sync(&mut self.preview.preview_equipment_selection.base, base)
+            | sync(&mut self.preview.preview_equipment_selection.pack, pack)
     }
 
     /// Dresses a preview using its player's inputs and each slot's stack enchantment flag.

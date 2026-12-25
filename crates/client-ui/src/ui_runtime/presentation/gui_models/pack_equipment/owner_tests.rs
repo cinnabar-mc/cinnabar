@@ -38,8 +38,8 @@ fn missing_pack_chest_art_keeps_the_startup_chest_category() {
     presentation.set_preview_equipment_assets(Some(base.assets), Some(pack.assets));
     presentation.set_preview_pack_equipment(pack.equipment);
     let cape_page = 100;
-    presentation.menu_preview_model.cape_key = Some("fixture-cape".into());
-    presentation.menu_artwork.refs.insert(
+    presentation.preview.menu_preview_model.cape_key = Some("fixture-cape".into());
+    presentation.menu.menu_artwork.refs.insert(
         "fixture-cape".into(),
         ui::IconRef {
             color_mask: None,
@@ -80,7 +80,7 @@ fn missing_pack_chest_art_keeps_the_startup_chest_category() {
             tilt: -10.0,
         },
         0.0,
-        &presentation.player_preview_gear,
+        &presentation.preview.player_preview_gear,
         draw_cape.then_some(&cape),
     );
     let image = image::RgbaImage::from_raw(
@@ -98,7 +98,7 @@ fn missing_pack_chest_art_keeps_the_startup_chest_category() {
     super::super::super::forms::snapshot::write_image(&image, "preview-atlas-chest-cape");
     assert!(presentation.gui_models.pack_equipment.region(1).is_none());
     assert_eq!(
-        &presentation.player_preview_gear.armor[1]
+        &presentation.preview.player_preview_gear.armor[1]
             .as_ref()
             .unwrap()
             .rgba[..4],
@@ -142,8 +142,8 @@ fn preview_cape_suppression_follows_the_admitted_chest_definition() {
     let world = owner(Arc::clone(&base.assets));
     let mut presentation = material_tests::presentation(base.equipment.as_ref().unwrap());
     let cape_page = 100;
-    presentation.menu_preview_model.cape_key = Some("fixture-cape".into());
-    presentation.menu_artwork.refs.insert(
+    presentation.preview.menu_preview_model.cape_key = Some("fixture-cape".into());
+    presentation.menu.menu_artwork.refs.insert(
         "fixture-cape".into(),
         ui::IconRef {
             color_mask: None,
@@ -170,14 +170,16 @@ fn preview_cape_suppression_follows_the_admitted_chest_definition() {
                 },
             },
         );
-        let selected = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+        let selected = presentation.preview.player_preview_gear.armor[1]
+            .as_ref()
+            .unwrap();
         assert_eq!(
             &selected.rgba[..4],
             if enchanted { &PLAYER } else { &STARTUP }
         );
         assert_eq!(presentation.gui_models.wearing_elytra, enchanted);
         for view in material_tests::views() {
-            presentation.player_preview_view = view;
+            presentation.preview.player_preview_view = view;
             let mesh = presentation.gui_player_mesh().unwrap();
             assert_eq!(
                 mesh.batches()
@@ -371,7 +373,7 @@ fn check_preview(pack: assets::SessionEntityPack, expected: [u8; 4], dyed: bool,
             Default::default(),
             view,
             0.0,
-            &presentation.player_preview_gear,
+            &presentation.preview.player_preview_gear,
         );
         let image = image::RgbaImage::from_raw(
             player_preview::PREVIEW_WIDTH,
@@ -387,7 +389,9 @@ fn check_preview(pack: assets::SessionEntityPack, expected: [u8; 4], dyed: bool,
         );
     }
     super::super::super::forms::snapshot::write_image(&capture, name);
-    let armor = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+    let armor = presentation.preview.player_preview_gear.armor[1]
+        .as_ref()
+        .unwrap();
     assert_eq!(&armor.rgba[..4], &expected);
     let tint = dyed.then_some([(DYE >> 16) as u8, (DYE >> 8) as u8, DYE as u8]);
     assert_eq!(armor.tint, tint);
@@ -399,12 +403,12 @@ fn check_preview(pack: assets::SessionEntityPack, expected: [u8; 4], dyed: bool,
             presentation.gui_models.sources.textures
                 [&atlas::key([armor.width, armor.height], &armor.rgba)]
         });
-    let page = &presentation.textures.pages()[usize::from(icon.page)];
+    let page = &presentation.images.textures.pages()[usize::from(icon.page)];
     let offset =
         (usize::from(icon.uv[1]) * page.dimensions()[0] as usize + usize::from(icon.uv[0])) * 4;
     assert_eq!(&page.pixels()[offset..offset + 4], &expected);
     for view in material_tests::views() {
-        presentation.player_preview_view = view;
+        presentation.preview.player_preview_view = view;
         let mesh = presentation.gui_player_mesh().unwrap();
         assert_eq!(mesh.batches()[1].texture_page, icon.page);
         assert_eq!(
@@ -558,14 +562,16 @@ fn check_stack_enchantment_selection(condition: &str) {
                 })
             },
         );
-        let selected = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+        let selected = presentation.preview.player_preview_gear.armor[1]
+            .as_ref()
+            .unwrap();
         assert_eq!(
             &selected.rgba[..4],
             if enchanted { &PLAYER } else { &STARTUP }
         );
         assert_eq!(selected.tint.is_none(), enchanted);
         assert_eq!(
-            presentation.player_preview_gear.armor_glint[1],
+            presentation.preview.player_preview_gear.armor_glint[1],
             enchanted || intrinsic
         );
     }
@@ -677,7 +683,9 @@ fn trimmed_preview_uses_the_owner_admitted_palette() {
             input: Default::default(),
         }),
     );
-    let output = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+    let output = presentation.preview.player_preview_gear.armor[1]
+        .as_ref()
+        .unwrap();
     assert_eq!(
         &output.rgba[..4],
         &PLAYER,
