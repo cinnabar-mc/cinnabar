@@ -113,24 +113,6 @@ flags geometry {
 | `collision` |  |  |
 | `selection` |  |  |
 
-<a id="type-light-channels"></a>
-
-### `light-channels`
-
-Selects which per-cell light channels to report; an empty set requests neither.
-
-```wit
-flags light-channels {
-    sky,
-    block,
-}
-```
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `sky` |  |  |
-| `block` |  |  |
-
 <a id="type-region-query"></a>
 
 ### `region-query`
@@ -142,7 +124,6 @@ record region-query {
     min: position,
     max: position,
     geometry: geometry,
-    light: light-channels,
 }
 ```
 
@@ -151,9 +132,8 @@ record region-query {
 | `min` | `position` |  |
 | `max` | `position` |  |
 | `geometry` | `geometry` |  |
-| `light` | `light-channels` | Light channels to read for every cell, at one read each. |
 
-Types: [`geometry`](terrain.md#type-geometry), [`light-channels`](terrain.md#type-light-channels), [`position`](terrain.md#type-position).
+Types: [`geometry`](terrain.md#type-geometry), [`position`](terrain.md#type-position).
 
 <a id="type-stamp"></a>
 
@@ -335,15 +315,13 @@ Types: [`physics`](terrain.md#type-physics), [`shape-binding`](terrain.md#type-s
 
 ### `chunk-revision`
 
-Revision of a column the region depends on; none is absent terrain. `light` is the
-column's light generation when the query requested light, and none otherwise.
+Revision of a column the region depends on; none is absent terrain.
 
 ```wit
 record chunk-revision {
     x: s32,
     z: s32,
     revision: option<u64>,
-    light: option<u64>,
 }
 ```
 
@@ -352,7 +330,6 @@ record chunk-revision {
 | `x` | `s32` |  |
 | `z` | `s32` |  |
 | `revision` | `option<u64>` |  |
-| `light` | `option<u64>` |  |
 
 <a id="type-shape-override"></a>
 
@@ -390,8 +367,6 @@ record region {
     layer-count: u8,
     loaded: list<u64>,
     states: list<u16>,
-    sky-light: list<u8>,
-    block-light: list<u8>,
     palette: list<block-state>,
     shape-offsets: list<u32>,
     shape-boxes: list<f64>,
@@ -406,8 +381,6 @@ record region {
 | `layer-count` | `u8` |  |
 | `loaded` | `list<u64>` | Bit `cell % 64` of word `cell / 64` is set for known cells. |
 | `states` | `list<u16>` | Palette index per slot; 65535 is no layer, never air. |
-| `sky-light` | `list<u8>` | Sky light per cell in cell order, 0..=15, or 255 when the cell is not loaded or its<br>light is not solved. Empty unless the query requested sky light. |
-| `block-light` | `list<u8>` | Block light per cell in cell order, 0..=15, or 255 when the cell is not loaded or its<br>light is not solved. Empty unless the query requested block light. |
 | `palette` | `list<block-state>` |  |
 | `shape-offsets` | `list<u32>` | Shape `s` is boxes `shape-offsets[s]` to `shape-offsets[s + 1]`. |
 | `shape-boxes` | `list<f64>` | Six values per box: minimum then maximum x, y and z. |
@@ -463,6 +436,113 @@ enum read-error {
 | `budget-exhausted` |  |  |
 | `limit-exceeded` |  |  |
 
+<a id="type-light-channels"></a>
+
+### `light-channels`
+
+Select one or both channels. An empty set is an invalid query.
+
+```wit
+flags light-channels {
+    sky,
+    block,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `sky` |  |  |
+| `block` |  |  |
+
+<a id="type-light-query"></a>
+
+### `light-query`
+
+The same inclusive minimum and exclusive maximum as a block region.
+
+```wit
+record light-query {
+    min: position,
+    max: position,
+    channels: light-channels,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `min` | `position` |  |
+| `max` | `position` |  |
+| `channels` | `light-channels` |  |
+
+Types: [`light-channels`](terrain.md#type-light-channels), [`position`](terrain.md#type-position).
+
+<a id="type-light-column"></a>
+
+### `light-column`
+
+Loading and light revisions for one column. Light is absent after eviction.
+
+```wit
+record light-column {
+    terrain: chunk-revision,
+    light: option<u64>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `terrain` | `chunk-revision` |  |
+| `light` | `option<u64>` |  |
+
+Types: [`chunk-revision`](terrain.md#type-chunk-revision).
+
+<a id="type-light-region"></a>
+
+### `light-region`
+
+Each requested channel holds one byte per cell in region order, 0..=15 or 255 for
+unloaded cells and sections awaiting their first solve. Unrequested lists are empty.
+
+```wit
+record light-region {
+    stamp: stamp,
+    chunks: list<light-column>,
+    sky-light: list<u8>,
+    block-light: list<u8>,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `stamp` | `stamp` |  |
+| `chunks` | `list<light-column>` |  |
+| `sky-light` | `list<u8>` |  |
+| `block-light` | `list<u8>` |  |
+
+Types: [`light-column`](terrain.md#type-light-column), [`stamp`](terrain.md#type-stamp).
+
+<a id="type-light-read-result"></a>
+
+### `light-read-result`
+
+A deferred sample, an unchanged stamp or the requested light channels.
+
+```wit
+variant light-read-result {
+    pending,
+    unchanged(stamp),
+    changed(light-region),
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `pending` |  |  |
+| `unchanged` | `stamp` |  |
+| `changed` | `light-region` |  |
+
+Types: [`light-region`](terrain.md#type-light-region), [`stamp`](terrain.md#type-stamp).
+
 ## Functions
 
 <a id="set-surface-rules"></a>
@@ -489,11 +569,22 @@ read-region: func(query: region-query, after: option<stamp>) -> result<read-resu
 
 Requires terrain authority and a gameplay frame; the query lies within
 `MAX_TERRAIN_DISTANCE` blocks of the player's feet on each axis. Pass the stamp last received
-for this query to skip unchanged data. A light-requesting sample is refreshed when any
-column's light generation changes, so light alone can invalidate it. Limits are `mod-api`'s
-`MAX_TERRAIN_*` constants.
+for this query to skip unchanged data. Limits are `mod-api`'s `MAX_TERRAIN_*` constants.
 
 Types: [`read-error`](terrain.md#type-read-error), [`read-result`](terrain.md#type-read-result), [`region-query`](terrain.md#type-region-query), [`stamp`](terrain.md#type-stamp).
+
+<a id="read-region-light"></a>
+
+### `read-region-light`
+
+```wit
+read-region-light: func(query: light-query, after: option<stamp>) -> result<light-read-result, read-error>;
+```
+
+Subscribes to light independently of block data under the same grant and budgets as
+`read-region`. Pass this light query's last stamp to skip unchanged data.
+
+Types: [`light-query`](terrain.md#type-light-query), [`light-read-result`](terrain.md#type-light-read-result), [`read-error`](terrain.md#type-read-error), [`stamp`](terrain.md#type-stamp).
 
 <a id="find-blocks"></a>
 

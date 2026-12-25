@@ -19,16 +19,21 @@ const AMBIENT_LIGHT: f32 = 3.5;
 const FULL_AMBIENT_LIGHT: f32 = 10.0;
 
 impl WorldStream {
-    /// Highest light generation among `key`'s resident sub-chunks, or `None` when none has
-    /// stored light. Re-solving any of the column's light changes the stamp.
+    /// Returns the column's light revision in publication order, or none after eviction.
     #[must_use]
-    pub fn column_light_generation(&self, key: world::ChunkKey) -> Option<u64> {
-        let range = self.dimension_range(key.dimension)?;
-        let end = range.base_sub_chunk_y + range.sub_chunk_count as i32;
-        (range.base_sub_chunk_y..end)
-            .filter_map(|y| self.lighting.store.light(SubChunkKey::from_chunk(key, y)))
-            .map(|light| light.generation())
-            .max()
+    pub fn column_light_revision(&self, key: ChunkKey) -> Option<u64> {
+        self.lighting.store.column_revision(key)
+    }
+
+    /// Returns the last solved light for an authoritative section, including solved darkness.
+    #[must_use]
+    pub fn solved_light_section(&self, key: SubChunkKey) -> Option<&SubChunkLight> {
+        if !self.authority.terrain().is_sub_chunk_loaded(key) {
+            return None;
+        }
+        let ownership = self.lighting.sections.ownership(key)?;
+        let light = self.lighting.store.light(key)?;
+        (ownership.light_revision == light.generation()).then_some(light.as_ref())
     }
 
     /// Retained `(block, sky)` light in the current dimension. Outside its admitted

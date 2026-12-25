@@ -4,8 +4,46 @@ use std::{collections::HashMap, sync::Arc};
 use wasmtime::component::ComponentType;
 
 use crate::{
-    TerrainBlockState, TerrainQuery, TerrainReadError, TerrainRegion, TerrainShapeBinding,
+    TerrainBlockState, TerrainLightChannels, TerrainLightQuery, TerrainLightRegion, TerrainQuery,
+    TerrainReadError, TerrainRegion, TerrainShapeBinding, TerrainStamp,
 };
+
+/// Independently renewed requests sharing one cell and subscription budget.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TerrainRequest {
+    Blocks(TerrainQuery),
+    Light(TerrainLightQuery),
+}
+
+/// The data retained for a single request across callbacks.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TerrainSample {
+    Blocks(TerrainRegion),
+    Light(TerrainLightRegion),
+}
+
+impl TerrainSample {
+    /// Identifies the sample independently of which channels it carries.
+    pub fn stamp(&self) -> TerrainStamp {
+        match self {
+            Self::Blocks(region) => region.stamp,
+            Self::Light(region) => region.stamp,
+        }
+    }
+
+    /// Counts only the lists and record delivered by this import.
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Blocks(region) => terrain_region_bytes(region),
+            Self::Light(region) => {
+                TerrainLightRegion::SIZE32
+                    + list(&region.chunks)
+                    + list(&region.sky_light)
+                    + list(&region.block_light)
+            }
+        }
+    }
+}
 
 /// How the client refreshes one subscription this frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -13,7 +51,7 @@ pub enum TerrainRefresh {
     /// The retained region is still current.
     Keep,
     /// A new sample; the host assigns its stamp revision.
-    Replace(Box<TerrainRegion>),
+    Replace(Arc<TerrainSample>),
     /// No current sample this frame, because the frame's sampling budget is spent.
     Pending,
     Failed(TerrainReadError),
@@ -33,9 +71,9 @@ pub enum TerrainCheck {
 /// The client's world, as terrain subscriptions see it.
 pub trait TerrainSource {
     /// Compares a retained region with the world without sampling.
-    fn check(&mut self, query: &TerrainQuery, retained: Option<&TerrainRegion>) -> TerrainCheck;
+    fn check(&mut self, query: &TerrainRequest, retained: Option<&TerrainSample>) -> TerrainCheck;
     /// Samples a stale subscription; returns `Replace` or `Failed`.
-    fn sample(&mut self, query: &TerrainQuery) -> TerrainRefresh;
+    fn sample(&mut self, query: &TerrainRequest) -> TerrainRefresh;
 }
 
 /// Round-robin sampling of every mod's subscriptions under one per-frame cell budget.
@@ -95,9 +133,9 @@ impl TerrainScheduler {
 
 /// The latest outcome for one subscription.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Sample {
+pub(crate) enum SubscriptionState {
     Pending,
-    Region(Box<TerrainRegion>),
+    Ready(Arc<TerrainSample>),
     Failed(TerrainReadError),
 }
 
@@ -105,8 +143,8 @@ pub(crate) enum Sample {
 pub(crate) struct TerrainState {
     /// Queries the last executed callback read, with their latest samples. Deferred or skipped
     /// callbacks leave them untouched.
-    pub subscriptions: Vec<(TerrainQuery, Sample)>,
-    pub pending_queries: Vec<TerrainQuery>,
+    pub subscriptions: Vec<(TerrainRequest, SubscriptionState)>,
+    pub pending_queries: Vec<TerrainRequest>,
     /// Block searches the last executed callback made, with their latest answers.
     pub searches: Vec<(crate::BlockSearch, crate::block_search::SearchSample)>,
     pub pending_searches: Vec<crate::BlockSearch>,
@@ -156,7 +194,9 @@ impl TerrainState {
             let sample = previous
                 .iter()
                 .position(|(candidate, _)| *candidate == query)
-                .map_or(Sample::Pending, |index| previous.swap_remove(index).1);
+                .map_or(SubscriptionState::Pending, |index| {
+                    previous.swap_remove(index).1
+                });
             self.subscriptions.push((query, sample));
         }
         let mut previous = std::mem::take(&mut self.searches);
@@ -172,36 +212,42 @@ impl TerrainState {
     pub fn refresh(
         &mut self,
         index: usize,
-        refresh: impl FnOnce(&TerrainQuery, Option<&TerrainRegion>) -> TerrainRefresh,
+        refresh: impl FnOnce(&TerrainRequest, Option<&TerrainSample>) -> TerrainRefresh,
     ) {
         let (query, sample) = &mut self.subscriptions[index];
         let region = match sample {
-            Sample::Region(region) => Some(&**region),
+            SubscriptionState::Ready(region) => Some(&**region),
             _ => None,
         };
         *sample = match refresh(query, region) {
             TerrainRefresh::Keep => return,
             TerrainRefresh::Replace(region)
-                if terrain_region_bytes(&region) > mod_api::MAX_TERRAIN_RESPONSE_BYTES =>
+                if region.bytes() > mod_api::MAX_TERRAIN_RESPONSE_BYTES =>
             {
-                Sample::Failed(TerrainReadError::LimitExceeded)
+                SubscriptionState::Failed(TerrainReadError::LimitExceeded)
             }
             TerrainRefresh::Replace(mut region) => {
                 self.revision += 1;
-                region.stamp.revision = self.revision;
-                Sample::Region(region)
+                let stamp = match Arc::make_mut(&mut region) {
+                    TerrainSample::Blocks(blocks) => &mut blocks.stamp,
+                    TerrainSample::Light(light) => &mut light.stamp,
+                };
+                stamp.revision = self.revision;
+                SubscriptionState::Ready(region)
             }
-            TerrainRefresh::Pending => Sample::Pending,
-            TerrainRefresh::Failed(error) => Sample::Failed(error),
+            TerrainRefresh::Pending => SubscriptionState::Pending,
+            TerrainRefresh::Failed(error) => SubscriptionState::Failed(error),
         };
     }
 }
 
+/// Payload size of a list in the guest's 32-bit memory.
+fn list<T: ComponentType>(items: &[T]) -> usize {
+    items.len() * T::SIZE32
+}
+
 /// Bytes `region` occupies in guest memory once lowered, excluding alignment padding.
 pub fn terrain_region_bytes(region: &TerrainRegion) -> usize {
-    fn list<T: ComponentType>(items: &[T]) -> usize {
-        items.len() * T::SIZE32
-    }
     let strings = region
         .palette
         .iter()
@@ -216,8 +262,6 @@ pub fn terrain_region_bytes(region: &TerrainRegion) -> usize {
         + list(&region.chunks)
         + list(&region.loaded)
         + list(&region.states)
-        + list(&region.sky_light)
-        + list(&region.block_light)
         + list(&region.palette)
         + list(&region.shape_offsets)
         + list(&region.shape_boxes)
@@ -227,11 +271,20 @@ pub fn terrain_region_bytes(region: &TerrainRegion) -> usize {
 
 /// Returns the query's extent per axis when it is well formed and near `position`.
 pub fn terrain_query_size(
-    query: &TerrainQuery,
+    query: &TerrainRequest,
     position: [f32; 3],
 ) -> Result<[u8; 3], TerrainReadError> {
-    let min = [query.min.x, query.min.y, query.min.z];
-    let max = [query.max.x, query.max.y, query.max.z];
+    let (min, max) = match query {
+        TerrainRequest::Blocks(query) => (query.min, query.max),
+        TerrainRequest::Light(query) => {
+            if query.channels == TerrainLightChannels::empty() {
+                return Err(TerrainReadError::InvalidQuery);
+            }
+            (query.min, query.max)
+        }
+    };
+    let min = [min.x, min.y, min.z];
+    let max = [max.x, max.y, max.z];
     let mut size = [0; 3];
     for axis in 0..3 {
         let extent = i64::from(max[axis]) - i64::from(min[axis]);
@@ -312,14 +365,13 @@ impl TerrainDescriptors {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{TerrainGeometry, TerrainLightChannels, TerrainPosition, TerrainStamp};
-    fn query(min: i32, max: i32) -> TerrainQuery {
-        TerrainQuery {
+    use crate::{TerrainGeometry, TerrainPosition};
+    fn query(min: i32, max: i32) -> TerrainRequest {
+        TerrainRequest::Blocks(TerrainQuery {
             min: TerrainPosition { x: min, y: 0, z: 0 },
             max: TerrainPosition { x: max, y: 1, z: 1 },
             geometry: TerrainGeometry::empty(),
-            light: TerrainLightChannels::empty(),
-        }
+        })
     }
     fn region() -> TerrainRegion {
         TerrainRegion {
@@ -333,46 +385,61 @@ mod tests {
             layer_count: 1,
             loaded: vec![],
             states: vec![],
-            sky_light: vec![],
-            block_light: vec![],
             palette: vec![],
             shape_offsets: vec![],
             shape_boxes: vec![],
             overrides: vec![],
         }
     }
+
+    /// Light reads charge both channels and all column dependencies to the response limit.
     #[test]
-    fn region_bytes_count_both_light_lists() {
-        let mut lit = region();
-        let base = terrain_region_bytes(&lit);
-        lit.sky_light = vec![15; 8];
-        lit.block_light = vec![7; 8];
-        assert_eq!(terrain_region_bytes(&lit), base + 16);
+    fn light_sample_bytes_include_every_list() {
+        let sample = TerrainSample::Light(TerrainLightRegion {
+            stamp: region().stamp,
+            chunks: vec![crate::TerrainLightColumn {
+                terrain: crate::TerrainChunkRevision {
+                    x: 0,
+                    z: 0,
+                    revision: None,
+                },
+                light: None,
+            }],
+            sky_light: vec![15; 8],
+            block_light: vec![0; 8],
+        });
+        assert_eq!(
+            sample.bytes(),
+            TerrainLightRegion::SIZE32 + crate::TerrainLightColumn::SIZE32 + 16
+        );
     }
+
     #[test]
     fn returning_to_a_dimension_cannot_reuse_an_old_terrain_stamp() {
         let mut terrain = TerrainState::default();
         terrain.pending_queries.push(query(0, 1));
         terrain.commit();
-        terrain.refresh(0, |_, _| TerrainRefresh::Replace(Box::new(region())));
-        let Sample::Region(previous) = &terrain.subscriptions[0].1 else {
+        terrain.refresh(0, |_, _| {
+            TerrainRefresh::Replace(Arc::new(TerrainSample::Blocks(region())))
+        });
+        let SubscriptionState::Ready(previous) = &terrain.subscriptions[0].1 else {
             panic!("missing sample")
         };
-        let previous = previous.stamp;
+        let previous = previous.stamp();
         terrain.clear_world();
         assert!(terrain.subscriptions.is_empty());
         terrain.pending_queries.push(query(0, 1));
         terrain.commit();
         terrain.refresh(0, |_, old| {
             assert!(old.is_none());
-            TerrainRefresh::Replace(Box::new(region()))
+            TerrainRefresh::Replace(Arc::new(TerrainSample::Blocks(region())))
         });
-        let Sample::Region(next) = &terrain.subscriptions[0].1 else {
+        let SubscriptionState::Ready(next) = &terrain.subscriptions[0].1 else {
             panic!("missing sample")
         };
-        assert_eq!(previous.session, next.stamp.session);
-        assert_eq!(previous.dimension, next.stamp.dimension);
-        assert_ne!(previous.revision, next.stamp.revision);
+        assert_eq!(previous.session, next.stamp().session);
+        assert_eq!(previous.dimension, next.stamp().dimension);
+        assert_ne!(previous.revision, next.stamp().revision);
     }
 
     #[test]
@@ -408,14 +475,14 @@ mod tests {
         state.commit();
         state.refresh(0, |_, retained| {
             assert!(retained.is_none());
-            TerrainRefresh::Replace(Box::new(region()))
+            TerrainRefresh::Replace(Arc::new(TerrainSample::Blocks(region())))
         });
         state.refresh(1, |_, _| TerrainRefresh::Pending);
         assert!(
-            matches!(&state.subscriptions[0].1, Sample::Region(region) if region.stamp.revision == 1)
+            matches!(&state.subscriptions[0].1, SubscriptionState::Ready(region) if region.stamp().revision == 1)
         );
         state.refresh(0, |_, retained| {
-            assert_eq!(retained.map(|region| region.stamp.revision), Some(1));
+            assert_eq!(retained.map(|region| region.stamp().revision), Some(1));
             TerrainRefresh::Keep
         });
         // A deferred callback commits nothing, so subscriptions and samples survive.
@@ -424,7 +491,10 @@ mod tests {
         state.pending_queries = vec![query(0, 1)];
         state.commit();
         assert_eq!(state.subscriptions.len(), 1);
-        assert!(matches!(&state.subscriptions[0].1, Sample::Region(_)));
+        assert!(matches!(
+            &state.subscriptions[0].1,
+            SubscriptionState::Ready(_)
+        ));
         state.begin_frame();
         state.commit();
         assert!(state.subscriptions.is_empty());

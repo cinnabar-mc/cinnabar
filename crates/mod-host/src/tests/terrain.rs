@@ -1,9 +1,9 @@
 use super::*;
 use crate::{
-    TerrainCheck, TerrainQuery, TerrainRefresh, TerrainRegion, TerrainScheduler, TerrainSource,
-    TerrainStamp,
+    TerrainCheck, TerrainLightRegion, TerrainRefresh, TerrainRegion, TerrainRequest, TerrainSample,
+    TerrainScheduler, TerrainSource, TerrainStamp,
 };
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 #[path = "terrain_guest.rs"]
 mod terrain_guest;
 use terrain_guest::{CHANGED, PENDING, UNCHANGED, expect_error, expect_reads, terrain_guest};
@@ -16,7 +16,7 @@ const COLLISION: u8 = 1;
 fn load(check: &str, terrain: bool) -> ModHost {
     ModHost::load_snapshot_with_grants(
         Path::new("terrain.wasm"),
-        &terrain_guest(MIN, MAX, COLLISION, true, check),
+        &terrain_guest("read-region", MIN, MAX, COLLISION, true, check),
         ModGrants {
             terrain,
             ..Default::default()
@@ -52,20 +52,19 @@ fn run(host: &mut ModHost) -> anyhow::Result<()> {
     host.observe_presentation(Some(world), None, None, Vec::new())?;
     host.frame_with_gameplay(false, Some(snapshot()))
 }
+const STAMP: TerrainStamp = TerrainStamp {
+    session: 1,
+    dimension: 0,
+    registry: 3,
+    revision: 0,
+};
 fn region() -> TerrainRegion {
     TerrainRegion {
-        stamp: TerrainStamp {
-            session: 1,
-            dimension: 0,
-            registry: 3,
-            revision: 0,
-        },
+        stamp: STAMP,
         chunks: vec![],
         layer_count: 1,
         loaded: vec![0xff],
         states: vec![0; 8],
-        sky_light: vec![],
-        block_light: vec![],
         palette: vec![],
         shape_offsets: vec![0, 0],
         shape_boxes: vec![],
@@ -75,15 +74,23 @@ fn region() -> TerrainRegion {
 /// A world whose every check reports `check`, recording what it samples.
 struct Script {
     check: TerrainCheck,
-    sampled: Vec<TerrainQuery>,
+    sampled: Vec<TerrainRequest>,
 }
 impl TerrainSource for Script {
-    fn check(&mut self, _: &TerrainQuery, _: Option<&TerrainRegion>) -> TerrainCheck {
+    fn check(&mut self, _: &TerrainRequest, _: Option<&TerrainSample>) -> TerrainCheck {
         self.check
     }
-    fn sample(&mut self, query: &TerrainQuery) -> TerrainRefresh {
+    fn sample(&mut self, query: &TerrainRequest) -> TerrainRefresh {
         self.sampled.push(*query);
-        TerrainRefresh::Replace(Box::new(region()))
+        TerrainRefresh::Replace(Arc::new(match query {
+            TerrainRequest::Blocks(_) => TerrainSample::Blocks(region()),
+            TerrainRequest::Light(_) => TerrainSample::Light(TerrainLightRegion {
+                stamp: STAMP,
+                chunks: vec![],
+                sky_light: vec![15; 8],
+                block_light: vec![],
+            }),
+        }))
     }
 }
 fn script(check: TerrainCheck) -> Script {
@@ -119,6 +126,38 @@ fn polling_crosses_the_component_boundary() {
     }
 }
 
+/// A light subscription consumes the same frame cells as a block subscription.
+#[test]
+fn light_and_block_guests_share_the_scheduler() {
+    let mut blocks = load(&expect_reads(&[PENDING, CHANGED, PENDING]), true);
+    let guest = terrain_guest(
+        "read-region-light",
+        MIN,
+        MAX,
+        1,
+        true,
+        &expect_reads(&[PENDING, PENDING, CHANGED, UNCHANGED]),
+    );
+    let mut light = ModHost::load_snapshot_with_grants(
+        Path::new("light.wasm"),
+        &guest,
+        ModGrants {
+            terrain: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    run(&mut blocks).unwrap();
+    run(&mut light).unwrap();
+    let mut scheduler = TerrainScheduler::default();
+    for _ in 0..2 {
+        scheduler.refresh(&mut [&mut blocks, &mut light], 8, &mut script(STALE));
+        run(&mut blocks).unwrap();
+        run(&mut light).unwrap();
+    }
+    frame(&mut light, TerrainCheck::Current, 0).unwrap();
+}
+
 /// A deferred callback keeps its subscription, so it reads its last sample when it resumes.
 #[test]
 fn deferred_callbacks_keep_their_subscriptions() {
@@ -147,7 +186,7 @@ fn round_robin_sampling_reaches_every_mod() {
                 let max = [min[0] + side, min[1] + side, side];
                 ModHost::load_snapshot_with_grants(
                     Path::new("terrain.wasm"),
-                    &terrain_guest(min, max, COLLISION, true, ""),
+                    &terrain_guest("read-region", min, max, COLLISION, true, ""),
                     ModGrants {
                         terrain: true,
                         ..Default::default()
@@ -179,6 +218,9 @@ fn round_robin_sampling_reaches_every_mod() {
             let mut borrowed: Vec<&mut ModHost> = hosts.iter_mut().collect();
             scheduler.refresh(&mut borrowed, budget, &mut source);
             for query in source.sampled {
+                let TerrainRequest::Blocks(query) = query else {
+                    panic!("expected block query")
+                };
                 last[(query.min.x / side) as usize] = frame;
             }
             if frame >= bound {

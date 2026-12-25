@@ -1,5 +1,5 @@
 //! Samples terrain for terrain-authorized mods before their frame callbacks.
-use std::sync::Arc;
+use std::{ops::Range, sync::Arc};
 
 use super::gameplay::GameplayContext;
 use assets::NetworkIdMode;
@@ -7,13 +7,14 @@ use bevy::prelude::DetectChanges;
 use client_extensions::modding::multi::ModHosts;
 use client_interaction::movement::PhysicsCollisionRegistries;
 use mod_host::{
-    TerrainBlockState, TerrainCheck, TerrainChunkRevision, TerrainGeometry, TerrainPhysics,
-    TerrainLightChannels, TerrainPhysicsFlags, TerrainQuery, TerrainReadError, TerrainRefresh,
-    TerrainRegion, TerrainShape, TerrainShapeBinding, TerrainShapeOverride, TerrainStamp,
+    TerrainBlockState, TerrainCheck, TerrainChunkRevision, TerrainGeometry, TerrainLightChannels,
+    TerrainLightColumn, TerrainLightQuery, TerrainLightRegion, TerrainPhysics, TerrainPhysicsFlags,
+    TerrainPosition, TerrainReadError, TerrainRefresh, TerrainRegion, TerrainRequest,
+    TerrainSample, TerrainShape, TerrainShapeBinding, TerrainShapeOverride, TerrainStamp,
     TerrainSurfaceResponse,
 };
 use sim::{BlockPhysicsFlags, PaletteWorld, SurfaceResponse};
-use world::{ChunkKey, ChunkStore};
+use world::{ChunkKey, LightChannel, SUB_CHUNK_SIDE, SubChunkKey, SubChunkLight};
 
 /// Each simulation physics flag beside its contract flag.
 const PHYSICS_FLAGS: [(BlockPhysicsFlags, TerrainPhysicsFlags); 7] = [
@@ -60,7 +61,6 @@ impl mod_host::TerrainMetadata for Metadata<'_> {
 
 /// This frame's world, with the scratch that samples it.
 struct Source<'a> {
-    store: &'a ChunkStore,
     stream: &'a chunk_pipeline::WorldStream,
     registries: &'a PhysicsCollisionRegistries,
     mode: NetworkIdMode,
@@ -94,7 +94,6 @@ impl TerrainSampling {
             self.generation += 1;
         }
         let mut source = Source {
-            store: authority.terrain(),
             stream,
             registries,
             mode,
@@ -121,13 +120,7 @@ impl Source<'_> {
     }
 
     /// Moves a sample's bulk arrays into a response and copies metadata once per state.
-    fn region(
-        &mut self,
-        sample: sim::TerrainSample,
-        min: [i32; 3],
-        size: [u8; 3],
-        light: TerrainLightChannels,
-    ) -> TerrainRefresh {
+    fn region(&mut self, sample: sim::TerrainSample) -> TerrainRefresh {
         let metadata = Metadata(self.registries, self.mode);
         let mut bytes = 0;
         let mut palette = Vec::with_capacity(sample.palette.len());
@@ -146,13 +139,7 @@ impl Source<'_> {
                 ..description.clone()
             });
         }
-        let (sky_light, block_light) = light_cells(min, size, &sample.loaded, light, |position| {
-            self.stream
-                .solved_light_at(position.map(|value| value as f32 + 0.5))
-        });
-        let light_generation = light.contains(TerrainLightChannels::SKY)
-            || light.contains(TerrainLightChannels::BLOCK);
-        TerrainRefresh::Replace(Box::new(TerrainRegion {
+        TerrainRefresh::Replace(Arc::new(TerrainSample::Blocks(TerrainRegion {
             stamp: self.stamp(),
             chunks: sample
                 .columns
@@ -161,22 +148,11 @@ impl Source<'_> {
                     x: column.x,
                     z: column.z,
                     revision: column.revision,
-                    light: if light_generation {
-                        self.stream.column_light_generation(ChunkKey::new(
-                            self.observation.dimension,
-                            column.x,
-                            column.z,
-                        ))
-                    } else {
-                        None
-                    },
                 })
                 .collect(),
             layer_count: sample.layer_count,
             loaded: sample.loaded,
             states: sample.states,
-            sky_light,
-            block_light,
             palette,
             shape_offsets: sample.shape_offsets,
             shape_boxes: sample.shape_boxes,
@@ -189,37 +165,60 @@ impl Source<'_> {
                     selection: entry.selection.map(shape),
                 })
                 .collect(),
-        }))
+        })))
+    }
+
+    /// Both block contents and section availability use the terrain store's revision.
+    fn column(&self, key: ChunkKey) -> TerrainChunkRevision {
+        TerrainChunkRevision {
+            x: key.x,
+            z: key.z,
+            revision: self
+                .stream
+                .authority()
+                .terrain()
+                .collision_revision(key)
+                .map(|r| r.revision),
+        }
+    }
+
+    /// A previously solved section may become authoritative without another solve.
+    fn light_column(&self, key: ChunkKey) -> TerrainLightColumn {
+        TerrainLightColumn {
+            terrain: self.column(key),
+            light: self.stream.column_light_revision(key),
+        }
     }
 }
 
 impl mod_host::TerrainSource for Source<'_> {
     /// Current when the session, dimension, registry and every column read are unchanged.
-    fn check(&mut self, query: &TerrainQuery, retained: Option<&TerrainRegion>) -> TerrainCheck {
+    fn check(&mut self, query: &TerrainRequest, retained: Option<&TerrainSample>) -> TerrainCheck {
         let position = self.observation.position;
         let size = match mod_host::terrain_query_size(query, [position.0, position.1, position.2]) {
             Ok(size) => size,
             Err(error) => return TerrainCheck::Failed(error),
         };
         let stamp = self.stamp();
-        let light = retained.is_some_and(|region| {
-            !region.sky_light.is_empty() || !region.block_light.is_empty()
-        });
-        let current = retained.is_some_and(|region| {
-            (
-                region.stamp.session,
-                region.stamp.dimension,
-                region.stamp.registry,
-            ) == (stamp.session, stamp.dimension, stamp.registry)
-                && region.chunks.iter().all(|chunk| {
-                    let key = ChunkKey::new(stamp.dimension, chunk.x, chunk.z);
-                    self.store
-                        .collision_revision(key)
-                        .map(|value| value.revision)
-                        == chunk.revision
-                        && (!light
-                            || chunk.light == self.stream.column_light_generation(key))
-                })
+        let current = retained.is_some_and(|sample| {
+            let old = sample.stamp();
+            if (old.session, old.dimension, old.registry)
+                != (stamp.session, stamp.dimension, stamp.registry)
+            {
+                return false;
+            }
+            let key =
+                |column: &TerrainChunkRevision| ChunkKey::new(stamp.dimension, column.x, column.z);
+            match sample {
+                TerrainSample::Blocks(region) => region
+                    .chunks
+                    .iter()
+                    .all(|chunk| self.column(key(chunk)) == *chunk),
+                TerrainSample::Light(region) => region
+                    .chunks
+                    .iter()
+                    .all(|chunk| self.light_column(key(&chunk.terrain)) == *chunk),
+            }
         });
         if current {
             return TerrainCheck::Current;
@@ -229,11 +228,24 @@ impl mod_host::TerrainSource for Source<'_> {
         }
     }
 
-    fn sample(&mut self, query: &TerrainQuery) -> TerrainRefresh {
+    fn sample(&mut self, query: &TerrainRequest) -> TerrainRefresh {
         let position = self.observation.position;
         let size = match mod_host::terrain_query_size(query, [position.0, position.1, position.2]) {
             Ok(size) => size,
             Err(error) => return TerrainRefresh::Failed(error),
+        };
+        let query = match query {
+            TerrainRequest::Blocks(query) => query,
+            TerrainRequest::Light(query) => {
+                let region = light_region(
+                    query,
+                    size,
+                    self.stamp(),
+                    |key| self.light_column(key),
+                    |key| self.stream.solved_light_section(key),
+                );
+                return TerrainRefresh::Replace(Arc::new(TerrainSample::Light(region)));
+            }
         };
         let geometry = sim::TerrainGeometry {
             collision: query.geometry.contains(TerrainGeometry::COLLISION),
@@ -241,7 +253,7 @@ impl mod_host::TerrainSource for Source<'_> {
         };
         let registry = self.registries.registry(self.mode);
         let world = PaletteWorld::new(
-            self.store,
+            self.stream.authority().terrain(),
             registry,
             self.observation.dimension,
             Default::default(),
@@ -251,7 +263,7 @@ impl mod_host::TerrainSource for Source<'_> {
             .sampler
             .sample(&world, min, size, geometry, mod_api::MAX_TERRAIN_BOXES)
         {
-            Ok(sample) => self.region(sample, min, size, query.light),
+            Ok(sample) => self.region(sample),
             Err(sim::TerrainSampleError::OutOfRange) => {
                 TerrainRefresh::Failed(TerrainReadError::OutOfRange)
             }
@@ -260,54 +272,93 @@ impl mod_host::TerrainSource for Source<'_> {
     }
 }
 
-/// Per-cell sky and block light in cell order; 255 marks a cell not loaded or not solved.
-fn light_cells(
-    min: [i32; 3],
+/// Splits an admitted half-open block range into its intersections with sections.
+fn section_spans(min: i32, max: i32) -> impl Iterator<Item = (i32, Range<i32>)> {
+    let side = SUB_CHUNK_SIDE as i32;
+    (min.div_euclid(side)..=(max - 1).div_euclid(side)).map(move |section| {
+        let origin = section * side;
+        (
+            section,
+            min.max(origin)..max.min(origin.saturating_add(side)),
+        )
+    })
+}
+
+/// Visits each column and section once. Missing solutions leave the requested bytes unknown.
+fn light_region<'a>(
+    query: &TerrainLightQuery,
     size: [u8; 3],
-    loaded: &[u64],
-    channels: TerrainLightChannels,
-    mut light_at: impl FnMut([i32; 3]) -> Option<(u8, u8)>,
-) -> (Vec<u8>, Vec<u8>) {
+    stamp: TerrainStamp,
+    mut column: impl FnMut(ChunkKey) -> TerrainLightColumn,
+    mut section: impl FnMut(SubChunkKey) -> Option<&'a SubChunkLight>,
+) -> TerrainLightRegion {
     let [sx, sy, sz] = size.map(usize::from);
-    let cells = sx * sy * sz;
-    let sky = channels.contains(TerrainLightChannels::SKY);
-    let block = channels.contains(TerrainLightChannels::BLOCK);
-    let (mut sky_light, mut block_light) = (Vec::new(), Vec::new());
-    if !sky && !block {
-        return (sky_light, block_light);
-    }
-    if sky {
-        sky_light.reserve(cells);
-    }
-    if block {
-        block_light.reserve(cells);
-    }
-    for x in 0..sx {
-        for z in 0..sz {
-            for y in 0..sy {
-                let cell = ((x * sz) + z) * sy + y;
-                let known = loaded
-                    .get(cell / 64)
-                    .is_some_and(|word| word & (1 << (cell % 64)) != 0);
-                let light = known
-                    .then(|| {
-                        light_at([
-                            min[0] + x as i32,
-                            min[1] + y as i32,
-                            min[2] + z as i32,
-                        ])
-                    })
-                    .flatten();
-                if sky {
-                    sky_light.push(light.map_or(u8::MAX, |light| light.1));
-                }
-                if block {
-                    block_light.push(light.map_or(u8::MAX, |light| light.0));
+    let channel = |flag| {
+        if query.channels.contains(flag) {
+            vec![u8::MAX; sx * sy * sz]
+        } else {
+            Vec::new()
+        }
+    };
+    let mut region = TerrainLightRegion {
+        stamp,
+        chunks: Vec::new(),
+        sky_light: channel(TerrainLightChannels::SKY),
+        block_light: channel(TerrainLightChannels::BLOCK),
+    };
+    let (min, max) = (query.min, query.max);
+    for (cx, xs) in section_spans(min.x, max.x) {
+        for (cz, zs) in section_spans(min.z, max.z) {
+            let key = ChunkKey::new(stamp.dimension, cx, cz);
+            region.chunks.push(column(key));
+            for (cy, ys) in section_spans(min.y, max.y) {
+                if let Some(light) = section(SubChunkKey::from_chunk(key, cy)) {
+                    copy_light_section(&mut region, light, min, size, [xs.clone(), ys, zs.clone()]);
                 }
             }
         }
     }
-    (sky_light, block_light)
+    region
+}
+
+/// Copies contiguous Y runs in region order, filling uniform channels without per-cell reads.
+fn copy_light_section(
+    region: &mut TerrainLightRegion,
+    light: &SubChunkLight,
+    min: TerrainPosition,
+    size: [u8; 3],
+    [xs, ys, zs]: [Range<i32>; 3],
+) {
+    let [_, sy, sz] = size.map(usize::from);
+    let local = |block: i32| block.rem_euclid(SUB_CHUNK_SIDE as i32) as u8;
+    for (channel, levels) in [
+        (LightChannel::Sky, &mut region.sky_light),
+        (LightChannel::Block, &mut region.block_light),
+    ] {
+        if levels.is_empty() {
+            continue;
+        }
+        let storage = light.channel(channel);
+        let uniform = storage
+            .is_uniform()
+            .then(|| storage.get(0).expect("first light cell"));
+        for x in xs.clone() {
+            for z in zs.clone() {
+                let base = ((x - min.x) as usize * sz + (z - min.z) as usize) * sy;
+                let start = base + (ys.start - min.y) as usize;
+                let run = &mut levels[start..start + ys.len()];
+                if let Some(level) = uniform {
+                    run.fill(level);
+                } else {
+                    for (cell, y) in run.iter_mut().zip(ys.clone()) {
+                        *cell = light
+                            .get(channel, local(x), local(y), local(z))
+                            .expect("section-local cell");
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn physics(facts: sim::BlockPhysicsFacts) -> TerrainPhysics {
@@ -355,6 +406,69 @@ fn binding(value: sim::TerrainShapeBinding) -> TerrainShapeBinding {
 mod tests {
     use super::*;
 
+    /// An odd cell beyond 2^23 must not round up into the next section.
+    #[test]
+    fn light_reads_use_integer_cells_and_visit_each_section_once() {
+        let x = (1 << 23) + 15;
+        let query = TerrainLightQuery {
+            min: TerrainPosition { x, y: -1, z: -2 },
+            max: TerrainPosition {
+                x: x + 2,
+                y: 1,
+                z: 0,
+            },
+            channels: TerrainLightChannels::SKY | TerrainLightChannels::BLOCK,
+        };
+        let stamp = TerrainStamp {
+            session: 1,
+            dimension: 1,
+            registry: 2,
+            revision: 0,
+        };
+        let column = |key: ChunkKey| TerrainLightColumn {
+            terrain: TerrainChunkRevision {
+                x: key.x,
+                z: key.z,
+                revision: Some(1),
+            },
+            light: Some(2),
+        };
+        let mut dark = SubChunkLight::dark(0);
+        dark.set(LightChannel::Sky, 15, 15, 14, 13).unwrap();
+        dark.set(LightChannel::Block, 15, 15, 15, 4).unwrap();
+        let lit = SubChunkLight::uniform(6, 15, 9).unwrap();
+        let mut visited = Vec::new();
+        let first = x.div_euclid(SUB_CHUNK_SIDE as i32);
+        let region = light_region(&query, [2; 3], stamp, column, |key| {
+            visited.push(key);
+            match (key.x - first, key.y) {
+                (0, -1) => Some(&dark),
+                (1, 0) => Some(&lit),
+                _ => None,
+            }
+        });
+        assert_eq!(
+            visited,
+            [
+                SubChunkKey::new(1, first, -1, -1),
+                SubChunkKey::new(1, first, 0, -1),
+                SubChunkKey::new(1, first + 1, -1, -1),
+                SubChunkKey::new(1, first + 1, 0, -1),
+            ]
+        );
+        assert_eq!(region.chunks.len(), 2);
+        assert_eq!(region.sky_light, [13, 255, 0, 255, 255, 15, 255, 15]);
+        assert_eq!(region.block_light, [0, 255, 4, 255, 255, 6, 255, 6]);
+
+        let sky_only = TerrainLightQuery {
+            channels: TerrainLightChannels::SKY,
+            ..query
+        };
+        let region = light_region(&sky_only, [2; 3], stamp, column, |_| Some(&lit));
+        assert_eq!(region.sky_light, [15; 8]);
+        assert!(region.block_light.is_empty());
+    }
+
     /// Every simulation flag maps to its own contract flag, so none is dropped.
     #[test]
     fn physics_flags_cover_every_simulation_flag() {
@@ -368,39 +482,5 @@ mod tests {
         }
         assert_eq!(covered, BlockPhysicsFlags::KNOWN_BITS);
         assert_eq!(seen, TerrainPhysicsFlags::all());
-    }
-
-    /// Light follows cell order, and unloaded or unsolved cells read 255.
-    #[test]
-    fn light_cells_cover_loaded_cells_in_cell_order() {
-        let loaded = [0b1011_u64];
-        let mut asked = Vec::new();
-        let channels = TerrainLightChannels::SKY | TerrainLightChannels::BLOCK;
-        let (sky, block) =
-            light_cells([10, 60, 20], [2, 2, 1], &loaded, channels, |position| {
-                asked.push(position);
-                match position {
-                    [10, 60, 20] => Some((5, 12)),
-                    [10, 61, 20] => Some((0, 15)),
-                    [11, 61, 20] => Some((3, 7)),
-                    _ => None,
-                }
-            });
-        assert_eq!(asked, vec![[10, 60, 20], [10, 61, 20], [11, 61, 20]]);
-        assert_eq!(sky, vec![12, 15, u8::MAX, 7]);
-        assert_eq!(block, vec![5, 0, u8::MAX, 3]);
-    }
-
-    /// An unrequested channel costs nothing and reads no light.
-    #[test]
-    fn light_cells_skip_unrequested_channels() {
-        let (sky, block) = light_cells(
-            [0; 3],
-            [1, 1, 1],
-            &[1],
-            TerrainLightChannels::empty(),
-            |_| panic!("no channel was requested"),
-        );
-        assert!(sky.is_empty() && block.is_empty());
     }
 }

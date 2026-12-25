@@ -1,5 +1,79 @@
 use super::*;
 
+/// Dirty generations can commit out of order, and eviction must not recycle a stamp.
+#[test]
+fn column_light_revision_follows_commits_and_removals() {
+    let mut stream = light_scheduler::lit_stream(0);
+    let column = ChunkKey::new(0, 0, 0);
+    let lower = SubChunkKey::from_chunk(column, 0);
+    let upper = SubChunkKey::from_chunk(column, 1);
+    assert_eq!(stream.column_light_revision(column), None);
+    stream
+        .lighting
+        .store
+        .insert_resident(lower, SubChunkLight::dark(0));
+    let first = stream.column_light_revision(column).unwrap();
+    stream
+        .lighting
+        .store
+        .insert_known_air(upper, SubChunkLight::uniform(0, 15, 9).unwrap());
+    let top = stream.column_light_revision(column).unwrap();
+    assert!(top > first);
+    assert!(stream.lighting.store.commit_if_generation(
+        lower,
+        Some(0),
+        SubChunkLight::uniform(1, 7, 5).unwrap()
+    ));
+    let bottom = stream.column_light_revision(column).unwrap();
+    assert!(bottom > top);
+    assert!(
+        !stream
+            .lighting
+            .store
+            .commit_if_generation(lower, Some(0), SubChunkLight::dark(6))
+    );
+    stream
+        .lighting
+        .store
+        .insert_resident(SubChunkKey::new(0, 1, 0, 0), SubChunkLight::dark(10));
+    assert_eq!(stream.column_light_revision(column), Some(bottom));
+    stream.lighting.remove_key(lower);
+    let removed = stream.column_light_revision(column).unwrap();
+    assert!(removed > bottom);
+    stream.lighting.remove_key(upper);
+    assert_eq!(stream.column_light_revision(column), None);
+    stream
+        .lighting
+        .store
+        .insert_known_air(upper, SubChunkLight::dark(0));
+    let reloaded = stream.column_light_revision(column).unwrap();
+    assert!(reloaded > removed);
+    stream.lighting.retire_all();
+    assert_eq!(stream.column_light_revision(column), None);
+    stream
+        .lighting
+        .store
+        .insert_known_air(upper, SubChunkLight::dark(0));
+    assert!(stream.column_light_revision(column).unwrap() > reloaded);
+}
+
+/// A first solve can confirm the dark placeholder without replacing its bytes.
+#[test]
+fn a_dark_solve_makes_light_available_and_advances_the_column() {
+    let mut stream = light_scheduler::lit_stream(1);
+    let key = SubChunkKey::new(1, 0, 0, 0);
+    stream.authority.mark_sub_chunk_loaded(key).unwrap();
+    stream.record_known_air(key);
+    stream.mark_light_changed_sources([key]);
+    let placeholder = stream.column_light_revision(key.chunk()).unwrap();
+    assert!(stream.solved_light_section(key).is_none());
+    light_scheduler::settle_light(&mut stream, [8.0; 3]);
+    let light = stream.solved_light_section(key).unwrap();
+    assert_eq!(light.get(LightChannel::Block, 0, 0, 0), Some(0));
+    assert_eq!(light.get(LightChannel::Sky, 0, 0, 0), Some(0));
+    assert!(stream.column_light_revision(key.chunk()).unwrap() > placeholder);
+}
+
 #[test]
 fn mesh_snapshot_bakes_solved_halo_channels_into_cube_sidecars() {
     let key = SubChunkKey::new(0, 3, 4, 5);
@@ -232,40 +306,4 @@ fn camera_environment_context_exposes_palette_biome_and_effective_block_radius()
     assert_eq!(stream.camera_biome_id([16.5, -63.5, 4.5]), None);
     assert_eq!(stream.camera_biome_id([f32::NAN, -63.5, 4.5]), None);
     assert_eq!(stream.render_distance_blocks(), 256.0);
-}
-
-#[test]
-fn column_light_generation_tracks_the_highest_resident_generation() {
-    let mut stream = WorldStream::new(WorldBootstrap {
-        local_player_unique_id: 1,
-        dimension: 0,
-        local_player_runtime_id: 1,
-        player_position: [0.0; 3],
-        world_spawn_position: [0; 3],
-        air_network_id: 0,
-        block_network_ids_are_hashes: false,
-    });
-    let key = ChunkKey::new(0, 0, 0);
-    assert_eq!(stream.column_light_generation(key), None);
-    stream
-        .lighting
-        .store
-        .insert_resident(SubChunkKey::new(0, 0, 0, 0), SubChunkLight::uniform(1, 2, 7).unwrap());
-    assert_eq!(stream.column_light_generation(key), Some(7));
-    stream
-        .lighting
-        .store
-        .insert_resident(SubChunkKey::new(0, 0, 1, 0), SubChunkLight::uniform(3, 4, 9).unwrap());
-    assert_eq!(stream.column_light_generation(key), Some(9));
-    stream
-        .lighting
-        .store
-        .insert_resident(SubChunkKey::new(0, 0, 1, 0), SubChunkLight::uniform(3, 4, 10).unwrap());
-    assert_eq!(stream.column_light_generation(key), Some(10));
-    // Another column's light leaves this column's stamp alone.
-    stream.lighting.store.insert_resident(
-        SubChunkKey::new(0, 1, 0, 0),
-        SubChunkLight::uniform(0, 15, 12).unwrap(),
-    );
-    assert_eq!(stream.column_light_generation(key), Some(10));
 }

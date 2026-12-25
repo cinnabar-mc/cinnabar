@@ -15,7 +15,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 use mod_host::{
     GameplaySnapshot, GameplayVector3, ModGrants, ModHost, TerrainBlockState, TerrainCheck,
     TerrainChunkRevision, TerrainDescriptors, TerrainMetadata, TerrainPhysics, TerrainPhysicsFlags,
-    TerrainQuery, TerrainRefresh, TerrainRegion, TerrainScheduler, TerrainShape,
+    TerrainRefresh, TerrainRegion, TerrainRequest, TerrainSample, TerrainScheduler, TerrainShape,
     TerrainShapeBinding, TerrainShapeOverride, TerrainSource, TerrainStamp, TerrainSurfaceResponse,
 };
 
@@ -171,7 +171,6 @@ fn flat_region(metadata: &Metadata, shape: &Shape) -> TerrainRegion {
                     x,
                     z,
                     revision: (x + z < 2).then_some(7),
-                    light: Some(7),
                 })
             })
             .collect(),
@@ -188,8 +187,6 @@ fn flat_region(metadata: &Metadata, shape: &Shape) -> TerrainRegion {
                 }
             })
             .collect(),
-        sky_light: vec![15; cells],
-        block_light: vec![0; cells],
         palette,
         shape_offsets: (0..=boxes as u32 + 1)
             .map(|index| index.saturating_sub(1))
@@ -227,10 +224,10 @@ struct Supply {
     region: TerrainRefresh,
 }
 impl TerrainSource for Supply {
-    fn check(&mut self, _: &TerrainQuery, _: Option<&TerrainRegion>) -> TerrainCheck {
+    fn check(&mut self, _: &TerrainRequest, _: Option<&TerrainSample>) -> TerrainCheck {
         self.check
     }
-    fn sample(&mut self, _: &TerrainQuery) -> TerrainRefresh {
+    fn sample(&mut self, _: &TerrainRequest) -> TerrainRefresh {
         self.region.clone()
     }
 }
@@ -270,7 +267,7 @@ fn lowering_benches(criterion: &mut Criterion) {
         let max = [0, 1, 2].map(|axis| min[axis] + size[axis]);
         let cells = size.iter().product::<i32>() as usize;
         let load = |remember: bool| {
-            let guest = terrain_guest::terrain_guest(min, max, BOTH, remember, "");
+            let guest = terrain_guest::terrain_guest("read-region", min, max, BOTH, remember, "");
             let mut host = ModHost::load_snapshot_with_grants(
                 Path::new("terrain.wasm"),
                 &guest,
@@ -286,7 +283,7 @@ fn lowering_benches(criterion: &mut Criterion) {
         let stale = TerrainCheck::Stale { cells };
         let supply = |check| Supply {
             check,
-            region: TerrainRefresh::Replace(Box::new(region.clone())),
+            region: TerrainRefresh::Replace(Arc::new(TerrainSample::Blocks(region.clone()))),
         };
         let mut changed = load(false);
         TerrainScheduler::default().refresh(&mut [&mut changed], cells, &mut supply(stale));

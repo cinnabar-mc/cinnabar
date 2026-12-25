@@ -536,9 +536,46 @@ impl LightStoreSnapshot {
 #[derive(Debug, Default)]
 pub struct LightStore {
     entries: HashMap<SubChunkKey, StoredSubChunkLight>,
+    columns: HashMap<ChunkKey, LightColumn>,
+    revision: u64, // Publish order, independent of the order in which sections were dirtied.
+}
+
+#[derive(Debug, Default)]
+struct LightColumn {
+    sections: usize,
+    revision: u64,
 }
 
 impl LightStore {
+    /// Returns the last change to any stored section in the column.
+    #[must_use]
+    pub fn column_revision(&self, key: ChunkKey) -> Option<u64> {
+        self.columns.get(&key).map(|column| column.revision)
+    }
+
+    /// Assigns a fresh revision even when a column was evicted and loaded again.
+    fn changed_column(&mut self, key: ChunkKey) -> &mut LightColumn {
+        self.revision += 1;
+        let column = self.columns.entry(key).or_default();
+        column.revision = self.revision;
+        column
+    }
+
+    /// Publishes a first solve that confirmed the placeholder without replacing its bytes.
+    pub fn confirm_light(&mut self, key: SubChunkKey) {
+        if self.entries.contains_key(&key) {
+            self.changed_column(key.chunk());
+        }
+    }
+
+    /// Detaches resident data for deferred disposal while preserving the revision counter.
+    #[must_use]
+    pub fn take_resident(&mut self) -> Self {
+        let retired = std::mem::take(self);
+        self.revision = retired.revision;
+        retired
+    }
+
     /// Returns the explicit boundary kind; absent entries remain unknown.
     #[must_use]
     pub fn kind(&self, key: SubChunkKey) -> LightSubChunkKind {
@@ -578,15 +615,14 @@ impl LightStore {
         expected: Option<u64>,
         replacement: SubChunkLight,
     ) -> bool {
-        let current = self.light(key).map(|light| light.generation());
-        if current != expected {
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return false;
+        };
+        if Some(entry.light.generation()) != expected {
             return false;
         }
-        let kind = self.kind(key);
-        if kind == LightSubChunkKind::Unknown {
-            return false;
-        }
-        self.insert(key, kind, replacement);
+        entry.light = Arc::new(replacement);
+        self.changed_column(key.chunk());
         true
     }
 
@@ -614,7 +650,15 @@ impl LightStore {
 
     /// Removes one sub-chunk without disturbing other light in its column.
     pub fn remove(&mut self, key: SubChunkKey) -> bool {
-        self.entries.remove(&key).is_some()
+        if self.entries.remove(&key).is_none() {
+            return false;
+        }
+        let column = self.changed_column(key.chunk());
+        column.sections -= 1;
+        if column.sections == 0 {
+            self.columns.remove(&key.chunk());
+        }
+        true
     }
 
     /// Removes all light state in one horizontal chunk column, returning the
@@ -628,18 +672,20 @@ impl LightStore {
             .collect::<Vec<_>>();
         removed.sort_unstable();
         for candidate in &removed {
-            self.entries.remove(candidate);
+            self.remove(*candidate);
         }
         removed
     }
 
+    /// Counts each resident section once across light replacements and kind changes.
     fn insert(&mut self, key: SubChunkKey, kind: LightSubChunkKind, light: SubChunkLight) {
-        self.entries.insert(
+        let previous = self.entries.insert(
             key,
             StoredSubChunkLight {
                 kind,
                 light: Arc::new(light),
             },
         );
+        self.changed_column(key.chunk()).sections += usize::from(previous.is_none());
     }
 }
