@@ -26,7 +26,7 @@ fn main_owners_pending(world: &World) -> bool {
         .is_some_and(|request| request.pack.is_some())
         || world
             .get_resource::<Loader>()
-            .is_some_and(|loader| loader.key.is_some() || loader.job.is_some())
+            .is_some_and(|loader| loader.has_request())
         || world
             .get_resource::<LoadedShaderPack>()
             .is_some_and(|pack| pack.0.is_some())

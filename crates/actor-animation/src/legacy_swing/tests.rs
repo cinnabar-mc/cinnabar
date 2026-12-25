@@ -87,6 +87,7 @@ fn sample(
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &bones,
         bone_names: &names,
         camera_read: None,
@@ -97,6 +98,7 @@ fn sample(
         started_tick: 0,
         clock: crate::clock::Basis::Lifetime,
         time: 0.0,
+        loop_ends: 0.0,
         blend: None,
     };
     let clips = blend.map_or_else(
@@ -120,7 +122,6 @@ fn sample(
         actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
         world_left: &mut world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: Default::default(),
         static_draw: None,

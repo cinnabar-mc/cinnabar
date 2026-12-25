@@ -70,8 +70,6 @@ fn particle_fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         colour.a = 1.0;
     }
-    if (colour.a < 0.01) {
-        discard;
-    }
+    // Blended pixels are kept at zero alpha: some factors still show their colour.
     return tint_to_linear(colour);
 }

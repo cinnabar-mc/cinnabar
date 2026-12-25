@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -10,8 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/hashimthearab/rust-mcbe/core/internal/bridgecontract"
-	"github.com/sandertv/go-raknet"
 	"github.com/sandertv/gophertunnel/minecraft"
 )
 
@@ -40,62 +39,8 @@ func PingServers(ctx context.Context, addresses []string) []PingResult {
 	return pingWith(ctx, addresses, pingServer)
 }
 
-// pingFunc returns a server's status as RakNet pong data and the round trip it took.
-type pingFunc func(ctx context.Context, address string) ([]byte, time.Duration, error)
-
-// pingTransports returns the host:port in address and how to ping it: over the transport an explicit
-// target names, as joining does, or over both.
-func pingTransports(address string) (string, []pingFunc) {
-	for _, target := range []struct {
-		prefix string
-		ping   pingFunc
-	}{
-		{bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/", pingNetherNet},
-		{bridgecontract.RakNetTargetPrefix, pingRakNet},
-	} {
-		if n := len(target.prefix); len(address) > n && strings.EqualFold(address[:n], target.prefix) {
-			return address[n:], []pingFunc{target.ping}
-		}
-	}
-	return address, []pingFunc{pingNetherNet, pingRakNet}
-}
-
-// pingServer asks for the status over every transport at once and returns the first valid pong.
-func pingServer(ctx context.Context, address string) ([]byte, time.Duration, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type answer struct {
-		pong      []byte
-		roundTrip time.Duration
-		err       error
-	}
-	address, transports := pingTransports(address)
-	answers := make(chan answer, len(transports))
-	for _, ping := range transports {
-		go func() {
-			pong, roundTrip, err := ping(ctx, address)
-			if err == nil {
-				_, err = minecraft.ParsePong(pong)
-			}
-			answers <- answer{pong, roundTrip, err}
-		}()
-	}
-	var errs []error
-	for range transports {
-		a := <-answers
-		if a.err == nil {
-			return a.pong, a.roundTrip, nil
-		}
-		errs = append(errs, a.err)
-	}
-	return nil, 0, errors.Join(errs...)
-}
-
-func pingRakNet(ctx context.Context, address string) ([]byte, time.Duration, error) {
-	started := time.Now()
-	pong, err := raknet.PingContext(ctx, address)
-	return pong, time.Since(started), err
-}
+// pingFunc returns the status a server advertises and the round trip it took.
+type pingFunc func(ctx context.Context, address string) (endpoint.Status, time.Duration, error)
 
 // pingTransport connects afresh for every ping, so each one times a connection, and gives up on a
 // stalled one early enough for the probe to go on from HTTPS to HTTP.
@@ -114,17 +59,19 @@ func newPingTransport() *http.Transport {
 	}
 }
 
-func pingNetherNet(ctx context.Context, address string) ([]byte, time.Duration, error) {
+// pingServer asks the server's NetherNet signaling endpoint, as joining address does.
+func pingServer(ctx context.Context, address string) (endpoint.Status, time.Duration, error) {
+	const signaled = bridgecontract.NetherNetTargetPrefix + bridgecontract.NetherNetSignalingHTTP + "/"
+	if n := len(signaled); len(address) > n && strings.EqualFold(address[:n], signaled) {
+		address = address[n:]
+	}
 	var connects connectTimer
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		ConnectStart: func(_, address string) { connects.start(address, time.Now()) },
 		ConnectDone:  func(_, address string, err error) { connects.done(address, err, time.Now()) },
 	})
-	status, err := minecraft.AddressNetwork{HTTPClient: &http.Client{Transport: pingTransport}}.Status(ctx, address)
-	if err != nil {
-		return nil, 0, err
-	}
-	return status.RakNet(), connects.roundTrip(), nil
+	status, err := minecraft.NetherNetHTTP{HTTPClient: &http.Client{Transport: pingTransport}}.Status(ctx, address)
+	return status, connects.roundTrip(), err
 }
 
 // connectTimer measures a server's round trip as its fastest TCP connect. A whole HTTPS request
@@ -195,17 +142,13 @@ func pingOne(ctx context.Context, address string, ping pingFunc) PingResult {
 	}
 	pingContext, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
-	data, roundTrip, err := ping(pingContext, target)
+	status, roundTrip, err := ping(pingContext, target)
 	if err != nil {
 		return result
 	}
 	result.PingMillis = roundTrip.Milliseconds()
-	status, err := minecraft.ParsePong(data)
-	if err != nil {
-		return PingResult{Address: address}
-	}
 	result.MOTD, result.Online = strings.TrimSpace(status.ServerName), true
-	result.Players, result.MaxPlayers = max(status.PlayerCount, 0), max(status.MaxPlayers, 0)
+	result.Players, result.MaxPlayers = max(status.PlayerCount, 0), max(status.MaxPlayerCount, 0)
 	return result
 }
 

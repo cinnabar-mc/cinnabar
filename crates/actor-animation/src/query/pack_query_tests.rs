@@ -28,6 +28,7 @@ fn read_actor(
             life_tick: 0,
             finished: (false, false),
             state_time: 0.0,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
         },
@@ -201,6 +202,7 @@ fn trade_tier_queries_read_their_own_metadata_keys() {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };

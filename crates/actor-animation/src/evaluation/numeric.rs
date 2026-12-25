@@ -9,6 +9,9 @@ mod tests;
 
 pub(super) use compile::compile;
 
+/// Deepest program the typed lanes hold; a deeper one runs on the stack machine.
+const MAX_STACK_DEPTH: u8 = 32;
+
 /// A value source bound once, without a runtime symbol or stack lookup.
 #[derive(Clone, Copy, Debug)]
 enum Source {
@@ -91,7 +94,7 @@ impl Program {
         budget: &mut EvalBudget<'_>,
         stack: &mut Vec<MolangValue>,
     ) -> Outcome {
-        let mut lanes = [0.0; assets::MAX_MOLANG_STACK_DEPTH as usize];
+        let mut lanes = [0.0; MAX_STACK_DEPTH as usize];
         let mut pc = 0;
         while let Some(instruction) = self.instructions.get(pc) {
             let cost = usize::from(instruction.cost);

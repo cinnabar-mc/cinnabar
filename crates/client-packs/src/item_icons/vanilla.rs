@@ -233,7 +233,6 @@ fn base_sprites(
     Some(
         icons
             .sources()
-            .unwrap_or_default()
             .iter()
             .filter_map(|source| {
                 let sprite = icons.sprites().get(source.sprite as usize)?.clone();

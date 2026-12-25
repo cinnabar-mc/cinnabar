@@ -48,15 +48,7 @@ pub enum HandFallback {
 pub struct HandStats {
     pub mode: Option<ViewmodelMode>,
     pub fallback: Option<HandFallback>,
-    pub neutral_eligible_frames: u64,
-    // Main-world fallback requests; not rendered/presented frame counters.
-    pub cpu_fallback_requested_frames: u64,
     pub skin_validations: u64,
-    pub gpu_rejections: u64,
-    // Exact claims of this mode, never inferred values of missing observations.
-    pub animation_parity_unavailable: bool,
-    pub lighting_parity_unavailable: bool,
-    pub avatar_model_identity_unavailable: bool,
 }
 #[derive(Default, Resource)]
 pub struct HandAdapter {
@@ -66,8 +58,6 @@ pub struct HandAdapter {
     revision: u64,
     revision_exhausted: bool,
     cube: Option<CubeCache>,
-    cube_observation: [i128; 4],
-    cube_reason: u8,
     owner: Option<HandOwner>,
     // Retain the stream/UI association across Empty and failed owner changes.
     // Stream IDs are globally allocated with checked monotonic progression.
@@ -89,15 +79,6 @@ fn plain_cube_extra(extra: &[u8]) -> bool {
     // Nonshield plain item: no compound, no placement or breaking restrictions.
     // The zero-byte representation remains a supported legacy observation.
     extra.is_empty() || extra == [0; 10]
-}
-fn extra_shape_flags(extra: &[u8]) -> i128 {
-    i128::from(extra.is_empty())
-        | (i128::from(plain_cube_extra(extra)) << 1)
-        | (i128::from(extra.len() == 10) << 2)
-        | (i128::from(extra.get(..2) == Some(&[0; 2])) << 3)
-        | (i128::from(extra.get(2..6) == Some(&[0; 4])) << 4)
-        | (i128::from(extra.get(6..10) == Some(&[0; 4])) << 5)
-        | ((extra.len() as i128) << 8)
 }
 /// Maps a stack's wire block id through the session palette to its stock block visual.
 pub(super) fn stack_block_visual_id(
@@ -298,52 +279,24 @@ impl HandAdapter {
         slot: u8,
         world: &ViewmodelWorld<'_>,
     ) -> Option<(ViewmodelGeometry, ViewmodelSkin)> {
-        let diagnostic = ViewmodelCompletionGate::observation_enabled();
-        if diagnostic {
-            self.cube_reason = 1;
-            self.cube_observation = [0; 4];
-        }
         let stream = world.stream?;
         let entities = world.entity_assets?;
         let canonical = stream.authority().canonical_item_stack(stack)?;
-        if diagnostic {
-            self.cube_reason = 2;
-        }
         let assets::ItemVisualRoute::BlockItem(visual) = canonical.visual else {
             return None;
         };
-        if diagnostic {
-            self.cube_observation = [1, i128::from(visual.0), 0, 0];
-            self.cube_reason = 3;
-        }
         if !plain_cube_extra(&stack.extra_data)
             || entities.source_manifest_sha256()
                 != world.runtime_assets.provenance().source_manifest_sha256
             || entities.block_visual_count() as usize != world.runtime_assets.visual_count()
         {
-            if diagnostic {
-                self.cube_reason = if !plain_cube_extra(&stack.extra_data) {
-                    3
-                } else if entities.source_manifest_sha256()
-                    != world.runtime_assets.provenance().source_manifest_sha256
-                {
-                    8
-                } else {
-                    9
-                };
-            }
             return None;
         }
-        if stack.block_runtime_id != 0 {
-            let sequential =
-                stack_block_visual_id(stream, world.runtime_assets, stack.block_runtime_id);
-            if diagnostic {
-                self.cube_observation[2] = sequential.map_or(-1, i128::from);
-                self.cube_reason = 4;
-            }
-            if sequential != Some(visual.0) {
-                return None;
-            }
+        if stack.block_runtime_id != 0
+            && stack_block_visual_id(stream, world.runtime_assets, stack.block_runtime_id)
+                != Some(visual.0)
+        {
+            return None;
         }
         if self.cube.as_ref().is_none_or(|old| {
             old.stack != canonical.identity
@@ -354,19 +307,10 @@ impl HandAdapter {
                 || !Arc::ptr_eq(&old.entities, entities)
         }) {
             let registry: [u8; 32] = world.block_registry_hash;
-            if diagnostic {
-                self.cube_reason = 5;
-            }
             if world.runtime_assets.provenance().block_registry_sha256 != registry {
                 return None;
             }
-            if diagnostic {
-                self.cube_reason = 6;
-            }
             let (geometry, pixels) = ViewmodelGeometry::opaque_cube(world.runtime_assets, visual)?;
-            if diagnostic {
-                self.cube_reason = 7;
-            }
             self.advance_revision()?;
             self.cube = Some(CubeCache {
                 stack: canonical.identity,
@@ -380,9 +324,6 @@ impl HandAdapter {
             });
         }
         let cached = self.cube.as_ref()?;
-        if diagnostic {
-            self.cube_reason = 0;
-        }
         Some((cached.geometry.clone(), cached.pixels.clone()))
     }
     fn skin(&mut self, raw: &render_api::StandardSkin) -> Option<ViewmodelSkin> {
@@ -473,20 +414,6 @@ impl ViewmodelPublish<'_, '_> {
         } else {
             self.clear();
         }
-        if ViewmodelCompletionGate::observation_enabled() {
-            let mut values = [0; 32];
-            values[0] = i128::from(cube);
-            values[1] = i128::from(icon.is_some());
-            if let Some(icon) = icon {
-                values[2] = i128::from(icon.page);
-                values[4..8].copy_from_slice(&icon.uv.map(i128::from));
-            }
-            values[3] = self
-                .scene
-                .as_ref()
-                .map_or(0, |scene| i128::from(scene.is_opaque_cube()));
-            ViewmodelCompletionGate::observe_binding(if values[3] != 0 { 1 } else { 2 }, values);
-        }
     }
     pub fn clear(&mut self) {
         if let (Some(scene), Some(gate)) = (&mut self.scene, &self.gate) {
@@ -495,9 +422,6 @@ impl ViewmodelPublish<'_, '_> {
         if let Some(adapter) = &mut self.adapter {
             adapter.stats.mode = None;
             adapter.stats.fallback = Some(HandFallback::View);
-            adapter.stats.animation_parity_unavailable = false;
-            adapter.stats.lighting_parity_unavailable = false;
-            adapter.stats.avatar_model_identity_unavailable = false;
         }
     }
 
@@ -511,9 +435,6 @@ impl ViewmodelPublish<'_, '_> {
             adapter.cube = None;
             adapter.stats.mode = Some(ViewmodelMode::AnimatedRig);
             adapter.stats.fallback = None;
-            adapter.stats.animation_parity_unavailable = false;
-            adapter.stats.lighting_parity_unavailable = false;
-            adapter.stats.avatar_model_identity_unavailable = false;
         }
     }
     pub fn observe(
@@ -529,28 +450,11 @@ impl ViewmodelPublish<'_, '_> {
         // installing the optional GPU hand resources.
         if self.adapter.is_none() || self.scene.is_none() || self.gate.is_none() {
             self.clear();
-            self.record_observation(
-                player_runtime,
-                runtime,
-                world,
-                first_person,
-                hidden,
-                viewport,
-                false,
-            );
             return false;
         }
         let adapter = self.adapter.as_deref_mut().unwrap();
         adapter.stats.mode = None;
         adapter.stats.fallback = None;
-        adapter.stats.animation_parity_unavailable = false;
-        adapter.stats.lighting_parity_unavailable = false;
-        adapter.stats.avatar_model_identity_unavailable = false;
-        adapter.stats.gpu_rejections = self.gate.as_deref().unwrap().rejection_count();
-        if ViewmodelCompletionGate::observation_enabled() {
-            adapter.cube_reason = 255;
-            adapter.cube_observation = [0; 4];
-        }
         let result = self.publish(
             player_runtime,
             runtime,
@@ -561,188 +465,22 @@ impl ViewmodelPublish<'_, '_> {
         );
         let adapter = self.adapter.as_deref_mut().unwrap();
         let gate = self.gate.as_deref().unwrap();
-        let completed = match result {
+        match result {
             Ok(token) => {
                 adapter.stats.mode = Some(if adapter.cube.is_some() {
                     ViewmodelMode::OpaqueCubeNeutralStaticFallback
                 } else {
                     ViewmodelMode::EmptyHandNeutralStaticFallback
                 });
-                adapter.stats.animation_parity_unavailable = true;
-                adapter.stats.lighting_parity_unavailable = true;
-                adapter.stats.avatar_model_identity_unavailable = true;
-                adapter.stats.neutral_eligible_frames =
-                    adapter.stats.neutral_eligible_frames.saturating_add(1);
-                let completed = gate.completed(token);
-                if !completed {
-                    adapter.stats.cpu_fallback_requested_frames = adapter
-                        .stats
-                        .cpu_fallback_requested_frames
-                        .saturating_add(1);
-                }
-                completed
+                gate.completed(token)
             }
             Err(reason) => {
                 update_scene(self.scene.as_mut().unwrap(), |scene| scene.clear(gate));
                 adapter.cube = None;
                 adapter.stats.fallback = Some(reason);
-                adapter.stats.cpu_fallback_requested_frames = adapter
-                    .stats
-                    .cpu_fallback_requested_frames
-                    .saturating_add(1);
                 false
             }
-        };
-        self.record_observation(
-            player_runtime,
-            runtime,
-            world,
-            first_person,
-            hidden,
-            viewport,
-            completed,
-        );
-        completed
-    }
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Player authority is borrowed separately from UI state."
-    )]
-    fn record_observation(
-        &self,
-        player_runtime: &player_state::PlayerState,
-        runtime: &UiRuntime,
-        world: &ViewmodelWorld<'_>,
-        first_person: bool,
-        hidden: bool,
-        viewport: [u32; 2],
-        completed: bool,
-    ) {
-        if !ViewmodelCompletionGate::observation_enabled() {
-            return;
         }
-        let (reason, values) = self.diagnostic_snapshot(
-            player_runtime,
-            runtime,
-            world,
-            first_person,
-            hidden,
-            viewport,
-            completed,
-        );
-        ViewmodelCompletionGate::observe_main(reason, values);
-    }
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Player authority is borrowed separately from UI state."
-    )]
-    pub fn diagnostic_snapshot(
-        &self,
-        player_runtime: &player_state::PlayerState,
-        runtime: &UiRuntime,
-        world: &ViewmodelWorld<'_>,
-        first_person: bool,
-        hidden: bool,
-        viewport: [u32; 2],
-        completed: bool,
-    ) -> (u8, [i128; 32]) {
-        let mut values = [0; 32];
-        values[0] = i128::from(runtime.session_id());
-        values[20] = i128::from(
-            runtime
-                .hud()
-                .health()
-                .is_some_and(|health| health.current() == 0),
-        ) | (i128::from(
-            runtime
-                .gameplay_hud()
-                .air_ticks()
-                .is_some_and(|(air, max)| air < max),
-        ) << 1);
-        values[14] = runtime
-            .local_offhand_is_empty(player_runtime)
-            .map_or(0, |empty| if empty { 2 } else { 1 });
-        if let Some(stream) = &world.stream {
-            values[1] = i128::from(stream.authority().actor_session_id());
-            values[2] = i128::from(stream.current_dimension());
-            values[3] = i128::from(stream.local_player_runtime_id());
-            if let Some(actor) = stream.authority().actor(stream.local_player_runtime_id()) {
-                values[4] = 1;
-                values[5] = i128::from(actor.spawn_revision);
-                values[20] |= i128::from(stream.authority().actor_health_by_unique(actor.unique_id).is_some_and(|(health, _)| health <= 0.))
-                    | (i128::from(actor.is_using_item() || actor.is_invisible()) << 2)
-                    | (i128::from(actor.metadata.get(&38).is_some_and(|value| !matches!(value, protocol::ActorMetadataValue::Float(scale) if *scale == 1.0))) << 3);
-            }
-            values[15] = match stream.network_id_mode() {
-                assets::NetworkIdMode::Sequential => 1,
-                assets::NetworkIdMode::Hashed => 2,
-            };
-            values[24] = i128::from(
-                stream
-                    .authority()
-                    .actor_rig(stream.local_player_runtime_id())
-                    .is_some(),
-            );
-        }
-        if let Some(selected) = player_runtime.selected_stack_snapshot() {
-            values[7] = i128::from(selected.slot);
-            match selected.state {
-                inventory::inventory_ledger::PlayerInventorySlot::Unknown => {}
-                inventory::inventory_ledger::PlayerInventorySlot::Empty => values[6] = 1,
-                inventory::inventory_ledger::PlayerInventorySlot::Present(stack) => {
-                    values[6] = 2;
-                    values[8..14].copy_from_slice(&[
-                        i128::from(stack.network_id),
-                        i128::from(stack.count),
-                        i128::from(stack.metadata),
-                        i128::from(stack.block_runtime_id),
-                        i128::from(stack.stack_network_id),
-                        extra_shape_flags(&stack.extra_data),
-                    ]);
-                }
-            }
-        }
-        let mut reason = 1;
-        if let Some(adapter) = &self.adapter {
-            values[16..20].copy_from_slice(&[
-                adapter.cube_observation[0],
-                adapter.cube_observation[1],
-                adapter.cube_observation[2],
-                i128::from(adapter.cube_reason),
-            ]);
-            reason = match adapter.stats.fallback {
-                None => 0,
-                Some(HandFallback::Hidden) => 2,
-                Some(HandFallback::Ownership) => 3,
-                Some(HandFallback::ItemsUnknownOrHeld) => 4,
-                Some(HandFallback::Skin) => 5,
-                Some(HandFallback::Geometry) => 6,
-                Some(HandFallback::View) => 7,
-                Some(HandFallback::KnownActive) => 8,
-            };
-        }
-        values[21] = self
-            .scene
-            .as_ref()
-            .map_or(0, |scene| i128::from(scene.is_opaque_cube()));
-        values[22] = i128::from(completed);
-        values[23] = i128::from(self.geometry.is_some());
-        if let Ok((_, camera, target, _, _)) = self.cameras.single() {
-            values[25] = 1
-                | (i128::from(camera.is_active) << 1)
-                | (i128::from(camera.viewport.is_none()) << 2)
-                | (i128::from(matches!(target, RenderTarget::Window(WindowRef::Primary))) << 3);
-            values[26] =
-                i128::from(camera.physical_viewport_size() == Some(UVec2::from_array(viewport)));
-        }
-        values[27..32].copy_from_slice(&[
-            i128::from(hidden),
-            i128::from(first_person),
-            i128::from(runtime.ui_focused(player_runtime)),
-            i128::from(viewport[0]),
-            i128::from(viewport[1]),
-        ]);
-        (reason, values)
     }
     fn publish(
         &mut self,

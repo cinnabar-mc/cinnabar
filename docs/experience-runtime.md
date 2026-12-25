@@ -27,7 +27,10 @@ Artifacts built when the manifest held this index as `[files]` are refused; move
 the table's entries to `files.toml`. See
 [manifest validation](../crates/experience-runtime/src/manifest.rs).
 
-The module must implement its declared server WIT. Client components, WASI,
+The runtime hosts one server API, the current server WIT's `major.minor`; the manifest
+must declare it (`api = "0.12"`) and the module must implement it. Artifacts for any other
+API, including 0.1–0.11, are refused with both versions named. Before 1.0 a new server API
+replaces the last one, so rebuild guests against the current SDK. Client components, WASI,
 unknown imports and serialized native Wasmtime artifacts fail loading. Hashes
 prove integrity, not trust; install server artifacts as carefully as server code.
 Helpers run as the server's OS user without an OS sandbox.
@@ -105,10 +108,8 @@ unavailable. Commit checks members and boundary changes.
 
 ## Worlds and player lifecycle
 
-Server WIT 0.8 adds world definitions, player observations and scoped state.
-The SDK defaults the new exports to empty/no-op implementations. Rebuilt guests
-must declare the current server API (`api = "0.12"`); existing 0.1–0.6, 0.8, 0.9, 0.10 and 0.11
-artifacts retain their frozen ABIs.
+Guests can define worlds, observe players and keep scoped state. The SDK defaults
+these exports to empty/no-op implementations.
 
 | Type or operation | Contract |
 | --- | --- |
@@ -165,8 +166,6 @@ save, use the default Overworld spawn, without the other instance's coordinates.
 
 ## Ticks and timers
 
-Server WIT 0.9 adds `on_tick` and `on_timer`; older artifacts receive neither.
-
 | Rule | Contract |
 | --- | --- |
 | Clock | `SimulationStep` carries the counter and fixed tick duration (ns). Unload pauses it; reopening resumes with a new world generation. Process-local: not restored after a server restart |
@@ -179,10 +178,9 @@ Server WIT 0.9 adds `on_tick` and `on_timer`; older artifacts receive neither.
 
 ## Cell overlays
 
-Server WIT 0.10 lets a block carry up to `MAX_CELL_OVERLAYS` (12) extra visuals in its own
-cell, such as a cable bus's parts or a drive's cells. The new `overlays` export declares which
-of the Experience's blocks are hosts and up to `MAX_OVERLAY_TYPES` (256) overlay types; 0.1–0.9
-artifacts keep working without overlays.
+A block can carry up to `MAX_CELL_OVERLAYS` (12) extra visuals in its own cell, such as a
+cable bus's parts or a drive's cells. The `overlays` export declares which of the Experience's
+blocks are hosts and up to `MAX_OVERLAY_TYPES` (256) overlay types.
 
 | Rule | Contract |
 | --- | --- |
@@ -191,7 +189,7 @@ artifacts keep working without overlays.
 | Item overlay | `item` drawn flat on the face as an inventory slot shows it, at full brightness, `size` pixels wide (at most `MAX_OVERLAY_ITEM_SIZE`), centred `x`, `y` pixels right of and above the face's centre (at most `MAX_OVERLAY_ITEM_OFFSET`). Never picked |
 | `overlays(pos)` / `set-overlays(pos, list)` | Read or replace a host's whole list, at network reach. One host call and one staged op; the host keeps its states, data and generation. Another Experience's block: `not-owned`; not a host: `unsupported-state`; an unknown overlay type or item: `unknown-block`; a slot past 11 or twice, a state the type lacks, or an item too large or off the face: `unsupported-state`; more than 12: `too-large` |
 | Block changes | `set-block` clears a host's overlays; `set-block-state` keeps them |
-| `on-interact` | Gains `hit`, the click position in pixels when the client sent one inside the cell, and `target`, the slot of the first overlay in slot order whose turned selection box, grown by `OVERLAY_PICK_MARGIN` (0.032 px), holds `hit` |
+| `on-interact` | Receives `hit`, the click position in pixels when the client sent one inside the cell, and `target`, the slot of the first overlay in slot order whose turned selection box, grown by `OVERLAY_PICK_MARGIN` (0.032 px), holds `hit` |
 
 The adapter saves a host's overlays in its `CinnabarOverlays` block entity, which reaches clients
 with the chunk and on every change (format: [`cell_overlays.rs`](../crates/world/src/block_entity/cell_overlays.rs)).
@@ -218,13 +216,24 @@ stack limits and offhand eligibility come from the adapter's item catalog.
 Own-item data persists with the stack and reaches clients; decode it as untrusted.
 Private block data does not enter chunk NBT.
 
-Server WIT 0.12's `callback.game-mode` reads the actor's game mode, snapshotted with its
+`callback.game-mode` reads the actor's game mode, snapshotted with its
 inventory (`player-unavailable` without an actor). The adapter reads it from what the mode
 allows rather than its type: `spectator` without collision, `creative` with the creative
 inventory, `adventure` without world editing, and `survival` otherwise, so the local server's
 `/fly`, which lets a mode fly, reads as the mode it wraps.
 
-Server WIT 0.12's `callback.pose` reads where the actor faces and how it moves, snapshotted
+`callback.set-velocity` and `callback.knock-back` move the actor once the
+result commits. A velocity, in blocks per tick, replaces the player's own, as a server's motion
+packet does; a knockback pushes the player away from a source, `force` horizontally and `height`
+upwards, scaled by its knockback resistance and skipped in game modes that take no damage, as an
+attack's knockback is. The player's client moves it, so collision and server movement checks
+still apply. Only the actor can be moved (`denied` for another player, `player-unavailable`
+without an actor), every value must be finite as a 32-bit float, which the motion packet carries
+(`out-of-bounds`), and a result holds at most one motion: a later call replaces the earlier. The
+adapter rejects a result that moves anyone else, moves twice or carries a value outside that range
+as invalid.
+
+`callback.pose` reads where the actor faces and how it moves, snapshotted
 with its inventory (`player-unavailable` without a player actor). `yaw` is in degrees in
 (-180, 180], 0 facing +z and 90 facing -x; `pitch` is in degrees in [-90, 90], positive
 looking down. The flags are the on-ground, sneaking, sprinting, swimming and gliding states the
@@ -232,7 +241,7 @@ player reports. The adapter wraps yaw and clamps pitch into those ranges and lea
 when the rotation is not finite; the runtime refuses a pose outside them, or without an actor,
 as malformed.
 
-Server WIT 0.12 adds the `content-rules` export, which runs once after `register`:
+The `content-rules` export runs once after `register`:
 
 | Rule | Contract |
 | --- | --- |
@@ -278,7 +287,7 @@ like every neighbor change at most once per block per tick, so a guest re-reads
 
 ## Entities and seats
 
-Server WIT 0.11 adds registered entities in the mod's namespace. Definitions select
+Guests can register entities in the mod's namespace. Definitions select
 an existing built-in appearance or indexed geometry, PNG and render-controller assets.
 The host validates resources before freezing its world registry and resource packs;
 helper restarts must return the same declarations.
@@ -398,16 +407,10 @@ before closing the server or worlds.
 
 | Axis | Current contract |
 | --- | --- |
-| Server WIT | 0.11; frozen 0.1–0.6, 0.8, 0.9 and 0.10 worlds remain in [runtime WIT](../crates/experience-runtime/wit) |
-| Adapter IPC | 10, `PROTOCOL_VERSION` in [protocol.rs](../crates/experience-runtime/src/protocol.rs); exact match required |
+| Server WIT | The [server WIT](../crates/experience-sdk/wit/server/server.wit)'s package version; exact `major.minor` match required |
+| Adapter IPC | `PROTOCOL_VERSION` in [protocol.rs](../crates/experience-runtime/src/protocol.rs); exact match required |
 | Manifest data schema | `DATA_SCHEMA` in [artifact.rs](../crates/experience-sdk/src/artifact.rs) |
 | Client WIT/wire | [Client compatibility](server-experiences.md#versions-and-wire); [shared drawing](server-experiences.md#drawing-and-signed-assets) |
-
-Server 0.1 has no client messages; 0.2 adds scalar messages; 0.3 adds nested records
-and epochs; 0.4 adds focus; 0.5 adds block states/visuals, items, inventories and
-networks; 0.6 adds recipes and scheduled updates; 0.8 adds worlds, player events
-and scoped state; 0.9 adds ticks and timers; 0.10 adds cell overlays and the click position of
-an interaction; 0.11 adds entities and seats. Unsupported callbacks are rejected.
 
 A host runs one `experience-runtime serve` helper per artifact over private stdio.
 Frames are a little-endian u32 JSON length followed by JSON, bounded by

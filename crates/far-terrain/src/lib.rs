@@ -55,5 +55,5 @@ pub use surface::{SurfaceColumn, SurfacePalette, SurfaceResolver, SurfaceRun, su
 pub use surface_slice::SurfaceSlice;
 pub use tile_coverage::TileCoverage;
 pub use tile_mesh::{TileGrid, TileMesh, mesh_tile};
-pub use tile_set::FarTiles;
+pub use tile_set::{BuiltTile, FarTiles, TileBuild};
 pub use tiles::{NearMask, TileKey, TileLimits, TileView, select_tiles};

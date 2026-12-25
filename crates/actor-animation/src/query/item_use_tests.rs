@@ -63,6 +63,7 @@ fn read_use(
             finished: (false, false),
             state_time: 0.0,
             swell_amount: None,
+            rest_pivots: None,
             bones: &[],
             bone_names: &[],
         },

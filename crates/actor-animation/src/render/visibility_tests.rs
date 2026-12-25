@@ -371,7 +371,8 @@ fn visibility_active_controller_with_unavailable_geometry_keeps_body_fallback() 
         .values_mut()
         .next()
         .unwrap()
-        .layer_skeletons
+        .layer_models
+        .skeletons
         .insert(1, None);
     mark(&mut actor, 41);
     advance(&mut store, &actor, true);
@@ -397,7 +398,6 @@ fn visibility_ui_budget_fallback_never_inherits_world_policy() {
             actor_left: limit,
             world_left: &mut remaining,
             work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_FRAME,
-            transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
             used: 0,
             stack: Default::default(),
             static_draw: None,

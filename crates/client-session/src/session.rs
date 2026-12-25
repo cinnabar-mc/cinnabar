@@ -14,8 +14,8 @@ use web_time::Instant;
 
 use bytes::Bytes;
 use protocol::{
-    BlobCacheStats, CustomBlocks, InventoryEvent, ItemRegistryEvent, Packet, PacketIdTraceSnapshot,
-    PlayerGameMode, ServerDisconnectEvent, WorldBootstrap, WorldEnvironmentBootstrap, WorldEvent,
+    BlobCacheStats, CustomBlocks, InventoryEvent, ItemRegistryEvent, Packet, PlayerGameMode,
+    ServerDisconnectEvent, WorldBootstrap, WorldEnvironmentBootstrap, WorldEvent,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -749,20 +749,12 @@ trait NetworkSession: execution::SessionOwner {
         BlobCacheStats::default()
     }
 
-    fn begin_packet_id_trace(&mut self) {}
-
     /// The latency-trace connection, core frame and in-frame index of the packet received last.
     fn latency_trace_position(&self) -> (u64, u64, u32) {
         (0, 0, 0)
     }
 
-    fn cancel_packet_id_trace(&mut self) {}
-
     fn arm_blob_cache_reset_for_fast_transfer(&mut self) {}
-
-    fn drain_packet_id_trace(&mut self) -> Option<PacketIdTraceSnapshot> {
-        None
-    }
 }
 
 impl<R: execution::SessionRead> NetworkSession for protocol::PlaySession<R> {
@@ -828,24 +820,12 @@ impl<R: execution::SessionRead> NetworkSession for protocol::PlaySession<R> {
         protocol::PlaySession::blob_cache_stats(self)
     }
 
-    fn begin_packet_id_trace(&mut self) {
-        protocol::PlaySession::begin_packet_id_trace(self);
-    }
-
     fn latency_trace_position(&self) -> (u64, u64, u32) {
         protocol::PlaySession::latency_trace_position(self)
     }
 
-    fn cancel_packet_id_trace(&mut self) {
-        protocol::PlaySession::cancel_packet_id_trace(self);
-    }
-
     fn arm_blob_cache_reset_for_fast_transfer(&mut self) {
         protocol::PlaySession::arm_blob_cache_reset_for_fast_transfer(self);
-    }
-
-    fn drain_packet_id_trace(&mut self) -> Option<PacketIdTraceSnapshot> {
-        protocol::PlaySession::drain_packet_id_trace(self)
     }
 }
 
@@ -932,19 +912,6 @@ fn write_network_pump_transfer_marker(
 fn write_stdout_marker(writer: &mut impl Write, marker: &str) {
     let _ = writeln!(writer, "{marker}");
     let _ = writer.flush();
-}
-
-fn emit_packet_id_trace<S: NetworkSession>(session: &mut S, observation: &SessionTrace) {
-    let Some(trace) = session.drain_packet_id_trace() else {
-        return;
-    };
-    let marker = serde_json::json!({
-        "schema": "rust-mcbe-fast-transfer-packet-trace-v1",
-        "packet_ids": trace.packet_ids,
-        "overflow": trace.overflow,
-        "timed_out": trace.timed_out,
-    });
-    (observation.packet_trace)(&marker.to_string());
 }
 
 mod blob_cache_telemetry;

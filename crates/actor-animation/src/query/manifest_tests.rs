@@ -18,6 +18,7 @@ fn every_admitted_query_has_a_dispatch_or_an_explicit_idle_disposition() {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };
@@ -91,6 +92,7 @@ fn check_typed_item_use_queries(attachable: bool) {
         life_tick: 0,
         finished: (false, false),
         state_time: 0.0,
+        rest_pivots: None,
         bones: &[],
         bone_names: &[],
     };

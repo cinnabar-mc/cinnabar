@@ -12,12 +12,12 @@ fn browser_canvas_capture_gates_raw_hotbar_scroll() {
         .init_resource::<client_state::ScreenFocus>()
         .init_resource::<client_state::SemanticInputSnapshot>()
         .insert_resource(UiRuntimeResource(client_ui::ui_runtime::UiRuntime::new(1)))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
                 ui_engine::test_support::fixture_font(),
             )
             .unwrap(),
-        ))
+        )))
         .insert_resource(session_world::ClientWorld::with_stream(
             chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
                 dimension: 0,

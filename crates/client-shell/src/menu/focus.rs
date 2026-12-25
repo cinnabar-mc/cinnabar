@@ -739,7 +739,6 @@ impl MenuRuntime {
                         .iter()
                         .map(|choice| MenuAction::SettingsScale(choice.offset)),
                 );
-                actions.push(MenuAction::ToggleRenderMode);
                 actions
             }
             MenuScreen::AddServer => {

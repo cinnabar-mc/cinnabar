@@ -18,7 +18,7 @@ join starts one `bedrock-core`, which every later join and transfer reuses; it i
 replaced only if it stops answering. It inherits `GOMAXPROCS` and `GOMEMLIMIT`.
 Connect with a loopback IP or `localhost`, which means 127.0.0.1; the port
 defaults to 19132. The core
-finds out whether the server speaks NetherNet, as BDS and Geyser do, or RakNet.
+joins over NetherNet, through the HTTP signaling the server answers there.
 Wait for `state` to report `in_world`, a positive `tick` and a server position
 before sending input.
 

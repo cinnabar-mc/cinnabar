@@ -436,6 +436,7 @@ impl ActorStore {
                     }),
                     hand_charged,
                     held_item_facts,
+                    held_custom_tags: held_ids.map(|id| items.held_custom_tags(id)),
                     // A declared use animation component overrides the item's native one.
                     main_hand_use_animation: held_item_facts[0]
                         .use_animation
@@ -494,7 +495,7 @@ impl ActorStore {
                     motion,
                     complete,
                 );
-                self.actions.advance_tick();
+                self.actions_this_tick = 0;
             }
         }
         self.riding.scratch = riding;

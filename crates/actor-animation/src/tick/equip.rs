@@ -7,6 +7,14 @@ use render_api::CombatVisuals;
 const ARM_HEIGHT_STEP: f32 = 0.4;
 const ARM_SWAP_HEIGHT: f32 = 0.1;
 
+/// One worn armor stack as the armor queries read it.
+#[derive(Clone, Debug)]
+pub struct WornArmor {
+    pub item: Arc<str>,
+    pub fact: assets::facts::ItemFact,
+    pub dye_rgb: Option<u32>,
+}
+
 /// Items in the slots only their owner's client knows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SlotItems {

@@ -355,7 +355,7 @@ query_manifest! {
     MoonPhase => ("query.moon_phase", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     MovementDirection => ("query.movement_direction", MolangQueryHandler::Evaluator, 1, 1, Number, Implemented, Tick),
     Noise => ("query.noise", MolangQueryHandler::Unimplemented, 2, 2, Number, Unimplemented, Tick),
-    OnFireTime => ("query.on_fire_time", MolangQueryHandler::Unimplemented, 0, 0, Number, Unimplemented, Tick),
+    OnFireTime => ("query.on_fire_time", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     OutOfControl => ("query.out_of_control", MolangQueryHandler::Flag(ActorFlag::OutOfControl.wire_value()), 0, 0, Number, Implemented, Tick),
     OverlayAlpha => ("query.overlay_alpha", MolangQueryHandler::Evaluator, 0, 0, Number, Implemented, Tick),
     OwnerIdentifier => ("query.owner_identifier", MolangQueryHandler::Evaluator, 0, 0, String, Implemented, Tick),

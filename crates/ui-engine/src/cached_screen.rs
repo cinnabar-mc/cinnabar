@@ -21,6 +21,10 @@ pub struct CachedScreen {
     /// For contexts that place controls without changing their property bags or bindings; a new
     /// catalog keeps only the controls it declares as before.
     pub keeps_bindings: bool,
+    /// Rewrites the screen's tree each time it is resolved or taken prepared; a prepared tree is
+    /// shared, so changing one copies it. The registry's own hooks reach only the screens the
+    /// engine renders itself.
+    pub tree_hook: Option<fn(&mut Arc<ResolvedControl>)>,
     /// Fixed native grids retain their admission settings when the catalog changes.
     virtual_grids: BTreeMap<String, usize>,
     laid: Option<Laid>,
@@ -196,7 +200,7 @@ impl CachedScreen {
             });
             if !current {
                 let found = crate::prepared::find(catalog, reference, context);
-                let tree = found.unwrap_or_else(|| {
+                let mut tree = found.unwrap_or_else(|| {
                     #[cfg(any(test, feature = "test-support"))]
                     {
                         self.resolves += 1;
@@ -211,6 +215,9 @@ impl CachedScreen {
                     .control
                     .map(Arc::new)
                 });
+                if let (Some(hook), Some(tree)) = (self.tree_hook, &mut tree) {
+                    hook(tree);
+                }
                 let kept_catalog = self
                     .resolved
                     .as_ref()

@@ -18,14 +18,14 @@ fn from_direction([x, y, z]: [f32; 3]) -> Option<[f32; 2]> {
 }
 
 /// Samples ordinary crosshair aim through the movement direction lookup table.
-pub(super) fn from_facing(pitch: f32, yaw: f32) -> [f32; 2] {
+pub(super) fn from_facing([pitch, yaw]: [f32; 2]) -> [f32; 2] {
     let direction = sim::view_direction(pitch, yaw);
     from_direction([direction.x as f32, direction.y as f32, direction.z as f32])
         .unwrap_or([pitch, yaw])
 }
 
 impl MovementTicker {
-    /// Sets the interaction model the touch control mode reports while input is touch.
+    /// Sets the interaction model the touch control mode reports.
     pub fn set_touch_control_mode(&mut self, mode: semantic_input::TouchControlMode) {
         self.staged.touch_interaction_model = match mode {
             semantic_input::TouchControlMode::Touch => protocol::PlayerInteractionModel::Touch,
@@ -36,21 +36,9 @@ impl MovementTicker {
         };
     }
 
-    /// The interaction model reported for a tick sampled from `input_mode`. Only touch input
-    /// has a control mode; other inputs aim with the crosshair.
-    pub(super) fn interaction_model(
-        &self,
-        input_mode: protocol::PlayerInputMode,
-    ) -> protocol::PlayerInteractionModel {
-        if input_mode == protocol::PlayerInputMode::Touch {
-            self.staged.touch_interaction_model
-        } else {
-            protocol::PlayerInteractionModel::Crosshair
-        }
-    }
-
     /// The block breaking delay lane under default options, where the crosshair model turns
-    /// the delay off.
+    /// the delay off. Vanilla reports the control mode, and with it the delay, whatever the
+    /// input device: a mouse tick carries the touch model by default.
     pub(super) fn block_breaking_delay_flag(
         model: protocol::PlayerInteractionModel,
     ) -> protocol::PlayerInputFlags {
@@ -60,7 +48,8 @@ impl MovementTicker {
         )
     }
 
-    /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing.
+    /// Publishes assisted aim for one unsent tick; a policy without a target uses actor facing,
+    /// or the live facing of a tick that waited for terrain.
     pub fn publish_interaction_aim(&mut self, tick: u64, direction: Option<[f32; 3]>) -> bool {
         let rotation = match direction.map(from_direction) {
             Some(Some(rotation)) => Some(rotation),
@@ -75,8 +64,9 @@ impl MovementTicker {
         else {
             return false;
         };
-        sample.snapshot.interact_rotation =
-            rotation.unwrap_or([sample.snapshot.pitch, sample.snapshot.yaw]);
+        sample.snapshot.interact_rotation = rotation
+            .or(sample.waiting_facing)
+            .unwrap_or([sample.snapshot.pitch, sample.snapshot.yaw]);
         true
     }
 }
@@ -85,34 +75,42 @@ impl MovementTicker {
 mod tests {
     use super::*;
 
-    /// Touch ticks report the touch control mode's interaction model; other inputs report the
-    /// crosshair, whatever the touch mode.
+    /// The control mode sets the interaction model of every input device.
     #[test]
-    fn only_touch_ticks_report_the_touch_interaction_model() {
+    fn every_input_device_reports_the_control_mode() {
         use crate::{movement::MovementSource, test_support::survival_mining::completed};
         use protocol::{PlayerInputMode, PlayerInteractionModel};
-        let mut ticker = MovementTicker::default();
-        ticker.reset(7, 100, completed(101).position);
-        ticker.set_source(MovementSource::Physics);
-        ticker.set_touch_control_mode(semantic_input::TouchControlMode::Classic);
-        for (tick, input_mode) in [(101, PlayerInputMode::Touch), (102, PlayerInputMode::Mouse)] {
-            let mut sample = completed(tick);
-            sample.input_mode = input_mode;
-            ticker.enqueue_completed_physics(sample).unwrap();
-        }
-        let models: Vec<_> = ticker
-            .queues
-            .outbox
-            .iter()
-            .map(|sample| sample.snapshot.interaction_model)
-            .collect();
-        assert_eq!(
-            models,
-            [
+        for (mode, expected) in [
+            (
+                semantic_input::TouchControlMode::Touch,
+                PlayerInteractionModel::Touch,
+            ),
+            (
+                semantic_input::TouchControlMode::Classic,
                 PlayerInteractionModel::Classic,
-                PlayerInteractionModel::Crosshair
-            ]
-        );
+            ),
+        ] {
+            let mut ticker = MovementTicker::default();
+            ticker.reset(7, 100, completed(101).position);
+            ticker.set_source(MovementSource::Physics);
+            ticker.set_touch_control_mode(mode);
+            for (tick, input_mode) in [
+                (101, PlayerInputMode::Touch),
+                (102, PlayerInputMode::Mouse),
+                (103, PlayerInputMode::GamePad),
+            ] {
+                let mut sample = completed(tick);
+                sample.input_mode = input_mode;
+                ticker.enqueue_completed_physics(sample).unwrap();
+            }
+            assert!(
+                ticker
+                    .queues
+                    .outbox
+                    .iter()
+                    .all(|sample| sample.snapshot.interaction_model == expected)
+            );
+        }
     }
 
     #[test]
@@ -124,8 +122,9 @@ mod tests {
             (TouchControlMode::Touch, PlayerInputMode::Touch, true),
             (TouchControlMode::Classic, PlayerInputMode::Touch, true),
             (TouchControlMode::Crosshair, PlayerInputMode::Touch, false),
-            (TouchControlMode::Touch, PlayerInputMode::Mouse, false),
-            (TouchControlMode::Touch, PlayerInputMode::GamePad, false),
+            (TouchControlMode::Touch, PlayerInputMode::Mouse, true),
+            (TouchControlMode::Touch, PlayerInputMode::GamePad, true),
+            (TouchControlMode::Crosshair, PlayerInputMode::Mouse, false),
         ] {
             let mut ticker = MovementTicker::default();
             ticker.reset(7, 100, completed(101).position);

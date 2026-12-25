@@ -36,6 +36,7 @@ pub(crate) struct MolangVariables {
     random_draws: u64,
     publication_random: Option<(u64, u64)>,
     capture_writes: bool,
+    revision: u64,
 }
 
 impl Clone for MolangVariables {
@@ -74,6 +75,11 @@ impl MolangVariables {
     pub(crate) fn reset(&mut self, seed: u64) {
         self.buffers.clear();
         self.restore_random(seed | 1);
+    }
+
+    /// Changes with every variable write and random draw; temporaries don't count.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Returns the random state used to validate an observed scratch evaluation.
@@ -197,6 +203,9 @@ impl MolangVariables {
             self.release_string(index);
         }
         *self.slot_mut(place)? = new;
+        if matches!(place, Place::Variable(_)) {
+            self.revision = self.revision.wrapping_add(1);
+        }
         if !matches!(new, Slot::Unset) {
             let slot = match place {
                 Place::Variable(slot) => slot,
@@ -506,6 +515,7 @@ impl MolangVariables {
 
     /// Effects consume draws after the receiving prefix, preserving its conditional random work.
     pub(super) fn advance_random(&mut self, start: u64, end: u64, draws: u64) {
+        self.revision = self.revision.wrapping_add(draws);
         if self.random == start {
             self.random = end;
             self.random_draws = self.random_draws.wrapping_add(draws);
@@ -524,6 +534,7 @@ impl MolangVariables {
         state ^= state << 17;
         self.random = state;
         self.random_draws = self.random_draws.wrapping_add(1);
+        self.revision = self.revision.wrapping_add(1);
         (state >> 40) as f32 / (1_u64 << 24) as f32
     }
 }

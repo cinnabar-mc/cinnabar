@@ -79,8 +79,7 @@ impl ActorStore {
             actor_animation::ActorAnimationStore::with_assets(catalog),
             crate::item::ItemStateStore::with_assets(std::sync::Arc::clone(&entity_assets)),
         );
-        store.facts.entity_assets = Some(std::sync::Arc::clone(&entity_assets));
-        store.actions = crate::action::RemoteActionStore::with_assets(entity_assets);
+        store.facts.entity_assets = Some(entity_assets);
         store
     }
     /// Starts fresh actor state around the caller's prepared evaluator and item storage.
@@ -135,7 +134,7 @@ impl ActorStore {
             },
             animation,
             items,
-            actions: crate::action::RemoteActionStore::diagnostic(),
+            actions_this_tick: 0,
             remote_state_excluded_runtime_id: None,
             local_unique_id: None,
             vitals: LocalVitals {
@@ -249,7 +248,6 @@ impl ActorStore {
         self.items.set_persistent_armor_runtime(runtime_id);
         if let Some(lifetime) = self.lifetime(runtime_id) {
             self.items.remove(lifetime);
-            self.actions.remove(lifetime);
         }
     }
 
@@ -482,6 +480,7 @@ impl ActorStore {
                 uuid,
                 PlayerProfile {
                     unique_id,
+                    listed_unique_id: unique_id,
                     username: std::sync::Arc::clone(&feed.username),
                     verified: false,
                     xuid: "".into(),
@@ -535,7 +534,7 @@ impl ActorStore {
         self.animation.clear();
         self.roster.ready_appearances = Default::default();
         self.items.clear();
-        self.actions.clear();
+        self.actions_this_tick = 0;
         self.local_feed.local_server_swings.clear();
         self.notices.status_notices.clear();
         self.notices.pickup_visuals.clear();
@@ -588,7 +587,7 @@ impl ActorStore {
         self.animation.clear();
         self.roster.ready_appearances = Default::default();
         self.items.clear_actor_state();
-        self.actions.clear();
+        self.actions_this_tick = 0;
         self.notices.status_notices.clear();
         self.notices.pickup_visuals.clear();
         self.notices.particle_effects.clear();
@@ -718,6 +717,7 @@ impl ActorStore {
                                 *uuid,
                                 PlayerProfile {
                                     unique_id: *unique_id,
+                                    listed_unique_id: *unique_id,
                                     username: username.clone(),
                                     verified: *verified,
                                     xuid: xuid.clone(),
@@ -822,11 +822,6 @@ impl ActorStore {
         &mut self,
         assets: Option<(std::sync::Arc<assets::RuntimeEntityAssets>, Vec<u32>)>,
     ) {
-        self.actions.set_pack(
-            assets
-                .as_ref()
-                .map(|(catalog, _)| std::sync::Arc::clone(catalog)),
-        );
         self.animation.set_pack(assets);
         // Cinnabar live reload also rebinds actors already present in the world.
         for actor in self.actors.values() {
@@ -906,47 +901,34 @@ impl ActorStore {
                     let Some(actor) = self.actors.get(&runtime_id) else {
                         continue;
                     };
-                    let rig = self.animation.get(runtime_id).map(|snapshot| snapshot.rig);
-                    targets.push((self.lifetime_for(actor), rig));
+                    targets.push((runtime_id, actor.status.swing_effects));
                 }
                 if targets.is_empty() {
                     return ActorApplyResult::MissingActor;
                 }
-                if !self.actions.can_accept(targets.len()) {
+                let admitted = self.actions_this_tick + targets.len();
+                if admitted > MAX_ACTION_EVENTS_PER_TICK {
                     return ActorApplyResult::CapacityRejected;
                 }
+                if !action.data.is_finite() {
+                    return ActorApplyResult::MissingActor;
+                }
+                self.actions_this_tick = admitted;
                 let prepared = self.animation.prepare_server_animation(&action);
-                let mut accepted = false;
-                for (lifetime, rig) in targets {
-                    let source_tick = ActorSourceTick::IngressSequence(sequence);
-                    let applied = self
-                        .actions
-                        .apply(lifetime, rig, sequence, source_tick, &action);
-                    if applied && matches!(action.kind, protocol::ActorActionKind::SwingArm) {
-                        let effects = self
-                            .actors
-                            .get(&lifetime.runtime_id)
-                            .map(|actor| actor.status.swing_effects)
-                            .unwrap_or_default();
+                for (runtime_id, effects) in targets {
+                    if matches!(action.kind, protocol::ActorActionKind::SwingArm) {
                         self.animation.start_swing(
-                            lifetime.runtime_id,
+                            runtime_id,
                             effects.bedrock_ticks(self.view.combat_visuals),
                             effects.ticks(),
                         );
                     }
-                    if applied && let Some(request) = prepared.as_ref() {
-                        self.animation.start_server_animation(
-                            lifetime.runtime_id,
-                            std::sync::Arc::clone(request),
-                        );
+                    if let Some(request) = prepared.as_ref() {
+                        self.animation
+                            .start_server_animation(runtime_id, std::sync::Arc::clone(request));
                     }
-                    accepted |= applied;
                 }
-                if accepted {
-                    ActorApplyResult::Updated
-                } else {
-                    ActorApplyResult::MissingActor
-                }
+                ActorApplyResult::Updated
             }
         }
     }
