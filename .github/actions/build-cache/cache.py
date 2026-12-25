@@ -19,6 +19,8 @@ import zipfile
 # rarely used ones go first. Saved buckets must fit together.
 CACHE_LIMIT = 10_000_000_000
 BUDGETS = Path(__file__).resolve().with_name("budgets.json")
+# A cache over its budget stops being saved, so warn while there is still room to act.
+BUDGET_WARNING_PERCENT = 90
 
 
 def command(*args, cwd=None):
@@ -181,6 +183,14 @@ def budget(store, bucket):
     return budgets[bucket]
 
 
+def report_usage(name, size, limit):
+    """Print a cache's share of its budget, warning when it is close; callers reject one over it."""
+    print(f"{name} is {size} bytes of its {limit}-byte budget")
+    if limit * BUDGET_WARNING_PERCENT <= size * 100 <= limit * 100:
+        print(f"::warning title=Cache budget::{name} uses {size * 100 // limit}% of its {limit}-byte budget; "
+              "saves fail once it goes over")
+
+
 def storage(env):
     """Resolve a bucket's budgeted store and recover the compatible prefix from its save key."""
     bucket = env["CACHE_BUCKET"]
@@ -249,7 +259,7 @@ def prune(env):
     if saved is None:
         print(f"::notice::Kept existing caches: replacement {env['CACHE_KEY']} is not listed on {env['GITHUB_REF']}")
         return
-    print(f"{env['CACHE_KEY']} is {saved['size_in_bytes']} bytes of its {limit}-byte budget")
+    report_usage(env["CACHE_KEY"], saved["size_in_bytes"], limit)
     if saved["size_in_bytes"] > limit:
         delete_caches(env, [saved["id"]])
         raise BudgetError(f"Deleted {env['CACHE_KEY']}: it is {saved['size_in_bytes']} bytes, over "
@@ -582,7 +592,7 @@ def pack_artifact(env):
     pack(env["CACHE_PATHS"].splitlines(), archive, read_live_units(env),
          pinned_revisions(Path(env.get("CACHE_WORKSPACE", "."))))
     size, limit = archive.stat().st_size, budget("artifact", env["CACHE_BUCKET"])
-    print(f"{archive.name} is {size} bytes of its {limit}-byte budget")
+    report_usage(archive.name, size, limit)
     if size > limit:
         archive.unlink()
         raise BudgetError(f"{name} archive is {size} bytes, over its {limit}-byte budget")
