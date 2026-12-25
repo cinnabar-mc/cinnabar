@@ -120,12 +120,19 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `mod_api::MAX_ITEM_IDENTIFIER_BYTES` | 128 | Item identifier bytes. |
 | `mod_api::MAX_TERRAIN_EXTENT` | 16 | Region extent per axis in blocks. |
 | `mod_api::MAX_TERRAIN_CELLS` | 4096 | Cells per region query. |
-| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region and block-search subscriptions per frame. |
-| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Terrain distance per axis from the player, in blocks. |
+| `mod_api::MAX_TERRAIN_QUERIES` | 4 | Distinct region, block-search, column-list and column subscriptions per frame. |
+| `mod_api::MAX_TERRAIN_DISTANCE` | 128 | Region and block-search distance per axis from the player, in blocks. Column reads have none. |
 | `mod_api::MAX_TERRAIN_FRAME_CELLS` | 8192 | Changed cells re-sampled per frame across all mods. |
 | `mod_api::MAX_TERRAIN_BOXES` | 4096 | Distinct boxes per region. |
 | `mod_api::MAX_TERRAIN_METADATA_BYTES` | 262144 | Region metadata bytes. |
 | `mod_api::MAX_TERRAIN_RESPONSE_BYTES` | 524288 | Lowered region bytes. |
+| `mod_api::MAX_TERRAIN_COLUMN_EXTENT` | 64 | Column-list extent per horizontal axis in columns. |
+| `mod_api::MAX_TERRAIN_FRAME_COLUMNS` | 2 | Changed columns re-sampled per frame across all mods. |
+| `mod_api::MAX_TERRAIN_FRAME_COLUMN_LISTS` | 1 | Changed column lists re-sampled per frame across all mods, apart from columns. |
+| `mod_api::MAX_TERRAIN_COLUMN_BYTES` | 4194304 | Lowered bytes of one column, and of the changed columns one callback receives. Strings count twice their UTF-8 bytes. |
+| `mod_api::MAX_TERRAIN_RETAINED_COLUMN_BYTES` | 16777216 | Lowered bytes of column answers held across all mods. Equal requests share one answer. |
+| `mod_api::MAX_TERRAIN_STATE_BYTES` | 262144 | Page threshold for one column answer's lowered state records. The first state may exceed it. |
+| `mod_api::MAX_TERRAIN_BLOCK_ENTITY_BYTES` | 1048576 | Page threshold for one column answer's block-entity NBT bytes. The first block entity may exceed it. |
 | `mod_api::MAX_FOUND_BLOCKS` | 1024 | Positions returned by one block search. |
 | `mod_api::MAX_FOUND_BLOCK_IDENTIFIERS` | 8 | Identifiers per block search. |
 

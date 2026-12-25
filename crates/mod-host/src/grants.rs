@@ -118,7 +118,7 @@ macro_rules! grants {
 }
 
 grants! {
-    /// Allows bounded read-only regions and resolved block properties.
+    /// Allows reading loaded blocks, biomes and block entities at any distance from the player.
     #[permission("Terrain", false)]
     pub terrain: bool,
     /// Allows read-only current-session local inventory and status effect snapshots.
