@@ -1,4 +1,4 @@
-//! UI animation retains its own controller clocks and script variables.
+//! UI animation retains its own controller clocks and its own copy of the script variables.
 
 use super::*;
 
@@ -32,11 +32,13 @@ impl UiAnimationState {
 /// Evaluates the UI animation component and retains it independently of world rendering.
 /// Vanilla selects that separate component per actor; the HUD forces
 /// third person before drawing the same actor in the paper doll.
+/// `world` is what the world evaluation of an advancing tick produced, if it succeeded.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn evaluate(
     assets: &RuntimeEntityAssets,
     layout: &VariableLayout,
     state: &mut ActorRigState,
+    world: Option<&MolangVariables>,
     actor: &dyn AnimatedActor,
     context: &ActorTickContext,
     tick: u64,
@@ -62,10 +64,13 @@ pub(super) fn evaluate(
         clip_clocks: original
             .map_or(&state.clips.clocks, |replay| &replay.clocks)
             .clone(),
-        variables: original
-            .map_or(&state.variables, |replay| &replay.variables)
+        variables: world
+            .or(original.map(|replay| &replay.variables))
+            .unwrap_or(&state.variables)
             .clone(),
-        initialized: original.map_or(state.initialized, |replay| replay.initialized),
+        // The initialize script runs once per actor, so the world's run counts for the UI.
+        initialized: world.is_some()
+            || original.map_or(state.initialized, |replay| replay.initialized),
         replay: None,
         render: Vec::new(),
         visibility: RenderVisibility::default(),
@@ -73,6 +78,9 @@ pub(super) fn evaluate(
         held_item_scale: None,
     });
     let evaluation_context = replay_context.as_ref().unwrap_or(context);
+    if let Some(world) = world {
+        ui.variables.import_script_writes(world);
+    }
     ui.swap_with(state);
     let result = evaluate_state(
         assets,

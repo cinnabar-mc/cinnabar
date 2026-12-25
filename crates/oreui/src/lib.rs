@@ -56,6 +56,7 @@ mod settings_tests;
 mod sidebar;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod touch_layout_preview;
 mod transitions;
 mod updates;
 mod widgets;

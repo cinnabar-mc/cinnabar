@@ -45,12 +45,10 @@ impl UiRuntime {
 
     /// Queues an editor submission after removing leading ASCII whitespace.
     pub fn queue_chat_send(&mut self, now_millis: u64) -> Result<ChatSendRequest, ChatSendError> {
-        let message = trim_chat_input_start(self.session.chat_editor.as_str());
-        let request = self
-            .session
-            .chat_sends
-            .push(self.session.session_id, message, now_millis)?;
-        self.chat_history.push(Arc::clone(&request.message));
+        let editor = &self.session.chat_editor;
+        let message: Arc<str> = trim_chat_input_start(editor.as_str()).into();
+        let supplied = editor.has_completion();
+        let request = self.queue_line(&message, supplied, now_millis)?;
         self.session.chat_editor.clear();
         self.clear_chat_completion();
         Ok(request)
@@ -62,11 +60,40 @@ impl UiRuntime {
         message: &str,
         now_millis: u64,
     ) -> Result<ChatSendRequest, ChatSendError> {
-        let request = self
-            .session
-            .chat_sends
-            .push(self.session.session_id, message, now_millis)?;
-        self.chat_history.push(Arc::clone(&request.message));
+        self.queue_line(message, false, now_millis)
+    }
+
+    /// Queues a command server UI attached to a control, leaving the editor's draft untouched.
+    pub fn queue_supplied_chat_message(
+        &mut self,
+        message: &str,
+        now_millis: u64,
+    ) -> Result<ChatSendRequest, ChatSendError> {
+        self.queue_line(message, true, now_millis)
+    }
+
+    /// Queues a line and adds it to the history. `supplied` marks words that server UI or a
+    /// suggestion wrote, which stay so when the player sends them again, such as from history.
+    fn queue_line(
+        &mut self,
+        message: &str,
+        supplied: bool,
+        now_millis: u64,
+    ) -> Result<ChatSendRequest, ChatSendError> {
+        let session = self.session.session_id;
+        let queue = &mut self.session.chat_sends;
+        let supplied = supplied || self.chat_history.is_supplied(message);
+        let request = if supplied {
+            queue.push_supplied(session, message, now_millis)?
+        } else {
+            queue.push(session, message, now_millis)?
+        };
+        let entry = Arc::clone(&request.message);
+        if supplied {
+            self.chat_history.push_supplied(entry);
+        } else {
+            self.chat_history.push(entry);
+        }
         Ok(request)
     }
 
@@ -85,6 +112,17 @@ impl UiRuntime {
                 .map(|packet| (request.sequence, packet))
             })
             .transpose()
+    }
+
+    /// Settles each unsent message once, in order, dropping those `send` rejects.
+    pub fn decide_chat_sends(&mut self, mut send: impl FnMut(&ChatSendRequest) -> bool) {
+        let in_flight = self.session.in_flight_chat_sends;
+        let queue = &mut self.session.chat_sends;
+        while let Some(request) = queue.undecided(in_flight) {
+            let sequence = request.sequence;
+            let sent = send(request);
+            queue.decide(sequence, sent);
+        }
     }
 
     pub fn confirm_chat_send(&mut self, sequence: u64) -> bool {

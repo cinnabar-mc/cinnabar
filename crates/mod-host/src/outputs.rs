@@ -67,6 +67,11 @@ impl ModHost {
         self.instance.fullbright()
     }
 
+    /// Successfully committed local fog suppression.
+    pub fn fog_suppression(&self) -> mod_render::FogSuppression {
+        self.instance.fog_suppression()
+    }
+
     /// Consumes the last successful frame's rotation once, without entering the guest.
     pub fn take_camera_delta(&mut self) -> Option<CameraDelta> {
         self.instance.take_camera_delta()
@@ -139,6 +144,12 @@ impl ModHost {
     /// none, a trap, a revocation or a reload.
     pub fn gui_scale(&self) -> Option<f32> {
         self.instance.gui_scale()
+    }
+
+    /// Runs this mod's output files on `lane`, which mods share to keep a reloaded mod's writes
+    /// behind those of the instance it replaced; reloads keep it.
+    pub fn set_file_lane(&mut self, lane: &crate::FileLane) {
+        self.instance.set_file_lane(lane.clone());
     }
 
     /// Supplies the installation's food table to `facts.read-item` and `facts.read-foods`;

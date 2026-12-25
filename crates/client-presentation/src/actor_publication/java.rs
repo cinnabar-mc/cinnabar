@@ -629,7 +629,7 @@ pub(super) fn hand_source(
             };
             let actor = stream.authority().actor(runtime_id)?;
             cache.native_pose.apply(&mut inputs);
-            equipment.first_person_selected_attachable(
+            let layer = equipment.first_person_selected_attachable(
                 &inputs.presentation.submission,
                 item,
                 main_selection.as_ref()?,
@@ -637,7 +637,8 @@ pub(super) fn hand_source(
                 &rig,
                 main_attachable_input,
                 Some(hand),
-            )
+            );
+            layer.ok()
         });
         let mut layer = attachable.flatten().or_else(|| {
             let input = item_animation
@@ -689,7 +690,7 @@ pub(super) fn hand_source(
                 return None;
             }
             cache.native_pose.apply(&mut inputs);
-            equipment.first_person_selected_attachable(
+            let layer = equipment.first_person_selected_attachable(
                 &inputs.presentation.submission,
                 item,
                 &selected,
@@ -697,7 +698,8 @@ pub(super) fn hand_source(
                 &rig,
                 input,
                 None,
-            )
+            );
+            layer.ok()
         });
         let mut layer = attachable.or_else(|| {
             if icon_fallback {
@@ -747,6 +749,7 @@ pub(super) fn hand_source(
         body,
         skins: Vec::new(),
         hides_empty_hand: false,
+        hidden_offhand: false,
         items,
         maps: Default::default(),
         item_glint: inputs.artwork.item_glint.clone(),

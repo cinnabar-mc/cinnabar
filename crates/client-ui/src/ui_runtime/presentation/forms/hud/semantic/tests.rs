@@ -101,6 +101,7 @@ impl Fixture {
     /// Appends an independently identified local chat row, including future timestamps.
     fn chat(&mut self, text: &str, received_millis: u64) {
         self.runtime.session.chat.push_local(ChatMessage {
+            display_text: None,
             fifo_sequence: 0,
             received_millis,
             kind: ChatMessageKind::System,
@@ -916,6 +917,7 @@ fn long_multiline_chat_hud_preserves_raw_and_translated_message_tails() {
     for kind in [ChatMessageKind::System, ChatMessageKind::Translation] {
         let mut fixture = Fixture::default();
         fixture.runtime.session.chat.push_local(ChatMessage {
+            display_text: None,
             fifo_sequence: 0,
             received_millis: 0,
             kind,
@@ -960,6 +962,7 @@ fn long_multiline_chat_hud_preserves_raw_and_translated_message_tails() {
 fn chat_translation_and_duration_refresh_without_rebuilding_hotbar() {
     let mut fixture = Fixture::default();
     fixture.runtime.session.chat.push_local(ChatMessage {
+        display_text: None,
         fifo_sequence: 0,
         received_millis: 0,
         kind: ChatMessageKind::Translation,

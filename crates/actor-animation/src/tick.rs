@@ -558,6 +558,14 @@ pub(super) fn evaluate_state(
         motion_layers: BTreeMap::new(),
         swelling: [actor.creeper_swell_amount(context.frame_alpha); 2],
     });
+    // The UI evaluations copy what the local world's scripts write.
+    if context.is_local
+        && !context.is_in_ui
+        && !context.is_paperdoll
+        && context.attachable.is_none()
+    {
+        variables.capture_writes();
+    }
     let held_item_scale = scale::evaluate_held_item(&evaluator, rig, &mut variables, budget)?;
     if let Some(script) = rig.pre_animation {
         let static_draw = budget.static_draw.take().map(|cacheable| {

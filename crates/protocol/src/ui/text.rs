@@ -48,6 +48,11 @@ pub struct TextEvent {
     pub filtered_message: Option<Arc<str>>,
 }
 
+impl TextEvent {
+    /// The client warning that stays outside any rewrite of a managed chat line.
+    pub const UNVERIFIED_PREFIX: &str = "[Unverified] ";
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawTextEvent {
     pub text: TextEvent,
@@ -157,15 +162,16 @@ pub(crate) fn normalize_chat(packet: Chat) -> Result<UiEvent, UiPacketError> {
     let message_postfix = formatting_part(formatting.message_postfix)?;
     let author = bounded_text(signed.author_name)?;
     // Keep the warning in the literal line, independent of the pack's chat template.
+    let warning = TextEvent::UNVERIFIED_PREFIX;
     let label = if author.is_empty() {
-        "[Unverified]".to_owned()
+        warning.to_owned()
     } else {
-        format!("[Unverified] <{name_prefix}{author}{name_postfix}>")
+        format!("{warning}<{name_prefix}{author}{name_postfix}> ")
     };
     let scanned = bounded_message(signed.scan_text)?;
     let redacted = bounded_message(signed.redacted_text)?;
     let decorate =
-        |text: &str| Arc::from(format!("{label} {message_prefix}{text}{message_postfix}"));
+        |text: &str| Arc::from(format!("{label}{message_prefix}{text}{message_postfix}"));
     Ok(UiEvent::Text(TextEvent {
         category: TextCategory::Authored,
         kind: TextKind::Chat,

@@ -322,6 +322,12 @@ impl ModHost {
         Ok(true)
     }
 
+    /// Joins this component's exchange with its packet instance, which only a `packets` grant
+    /// opens. A replaced guest leaves it, so callers offer the link again before each frame.
+    pub fn set_packet_link(&mut self, link: Option<Arc<crate::packet_mod::PacketLink>>) {
+        self.instance.set_packet_link(link);
+    }
+
     pub fn settings_path(&self) -> Option<&Path> {
         self.settings_writer
             .as_ref()
@@ -435,20 +441,24 @@ impl ModGrants {
         }
     }
 
-    /// Rejects command grants that are not short bare command names.
+    /// Rejects grants that list anything but a few short bare command names.
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.commands.len() <= mod_api::MAX_COMMAND_GRANTS
-                && self.commands.iter().all(|name| {
-                    !name.is_empty()
-                        && name.len() <= mod_api::MAX_CONTROL_KEY_BYTES
-                        && name.bytes().all(|byte| {
-                            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
-                        })
-                }),
-            "command grants must be at most {} lowercase command names",
-            mod_api::MAX_COMMAND_GRANTS
-        );
+        for capability in Self::CAPABILITIES {
+            let names = (capability.values)(self);
+            ensure!(
+                names.len() <= mod_api::MAX_COMMAND_GRANTS
+                    && names.iter().all(|name| {
+                        !name.is_empty()
+                            && name.len() <= mod_api::MAX_CONTROL_KEY_BYTES
+                            && name.bytes().all(|byte| {
+                                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
+                            })
+                    }),
+                "{} grants must be at most {} lowercase command names",
+                capability.name,
+                mod_api::MAX_COMMAND_GRANTS
+            );
+        }
         Ok(())
     }
 }

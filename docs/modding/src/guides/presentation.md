@@ -102,15 +102,17 @@ So a mod loaded later cannot restyle what an earlier mod owns, but its tooltip l
 Some host events can be changed or cancelled by an optional `handle-<event>` export.
 Each handler receives a context with the event's facts and its changeable values and
 returns it. The host applies only the changeable values. Include the handler worlds
-you implement (`sound-handler`, `teleport-handler`) in your component's world, or use
-`handled-player-mod`, which also includes the action filter.
+you implement (`sound-handler`, `teleport-handler`, `chat-send-handler`,
+`chat-message-handler`) in your component's world, or use `handled-player-mod`, which also
+includes the action filter.
 
 Handlers run in load order, each receiving the previous handler's changes, and
 cancellation is sticky. They cannot call host imports, so cache any other facts during
 ordinary frame callbacks. Each call has `HANDLER_CALL_FUEL` within a shared allowance
 per event family; handlers that the remaining allowance cannot cover are skipped.
-Missing grants and absent handlers leave the event unchanged. Traps and invalid values
-quarantine the component and keep the context it received.
+Missing grants and absent handlers leave the event unchanged. Traps, invalid values and
+results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep the context it
+received. Received chat can be long, so its handler has [larger limits](#incoming-chat).
 
 ### Sounds
 
@@ -142,3 +144,53 @@ MovePlayer with a finite rotation, before the rotation applies: the mode, the se
 rotation, the view's rotation just before the move, and the rotation about to apply.
 Change `rotation` to replace it, for example to `presented` to keep the current view.
 Position, physics and the teleport acknowledgment always follow the server.
+
+### Outgoing chat
+
+With the `chat` grant, `handle-chat-send` receives lines the player submits before they
+reach the server: typed chat, slash commands, command macros and clicked chat commands,
+but not mods' own `gameplay.request-command` requests. Set `cancelled` to drop the line
+instead of sending it; it stays in the player's chat history.
+
+The client's send limit applies first. A line it refuses never reaches a handler, so your
+own command can be refused right after a burst of messages. Each admitted line is offered
+once, even if its send is retried, and a cancelled line no longer counts toward the limit.
+
+To add a command, match `/mymod` and its arguments, cancel the line, keep the text in
+guest memory and act on it in the next `frame`, answering with `hud.local-message`, which
+also needs the `hud` grant. Each line has its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Leave
+lines you do not recognise unchanged; server UI may have supplied a line's words, and the
+handler cannot tell.
+
+In Rust, `mod_api::chat_send_handler` binds only this handler. Implement its `Guest` and call
+`mod_api::chat_send_handler::export_chat_send_handler!(MyMod with_types_in mod_api::chat_send_handler)`
+beside your world's own export macro; packing combines both worlds, so you do not take on
+the action filter that `handled-player-mod` claims.
+
+### Incoming chat
+
+With the same `chat` grant,
+[`handle-chat-message`](../reference/worlds.md#chat-message-handler-handle-chat-message)
+receives each chat row from the server before it is shown, including whispers and every line
+of command output. Tips, popups and lines the client adds itself bypass it.
+
+Read `kind` and `source` to choose rows. Return a new `text` to rewrite one, for example with
+`§a[Team] §r` in front; line breaks and style codes are allowed. Set `cancelled` to keep the
+row out of the HUD, chat history and `player-state.read-chat`.
+
+A rewrite changes only what is shown:
+
+- The client puts its own `[Unverified]` warning back in front of it.
+- `player-state.read-chat` and a server row's Send button keep the original. Links and chat
+  actions in the open chat screen match the rewritten text.
+- In the open chat screen, a server pack label that computes its caption from `#text`, instead
+  of showing `#text` directly, still shows the original. Set `cancelled` to hide text reliably.
+
+The sender and text may each hold `MAX_CHAT_MESSAGE_BYTES`; longer rows pass through
+unchanged, and a longer replacement quarantines the mod. Each call has
+`CHAT_MESSAGE_HANDLER_CALL_FUEL`, enough for one simple scan of the longest text but not of an
+equally long sender too. Its result, including the unchanged sender, may hold
+`MAX_CHAT_MESSAGE_RESULT_BYTES`, so the longest row can always be returned.
+All handlers share `TOTAL_CHAT_MESSAGE_HANDLER_FUEL` per frame, so rows late in a large burst
+can pass through. If a rewrite would push its packet over the chat history byte budget, the
+original is shown.

@@ -31,6 +31,7 @@ pub(super) fn command_targets() -> Fixture {
 pub(super) fn managed_chat() -> Fixture {
     let messages = [
         ui::ChatMessage {
+            display_text: None,
             fifo_sequence: 1,
             received_millis: 0,
             kind: ui::ChatMessageKind::Chat,
@@ -39,6 +40,7 @@ pub(super) fn managed_chat() -> Fixture {
             parameters: Arc::from([]),
         },
         ui::ChatMessage {
+            display_text: None,
             fifo_sequence: 2,
             received_millis: 0,
             kind: ui::ChatMessageKind::Chat,
@@ -70,6 +72,7 @@ pub(super) fn background(percent: i32) -> Fixture {
     .into_iter()
     .enumerate()
     .map(|(index, message)| ui::ChatMessage {
+        display_text: None,
         fifo_sequence: index as u64 + 1,
         received_millis: 0,
         kind: ui::ChatMessageKind::System,
@@ -98,6 +101,7 @@ pub(super) fn history_width() -> Fixture {
     let mut fixture = background(50);
     if let Fixture::Chat { messages, .. } = &mut fixture {
         messages.push_back(ui::ChatMessage {
+            display_text: None,
             fifo_sequence: messages.len() as u64 + 1,
             received_millis: 0,
             kind: ui::ChatMessageKind::System,
@@ -158,6 +162,7 @@ pub(super) fn server_content(hover: bool) -> Fixture {
         draft: "",
         suggestions: Vec::new(),
         messages: [ui::ChatMessage {
+            display_text: None,
             fifo_sequence: 1,
             received_millis: 0,
             kind: ui::ChatMessageKind::System,
@@ -187,6 +192,7 @@ pub(super) fn incoming_while_scrolled() -> Fixture {
         messages.clear();
         for index in 1..=80 {
             messages.push_back(ui::ChatMessage {
+                display_text: None,
                 fifo_sequence: index,
                 received_millis: 0,
                 kind: ui::ChatMessageKind::System,
@@ -226,6 +232,7 @@ pub(super) fn colored_mentions() -> Fixture {
         .into_iter()
         .enumerate()
         .map(|(index, text)| ui::ChatMessage {
+            display_text: None,
             fifo_sequence: index as u64 + 1,
             received_millis: 0,
             kind: ui::ChatMessageKind::System,

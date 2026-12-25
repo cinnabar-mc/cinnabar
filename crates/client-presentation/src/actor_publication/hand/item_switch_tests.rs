@@ -102,6 +102,191 @@ fn both_modes_draw_the_outgoing_stack_until_the_equip_low_point() {
     }
 }
 
+/// A live controller with only the base of its three required samplers still needs the icon.
+#[test]
+fn hidden_offhand_requires_more_than_a_missing_sampler() {
+    let ((mut stream, mut equipment, pages, mut input), entities, catalog) =
+        native_tests::fixture_with_files(None, false, false, true, false, false, |files| {
+            let (_, document) = files
+                .iter_mut()
+                .find(|(name, _)| name.as_ref() == "attachables/bow.json")
+                .unwrap();
+            let mut json: serde_json::Value = serde_json::from_slice(document).unwrap();
+            json["minecraft:attachable"]["description"]["materials"]["default"] = "llama".into();
+            *document = serde_json::to_vec(&json).unwrap();
+        });
+    let binding = entities.attachable_rig_binding("minecraft:bow").unwrap();
+    let [layer] = entities.render_layers(binding) else {
+        panic!("one active controller");
+    };
+    assert!(layer.condition.is_none() && !layer.unresolved_textures);
+    assert_eq!(layer.slot_count, 1);
+    assert!(layer.material_state.is_some_and(|state| state.multitexture));
+
+    let (pages, locations) =
+        pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+    equipment.set_pack_layer(Some((entities.clone(), Some(catalog), locations)));
+    let geometries = (0..entities.rig_geometries().len() as u32).collect();
+    stream.set_pack_entities(Some((entities, geometries)));
+    let mut feed = player_feed();
+    feed.first_person = true;
+    feed.off_hand = Some("minecraft:bow".into());
+    input.off = Some(item("minecraft:bow"));
+    stream.sync_local_player_pose(&feed);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(6);
+    equipment.begin_frame();
+    let frame = hand_source_for_mode(
+        &stream,
+        &mut equipment,
+        &pages,
+        &input,
+        &mut java::HandCache::default(),
+        0.5,
+        false,
+    );
+    assert!(!frame.draws_models());
+    assert!(
+        frame.items[1].is_some(),
+        "the missing samplers still need a fallback"
+    );
+    assert!(!frame.hides_empty_hand);
+}
+
+/// The player hides its arms for the selected item before that item replaces the empty hand.
+#[test]
+fn hidden_offhand_keeps_the_empty_equip_frame_ready() {
+    check_hidden_offhand(Offhand::Masked, false);
+}
+
+#[test]
+fn hidden_offhand_with_an_inactive_controller_also_stays_hidden() {
+    check_hidden_offhand(Offhand::Inactive, false);
+}
+
+#[test]
+fn hidden_offhand_does_not_hide_a_visible_sleeve() {
+    check_hidden_offhand(Offhand::Masked, true);
+}
+
+#[test]
+fn empty_offhand_keeps_the_same_equip_frame_ready() {
+    check_hidden_offhand(Offhand::Empty, false);
+}
+
+enum Offhand {
+    Empty,
+    Masked,
+    Inactive,
+}
+
+/// Steps from an empty hand into a visible item while the pack controls arm visibility.
+fn check_hidden_offhand(offhand: Offhand, show_sleeve: bool) {
+    let ((mut stream, mut equipment, pages, mut input), entities, catalog) =
+        native_tests::fixture_with_files(None, false, false, true, false, false, |files| {
+            let mut edit = |path: &str, change: &dyn Fn(&mut serde_json::Value)| {
+                let (_, document) = files
+                    .iter_mut()
+                    .find(|(name, _)| name.as_ref() == path)
+                    .unwrap();
+                let mut json: serde_json::Value = serde_json::from_slice(document).unwrap();
+                change(&mut json);
+                *document = serde_json::to_vec(&json).unwrap();
+            };
+            edit("models/entity/player.geo.json", &|json| {
+                let bones = json["minecraft:geometry"][0]["bones"]
+                    .as_array_mut()
+                    .unwrap();
+                bones.push(serde_json::json!({
+                    "name":"rightSleeve","parent":"rightarm","pivot":[4,22,0],
+                    "cubes":[{"origin":[4,12,0],"size":[4,12,4],"uv":[0,0]}]
+                }));
+            });
+            edit("render_controllers/test.json", &|json| {
+                json["render_controllers"]["controller.render.test"]["part_visibility"] = serde_json::json!([{"*": false}, {"rightarm": "!v.is_holding_right"}, {"rightSleeve": show_sleeve}]);
+            });
+            if matches!(offhand, Offhand::Masked) {
+                edit("models/entity/item.geo.json", &|json| {
+                    json["minecraft:geometry"][0]["bones"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("cubes");
+                });
+            } else {
+                edit("attachables/bow.json", &|json| {
+                    json["minecraft:attachable"]["description"]["render_controllers"] =
+                        serde_json::json!([{"controller.render.test": "0"}]);
+                });
+            }
+        });
+    let (pages, locations) =
+        pages.with_equipment_rasters(&EquipmentRuntime::pack_rasters(&catalog));
+    equipment.set_pack_layer(Some((entities.clone(), Some(catalog), locations)));
+    let geometries = (0..entities.rig_geometries().len() as u32).collect();
+    stream.set_pack_entities(Some((entities, geometries)));
+    let mut feed = player_feed();
+    feed.first_person = true;
+    if !matches!(offhand, Offhand::Empty) {
+        feed.off_hand = Some("minecraft:bow".into());
+        input.off = Some(item("minecraft:bow"));
+    }
+    stream.sync_local_player_pose(&feed);
+    stream.prepare_actor_appearance_fixture();
+    stream.advance_actor_interpolation_frame(6);
+    let builder = ActorRigFrameBuilder::new([]).unwrap();
+    let mut cache = java::HandCache::default();
+    let mut sample = |stream: &WorldStream,
+                      input: &ActorEquipmentInput,
+                      pages: &render_model::ActorArtworkPages| {
+        equipment.begin_frame();
+        hand_source_for_mode(stream, &mut equipment, pages, input, &mut cache, 0.5, false)
+    };
+    let initial = sample(&stream, &input, &pages);
+    assert!(initial.body.is_some());
+    assert!(
+        initial.items[1].is_none(),
+        "a hidden offhand must not draw its icon"
+    );
+    assert!(
+        !is_ready(&builder, Some(&initial), Some(1.0)),
+        "the visible arm needs geometry"
+    );
+
+    feed.main_hand = Some("minecraft:diamond_sword".into());
+    input.main = Some(item("minecraft:diamond_sword"));
+    stream.sync_local_player_pose(&feed);
+    for tick in 1..=3 {
+        stream.advance_actor_interpolation_frame(1);
+        let frame = sample(&stream, &input, &pages);
+        assert!(frame.items[1].is_none());
+        assert!(
+            !frame.draws_models(),
+            "the pack draws no held or player model"
+        );
+        if tick < 3 && show_sleeve {
+            assert!(frame.body.is_some(), "the sleeve still needs a draw");
+            assert!(!is_ready(&builder, Some(&frame), Some(1.0)));
+        } else if tick < 3 {
+            assert_eq!(frame.all_submissions().count(), 0);
+            assert!(is_ready(&builder, Some(&frame), Some(1.0)));
+            assert!(!is_ready(&builder, Some(&frame), None));
+        } else {
+            assert!(frame.items[0].is_some());
+            assert!(
+                !is_ready(&builder, Some(&frame), Some(1.0)),
+                "the new item needs geometry"
+            );
+        }
+    }
+    let missing = sample(&stream, &input, &render_model::ActorArtworkPages::default());
+    assert!(missing.items[0].is_none());
+    assert!(
+        !missing.hides_empty_hand,
+        "missing artwork still needs fallback"
+    );
+    assert!(!is_ready(&builder, Some(&missing), Some(1.0)));
+}
+
 #[test]
 fn equip_samples_and_retained_source_keys_follow_every_frame_fraction() {
     let (mut stream, _, _, _) = fixture(Some("minecraft:diamond_sword"));

@@ -37,6 +37,7 @@ pub(crate) mod anchors;
 pub(crate) mod bindings;
 pub(crate) mod block_geometry;
 mod block_search;
+mod chat_handler;
 pub(crate) mod drawing_policy;
 mod drive;
 
@@ -56,6 +57,7 @@ pub(crate) mod server_policy;
 mod teleport_handler;
 pub(crate) use teleport_handler::handle_move_player_rotation;
 mod terrain;
+mod terrain_columns;
 
 /// Every loaded mod's presentation cues committed this frame, in load order.
 #[derive(Resource, Default)]
@@ -97,6 +99,11 @@ impl ModRuntime {
     /// Borrows teleport handlers only while personal components are running and opted in.
     pub(crate) fn teleport_handlers(&mut self) -> Option<&mut ModHosts> {
         (!self.suspended && self.hosts.has_teleport_handlers()).then_some(&mut self.hosts)
+    }
+
+    /// Borrows chat-send handlers only while personal components are running and opted in.
+    pub(crate) fn chat_send_handlers(&mut self) -> Option<&mut ModHosts> {
+        (!self.suspended && self.hosts.has_chat_send_handlers()).then_some(&mut self.hosts)
     }
 
     /// Whether a running mod's grants let it outline any drawn actor.
@@ -453,9 +460,10 @@ fn install(app: &mut App, mut hosts: Vec<ModHost>) {
     };
     app.init_resource::<client_presentation::actor_publication::ActorPresentationStyle>();
     app.insert_resource(VisualTimeOverride(host.time_override()));
-    app.insert_resource(crate::environment::VisualWeatherOverride(
-        host.weather_override(),
-    ));
+    app.insert_resource(crate::environment::ModEnvironment {
+        weather: host.weather_override(),
+        fog: host.fog_suppression(),
+    });
     let mut runtime = ModRuntime::new(host, metadata);
     for (host, metadata) in hosts {
         runtime.push_host(host, metadata);
@@ -514,12 +522,16 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
-/// The mod frame begins before world reconciliation, whose teleports reach handlers. Input is
-/// routed after it, so a mod that a just-committed policy stops claims none of this frame's.
+/// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines
+/// reach handlers. Input is routed after reconciliation, so a mod that a just-committed policy
+/// stops claims none of this frame's.
 fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
     use crate::runtime::world::reconcile_world_stream_before_physics;
+    use crate::ui_runtime::outbound::flush_chat_network;
     (
-        begin_mod_frame.before(reconcile_world_stream_before_physics),
+        begin_mod_frame
+            .before(reconcile_world_stream_before_physics)
+            .before(flush_chat_network),
         input::prepare_mod_input
             .after(reconcile_world_stream_before_physics)
             .before(ClientFrameSet::RawInput),
@@ -535,6 +547,8 @@ fn begin_mod_frame(
     gameplay: gameplay::GameplayContext,
     actors: Option<Res<render_scene::ActorRenderFrame>>,
     mut drawing: ResMut<packet_render::Drawing>,
+    // Kept here because removing the last mod also removes `ModRuntime`.
+    file_lane: Local<mod_host::FileLane>,
 ) {
     if drawing.needs_targets() {
         drawing.targets(
@@ -565,11 +579,9 @@ fn begin_mod_frame(
             .filter(|_| needs_targets)
             .map(render_scene::mod_scene::mask_targets)
             .unwrap_or_default();
-        for index in 0..extension.hosts.host_count() {
-            extension
-                .hosts
-                .host_mut(index)
-                .publish_mask_targets(&targets);
+        for host in extension.hosts.iter_mut() {
+            host.publish_mask_targets(&targets);
+            host.set_file_lane(&file_lane);
         }
         extension.hosts.begin_frame();
     }

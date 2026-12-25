@@ -1,10 +1,13 @@
 //! Translates one backend arrival stream without combining independently ordered readers.
 
+use std::time::Duration;
+
 use super::*;
 use bevy::{
     ecs::message::MessageCursor, input::ButtonState, prelude::Messages, window::WindowEvent,
 };
-use semantic_input::{DesktopEvent, DesktopEvents, PhysicalControl};
+use client_interaction::hotbar::WheelSteps;
+use semantic_input::{Action, DesktopEvent, DesktopEvents, PhysicalControl};
 
 #[cfg(test)]
 mod tests;
@@ -14,12 +17,25 @@ pub(super) fn collect(
     inputs: &SemanticPhysicalInputs,
     messages: Option<&Messages<WindowEvent>>,
     cursor: &mut MessageCursor<WindowEvent>,
+    wheel: &mut WheelSteps,
 ) -> Option<(DesktopEvents, bool)> {
     let messages = messages?;
     let window = inputs.window.0;
+    let wheel_enabled = inputs.settings.as_ref().is_none_or(|settings| {
+        settings
+            .user_settings_update()
+            .1
+            .gameplay
+            .mouse_wheel_hotbar_scrolling
+    });
+    let now = inputs
+        .time
+        .as_ref()
+        .map_or(Duration::ZERO, |time| time.elapsed());
     let mut batch = Vec::new();
     let mut output = DesktopEvents::default();
     let mut lost = false;
+    let mut wheel_stepped = false; // Bedrock's HUD cycles at most one slot per frame.
     let reserved = |name: &str| {
         inputs
             .reserved
@@ -102,9 +118,13 @@ pub(super) fn collect(
                 )
             }),
             WindowEvent::MouseWheel(event) => {
-                if event.y.is_finite() && event.y != 0.0 {
+                if let Some(step) = wheel.step(event.y, event.unit, now)
+                    && wheel_enabled
+                    && !wheel_stepped
+                {
+                    wheel_stepped = true;
                     output.push(DesktopEvent::Scroll {
-                        next: event.y < 0.0,
+                        next: step == Action::HotbarNext,
                     });
                 }
                 None

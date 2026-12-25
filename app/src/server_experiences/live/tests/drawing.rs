@@ -285,7 +285,9 @@ fn every_multichunk_initial_scene_finishes_under_frame_budget_pressure() {
             .insert(Permission::WorldDraw);
         instance.capabilities.scope.memory_bytes = MAX_GUEST_MEMORY;
     }
-    for slice in 0..16 {
+    // Two callbacks fit one slice, so each chunk of the four scenes takes two slices.
+    let slices = 2 * bytes.chunks(32).len() as u64 + 2;
+    for slice in 0..slices {
         for instance in live.instances.values_mut() {
             if instance.busy
                 && instance.callback == "init"
@@ -321,6 +323,41 @@ fn every_multichunk_initial_scene_finishes_under_frame_budget_pressure() {
         );
         assert!(instance.helper.as_ref().unwrap().presentation.is_empty());
     }
+}
+
+/// The first bundle's time wins, while every bundle's fog request counts.
+#[test]
+fn bundle_environments_keep_one_time_and_combine_fog() {
+    use mod_render::FogSuppression;
+
+    let mut live = initialized(2);
+    let water = FogSuppression {
+        water: true,
+        ..Default::default()
+    };
+    let powder_snow = FogSuppression {
+        powder_snow: true,
+        ..Default::default()
+    };
+    for (instance, (time, fog)) in live
+        .instances
+        .values_mut()
+        .zip([(18_000, water), (6_000, powder_snow)])
+    {
+        let output = mod_host::presentation::Output {
+            time: Some(time),
+            fog,
+            ..Default::default()
+        };
+        let permissions = mod_api::drawing::DrawingPermissions::ALL;
+        instance
+            .presentation
+            .apply(output, permissions, &context(1), u64::MAX, |_| true)
+            .unwrap();
+    }
+    let environment = live.environment();
+    assert_eq!(environment.time, Some(18_000));
+    assert_eq!(environment.fog, water.union(powder_snow));
 }
 
 #[test]

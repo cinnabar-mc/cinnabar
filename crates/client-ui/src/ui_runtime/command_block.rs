@@ -173,6 +173,7 @@ fn last_output_text(actor: &NbtCompound, translate: impl Fn(&str) -> Option<Arc<
         _ => Arc::from([]),
     };
     let row = ChatMessage {
+        display_text: None,
         fifo_sequence: 0,
         received_millis: 0,
         kind: ChatMessageKind::Translation,

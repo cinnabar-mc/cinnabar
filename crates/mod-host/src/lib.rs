@@ -3,7 +3,9 @@
 mod declarations;
 mod panel_order;
 mod source;
-pub use source::{SourceKind, is_frame_source, is_packet_source, read_source, validate_source};
+pub use source::{
+    SourceKind, handles_packets, is_frame_source, is_packet_source, read_source, validate_source,
+};
 mod drawing_policy;
 use drawing_policy::DrawingRestart;
 mod grants;
@@ -15,6 +17,9 @@ pub mod helper;
 pub use grants::{Capability, ModGrants, saved_grants};
 mod action_filter;
 mod handlers;
+pub use runtime::cinnabar::extension::chat_handling::{
+    ChatLineKind, ChatMessageContext, ChatSendContext,
+};
 pub use runtime::cinnabar::extension::sound_handling::{Position as SoundPosition, SoundContext};
 pub use runtime::cinnabar::extension::teleport_handling::{
     Rotation as TeleportRotation, TeleportContext, TeleportMode,
@@ -34,6 +39,8 @@ mod compiled;
 mod component_assets;
 mod exclusive;
 mod execution;
+mod file_output;
+pub use file_output::FileLane;
 mod load;
 pub mod local_files;
 pub mod module_observations;
@@ -47,6 +54,7 @@ pub mod server;
 mod server_policy;
 mod settings;
 mod terrain;
+mod terrain_columns;
 pub use settings::{SettingsSnapshot, settings_companion};
 
 pub use packet_mod::NativeFrame;
@@ -82,16 +90,29 @@ pub use runtime::cinnabar::extension::{
 };
 
 pub use runtime::cinnabar::extension::terrain::{
-    BlockState as TerrainBlockState, ChunkRevision as TerrainChunkRevision,
-    Geometry as TerrainGeometry, Physics as TerrainPhysics, PhysicsFlags as TerrainPhysicsFlags,
-    Position as TerrainPosition, ReadError as TerrainReadError, ReadResult as TerrainReadResult,
-    Region as TerrainRegion, RegionQuery as TerrainQuery, ResolvedShape as TerrainShape,
+    BlockEntity as TerrainBlockEntity, BlockState as TerrainBlockState,
+    ChunkRevision as TerrainChunkRevision, Column as TerrainColumn,
+    ColumnArea as TerrainColumnArea, ColumnBiomes as TerrainColumnBiomes,
+    ColumnList as TerrainColumnList, ColumnParts as TerrainColumnParts,
+    ColumnQuery as TerrainColumnQuery, ColumnResult as TerrainColumnResult,
+    ColumnSection as TerrainColumnSection, ColumnState as TerrainColumnState,
+    ColumnSummary as TerrainColumnSummary, Geometry as TerrainGeometry,
+    LightChannels as TerrainLightChannels, LightColumn as TerrainLightColumn,
+    LightQuery as TerrainLightQuery, LightReadResult as TerrainLightReadResult,
+    LightRegion as TerrainLightRegion, PackedStorage as TerrainPackedStorage,
+    Physics as TerrainPhysics, PhysicsFlags as TerrainPhysicsFlags, Position as TerrainPosition,
+    ReadError as TerrainReadError, ReadResult as TerrainReadResult, Region as TerrainRegion,
+    RegionQuery as TerrainQuery, ResolvedShape as TerrainShape,
     ShapeBinding as TerrainShapeBinding, ShapeOverride as TerrainShapeOverride,
     Stamp as TerrainStamp, SurfaceResponse as TerrainSurfaceResponse,
 };
 pub use terrain::{
-    TerrainCheck, TerrainDescriptors, TerrainMetadata, TerrainRefresh, TerrainScheduler,
-    TerrainSource, terrain_query_size, terrain_region_bytes,
+    TerrainCheck, TerrainDescriptors, TerrainMetadata, TerrainRefresh, TerrainRequest,
+    TerrainSample, TerrainScheduler, TerrainSource, terrain_query_size, terrain_region_bytes,
+};
+pub use terrain_columns::{
+    ColumnAnswer, ColumnBudget, ColumnCheck, ColumnRequest, ColumnScheduler, ColumnSource,
+    ListedColumns, terrain_state_bytes,
 };
 
 /// Client facts the gameplay capabilities read, captured once per frame for every mod. Each

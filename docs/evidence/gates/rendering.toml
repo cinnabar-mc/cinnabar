@@ -570,7 +570,7 @@ id = "rendering-gles-robustness"
 kind = "defect"
 paths = ["crates/render/src/device_settings.rs"]
 summary = "On GLES an out-of-range vertex-pulling or shader-pack index is undefined behaviour, and the EGL backend can panic after a failed swap or a context held past 6 s."
-closes_when = "Indices are bounded, EGL failures recover, and the reporting Adreno draws water and lava."
+closes_when = "Indices are bounded, EGL failures recover, and the reporting Adreno 650 draws water, lava, transparent terrain and entity shadows."
 
 [[gap]]
 id = "rendering-android-api-fallback"
@@ -698,6 +698,13 @@ kind = "defect"
 paths = ["crates/shaderpack/src/install.rs"]
 summary = "Android can add only .zip packs, because folder packs need a folder picker."
 closes_when = "A folder pack installs on Android."
+
+[[gap]]
+id = "rendering-shader-pack-catalog"
+kind = "unverified"
+paths = ["crates/launcher/src/menu/shader_catalog.rs", "crates/launcher-host/src/shader_catalog.rs", "crates/render/src/shaderpack/load_driver.rs"]
+summary = "Catalog installs and Compare have run only on a software renderer, so Android input and lifecycle, desktop GPUs and the memory for keeping two packs loaded are unaccepted."
+closes_when = "Each pinned release installs and compares on a phone and on Vulkan, Metal and DX12 desktops."
 
 [[gap]]
 id = "rendering-shader-pack-off-cost"

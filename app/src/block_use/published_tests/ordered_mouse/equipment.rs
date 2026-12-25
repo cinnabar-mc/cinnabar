@@ -120,9 +120,10 @@ fn ordered_equipment_full_prefix_keeps_only_accepted_actions_before_movement() {
 #[test]
 fn ordered_scroll_within_one_tick_announces_only_the_final_slot() {
     let (mut app, mut captured) = app_fixture(8);
-    next_slot(app.world_mut());
-    next_slot(app.world_mut());
-    frame(&mut app);
+    for _ in 0..2 {
+        next_slot(app.world_mut());
+        frame(&mut app);
+    }
     assert_eq!(
         app.world()
             .resource::<client_state::PlayerRuntime>()

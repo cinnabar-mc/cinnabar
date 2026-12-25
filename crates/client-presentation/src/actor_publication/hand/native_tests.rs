@@ -125,6 +125,47 @@ pub(super) fn fixture_with_visibility(
     ),
     Arc<assets::RuntimeEntityAssets>,
 ) {
+    let (fixture, entities, _) =
+        fixture_with_files(main, clock, animated, bound, turning, hide_body, |files| {
+            if visibility.is_some() || controller_condition.is_some() {
+                let (_, document) = files
+                    .iter_mut()
+                    .find(|(name, _)| name.as_ref() == "entity/player.json")
+                    .unwrap();
+                let mut value: serde_json::Value = serde_json::from_slice(document).unwrap();
+                let description = &mut value["minecraft:client_entity"]["description"];
+                if let Some(expression) = visibility {
+                    description["hide_held_items"] = expression.into();
+                }
+                if let Some(condition) = controller_condition {
+                    description["render_controllers"] =
+                        serde_json::json!([{ "controller.render.test": condition }]);
+                }
+                *document = serde_json::to_vec(&value).unwrap();
+            }
+        });
+    (fixture, entities)
+}
+
+/// Allows tests to change the authored pack before the normal compiler and runtime load it.
+pub(super) fn fixture_with_files(
+    main: Option<&str>,
+    clock: bool,
+    animated: bool,
+    bound: bool,
+    turning: bool,
+    hide_body: bool,
+    edit: impl FnOnce(&mut [(Box<str>, Vec<u8>)]),
+) -> (
+    (
+        WorldStream,
+        EquipmentRuntime,
+        ActorArtworkPages,
+        ActorEquipmentInput,
+    ),
+    Arc<assets::RuntimeEntityAssets>,
+    Arc<assets::RuntimeEquipmentCatalog>,
+) {
     let geometry = serde_json::json!({"format_version":"1.12.0","minecraft:geometry":[{
         "description":{"identifier":"geometry.player_test","texture_width":64,"texture_height":64},
         "bones":[{"name":"head","pivot":[0,24,0]}, {"name":"body","pivot":[0,24,0]},
@@ -227,25 +268,7 @@ pub(super) fn fixture_with_visibility(
         }))
         .unwrap();
     }
-    if let Some(expression) = visibility {
-        let (_, document) = files
-            .iter_mut()
-            .find(|(name, _)| name.as_ref() == "entity/player.json")
-            .unwrap();
-        let mut value: serde_json::Value = serde_json::from_slice(document).unwrap();
-        value["minecraft:client_entity"]["description"]["hide_held_items"] = expression.into();
-        *document = serde_json::to_vec(&value).unwrap();
-    }
-    if let Some(condition) = controller_condition {
-        let (_, document) = files
-            .iter_mut()
-            .find(|(name, _)| name.as_ref() == "entity/player.json")
-            .unwrap();
-        let mut value: serde_json::Value = serde_json::from_slice(document).unwrap();
-        value["minecraft:client_entity"]["description"]["render_controllers"] =
-            serde_json::json!([{ "controller.render.test": condition }]);
-        *document = serde_json::to_vec(&value).unwrap();
-    }
+    edit(&mut files);
     let compiled = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
@@ -286,7 +309,7 @@ pub(super) fn fixture_with_visibility(
     );
     let (equipment, artwork, _) = EquipmentRuntime::build(
         entities.clone(),
-        Some(catalog),
+        Some(catalog.clone()),
         icons,
         None,
         None,
@@ -360,7 +383,7 @@ pub(super) fn fixture_with_visibility(
         }),
         ..Default::default()
     };
-    ((stream, equipment, artwork, input), entities)
+    ((stream, equipment, artwork, input), entities, catalog)
 }
 
 /// Uses the production selector with independent actor and physics fractions.

@@ -2,21 +2,35 @@
 
 use bevy::prelude::Resource;
 use meshing::CameraMedium;
+use mod_render::FogSuppression;
 
 mod atmosphere;
 mod diagnostics;
 mod seasonal_foliage;
 mod time_override;
 
-/// Validated local weather target; authoritative weather continues to receive updates.
+/// The loaded mods' validated weather target and fog request, for the local view only; the
+/// server's weather and fog keep receiving updates.
 #[derive(Resource, Default)]
-pub(crate) struct VisualWeatherOverride(pub(crate) Option<[f32; 2]>);
+pub(crate) struct ModEnvironment {
+    pub(crate) weather: Option<[f32; 2]>,
+    pub(crate) fog: FogSuppression,
+}
+
+impl session_scope::ProcessScoped for ModEnvironment {}
 
 /// Session-scoped environment contribution from server-offered client parts.
 #[derive(Resource, Default)]
 pub(crate) struct ClientPartEnvironment {
     pub(crate) time: Option<u32>,
     pub(crate) weather: Option<[f32; 2]>,
+    pub(crate) fog: FogSuppression,
+}
+
+impl session_scope::SessionScoped for ClientPartEnvironment {
+    fn next_session(&mut self) -> Self {
+        Self::default()
+    }
 }
 mod weather;
 

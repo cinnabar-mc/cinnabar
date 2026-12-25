@@ -158,7 +158,7 @@ fn local_refresh_replaces_controller_transition_and_entry_script_once() {
         assert_eq!(state.controllers[0].state, 1);
         assert_eq!(state.variables.get(count), Some(4.0));
         assert_eq!(state.current[0].translation_scale[2], 4.0);
-        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 4.0);
+        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 5.0);
     }
 }
 
@@ -172,7 +172,7 @@ fn local_refresh_selects_geometry_from_original_retained_script_inputs() {
         let state = store.rigs.values().next().unwrap();
         assert_eq!(state.geometry_binding, 0);
         assert_eq!(state.current[0].translation_scale[2], 3.0);
-        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 3.0);
+        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 4.0);
     }
 }
 
@@ -220,7 +220,7 @@ fn local_refresh_keeps_the_player_model_when_a_controller_selects_another() {
         let state = store.rigs.values().next().unwrap();
         assert_eq!(state.geometry_binding, 0);
         assert_eq!(state.current[0].translation_scale[2], 3.0);
-        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 3.0);
+        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 4.0);
         refresh_again(&actors, &mut store);
     }
 }
