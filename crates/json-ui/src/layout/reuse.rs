@@ -5,12 +5,14 @@
 
 use std::sync::Arc;
 
+use super::geometry::{self, Programs};
 use super::measure::Memo;
 use super::{LaidOut, LayoutEnv, Rect};
 use crate::anim::Inherited;
 use crate::emit::{DrawNode, RectOut, StateGate};
 use crate::input::{HitRegion, HitScope};
 use crate::state::ViewState;
+use crate::tree::ResolvedControl;
 
 #[cfg(test)]
 mod tests;
@@ -101,8 +103,11 @@ pub(crate) struct Reused {
 pub(super) struct Placements {
     records: Memo<usize, Record>,
     generation: u64,
-    /// The view state, culling and geometry identity the records were made under.
+    /// The non-scroll view state, culling and geometry identity the records were made under.
+    /// Scroll state is captured in each control's inputs instead.
     view: Option<(ViewState, bool, crate::LayoutCacheKey)>,
+    /// Largest child-placement set inspected by the latest layout before culling.
+    widest_candidates: usize,
     /// Controls the last layout placed rather than spliced.
     placed: usize,
     /// Controls that follow a scroll view's state ([`super::scroll::pin`]), once found for
@@ -110,6 +115,8 @@ pub(super) struct Placements {
     pinned: Option<Memo<usize, ()>>,
     /// Each scroll view's role controls when a layout last opened it, by record key.
     scroll_roles: Memo<usize, [Option<usize>; 5]>,
+    /// The size and offset animations ungated layouts found, whether or not they kept records.
+    pub(super) programs: Programs,
     /// The last output's draws and hit regions, shared with it.
     draws: Retained<DrawNode>,
     hits: Retained<HitRegion>,
@@ -229,8 +236,8 @@ fn vacant_hit() -> HitRegion {
 }
 
 impl Placements {
-    /// Starts a layout; changes to the view, screen or coverage pixel invalidate every record,
-    /// as does a layout that will not `record` its own.
+    /// Starts a layout; non-scroll view state, culling or geometry changes invalidate every
+    /// record, as does a layout that will not `record` its own.
     pub(super) fn begin(
         &mut self,
         view: &ViewState,
@@ -238,27 +245,42 @@ impl Placements {
         layout: crate::LayoutCacheKey,
         record: bool,
     ) {
+        let mut view = view.clone();
+        view.scroll.clear();
+        view.scroll_state.clear();
         if !record
             || self
                 .view
                 .as_ref()
                 .is_none_or(|(last, culled, last_layout)| {
-                    last != view || *culled != cull || *last_layout != layout
+                    *last != view || *culled != cull || *last_layout != layout
                 })
         {
             *self = Self {
-                view: Some((view.clone(), cull, layout)),
+                view: Some((view, cull, layout)),
                 generation: self.generation,
+                programs: std::mem::take(&mut self.programs),
                 ..Self::default()
             };
         }
         self.generation += 1;
         self.placed = 0;
+        self.widest_candidates = 0;
     }
 
     /// Controls the last layout placed rather than spliced.
     pub(super) fn placed_count(&self) -> usize {
         self.placed
+    }
+
+    /// Includes children rejected before they become placed controls.
+    pub(super) fn widest_candidate_count(&self) -> usize {
+        self.widest_candidates
+    }
+
+    /// Records one parent's pre-culling child set for deterministic work regressions.
+    pub(super) fn considered(&mut self, count: usize) {
+        self.widest_candidates = self.widest_candidates.max(count);
     }
 
     /// Finds the controls under `root` that follow a scroll view's state, unless known for
@@ -355,6 +377,29 @@ pub(crate) struct Output {
     pub(crate) root_panel: Option<RectOut>,
 }
 
+impl Output {
+    /// Decide the popup of each tooltip trigger. That compares controls a spliced or culled
+    /// layout may leave out, so a screen with a trigger is laid out again in full.
+    pub(super) fn place_popups(
+        &mut self,
+        root: &ResolvedControl,
+        root_size: [f64; 2],
+        env: &LayoutEnv,
+        state: &ViewState,
+        cache: &mut super::MeasureCache,
+    ) {
+        if self.hits.iter().all(|hit| hit.widget.tooltip.is_none()) {
+            return;
+        }
+        cache.enter(root);
+        let (whole, _) = super::lay_out(root, root_size, env, state, false, None);
+        cache.leave();
+        let mut hits = self.hits.to_vec();
+        crate::component::place_popups(&whole, &mut hits);
+        self.hits = hits.into();
+    }
+}
+
 /// Emit `root`'s draws, hit regions, cancel target and `root_panel`, splicing
 /// reused subtrees and recording every emitted control's spans. `gated` emits
 /// as [`crate::emit_gated`] does.
@@ -372,6 +417,7 @@ pub(super) fn output(
         draws: Vec::new(),
         hits: Vec::new(),
         order: 0,
+        trail: Vec::new(),
         gating: gated.then(Gating::default),
     };
     let (cancel, root_panel) = walk.node(root, ROOT, (0, 0), Some(&HitScope::default()), true);
@@ -401,6 +447,8 @@ struct Walk<'p, 'e, 'x> {
     draws: Vec<DrawNode>,
     hits: Vec<HitRegion>,
     order: usize,
+    /// Record keys from the root to the control being emitted.
+    trail: Vec<usize>,
     /// The gated emit's state, when it emits gated.
     gating: Option<Gating>,
 }
@@ -426,11 +474,13 @@ impl Walk<'_, '_, '_> {
         drawing: bool,
     ) -> (Option<String>, Option<RectOut>) {
         let start = (self.draws.len(), self.hits.len());
+        self.trail.push(address);
         let found = match &node.reused {
             Some(reused) => self.splice(reused),
             None if self.gating.is_some() => self.place_gated(node, scope, drawing),
             None => self.place(node, scope),
         };
+        self.trail.pop();
         if let Some(record) = self.placements.records.get_mut(&address) {
             record.seen = self.placements.generation;
             record.draws = (start.0 - parent.0, self.draws.len() - start.0);
@@ -448,6 +498,12 @@ impl Walk<'_, '_, '_> {
     ) -> (Option<String>, Option<RectOut>) {
         let start = (self.draws.len(), self.hits.len());
         let shows = scope.filter(|_| node.visible);
+        geometry::record(
+            &mut self.placements.programs,
+            &self.trail,
+            node.anim.as_deref(),
+            shows.is_some(),
+        );
         let mut cancel = None;
         let inner = shows.map(|scope| scope.inner(node.control, &node.key, node.rect));
         if let Some((inner, opened)) = &inner {

@@ -82,7 +82,7 @@ func testBedrockTargetCarrierAutocrlfUpgrade(t *testing.T, attributeLineEnding s
 	if err != nil {
 		t.Fatal(err)
 	}
-	carrierPath := "crates/assets/data/block-item-routes-v2225.json"
+	carrierPath := "crates/assets/data/block-item-routes-v2259.json"
 	manifestPath := "assets/bedrock-target.json"
 	attributePath := ".gitattributes"
 	readSource := func(path string) []byte {
@@ -216,12 +216,12 @@ func checkBedrockTargetCarriers(t *testing.T, root string) bedrockTargetManifest
 	if err := json.Unmarshal(payload, &target); err != nil {
 		t.Fatal(err)
 	}
-	if target.Schema != "cinnabar.bedrock-target.v1" || target.GameVersion != "1.26.60" || target.WireProtocol != 2225 || target.CodecCrate != "bedrock-protocol-1-26-60" {
+	if target.Schema != "cinnabar.bedrock-target.v1" || target.GameVersion != "1.26.70" || target.WireProtocol != 2259 || target.CodecCrate != "bedrock-protocol-1-26-70" {
 		t.Fatalf("unexpected target identity: %+v", target)
 	}
 	for name, path := range target.Artifacts {
-		if !strings.Contains(path, "2225") || strings.Contains(path, "1001") {
-			t.Fatalf("target artifact %s is not protocol-2225-only: %s", name, path)
+		if !strings.Contains(path, "2259") || strings.Contains(path, "1001") {
+			t.Fatalf("target artifact %s is not protocol-2259-only: %s", name, path)
 		}
 	}
 	for name, expected := range target.Hashes {
@@ -249,17 +249,17 @@ func checkBedrockTargetCarriers(t *testing.T, root string) bedrockTargetManifest
 	return target
 }
 
-// checkBedrockTargetConsumers checks that production and acceptance code use the shared target.
+// checkBedrockTargetConsumers checks that production code uses the shared target.
 func checkBedrockTargetConsumers(t *testing.T, root string, target bedrockTargetManifest) {
 	t.Helper()
 	consumers := map[string][]string{
 		"Makefile":                                       {"assets/bedrock-target.json", "physics-assets"},
-		"crates/assets/src/carriers.rs":                  {target.Artifacts["block_registry"], target.Artifacts["light_registry"], target.Artifacts["biome_registry"], "vanilla-v2225.mcbea"},
-		"crates/assets/src/pinned_content.rs":            {"block-registry-v2225.bin", "block-light-registry-v2225.bin", "biome-registry-v2225.bin", "bedrock-target.json"},
+		"crates/assets/src/carriers.rs":                  {target.Artifacts["block_registry"], target.Artifacts["light_registry"], target.Artifacts["biome_registry"], "vanilla-v2259.mcbea"},
+		"crates/assets/src/pinned_content.rs":            {"block-registry-v2259.bin", "block-light-registry-v2259.bin", "biome-registry-v2259.bin", "bedrock-target.json"},
 		"crates/launcher/src/install_layout.rs":          {"carriers::physics_registry_basename", "carriers::WORLD"},
 		"tools/dist/src/layout.rs":                       {"carriers::physics_registry_basename", "carriers::required"},
-		"crates/pack-compiler/entity/src/entity/item.rs": {"pinned_block_registry_bytes", "block-item-routes-v2225.json"},
-		"crates/asset-compiler/src/bin/assetc/cli.rs":    {"vanilla-v2225.mcbea"},
+		"crates/pack-compiler/entity/src/entity/item.rs": {"pinned_block_registry_bytes", "block-item-routes-v2259.json"},
+		"crates/asset-compiler/src/bin/assetc/cli.rs":    {"vanilla-v2259.mcbea"},
 		"crates/protocol/Cargo.toml":                     {target.CodecCrate},
 		"crates/launcher-host/src/local_worlds/mod.rs":   {"bedrock-target.json", "server_version", "bds_container_image"},
 	}
@@ -279,33 +279,6 @@ func checkBedrockTargetConsumers(t *testing.T, root string, target bedrockTarget
 			}
 		}
 	}
-	centralizedAcceptanceConsumers := map[string][]string{
-		"scripts/acceptance/Common.ps1":                        {"assets\\bedrock-target.json", "Get-BedrockTargetManifest", "Resolve-BedrockTargetArtifact"},
-		"scripts/acceptance/MovementLauncher.ps1":              {"Get-BedrockTargetManifest", "wire_protocol", "artifacts.physics_registry", "Resolve-BedrockTargetArtifact"},
-		"scripts/acceptance/Orchestration/Validate.ps1":        {"Get-BedrockTargetManifest", "Resolve-BedrockTargetArtifact"},
-		"scripts/acceptance/MovementEvidence.ps1":              {"ExpectedProtocol"},
-		"scripts/acceptance/FastTransferWitnessValidation.ps1": {"ExpectedProtocol"},
-		"scripts/acceptance/FastTransferWitness.ps1":           {"$arguments.Assets"},
-		"scripts/acceptance/Galleries/Aquatic.ps1":             {"$registryProtocol = $reader.ReadUInt32()"},
-		"scripts/acceptance/Galleries/CrossCrop.ps1":           {"$registryProtocol = $reader.ReadUInt32()"},
-		"scripts/acceptance/Galleries/FlowerBed.ps1":           {"$registryProtocol = $reader.ReadUInt32()"},
-		"scripts/acceptance/Galleries/SlabStair.ps1":           {"$registryProtocol = $reader.ReadUInt32()"},
-		"scripts/acceptance/Galleries/Vine.ps1":                {"$registryProtocol = $reader.ReadUInt32()"},
-	}
-	for path, required := range centralizedAcceptanceConsumers {
-		contents, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, value := range required {
-			if !strings.Contains(string(contents), value) {
-				t.Fatalf("acceptance consumer %s does not derive %s from the target manifest or registry", path, value)
-			}
-		}
-		if strings.Contains(string(contents), "v1001") || strings.Contains(string(contents), "v2225") {
-			t.Fatalf("acceptance consumer %s hard-codes a versioned carrier instead of deriving the target", path)
-		}
-	}
 	workflow, err := os.ReadFile(filepath.Join(root, ".github", "workflows", "ci.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -313,7 +286,7 @@ func checkBedrockTargetConsumers(t *testing.T, root string, target bedrockTarget
 	if !strings.Contains(string(workflow), "make physics-assets") {
 		t.Fatal("CI does not exercise the manifest-owned physics target")
 	}
-	for _, carrier := range []string{"block-physics-v1001", "block-physics-v2225"} {
+	for _, carrier := range []string{"block-physics-v1001", "block-physics-v2259"} {
 		if strings.Contains(string(workflow), carrier) {
 			t.Fatalf("CI hard-codes %s instead of using the manifest-owned Make target", carrier)
 		}

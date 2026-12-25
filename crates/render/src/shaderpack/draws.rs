@@ -269,6 +269,14 @@ impl DrawKind {
         }
     }
 
+    /// Draws rig layers whose material may drop a layer at the depth of an earlier one.
+    pub(crate) fn strict_layers(self) -> bool {
+        matches!(
+            self,
+            Self::Entities | Self::EntitiesTranslucent | Self::SpiderEyes | Self::ShadowEntities
+        )
+    }
+
     /// Its lightmap coordinates are raw `light × 16` values for `gl_TextureMatrix[1]`.
     pub(crate) fn lightmap_matrix(self) -> bool {
         matches!(self, DrawKind::Effect(_)) || self.category().is_some() || self.actor()
@@ -454,6 +462,11 @@ pub(crate) struct GeometryDraw {
     /// Index of its program in `PackGpu::programs`.
     pub program: usize,
     pub pipeline: wgpu::RenderPipeline,
+    /// The variant for layers that an earlier one at the same depth hides
+    /// (see [`DrawKind::strict_layers`]).
+    pub strict: Option<wgpu::RenderPipeline>,
+    /// Its vertex stage reads the vertex or instance index.
+    pub reads_draw_indices: bool,
     pub emulation: Option<super::geometry_shader::Pipelines>,
     /// Per fragment output location: the `colortex` (shadow pass: `shadowcolor`) index it
     /// writes, when the pipeline has a target there.
@@ -463,6 +476,20 @@ pub(crate) struct GeometryDraw {
     pub layout: Option<TerrainLayout>,
     /// The alpha test applied to the draw, if any.
     pub alpha_test: Option<AlphaTest>,
+    /// Its depth-only prepass pipeline (see [`super::depth_prepass`]).
+    pub prepass: Option<wgpu::RenderPipeline>,
+    /// The sky's depth-tested variant (see [`super::depth_prepass`]).
+    pub behind_terrain: Option<wgpu::RenderPipeline>,
+}
+
+impl GeometryDraw {
+    /// The pipeline of a rig layer whose material compares depth strictly, or accepts a tie.
+    pub(crate) fn layer_pipeline(&self, strict: bool) -> &wgpu::RenderPipeline {
+        self.strict
+            .as_ref()
+            .filter(|_| strict)
+            .unwrap_or(&self.pipeline)
+    }
 }
 
 /// A geometry program's pipeline pieces, from which its draws' pipelines are built.
@@ -471,6 +498,8 @@ pub(crate) struct GeometryStage {
     pub program: usize,
     pub layout: wgpu::PipelineLayout,
     pub vertex: wgpu::ShaderModule,
+    /// `vertex` reads the vertex or instance index.
+    pub reads_draw_indices: bool,
     pub fragment: naga::Module,
     pub emulation: Option<(
         shaderpack::CompiledStage,
@@ -575,10 +604,14 @@ pub(crate) fn geometry_draws(
                 kind,
                 program: stage.program,
                 pipeline: built.pipeline,
+                strict: built.strict,
+                reads_draw_indices: stage.reads_draw_indices,
                 emulation,
                 outputs: built.outputs,
                 layout: kind.category().is_some().then_some(terrain_layout),
                 alpha_test: built.alpha_test,
+                prepass: built.prepass,
+                behind_terrain: built.behind_terrain,
             }),
             (Err(error), _) => Err(format!("{} ({kind:?}): {error}", program.name)),
             (Ok(_), Some(error)) => Err(format!(

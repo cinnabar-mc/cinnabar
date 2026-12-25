@@ -38,6 +38,7 @@ pub(super) fn sample(
             journal: &mut journal,
             replay: true,
             record: false,
+            expected: previous.len(),
         },
         budget,
     )?;

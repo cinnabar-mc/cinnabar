@@ -1,6 +1,6 @@
 //! Same-tick item admission through the real bounded session command queue.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use gameplay::{
     item_use::{ItemUseRuntime, UseFrame, admit_on_tick, fixtures::classify},
@@ -43,6 +43,7 @@ fn use_frame(tick: u64) -> UseFrame {
         inventory_revision: Some(1),
         charge_projectile: None,
         press_consumed: false,
+        target_takes_use: false,
     }
 }
 
@@ -173,7 +174,7 @@ fn riptide_release_follows_completed_inputs_and_precedes_the_launch_input() {
             .tick,
         111
     );
-    ticker.send_held_release(|_| Err(gameplay::BatchSendError::Full));
+    ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
     flush(&mut ticker, 1);
     assert!(captured.drain().is_empty());
     ticker.send_held_release(|packets| network.send_inventory_packets(packets));
@@ -543,6 +544,7 @@ fn assisted_release_uses_the_same_charge_clock_as_holding() {
                 tick: if assisted { end } else { end + 1 },
                 held,
                 press_consumed: assisted,
+                target_takes_use: false,
                 ..start.clone()
             };
             super::admit_with_action_aim(

@@ -1,4 +1,4 @@
-use hashbrown::HashMap as FastHashMap;
+use hashbrown::HashMap;
 use std::sync::Arc;
 
 use protocol::ActorPropertySyncEvent;
@@ -24,7 +24,7 @@ pub struct PropertyDefault {
 /// Property definitions of every entity type, in wire index order.
 #[derive(Debug, Default)]
 pub(crate) struct PropertyRegistry {
-    by_type: FastHashMap<Arc<str>, Arc<[PropertyDefinition]>>,
+    by_type: HashMap<Arc<str>, Arc<[PropertyDefinition]>>,
 }
 
 impl PropertyRegistry {
@@ -127,13 +127,14 @@ fn parse(data: &[u8]) -> Option<(Arc<str>, Vec<PropertyDefinition>)> {
 impl ActorStore {
     pub(crate) fn seed_property_defaults(&mut self, types: &[(Arc<str>, Vec<PropertyDefault>)]) {
         for (entity_type, defaults) in types {
-            self.property_registry
+            self.facts
+                .property_registry
                 .seed(Arc::clone(entity_type), defaults);
         }
     }
 
     pub(crate) fn apply_property_sync(&mut self, event: &ActorPropertySyncEvent) -> bool {
-        self.property_registry.apply(event)
+        self.facts.property_registry.apply(event)
     }
 }
 

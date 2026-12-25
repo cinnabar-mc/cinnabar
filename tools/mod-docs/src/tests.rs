@@ -1,6 +1,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod contract;
+
 /// Resolves a small documented contract without relying on the checkout's WIT files.
 fn fixture(body: &str) -> Resolve {
     let mut resolve = Resolve::default();

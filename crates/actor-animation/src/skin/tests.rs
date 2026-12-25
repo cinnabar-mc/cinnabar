@@ -263,6 +263,7 @@ fn legacy_attack_targets_preserve_custom_skin_and_persona_geometry() {
         state_time: 0.0,
         bones: &state.bones,
         bone_names: &state.bone_names,
+        camera_read: None,
     };
     let layers = skin_layers::evaluate(state, &evaluator, &layout.fresh(1), (&local, None), None);
     assert_eq!(layers.len(), 1);

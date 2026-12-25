@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[path = "textures_tests/glyph_sheets.rs"]
+mod glyph_sheets;
+#[path = "textures_tests/server_images.rs"]
+mod server_images;
+
 #[test]
 fn device_observation_handles_clamped_aging_wrap_and_unknown_gaps() {
     use bevy::ecs::change_detection::{MAX_CHANGE_AGE, Tick};
@@ -529,6 +534,34 @@ fn page_upload_failure_leaves_pages_dirty_until_a_complete_retry() {
     assert!(gpu.resident(&catalog));
 }
 
+/// The memoized residency check answers as the full comparison does through failed uploads,
+/// retries and a replaced catalog.
+#[test]
+fn shared_residency_follows_uploads_and_catalog_replacement() {
+    let (device, queue) = noop_device();
+    let catalog = std::sync::Arc::new(catalog(0));
+    let mut gpu = UiGpuTextures::default();
+    assert!(!gpu.shared_resident(&catalog));
+    gpu.prepare(&catalog, &device, &queue, None, std::time::Duration::ZERO)
+        .unwrap();
+    assert!(gpu.shared_resident(&catalog));
+    assert!(
+        gpu.shared_resident(&catalog),
+        "a repeated check stays resident"
+    );
+    gpu.failed_font_uploads(&[0], 0, std::time::Duration::ZERO);
+    assert_eq!(gpu.shared_resident(&catalog), gpu.resident(&catalog));
+    assert!(
+        !gpu.shared_resident(&catalog),
+        "a failed upload is not resident"
+    );
+    gpu.prepare(&catalog, &device, &queue, None, TEXTURE_RETRY_DELAY)
+        .unwrap();
+    assert!(gpu.shared_resident(&catalog));
+    let other = std::sync::Arc::new(self::catalog(1));
+    assert_eq!(gpu.shared_resident(&other), gpu.resident(&other));
+}
+
 #[test]
 fn ui_model_plan_change_requires_all_writes_and_commits_only_after_complete_issuance() {
     use render_model::{UI_DYNAMIC_PAGE_SIDE, UI_PLAYER_SKIN_PAGE_OFFSET};
@@ -809,6 +842,7 @@ fn selected_model_pages_replan_without_replacing_the_fixed_catalog() {
     use render_model::{
         MAX_UI_DYNAMIC_PAGES, UI_ART_PAGE_SIDE, UI_DYNAMIC_PAGE_SIDE, UI_LOCAL_FONT_PAGE_OFFSET,
         UI_LOCAL_FONT_PAGE_SIDE, UI_NATIVE_SHEET_PAGE_OFFSET, UI_SELECTED_MODEL_PAGE_OFFSET,
+        UI_SERVER_IMAGE_PAGE_OFFSET,
     };
     let page = |side, value| {
         UiTexturePage::owned([side; 2], vec![value; (side * side * 4) as usize].into()).unwrap()
@@ -822,6 +856,8 @@ fn selected_model_pages_replan_without_replacing_the_fixed_catalog() {
             font.clone()
         } else if (MAX_UI_DYNAMIC_PAGES..UI_NATIVE_SHEET_PAGE_OFFSET).contains(&offset) {
             art.clone()
+        } else if offset >= UI_SERVER_IMAGE_PAGE_OFFSET {
+            UiTexturePage::empty_server_image()
         } else {
             blank.clone()
         }

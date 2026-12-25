@@ -33,6 +33,7 @@ fn material(flags: u32) -> Material {
         variation_start: 0,
         variation_count: 0,
         variation_weight: 0,
+        ..Material::unvaried()
     }
 }
 
@@ -147,11 +148,11 @@ fn fence_geometry_satisfies_the_installed_paint_order_contract() {
             quad_count: quads.len() as u32,
             flags,
         }];
-        let mesh = shaped(
-            &stair(&quads, &templates, &materials, &pages),
-            &mut Atlas::new(7, 1),
-        )
-        .expect("a fence item becomes paint-ordered GUI geometry");
+        let mut shape = stair(&quads, &templates, &materials, &pages);
+        // Fences draw their face material; material 0 is the diagnostic material.
+        shape.faces = [1; 6];
+        let mesh = shaped(&shape, &mut Atlas::new(7, 1))
+            .expect("a fence item becomes paint-ordered GUI geometry");
         super::super::test_support::assert_block_model_order(
             &mesh,
             assets::gui_item::BlockModelOrder::Paint,
@@ -218,7 +219,7 @@ fn fence_meshes_keep_surface_order_for_both_fence_shapes() {
 #[test]
 fn review_rejected_mesh_does_not_consume_atlas_capacity() {
     let mut atlas = Atlas::new(7, 1);
-    let tile_side = assets::gui_item::MAX_GUI_TILE_SIDE;
+    let tile_side = MAX_ATLAS_TILE_SIDE;
     let filler = render_model::UI_MODEL_ATLAS_SIDE as usize - tile_side + SIDE as usize;
     atlas
         .insert([filler as u16; 2], &vec![255; filler * filler * 4])

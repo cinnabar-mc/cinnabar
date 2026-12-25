@@ -68,7 +68,8 @@ func TestCallbackDamagesTheActor(t *testing.T) {
 	}
 }
 
-// TestLethalDamageCommitsWithDismount keeps validated entity operations and messages intact.
+// TestLethalDamageCommitsWithDismount keeps validated entity operations and messages intact, and
+// does not knock back the actor the damage killed.
 func TestLethalDamageCommitsWithDismount(t *testing.T) {
 	f := newEntityFixture(t)
 	handle := f.spawnEntity()
@@ -93,6 +94,7 @@ func TestLethalDamageCommitsWithDismount(t *testing.T) {
 		p := actor.(*player.Player)
 		sends, err := f.h.apply(tx, "probe", ev, snap, []Op{
 			{Entity: &EntityCommand{Action: EntityOp{Type: "dismount"}}},
+			{KnockBack: &KnockBackOp{Player: actorID, Source: Position{X: 1, Y: 70}, Force: 0.4, Height: 0.375}},
 			{Damage: &DamageOp{Player: actorID, Amount: p.Health()}},
 			{Entity: &EntityCommand{Action: EntityOp{Type: "update", State: &state}}},
 			{Tell: &TellOp{Player: actorID, Text: "damage ok"}},
@@ -103,6 +105,9 @@ func TestLethalDamageCommitsWithDismount(t *testing.T) {
 		}
 		if !p.Dead() {
 			t.Fatal("lethal damage left the actor alive")
+		}
+		if v := p.Velocity(); v.Len() != 0 {
+			t.Fatalf("velocity = %v, want no knockback of a dead actor", v)
 		}
 		if _, _, riding := world.Riding(p); riding {
 			t.Fatal("actor is still mounted")

@@ -33,10 +33,16 @@ fn cohort_progress_agrees_with_the_full_status() {
         ..explicit
     }
     .classifier_columns();
-    stream.loaded_columns = stream.publisher.required_columns.clone();
-    stream.loaded_columns.insert(ChunkKey::new(0, 9, 9));
+    stream.residency.loaded_columns = stream.publisher.required_columns.clone();
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(0, 9, 9));
     assert!(assert_progress_matches_status(&stream, explicit).target_is_complete());
-    stream.loaded_columns.remove(&ChunkKey::new(0, 1, 0));
+    stream
+        .residency
+        .loaded_columns
+        .remove(&ChunkKey::new(0, 1, 0));
     let partial = assert_progress_matches_status(&stream, explicit);
     assert!(!partial.target_is_complete());
     assert_eq!(partial.loaded_target + 1, partial.expected);
@@ -48,8 +54,11 @@ fn cohort_progress_agrees_with_the_full_status() {
         publisher_geometry: None,
     };
     stream.publisher.cohort = Some(classified);
-    stream.loaded_columns = classified.classifier_columns();
-    stream.loaded_columns.insert(ChunkKey::new(0, 2, 0));
+    stream.residency.loaded_columns = classified.classifier_columns();
+    stream
+        .residency
+        .loaded_columns
+        .insert(ChunkKey::new(0, 2, 0));
     assert!(assert_progress_matches_status(&stream, classified).target_is_complete());
     let other = ViewCohort {
         center: [5, 5],

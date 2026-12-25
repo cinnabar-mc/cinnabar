@@ -58,10 +58,7 @@ fn app() -> (App, Entity, Arc<Mutex<Recorded>>) {
         block_network_ids_are_hashes: false,
     });
     let mut app = App::new();
-    app.insert_resource(crate::runtime::world::ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    });
+    app.insert_resource(session_world::ClientWorld::with_stream(stream));
     app.add_message::<bevy::input::keyboard::KeyboardInput>()
         .add_message::<bevy::input::mouse::MouseButtonInput>()
         .add_message::<bevy::input::mouse::MouseWheel>()
@@ -73,12 +70,12 @@ fn app() -> (App, Entity, Arc<Mutex<Recorded>>) {
         .init_resource::<render_scene::mod_scene::retained::DrawingFrame>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
                 ui_engine::test_support::fixture_font(),
             )
             .unwrap(),
-        ));
+        )));
     let mut window = Window {
         focused: true,
         resolution: WindowResolution::new(1280, 800),
@@ -104,13 +101,8 @@ fn app() -> (App, Entity, Arc<Mutex<Recorded>>) {
 
 /// Loads a real guest that requests the center once, retrying denied requests.
 fn host(app: &App, granted: bool) -> ModHost {
-    let world = app.world().resource::<crate::runtime::world::ClientWorld>();
-    let connection = world
-        .stream
-        .as_ref()
-        .unwrap()
-        .authority()
-        .actor_session_id();
+    let world = app.world().resource::<session_world::ClientWorld>();
+    let connection = world.stream().unwrap().authority().actor_session_id();
     let bytes = wat::parse_str(include_str!("probe.wat")).unwrap();
     let path = std::path::Path::new("pointer-probe.wasm");
     let host = ModHost::prepare_snapshot_in_session(
@@ -135,13 +127,15 @@ fn host(app: &App, granted: bool) -> ModHost {
 
 /// Drives the production guest callbacks and stages their actual committed requests.
 fn install_driver(app: &mut App, host: ModHost) {
-    app.insert_resource(ModRuntime::new(
-        host,
-        registration::HostMetadata::environment(0),
-    ))
-    .insert_resource(crate::environment::VisualTimeOverride(None))
-    .init_resource::<interaction::ModInteraction>()
-    .add_systems(Update, (begin_mod_frame, drive_mod).chain());
+    let mut runtime = ModRuntime::new(host, registration::HostMetadata::environment(0));
+    // A wall-clock budget could suspend the guest's callback on a slow runner.
+    runtime
+        .hosts
+        .use_scheduling_clock(|| std::time::Duration::ZERO);
+    app.insert_resource(runtime)
+        .insert_resource(crate::environment::VisualTimeOverride(None))
+        .init_resource::<interaction::ModInteraction>()
+        .add_systems(Update, (begin_mod_frame, drive_mod).chain());
 }
 
 /// Empty startup must run the installed production native system without requiring a mod.

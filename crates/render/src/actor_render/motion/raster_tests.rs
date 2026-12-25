@@ -19,8 +19,9 @@ fn velocity_shader() -> String {
         shader_source(&["ACTOR_MOTION"])
             .replace("@group(1) @binding(0)", "@group(0) @binding(20)")
             .replace("@group(1) @binding(1)", "@group(0) @binding(21)")
-            .replace("@group(2) @binding(0)", "@group(0) @binding(22)")
-            .replace("@group(2) @binding(1)", "@group(0) @binding(23)")
+            .replace("@group(2) @binding(", "@group(0) @binding(")
+            .replace("@group(3) @binding(0)", "@group(0) @binding(22)")
+            .replace("@group(3) @binding(1)", "@group(0) @binding(23)")
     )
 }
 
@@ -97,6 +98,10 @@ fn velocity_pixel(
     let current_bones = storage(bytemuck::cast_slice(&current.current_bones));
     let motion = storage(bytemuck::cast_slice(&history.instances));
     let rendered_bones = storage(bytemuck::cast_slice(&history.bones));
+    let class = gpu.words(
+        &[0; crate::ACTOR_MATERIAL_CLASS_WORDS],
+        wgpu::BufferUsages::UNIFORM,
+    );
     let lightmap = gpu.lightmap(&[1.0; 256 * 4]);
     let bindings = [
         (0, &view),
@@ -105,6 +110,7 @@ fn velocity_pixel(
         (3, &spans),
         (4, &previous_bones),
         (5, &current_bones),
+        (8, &class),
         (20, &lightmap),
         (22, &motion),
         (23, &rendered_bones),

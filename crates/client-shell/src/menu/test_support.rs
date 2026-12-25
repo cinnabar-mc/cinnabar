@@ -3,7 +3,7 @@ use super::MenuRuntime;
 
 /// Prevents catalog workers from starting in an isolated session fixture.
 pub fn suppress_catalog(menu: &mut MenuRuntime) {
-    menu.catalog_started = true;
+    menu.catalog.catalog_started = true;
 }
 
 /// Points a fixture at a missing core without changing its user directories.
@@ -13,19 +13,29 @@ pub fn use_missing_core(menu: &mut MenuRuntime) {
 
 /// Publishes a controlled external join stage for teardown fixtures.
 pub fn set_join_stage(menu: &mut MenuRuntime, stage: launcher::menu::view::JoinStage) {
-    menu.feeds.join =
+    menu.catalog.feeds.join =
         launcher::menu::view::JoinProgress::new(launcher::menu::view::JoinKind::External);
-    menu.feeds.join.observe(Some(stage));
+    menu.catalog.feeds.join.observe(Some(stage));
 }
 
 /// Queues cancellation without changing the retained connecting screen.
 pub fn request_disconnect(menu: &mut MenuRuntime) {
-    menu.intents.disconnect = true;
+    menu.play.intents.disconnect = true;
+}
+
+/// Holds or releases a settings slider's thumb without laying out the settings screen.
+pub fn hold_settings_slider(menu: &mut MenuRuntime, held: bool) {
+    menu.preferences.settings.slider_pointer =
+        held.then_some(launcher::menu::view::SettingsSliderPointer {
+            option: launcher::menu::settings_options::SettingId::MaxFramerate.index() as u16,
+            fraction: 0.5,
+            mouse_input: false,
+        });
 }
 
 /// Reports the menu's local-world lifecycle flags to session fixtures.
 pub fn local_world_state(menu: &MenuRuntime) -> (bool, bool) {
-    (menu.local_world_active, menu.local_world_joined)
+    (menu.play.local_world_active, menu.play.local_world_joined)
 }
 
 /// Rebinds a physical control in an isolated input fixture.
@@ -34,7 +44,7 @@ pub fn remap_control(
     row: usize,
     control: semantic_input::PhysicalControl,
 ) -> bool {
-    std::sync::Arc::make_mut(&mut menu.settings_options).remap(row, control)
+    std::sync::Arc::make_mut(&mut menu.preferences.settings_options).remap(row, control)
 }
 
 /// Arms a stored command without altering ordinary controls in an input fixture.
@@ -44,6 +54,6 @@ pub fn arm_command_macro(
     control: semantic_input::PhysicalControl,
     command: &str,
 ) -> bool {
-    let settings = std::sync::Arc::make_mut(&mut menu.settings_options);
+    let settings = std::sync::Arc::make_mut(&mut menu.preferences.settings_options);
     settings.remap_macro(slot, control) && settings.set_macro_command(slot, command)
 }

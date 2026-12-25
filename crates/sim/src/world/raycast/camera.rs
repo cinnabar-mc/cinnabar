@@ -1,8 +1,8 @@
 //! Borrowed visibility queries share interaction geometry without allocating hit provenance.
 
 use super::{
-    super::section::SectionCache, Candidate, TraversalState, candidate_precedes, checked_offset,
-    crossing_order, ray_box, ray_union_box, validate_ray,
+    super::section::SectionCache, Candidate, FloatRay, TraversalState, candidate_precedes,
+    checked_offset, crossing_order, ray_box, ray_union_box, validate_ray,
 };
 use crate::{Aabb, PaletteWorld, Vec3, WorldQueryError};
 use std::borrow::Cow;
@@ -166,6 +166,7 @@ impl PaletteWorld<'_> {
             f64::from(block[1]),
             f64::from(block[2]),
         );
+        let ray = FloatRay::new(origin, direction, max_distance);
         for (shape_index, &shape) in shapes.iter().enumerate() {
             if shape.min.x == shape.max.x
                 || shape.min.y == shape.max.y
@@ -174,14 +175,9 @@ impl PaletteWorld<'_> {
                 continue;
             }
             let shape = shape.translated(physics.shape_offset(block));
-            let Some((fraction, distance, face, point)) = ray_union_box(
-                origin,
-                direction,
-                max_distance,
-                shape,
-                &shapes,
-                physics.shape_offset(block),
-            ) else {
+            let Some((fraction, distance, face, point)) =
+                ray_union_box(ray, direction, shape, &shapes, physics.shape_offset(block))
+            else {
                 continue;
             };
             let local = point - offset;

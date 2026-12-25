@@ -171,6 +171,7 @@ impl Instance {
             .map(|bundle| bundle.panel.clone());
         state.controls.finish_text_frame(false);
         state.controls.layout = None;
+        state.controls.press = None;
         state.touch.restart_guest();
         store.limiter(|state| &mut state.limits);
         store.data_mut().begin_callback();
@@ -231,6 +232,7 @@ impl Instance {
         candidate.world_entry = self.world_entry;
         candidate.store.data_mut().exclusive = self.store.data().exclusive.clone();
         candidate.set_text_measure(self.store.data().hud.text.clone());
+        candidate.set_server_policy(Arc::clone(self.server_policy()));
         Ok(candidate)
     }
 

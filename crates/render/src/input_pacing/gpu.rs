@@ -62,6 +62,15 @@ impl GpuPacing {
         }
     }
 
+    /// As [`Self::complete`], for timestamps read back by render frame.
+    #[cfg(any(target_os = "windows", test))]
+    pub(super) fn complete_frame(&mut self, frame: u64, end: Instant, elapsed: Duration) {
+        let last = self.pending.iter().rev().find(|entry| entry.frame == frame);
+        if let Some(id) = last.map(|entry| entry.id) {
+            self.complete(id, end, elapsed);
+        }
+    }
+
     /// Starts the next update early enough to feed the GPU when the handed frame finishes.
     pub(super) fn deadline(
         &self,
@@ -193,6 +202,23 @@ mod tests {
             gpu.deadline(35, now + Duration::from_millis(2), &cpu)
         );
         assert_eq!(deadline, Some(now + Duration::from_millis(10)));
+    }
+
+    /// Readbacks can skip frames, so one frame's end settles it and everything queued before it.
+    #[test]
+    fn a_completed_frame_settles_only_the_queue_up_to_it() {
+        let now = Instant::now();
+        let (mut gpu, cpu) = model(now);
+        for frame in 33..=35 {
+            gpu.submit(frame, now);
+        }
+        let end = now + Duration::from_millis(8);
+        gpu.complete_frame(34, end, Duration::from_millis(4));
+        assert_eq!(gpu.pending.len(), 1);
+        let deadline = gpu.deadline(36, end, &cpu);
+        assert_eq!(deadline, Some(end + Duration::from_millis(5)));
+        gpu.complete_frame(34, end + Duration::from_millis(9), Duration::from_millis(4));
+        assert_eq!(gpu.deadline(36, end, &cpu), deadline, "already settled");
     }
 
     #[test]

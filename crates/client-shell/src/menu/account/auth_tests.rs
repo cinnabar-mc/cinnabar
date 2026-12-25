@@ -8,11 +8,11 @@ fn retry_waits_for_helper_cleanup_with_a_preparing_prompt() {
     let (child, directory) = event_child_holding(&[]);
     let supervisor = supervisor(child, AuthState::Failed("Try again.".into()), true);
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.auth_process = Some(supervisor);
-    menu.sign_in_requested = true;
-    menu.control_auth = Some(AuthState::Authenticated);
+    menu.account.auth_process = Some(supervisor);
+    menu.account.sign_in_requested = true;
+    menu.account.control_auth = Some(AuthState::Authenticated);
     menu.start_sign_in();
-    assert!(menu.auth_restart_requested);
+    assert!(menu.account.auth_restart_requested);
     assert_eq!(menu.view().auth_state, AuthState::Checking);
     assert_eq!(menu.view().focused_action, Some(MenuAction::CancelSignIn));
     drop(menu);
@@ -29,9 +29,9 @@ fn a_failed_prompt_survives_stale_core_status_until_explicit_cancel() {
         true,
     );
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.auth_process = Some(supervisor);
-    menu.sign_in_requested = true;
-    menu.control_auth = Some(AuthState::SignedOut);
+    menu.account.auth_process = Some(supervisor);
+    menu.account.sign_in_requested = true;
+    menu.account.control_auth = Some(AuthState::SignedOut);
     assert!(matches!(menu.view().auth_state, AuthState::Failed(_)));
     assert_eq!(menu.view().focused_action, Some(MenuAction::StartSignIn));
     menu.activate(MenuAction::CancelSignIn);
@@ -49,14 +49,14 @@ fn cancelled_completed_add_account_does_not_validate_a_missing_main_cache() {
     let (child, directory) = event_child_holding(&[]);
     let supervisor = supervisor(child, AuthState::Authenticated, true);
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.auth_process = Some(supervisor);
-    menu.feeds.account_adding = true;
-    menu.accounts.pending_ready = true;
-    menu.dialog = Some(MenuDialog::Accounts);
+    menu.account.auth_process = Some(supervisor);
+    menu.catalog.feeds.account_adding = true;
+    menu.account.accounts.pending_ready = true;
+    menu.nav.dialog = Some(MenuDialog::Accounts);
     menu.activate(MenuAction::CancelSignIn);
     menu.account_operation_job()();
     menu.poll_accounts();
-    assert!(menu.auth_process.is_none());
+    assert!(menu.account.auth_process.is_none());
     assert!(menu.launcher_auth_cache().is_none());
     assert_eq!(menu.current_auth().as_ref(), &AuthState::SignedOut);
     drop(menu);
@@ -76,11 +76,11 @@ fn cancelled_cache_validation_cannot_offer_another_device_code() {
         false,
     );
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.auth_process = Some(supervisor);
-    menu.auth_attempted = true;
-    menu.sign_in_cancelled = true;
+    menu.account.auth_process = Some(supervisor);
+    menu.account.auth_attempted = true;
+    menu.account.sign_in_cancelled = true;
     menu.poll_catalog(true);
-    let supervisor = menu.auth_process.as_ref().unwrap();
+    let supervisor = menu.account.auth_process.as_ref().unwrap();
     assert!(cancellation_requested(supervisor));
     assert_eq!(supervisor.state(), &AuthState::SignedOut);
     assert!(!menu.view().popup_open());
@@ -106,12 +106,12 @@ fn profile_sign_in_focus_outranks_stale_control_auth() {
             let (child, directory) = event_child_holding(&[]);
             let supervisor = supervisor(child, state.clone(), false);
             let mut menu = MenuRuntime::new(true, 2, "Fixture Player".into());
-            menu.screen = MenuScreen::Profile;
-            menu.auth_process = Some(supervisor);
-            menu.sign_in_requested = true;
-            menu.control_auth = Some(control);
-            menu.feeds.profile.loaded = true;
-            menu.feeds.profile.friends = Some(1);
+            menu.nav.screen = MenuScreen::Profile;
+            menu.account.auth_process = Some(supervisor);
+            menu.account.sign_in_requested = true;
+            menu.account.control_auth = Some(control);
+            menu.catalog.feeds.profile.loaded = true;
+            menu.catalog.feeds.profile.friends = Some(1);
             assert_eq!(menu.view().auth_state, state);
             let actions = menu.focus_actions();
             let expected = if matches!(state, AuthState::AwaitingCode { .. }) {
@@ -121,12 +121,12 @@ fn profile_sign_in_focus_outranks_stale_control_auth() {
             };
             assert_eq!(actions, expected);
             // The previous signed-out Profile action occupied index one.
-            menu.focused = 1;
+            menu.nav.focused = 1;
             menu.activate_focused();
-            let supervisor = menu.auth_process.as_ref().unwrap();
+            let supervisor = menu.account.auth_process.as_ref().unwrap();
             assert!(cancellation_requested(supervisor));
             assert_eq!(supervisor.state(), &AuthState::SignedOut);
-            assert!(!menu.auth_restart_requested);
+            assert!(!menu.account.auth_restart_requested);
             drop(menu);
             fs::remove_dir_all(directory).unwrap();
         }
@@ -140,14 +140,16 @@ fn profile_sign_in_focus_outranks_stale_control_auth_and_resets_transition() {
     let (child, directory) = event_child_holding(&[]);
     let supervisor = supervisor(child, AuthState::Checking, false);
     let mut menu = MenuRuntime::new(true, 2, "Fixture Player".into());
-    menu.screen = MenuScreen::Profile;
-    menu.auth_process = Some(supervisor);
-    menu.sign_in_requested = true;
-    menu.focused = 1;
+    menu.nav.screen = MenuScreen::Profile;
+    menu.account.auth_process = Some(supervisor);
+    menu.account.sign_in_requested = true;
+    menu.nav.focused = 1;
     menu.start_sign_in();
-    assert_eq!(menu.focused, 0);
-    assert!(menu.auth_restart_requested);
-    assert!(cancellation_requested(menu.auth_process.as_ref().unwrap()));
+    assert_eq!(menu.nav.focused, 0);
+    assert!(menu.account.auth_restart_requested);
+    assert!(cancellation_requested(
+        menu.account.auth_process.as_ref().unwrap()
+    ));
     drop(menu);
     fs::remove_dir_all(directory).unwrap();
 }
@@ -167,4 +169,27 @@ fn signed_out_profile_exposes_sign_in_without_gating_offline_servers() {
     assert!(menu.focus_actions().contains(&MenuAction::StartSignIn));
     menu.activate(MenuAction::Navigate(MenuScreen::Servers));
     assert!(menu.focus_actions().contains(&MenuAction::PlayAddServer));
+}
+
+#[test]
+fn signed_out_profile_focus_matches_the_painted_sign_in_action_with_saved_accounts() {
+    use {
+        crate::menu::MenuRuntime,
+        launcher::menu::{MenuAction, MenuScreen},
+    };
+
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
+    menu.catalog
+        .feeds
+        .accounts
+        .push(launcher::accounts::AccountProfile {
+            id: "1".into(),
+            gamertag: "Saved".into(),
+            picture_path: None,
+        });
+    menu.activate(MenuAction::Navigate(MenuScreen::Profile));
+    let actions = menu.focus_actions();
+    assert_eq!(menu.view().sign_in_action(), MenuAction::OpenAccounts);
+    assert!(actions.contains(&MenuAction::OpenAccounts), "{actions:?}");
+    assert!(!actions.contains(&MenuAction::StartSignIn), "{actions:?}");
 }

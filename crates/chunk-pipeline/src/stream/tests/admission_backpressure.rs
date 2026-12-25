@@ -56,9 +56,9 @@ fn stationary_dirty_storm_keeps_the_mesh_scan_bounded_by_live_work() {
     }
     stream.dispatch_mesh_jobs([0.0; 3], 1);
     assert!(
-        stream.mesh_jobs.scan.len() <= keys.len(),
+        stream.mesh.mesh_jobs.scan.len() <= keys.len(),
         "scan retained {} entries for {} live keys",
-        stream.mesh_jobs.scan.len(),
+        stream.mesh.mesh_jobs.scan.len(),
         keys.len()
     );
 }
@@ -84,7 +84,7 @@ fn still_running_light_solves_hold_their_worker_slots() {
             protocol_ids::SEQUENTIAL_AIR_NETWORK_ID,
         )
         .unwrap();
-    stream.resident.insert(key);
+    stream.residency.resident.insert(key);
     stream.mark_light_changed_sources([key]);
     assert!(stream.lighting.in_flight_batches.is_empty());
 

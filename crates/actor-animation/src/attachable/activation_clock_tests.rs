@@ -151,3 +151,58 @@ fn visible_held_crowd_retains_each_owners_authored_clock() {
     assert!((sample(&mut runtime, &rig) + 0.16).abs() < 1.0e-5);
     assert_eq!(runtime.states.len(), 1);
 }
+
+/// A controller clip without a time expression retains no clock, so only its schedule shows that
+/// the draw changes with time.
+#[test]
+fn a_controller_clip_with_a_schedule_is_not_cached_as_static() {
+    const DRAWS: u64 = 8;
+    let scalar = crate::test_support::scalar;
+    let owner = crate::tests::actor_with_metadata(HashMap::new());
+    let script = assets::EntityClipEvent {
+        time_seconds: scalar(0.0),
+        script: Some(0),
+    };
+    for (start_delay, events, first, commits) in [
+        (None, vec![], -16.0, 1),
+        (Some(0), vec![], 0.0, DRAWS),
+        (None, vec![script], -16.0, DRAWS),
+    ] {
+        let mut compiled = crate::rig_plans::tests::controller_compiled();
+        compiled.rig_animations = Box::new([]);
+        compiled.rig_geometries[0].animation_count = 0;
+        compiled.rig_bindings[0].pre_animation = None;
+        compiled.animation_keyframes[0].expressions = [None; 3];
+        compiled.animation_keyframes[0].value = [scalar(16.0), scalar(0.0), scalar(0.0)];
+        compiled.molang_ops = Box::new([assets::MolangOp::Push(scalar(0.12))]);
+        compiled.molang_expressions = Box::new([assets::CompiledMolangExpression {
+            first_op: 0,
+            op_count: 1,
+            max_stack: 1,
+        }]);
+        if commits > 1 {
+            compiled.clip_schedules = Box::new([assets::EntityClipSchedule {
+                animation: compiled.animation_clips[0].symbol,
+                start_delay,
+                events: events.into(),
+            }]);
+        }
+        let mut runtime = AttachablesRuntime::new(Arc::new(
+            RuntimeEntityAssets::from_compiled(compiled).unwrap(),
+        ));
+        let mut rig = tests::owner_rig();
+        let drawn: Vec<f32> = (0..DRAWS)
+            .map(|_| {
+                rig.completed_tick += 1;
+                runtime
+                    .evaluate("minecraft:test_item", &owner, &rig, Default::default())
+                    .unwrap()
+                    .pose[0]
+                    .translation_scale[0]
+            })
+            .collect();
+        assert_eq!(drawn[0], first, "{start_delay:?}");
+        assert_eq!(drawn.last(), Some(&-16.0), "{start_delay:?}");
+        assert_eq!(runtime.commits, commits, "{start_delay:?}");
+    }
+}

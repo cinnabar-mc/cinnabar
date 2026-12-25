@@ -93,21 +93,6 @@ fn install(app: &mut App) {
     install_hand_graph(render_app.world_mut());
 }
 
-/// The hand pass Enhanced views run after Bloom and grading.
-#[cfg(feature = "enhanced")]
-pub(crate) fn enhanced_post_pass(
-    world: &World,
-) -> Option<bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem>> {
-    world.contains_resource::<Installed>().then(|| {
-        crate::gpu_timing::profiled(
-            node::hand_view::<false>,
-            Some(render_scene::RuntimeStage::GpuHand),
-            "EnhancedHandLabel",
-        )
-        .run_if(crate::ui_render::overlay::grade_stage::<true>)
-    })
-}
-
 pub(crate) fn install_hand_graph(world: &mut World) {
     if !world.contains_resource::<Installed>() || world.contains_resource::<HandPassInstalled>() {
         return;
@@ -124,8 +109,7 @@ pub(crate) fn install_hand_graph(world: &mut World) {
                 .after(crate::ui_render::UiWorldLabel)
                 .before(crate::hand_rig_render::HandRigLabel)
                 .before(crate::scene_target::ScenePass::Finish)
-                .in_set(bevy::core_pipeline::Core3dSystems::MainPass)
-                .run_if(crate::ui_render::overlay::grade_stage::<false>),
+                .in_set(bevy::core_pipeline::Core3dSystems::MainPass),
             );
         })
         .is_ok();

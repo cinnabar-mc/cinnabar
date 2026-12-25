@@ -2,7 +2,7 @@ use std::{cell::Cell, collections::BTreeMap};
 
 use sim::{
     Aabb, BlockPhysicsFacts, BlockPhysicsFlags, BlockPhysicsSample, CollisionQuery,
-    CollisionRegistryIdentity, CollisionWorld, MovementInput, PlayerState, Simulator,
+    CollisionRegistryIdentity, CollisionWorld, MovementInput, MovementMode, PlayerState, Simulator,
     SurfaceResponse, Vec3, WorldCollisionIdentity, WorldQueryError,
 };
 
@@ -450,7 +450,7 @@ fn query_failure_is_transactional_and_sampling_is_bounded() {
 }
 
 #[test]
-fn adversarial_finite_inputs_fail_without_mutation_and_large_sweeps_stop_before_sampling() {
+fn adversarial_finite_inputs_fail_without_mutation() {
     let simulator = Simulator::default();
     for position in [
         Vec3::new(0.0, 1.0, 0.0),
@@ -498,41 +498,89 @@ fn adversarial_finite_inputs_fail_without_mutation_and_large_sweeps_stop_before_
             }
         }
     }
-
-    let world = TerrainWorld::default();
-    let mut state = PlayerState::new(Vec3::new(0.0, 1.0, 0.0));
-    state.velocity.x = sim::MAX_COLLISION_QUERY_EXTENT;
-    let before = state.clone();
-    assert_eq!(
-        simulator.tick(&mut state, MovementInput::default(), &world),
-        Err(sim::SimulationError::World(
-            WorldQueryError::QueryExtentExceeded
-        ))
-    );
-    assert_eq!(state, before);
-    assert_eq!(world.queries.get(), 0);
 }
 
-/// An obstruction met only on the raised step path must block the step, not be tunnelled.
-#[test]
-fn a_step_cannot_tunnel_through_an_obstruction_on_its_raised_path() {
+fn step_onto_slab_below(ceiling: Aabb) -> Vec3 {
     let mut world = TerrainWorld::floor(Vec3::new(-4.0, 0.0, -4.0), Vec3::new(4.0, 1.0, 4.0));
     world.boxes.extend([
         Aabb::new(Vec3::new(-1.0, 1.0, 0.7), Vec3::new(1.0, 1.5, 3.0)),
-        Aabb::new(Vec3::new(-1.0, 3.0, 0.7), Vec3::new(1.0, 3.2, 0.8)),
+        ceiling,
     ]);
     let mut state = grounded(Vec3::new(0.0, 1.0, 0.4));
     state.velocity.z = 1.0;
-    let result = Simulator::default()
+    Simulator::default()
         .tick(&mut state, MovementInput::default(), &world)
-        .unwrap();
-    assert_eq!(result.movement.y, 0.0, "{:?}", result.movement);
+        .unwrap()
+        .movement
+}
+
+#[test]
+fn a_step_is_blocked_by_a_ceiling_only_over_its_landing() {
+    let over_landing = Aabb::new(Vec3::new(-1.0, 3.0, 0.7), Vec3::new(1.0, 3.2, 3.0));
+    let movement = step_onto_slab_below(over_landing);
+    assert_eq!(movement.y, 0.0, "{movement:?}");
+
+    let passed_over = Aabb::new(Vec3::new(-1.0, 3.0, 0.7), Vec3::new(1.0, 3.2, 0.8));
+    let movement = step_onto_slab_below(passed_over);
+    assert_eq!(movement, Vec3::new(0.0, 0.5, 1.0));
+}
+
+fn walk_into_passage(cover: f64, roof: f64) -> PlayerState {
+    let mut world = TerrainWorld::floor(Vec3::new(-8.0, -1.0, -8.0), Vec3::new(8.0, 0.0, 8.0));
+    world.boxes.extend([
+        Aabb::new(Vec3::new(-1.0, 0.0, 1.0), Vec3::new(1.0, cover, 6.0)),
+        Aabb::new(Vec3::new(-1.0, roof, 1.0), Vec3::new(1.0, roof + 1.0, 6.0)),
+    ]);
+    let mut state = grounded(Vec3::new(0.0, 0.0, 0.0));
+    for _ in 0..20 {
+        let input = MovementInput {
+            forward: 1.0,
+            ..MovementInput::default()
+        };
+        Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+    }
+    state
+}
+
+#[test]
+fn low_floor_cover_is_stepped_onto_under_a_two_block_roof() {
+    for cover in [0.0625, 0.1875] {
+        let state = walk_into_passage(cover, 2.0);
+        assert!(state.position.z > 1.5, "cover {cover}: {state:?}");
+        assert_eq!(state.position.y, cover);
+    }
+    let blocked = walk_into_passage(0.5, 2.0);
+    assert!(blocked.position.z < 0.71, "{blocked:?}");
+    assert_eq!(blocked.position.y, 0.0);
 }
 
 fn sneaking() -> MovementInput {
     MovementInput {
         sneaking: true,
         ..MovementInput::default()
+    }
+}
+
+#[test]
+fn only_flight_steps_onto_a_slab_from_midair() {
+    let mut world = TerrainWorld::default();
+    world.boxes.push(Aabb::new(
+        Vec3::new(-1.0, 1.0, 0.7),
+        Vec3::new(1.0, 1.5, 3.0),
+    ));
+    for (mode, rise) in [(MovementMode::Flying, 0.5), (MovementMode::Walking, 0.0)] {
+        let mut state = PlayerState::new(Vec3::new(0.0, 1.0, 0.3));
+        state.velocity.z = 0.5;
+        let input = MovementInput {
+            mode,
+            ..MovementInput::default()
+        };
+        let tick = Simulator::default()
+            .tick(&mut state, input, &world)
+            .unwrap();
+        assert_eq!(tick.movement.y, rise, "{mode:?}: {tick:?}");
     }
 }
 

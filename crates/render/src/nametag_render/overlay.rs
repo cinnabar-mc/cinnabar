@@ -21,12 +21,7 @@ use std::sync::Mutex;
 pub(crate) struct NametagOverlay;
 
 #[derive(Resource)]
-struct Installed;
-
-/// Graded and pack views keep labels outside every world colour effect.
-pub(crate) fn enabled(enhanced: bool, pack: bool) -> bool {
-    (render_model::enhanced_rendering_enabled() && enhanced) || (pack)
-}
+pub(super) struct Installed;
 
 /// Installs the label overlay before the HUD, after world post-processing and hands.
 pub(super) fn install_graph(world: &mut World) {
@@ -41,12 +36,12 @@ pub(super) fn install_graph(world: &mut World) {
                     Some(render_scene::RuntimeStage::GpuUi),
                     "NametagOverlay",
                 )
+                .run_if(super::nametags_uploaded)
                 .in_set(NametagOverlay)
                 .after(Core3dSystems::PostProcess)
                 .after(crate::mod_render::ModPassLabel)
                 .after(crate::mod_render::composition::ModCompositionLabel)
                 .before(crate::ui_render::UiOverlayLabel)
-                .before(crate::ui_render::overlay::UiOverlayPostLabel)
                 .before(bevy::core_pipeline::upscaling::upscaling),
             );
         })
@@ -54,6 +49,11 @@ pub(super) fn install_graph(world: &mut World) {
     {
         world.insert_resource(Installed);
     }
+}
+
+/// Whether the overlay pass still needs adding to the 3D graph.
+pub(super) fn graph_missing(installed: Option<Res<Installed>>) -> bool {
+    installed.is_none()
 }
 
 #[derive(Component)]
@@ -72,13 +72,29 @@ type OverlayView = (
     &'static ViewTarget,
     &'static ViewDepthStencilTexture,
     &'static Msaa,
-    Has<render_scene::EnhancedRendering>,
     Has<render_scene::shaderpack::ShaderPackRendering>,
     Option<&'static Overlay>,
 );
 
-/// Prepares each opted-in view before its first label, retaining unchanged GPU resources,
-/// and releases the layer of views that no longer use it.
+/// Releases the layer of views that left shader packs. Runs every frame, apart from label
+/// preparation, so a layer is released while no label is drawn.
+pub(super) fn release_disabled(
+    mut commands: Commands,
+    views: Query<
+        Entity,
+        (
+            With<Overlay>,
+            Without<render_scene::shaderpack::ShaderPackRendering>,
+        ),
+    >,
+) {
+    for entity in &views {
+        commands.entity(entity).remove::<Overlay>();
+    }
+}
+
+/// Prepares each shader-pack view before its first label, retaining unchanged GPU resources. Pack
+/// views keep labels outside every world colour effect.
 pub(super) fn prepare(
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -86,11 +102,8 @@ pub(super) fn prepare(
     mut failed: Local<crate::gpu_allocation::FailedRequests<(Extent3d, TextureFormat, u32)>>,
 ) {
     failed.retain(|view| views.contains(view));
-    for (entity, target, depth, msaa, enhanced, pack, overlay) in &views {
-        if !enabled(enhanced, pack) {
-            if overlay.is_some() {
-                commands.entity(entity).remove::<Overlay>();
-            }
+    for (entity, target, depth, msaa, pack, overlay) in &views {
+        if !pack {
             continue;
         }
         if overlay.is_some_and(|overlay| {
@@ -183,7 +196,6 @@ type OverlayQuery = (
     &'static ViewTarget,
     &'static Overlay,
     &'static ViewDepthStencilTexture,
-    Has<render_scene::EnhancedRendering>,
     Has<render_scene::shaderpack::ShaderPackRendering>,
 );
 
@@ -194,8 +206,8 @@ fn draw(
     mut context: RenderContext,
 ) -> Result {
     let entity = query.entity();
-    let (camera, resolution, view, target, overlay, depth, enhanced, pack) = query.into_inner();
-    if !enabled(enhanced, pack) {
+    let (camera, resolution, view, target, overlay, depth, pack) = query.into_inner();
+    if !pack {
         return Ok(());
     }
     let Some(draw) = super::draw_function(world) else {
@@ -255,6 +267,7 @@ fn draw(
             phase.render_range(&mut pass, world, entity, range)?;
         }
     }
+    crate::scene_target::ensure_resolved(world, entity, &mut context);
     let post = target.post_process_write();
     let device = world.resource::<RenderDevice>().wgpu_device();
     let mut bindings = overlay.bindings.lock().expect("nametag composite bindings");

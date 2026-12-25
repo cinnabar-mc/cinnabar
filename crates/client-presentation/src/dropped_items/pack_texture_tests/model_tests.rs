@@ -330,6 +330,7 @@ fn framed_cubes_take_the_frame_block_pose_while_framed_sprites_keep_theirs() {
     world.insert_resource(render_scene::StaticItemPlacementsResource(
         render_model::StaticItemPlacements(vec![render_model::StaticItemPlacement {
             shield_pattern: None,
+            trim: None,
             allow_block_models: true,
             identifier: ITEM.into(),
             metadata: 0,
@@ -369,5 +370,90 @@ fn framed_cubes_take_the_frame_block_pose_while_framed_sprites_keep_theirs() {
             instance.world_from_item, expected,
             "a framed block is drawn at the frame's block pose, a sprite at the item pose"
         );
+    }
+}
+
+/// An unchanged framed item leaves the scene unchanged while the glint clock runs; new light,
+/// artwork, poses and removals are published on their own frame.
+#[test]
+fn a_settled_framed_item_is_published_only_when_it_changes() {
+    let (mut icons, _) = fixture(0);
+    let stream = stream(false, 1);
+    let mut world = World::new();
+    world.init_resource::<DroppedItemScene>();
+    let block = [10, 2, 3];
+    world.insert_resource(render_scene::StaticItemPlacementsResource(
+        render_model::StaticItemPlacements(vec![render_model::StaticItemPlacement {
+            shield_pattern: None,
+            trim: None,
+            allow_block_models: true,
+            identifier: ITEM.into(),
+            metadata: 0,
+            potted_block: None,
+            carried_block: None,
+            world_from_item: render_model::item_frame_item_transform(block, 1, 0.0),
+            world_from_block: Some(render_model::item_frame_block_transform(block, 1, 0.0)),
+            light: Some((3, 9)),
+        }]),
+    ));
+    let mut publisher = SystemState::<DroppedItemPublisher<'_, '_>>::new(&mut world);
+    let mut time_seconds = 0.0;
+    let mut publishes = |world: &mut World, icons: &UiPresentationRuntime| {
+        time_seconds += 0.05;
+        world.clear_trackers();
+        publisher.get_mut(world).unwrap().publish(
+            Some(icons),
+            Some(&stream),
+            None,
+            (None, None),
+            Default::default(),
+            (
+                None,
+                render_model::ActorGlint {
+                    time_seconds,
+                    ..Default::default()
+                },
+            ),
+        );
+        world.is_resource_changed::<DroppedItemScene>()
+    };
+    let placement = |world: &mut World, change: &dyn Fn(&mut render_model::StaticItemPlacement)| {
+        let mut placements = world.resource_mut::<render_scene::StaticItemPlacementsResource>();
+        change(&mut placements.0.0[0]);
+    };
+    install(&mut icons, Some(90), true, 0);
+    assert!(publishes(&mut world, &icons));
+    assert_eq!(world.resource::<DroppedItemScene>().instances.len(), 1);
+    for step in 0..4 {
+        for _ in 0..3 {
+            assert!(!publishes(&mut world, &icons), "settled before step {step}");
+        }
+        match step {
+            0 => placement(&mut world, &|item| item.light = Some((8, 9))),
+            1 => placement(&mut world, &|item| {
+                let pose = render_model::item_frame_block_transform(block, 1, 1.0);
+                item.world_from_block = Some(pose);
+            }),
+            2 => install(&mut icons, Some(160), true, 0),
+            _ => world
+                .resource_mut::<render_scene::StaticItemPlacementsResource>()
+                .0
+                .0
+                .clear(),
+        }
+        assert!(publishes(&mut world, &icons), "step {step}");
+        let scene = world.resource::<DroppedItemScene>();
+        match step {
+            0 => assert_eq!(scene.instances[0].block_level, 8),
+            2 => {
+                let DroppedItemModel::Cube(cube) = &scene.models[scene.instances[0].model as usize]
+                else {
+                    panic!("pack block artwork draws a cube");
+                };
+                assert_eq!(cube.faces[0][0], 160);
+            }
+            3 => assert!(scene.instances.is_empty()),
+            _ => {}
+        }
     }
 }

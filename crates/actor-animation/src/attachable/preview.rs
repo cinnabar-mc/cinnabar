@@ -44,7 +44,7 @@ impl AttachableState {
         state.variables = evaluated.variables;
         state.controllers = evaluated.controllers;
         state.server_animations = evaluated.server_animations;
-        state.clip_clocks = evaluated.clip_clocks;
+        state.clips.clocks = evaluated.clip_clocks;
         state.current = evaluated.pose;
         state.scale = evaluated.scale;
         state.visibility = evaluated.visibility;
@@ -85,6 +85,7 @@ impl AttachableState {
             axis_scale: scale.map_or([1.0; 3], |s| [s[1], s[2], s[3]]),
             bones: &state.bones,
             layer_skeletons: &state.layer_skeletons,
+            bound: &self.bound,
         })
     }
 }

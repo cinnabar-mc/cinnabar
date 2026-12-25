@@ -19,11 +19,11 @@ fn animated_sidecars_survive_lazy_pack_reads_and_image_independence() {
         ServerAtlas::new(&files, None, 1),
         ServerAtlas::new(&[], Some(pack_view(&files)), 1),
     ] {
-        let first = atlas.aseprite_frames("custom/gui/noise").unwrap();
-        assert_eq!(first[0].x, 8);
+        let first = atlas.aseprite_sheet("custom/gui/noise").unwrap();
+        assert_eq!(first.frames[0].x, 8);
         assert!(Arc::ptr_eq(
             &first,
-            &atlas.aseprite_frames("custom/gui/noise").unwrap()
+            &atlas.aseprite_sheet("custom/gui/noise").unwrap()
         ));
         assert!(!atlas.has_image("custom/gui/noise"));
     }

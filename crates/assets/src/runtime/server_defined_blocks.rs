@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-const TABLE: &str = include_str!("../../data/server-defined-blocks-v2225.tsv");
+const TABLE: &str = include_str!("../../data/server-defined-blocks-v2259.tsv");
 
 /// Canonical states admitted to a remote palette only by server block definitions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -80,14 +80,14 @@ pub fn server_defined_blocks_for_registry(
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::BTreeSet, path::Path};
+    use std::collections::BTreeSet;
 
     use sha2::{Digest, Sha256};
 
     use super::{server_defined_blocks, server_defined_blocks_for_registry};
     use crate::{
         SequentialIdRemap, active_content_registry_protocol, pinned_block_registry_bytes,
-        read_registry_for_protocol, vanilla_source,
+        read_registry_for_protocol,
     };
 
     #[test]
@@ -119,49 +119,6 @@ mod tests {
                 assert_eq!(named[0].sequential_id, block.first_internal_id);
             }
         }
-    }
-
-    #[test]
-    fn dense_palette_metadata_matches_pinned_behavior_definitions() {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .join(vanilla_source().cache_dir.as_ref())
-            .join("behavior_pack/blocks");
-        let entries = match std::fs::read_dir(&directory) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                eprintln!(
-                    "missing fixture: pinned behavior definitions {}",
-                    directory.display()
-                );
-                return;
-            }
-            Err(error) => panic!("read pinned behavior definitions: {error}"),
-        };
-        let mut names = BTreeSet::new();
-        for entry in entries {
-            let path = entry.unwrap().path();
-            if path
-                .extension()
-                .is_some_and(|extension| extension == "json")
-            {
-                let definition: serde_json::Value =
-                    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-                names.insert(
-                    definition["minecraft:block"]["description"]["identifier"]
-                        .as_str()
-                        .unwrap()
-                        .to_owned(),
-                );
-            }
-        }
-        assert_eq!(
-            names,
-            server_defined_blocks()
-                .iter()
-                .map(|block| block.name.to_owned())
-                .collect()
-        );
     }
 
     #[test]

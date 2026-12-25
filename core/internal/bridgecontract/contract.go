@@ -28,7 +28,7 @@ const (
 	// HostedWorldMaxPlayers: Vanilla's player limit for a hosted local world, the host included.
 	HostedWorldMaxPlayers = 8
 	// RelayVersion: Browser relay protocol version.
-	RelayVersion = 2
+	RelayVersion = 3
 	// RelayControlBytes: Largest relay Hello or control JSON payload in bytes.
 	RelayControlBytes = 4096
 	// RelayPlayMessageBytes: Largest WebSocket play message in bytes.
@@ -74,9 +74,9 @@ const (
 	// RelayEventError: Report a bounded public refusal code.
 	RelayEventError = "error"
 	// GameVersion: Game version reported by the client.
-	GameVersion = "1.26.60"
+	GameVersion = "1.26.70"
 	// BDSVersion: Dedicated server version used by integration fixtures.
-	BDSVersion = "1.26.60.6"
+	BDSVersion = "1.26.70.3"
 	// DefaultBedrockPort: Default port for an addressed Bedrock server.
 	DefaultBedrockPort = 19132
 	// DefaultBedrockPortText: Text form of the default Bedrock server port.
@@ -101,10 +101,8 @@ const (
 	NetherNetTargetPrefix = "nethernet/"
 	// NetherNetSignalingJSONRPC: NetherNet JSON-RPC signaling selector.
 	NetherNetSignalingJSONRPC = "jsonrpc"
-	// NetherNetSignalingHTTP: NetherNet HTTP signaling selector for a host:port, probed for its endpoint without falling back to RakNet.
+	// NetherNetSignalingHTTP: NetherNet HTTP signaling selector for a host:port, probed for its endpoint.
 	NetherNetSignalingHTTP = "http"
-	// RakNetTargetPrefix: Prefix for a host:port joined over RakNet without probing it for NetherNet.
-	RakNetTargetPrefix = "raknet/"
 	// JSONRPCVersion: Version of the control JSON-RPC envelope.
 	JSONRPCVersion = "2.0"
 	// ControlSchemaVersion: Schema version of control results.
@@ -263,6 +261,8 @@ const (
 	DisconnectKeyDeviceClock = "cinnabar.disconnect.deviceClock"
 	// DisconnectKeyLocalWorldOffline: Core disconnect message: The local Bedrock Dedicated Server world cannot be reached without a network connection.
 	DisconnectKeyLocalWorldOffline = "cinnabar.disconnect.localWorldOffline"
+	// DisconnectKeyLoginUnanswered: Core disconnect message: The server accepted the connection but stopped answering before the login finished.
+	DisconnectKeyLoginUnanswered = "cinnabar.disconnect.loginUnanswered"
 	// RelayRefusalResume: A safe relay refusal code; unrecognized codes use the generic refusal. ResumeRefused.
 	RelayRefusalResume = "resume_refused"
 	// RelayRefusalAdmission: A safe relay refusal code; unrecognized codes use the generic refusal. AdmissionRefused.
@@ -277,10 +277,10 @@ const (
 	GameModeCreative = "creative"
 	// GameModeAdventure: Game mode a world starts players in. Adventure.
 	GameModeAdventure = "adventure"
-	// BackendBds: Server backend a world runs on; fixed when the world is created. Bds.
+	// BackendBds: Local-world host identity, including the marker retained for older saved worlds. Bds.
 	BackendBds = "bds"
-	// BackendDragonfly: Server backend a world runs on; fixed when the world is created. Dragonfly.
-	BackendDragonfly = "dragonfly"
+	// BackendLegacyDragonfly: Local-world host identity, including the marker retained for older saved worlds. LegacyDragonfly.
+	BackendLegacyDragonfly = "dragonfly"
 	// WorldStateIdle: Lifecycle of the open local world. Idle.
 	WorldStateIdle = "idle"
 	// WorldStateStarting: Lifecycle of the open local world. Starting.
@@ -291,8 +291,6 @@ const (
 	WorldStateStopping = "stopping"
 	// WorldStateFailed: Lifecycle of the open local world. Failed.
 	WorldStateFailed = "failed"
-	// TransportRakNet: How the core dials the open world's server. RakNet.
-	TransportRakNet = "raknet"
 	// TransportNetherNet: How the core dials the open world's server. NetherNet.
 	TransportNetherNet = "nethernet"
 	// TransportNetherNetLan: How the core dials the open world's server. NetherNetLan.
@@ -339,8 +337,8 @@ const (
 	PackApplicationUnavailable = "unavailable"
 	// PackApplicationApplied: Whether the client has applied the newest attempt's handed-off packs. Applied.
 	PackApplicationApplied = "applied"
-	// TargetRakNet: Where the next client connection goes. RakNet.
-	TargetRakNet = "raknet"
+	// TargetServer: Where the next client connection goes. Server.
+	TargetServer = "server"
 	// TargetRealm: Where the next client connection goes. Realm.
 	TargetRealm = "realm"
 	// TargetFriend: Where the next client connection goes. Friend.
@@ -472,4 +470,4 @@ var InboxCategories = [...]string{"News", "Realms", "Invites", "Feedback"}
 var MessageEventTypes = [...]string{"Impression", "DeleteAllRead", "ReadAll", "Delete", "Click", "Dismiss", "ControlImpression"}
 
 // CoreDisconnectKeys: Every lang key the core sends as a whole disconnect message.
-var CoreDisconnectKeys = [...]string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "disconnectionScreen.outdatedClient", "disconnectionScreen.outdatedServer", "disconnectionScreen.invalidSkin", "disconnectionScreen.invalidName", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline"}
+var CoreDisconnectKeys = [...]string{"disconnectionScreen.cantConnect", "disconnectionScreen.cantConnectToRealm", "disconnectionScreen.resourcePack", "disconnectionScreen.outdatedClient", "disconnectionScreen.outdatedServer", "disconnectionScreen.invalidSkin", "disconnectionScreen.invalidName", "cinnabar.disconnect.deviceClock", "cinnabar.disconnect.localWorldOffline", "cinnabar.disconnect.loginUnanswered"}

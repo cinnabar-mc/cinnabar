@@ -81,7 +81,7 @@ fn vanilla() -> Arc<RuntimeEquipmentCatalog> {
 pub(super) fn presentation(base: &Arc<RuntimeEquipmentCatalog>) -> UiPresentationRuntime {
     let mut presentation =
         UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
-    let first = (presentation.textures.dynamic_start() + MODEL_PAGE) as u16;
+    let first = (presentation.images.textures.dynamic_start() + MODEL_PAGE) as u16;
     let mut atlas = atlas::Atlas::new(first, MODEL_PAGES);
     for texture in base.textures() {
         atlas
@@ -152,14 +152,16 @@ fn team_dyed_diamond_armor_keeps_its_untinted_diamond_art_in_every_preview() {
             ],
             None,
         );
-        let armor = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+        let armor = presentation.preview.player_preview_gear.armor[1]
+            .as_ref()
+            .unwrap();
         assert_eq!(&armor.rgba[..4], &DIAMOND);
         assert_eq!(
             armor.tint, None,
             "only a leather material applies a stack's dye"
         );
         for view in views() {
-            presentation.player_preview_view = view;
+            presentation.preview.player_preview_view = view;
             assert_eq!(
                 armor_shading(&presentation),
                 (vec![[255; 4]], false),
@@ -183,12 +185,14 @@ fn previews_resolve_the_world_players_armor_material_and_dye() {
         presentation.set_player_preview_gear([None, Some((item, dye)), None, None], None);
         let binding = base.binding(item).unwrap();
         let world = binding.color_mask_rgb(dye).map(rgb);
-        let armor = presentation.player_preview_gear.armor[1].as_ref().unwrap();
+        let armor = presentation.preview.player_preview_gear.armor[1]
+            .as_ref()
+            .unwrap();
         assert_eq!(armor.tint, world, "{item} {dye:?}");
         let texture = base.texture(&binding.texture.identifier).unwrap();
         assert!(Arc::ptr_eq(&armor.rgba, &texture.rgba8));
         for view in views() {
-            presentation.player_preview_view = view;
+            presentation.preview.player_preview_view = view;
             let (colors, masked) = armor_shading(&presentation);
             assert_eq!(
                 colors,
@@ -208,6 +212,7 @@ fn previews_resolve_the_world_players_armor_material_and_dye() {
 #[test]
 fn authored_material_dye_reaches_the_player_preview() {
     let materials = serde_json::json!({"materials": {
+        "version": "1.0.0",
         "cloth_tint:entity": {"+defines": ["USE_COLOR_MASK"]},
         "renamed:cloth_tint": {},
         "leather_decoy:entity": {}
@@ -266,7 +271,7 @@ fn authored_material_dye_reaches_the_player_preview() {
             Default::default(),
             views()[0],
             0.0,
-            &presentation.player_preview_gear,
+            &presentation.preview.player_preview_gear,
         );
         let image = image::RgbaImage::from_raw(
             player_preview::PREVIEW_WIDTH,

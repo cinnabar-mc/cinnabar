@@ -66,7 +66,6 @@ pub fn serve(mut input: impl Read, mut output: impl Write, report_fuel: bool) ->
         &loaded.blocks,
         &loaded.items,
         &loaded.entities,
-        loaded.focus,
         loaded.worlds.clone(),
         loaded.overlays.clone(),
     )? {
@@ -105,35 +104,29 @@ fn start(
     Ok((engine, ticker, loaded))
 }
 
-/// Answers a load with what loaded: the manifest's id and version, the blocks and items, whether
-/// its world takes a `focus`, and its worlds and overlays. An answer too large for a frame fails
-/// the load instead. Returns whether the load stands.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the loaded response carries independently versioned registration lists"
-)]
+/// Answers a load with what loaded: the manifest's id and version, and everything the guest
+/// registered. An answer too large for a frame fails the load instead. Returns whether the load
+/// stands.
 fn answer_loaded(
     output: &mut impl Write,
     manifest: &Manifest,
     blocks: &[BlockDef],
     items: &[ItemDef],
     entities: &[crate::protocol::EntityDefinition],
-    focus: bool,
-    worlds: Option<crate::protocol::WorldRegistration>,
-    overlays: Option<crate::protocol::OverlayRegistration>,
+    worlds: crate::protocol::WorldRegistration,
+    overlays: crate::protocol::OverlayRegistration,
 ) -> io::Result<bool> {
-    let api = crate::host::Api::of(&manifest.api);
     let response = Response::Loaded {
         entities: entities.to_vec(),
-        simulation: api.is_some_and(crate::host::Api::simulation),
+        simulation: true,
         protocol: PROTOCOL_VERSION,
         id: manifest.id.clone(),
         version: manifest.version.clone(),
         blocks: blocks.to_vec(),
         items: items.to_vec(),
-        focus,
-        worlds,
-        overlays,
+        focus: true,
+        worlds: Some(worlds),
+        overlays: Some(overlays),
     };
     let failed = || Response::LoadFailed {
         reason: OVERSIZED_LOADED.to_owned(),
@@ -229,14 +222,14 @@ mod tests {
     use crate::protocol::{
         BlockDef, BlockDrops, BlockItem, BlockState, BoneVisibility, FailKind, ItemDef, Material,
         Mining, Op, Outcome, OverlayDef, OverlayRegistration, RenderMethod, Response, StateDef,
-        StateTest, StateValue, StateValues, Visual, read_frame,
+        StateTest, StateValue, StateValues, Visual, WorldRegistration, read_frame,
     };
 
     fn manifest() -> Manifest {
         Manifest {
             id: "probe".to_owned(),
             version: "0.1.0".to_owned(),
-            api: "0.1".to_owned(),
+            api: crate::host::api().to_owned(),
             data_schema: 1,
             files: BTreeMap::new(),
         }
@@ -268,9 +261,8 @@ mod tests {
                 &[block],
                 &[],
                 &[],
-                false,
-                None,
-                None
+                WorldRegistration::default(),
+                OverlayRegistration::default(),
             )
             .unwrap()
         );
@@ -383,9 +375,8 @@ mod tests {
             &blocks,
             &items,
             &[],
-            false,
-            None,
-            Some(overlays.clone()),
+            WorldRegistration::default(),
+            overlays.clone(),
         );
         assert!(answered.unwrap());
         let mut frames = output.as_slice();

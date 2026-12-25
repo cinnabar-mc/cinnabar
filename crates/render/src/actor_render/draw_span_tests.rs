@@ -24,12 +24,14 @@ fn adjacent_distinct_equal_count_opaque_rigs_share_one_draw() {
         &[1; 8],
         &instances,
         &geometry,
+        &[],
         std::iter::repeat(0),
     );
     assert_eq!(
         spans,
         [ActorDrawSpan {
             material: 0,
+            raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
             page: 1,
             first: 0,
             count: instances.len() as u32,
@@ -59,6 +61,7 @@ fn matching_opaque_rigs_keep_layer_boundaries() {
             first_vertex: 0,
             vertex_count: 36,
         }],
+        &[],
         [0, 0, 1, 1],
     );
     assert_eq!(
@@ -130,27 +133,67 @@ fn merged_opaque_rigs_encode_one_span_and_receipt_for_every_instance() {
     );
 }
 
+/// A hidden world still prepares actors but queues none, so the last visible frame's draws must
+/// not count for it.
+#[test]
+fn a_hidden_world_reports_no_draws_from_the_last_visible_frame() {
+    use super::super::ActorGpu;
+    use super::allocation_fault_tests::{draw_frame, fixture, publication};
+    use bevy::render::RenderApp;
+    use render_scene::panorama::PanoramaScene;
+
+    let mut app = fixture();
+    for (generation, visible, drawn) in [(1, true, 2), (2, false, 0), (3, true, 2)] {
+        let mut panorama = PanoramaScene::default();
+        panorama.set_game_visible(visible);
+        app.sub_app_mut(RenderApp)
+            .world_mut()
+            .insert_resource(panorama);
+        let spans = draw_frame(&mut app, &publication(generation, &[20, 40], 1));
+        let gpu = app.sub_app(RenderApp).world().resource::<ActorGpu>();
+        assert_eq!(gpu.main_manifest.len(), 2, "preparation still runs");
+        assert_eq!(spans.len(), drawn);
+        assert_eq!(
+            gpu.executed_instances
+                .load(std::sync::atomic::Ordering::Relaxed) as usize,
+            drawn
+        );
+    }
+}
+
 #[test]
 fn incompatible_or_sorted_instances_split_adjacent_opaque_runs_without_reordering() {
     let opaque = assets::EntityRenderMaterial::Default as u32;
     let other = assets::EntityRenderMaterial::Dragon as u32;
-    let blended =
-        assets::EntityRenderMaterial::Default.word(Some(assets::EntityRenderMaterialState {
-            blend: true,
-            ..Default::default()
-        }));
-    let always =
-        assets::EntityRenderMaterial::Default.word(Some(assets::EntityRenderMaterialState {
-            depth_always: true,
-            ..Default::default()
-        }));
+    let blended = crate::actor::test_material::TestMaterial {
+        blend: true,
+        ..Default::default()
+    };
+    let always = crate::actor::test_material::TestMaterial {
+        depth_always: true,
+        ..Default::default()
+    };
     let late = assets::EntityRenderMaterial::DissolveColor as u32
         | crate::actor::material::LATE_DISSOLVE_COLOR;
     let geometry = [36, 36, 72].map(|vertex_count| ActorRigGeometrySpan {
         first_vertex: 0,
         vertex_count,
     });
-    for sorted in [blended, always, late] {
+    for (sorted, sorted_raster) in [
+        (
+            blended.word(assets::EntityRenderMaterial::Default),
+            blended.raster(),
+        ),
+        (
+            always.word(assets::EntityRenderMaterial::Default),
+            always.raster(),
+        ),
+        (late, assets::entity::material::UNAUTHORED_RENDER_STATE),
+    ] {
+        let rasters = [
+            assets::entity::material::UNAUTHORED_RENDER_STATE,
+            sorted_raster,
+        ];
         let instances = [
             (0, opaque),
             (1, opaque),
@@ -167,6 +210,7 @@ fn incompatible_or_sorted_instances_split_adjacent_opaque_runs_without_reorderin
         .map(|(geometry_id, material)| ActorGpuInstance {
             geometry_id,
             material,
+            raster: u32::from(material == sorted),
             ..Default::default()
         });
         let mut spans = Vec::new();
@@ -175,6 +219,7 @@ fn incompatible_or_sorted_instances_split_adjacent_opaque_runs_without_reorderin
             &[1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2],
             &instances,
             &geometry,
+            &rasters,
             std::iter::repeat(0),
         );
         assert_eq!(
@@ -254,6 +299,7 @@ fn merged_distinct_rigs_match_separate_draw_pixels() {
         &[1; 2],
         &instances,
         &geometry,
+        &[],
         std::iter::repeat(0),
     );
     assert_eq!(spans.len(), 1);

@@ -8,9 +8,10 @@ impl ActorStore {
         skin: PlayerSkin,
     ) -> ActorApplyResult {
         let Some(profile) = self
+            .roster
             .players
             .get_mut(&uuid)
-            .or_else(|| self.unlisted_players.get_mut(&uuid))
+            .or_else(|| self.roster.unlisted_players.get_mut(&uuid))
         else {
             return ActorApplyResult::MissingActor;
         };
@@ -18,18 +19,19 @@ impl ActorStore {
             return ActorApplyResult::CapacityRejected;
         }
         let retained = self
+            .roster
             .retained_player_skin_bytes
             .saturating_sub(retained_skin_bytes(&profile.skin));
         let Some(total) = retained
             .checked_add(retained_skin_bytes(&skin))
-            .filter(|total| *total <= self.max_player_skin_bytes)
+            .filter(|total| *total <= self.roster.max_player_skin_bytes)
         else {
             return ActorApplyResult::CapacityRejected;
         };
         profile.skin = skin;
-        self.retained_player_skin_bytes = total;
-        if self.synthetic_local_uuid == Some(uuid) {
-            self.synthetic_local_skin_pending = false;
+        self.roster.retained_player_skin_bytes = total;
+        if self.synthetic.synthetic_local_uuid == Some(uuid) {
+            self.synthetic.synthetic_local_skin_pending = false;
         }
         ActorApplyResult::Updated
     }
@@ -80,13 +82,13 @@ mod tests {
             ),
             ActorApplyResult::Updated
         );
-        let profile = &store.players[&uuid];
+        let profile = &store.roster.players[&uuid];
         assert_eq!(profile.skin, skin(2));
         assert_eq!(profile.unique_id, 42);
         assert_eq!(&*profile.username, "fixture");
         assert!(profile.verified);
         assert_eq!(
-            store.retained_player_skin_bytes,
+            store.roster.retained_player_skin_bytes,
             CLASSIC_SKIN_SIDE * CLASSIC_SKIN_SIDE * 4
         );
         assert_eq!(
@@ -100,7 +102,7 @@ mod tests {
             ),
             ActorApplyResult::MissingActor
         );
-        assert_eq!(store.players.len(), 1);
+        assert_eq!(store.roster.players.len(), 1);
         assert_eq!(
             store.apply(
                 1,
@@ -114,7 +116,7 @@ mod tests {
             ),
             ActorApplyResult::CapacityRejected
         );
-        assert_eq!(store.players[&uuid].skin, skin(2));
+        assert_eq!(store.roster.players[&uuid].skin, skin(2));
         let PlayerSkin::Standard(mut larger) = skin(3) else {
             unreachable!();
         };
@@ -134,9 +136,9 @@ mod tests {
             ),
             ActorApplyResult::CapacityRejected
         );
-        assert_eq!(store.players[&uuid].skin, skin(2));
+        assert_eq!(store.roster.players[&uuid].skin, skin(2));
         assert_eq!(
-            store.retained_player_skin_bytes,
+            store.roster.retained_player_skin_bytes,
             CLASSIC_SKIN_SIDE * CLASSIC_SKIN_SIDE * 4
         );
     }

@@ -6,13 +6,13 @@ use client_presentation::{
     local_player::LocalViewPose,
 };
 use mod_host::{
-    CameraDelta, GameplayMob, GameplayMovementSnapshot, GameplayPlayer, GameplaySnapshot,
-    GameplayVector3, ModGrants,
+    CameraDelta, GameplayMovementSnapshot, GameplaySnapshot, GameplayVector3, ModGrants,
 };
 
-use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_state::SemanticInputSnapshot;
+use session_world::ClientWorld;
 
 #[derive(SystemParam)]
 pub(super) struct GameplayContext<'w> {
@@ -73,16 +73,17 @@ impl GameplayContext<'_> {
         })
     }
 
-    /// Native packet frames share the current input snapshot and connected-world fences. The
-    /// native camera fills in the look and real time since the previous frame.
+    /// Native packet frames share the current input snapshot and connected-world fences, and
+    /// list the nearest remote players. The native camera fills in the look and real time since
+    /// the previous frame.
     pub(super) fn native_frame(
         &self,
         allowed: bool,
         ui: &client_ui::ui_runtime::UiRuntime,
     ) -> Option<mod_host::NativeFrame> {
         let world = self.world.as_ref()?;
-        if world.dimension_transfer.active()
-            || world.respawn.input_held()
+        if world.dimension_transfer_active()
+            || world.respawn_holds_input()
             || self.clock.as_ref()?.session_generation() != ui.session_id()
             || ui
                 .hud()
@@ -100,8 +101,8 @@ impl GameplayContext<'_> {
             let eye = self.view.as_ref()?.eye_translation().to_array();
             return Some(mod_host::NativeFrame {
                 version: mod_api::native_frame::VERSION,
-                session: world.stream.as_ref()?.authority().actor_session_id(),
-                dimension: world.stream.as_ref()?.current_dimension(),
+                session: world.stream()?.authority().actor_session_id(),
+                dimension: world.stream()?.current_dimension(),
                 eye,
                 yaw: 0.0,
                 pitch: 0.0,
@@ -120,6 +121,8 @@ impl GameplayContext<'_> {
             });
         };
         let input = self.input.as_deref();
+        let eye = Vec3::new(snapshot.eye.x, snapshot.eye.y, snapshot.eye.z);
+        let players = nearest_players(world.stream()?.authority().remote_actors(), eye);
         Some(mod_host::NativeFrame {
             version: mod_api::native_frame::VERSION,
             session: snapshot.session,
@@ -137,15 +140,24 @@ impl GameplayContext<'_> {
             descend: input.is_some_and(|input| input.phase(semantic_input::Action::Sneak).held),
             elapsed: 0.0,
             suspended: false,
-            players: snapshot
-                .players
-                .into_iter()
-                .map(|player| mod_api::native_frame::Player {
-                    runtime_id: player.runtime_id,
-                    feet: [player.position.x, player.position.y, player.position.z],
-                })
-                .collect(),
+            players,
         })
+    }
+
+    /// Whether a world streams for the UI's current session, outside a dimension transfer.
+    /// Socket-only sessions qualify even without a destination identity.
+    pub(super) fn live_world(&self, ui: &client_ui::ui_runtime::UiRuntime) -> bool {
+        let Some(world) = self.world.as_ref() else {
+            return false;
+        };
+        let session = self
+            .clock
+            .as_ref()
+            .map_or(0, |clock| clock.session_generation());
+        world.session.is_some()
+            && session != 0
+            && session == ui.session_id()
+            && !world.dimension_transfer_active()
     }
 
     /// Read-only current world identity and feet pose, independent of input capture.
@@ -153,12 +165,12 @@ impl GameplayContext<'_> {
         &self,
         ui: &client_ui::ui_runtime::UiRuntime,
     ) -> Option<mod_host::WorldObservation> {
-        let world = self.world.as_ref()?;
-        let authority = world.stream.as_ref()?.authority();
-        let session = self.clock.as_ref()?.session_generation();
-        if session == 0 || session != ui.session_id() || world.dimension_transfer.active() {
+        if !self.live_world(ui) {
             return None;
         }
+        let world = self.world.as_ref()?;
+        let authority = world.stream()?.authority();
+        let session = self.clock.as_ref()?.session_generation();
         let position = self.view.as_ref()?.feet_translation();
         if !position.is_finite() {
             return None;
@@ -186,10 +198,10 @@ impl GameplayContext<'_> {
         player: &player_state::PlayerState,
         ui: &client_ui::ui_runtime::UiRuntime,
     ) -> Option<mod_host::PlayerStateSnapshot> {
-        if !enabled || self.world.as_ref()?.dimension_transfer.active() {
+        if !enabled || self.world.as_ref()?.dimension_transfer_active() {
             return None;
         }
-        let authority = self.world.as_ref()?.stream.as_ref()?.authority();
+        let authority = self.world.as_ref()?.stream()?.authority();
         let session = self.clock.as_ref()?.session_generation();
         // Effect event anchors use real elapsed time; virtual time may pause or clamp long frames.
         let now_millis = self.real_time.as_ref().map_or(0, |time| {
@@ -207,8 +219,8 @@ impl GameplayContext<'_> {
     ) -> Option<(u64, i32)> {
         self.input.as_ref()?.snapshot()?;
         let world = self.world.as_ref()?;
-        if world.dimension_transfer.active()
-            || world.respawn.input_held()
+        if world.dimension_transfer_active()
+            || world.respawn_holds_input()
             || !self.movement.as_ref()?.physics_is_authorized()
             || self.auto_fly.as_ref().is_some_and(|auto| auto.enabled())
             || self
@@ -231,7 +243,7 @@ impl GameplayContext<'_> {
         {
             return None;
         }
-        let authority = world.stream.as_ref()?.authority();
+        let authority = world.stream()?.authority();
         Some((authority.actor_session_id(), authority.current_dimension()))
     }
 
@@ -286,12 +298,6 @@ impl GameplayContext<'_> {
             jump_held: self.input.as_ref()?.snapshot()?.phases
                 [semantic_input::Action::Jump as usize]
                 .held,
-            sprint_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sprint as usize]
-                .held,
-            sneak_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sneak as usize]
-                .held,
             eligible: true,
             knockback_sequence: physics.knockback_sequence(),
         })
@@ -323,19 +329,14 @@ impl GameplayContext<'_> {
             return None;
         }
         let world = self.world.as_ref()?;
-        if world.dimension_transfer.active() {
+        if world.dimension_transfer_active() {
             return None;
         }
         let input = self.input.as_ref()?.snapshot()?;
-        let authority = world.stream.as_ref()?.authority();
+        let authority = world.stream()?.authority();
         let view = self.view.as_ref()?;
         let (yaw, pitch, _) = view.rotation().to_euler(EulerRot::YXZ);
         let eye = view.eye_translation();
-        let players = if grants.players {
-            nearest_players(authority.remote_actors(), eye)
-        } else {
-            Vec::new()
-        };
         Some(GameplaySnapshot {
             session: authority.actor_session_id(),
             dimension: authority.current_dimension(),
@@ -347,40 +348,24 @@ impl GameplayContext<'_> {
                 .as_ref()
                 .map_or(0.0, |time| time.delta_secs().clamp(0.0, 1.0)),
             attack_held: input.phases[semantic_input::Action::Attack as usize].held,
-            players,
         })
     }
 
-    /// Nearby mobs around the snapshot eye, only with the entities grant.
-    pub(super) fn mobs(
-        &self,
-        snapshot: Option<&GameplaySnapshot>,
-        grants: &ModGrants,
-    ) -> Vec<GameplayMob> {
-        let (Some(frame), true) = (snapshot, grants.entities) else {
-            return Vec::new();
-        };
-        let Some(stream) = self.world.as_ref().and_then(|world| world.stream.as_ref()) else {
-            return Vec::new();
-        };
-        let eye = Vec3::new(frame.eye.x, frame.eye.y, frame.eye.z);
-        nearest_mobs(stream.authority().remote_actors(), eye)
-    }
-
     /// Captures the facts gameplay capabilities read: the last presented camera and the use
-    /// control while gameplay owns input, and the relayed feet position and the last presented
-    /// damage shake in a connected world.
+    /// control while gameplay owns input, and the relayed feet position, the last presented
+    /// damage shake and the player's own perspective in a connected world.
     pub(super) fn facts(
         &self,
         input_owned: bool,
         camera: Option<&GlobalTransform>,
         relayed: Option<[f32; 3]>,
         damage_shake: Option<client_presentation::camera::actor_effects::DamageShake>,
+        perspective: Option<semantic_input::PerspectiveMode>,
     ) -> mod_host::GameplayFacts {
         if self
             .world
             .as_ref()
-            .is_some_and(|world| world.dimension_transfer.active())
+            .is_some_and(|world| world.dimension_transfer_active())
         {
             return Default::default();
         }
@@ -425,6 +410,15 @@ impl GameplayContext<'_> {
                     pitch: shake.pitch_degrees,
                 })
                 .filter(|shake| shake.roll.is_finite() && shake.pitch.is_finite()),
+            perspective: perspective.map(|view| {
+                use mod_api::native_camera::Perspective as Mod;
+                use semantic_input::PerspectiveMode as Native;
+                match view {
+                    Native::FirstPerson => Mod::FirstPerson,
+                    Native::ThirdPersonBack => Mod::ThirdPersonBack,
+                    Native::ThirdPersonFront => Mod::ThirdPersonFront,
+                }
+            }),
             relayed_position: relayed
                 .map(Vec3::from_array)
                 .filter(|position| position.is_finite())
@@ -439,7 +433,7 @@ impl GameplayContext<'_> {
 
     /// Observes the current crosshair without applying any component mining request.
     fn block_target(&self) -> Option<GameplayVector3> {
-        let stream = self.world.as_ref()?.stream.as_ref()?;
+        let stream = self.world.as_ref()?.stream()?;
         let player = self.player.as_ref()?;
         let origin = self.origin.as_ref()?.outbound_ray()?;
         if origin.session_generation().get() != self.clock.as_ref()?.session_generation()
@@ -448,10 +442,10 @@ impl GameplayContext<'_> {
             return None;
         }
         let collisions = self.collisions.as_ref()?;
-        let selection = client_interaction::mining::hand_interaction_selection(player)?;
+        let selection = gameplay::mining::hand_interaction_selection(player)?;
         let mode = player.facts.player_game_mode();
-        let pick = crate::interaction_authority::pick_context(
-            stream,
+        let pick = gameplay::interaction_authority::pick_context(
+            stream.authority(),
             collisions,
             mode,
             Some(selection.item.block_runtime_id()),
@@ -477,9 +471,8 @@ impl GameplayContext<'_> {
             .ok()??;
         let authority = stream.authority();
         let actor = gameplay::melee::pick_actor_by(
-            authority.remote_actors(),
+            authority.pick_candidates(),
             |actor| authority.pick_hit_boxes(actor),
-            authority.local_mount_unique_id(),
             origin.origin().to_array(),
             origin.direction().to_array(),
             reach,
@@ -489,7 +482,10 @@ impl GameplayContext<'_> {
                 actor,
                 origin.origin().to_array(),
                 Some(&hit),
-                reach
+                gameplay::melee::TargetRange::for_player(
+                    player.facts.game_mode_capabilities(),
+                    input_mode
+                )
             ),
             gameplay::melee::Crosshair::Block
         ) {
@@ -574,58 +570,15 @@ impl Ord for Candidate<'_> {
 fn nearest_players<'a>(
     actors: impl Iterator<Item = &'a client_world::ActorSnapshot>,
     eye: Vec3,
-) -> Vec<GameplayPlayer> {
+) -> Vec<mod_api::native_frame::Player> {
     let eligible = actors
         .filter(|actor| matches!(actor.kind, protocol::ActorKind::Player { .. }))
         .filter(|actor| actor.runtime_id != 0 && Vec3::from_array(actor.position).is_finite());
     nearest_actors(eligible, eye, mod_api::MAX_GAMEPLAY_PLAYERS)
         .into_iter()
-        .map(|actor| GameplayPlayer {
+        .map(|actor| mod_api::native_frame::Player {
             runtime_id: actor.runtime_id,
-            position: vector(Vec3::from_array(actor.position)),
-        })
-        .collect()
-}
-
-/// Non-player actors within the published range, nearest first; health is the replicated attribute.
-fn nearest_mobs<'a>(
-    actors: impl Iterator<Item = &'a client_world::ActorSnapshot>,
-    eye: Vec3,
-) -> Vec<GameplayMob> {
-    let range = mod_api::MAX_MOB_RANGE_BLOCKS * mod_api::MAX_MOB_RANGE_BLOCKS;
-    let eligible = actors.filter(|actor| {
-        let protocol::ActorKind::Entity { identifier } = &actor.kind else {
-            return false;
-        };
-        let position = Vec3::from_array(actor.position);
-        if actor.runtime_id == 0
-            || !position.is_finite()
-            || position.distance_squared(eye) > range
-            || identifier.is_empty()
-            || identifier.len() > mod_api::MAX_MOB_TYPE_BYTES
-        {
-            return false;
-        }
-        true
-    });
-    nearest_actors(eligible, eye, mod_api::MAX_GAMEPLAY_MOBS)
-        .into_iter()
-        .map(|actor| {
-            let protocol::ActorKind::Entity { identifier } = &actor.kind else {
-                unreachable!()
-            };
-            let health = actor
-                .attributes
-                .get("minecraft:health")
-                .filter(|health| health.current.is_finite() && health.max.is_finite());
-            GameplayMob {
-                runtime_id: actor.runtime_id,
-                unique_id: actor.unique_id,
-                type_id: identifier.to_string(),
-                position: vector(Vec3::from_array(actor.position)),
-                health: health.map(|health| health.current),
-                max_health: health.map(|health| health.max),
-            }
+            feet: actor.position,
         })
         .collect()
 }

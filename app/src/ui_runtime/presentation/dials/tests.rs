@@ -163,7 +163,7 @@ fn dial_app(dimension: i32) -> App {
         .unwrap();
     assert!(stream.authority().actor(1).is_some());
     let mut world = ClientWorld::new(assets);
-    world.stream = Some(stream);
+    world.set_stream(stream);
     let mut physics = LocalPhysicsController::default();
     physics.reanchor_network_position(position, 0, false);
     let mut app = App::new();
@@ -172,9 +172,9 @@ fn dial_app(dimension: i32) -> App {
         .init_resource::<LocalViewPose>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .init_resource::<Time<Real>>()
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-        ))
+        )))
         .add_systems(Update, advance_dials);
     app
 }

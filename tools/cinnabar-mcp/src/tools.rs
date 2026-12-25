@@ -8,13 +8,13 @@ use std::{
 
 use developer_control::{
     ENDPOINT_DIR, ENDPOINT_ENV, HIDDEN_WINDOW_ENV, WINDOW_SIZE_ENV, client::Controller,
-    endpoint::Endpoint, protocol::Command,
+    endpoint::Endpoint, is_loopback, protocol::Command,
 };
 use mcp_stdio::{png_content, text_content};
 use serde_json::{Value, json};
 
 use crate::{
-    commands::{self, CALL_TIMEOUT, is_loopback, resolve},
+    commands::{self, CALL_TIMEOUT, resolve},
     processes::{Client, Launch, LocalServer},
 };
 

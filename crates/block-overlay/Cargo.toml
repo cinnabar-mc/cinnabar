@@ -1,0 +1,37 @@
+[package]
+name = "block-overlay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Synthetic packs, blocks and carriers for consumers' tests.
+test-support = ["dep:image", "dep:zip"]
+
+[dependencies]
+assets = { path = "../assets" }
+block-transform = { path = "../block-transform" }
+image = { workspace = true, optional = true }
+pack-compile-input = { path = "../pack-compiler/input" }
+pack-compiler = { path = "../pack-compiler" }
+pack-entity-compiler = { path = "../pack-compiler/entity" }
+pack-json = { path = "../pack-json" }
+pack-runtime = { path = "../pack-runtime" }
+protocol = { path = "../protocol" }
+protocol-ids = { path = "../protocol-ids" }
+resource-pack = { path = "../resource-pack" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing.workspace = true
+zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
+
+[dev-dependencies]
+image.workspace = true
+meshing = { path = "../meshing" }
+render-model = { path = "../render-model" }
+world = { path = "../world" }
+zip = { version = "7", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[lints]
+workspace = true

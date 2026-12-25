@@ -21,10 +21,10 @@ use super::{
         BDS_READY_MARKER, BDS_START_TIMEOUT, PERMISSIONS_FILE, PROPERTIES_FILE, WORLDS_DIR,
         server_properties, timed, world_player_limit, write_host_permissions,
     },
-    code_cache::{Mode, Off},
+    code_cache::{self, Mode, Off},
     create_private_dir,
     ports::{free_bds_port, loopback},
-    process::{Ending, ExitHook, Instance, Launch, SAVE_BUDGET, StartSpec, launch},
+    process::{Ending, ExitHook, Launch, StartSpec, launch},
     provision::{Provisioner, install_dir},
     translated::Translation,
     world::{WorldError, failed},
@@ -53,7 +53,14 @@ impl Translation {
     /// server executable's own cache file and all its files present. Only reads: it launches
     /// nothing, takes no cache lease and uses no producer attempt.
     pub(crate) fn is_prepared(&self, server: &Path) -> bool {
-        self.library_ready() && self.code_cache(server).is_some_and(|cache| cache.ready())
+        !self.needs_setup(server, None)
+    }
+
+    /// Low memory can defer cache production, but never a missing guest library.
+    pub(super) fn needs_setup(&self, server: &Path, memory: Option<u64>) -> bool {
+        !self.library_ready()
+            || (code_cache::low_memory(memory).is_none()
+                && !self.code_cache(server).is_some_and(|cache| cache.ready()))
     }
 
     /// Starts a new setup attempt after an earlier failure disabled startup code. This removes
@@ -73,9 +80,10 @@ impl Translation {
     /// budget and returns once the exit has sealed a reusable code-cache generation.
     ///
     /// The caller serializes this with other setup and world starts on the same install and never
-    /// holds a world open meanwhile. A cache that is off, a server that fails or a clean run that
-    /// leaves no reusable generation is an error; each uses the cache's bounded attempts, and
-    /// nothing is retried here. A start cancelled before the server is ready returns its attempt.
+    /// holds a world open meanwhile. A cache that is off, except for low memory which defers the
+    /// run, a server that fails or a clean run that leaves no reusable generation is an error;
+    /// each uses the cache's bounded attempts, and nothing is retried here. A start cancelled
+    /// before the server is ready returns its attempt.
     pub(crate) fn prepare(
         &self,
         server: &Path,
@@ -122,6 +130,9 @@ impl Translation {
                 ));
             }
             Mode::Off => {
+                if matches!(used.off_reason(), Some(Off::LowMemory { .. })) {
+                    return Ok(());
+                }
                 return Err(used.off_reason().map_or_else(
                     || failed("translated server startup code cannot be prepared"),
                     unavailable,
@@ -129,6 +140,7 @@ impl Translation {
             }
         }
         command.current_dir(&scratch.0).env("LD_LIBRARY_PATH", ".");
+        let stop_budget = used.stop_budget();
         let (ended, ending) = crossbeam_channel::bounded(1);
         let on_exit: ExitHook = Box::new(move |end| {
             used.finish(end);
@@ -138,8 +150,8 @@ impl Translation {
             command,
             Launch {
                 address: loopback(port),
+                save_budget: stop_budget,
                 timeout: BDS_START_TIMEOUT,
-                can_pause: false,
                 ready: |line| line.contains(BDS_READY_MARKER),
                 label: "bds setup".to_owned(),
                 on_exit: Some(on_exit),
@@ -150,11 +162,8 @@ impl Translation {
             WorldError::Cancelled => error,
             error => failed(format!("start the translated server setup run: {error}")),
         })?;
-        let stopped = process.stop(SAVE_BUDGET);
-        // The exit hook has run once the stop returns, so its ending and seal are settled.
+        process.stop_scratch(cancel)?;
         let ending = ending.recv().unwrap_or(Ending::Failed);
-        stopped
-            .map_err(|error| failed(format!("stop the translated server setup run: {error}")))?;
         if ending != Ending::Clean {
             return Err(failed(format!(
                 "the translated server setup run ended {ending:?}"
@@ -195,7 +204,7 @@ fn scratch_spec(dir: PathBuf) -> StartSpec {
             size_bytes: 0,
         },
         dir,
-        view_distance: None,
+        view_distance: Some(super::bds::MIN_BDS_VIEW),
         options_unapplied: true,
         host_xuid: None,
     }

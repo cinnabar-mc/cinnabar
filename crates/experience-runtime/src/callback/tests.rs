@@ -4,6 +4,7 @@ mod client;
 mod content_rules;
 mod damage;
 mod item_metadata;
+mod motion;
 mod overlays;
 mod pose;
 mod redstone;

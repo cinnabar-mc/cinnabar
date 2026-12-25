@@ -32,6 +32,28 @@ pub(crate) struct DrawPipelineInputs<'a> {
     pub terrain_layout: TerrainLayout,
 }
 
+/// Whether `vertex` reads its vertex or instance index.
+pub(crate) fn reads_draw_indices(vertex: &naga::Module) -> bool {
+    let read = |binding: &Option<naga::Binding>| {
+        matches!(
+            binding,
+            Some(naga::Binding::BuiltIn(
+                naga::BuiltIn::VertexIndex | naga::BuiltIn::InstanceIndex
+            ))
+        )
+    };
+    vertex
+        .entry_points
+        .iter()
+        .flat_map(|entry| &entry.function.arguments)
+        .any(|argument| match &vertex.types[argument.ty].inner {
+            naga::TypeInner::Struct { members, .. } if argument.binding.is_none() => {
+                members.iter().any(|member| read(&member.binding))
+            }
+            _ => read(&argument.binding),
+        })
+}
+
 /// The draw buffer a `blend.<program>.<buffer>` rule names, in the draw's buffer space.
 fn rule_buffer(name: &str, shadow: bool) -> Option<u32> {
     match (BufferId::parse(name)?, shadow) {
@@ -53,8 +75,16 @@ fn draw_layout(kind: DrawKind, terrain: TerrainLayout) -> TerrainLayout {
 /// The pipeline, colour targets and alpha test built for one geometry draw.
 pub(crate) struct BuiltDrawPipeline {
     pub pipeline: wgpu::RenderPipeline,
+    /// The same pipeline rejecting a depth equal to the stored one
+    /// (see [`DrawKind::strict_layers`]).
+    pub strict: Option<wgpu::RenderPipeline>,
     pub outputs: Vec<Option<u32>>,
     pub alpha_test: Option<AlphaTest>,
+    /// The depth-only pipeline drawn before this one; with it, this pipeline tests the
+    /// prepass depth without writing depth.
+    pub prepass: Option<wgpu::RenderPipeline>,
+    /// For the sky: the same pipeline testing (never writing) the terrain prepass depth.
+    pub behind_terrain: Option<wgpu::RenderPipeline>,
 }
 
 /// Builds the pipeline of `kind` with one program: the geometry vertex layout, Iris's
@@ -133,13 +163,19 @@ pub(crate) fn draw_pipeline(
         let mut module = inputs.fragment.clone();
         inject_alpha_test(&mut module, test).then_some(module)
     });
+    let fragment_module = tested.unwrap_or_else(|| inputs.fragment.clone());
+    let prepass_fragment = (prepass_eligible(kind, inputs)
+        && targets
+            .iter()
+            .flatten()
+            .all(|target| target.blend.is_none()))
+    .then(|| super::depth_prepass::depth_only_fragment(&fragment_module))
+    .flatten();
     let fragment = super::pipelines::pack_shader_module(
         inputs.device,
         wgpu::ShaderModuleDescriptor {
             label: Some(&format!("shader pack {} {kind:?} fsh", inputs.name)),
-            source: wgpu::ShaderSource::Naga(Cow::Owned(
-                tested.unwrap_or_else(|| inputs.fragment.clone()),
-            )),
+            source: wgpu::ShaderSource::Naga(Cow::Owned(fragment_module)),
         },
     );
     let entry = |stage: StageKind| {
@@ -150,43 +186,128 @@ pub(crate) fn draw_pipeline(
             .map(|(_, e)| e.as_str())
     };
     let label = format!("shader pack {} {kind:?}", inputs.name);
-    let pipeline = inputs
-        .device
-        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(&label),
-            layout: Some(inputs.layout),
-            vertex: wgpu::VertexState {
-                module: inputs.vertex,
-                entry_point: entry(StageKind::Vertex),
-                compilation_options: Default::default(),
-                buffers: if inputs.emulated { &[] } else { &buffers },
+    let primitive = wgpu::PrimitiveState {
+        topology: wgpu::PrimitiveTopology::TriangleList,
+        front_face: wgpu::FrontFace::Cw,
+        cull_mode: kind.culls().then_some(wgpu::Face::Back),
+        ..Default::default()
+    };
+    let vertex = wgpu::VertexState {
+        module: inputs.vertex,
+        entry_point: entry(StageKind::Vertex),
+        compilation_options: Default::default(),
+        buffers: if inputs.emulated { &[] } else { &buffers },
+    };
+    let prepass = prepass_fragment.map(|module| {
+        let module = super::pipelines::pack_shader_module(
+            inputs.device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some(&format!("shader pack {} {kind:?} depth fsh", inputs.name)),
+                source: wgpu::ShaderSource::Naga(Cow::Owned(module)),
             },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face: wgpu::FrontFace::Cw,
-                cull_mode: kind.culls().then_some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: kind.depth().then_some(wgpu::DepthStencilState {
-                format: TextureFormat::Depth32Float,
-                depth_write_enabled: Some(kind.depth_write(inputs.effects)),
-                depth_compare: Some(kind.depth_compare()),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &fragment,
-                entry_point: entry(StageKind::Fragment),
-                compilation_options: Default::default(),
-                targets: &targets,
-            }),
-            multiview_mask: None,
-            cache: inputs.cache,
-        });
+        );
+        inputs
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(&format!("{label} depth prepass")),
+                layout: Some(inputs.layout),
+                vertex: vertex.clone(),
+                primitive,
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(kind.depth_compare()),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: entry(StageKind::Fragment),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
+                multiview_mask: None,
+                cache: inputs.cache,
+            })
+    });
+    let behind_terrain = (matches!(kind, DrawKind::Sky | DrawKind::Sunset)
+        && !inputs.emulated
+        && !super::pipelines::stores(inputs.reflection))
+    .then(|| {
+        inputs
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(&format!("{label} behind terrain")),
+                layout: Some(inputs.layout),
+                vertex: vertex.clone(),
+                primitive,
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &fragment,
+                    entry_point: entry(StageKind::Fragment),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: inputs.cache,
+            })
+    });
+    let pipeline = |label: &str, compare| {
+        inputs
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(inputs.layout),
+                vertex: vertex.clone(),
+                primitive,
+                depth_stencil: kind.depth().then_some(wgpu::DepthStencilState {
+                    format: TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(
+                        kind.depth_write(inputs.effects) && prepass.is_none(),
+                    ),
+                    depth_compare: Some(compare),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &fragment,
+                    entry_point: entry(StageKind::Fragment),
+                    compilation_options: Default::default(),
+                    targets: &targets,
+                }),
+                multiview_mask: None,
+                cache: inputs.cache,
+            })
+    };
+    let strict = kind.strict_layers().then(|| {
+        pipeline(
+            &format!("{label} strict depth"),
+            wgpu::CompareFunction::Less,
+        )
+    });
+    let pipeline = pipeline(&label, kind.depth_compare());
     Ok(BuiltDrawPipeline {
         pipeline,
+        strict,
         outputs,
         alpha_test: alpha,
+        prepass,
+        behind_terrain,
     })
+}
+
+/// Opaque terrain whose program has no side effects a second rasterization could repeat.
+fn prepass_eligible(kind: DrawKind, inputs: &DrawPipelineInputs<'_>) -> bool {
+    matches!(kind, DrawKind::TerrainSolid | DrawKind::TerrainCutout)
+        && !inputs.emulated
+        && !super::pipelines::stores(inputs.reflection)
 }

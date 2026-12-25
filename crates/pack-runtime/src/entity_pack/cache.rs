@@ -1,40 +1,18 @@
 use assets::SessionEntityPack;
 use resource_pack::LayeredPackView;
 use resource_pack::StackFingerprint;
-use std::{io::Read, path::PathBuf, sync::Arc};
+use std::{io::Read, sync::Arc};
 
 #[path = "pixel_reuse.rs"]
 mod pixel_reuse;
 
-/// Pack content, reference definitions, and the startup artwork paths a compile reads.
-#[derive(Clone)]
+/// Pack content, startup carriers and the graphics mode a compile reads.
+#[derive(Clone, PartialEq)]
 pub(super) struct EntityInputs {
     pub(super) stack: StackFingerprint,
-    pub(super) vanilla: Option<Arc<assets::VanillaEntityRefs>>,
-    pub(super) vanilla_pack_dir: Option<PathBuf>,
-    pub(super) equipment: Option<Arc<assets::RuntimeEquipmentCatalog>>,
-}
-
-impl PartialEq for EntityInputs {
-    /// Loaded texture-path identities keep rebuilt artwork tables out of stale cache entries.
-    fn eq(&self, other: &Self) -> bool {
-        let Self {
-            stack,
-            vanilla,
-            vanilla_pack_dir,
-            equipment,
-        } = self;
-        stack == &other.stack
-            && vanilla == &other.vanilla
-            && vanilla_pack_dir == &other.vanilla_pack_dir
-            && equipment
-                .as_ref()
-                .map(|catalog| catalog.texture_paths_sha256())
-                == other
-                    .equipment
-                    .as_ref()
-                    .map(|catalog| catalog.texture_paths_sha256())
-    }
+    pub(super) context: super::CompileContext,
+    /// Whether the compile reads Fancy Graphics' entity material list.
+    pub(super) fancy_graphics: bool,
 }
 
 /// A compile's result, held weakly so a pack outlives its session only while a kept stack owns it;
@@ -133,6 +111,7 @@ impl EntityCache {
             Option<&std::path::Path>,
             Option<&assets::RuntimeEquipmentCatalog>,
             bool,
+            bool,
             &dyn Fn() -> bool,
         ) -> Option<Compiled>,
     ) -> Option<Option<Arc<SessionEntityPack>>> {
@@ -166,9 +145,10 @@ impl EntityCache {
         } else {
             let (pack, blob) = compile(
                 view,
-                inputs.vanilla.as_deref(),
-                inputs.vanilla_pack_dir.as_deref(),
-                inputs.equipment.as_deref(),
+                inputs.context.vanilla_refs.as_deref(),
+                inputs.context.vanilla_pack_dir.as_deref(),
+                inputs.context.base_equipment.as_deref(),
+                inputs.fancy_graphics,
                 disk.is_some(),
                 cancelled,
             )?;
@@ -219,7 +199,8 @@ impl EntityCache {
 fn disk_key(inputs: &EntityInputs) -> [u8; 32] {
     use crate::compile_cache::{cache_key, part};
     use sha2::Digest;
-    let mut key = cache_key("entities");
+    // Version 3 stores the compile's entity material diagnostics and provenance.
+    let mut key = cache_key("entities-v3");
     for (id, version, subpack, content) in &inputs.stack {
         for bytes in [
             id.as_bytes(),
@@ -230,17 +211,25 @@ fn disk_key(inputs: &EntityInputs) -> [u8; 32] {
             part(&mut key, bytes);
         }
     }
-    part(&mut key, &vanilla_digest(inputs.vanilla.as_ref()));
-    part(&mut key, &[u8::from(inputs.equipment.is_some())]);
+    part(
+        &mut key,
+        &vanilla_digest(inputs.context.vanilla_refs.as_ref()),
+    );
+    part(
+        &mut key,
+        &[u8::from(inputs.context.base_equipment.is_some())],
+    );
+    part(&mut key, &[u8::from(inputs.fancy_graphics)]);
     part(
         &mut key,
         &inputs
-            .equipment
+            .context
+            .base_equipment
             .as_ref()
             .map(|catalog| catalog.texture_paths_sha256())
             .unwrap_or_default(),
     );
-    if let Some(path) = &inputs.vanilla_pack_dir {
+    if let Some(path) = &inputs.context.vanilla_pack_dir {
         part(&mut key, path.as_os_str().as_encoded_bytes());
     }
     key.finalize().into()

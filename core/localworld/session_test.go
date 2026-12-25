@@ -11,7 +11,7 @@ func TestSessionTargetIsBoundToItsOpening(t *testing.T) {
 	for _, change := range []string{"another world", "reopen", "restart", "metadata"} {
 		t.Run(change, func(t *testing.T) {
 			local := NewLocal()
-			first := ConnectionTarget{Address: "127.0.0.1:5000", Transport: TransportRakNet}
+			first := ConnectionTarget{Address: "127.0.0.1:5000", Transport: TransportNetherNetHTTP}
 			set := func(status Status) {
 				t.Helper()
 				if _, err := local.SetLocal(status); err != nil {
@@ -63,7 +63,7 @@ func TestSessionTargetIsBoundToItsOpening(t *testing.T) {
 // A stopped session refuses routing immediately without waiting for a later running report.
 func TestSessionTargetRefusesClosedWorldAndCancelledCaller(t *testing.T) {
 	local := NewLocal()
-	if _, err := local.SetLocal(running(ConnectionTarget{Address: "127.0.0.1:5000", Transport: TransportRakNet})); err != nil {
+	if _, err := local.SetLocal(running(ConnectionTarget{Address: "127.0.0.1:5000", Transport: TransportNetherNetHTTP})); err != nil {
 		t.Fatal(err)
 	}
 	session, _, _ := local.RunningSession()

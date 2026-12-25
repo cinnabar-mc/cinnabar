@@ -152,7 +152,7 @@ pub fn item_bundle_id(extra_data: &[u8]) -> Option<u32> {
     u32::try_from(read_i32_le(&mut payload)?).ok()
 }
 
-fn read_text(cursor: &mut &[u8]) -> Option<Arc<str>> {
+pub(super) fn read_text(cursor: &mut &[u8]) -> Option<Arc<str>> {
     let length = usize::from(read_u16_le(cursor)?);
     let bytes = cursor.get(..length)?;
     *cursor = cursor.get(length..)?;

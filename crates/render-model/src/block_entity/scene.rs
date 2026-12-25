@@ -4,16 +4,23 @@ use std::sync::Arc;
 
 use assets::block_entity_geometry::heads::HeadModel;
 
+#[path = "scene/animated.rs"]
+mod animated;
+#[path = "scene/bounds.rs"]
+mod bounds;
 #[path = "scene/cache.rs"]
 mod cache;
+use animated::RebuiltLayout;
+use bounds::GeometryBoxes;
+pub use bounds::{WorldBox, beacon_beam_box, block_reach_box};
 use cache::{CachedSubmission, PreviousFragments};
 
 /// Retired arrays cover multiple draw layers and overlapping render frames.
 type LayerBuffers = crate::FrameBuffers<BlockEntityVertex, 16>;
 
 use super::{
-    artwork::{BlockEntityArtworkPreparer, PreparedBlockEntityArtwork},
-    atlas::{AtlasRect, BlockEntityAtlas, DynamicCells},
+    artwork::{BlockEntityArtworkPreparer, MAX_ATLAS_SIDE, PreparedBlockEntityArtwork},
+    atlas::{AtlasRect, BlockEntityAtlas, DynamicCanvas, DynamicCells},
     banner::BannerModel,
     beam::BeaconModel,
     bed::BedModel,
@@ -80,30 +87,32 @@ impl BlockEntityKind {
         )
     }
 
-    /// Whether the authored model has a fixed block reach independent of installed geometry.
-    pub const fn has_fixed_cull_reach(&self) -> bool {
+    /// Whether actor-lit faces cull when they point away from the camera. Entity models whose
+    /// layers overlap (heads, beds, books, piston arms and effects) need it; the other models
+    /// draw both faces, which shader-pack block draws can reproduce.
+    const fn culls_back_faces(&self) -> bool {
         match self {
             Self::Skull(_)
             | Self::Bed(_)
             | Self::Chalkboard(_)
-            | Self::Statue(_)
-            | Self::Beacon(_)
+            | Self::EnchantTable { .. }
+            | Self::PistonArm(_)
             | Self::CrystalBeam(_)
             | Self::LoyaltyRope(_)
-            | Self::DragonDeath(_) => false,
+            | Self::DragonDeath(_) => true,
             Self::Chest(_)
             | Self::Shulker(_)
-            | Self::PistonArm(_)
             | Self::Banner(_)
             | Self::Sign(_)
-            | Self::EnchantTable { .. }
             | Self::Lectern { .. }
             | Self::Bell(_)
             | Self::ItemFrame(_)
             | Self::Conduit(_)
             | Self::DecoratedPot(_)
+            | Self::Statue(_)
+            | Self::Beacon(_)
             | Self::EndPortal
-            | Self::EndGateway => true,
+            | Self::EndGateway => false,
         }
     }
 
@@ -139,10 +148,11 @@ impl From<f32> for BlockEntityLight {
 }
 
 impl BlockEntityLight {
-    fn apply(self, builder: &mut MeshBuilder) {
-        (builder.light, builder.actor_light) = match self {
-            Self::Scalar(value) => (value.clamp(0.0, 1.0), 0),
-            Self::Actor { block, sky } => (1.0, crate::pack_actor_light(block, sky)),
+    /// Configures the following quads' lighting; `culled` actor-lit faces cull from behind.
+    fn apply(self, builder: &mut MeshBuilder, culled: bool) {
+        (builder.light, builder.actor_light, builder.cull_back_faces) = match self {
+            Self::Scalar(value) => (value.clamp(0.0, 1.0), 0, false),
+            Self::Actor { block, sky } => (1.0, crate::pack_actor_light(block, sky), culled),
         };
     }
 }
@@ -169,7 +179,8 @@ pub struct BlockEntityFrame {
     pub revision: u64,
     pub atlas: Option<Arc<BlockEntityAtlasImage>>,
     pub dynamic_revision: u64,
-    pub dynamic_rgba8: Arc<[u8]>,
+    /// Maps and texts drawn in the atlas rows below the static ones.
+    pub canvases: Arc<[DynamicCanvas]>,
     pub solid: Arc<[BlockEntityVertex]>,
     pub overlay: Arc<[BlockEntityVertex]>,
     pub crack: Arc<[BlockEntityVertex]>,
@@ -210,9 +221,11 @@ pub struct BlockEntityScene {
     heads: HeadModels,
     bed: Option<HeadModel>,
     chalkboards: Arc<ChalkboardModels>,
+    /// Boxes of `heads`, `bed` and `chalkboards`, which decide what may be culled.
+    boxes: GeometryBoxes,
     rejected_quads: u64,
-    /// Inputs of the current frame when it holds no clock-driven kind; unchanged inputs reuse it.
-    reusable: Option<(Vec<CrackInstance>, Vec<BlockEntitySubmission>)>,
+    /// Layout of the current frame's last full rebuild, reused while only clock-driven kinds move.
+    reusable: Option<RebuiltLayout>,
     /// Static geometry in the last frame's submission order; see [`PreviousFragments`].
     cached_submissions: Vec<Option<Box<CachedSubmission>>>,
     /// An emptied fragment list kept so each rebuild reuses its allocation.
@@ -258,37 +271,49 @@ impl BlockEntityScene {
             text.reset(artwork.atlas.size()[0])
                 .expect("prepared artwork admits dynamic atlas rows");
         }
-        self.reload_prepared_assets(artwork);
+        assert!(self.reload_prepared_assets(artwork));
     }
 
     /// Prepares artwork on the caller; runtime reloads use [`Self::reload_prepared_assets`].
-    pub fn reload_assets(&mut self, assets: &assets::RuntimeBlockEntityAssets) {
-        if let Some(prepared) = self.artwork_preparer().prepare(assets) {
-            self.reload_prepared_assets(&prepared);
-        }
+    /// Returns false if preparation or publication cannot fit the atlas.
+    #[must_use]
+    pub fn reload_assets(&mut self, assets: &assets::RuntimeBlockEntityAssets) -> bool {
+        self.artwork_preparer()
+            .prepare(assets)
+            .is_some_and(|prepared| self.reload_prepared_assets(&prepared))
     }
 
     /// Publishes shared static pixels and invalidates meshes while retaining dynamic canvases.
-    pub fn reload_prepared_assets(&mut self, artwork: &PreparedBlockEntityArtwork) {
-        self.prepared = Some(artwork.clone());
-        self.chalkboards = artwork.chalkboards.clone();
+    /// Returns false without changing the scene if cached pages or text headroom do not fit.
+    #[must_use]
+    pub fn reload_prepared_assets(&mut self, artwork: &PreparedBlockEntityArtwork) -> bool {
         let mut atlas = artwork.atlas.clone();
         let text = self.text.get_or_insert_with(|| {
             DynamicCells::new(atlas.size()[0]).expect("prepared artwork admits dynamic atlas rows")
         });
-        text.resize_width(atlas.size()[0])
-            .expect("prepared artwork admits dynamic atlas rows");
-        atlas.set_text_pages(text.text_pages());
+        if text
+            .set_height_limit(MAX_ATLAS_SIDE - atlas.static_height())
+            .is_none()
+        {
+            tracing::warn!(
+                "block-entity artwork reload cannot retain canvas pages and text capacity"
+            );
+            return false;
+        }
+        atlas.set_layout(text.layout());
+        self.prepared = Some(artwork.clone());
+        self.chalkboards = artwork.chalkboards.clone();
+        self.measure_geometry();
         self.image = Some(Arc::new(BlockEntityAtlasImage::of(&atlas)));
         self.atlas = Some(Arc::new(atlas));
         self.frame = BlockEntityFrame {
             revision: self.frame.revision,
             dynamic_revision: self.frame.dynamic_revision,
-            dynamic_rgba8: Arc::clone(&self.frame.dynamic_rgba8),
             ..Default::default()
         };
         self.reusable = None;
         self.cached_submissions.clear();
+        true
     }
 
     /// Builds block models from the entity catalog's geometry.
@@ -304,6 +329,7 @@ impl BlockEntityScene {
             .iter()
             .find(|geometry| geometry.identifier.as_ref() == assets::BED_GEOMETRY_IDENTIFIER)
             .and_then(|geometry| HeadModel::build_tree(geometry, None, 1.0, false));
+        self.measure_geometry();
         self.reusable = None;
         self.cached_submissions.clear();
     }
@@ -325,24 +351,29 @@ impl BlockEntityScene {
 
     /// The atlas rect of the text canvas for `key`, rasterizing `make` on a miss.
     pub fn text_rect(&mut self, key: u64, make: impl FnOnce() -> Vec<u8>) -> Option<AtlasRect> {
-        let text = self.text.as_mut()?;
-        let slot = text.text_slot(key, make)?;
-        let pages = text.text_pages();
-        let atlas = self.atlas.as_mut()?;
-        if atlas.text_pages() != pages {
-            // A taller atlas renormalizes every UV, so no cached geometry survives.
-            Arc::make_mut(atlas).set_text_pages(pages);
-            self.image = Some(Arc::new(BlockEntityAtlasImage::of(atlas)));
-            self.reusable = None;
-            self.cached_submissions.clear();
-        }
-        self.atlas.as_ref()?.text_cell(slot)
+        let slot = self.text.as_mut()?.text_slot(key, make);
+        self.sync_canvas_layout();
+        self.atlas.as_ref()?.text_cell(slot?)
     }
 
     /// The atlas rect of the 128x128 map canvas for `key`, rasterizing `make` on a miss.
     pub fn map_rect(&mut self, key: u64, make: impl FnOnce() -> Vec<u8>) -> Option<AtlasRect> {
-        let slot = self.text.as_mut()?.map_slot(key, make)?;
-        self.atlas.as_ref()?.map_cell(slot)
+        let slot = self.text.as_mut()?.map_slot(key, make);
+        self.sync_canvas_layout();
+        self.atlas.as_ref()?.map_cell(slot?)
+    }
+
+    /// A taller atlas changes normalized UVs, while append-only pages preserve pixel rects.
+    fn sync_canvas_layout(&mut self) {
+        let (Some(text), Some(atlas)) = (self.text.as_ref(), self.atlas.as_mut()) else {
+            return;
+        };
+        if atlas.layout() != text.layout() {
+            Arc::make_mut(atlas).set_layout(text.layout());
+            self.image = Some(Arc::new(BlockEntityAtlasImage::of(atlas)));
+            self.reusable = None;
+            self.cached_submissions.clear();
+        }
     }
 
     pub fn update(
@@ -361,42 +392,46 @@ impl BlockEntityScene {
         self.frame.portal_time_seconds =
             (clock.ticks / f64::from(simulation_clock::TICKS_PER_SECOND)) as f32;
         self.frame.portal_star_rect = super::portal::star_rect(atlas);
-        // Rebuilding would emit the same vertices; keeping the revision spares the GPU upload.
-        if self.frame.dynamic_revision == text.revision()
-            && self
-                .reusable
-                .as_ref()
-                .is_some_and(|(previous_cracks, previous)| {
-                    previous_cracks.as_slice() == cracks && previous.as_slice() == submissions
-                })
-        {
-            return &self.frame;
-        }
-        if submissions
-            .iter()
-            .any(|submission| submission.kind.is_clock_driven())
-        {
-            self.reusable = None;
-        } else {
-            let (previous_cracks, previous) = self.reusable.get_or_insert_default();
-            previous_cracks.clear();
-            previous_cracks.extend_from_slice(cracks);
-            previous.clear();
-            previous.extend_from_slice(submissions);
-        }
         let builder = self
             .mesh
             .get_or_insert_with(|| MeshBuilder::new(atlas.size()));
+        if self.frame.dynamic_revision == text.revision()
+            && let Some(layout) = &self.reusable
+            && layout.matches(cracks, submissions, &self.cached_submissions)
+        {
+            // Rebuilding would emit the same vertices; keeping the revision spares the GPU upload.
+            if layout.is_static() {
+                return &self.frame;
+            }
+            builder.reset(atlas.size());
+            if self.rejected_quads == 0
+                && layout.emit_animated(builder, submissions, |builder, submission| {
+                    emit_submission(
+                        builder,
+                        atlas,
+                        (&self.heads, self.bed.as_ref(), &self.chalkboards),
+                        submission,
+                        clock,
+                    );
+                })
+            {
+                layout.publish(&mut self.frame, builder, &mut self.buffers);
+                self.frame.revision = self.frame.revision.wrapping_add(1);
+                return &self.frame;
+            }
+        }
+        let mut layout = self.reusable.take().unwrap_or_default();
+        layout.restart(cracks);
         builder.reset(atlas.size());
         let mut previous_fragments = PreviousFragments::new(std::mem::replace(
             &mut self.cached_submissions,
             std::mem::take(&mut self.spare_submissions),
         ));
-        for submission in submissions {
+        for (index, submission) in submissions.iter().enumerate() {
             let is_static = !submission.kind.is_clock_driven();
             if is_static
                 && let Some(previous) = previous_fragments.take(submission)
-                && previous.matches(submission, builder)
+                && previous.fits(builder)
             {
                 previous.append_to(builder);
                 self.cached_submissions.push(Some(previous));
@@ -404,7 +439,9 @@ impl BlockEntityScene {
             }
             let start = cache::vertex_counts(builder);
             let rejected_before = builder.rejected_quads;
-            submission.light.apply(builder);
+            submission
+                .light
+                .apply(builder, submission.kind.culls_back_faces());
             emit_submission(
                 builder,
                 atlas,
@@ -424,10 +461,12 @@ impl BlockEntityScene {
                         rejected_before,
                         builder,
                     ))));
+            } else {
+                layout.record_animated(index, start, builder);
             }
         }
         self.spare_submissions = previous_fragments.into_cleared_list();
-        BlockEntityLight::Scalar(1.0).apply(builder);
+        BlockEntityLight::Scalar(1.0).apply(builder, false);
         for crack in cracks {
             emit_crack(builder, atlas, crack);
         }
@@ -437,10 +476,10 @@ impl BlockEntityScene {
             revision: self.frame.revision.wrapping_add(1),
             atlas: self.image.clone(),
             dynamic_revision: text.revision(),
-            dynamic_rgba8: if dynamic_changed || self.frame.dynamic_rgba8.is_empty() {
-                Arc::from(text.pixels())
+            canvases: if dynamic_changed || self.frame.atlas.is_none() {
+                text.canvases()
             } else {
-                Arc::clone(&self.frame.dynamic_rgba8)
+                Arc::clone(&self.frame.canvases)
             },
             solid: shared_layer(&self.frame.solid, &builder.solid, &mut self.buffers),
             overlay: shared_layer(&self.frame.overlay, &builder.overlay, &mut self.buffers),
@@ -450,6 +489,7 @@ impl BlockEntityScene {
             portal_star_rect: self.frame.portal_star_rect,
             portal_time_seconds: self.frame.portal_time_seconds,
         };
+        self.reusable = Some(layout);
         &self.frame
     }
 
@@ -462,7 +502,9 @@ impl BlockEntityScene {
         let mut builder = MeshBuilder::new([1; 2]);
         for submission in submissions {
             if let BlockEntityKind::DragonDeath(model) = &submission.kind {
-                submission.light.apply(&mut builder);
+                submission
+                    .light
+                    .apply(&mut builder, submission.kind.culls_back_faces());
                 super::dragon_death::emit(&mut builder, model);
             }
         }
@@ -508,6 +550,10 @@ mod skull_tests;
 #[cfg(test)]
 #[path = "scene/reach_tests.rs"]
 mod reach_tests;
+
+#[cfg(test)]
+#[path = "scene/canvas_tests.rs"]
+mod canvas_tests;
 
 fn emit_submission(
     builder: &mut MeshBuilder,

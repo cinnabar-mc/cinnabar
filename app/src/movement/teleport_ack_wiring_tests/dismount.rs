@@ -40,10 +40,7 @@ fn riding_world() -> ClientWorld {
             }),
         )
         .unwrap();
-    ClientWorld {
-        stream: Some(stream),
-        ..ClientWorld::default()
-    }
+    ClientWorld::with_stream(stream)
 }
 
 /// Collision boxes around the boat in `world`.
@@ -65,12 +62,13 @@ fn physics_at(feet: [f32; 3]) -> LocalPhysicsController {
 
 /// Collision boxes at the boat while the player still rides it.
 fn seated_boxes(client_world: &ClientWorld, registries: &PhysicsCollisionRegistries) -> usize {
-    let stream = client_world.stream.as_ref().unwrap();
+    let session = client_world.session.as_ref().unwrap();
+    let stream = &session.stream;
     assert_eq!(stream.authority().local_mount_unique_id(), Some(77));
-    boxes_at_the_boat(&super::super::collision_world(
+    boxes_at_the_boat(&session_world::colliders::collision_world(
         stream,
         registries.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     ))
 }
 
@@ -111,22 +109,24 @@ fn a_player_left_inside_the_boat_passes_through_it_until_clear() {
         &mut client_world,
         &physics_at([5.5, 1.0, 9.0]),
     );
-    let stream = client_world.stream.as_ref().unwrap();
-    let world = super::super::collision_world(
+    let session = client_world.session.as_ref().unwrap();
+    let stream = &session.stream;
+    let world = session_world::colliders::collision_world(
         stream,
         registries.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     );
     assert_eq!(boxes_at_the_boat(&world), seated, "still overlapping");
     super::super::runtime_system::settle_passed_through_vehicle(
         &mut client_world,
         &physics_at([5.5, 1.0, 9.5]),
     );
-    let stream = client_world.stream.as_ref().unwrap();
-    let world = super::super::collision_world(
+    let session = client_world.session.as_ref().unwrap();
+    let stream = &session.stream;
+    let world = session_world::colliders::collision_world(
         stream,
         registries.registry(stream.network_id_mode()),
-        &client_world.movement_colliders,
+        &session.movement_colliders,
     );
     assert_eq!(
         boxes_at_the_boat(&world),

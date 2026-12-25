@@ -1,6 +1,7 @@
 //! Spatial queries for retained actor snapshots.
 
 use super::*;
+use crate::timing::Observed;
 use protocol_ids::ActorDataKey;
 
 /// Collision dimensions retain a small positive extent after server scaling.
@@ -27,6 +28,11 @@ impl ActorSnapshot {
             }
             _ => self.entity_fact.collidable,
         }
+    }
+
+    /// Whether boats collide with this actor.
+    pub(super) fn is_stackable(&self) -> bool {
+        self.flag(ActorFlag::Stackable.wire_value())
     }
 
     /// Feet-anchored `(min, max)` box with server scale applied once.
@@ -57,6 +63,9 @@ impl ActorSnapshot {
                 std::array::from_fn(|axis| position[axis] - half[axis]),
                 std::array::from_fn(|axis| position[axis] + half[axis]),
             ));
+        }
+        if let Some(bounds) = self.shulker_box_at(position) {
+            return Some(bounds);
         }
         let defaults = self.entity_fact.collision.unwrap_or([
             DEFAULT_ACTOR_COLLISION_WIDTH,
@@ -101,13 +110,20 @@ impl ActorSnapshot {
         self.hit_boxes_at_pose(self.current_pose())
     }
 
+    /// [`Self::hit_boxes`] marked for picks whose result a server can observe.
+    #[must_use]
+    pub fn pick_hit_boxes(&self) -> Observed<ActorHitBoxes<'_>> {
+        Observed::new(self.hit_boxes())
+    }
+
     /// Interaction boxes with collision feet at `position`. Custom pivots are relative
     /// to the native actor position and are independent of render scale and rotation.
     #[must_use]
-    pub fn hit_boxes_at(&self, mut position: [f32; 3]) -> ActorHitBoxes<'_> {
-        let feet = position;
-        position[1] += self.network_position_offset();
-        self.hit_boxes_with_origin(feet, position)
+    pub fn hit_boxes_at(&self, position: Presented<[f32; 3]>) -> Presented<ActorHitBoxes<'_>> {
+        let feet = position.into_inner();
+        let mut native = feet;
+        native[1] += self.network_position_offset();
+        Presented::new(self.hit_boxes_with_origin(feet, native))
     }
 
     /// Uses the exact native origin retained by a current or predicted actor pose.
@@ -188,16 +204,18 @@ impl ActorSnapshot {
 }
 
 impl ActorStore {
-    /// Shares solid bounds in stable runtime order, excluding the mover and its current mount,
-    /// or the vehicle it got off while it still passes through it.
+    /// Shares solid bounds in stable runtime order, excluding the mover, its current mount or
+    /// the vehicle it got off while it still passes through it, and its direct passengers.
     pub(crate) fn movement_collider_snapshot(
         &self,
         mover: u64,
         rider: i64,
-    ) -> std::sync::Arc<[ActorCollisionBounds]> {
+    ) -> std::sync::Arc<[ActorCollider]> {
         let skipped = self
             .ridden_unique_id(rider)
-            .or_else(|| self.passed_through_vehicle(rider));
+            .or_else(|| self.passed_through_vehicle(rider))
+            .into_iter()
+            .chain(self.riders_of(rider));
         self.effect_members.collidable.snapshot(mover, skipped)
     }
 }

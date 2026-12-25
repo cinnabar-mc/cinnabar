@@ -7,7 +7,7 @@ use super::TextError;
 const HALF_PIXEL_PER_TEXEL: i64 = 1024 * 65_536 / 2;
 
 /// How a layout scales font texel values into the 1/64 pixels it measures in.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Units {
     /// Output 1/64 pixels, scaling texel values by `scale_1024 / 1024`.
     Output { scale_1024: i64 },
@@ -67,6 +67,15 @@ impl Units {
             Self::Output { .. } => Ok(value_64),
             Self::Device { device_65536, .. } => divide_rounded(value_64, device_65536, 65_536),
         }
+    }
+
+    /// A request value in output 1/65536 pixels, in layout units, rounded to nearest.
+    pub(super) fn fine_output_to_layout(self, value_65536: i64) -> Result<i64, TextError> {
+        let device_65536 = match self {
+            Self::Output { .. } => 65_536,
+            Self::Device { device_65536, .. } => device_65536,
+        };
+        divide_rounded(value_65536, device_65536, 65_536 * 1_024)
     }
 
     /// A layout value in output 1/64 pixels, rounded to nearest.

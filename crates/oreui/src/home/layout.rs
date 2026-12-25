@@ -3,7 +3,6 @@
 use super::super::theme::{CAPTION, HEADER5};
 use ui::IconRef;
 
-pub(super) const LIVE_EVENT_HEIGHT: f32 = 5.2;
 pub(super) const PANEL_PADDING: f32 = 2.4;
 const COMPACT_WIDTH: f32 = 44.0;
 const DESKTOP_WIDTH: f32 = 86.0;
@@ -60,7 +59,6 @@ impl Layout {
         rem: f32,
         size: [f32; 2],
         title: Option<IconRef>,
-        live_event: bool,
         update_ready: bool,
     ) -> Self {
         let margin = (rem * 3.2).min(size[0] * 0.04).min(size[1] * 0.035);
@@ -89,15 +87,13 @@ impl Layout {
         let logo_height = ratio.map_or(rem * 6.4, |ratio| logo_width / ratio);
         let outside = logo_height + rem * (3.2 + footer + version);
         let action_width = width * if compact { 1.0 } else { 0.59 };
-        let event = if live_event { LIVE_EVENT_HEIGHT } else { 0.0 };
         let group_height = action_group_height(compact);
-        let minimum =
-            rem * (group_height + event) + action_padding(rem, action_width, compact) * 2.0;
+        let minimum = rem * group_height + action_padding(rem, action_width, compact) * 2.0;
         let scale = if minimum + outside > available_height {
             // Full-width art and padding bound the content after the width is recalculated.
             let logo = ratio.map_or(6.4, |ratio| 56.0 / ratio);
             let pad = if compact { 2.0 } else { PANEL_PADDING };
-            let required = logo + 3.2 + footer + version + group_height + event + pad * 2.0;
+            let required = logo + 3.2 + footer + version + group_height + pad * 2.0;
             (available_height / (rem * required)).min(1.0)
         } else {
             1.0
@@ -108,8 +104,7 @@ impl Layout {
         let logo_height = ratio.map_or(rem * 6.4, |ratio| logo_width / ratio);
         let outside = logo_height + rem * (3.2 + footer + version);
         let action_width = width * if compact { 1.0 } else { 0.59 };
-        let minimum =
-            rem * (group_height + event) + action_padding(rem, action_width, compact) * 2.0;
+        let minimum = rem * group_height + action_padding(rem, action_width, compact) * 2.0;
         Self {
             scale,
             width,

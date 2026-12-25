@@ -25,22 +25,21 @@ fn abandoned_subchunk_emits_exact_scheduler_rollback() {
         .expect("SubChunk abandonment remains non-fatal");
 
     assert_eq!(resolver.stats().abandoned_cached_transactions, 1);
-    assert_eq!(resolver.stats().recovery_ready_events, 2);
-    assert_eq!(resolver.stats().recovery_requests, 2);
-    for (x, z, y) in [(4, 9, -3), (7, 13, -1)] {
-        assert!(matches!(
-            resolver.pop_ready(),
-            Some(BlobCacheReady::WorldEvent(WorldEvent::ChunkResync(
-                ChunkResyncEvent {
-                    dimension: 0,
-                    x: event_x,
-                    z: event_z,
-                    requested_sub_chunks: None,
-                    requested_sub_chunk_ys: Some(ys),
-                }
-            ))) if event_x == x && event_z == z && ys == vec![y]
-        ));
-    }
+    assert_eq!(resolver.stats().pending_transactions, 1);
+    assert_eq!(resolver.stats().recovery_ready_events, 1);
+    assert_eq!(resolver.stats().recovery_requests, 1);
+    assert!(matches!(
+        resolver.pop_ready(),
+        Some(BlobCacheReady::WorldEvent(WorldEvent::ChunkResync(
+            ChunkResyncEvent {
+                dimension: 0,
+                x: 4,
+                z: 9,
+                requested_sub_chunks: None,
+                requested_sub_chunk_ys: Some(ys),
+            }
+        ))) if ys == vec![-3]
+    ));
     assert!(matches!(
         resolver.pop_ready(),
         Some(BlobCacheReady::WorldEvent(WorldEvent::BlockUpdates(_)))
@@ -172,9 +171,11 @@ fn abandoned_subchunk_recovery_index_is_bounded_by_admission() {
         protocol::MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS % COLUMNS_PER_TRANSACTION,
         0
     );
-    let rotated_transactions =
+    const PACKETS: usize = 256;
+    let admitted_packets =
         protocol::MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS / COLUMNS_PER_TRANSACTION;
-    let queued_recoveries = rotated_transactions.saturating_mul(COLUMNS_PER_TRANSACTION - 1);
+    let rotated_columns = PACKETS - admitted_packets;
+    let queued_recoveries = protocol::MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS - rotated_columns;
     let mut resolver = BlobCacheResolver::new(ClientBlobCache::default());
     let mut inline_recoveries = Vec::new();
 
@@ -203,8 +204,8 @@ fn abandoned_subchunk_recovery_index_is_bounded_by_admission() {
     }
     assert_eq!(
         inline_recoveries.len(),
-        rotated_transactions,
-        "each admitted transaction carries one recovery inline when pressure rotates it"
+        rotated_columns,
+        "each packet refused at the bound rotates one waiting column inline"
     );
 
     let updates = (0..256_i32)
@@ -226,16 +227,19 @@ fn abandoned_subchunk_recovery_index_is_bounded_by_admission() {
         .expect("retain the ordinary event after proactive pressure recovery");
 
     assert!(
-        !resolver
+        resolver
             .unblock_ordinary_lane()
-            .expect("the proactive rotation already removed the cached blocker")
+            .expect("the update abandons every column still waiting")
     );
     assert_eq!(resolver.stats().recovery_ready_events, queued_recoveries);
     assert_eq!(
         resolver.stats().recovery_requests,
         protocol::MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS as u64
     );
-    assert_eq!(resolver.stats().abandoned_cached_transactions, 256);
+    assert_eq!(
+        resolver.stats().abandoned_cached_transactions,
+        (protocol::MAX_CLIENT_BLOB_RECOVERY_READY_EVENTS + rotated_columns) as u64
+    );
     assert_eq!(resolver.stats().pending_transactions, 0);
     for _ in 0..queued_recoveries {
         assert!(matches!(
@@ -282,22 +286,23 @@ fn abandoned_subchunks_emit_coalesced_exact_recovery() {
     resolver
         .unblock_ordinary_lane()
         .expect("SubChunk abandonment remains non-fatal");
-    assert_eq!(resolver.stats().recovery_ready_events, 2);
-    assert_eq!(resolver.stats().recovery_requests, 2);
+    assert_eq!(resolver.stats().recovery_ready_events, 1);
+    assert_eq!(resolver.stats().recovery_requests, 1);
     assert_eq!(resolver.stats().abandoned_cached_transactions, 2);
-    for (x, z, y) in [(4, 8, -3), (5, 9, -2)] {
-        assert!(matches!(
-            resolver.pop_ready(),
-            Some(BlobCacheReady::WorldEvent(WorldEvent::ChunkResync(
-                ChunkResyncEvent {
-                    dimension: 0,
-                    x: event_x,
-                    z: event_z,
-                    requested_sub_chunks: None,
-                    requested_sub_chunk_ys: Some(ys),
-                }
-            ))) if event_x == x && event_z == z && ys == vec![y]
-        ));
+    assert!(matches!(
+        resolver.pop_ready(),
+        Some(BlobCacheReady::WorldEvent(WorldEvent::ChunkResync(
+            ChunkResyncEvent {
+                dimension: 0,
+                x: 4,
+                z: 8,
+                requested_sub_chunks: None,
+                requested_sub_chunk_ys: Some(ys),
+            }
+        ))) if ys == vec![-3]
+    ));
+    for _ in 0..2 {
+        assert_eq!(pop_sub_chunk_column(&mut resolver), (5, 9));
     }
     assert!(matches!(
         resolver.pop_ready(),

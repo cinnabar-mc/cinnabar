@@ -83,11 +83,12 @@ fn drive(
         .value(launcher::menu::settings_options::SettingId::ModAutoUpdate)
         != 0;
     if let Some(marketplace) = marketplace {
-        let manual = menu.mod_actions.iter().filter_map(|action| {
+        let manual = menu.content.mod_actions.iter().filter_map(|action| {
             let launcher::mods::Action::Update(id) = action else {
                 return None;
             };
-            menu.mods
+            menu.content
+                .mods
                 .library
                 .installed
                 .iter()
@@ -103,6 +104,6 @@ fn drive(
         }
         service.marketplace_offers(marketplace.offers());
     }
-    let actions = std::mem::take(&mut menu.mod_actions);
-    service.drive(actions, &mut menu.mods, checks, automatic);
+    let actions = std::mem::take(&mut menu.content.mod_actions);
+    service.drive(actions, &mut menu.content.mods, checks, automatic);
 }

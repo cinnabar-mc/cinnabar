@@ -16,6 +16,7 @@ pub struct LocalMovementFacts {
     pub immobile: bool,
     pub input_locks: protocol::ClientInputLocks,
     pub vertical_physics: sim::VerticalPhysics,
+    pub push_towards_closest_space: bool,
     pub ride: Option<super::RideKind>,
     /// Runtime identity of the retained mount, when its actor is available.
     pub mount_runtime_id: Option<u64>,
@@ -92,20 +93,14 @@ pub fn read(
     };
     let [_, chestplate, leggings, boots] = player.inventory.local_armor();
     let chestplate_damage = player.inventory.local_armor_damage_corrections()[1];
+    let chestplate_traits = (player.inventory.item_facts())
+        .get(chestplate.network_id)
+        .traits;
     let elytra_ready = !chestplate.is_empty()
+        && chestplate_traits.contains(assets::facts::ItemTraits::GLIDER)
         && stream
             .canonical_item_stack(&chestplate)
-            .is_some_and(|stack| {
-                elytra_flies(
-                    &stack,
-                    player
-                        .inventory
-                        .item_facts()
-                        .get(chestplate.network_id)
-                        .traits,
-                    chestplate_damage,
-                )
-            });
+            .is_some_and(|stack| elytra_flies(&stack, chestplate_traits, chestplate_damage));
     let can_stand_on_snow = !boots.is_empty()
         && player
             .inventory
@@ -133,6 +128,7 @@ pub fn read(
             .map(|actor| super::RideKind::from_native_class(actor.entity_fact.native_class))
             .unwrap_or(super::RideKind::Other)
     });
+    let modifiers = player.facts.movement_modifiers();
     LocalMovementFacts {
         spectator,
         no_clip,
@@ -141,8 +137,12 @@ pub fn read(
         vertical_physics: sim::VerticalPhysics {
             has_gravity: player.facts.has_gravity(),
             uniform_air_drag: player.facts.uses_uniform_air_drag(),
-            air_drag_modifier: player.facts.air_drag_modifier().map(f64::from),
+            legacy_friction: player.facts.uses_legacy_friction(),
+            air_drag_modifier: modifiers.air_drag.map(f64::from),
+            friction_modifier: modifiers.friction.map(f64::from),
+            bounciness: modifiers.bounciness.map(f64::from),
         },
+        push_towards_closest_space: player.facts.pushes_towards_closest_space(),
         ride,
         mount_runtime_id: mount_unique_id
             .and_then(|unique| stream.actor_by_unique_id(unique))
@@ -336,45 +336,6 @@ mod tests {
             .clone()
     }
 
-    /// Movement's view of a world authority.
-    struct AuthorityWorld<'a>(&'a client_world::WorldAuthority);
-
-    impl crate::GameplayWorld for AuthorityWorld<'_> {
-        fn canonical_item_stack(
-            &self,
-            stack: &protocol::NetworkItemStack,
-        ) -> Option<client_world::CanonicalItemStack> {
-            self.0.canonical_item_stack(stack)
-        }
-        fn actor_by_unique_id(&self, unique_id: i64) -> Option<&client_world::ActorSnapshot> {
-            self.0.actor_by_unique_id(unique_id)
-        }
-        fn actor(&self, runtime_id: u64) -> Option<&client_world::ActorSnapshot> {
-            self.0.actor(runtime_id)
-        }
-        fn local_player_runtime_id(&self) -> u64 {
-            1
-        }
-        fn local_player_unique_id(&self) -> i64 {
-            self.0.local_player_unique_id()
-        }
-        fn local_rider_seat_pose(&self) -> Option<([f32; 3], f32)> {
-            self.0.local_rider_seat_pose()
-        }
-        fn local_player_left_mount(&self) -> bool {
-            self.0.local_player_left_mount()
-        }
-        fn network_id_mode(&self) -> assets::NetworkIdMode {
-            assets::NetworkIdMode::Sequential
-        }
-        fn resolve_block_network_id(&self, network_id: u32) -> u32 {
-            network_id
-        }
-        fn air_block_id(&self) -> u32 {
-            0
-        }
-    }
-
     /// The server linking the local player to its boat at `sequence`.
     fn ride_boat(authority: &mut client_world::WorldAuthority, sequence: u64) {
         authority
@@ -400,17 +361,14 @@ mod tests {
         ride_boat(&mut authority, 2);
         let mut player = PlayerState::new(1);
         player.facts.set_mount(Some(70));
-        let seated = read(Some(&player), &AuthorityWorld(&authority), false);
+        let seated = read(Some(&player), &authority, false);
         assert_eq!(seated.ride, Some(super::super::RideKind::Boat));
         assert_eq!(seated.mount_runtime_id, Some(7));
         authority.leave_local_mount();
-        let left = read(Some(&player), &AuthorityWorld(&authority), false);
+        let left = read(Some(&player), &authority, false);
         assert_eq!(left, seated.off_mount());
         ride_boat(&mut authority, 3);
-        assert_eq!(
-            read(Some(&player), &AuthorityWorld(&authority), false),
-            seated
-        );
+        assert_eq!(read(Some(&player), &authority, false), seated);
     }
 
     #[test]

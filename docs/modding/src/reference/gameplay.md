@@ -6,7 +6,7 @@
 
 Explicit local gameplay capabilities; no raw packet access.
 
-**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `entities`, `commands` or `packet_delay`; see each function.
+**Grants:** Per operation: `players`, `terrain`, `movement`, `camera`, `interaction`, `commands` or `packet_delay`; see each function.
 
 ## Types
 
@@ -50,26 +50,6 @@ record block-position {
 | `y` | `s32` |  |
 | `z` | `s32` |  |
 
-<a id="type-player"></a>
-
-### `player`
-
-Remote player feet in world coordinates, without names or network access.
-
-```wit
-record player {
-    runtime-id: u64,
-    position: vector3,
-}
-```
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `runtime-id` | `u64` |  |
-| `position` | `vector3` |  |
-
-Types: [`vector3`](gameplay.md#type-vector3).
-
 <a id="type-snapshot"></a>
 
 ### `snapshot`
@@ -84,7 +64,6 @@ record snapshot {
     yaw: f32,
     pitch: f32,
     frame-seconds: f32,
-    players: list<player>,
 }
 ```
 
@@ -96,9 +75,8 @@ record snapshot {
 | `yaw` | `f32` |  |
 | `pitch` | `f32` |  |
 | `frame-seconds` | `f32` |  |
-| `players` | `list<player>` |  |
 
-Types: [`player`](gameplay.md#type-player), [`vector3`](gameplay.md#type-vector3).
+Types: [`vector3`](gameplay.md#type-vector3).
 
 <a id="type-movement-snapshot"></a>
 
@@ -152,8 +130,7 @@ record movement-intents {
 
 ### `movement-input`
 
-A local control vector: right and forward axes are finite and bounded to -1..1.
-Buttons hold their controls as if bound; axes replace walking input for this frame.
+The player's admitted walking axes, within -1..1, and held buttons.
 
 ```wit
 record movement-input {
@@ -173,13 +150,38 @@ record movement-input {
 | `sneak` | `bool` |  |
 | `sprint` | `bool` |  |
 
+<a id="type-movement-override"></a>
+
+### `movement-override`
+
+Walking axes to replace, finite and within -1..1; none keeps the player's own axis.
+True holds a button as if bound; false adds nothing to physical input.
+
+```wit
+record movement-override {
+    right: option<f32>,
+    forward: option<f32>,
+    jump: bool,
+    sneak: bool,
+    sprint: bool,
+}
+```
+
+| Member | Type | Description |
+| --- | --- | --- |
+| `right` | `option<f32>` |  |
+| `forward` | `option<f32>` |  |
+| `jump` | `bool` |  |
+| `sneak` | `bool` |  |
+| `sprint` | `bool` |  |
+
 <a id="type-control-modes"></a>
 
 ### `control-modes`
 
 The game's own control modes, turned on in addition to the player's toggle sprint, toggle
 sneak and always sprint settings while renewed; false leaves the player's own setting.
-Always sprint applies only to keyboard and mouse.
+Always sprint applies to keyboard and mouse and to touch, not to gamepads.
 
 ```wit
 record control-modes {
@@ -218,34 +220,6 @@ record camera-pose {
 
 Types: [`vector3`](gameplay.md#type-vector3).
 
-<a id="type-mob"></a>
-
-### `mob`
-
-A nearby non-player actor; health comes from its replicated health attribute.
-
-```wit
-record mob {
-    runtime-id: u64,
-    unique-id: s64,
-    type-id: string,
-    position: vector3,
-    health: option<f32>,
-    max-health: option<f32>,
-}
-```
-
-| Member | Type | Description |
-| --- | --- | --- |
-| `runtime-id` | `u64` |  |
-| `unique-id` | `s64` |  |
-| `type-id` | `string` |  |
-| `position` | `vector3` |  |
-| `health` | `option<f32>` |  |
-| `max-health` | `option<f32>` |  |
-
-Types: [`vector3`](gameplay.md#type-vector3).
-
 <a id="type-camera-rig"></a>
 
 ### `camera-rig`
@@ -278,7 +252,7 @@ Types: [`vector3`](gameplay.md#type-vector3).
 read-frame: func() -> result<option<snapshot>, string>;
 ```
 
-Requires players or terrain; player rows require players. None means gameplay does not own input.
+Requires players or terrain. None means gameplay does not own input.
 
 Types: [`snapshot`](gameplay.md#type-snapshot).
 
@@ -322,8 +296,9 @@ Cancels pending local jump input after a successful callback, even outside gamep
 read-movement-input: func() -> result<option<movement-input>, string>;
 ```
 
-Reads admitted controls before any mod output is applied. Requires movement authority.
-None means focused gameplay does not own input.
+Deprecated and due for removal: leave an axis of `set-movement-input` as none instead of
+reading it here to supply it again. Reads admitted controls before any mod output is
+applied. Requires movement authority. None means focused gameplay does not own input.
 
 Types: [`movement-input`](gameplay.md#type-movement-input).
 
@@ -332,17 +307,18 @@ Types: [`movement-input`](gameplay.md#type-movement-input).
 ### `set-movement-input`
 
 ```wit
-set-movement-input: func(input: option<movement-input>) -> result<_, string>;
+set-movement-input: func(input: option<movement-override>) -> result<_, string>;
 ```
 
-Replaces walking axes and holds buttons as if bound, so the player's toggle and
-always-sprint modes still apply. Requires movement authority and focused gameplay. Renew
-every frame; none restores input. A frame whose callback the host defers keeps the last
-vector. Sprint applies to the supplied direction; hunger, item use, collision, input
-locks and server authority still apply. A complete vector belongs to the earliest
-supplying mod.
+Replaces the supplied walking axes and holds buttons as if bound, so the player's toggle
+and always-sprint modes still apply. Requires movement authority and focused gameplay.
+Renew every frame; none restores input. A frame whose callback the host defers keeps the
+last override. Supplying the forward axis lets sprint apply in any direction; otherwise
+sprint needs ordinary forward input. Hunger, item use, collision, input locks and server
+authority still apply. The earliest supplying mod owns the whole override, including the
+axes it leaves to the player.
 
-Types: [`movement-input`](gameplay.md#type-movement-input).
+Types: [`movement-override`](gameplay.md#type-movement-override).
 
 <a id="set-movement-intents"></a>
 
@@ -503,18 +479,6 @@ read-camera: func() -> result<option<camera-pose>, string>;
 Requires players or terrain, as read-frame. None means gameplay does not own input.
 
 Types: [`camera-pose`](gameplay.md#type-camera-pose).
-
-<a id="read-mobs"></a>
-
-### `read-mobs`
-
-```wit
-read-mobs: func() -> result<list<mob>, string>;
-```
-
-Requires the entities grant and a current frame; nearest first, bounded by count and range.
-
-Types: [`mob`](gameplay.md#type-mob).
 
 <a id="set-camera-rig"></a>
 

@@ -21,9 +21,8 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
     app.sub_app_mut(RenderApp)
         .insert_resource(device.clone())
         .insert_resource(queue.clone())
-        .insert_resource(PipelineCache::new(device.clone(), true))
-        .init_resource::<render_scene::WorldLighting>()
-        .init_resource::<render_scene::WorldFullbright>();
+        .insert_resource(PipelineCache::new(device.clone(), true));
+    crate::lighting::init_inputs(app.sub_app_mut(RenderApp).world_mut());
     crate::lighting::install(&mut app);
     let world = app.sub_app_mut(RenderApp).world_mut();
     world.run_schedule(Render);
@@ -101,14 +100,17 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
         }],
     );
     let mut descriptor = actor_pipeline_descriptor(layout.clone());
+    // The witness shader samples nothing, so its artwork group is empty.
+    let artwork_layout = BindGroupLayoutDescriptor::new("unused artwork", &[]);
+    descriptor.layout[2] = artwork_layout.clone();
     MaskSpecializer
         .specialize(
             Key {
                 actor: ActorPipelineKey {
                     msaa: Msaa::Off,
                     hdr: false,
-                    enhanced: false,
                     material: assets::EntityRenderMaterial::Default as u32,
+                    raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
                 },
                 depth: mode,
             },
@@ -151,7 +153,7 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
     prepass.depth_stencil.as_mut().unwrap().depth_compare = Some(CompareFunction::GreaterEqual);
     let prepass_id = cache.queue_render_pipeline(prepass);
     if paired {
-        descriptor.layout.push(dissolve_layout(false));
+        descriptor.layout[3] = mask_layout(Some(false));
     }
     let mask_id = cache.queue_render_pipeline(descriptor);
     let scene_id = cache.queue_render_pipeline(scene);
@@ -176,11 +178,19 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
             resource: uniform.as_entire_binding(),
         }],
     );
-    world.resource_mut::<ActorGpu>().bind_group = Some(binding);
+    let artwork = device.create_bind_group(
+        "unused artwork",
+        &cache.get_bind_group_layout(&artwork_layout),
+        &[],
+    );
+    let mut gpu = world.resource_mut::<ActorGpu>();
+    gpu.bind_group = Some(binding);
+    gpu.artwork.player_bind_group = Some(artwork);
     target.frame_generation = world.resource::<ActorGpu>().frame_generation;
     target.ready = true;
     let span = |material| crate::actor::gpu::ActorDrawSpan {
         material,
+        raster: assets::entity::material::UNAUTHORED_RENDER_STATE,
         page: 0,
         first: 0,
         count: 1,
@@ -192,11 +202,17 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
                 "mask sampled depth fixture",
                 &world
                     .resource::<PipelineCache>()
-                    .get_bind_group_layout(&dissolve_layout(false)),
-                &[BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::TextureView(&target.dissolve_view),
-                }],
+                    .get_bind_group_layout(&mask_layout(Some(false))),
+                &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: target.placement.as_entire_binding(),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::TextureView(&target.dissolve_view),
+                    },
+                ],
             ),
         );
         vec![vec![
@@ -236,7 +252,9 @@ fn pixels(device: &RenderDevice, queue: &RenderQueue, mode: MaskDepth, paired: b
             &world.resource::<crate::lighting::LightmapGpu>().bind_group,
             &[],
         );
-        pass.set_bind_group(2, &target.placement_binding, &[]);
+        let gpu = world.resource::<ActorGpu>();
+        pass.set_bind_group(2, gpu.artwork.player_bind_group.as_ref().unwrap(), &[]);
+        pass.set_bind_group(3, &target.placement_binding, &[]);
         pass.draw(0..3, 0..1);
     });
     queue.submit(commands);

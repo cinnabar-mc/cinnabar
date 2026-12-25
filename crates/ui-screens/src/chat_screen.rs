@@ -364,7 +364,7 @@ impl ChatScreen {
             button2: "Cancel".to_owned(),
         });
         let context = json_ui::form_context(&model, &crate::menu_screens::retail_context());
-        let data = json_ui::form_data_source(&model);
+        let data = json_ui::form_data_source(&model, &context);
         let state = json_ui::ViewState::default();
         let drawn = engine.render_screen(
             "popup_dialog.modal_dialog_popup",
@@ -419,6 +419,11 @@ impl ChatScreen {
         self.pointer = None;
     }
 
+    /// Whether the last frame drew the open chat.
+    pub fn drawn(&self) -> bool {
+        self.open
+    }
+
     /// What a press at the window-logical `position` hits on the open chat.
     pub fn hit_test(&self, position: UiPoint) -> Option<ChatHit> {
         self.hits
@@ -428,8 +433,9 @@ impl ChatScreen {
     }
 
     /// Track the pointer for next frame's hover state.
-    pub fn set_pointer(&mut self, position: Option<UiPoint>) {
-        self.pointer = position;
+    /// Whether the pointer changed.
+    pub fn set_pointer(&mut self, position: Option<UiPoint>) -> bool {
+        std::mem::replace(&mut self.pointer, position) != position
     }
 
     /// Identifies a settings slider from its current painted value segments.
@@ -685,10 +691,7 @@ fn chat_data(
                     "{MESSAGE_ROW_PREFIX}{}",
                     input.first_message_id + index as u64
                 ))
-                .value(
-                    "#text",
-                    Scalar::Text(bounded_visible_text(text.as_ref()).to_owned()),
-                )
+                .value("#text", Scalar::Text(text.into_owned()))
                 .var("chat_font_type", Value::from("default"))
                 .var("chat_font_scale_factor", Value::from(chat_text.font_scale))
                 .var("chat_line_spacing", Value::from(chat_text.line_spacing))
