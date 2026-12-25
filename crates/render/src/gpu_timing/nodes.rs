@@ -29,7 +29,7 @@ const FAILED: u8 = 2;
 
 /// Reads only the opt-in flag.
 pub(super) fn requested() -> bool {
-    env_compat::var_os("CINNABAR_GPU_NODES").is_some_and(|value| value == "1")
+    std::env::var_os("CINNABAR_GPU_NODES").is_some_and(|value| value == "1")
 }
 
 /// Installs opt-in pass plots and their nonblocking readback.

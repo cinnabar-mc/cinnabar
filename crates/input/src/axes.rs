@@ -78,7 +78,8 @@ pub(crate) fn directional_axis(value: f32, positive: bool) -> f32 {
     }
 }
 
-pub(crate) fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
+/// A stick's deflection with the rest zone removed and the remaining travel stretched to `1`.
+pub fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
     let value = [value[0].clamp(-1.0, 1.0), value[1].clamp(-1.0, 1.0)];
     let magnitude = value[0].hypot(value[1]);
     if magnitude <= deadzone || magnitude == 0.0 {
@@ -92,8 +93,11 @@ pub(crate) fn radial_deadzone(value: [f32; 2], deadzone: f32) -> [f32; 2] {
     ]
 }
 
+/// The strongest touch movement. Only the stick's vector may exceed unit length, because its raw
+/// and analogue packet fields carry the whole curve.
 pub(crate) fn merged_touch_movement(frame: &DeviceFrame) -> [f32; 2] {
     let mut movement = [0.0_f32; 2];
+    let mut from_stick = false;
     for contact in &frame.touches {
         let candidate = match contact.hit_id {
             Some(crate::touch::JOYSTICK | crate::touch::DPAD) => contact.delta,
@@ -105,9 +109,22 @@ pub(crate) fn merged_touch_movement(frame: &DeviceFrame) -> [f32; 2] {
         };
         if candidate[0].hypot(candidate[1]) > movement[0].hypot(movement[1]) {
             movement = candidate;
+            from_stick = contact.hit_id == Some(crate::touch::JOYSTICK);
         }
     }
-    clamp_movement_vector(movement)
+    if from_stick {
+        movement
+    } else {
+        clamp_movement_vector(movement)
+    }
+}
+
+pub(crate) fn touch_dpad_direction(frame: &DeviceFrame) -> Option<[f32; 2]> {
+    frame
+        .touches
+        .iter()
+        .find(|contact| contact.hit_id == Some(crate::touch::DPAD))
+        .map(|contact| contact.delta)
 }
 
 pub(crate) fn synthesize_directions(

@@ -147,15 +147,15 @@ pub(super) fn release(engine: &mut FormEngineState) -> bool {
     }
 }
 
-/// Advance flings and touch-box fades, and adopt what the last layout settled.
-pub(super) fn step(engine: &mut FormEngineState, frame: &EngineFrame) {
+/// Advance flings and touch-box fades, and adopt what the last layout settled. Whether anything
+/// moved.
+pub(super) fn step(engine: &mut FormEngineState, frame: &EngineFrame) -> bool {
     let now = Instant::now();
     let dt = engine
         .scroll_clock
         .map_or(0.0, |last| now.duration_since(last).as_secs_f64());
     engine.scroll_clock = Some(now);
-    engine.view.settle(&frame.report);
-    engine.view.step_scrolls(&frame.report, dt);
+    engine.view.settle(&frame.report) | engine.view.step_scrolls(&frame.report, dt)
 }
 
 /// The innermost scroll view whose key prefixes `region`'s key.

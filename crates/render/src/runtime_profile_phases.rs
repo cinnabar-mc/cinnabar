@@ -9,10 +9,12 @@ use render_scene::runtime_profile::end_stage_span;
 
 use render_scene::{RuntimeStage, RuntimeStageSpans};
 
+const FIRST: usize = RuntimeStage::MainFirst as usize;
 const PRE_UPDATE: usize = RuntimeStage::MainPreUpdate as usize;
 const FIXED_UPDATE: usize = RuntimeStage::MainFixedUpdate as usize;
 const UPDATE: usize = RuntimeStage::MainUpdate as usize;
 const POST_UPDATE: usize = RuntimeStage::MainPostUpdate as usize;
+const LAST: usize = RuntimeStage::MainLast as usize;
 
 /// One-system schedules run between two main-schedule phases.
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
@@ -25,7 +27,8 @@ enum PhaseBoundary {
 }
 
 /// Times the main schedule phases as RuntimeStage spans, including SpawnScene in PostUpdate.
-/// Boundary schedules keep neighboring phase systems outside each measured span.
+/// Boundary schedules keep neighboring phase systems outside each measured span. The owner of
+/// `MainFrame` opens `MainFirst` with it and closes `MainLast` before it.
 pub fn install_main_phase_spans(app: &mut App) {
     app.init_resource::<RuntimeStageSpans>();
     let mut order = app.world_mut().resource_mut::<MainScheduleOrder>();
@@ -36,7 +39,7 @@ pub fn install_main_phase_spans(app: &mut App) {
     order.insert_before(Last, PhaseBoundary::BeforeLast);
     app.add_systems(
         PhaseBoundary::BeforePreUpdate,
-        begin_stage_span::<PRE_UPDATE>,
+        (end_stage_span::<FIRST>, begin_stage_span::<PRE_UPDATE>).chain(),
     )
     .add_systems(
         PhaseBoundary::AfterPreUpdate,
@@ -54,7 +57,10 @@ pub fn install_main_phase_spans(app: &mut App) {
         PhaseBoundary::AfterUpdate,
         (end_stage_span::<UPDATE>, begin_stage_span::<POST_UPDATE>).chain(),
     )
-    .add_systems(PhaseBoundary::BeforeLast, end_stage_span::<POST_UPDATE>);
+    .add_systems(
+        PhaseBoundary::BeforeLast,
+        (end_stage_span::<POST_UPDATE>, begin_stage_span::<LAST>).chain(),
+    );
 }
 
 #[cfg(test)]

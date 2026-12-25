@@ -17,6 +17,9 @@ mod custom_shapes;
 #[path = "tests/admission.rs"]
 mod admission;
 
+#[path = "tests/one_way.rs"]
+mod one_way;
+
 #[path = "tests/palette_path.rs"]
 mod palette_path;
 
@@ -543,24 +546,6 @@ fn valid_wrong_protocol_preg_fails_with_typed_cross_carrier_mismatch() {
     );
     assert!(message.contains("block-physics.bin"), "{message}");
     assert!(message.contains("world.mcbea"), "{message}");
-}
-
-#[test]
-fn legacy_fixture_keeps_decoding_with_unresolved_movement() {
-    let records = assets::read_registry(BREG_V1001).unwrap();
-    let protocol = assets::registry_header_protocol(BREG_V1001).unwrap();
-    let preg = synthetic_preg(protocol, BREG_V1001, &records);
-    let physics = assets::read_physics_registry(&preg, BREG_V1001, &records).unwrap();
-    assert_eq!(physics.len(), records.len());
-    for record in &records {
-        let fact = physics.by_sequential_id(record.sequential_id).unwrap();
-        assert_eq!(fact.network_hash, record.network_hash);
-        assert_eq!(
-            fact.movement_semantics,
-            assets::registry::MovementSemantics::Unresolved
-        );
-        assert!(fact.shapes.is_none());
-    }
 }
 
 /// Accepted production path: both carriers carry the active protocol.

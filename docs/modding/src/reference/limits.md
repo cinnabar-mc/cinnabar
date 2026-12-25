@@ -53,7 +53,7 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | `ui::mod_panel::MAX_PANEL_PATCH_BYTES` | 32768 | Panel patch bytes. |
 | `ui::mod_panel::MAX_PANEL_CONTROLS` | 512 | Controls per panel. |
 | `ui::mod_panel::MAX_PANEL_EVENTS` | 64 | Panel input events per batch. |
-| `ui::mod_panel::MAX_SURFACE_BINDINGS` | 256 | Scalar surface bindings. |
+| `ui::mod_panel::MAX_SURFACE_BINDINGS` | 384 | Scalar surface bindings. |
 | `ui::mod_panel::MAX_SURFACE_PATCH_BYTES` | 65536 | Surface patch bytes. |
 | `mod_api::presentation::MAX_ANNOTATIONS` | 128 | Actor annotations. |
 | `mod_api::presentation::MAX_ANNOTATION_SPANS` | 4 | Spans per annotation surface. |
@@ -133,7 +133,6 @@ The guest's `budget.remaining-fuel` reports its cumulative invocation allowance 
 | --- | ---: | --- |
 | `mod_api::MAX_CAMERA_DELTA_RADIANS` | 0.25 | Accumulated rotation per axis per callback, in radians. |
 | `mod_api::MAX_ENTITY_REACH_BLOCKS` | 6 | Local actor attack reach in blocks. |
-| `mod_api::MAX_PACKET_DELAY_MS` | 1000 | Post-login application packet delay in milliseconds. |
 | `mod_api::MAX_INVENTORY_REQUESTS` | 4 | Inventory requests per callback. |
 | `mod_api::MAX_RIG_SIDE_BLOCKS` | 2 | Absolute rig side offset in blocks. |
 | `mod_api::MAX_RIG_VERTICAL_BLOCKS` | 2 | Absolute rig vertical offset in blocks. |

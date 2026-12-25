@@ -40,7 +40,8 @@ pub enum HitKind {
     ScrollTrack,
     /// A `modal` input panel: swallows the pointer for everything beneath it.
     Modal,
-    /// Any other input panel; only one mapping `button.menu_select` takes the pointer.
+    /// Any other input panel, a cycler or a tooltip trigger; only one mapping
+    /// `button.menu_select` takes the pointer.
     Panel,
     /// A `custom` renderer cell (e.g. a container item) the caller interprets.
     Custom,
@@ -162,6 +163,8 @@ pub struct HitRegion {
     /// The Cinnabar paint transform from `rect`'s layout coordinates to where it is drawn;
     /// `clip` is already in drawn coordinates.
     pub transform: Option<crate::transform::Affine>,
+    /// Animations that move where it is drawn; [`crate::Animator::drawn_hits`] applies them.
+    pub anim: Option<std::sync::Arc<crate::anim::NodeAnim>>,
 }
 
 impl HitRegion {
@@ -212,6 +215,7 @@ pub fn hit_regions(root: &LaidOut) -> Vec<HitRegion> {
     let mut order = 0usize;
     collect(root, &HitScope::default(), &mut out, &mut order);
     out.sort_by_key(|region| (region.layer, region.order));
+    crate::component::place_popups(root, &mut out);
     out
 }
 
@@ -406,6 +410,7 @@ pub(crate) fn region(
         input,
         modal_root: inner.modal_root.clone(),
         transform: node.paint.transform,
+        anim: node.anim.clone(),
     };
     *order += 1;
     Some(region)
@@ -429,7 +434,7 @@ fn kind_of(node: &LaidOut, modal: bool) -> Option<HitKind> {
         "scrollbar_box" => HitKind::ScrollBox,
         "scroll_track" => HitKind::ScrollTrack,
         "input_panel" if modal => HitKind::Modal,
-        "input_panel" => HitKind::Panel,
+        "input_panel" | "image_cycler" | "label_cycler" | "tooltip_trigger" => HitKind::Panel,
         "custom" if control.properties.contains_key("collection_index") => HitKind::Custom,
         _ => return None,
     })

@@ -57,12 +57,14 @@ pub(super) fn with_video_fallback<T>(
     }
 }
 
-/// States the requested API, the API in use and why, for the startup log.
+/// States the requested API, the API in use, why, and how driver rules affected Auto, for the
+/// startup log and the performance report.
 pub(super) fn summary(
     environment: Option<&[Backend]>,
     video: Option<Backend>,
     chosen: Backend,
     fallback: Option<&VideoFallback>,
+    drivers: &FlaggedDrivers,
 ) -> String {
     let requested = match (environment, video) {
         (Some(apis), _) => format!("{apis:?} from WGPU_BACKEND"),
@@ -77,7 +79,17 @@ pub(super) fn summary(
         None if environment.is_some() || video.is_some() => "the requested API".to_owned(),
         None => "the first working API in automatic order".to_owned(),
     };
-    format!("Renderer API: requested {requested}; using {chosen:?}; reason: {why}")
+    let mut summary =
+        format!("Renderer API: requested {requested}; using {chosen:?}; reason: {why}");
+    if let Some(rule) = &drivers.used {
+        summary.push_str("; used as a last resort despite its driver rule: ");
+        summary.push_str(rule);
+    }
+    for rule in &drivers.skipped {
+        summary.push_str("; skipped ");
+        summary.push_str(rule);
+    }
+    summary
 }
 
 /// Retries exhausted automatic selection once with previously excluded APIs restored.
@@ -120,6 +132,8 @@ pub(super) struct Candidate<T> {
     pub backend: Backend,
     pub identity: Adapter,
     pub device_type: wgpu::DeviceType,
+    /// The adapter, API and driver rule that make Auto prefer other hardware.
+    pub driver_rule: Option<String>,
     pub native: T,
 }
 
@@ -153,13 +167,11 @@ pub(super) fn probe_backend<T>(
     result
 }
 
-/// Restricts names and software requests before applying automatic driver blocklist rules.
-pub(super) fn eligible<T>(
+/// Applies the adapter name and software requests, which bind Auto and explicit APIs alike.
+pub(super) fn matches_request<T>(
     candidate: &Candidate<T>,
-    platform: Platform,
     name: Option<&str>,
     software: bool,
-    explicit: bool,
 ) -> bool {
     name.is_none_or(|name| {
         candidate
@@ -168,10 +180,55 @@ pub(super) fn eligible<T>(
             .to_lowercase()
             .contains(&name.to_lowercase())
     }) && (!software || candidate.device_type == wgpu::DeviceType::Cpu)
-        && (explicit
-            || !blocklist::rules().iter().any(|rule| {
-                rule.backend == candidate.backend && rule.matches(platform, &candidate.identity)
-            }))
+}
+
+/// The driver rules Auto met: flagged adapters it never tried, and the one it is using.
+#[derive(Default)]
+pub(super) struct FlaggedDrivers {
+    skipped: Vec<String>,
+    used: Option<String>,
+}
+
+impl FlaggedDrivers {
+    /// Flags a candidate whose driver matches a rule; explicit APIs bypass the rules.
+    pub(super) fn flag<T>(
+        &mut self,
+        candidate: &mut Candidate<T>,
+        platform: Platform,
+        explicit: bool,
+    ) {
+        if explicit {
+            return;
+        }
+        let Some(reason) = blocklist::rejection(platform, candidate.backend, &candidate.identity)
+        else {
+            return;
+        };
+        let rule = format!(
+            "{} ({:?}): {}",
+            candidate.identity.name,
+            candidate.backend,
+            reason.trim_end_matches('.')
+        );
+        log(format_args!(
+            "Renderer keeping driver {} as a last resort: {rule}",
+            candidate.identity.driver_version
+        ));
+        // A retry probes the same API again.
+        if !self.skipped.contains(&rule) {
+            self.skipped.push(rule.clone());
+        }
+        candidate.driver_rule = Some(rule);
+    }
+
+    /// Records the candidate whose device is about to be created, flagged or not.
+    pub(super) fn trying<T>(&mut self, candidate: &Candidate<T>) {
+        self.used.clone_from(&candidate.driver_rule);
+        if let Some(rule) = &self.used {
+            log(format_args!("Renderer trying a flagged driver: {rule}"));
+            self.skipped.retain(|skipped| skipped != rule);
+        }
+    }
 }
 
 /// Honors low-power hardware preference while keeping software behind unclassified hardware.
@@ -186,7 +243,8 @@ fn device_rank(kind: wgpu::DeviceType, preference: wgpu::PowerPreference) -> u8 
     }
 }
 
-/// Ranks device types by power preference, then uses the platform's default backend order.
+/// Ranks hardware ahead of software and flagged drivers behind other hardware, then device types by
+/// power preference and APIs by the platform's default order.
 pub(super) fn rank<T>(
     candidates: &mut [Candidate<T>],
     platform: Platform,
@@ -195,6 +253,8 @@ pub(super) fn rank<T>(
     let order = platform.backends();
     candidates.sort_by_key(|candidate| {
         (
+            candidate.device_type == wgpu::DeviceType::Cpu,
+            candidate.driver_rule.is_some(),
             device_rank(candidate.device_type, preference),
             order
                 .iter()

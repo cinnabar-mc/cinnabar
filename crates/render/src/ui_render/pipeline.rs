@@ -183,6 +183,11 @@ pub(crate) fn ui_pipeline_descriptor(
                         offset: std::mem::offset_of!(FontAtlasVertex, atlas_offset) as u64,
                         shader_location: 7,
                     },
+                    VertexAttribute {
+                        format: VertexFormat::Uint32,
+                        offset: std::mem::offset_of!(FontAtlasVertex, texture_layer) as u64,
+                        shader_location: 8,
+                    },
                 ],
             }],
             ..default()

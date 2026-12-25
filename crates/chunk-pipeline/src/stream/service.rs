@@ -27,16 +27,16 @@ impl WorldStream {
         max_mesh_jobs: usize,
         yield_request: &Arc<AtomicBool>,
     ) -> (WorldStreamPoll, bool) {
-        self.service_yield = Some(Arc::clone(yield_request));
-        self.frame_deadline = Some(Instant::now() + SERVICE_SLICE);
+        self.budget.service_yield = Some(Arc::clone(yield_request));
+        self.budget.frame_deadline = Some(Instant::now() + SERVICE_SLICE);
         let report = self.poll(camera_position, max_mesh_jobs);
-        self.service_yield = None;
+        self.budget.service_yield = None;
         // Commits, worker activity and queued publications all count as progress.
         // Only a slice that made none sleeps until a worker result can change that.
-        let idle = !self.retention_due
+        let idle = !self.retention.retention_due
             && !self.has_pending_full_detail()
             && report == WorldStreamPoll::default()
-            && self.decode_rx.is_empty()
+            && self.decode.decode_rx.is_empty()
             && self.lighting.rx.is_empty();
         (report, idle)
     }
@@ -50,23 +50,22 @@ impl WorldStream {
     pub(super) fn has_service_work(&self) -> bool {
         self.order.admitted_count() != 0
             || self.order.deferred_count() != 0
-            || !self.deferred_ingress.is_empty()
-            || !self.pending_decode.is_empty()
-            || self.in_flight_decode_jobs != 0
-            || !self.decode_rx.is_empty()
+            || !self.decode.deferred_ingress.is_empty()
+            || !self.decode.pending_decode.is_empty()
+            || self.decode.in_flight_decode_jobs != 0
+            || !self.decode.decode_rx.is_empty()
             || !self.lighting.jobs.pending.is_empty()
             || !self.lighting.jobs.in_flight.is_empty()
             || self.lighting.running_jobs.load(Ordering::Acquire) != 0
             || !self.lighting.rx.is_empty()
-            || !self.mesh_jobs.pending.is_empty()
-            || !self.mesh_jobs.in_flight.is_empty()
-            || self.admitted_mesh_jobs.load(Ordering::Acquire) != 0
-            || !self.mesh_rx.is_empty()
-            || !self.staged_mesh_completions.is_empty()
-            || !self.air_removals.is_empty()
-            || self.urgent_work_due
-            || !self.urgent_mesh_in_flight.is_empty()
-            || self.retention_due
+            || !self.mesh.mesh_jobs.pending.is_empty()
+            || !self.mesh.mesh_jobs.in_flight.is_empty()
+            || self.mesh.admitted_mesh_jobs.load(Ordering::Acquire) != 0
+            || !self.mesh.mesh_rx.is_empty()
+            || !self.mesh.staged_mesh_completions.is_empty()
+            || !self.mesh.air_removals.is_empty()
+            || self.budget.urgent_work_due
+            || self.retention.retention_due
             || self.has_pending_full_detail()
             || !self.far_summaries_idle()
     }
@@ -75,10 +74,20 @@ impl WorldStream {
     /// since queued ones wait on capacity only the frame frees.
     fn idle_wait(&self) -> IdleWait {
         IdleWait {
-            decode: self.decode_rx.clone(),
+            decode: self.decode.decode_rx.clone(),
             light: self.lighting.rx.clone(),
-            mesh: self.mesh_rx.is_empty().then(|| self.mesh_rx.clone()),
+            mesh: self
+                .mesh
+                .mesh_rx
+                .is_empty()
+                .then(|| self.mesh.mesh_rx.clone()),
         }
+    }
+}
+
+impl AsMut<WorldStream> for WorldStream {
+    fn as_mut(&mut self) -> &mut WorldStream {
+        self
     }
 }
 
@@ -155,10 +164,10 @@ impl WorldStreamPoll {
     }
 }
 
-/// A stream lent to the service and the work done on it; either thread may hold it.
-struct Lent {
+/// A stream's owner lent to the service and the work done on it; either thread may hold it.
+struct Lent<L> {
     handoff_id: u64,
-    stream: WorldStream,
+    stream: L,
     camera_position: [f32; 3],
     max_mesh_jobs: usize,
     report: WorldStreamPoll,
@@ -167,25 +176,35 @@ struct Lent {
     serving_since: Option<Instant>,
 }
 
-#[derive(Default)]
-struct Slot {
-    lent: Option<Lent>,
+struct Slot<L> {
+    lent: Option<Lent<L>>,
     panic: Option<Box<dyn Any + Send>>,
     shutdown: bool,
 }
 
+// Not derived: a derive would require `L: Default`.
+impl<L> Default for Slot<L> {
+    fn default() -> Self {
+        Self {
+            lent: None,
+            panic: None,
+            shutdown: false,
+        }
+    }
+}
+
 /// State both threads lock. The service holds the lock only while it polls a slice, so a
 /// reclaim never waits for an idle or descheduled service thread to wake up.
-struct Shared {
-    slot: Mutex<Slot>,
+struct Shared<L> {
+    slot: Mutex<Slot<L>>,
     yield_request: Arc<AtomicBool>,
     /// Lets tests keep the service thread from taking any turn.
     #[cfg(test)]
     turns: Mutex<()>,
 }
 
-impl Shared {
-    fn slot(&self) -> std::sync::MutexGuard<'_, Slot> {
+impl<L> Shared<L> {
+    fn slot(&self) -> std::sync::MutexGuard<'_, Slot<L>> {
         self.slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -193,8 +212,8 @@ impl Shared {
 }
 
 /// A stream handed back by [`WorldStreamService::reclaim`], with the work done meanwhile.
-pub struct ServicedStream {
-    pub stream: WorldStream,
+pub struct ServicedStream<L = WorldStream> {
+    pub stream: L,
     /// Poll work performed on the service thread.
     pub report: WorldStreamPoll,
     /// Time the service thread spent polling, excluding idle waits for worker results.
@@ -203,15 +222,16 @@ pub struct ServicedStream {
     pub held: Duration,
 }
 
-/// Owns one service thread that polls a lent [`WorldStream`] between frames.
+/// Owns one service thread that polls a lent [`WorldStream`] between frames. `L` is the stream or
+/// a value that owns it, lent and returned whole.
 ///
 /// The frame thread lends the stream with [`launch`](Self::launch) once nothing else in the
 /// frame needs it, and takes it back with [`reclaim`](Self::reclaim) before anything does.
 /// Reclaim waits only for a poll slice in progress; work already running can exceed its slice.
 /// A panic on the service thread resumes on the reclaiming thread, as it would have had the
 /// poll run there.
-pub struct WorldStreamService {
-    shared: Arc<Shared>,
+pub struct WorldStreamService<L = WorldStream> {
+    shared: Arc<Shared<L>>,
     wake: Sender<()>,
     servicing: bool,
     /// Loans that woke the service thread.
@@ -221,7 +241,7 @@ pub struct WorldStreamService {
     thread: Option<JoinHandle<()>>,
 }
 
-impl WorldStreamService {
+impl<L: AsMut<WorldStream> + Send + 'static> WorldStreamService<L> {
     /// Starts the service thread, named `stream-service`.
     pub fn spawn() -> std::io::Result<Self> {
         // One-slot channel and a preallocated slot keep the hand-off allocation-free.
@@ -264,16 +284,12 @@ impl WorldStreamService {
     /// # Panics
     ///
     /// If the service already holds a stream.
-    pub fn launch(
-        &mut self,
-        mut stream: WorldStream,
-        camera_position: [f32; 3],
-        max_mesh_jobs: usize,
-    ) {
+    pub fn launch(&mut self, mut stream: L, camera_position: [f32; 3], max_mesh_jobs: usize) {
         assert!(!self.servicing, "the service already holds a stream");
-        let wake = stream.has_service_work();
+        let lent = stream.as_mut();
+        let wake = lent.has_service_work();
         // Its next service run reaches any retention request before the frame's next poll.
-        stream.between_frames_service = true;
+        lent.budget.between_frames_service = true;
         self.handoff_id = self.handoff_id.wrapping_add(1);
         #[cfg(feature = "tracy")]
         let _zone =
@@ -306,7 +322,7 @@ impl WorldStreamService {
     /// # Panics
     ///
     /// Resumes a panic raised while servicing.
-    pub fn reclaim(&mut self) -> Option<ServicedStream> {
+    pub fn reclaim(&mut self) -> Option<ServicedStream<L>> {
         if !self.servicing {
             return None;
         }
@@ -332,7 +348,7 @@ impl WorldStreamService {
             .serving_since
             .map_or(Duration::ZERO, |since| since.elapsed());
         let mut stream = lent.stream;
-        stream.service_poll_time = if lent.report.commit_steps == 0 {
+        stream.as_mut().budget.service_poll_time = if lent.report.commit_steps == 0 {
             Duration::ZERO
         } else {
             lent.busy
@@ -357,7 +373,7 @@ impl WorldStreamService {
     }
 }
 
-impl Drop for WorldStreamService {
+impl<L> Drop for WorldStreamService<L> {
     fn drop(&mut self) {
         self.shared.yield_request.store(true, Ordering::Release);
         // Waits for at most one slice in progress; a held stream drops with the service.
@@ -375,7 +391,7 @@ impl Drop for WorldStreamService {
 }
 
 /// Sleeps until woken, then polls whatever stream is lent until it is reclaimed.
-fn serve(shared: &Shared, wake: &Receiver<()>) {
+fn serve<L: AsMut<WorldStream>>(shared: &Shared<L>, wake: &Receiver<()>) {
     while wake.recv().is_ok() {
         if service_lent(shared, wake) {
             return;
@@ -385,7 +401,7 @@ fn serve(shared: &Shared, wake: &Receiver<()>) {
 
 /// Polls the lent stream in slices until it is reclaimed or yield is requested; returns
 /// whether the service is shutting down.
-fn service_lent(shared: &Shared, wake: &Receiver<()>) -> bool {
+fn service_lent<L: AsMut<WorldStream>>(shared: &Shared<L>, wake: &Receiver<()>) -> bool {
     loop {
         #[cfg(test)]
         let _turn = shared
@@ -408,7 +424,7 @@ fn service_lent(shared: &Shared, wake: &Receiver<()>) -> bool {
         let started = Instant::now();
         lent.serving_since.get_or_insert(started);
         let polled = catch_unwind(AssertUnwindSafe(|| {
-            lent.stream.service_slice(
+            lent.stream.as_mut().service_slice(
                 lent.camera_position,
                 lent.max_mesh_jobs,
                 &shared.yield_request,
@@ -419,7 +435,7 @@ fn service_lent(shared: &Shared, wake: &Receiver<()>) -> bool {
                 lent.busy += started.elapsed();
                 lent.report.accumulate(report);
                 if idle {
-                    let wait = lent.stream.idle_wait();
+                    let wait = lent.stream.as_mut().idle_wait();
                     drop(slot);
                     wait.wait(
                         wake,

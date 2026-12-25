@@ -4,7 +4,7 @@ use world::{ChunkCollisionRevision, ChunkKey};
 
 use super::{
     MAX_COLLISION_QUERY_EXTENT, PaletteWorld, WorldCollisionIdentity, WorldQueryError,
-    section::SectionCache,
+    section::BlockLayers,
 };
 use crate::{Aabb, Vec3};
 
@@ -13,11 +13,13 @@ mod inspected;
 mod overlays;
 mod placement;
 mod precision;
+mod reads;
 pub use camera::CameraBlockHit;
 use inspected::InspectedCells;
 pub use overlays::OverlayHit;
 pub use placement::{BLOCK_USE_SUPPORT_DEPTH, BLOCK_USE_SUPPORT_MAX_Y};
 use precision::FloatRay;
+use reads::RayReads;
 
 // Normalization plus boundary subtraction/division can separate one exact
 // geometric event by several representable values. Eight ULPs covers those
@@ -59,7 +61,7 @@ struct Candidate {
     overlay: Option<OverlayHit>,
 }
 
-impl PaletteWorld<'_> {
+impl<'a> PaletteWorld<'a> {
     /// Finds the nearest hit and freezes the exact registry and column
     /// revisions inspected through that hit.
     pub fn block_interaction_ray_current(
@@ -159,23 +161,18 @@ impl PaletteWorld<'_> {
         let mut state = TraversalState::new(origin, direction, max_distance)?;
         let mut inspected = InspectedCells::new(ray, halo);
         let mut inspected_count = 0_usize;
-        let mut revisions = BTreeMap::new();
+        let mut reads = RayReads::new(expected_identity);
         let mut best: Option<Candidate> = None;
-        let mut section = SectionCache::default();
 
         loop {
             self.inspect_halo(
                 state.cell,
-                origin,
-                direction,
-                max_distance,
-                expected_identity,
+                (ray, direction),
                 &mut inspected,
                 &mut inspected_count,
                 inspection_limit,
-                &mut revisions,
+                &mut reads,
                 &mut best,
-                &mut section,
             )?;
 
             let next = state.next_crossing();
@@ -190,16 +187,12 @@ impl PaletteWorld<'_> {
             for tied_cell in state.advance(next)? {
                 self.inspect_halo(
                     tied_cell,
-                    origin,
-                    direction,
-                    max_distance,
-                    expected_identity,
+                    (ray, direction),
                     &mut inspected,
                     &mut inspected_count,
                     inspection_limit,
-                    &mut revisions,
+                    &mut reads,
                     &mut best,
-                    &mut section,
                 )?;
             }
         }
@@ -210,7 +203,7 @@ impl PaletteWorld<'_> {
             return Ok(None);
         };
         let identity =
-            WorldCollisionIdentity::new(self.registry.identity(), revisions.into_values())?;
+            WorldCollisionIdentity::new(self.registry.identity(), reads.revisions.into_values())?;
         Ok(Some(BlockHit {
             block_pos: best.block_pos,
             face: best.face,
@@ -223,25 +216,29 @@ impl PaletteWorld<'_> {
         }))
     }
 
+    /// Inspects the cells within the registry's halo of `cell` that this ray has not met yet.
     #[allow(clippy::too_many_arguments)]
     fn inspect_halo(
         &self,
         cell: [i32; 3],
-        origin: Vec3,
-        direction: Vec3,
-        max_distance: f64,
-        expected: Option<&WorldCollisionIdentity>,
+        trace: (FloatRay, Vec3),
         inspected: &mut InspectedCells,
         inspected_count: &mut usize,
         inspection_limit: usize,
-        revisions: &mut BTreeMap<ChunkKey, ChunkCollisionRevision>,
+        reads: &mut RayReads<'a, '_>,
         best: &mut Option<Candidate>,
-        section: &mut SectionCache,
     ) -> Result<(), WorldQueryError> {
         let halo = self.registry.selection_ray_halo();
+        let [x_met, y_met, z_met] = inspected.enter(cell);
         for x in halo[0].0..=halo[0].1 {
             for y in halo[1].0..=halo[1].1 {
-                for z in halo[2].0..=halo[2].1 {
+                let row_met = x_met.contains(&x) && y_met.contains(&y);
+                let mut z = halo[2].0;
+                while z <= halo[2].1 {
+                    if row_met && z_met.contains(&z) {
+                        z = z_met.end;
+                        continue;
+                    }
                     let block = checked_offset(cell, [x, y, z])?;
                     if inspected.insert(block) {
                         *inspected_count = inspected_count
@@ -250,43 +247,24 @@ impl PaletteWorld<'_> {
                         if *inspected_count > inspection_limit {
                             return Err(WorldQueryError::RayInspectionLimitExceeded);
                         }
-                        self.inspect_block(
-                            block,
-                            origin,
-                            direction,
-                            max_distance,
-                            expected,
-                            revisions,
-                            best,
-                            section,
-                        )?;
+                        self.inspect_block(block, trace, reads, best)?;
                     }
+                    z += 1;
                 }
             }
         }
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Offers the ray's hits on one block's pickable layers and overlays as candidates.
     fn inspect_block(
         &self,
         block: [i32; 3],
-        origin: Vec3,
-        direction: Vec3,
-        max_distance: f64,
-        expected: Option<&WorldCollisionIdentity>,
-        revisions: &mut BTreeMap<ChunkKey, ChunkCollisionRevision>,
+        (ray, direction): (FloatRay, Vec3),
+        reads: &mut RayReads<'a, '_>,
         best: &mut Option<Candidate>,
-        section: &mut SectionCache,
     ) -> Result<(), WorldQueryError> {
-        let chunk = ChunkKey::new(self.dimension, block[0] >> 4, block[2] >> 4);
-        self.inspect_pick_revision(chunk, expected, revisions)?;
-
-        let offset = Vec3::new(
-            f64::from(block[0]),
-            f64::from(block[1]),
-            f64::from(block[2]),
-        );
+        let section = reads.section(self, block)?;
         // Bedrock's ordinary pick reads only the cell's primary block; extra
         // blocks join only a liquid pick. A plant left in the extra layer under
         // air therefore stays untargetable, and the ray reaches what is behind.
@@ -295,27 +273,31 @@ impl PaletteWorld<'_> {
         } else {
             1
         };
-        for runtime_id in self.layers_at(block, section)?.iter().take(layers) {
-            let physics = self
-                .registry
-                .physics(runtime_id)
-                .ok_or(WorldQueryError::UnknownRuntimeId { runtime_id, block })?;
-            if !self.may_pick(physics) {
+        for runtime_id in BlockLayers::new(section.blocks, block, self.registry.air_runtime_id)
+            .iter()
+            .take(layers)
+        {
+            let Some(physics) = reads.pickable(self, runtime_id, block)? else {
                 continue;
-            }
+            };
             if let Some(owner) = self.actor_selection_owner(block, physics)? {
                 self.inspect_pick_revision(
                     ChunkKey::new(self.dimension, owner[0] >> 4, owner[2] >> 4),
-                    expected,
-                    revisions,
+                    reads.expected,
+                    &mut reads.revisions,
                 )?;
             }
+            let offset = Vec3::new(
+                f64::from(block[0]),
+                f64::from(block[1]),
+                f64::from(block[2]),
+            );
             let pickable = match physics.pick_shapes.as_deref() {
                 Some(_) => self.selection_shapes_with_lookup(block, physics, |neighbour| {
                     self.inspect_pick_revision(
                         ChunkKey::new(self.dimension, neighbour[0] >> 4, neighbour[2] >> 4),
-                        expected,
-                        revisions,
+                        reads.expected,
+                        &mut reads.revisions,
                     )?;
                     self.primary_runtime_id(neighbour)
                 })?,
@@ -325,6 +307,10 @@ impl PaletteWorld<'_> {
                     Aabb::new(offset, offset + Vec3::ONE),
                 )?,
             };
+            if pickable.is_empty() {
+                continue;
+            }
+            let shape_offset = physics.shape_offset(block);
             for (shape_index, shape) in pickable.iter().copied().enumerate() {
                 if shape.min.x == shape.max.x
                     || shape.min.y == shape.max.y
@@ -333,12 +319,11 @@ impl PaletteWorld<'_> {
                     continue;
                 }
                 let Some((fraction, distance, face, point)) = ray_union_box(
-                    origin,
+                    ray,
                     direction,
-                    max_distance,
-                    shape.translated(physics.shape_offset(block)),
+                    shape.translated(shape_offset),
                     &pickable,
-                    physics.shape_offset(block),
+                    shape_offset,
                 ) else {
                     continue;
                 };
@@ -366,7 +351,9 @@ impl PaletteWorld<'_> {
                 }
             }
         }
-        self.inspect_overlays(block, (origin, direction, max_distance), best)?;
+        if let Some(column) = section.actors {
+            self.inspect_overlays(block, column, (ray, direction), best)?;
+        }
         Ok(())
     }
 
@@ -516,16 +503,10 @@ fn simultaneous_crossing(left: f32, right: f32) -> bool {
 }
 
 /// Clips a single box with closed face bounds.
-fn ray_box(
-    origin: Vec3,
-    direction: Vec3,
-    max_distance: f64,
-    bounds: Aabb,
-) -> Option<(f32, f64, u8, Vec3)> {
+fn ray_box(ray: FloatRay, direction: Vec3, bounds: Aabb) -> Option<(f32, f64, u8, Vec3)> {
     ray_union_box(
-        origin,
+        ray,
         direction,
-        max_distance,
         bounds,
         std::slice::from_ref(&bounds),
         Vec3::ZERO,
@@ -535,15 +516,13 @@ fn ray_box(
 /// Clips one piece with closed face bounds; a ray that starts on an exposed face plane and slides
 /// along it misses unless the surrounding union is solid there.
 fn ray_union_box(
-    origin: Vec3,
+    ray: FloatRay,
     direction: Vec3,
-    max_distance: f64,
     bounds: Aabb,
     pieces: &[Aabb],
     offset: Vec3,
 ) -> Option<(f32, f64, u8, Vec3)> {
     let bounds = Aabb::new(bounds.min.rounded(), bounds.max.rounded());
-    let ray = FloatRay::new(origin, direction, max_distance);
     let origin = ray.point(0.0);
     let low = [
         bounds.min.x as f32,
@@ -585,6 +564,9 @@ fn ray_union_box(
                 max_face(axis),
             )
         };
+        if near > 1.0 || far <= 0.0 {
+            return None;
+        }
         match crossing_order(near, entry) {
             std::cmp::Ordering::Greater => {
                 entry = near;
@@ -869,3 +851,6 @@ impl TraversalState {
         Ok(tied_cells.into_iter().take(length))
     }
 }
+
+#[cfg(test)]
+mod shared_reads_tests;

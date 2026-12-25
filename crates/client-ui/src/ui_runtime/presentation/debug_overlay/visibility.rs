@@ -16,9 +16,14 @@ impl UiPresentationRuntime {
     /// Captures the presentation's current menu and loading authority for scene construction.
     pub(in super::super) fn scene_host(&self) -> SceneHost {
         SceneHost {
-            menu: self.menu_view.as_ref().map(|view| view.screen),
-            over_world: self.menu_view.as_ref().is_none_or(|view| view.over_world),
+            menu: self.menu.menu_view.as_ref().map(|view| view.screen),
+            over_world: self
+                .menu
+                .menu_view
+                .as_ref()
+                .is_none_or(|view| view.over_world),
             shader_comparison: self
+                .menu
                 .menu_view
                 .as_ref()
                 .is_some_and(|view| view.shader_catalog.preview.is_some()),

@@ -16,6 +16,16 @@ pub struct NativeFullscreen {
 }
 
 impl NativeFullscreen {
+    /// Whether macOS fills the display in place, which Bevy's window mode never reports.
+    pub fn borderless(&self) -> bool {
+        self.borderless
+    }
+
+    /// Whether winit holds a macOS fullscreen mode, exclusive ones included.
+    pub fn space(&self) -> bool {
+        self.space
+    }
+
     /// Includes macOS modes entered outside Bevy's window-mode requests.
     pub(super) fn active(&self) -> bool {
         self.borderless || self.space

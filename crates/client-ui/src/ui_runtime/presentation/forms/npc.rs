@@ -31,29 +31,31 @@ impl UiPresentationRuntime {
         let view: &ViewState = &runtime.server_forms().engine().view;
         let translate = |key: &str| runtime.translation(key);
         let rollback = (nodes.len(), *next);
+        let mut portrait = self.gui_models.npc_portrait.renderer();
         let mut paint_frame = PaintFrame {
-            layouts: &mut self.layouts,
-            font: &self.font,
+            layouts: &mut self.text.layouts,
+            font: &self.text.font,
             metrics,
-            solid_page: self.solid_texture_page,
+            solid_page: self.images.solid_texture_page,
             safe_area: self.safe_area,
             content: [width, height],
             translate: &translate,
             language: runtime.text_generation(),
-            now: self.clock.seconds(),
+            now: self.time.clock.seconds(),
             nodes: &mut *nodes,
             next: &mut *next,
-            renderers: &mut [],
+            renderers: &mut [&mut portrait],
         };
         match ui_screens::npc::paint(
             renderer,
             &resolved,
             view,
-            &self.scene_clock,
+            &self.time.scene_clock,
             &mut paint_frame,
         ) {
             Ok(Some(frame)) => {
                 self.projections.form.frame = Some((identity, frame));
+                self.gui_models.npc_portrait.placed = portrait.placed;
                 Ok(true)
             }
             Ok(None) | Err(_) => {

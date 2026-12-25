@@ -53,11 +53,6 @@ impl FlagWord {
         self.0 & bit != 0
     }
 
-    /// Whether the word's Riptide spin flag is set.
-    pub(super) fn spinning(self) -> bool {
-        self.has(SPINNING)
-    }
-
     /// Replaces only the item-use bit while retaining the other captured flags.
     pub(super) fn with_using_item(self, using: bool) -> Self {
         Self((self.0 & !USING_ITEM) | if using { USING_ITEM } else { 0 })
@@ -189,16 +184,6 @@ pub(super) fn impose(
     set_spin(state, word.has(SPINNING), dormant);
 }
 
-/// The inactive spin counter a tick leaves in `state` when a spin was active
-/// during it (`spun`). Vanilla's post-spin step zeroes the counter on a side
-/// collision and then counts the stopping tick, so it is one until the next
-/// tick processes the clear flag; every other inactive counter is zero.
-pub(super) fn dormant_spin(spun: bool, state: &PlayerState) -> u8 {
-    u8::from(
-        spun && state.spin_attack_ticks.is_none() && (state.collisions.x || state.collisions.z),
-    )
-}
-
 /// Per-frame state beside the flag word: the glide counter, the swim blend
 /// and its pending pose input, and the spin counter retained while its flag is clear.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -308,18 +293,14 @@ fn write_live_spin(state: &mut PlayerState, authority: &mut ServerFlagAuthority,
     }
 }
 
-/// Records the counter of a spin that `spun` during the tick, whether it
-/// started from the tick's entry word or the tick launched it, and that the
-/// tick ended by a side collision. Vanilla's post-spin step zeroes the counter
-/// and then counts the stopping tick, so it stays at one until the next tick
-/// processes the clear flag; a server set before then resumes from it.
+/// Records the counter of a spin the tick ended, which a server set before the
+/// next tick resumes from.
 pub(super) fn note_spin_end(
     authority: &mut ServerFlagAuthority,
-    spun: bool,
     launched: bool,
     state: &PlayerState,
 ) {
-    let dormant = dormant_spin(spun, state);
+    let dormant = state.stopped_spin_ticks();
     if dormant > 0 {
         authority.save_cleared_spin(state.tick, dormant);
     }
@@ -377,6 +358,7 @@ pub(super) fn capture_tick(
         .filter(|(tick, _)| Some(*tick) == next)
         .map_or_else(FlagCorrection::default, |(_, correction)| correction);
     input.server_mode = Some(modes.mode());
+    input.server_sneaking.get_or_insert(modes.sneaking());
     input.server_pose_flags = Some(modes.pose_flags());
     input.server_spinning = Some(state.spin_attack_ticks.is_some());
     (entry, correction, counters)
@@ -390,7 +372,7 @@ impl LocalPhysicsController {
             self.state
                 .as_ref()
                 .is_some_and(|state| state.spin_attack_ticks.is_some()),
-            self.server_flags.live_using_item,
+            self.posture.server_flags.live_using_item,
         )
     }
 
@@ -399,15 +381,15 @@ impl LocalPhysicsController {
     /// compare with it, and it supersedes a server write the item-use owner
     /// has not taken yet.
     pub fn write_local_using_item(&mut self, using: bool) {
-        self.server_flags.live_using_item = using;
-        self.server_flags.pending_using_item = None;
+        self.posture.server_flags.live_using_item = using;
+        self.posture.server_flags.pending_using_item = None;
     }
 
     /// Writes the item-use bit to the live word and hands it to the item-use
     /// owner.
     pub(super) fn write_server_using_item(&mut self, using: bool) {
-        self.server_flags.live_using_item = using;
-        self.server_flags.pending_using_item = Some(using);
+        self.posture.server_flags.live_using_item = using;
+        self.posture.server_flags.pending_using_item = Some(using);
     }
 
     /// Applies a correction live and retains whether accepting it caused a resize.
@@ -423,9 +405,10 @@ impl LocalPhysicsController {
                 live,
                 &mut self.modes,
                 state,
-                &mut self.server_flags,
+                &mut self.posture.server_flags,
             );
             resized = self
+                .posture
                 .sync_state
                 .accept_poses(self.modes.pose_flags(), state.spin_attack_ticks.is_some());
         }
@@ -452,7 +435,8 @@ impl LocalPhysicsController {
         }
         let write = self.correct_live(correction);
         if tick == 0 {
-            self.sync_pending
+            self.posture
+                .sync_pending
                 .push(posture::ServerWrite::LivePose(write));
             return;
         }
@@ -462,6 +446,7 @@ impl LocalPhysicsController {
         };
         if tick > current {
             if let Some(frame) = self
+                .retained
                 .controller_history
                 .iter_mut()
                 .find(|frame| frame.tick == current)
@@ -470,19 +455,20 @@ impl LocalPhysicsController {
             }
             // Its flag correction belongs to the completed frame, while the
             // accepted resize follows that frame and any pending dimensions.
-            self.sync_pending
+            self.posture
+                .sync_pending
                 .push(posture::ServerWrite::LivePose(write));
             return;
         }
-        self.sync_pending.push(sync_write);
+        self.posture.sync_pending.push(sync_write);
         let Some(next) = current.checked_add(1) else {
             return;
         };
-        let queued = match self.server_flags.queued {
+        let queued = match self.posture.server_flags.queued {
             Some((queued_tick, earlier)) if queued_tick == next => earlier.then(correction),
             _ => correction,
         };
-        self.server_flags.queued = Some((next, queued));
+        self.posture.server_flags.queued = Some((next, queued));
     }
 
     /// Attaches a write stamped at retained `tick` to the following frame as
@@ -493,6 +479,7 @@ impl LocalPhysicsController {
     /// whether a retained frame changed.
     pub(super) fn retain_server_flags(&mut self, tick: u64, write: FlagWrite) -> bool {
         let Some(index) = self
+            .retained
             .controller_history
             .iter()
             .position(|frame| Some(frame.tick) == tick.checked_add(1))
@@ -500,18 +487,19 @@ impl LocalPhysicsController {
             self.adopt_live_server_flags(tick, write);
             return false;
         };
-        let frame = &mut self.controller_history[index];
+        let frame = &mut self.retained.controller_history[index];
         let correction = FlagCorrection::against(write, frame.flags.pose_entry);
         if correction.is_empty() {
             return false;
         }
         frame.flags.pose_correction = frame.flags.pose_correction.then(correction);
         let write = self.correct_live(correction);
-        self.controller_history[index]
+        self.retained.controller_history[index]
             .sync_server
             .push(posture::ServerWrite::PoseCorrection(write));
         if write.resized {
-            self.sync_pending
+            self.posture
+                .sync_pending
                 .push(posture::ServerWrite::LivePose(posture::PoseWrite {
                     correction: Default::default(),
                     ..write
@@ -524,7 +512,7 @@ impl LocalPhysicsController {
     /// and, when that changes it, hands it to the item-use owner, which
     /// reconciles with it on the next movement tick.
     pub(super) fn adopt_replayed_using_item(&mut self, using: bool) {
-        if using != self.server_flags.live_using_item {
+        if using != self.posture.server_flags.live_using_item {
             self.write_server_using_item(using);
         }
     }
@@ -534,11 +522,11 @@ impl LocalPhysicsController {
     /// life's Riptide spin with its saved counter; the spatial snap that
     /// follows keeps flag state as it finds it.
     pub fn discard_server_flag_writes(&mut self) {
-        self.server_flags.queued = None;
-        self.server_flags.cleared_spin = None;
-        self.server_flags.pending_using_item = None;
-        self.server_flags.pending_item_use_stop = false;
-        self.server_flags.live_using_item = false;
+        self.posture.server_flags.queued = None;
+        self.posture.server_flags.cleared_spin = None;
+        self.posture.server_flags.pending_using_item = None;
+        self.posture.server_flags.pending_item_use_stop = false;
+        self.posture.server_flags.live_using_item = false;
         if let Some(state) = self.state.as_mut() {
             state.spin_attack_ticks = None;
         }
@@ -548,24 +536,24 @@ impl LocalPhysicsController {
     /// writes: vanilla's change stops item use and clears the flag, superseding
     /// earlier writes, while later writes still reconcile.
     pub fn stop_item_use_for_game_mode(&mut self) {
-        self.server_flags.live_using_item = false;
-        self.server_flags.pending_using_item = None;
-        self.server_flags.pending_item_use_stop = true;
+        self.posture.server_flags.live_using_item = false;
+        self.posture.server_flags.pending_using_item = None;
+        self.posture.server_flags.pending_item_use_stop = true;
     }
 
     /// Takes a stop caused by actor replacement or game mode before its later server flag.
     pub fn take_server_item_use_stop(&mut self) -> bool {
-        std::mem::take(&mut self.server_flags.pending_item_use_stop)
+        std::mem::take(&mut self.posture.server_flags.pending_item_use_stop)
     }
 
     /// The live item-use flag: the last of a server write, a local start or
     /// end, and a replay's copy-back. The correction sync reports it.
     pub const fn live_using_item(&self) -> bool {
-        self.server_flags.live_using_item
+        self.posture.server_flags.live_using_item
     }
 
     /// Takes the item-use bit a server write left in the live word.
     pub fn take_server_using_item(&mut self) -> Option<bool> {
-        self.server_flags.pending_using_item.take()
+        self.posture.server_flags.pending_using_item.take()
     }
 }

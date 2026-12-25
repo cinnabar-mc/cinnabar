@@ -26,6 +26,9 @@ const (
 	localChunkTransactions = 64
 )
 
+// serverKeyFile holds the private key that identifies a world's server to clients.
+const serverKeyFile = "server_identity_key.pem"
+
 const maxPlayers = 4 // one local player plus a reconnect overlapping its predecessor
 
 // settings are the per-world options the core passes on the command line.
@@ -74,7 +77,7 @@ func parseSettings(args []string, stderr io.Writer) (settings, error) {
 	flags.IntVar(&s.terrainFixtureRadius, "terrain-fixture-radius", terrainDefaultRadius, "synthetic pregeneration radius in chunks")
 	flags.BoolVar(&s.primitiveShapes, "primitive-shapes", false, "emit a debug-shape gallery; /shapes, /shapes update, /shapes clear")
 	flags.StringVar(&s.dir, "dir", "", "world data directory")
-	flags.StringVar(&s.addr, "addr", "", "loopback UDP listen address")
+	flags.StringVar(&s.addr, "addr", "", "loopback TCP signaling address")
 	flags.StringVar(&s.name, "name", "World", "world display name")
 	flags.StringVar(&s.gameMode, "game-mode", "survival", "survival, creative or adventure")
 	flags.StringVar(&s.diff, "difficulty", "normal", "peaceful, easy, normal or hard")
@@ -209,7 +212,9 @@ func (s settings) worldDifficulty() (world.Difficulty, error) {
 func (s settings) userConfig() server.UserConfig {
 	uc := server.DefaultConfig()
 	uc.Network.Address = s.addr
-	uc.Network.Transport = []string{"raknet"}
+	// Kept with the world, so a client asks whether to trust the server only once.
+	uc.Network.NetherNet.KeyFile = filepath.Join(s.dir, serverKeyFile)
+	uc.Network.NetherNet.UDPPorts = "" // chosen by the system, so servers can run side by side
 	uc.Server.Name = s.name
 	uc.Server.AuthEnabled = false
 	uc.Server.DisableJoinQuitMessages = true

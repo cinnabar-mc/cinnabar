@@ -1,6 +1,7 @@
 use super::*;
-use crate::{camera::publish_server_camera_facts, runtime::world::ClientWorld};
+use crate::camera::publish_server_camera_facts;
 use client_presentation::camera::FREELOOK_FEATURE;
+use session_world::ClientWorld;
 
 #[test]
 fn the_connected_server_denies_freelook_until_it_allows_it_or_the_connection_ends() {
@@ -22,15 +23,15 @@ fn the_connected_server_denies_freelook_until_it_allows_it_or_the_connection_end
             ..Default::default()
         };
         let mut world = app.world_mut().resource_mut::<ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream
             .submit(sequence, protocol::WorldEvent::ServerPolicy(policy))
             .unwrap();
     };
     assert!(!denied(&|_| {}), "there is no world yet");
     assert!(!denied(&|app| {
-        app.insert_resource(ClientWorld {
-            stream: Some(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
+        app.insert_resource(ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
+            protocol::WorldBootstrap {
                 dimension: 0,
                 local_player_runtime_id: 1,
                 local_player_unique_id: 1,
@@ -38,9 +39,8 @@ fn the_connected_server_denies_freelook_until_it_allows_it_or_the_connection_end
                 world_spawn_position: [0; 3],
                 air_network_id: 0,
                 block_network_ids_are_hashes: false,
-            })),
-            ..Default::default()
-        });
+            },
+        )));
     }));
     assert!(denied(&|app| send(
         app,
@@ -50,6 +50,6 @@ fn the_connected_server_denies_freelook_until_it_allows_it_or_the_connection_end
     assert!(!denied(&|app| send(app, 2, &["example:other"])));
     assert!(denied(&|app| send(app, 3, &[FREELOOK_FEATURE])));
     assert!(!denied(&|app| {
-        app.world_mut().resource_mut::<ClientWorld>().stream = None;
+        app.world_mut().resource_mut::<ClientWorld>().session = None;
     }));
 }

@@ -390,6 +390,7 @@ fn typed_text_draws_in_the_box() {
     );
     redraw(&mut presentation, &modal, &files, [1280, 720]);
     let drawn: Vec<String> = presentation
+        .publication
         .last_frame
         .as_ref()
         .expect("a frame")
@@ -415,6 +416,7 @@ fn typed_text_draws_in_the_box() {
 /// The texts the last frame drew.
 fn drawn_texts(presentation: &UiPresentationRuntime) -> Vec<String> {
     presentation
+        .publication
         .last_frame
         .as_ref()
         .expect("a frame")
@@ -520,7 +522,12 @@ const TERMINAL_SEARCH: &str = r#"{"namespace": "demo",
 
 /// Whether `text`'s last glyph, the caret, lies inside the panel that clips it.
 fn caret_in_clip(presentation: &UiPresentationRuntime, text: &str) -> bool {
-    let nodes = &presentation.last_frame.as_ref().expect("a frame").nodes;
+    let nodes = &presentation
+        .publication
+        .last_frame
+        .as_ref()
+        .expect("a frame")
+        .nodes;
     nodes.iter().any(|node| {
         let ui::UiVisual::Text { layout, .. } = node.visual() else {
             return false;
@@ -727,7 +734,7 @@ fn modal_item_renderers_draw_the_players_inventory() {
         uv: [16, 32, 48, 64],
         glint: false,
     };
-    presentation.hud_frame.inventory_icons.0[3] = Some(icon);
+    presentation.hud.hud_frame.inventory_icons.0[3] = Some(icon);
     let runtime = UiRuntime::new(1);
     let size = [1280, 720];
     let dpi = ui::DpiScale::new(1.0).unwrap();

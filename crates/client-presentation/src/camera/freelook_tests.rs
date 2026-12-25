@@ -520,3 +520,131 @@ fn a_denied_freelook_leaves_the_perspective_cycle_free() {
         );
     }
 }
+
+/// Yaw and pitch degrees the view turns in a tenth of a second of `frames` equal frames that all
+/// route `input`.
+fn degrees_in_a_tenth_second(
+    controls: &semantic_input::ControlSettings,
+    frames: u32,
+    input: impl Fn(u64) -> DeviceFrame,
+) -> Vec2 {
+    let mut settings = CameraSettingsAuthority::default();
+    let configured = ui::UserSettings {
+        controls: controls.clone(),
+        ..Default::default()
+    };
+    settings.replace(1, &configured).unwrap();
+    let mut router = SemanticInputRouter::default();
+    router.replace_bindings(controls.clone()).unwrap();
+    let mut app = App::new();
+    app.insert_resource(settings)
+        .insert_resource(LocalViewPose::new(Vec3::Y * 70.0, Quat::IDENTITY))
+        .insert_resource(AutoFly::new(false))
+        .init_resource::<Time>()
+        .init_resource::<look::LookSmoother>()
+        .add_systems(Update, drive);
+    for frame in 1..=frames {
+        router.route(input(u64::from(frame))).unwrap();
+        app.insert_resource(Routed(router.finalize().unwrap()));
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_secs_f64(0.1 / f64::from(frames)));
+        app.update();
+    }
+    let (yaw, pitch, _) = app
+        .world()
+        .resource::<LocalViewPose>()
+        .look_rotation()
+        .to_euler(EulerRot::YXZ);
+    Vec2::new(yaw, pitch).abs() * 180.0 / std::f32::consts::PI
+}
+
+/// A stick held over turns at vanilla's rate for the sensitivity option at any frame rate.
+#[test]
+fn full_stick_turns_at_the_vanilla_rate_whatever_the_frame_rate() {
+    let mut fastest = semantic_input::ControlSettings::default();
+    fastest.gamepad_look_sensitivity = 1.0;
+    for (controls, yaw, pitch) in [
+        (semantic_input::ControlSettings::default(), 13.263, 18.947),
+        (fastest, 26.705, 38.150),
+    ] {
+        for frames in [3, 6, 24] {
+            for (axes, expected) in [
+                ([1.0, 0.0], Vec2::new(yaw, 0.0)),
+                ([0.0, 1.0], Vec2::new(0.0, pitch)),
+            ] {
+                let turned = degrees_in_a_tenth_second(&controls, frames, |sequence| DeviceFrame {
+                    controllers: vec![semantic_input::ControllerFrame {
+                        activity_sequence: sequence,
+                        axes: [0.0, 0.0, axes[0], axes[1], 0.0, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                });
+                assert!(
+                    (turned - expected).length() < 0.02,
+                    "{axes:?} over {frames} frames turned {turned}, expected {expected}"
+                );
+            }
+        }
+    }
+}
+
+/// The saved Controller Sensitivity slider sets how fast a held stick turns.
+#[test]
+fn controller_sensitivity_slider_sets_the_stick_turn_rate() {
+    use launcher::menu::settings_options::{SettingId, SettingsOptions};
+    for (percent, yaw, pitch) in [
+        (0, 0.306, 0.437),
+        (50, 13.263, 18.947),
+        (100, 26.705, 38.150),
+    ] {
+        let mut options = SettingsOptions::default();
+        options.set(SettingId::ControllerSensitivity.index(), percent);
+        let controls = options.user_settings().controls;
+        for (axes, expected) in [
+            ([1.0, 0.0], Vec2::new(yaw, 0.0)),
+            ([0.0, 1.0], Vec2::new(0.0, pitch)),
+        ] {
+            let turned = degrees_in_a_tenth_second(&controls, 6, |sequence| DeviceFrame {
+                controllers: vec![semantic_input::ControllerFrame {
+                    activity_sequence: sequence,
+                    axes: [0.0, 0.0, axes[0], axes[1], 0.0, 0.0, 0.0, 0.0],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            assert!(
+                (turned - expected).length() < 0.02,
+                "{axes:?} at {percent}% turned {turned}, expected {expected}"
+            );
+        }
+    }
+}
+
+/// Touch look follows the drag distance alone, apart from the controller's timed turn.
+#[test]
+fn touch_drag_turns_by_distance_whatever_the_frame_rate() {
+    for frames in [3, 6, 24] {
+        let turned = degrees_in_a_tenth_second(
+            &semantic_input::ControlSettings::default(),
+            frames,
+            |sequence| DeviceFrame {
+                touches: vec![semantic_input::TouchContact {
+                    contact_id: 1,
+                    activity_sequence: sequence,
+                    position: [0.0; 2],
+                    delta: [0.01, 0.005],
+                    hit_id: Some(semantic_input::touch::LOOK_SURFACE),
+                }],
+                ..Default::default()
+            },
+        );
+        let routed = Vec2::new(0.01, 0.005) * semantic_input::MAX_LOOK_DELTA_PER_FRAME;
+        let expected = routed * 0.15 * frames as f32;
+        assert!(
+            (turned - expected).length() < 0.02,
+            "{frames} drags turned {turned}, expected {expected}"
+        );
+    }
+}

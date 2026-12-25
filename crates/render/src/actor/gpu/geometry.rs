@@ -5,9 +5,9 @@ use bevy::render::{
     render_resource::{Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor},
     renderer::{RenderDevice, RenderQueue},
 };
-use render_model::ActorRigVertex;
 use render_model::ActorRigVertexSegments;
-use std::collections::BTreeSet;
+use render_model::{ActorRigGeometrySpan, ActorRigVertex};
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Mirrors changed pages; growth and relocation copy retained GPU bytes instead of uploading them.
 #[derive(Default)]
@@ -120,7 +120,7 @@ impl SegmentedVertexBuffer {
             if vertices.len() > binding / stride {
                 return false;
             }
-            let capacity = vertex_buffer_capacity(vertices.len(), binding / stride);
+            let capacity = storage_capacity(vertices.len(), binding / stride);
             let Some(buffer) = crate::gpu_allocation::buffer(
                 device,
                 &BufferDescriptor {
@@ -197,6 +197,94 @@ impl SegmentedVertexBuffer {
     }
 }
 
+/// Mirrors geometry spans; appended spans write only their own bytes until the storage grows.
+#[derive(Default)]
+pub(crate) struct SpanBuffer {
+    buffer: Option<Buffer>,
+    /// The spans `buffer` holds; empty when a failed write left them unknown.
+    spans: Arc<[ActorRigGeometrySpan]>,
+}
+
+impl SpanBuffer {
+    /// Synchronizes the snapshot; false retains storage but forbids drawing this publication.
+    pub(crate) fn sync(
+        &mut self,
+        device: &RenderDevice,
+        queue: &RenderQueue,
+        label: &'static str,
+        spans: &Arc<[ActorRigGeometrySpan]>,
+    ) -> bool {
+        if spans.is_empty() {
+            return false;
+        }
+        let stride = std::mem::size_of::<ActorRigGeometrySpan>();
+        let capacity = self
+            .buffer
+            .as_ref()
+            .map_or(0, |buffer| buffer.size() as usize / stride);
+        let replacement = if capacity < spans.len() {
+            let binding =
+                usize::try_from(storage_binding_bytes(device)).unwrap_or(usize::MAX) / stride;
+            if spans.len() > binding {
+                return false;
+            }
+            let Some(buffer) = crate::gpu_allocation::buffer(
+                device,
+                &BufferDescriptor {
+                    label: Some(label),
+                    size: (storage_capacity(spans.len(), binding) * stride) as u64,
+                    usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            ) else {
+                return false;
+            };
+            Some(buffer)
+        } else {
+            None
+        };
+        let retained = if replacement.is_some() {
+            0
+        } else {
+            shared_prefix(&self.spans, spans)
+        };
+        if retained < spans.len() {
+            let buffer = replacement
+                .as_ref()
+                .or(self.buffer.as_ref())
+                .expect("nonempty spans allocate a buffer");
+            let bytes = bytemuck::cast_slice::<ActorRigGeometrySpan, u8>(&spans[retained..]);
+            let written = crate::gpu_allocation::checked(device, label, bytes.len() as u64, || {
+                queue.profiled_write_buffer(buffer, (retained * stride) as u64, bytes);
+            });
+            if written.is_none() {
+                if replacement.is_none() {
+                    self.spans = Arc::default();
+                }
+                return false;
+            }
+        }
+        if replacement.is_some() {
+            self.buffer = replacement;
+        }
+        self.spans = Arc::clone(spans);
+        true
+    }
+
+    /// Returns the storage buffer bound by the actor pass.
+    pub(crate) const fn buffer(&self) -> Option<&Buffer> {
+        self.buffer.as_ref()
+    }
+}
+
+/// Counts the leading spans both snapshots share.
+fn shared_prefix(old: &[ActorRigGeometrySpan], new: &[ActorRigGeometrySpan]) -> usize {
+    old.iter()
+        .zip(new)
+        .take_while(|(old, new)| old == new)
+        .count()
+}
+
 /// Bytes one storage buffer binding of `device` can hold.
 #[must_use]
 pub fn storage_binding_bytes(device: &RenderDevice) -> u64 {
@@ -207,16 +295,15 @@ pub fn storage_binding_bytes(device: &RenderDevice) -> u64 {
 }
 
 /// Grows with headroom, never past what one storage binding of this device holds.
-fn vertex_buffer_capacity(vertices: usize, binding_vertices: usize) -> usize {
-    (vertices + vertices / 4)
-        .min(binding_vertices)
-        .max(vertices)
+fn storage_capacity(elements: usize, binding_elements: usize) -> usize {
+    (elements + elements / 4)
+        .min(binding_elements)
+        .max(elements)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     #[test]
     fn rig_allocation_failure_retains_previous_buffer_and_snapshot() {
@@ -246,9 +333,66 @@ mod tests {
             render_model::MAX_ACTOR_CATALOG_VERTICES,
             binding,
         ] {
-            let capacity = vertex_buffer_capacity(vertices, binding);
+            let capacity = storage_capacity(vertices, binding);
             assert!(capacity >= vertices);
             assert!(capacity <= binding);
+        }
+    }
+
+    /// Consecutive spans of one triangle each.
+    fn spans(count: u32) -> Arc<[ActorRigGeometrySpan]> {
+        (0..count)
+            .map(|index| ActorRigGeometrySpan {
+                first_vertex: index * 3,
+                vertex_count: 3,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn appended_spans_keep_their_buffer_until_the_headroom_runs_out() {
+        let (device, queue) = wgpu::Device::noop(&Default::default());
+        let device = RenderDevice::from(device);
+        let queue = RenderQueue::new(queue);
+        let mut mirror = SpanBuffer::default();
+        assert!(!mirror.sync(&device, &queue, "test spans", &spans(0)));
+        assert!(mirror.sync(&device, &queue, "test spans", &spans(8)));
+        let first = mirror.buffer().unwrap().id();
+        for count in [9, 10] {
+            assert!(mirror.sync(&device, &queue, "test spans", &spans(count)));
+            assert_eq!(mirror.buffer().unwrap().id(), first);
+        }
+        assert!(mirror.sync(&device, &queue, "test spans", &spans(11)));
+        assert_ne!(mirror.buffer().unwrap().id(), first);
+    }
+
+    /// Only the changed tail uploads, and a failed write uploads everything again.
+    #[test]
+    fn appended_spans_upload_only_their_own_bytes() {
+        let (device, queue) = wgpu::Device::noop(&Default::default());
+        let device = RenderDevice::from(device);
+        let queue = RenderQueue::new(queue);
+        let mut mirror = SpanBuffer::default();
+        assert!(mirror.sync(&device, &queue, "test spans", &spans(8)));
+        let stride = std::mem::size_of::<ActorRigGeometrySpan>() as u64;
+        let uploaded = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        for (count, fail, expected) in [
+            (9, false, vec![stride]),
+            (9, false, vec![]),
+            (10, true, vec![stride]),
+            (10, false, vec![10 * stride]),
+        ] {
+            let observed = std::rc::Rc::clone(&uploaded);
+            let hook = crate::gpu_allocation::inject(move |_, bytes| {
+                observed.borrow_mut().push(bytes);
+                fail
+            });
+            assert_eq!(
+                mirror.sync(&device, &queue, "test spans", &spans(count)),
+                !fail
+            );
+            drop(hook);
+            assert_eq!(uploaded.take(), expected, "{count} spans");
         }
     }
 

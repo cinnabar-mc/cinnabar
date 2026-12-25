@@ -10,6 +10,7 @@ use protocol::{
     CameraShakeEvent, CameraShakeType, CameraSpline,
 };
 use semantic_input::PerspectiveMode;
+use session_scope::SessionScoped;
 
 use super::{
     fade::FadeState,
@@ -200,8 +201,19 @@ pub struct ServerCameraView {
     skips: ServerCameraSkips,
     last_sequence: u64,
     seen_resets: u64,
-    session_generation: Option<u64>,
     camera_reanchor_epoch: u64,
+}
+
+impl SessionScoped for ServerCameraView {
+    /// Counters and the reanchor epoch keep rising, so consumers see the server's camera go.
+    fn next_session(&mut self) -> Self {
+        Self {
+            skips: self.skips,
+            seen_resets: self.seen_resets,
+            camera_reanchor_epoch: self.camera_reanchor_epoch.wrapping_add(1),
+            ..Self::default()
+        }
+    }
 }
 
 impl ServerCameraView {
@@ -220,22 +232,6 @@ impl ServerCameraView {
         self.camera_reanchor_epoch
     }
 
-    /// Binds the first session and drops all server-owned state when a new session replaces it.
-    pub fn observe_session(&mut self, session_generation: u64) {
-        if self
-            .session_generation
-            .is_some_and(|previous| previous != session_generation)
-        {
-            *self = Self {
-                skips: self.skips,
-                seen_resets: self.seen_resets,
-                camera_reanchor_epoch: self.camera_reanchor_epoch.wrapping_add(1),
-                ..Self::default()
-            };
-        }
-        self.session_generation = Some(session_generation);
-    }
-
     /// Restarts sequence tracking and restores the player camera after an instruction reset.
     pub fn observe_resets(&mut self, resets: u64) {
         if resets != self.seen_resets {
@@ -252,7 +248,6 @@ impl ServerCameraView {
             overrides: vec![PresetOverrides::default(); self.presets.len()],
             skips: self.skips,
             seen_resets: self.seen_resets,
-            session_generation: self.session_generation,
             camera_reanchor_epoch: self.camera_reanchor_epoch.wrapping_add(1),
             ..Self::default()
         };
@@ -313,7 +308,7 @@ impl ServerCameraView {
     pub fn collision_safe_pose(
         &self,
         context: &ViewContext<'_>,
-        pose: Transform,
+        mut pose: Transform,
         world: &impl sim::CollisionWorld,
     ) -> Transform {
         let Some(PoseBlend {
@@ -362,7 +357,10 @@ impl ServerCameraView {
             + Quat::from_rotation_y(offset_yaw) * entity_offset
             + right * view_offset.x
             + Vec3::Y * view_offset.y;
-        super::super::rig::sweep_boom(pivot, pose, world)
+        if let Some(boom) = super::super::rig::sweep_boom(pivot, pose.translation - pivot, world) {
+            pose.translation = pivot + boom;
+        }
+        pose
     }
 
     /// Fade overlay as `(rgb, alpha)` while a fade is running.

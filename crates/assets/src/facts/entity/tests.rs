@@ -35,6 +35,7 @@ fn facts_migration_unique_native_classes_resolve_their_asset_identity() {
         (NativeEntityClass::Tnt, "minecraft:tnt"),
         (NativeEntityClass::Sheep, "minecraft:sheep"),
         (NativeEntityClass::Shulker, "minecraft:shulker"),
+        (NativeEntityClass::HappyGhast, "minecraft:happy_ghast"),
         (
             NativeEntityClass::FireworksRocket,
             "minecraft:fireworks_rocket",

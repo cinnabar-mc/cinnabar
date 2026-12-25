@@ -105,7 +105,7 @@ slow vertical inputs as `WantDownSlow`/`WantUpSlow`. Keyboard jump or raw ascend
 sets processed up, and keyboard sneak or raw descend sets processed down. Those
 processed controls are sent as `WantUp`/`WantDown`, wire ordinals 16/17. The
 extra raw-input acceleration lanes in the vertical controller correspond to the
-distinct slow controls, which Cinnabar does not emit.
+distinct slow controls.
 
 The server derives processed up/down directly from `WantUp`/`WantDown`. It reads
 raw `Ascend`/`Descend` and `JumpDown`/`SneakDown` separately; those raw flags do

@@ -64,6 +64,7 @@ impl Plugin for EntityShadowRenderPlugin {
     fn build(&self, app: &mut App) {
         crate::upload_staging::install(app);
         crate::pipeline_warmup::register::<EntityShadowGpu>(app);
+        crate::world_projection::install_shader(app);
         load_internal_asset!(
             app,
             SHADER,

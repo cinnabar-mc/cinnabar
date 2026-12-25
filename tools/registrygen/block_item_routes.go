@@ -146,3 +146,23 @@ func registeredBlockRuntimeID(registry world.BlockRegistry, block world.Block) (
 	}()
 	return registry.BlockRuntimeID(block), true
 }
+
+func readBREG1003IdentitiesForProtocol(data []byte, expectedProtocol uint32) ([]bregLightIdentity, error) {
+	_, records, err := decodeBREGRecords(data, expectedProtocol)
+	if err != nil {
+		return nil, err
+	}
+	identities := make([]bregLightIdentity, len(records))
+	for index, record := range records {
+		identities[index] = bregLightIdentity{
+			SequentialID: record.SequentialID, NetworkHash: record.NetworkHash,
+			Name: record.Name, StateJSON: record.StateJSON,
+		}
+	}
+	return identities, nil
+}
+
+func slicesContainsKey[V any](values map[string]V, key string) bool {
+	_, ok := values[key]
+	return ok
+}

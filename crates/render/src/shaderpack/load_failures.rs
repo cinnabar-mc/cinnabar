@@ -1,6 +1,6 @@
 //! Delivers render-world admission failures to the pack picker and native fallback.
 
-use super::{loader::PackGpu, plugin::LoadedShaderPack};
+use super::{load_driver::Loader, loader::PackGpu, plugin::LoadedShaderPack};
 use bevy::prelude::*;
 use render_scene::shaderpack::ShaderPackStatus;
 use std::sync::{
@@ -54,11 +54,13 @@ impl ViewFailures {
 pub(super) fn receive_view_failures(
     failures: Res<ViewFailures>,
     mut loaded: ResMut<LoadedShaderPack>,
+    mut loader: ResMut<Loader>,
     mut status: ResMut<ShaderPackStatus>,
 ) {
     let Some((failed, reason)) = failures.take() else {
         return;
     };
+    loader.evict(&failed);
     if loaded
         .0
         .as_ref()
@@ -80,6 +82,7 @@ mod tests {
     fn failed_view_admission_reaches_the_picker_and_releases_the_pack() {
         let mut world = super::super::plugin::native_tests::ready_world();
         world.init_resource::<ViewFailures>();
+        world.init_resource::<Loader>();
         world.insert_resource(ShaderPackStatus::Ready("fixture".into()));
         let pack = world
             .resource::<LoadedShaderPack>()
@@ -101,6 +104,7 @@ mod tests {
     fn late_view_failures_are_drained_after_off_or_a_replacement() {
         let mut world = super::super::plugin::native_tests::ready_world();
         world.init_resource::<ViewFailures>();
+        world.init_resource::<Loader>();
         let first = world
             .resource::<LoadedShaderPack>()
             .0

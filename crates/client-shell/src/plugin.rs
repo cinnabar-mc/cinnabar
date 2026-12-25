@@ -32,6 +32,7 @@ impl Plugin for ClientShellPlugin {
                     menu::drive_window_ime,
                     fullscreen::apply_runtime_fullscreen_setting,
                     settings_runtime::gui_scale::apply_gui_scale_setting,
+                    settings_runtime::sync_render_resolution,
                     menu::persist_video_settings,
                 )
                     .chain()

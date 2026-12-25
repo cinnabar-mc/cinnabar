@@ -10,7 +10,7 @@ pub(super) struct State {
 
 impl MenuRuntime {
     pub(super) fn shader_catalog_view(&self) -> View {
-        let mut view = self.shader_catalog.view;
+        let mut view = self.renderer.shader_catalog.view;
         if self.shader_preview().is_none() {
             view.preview = None;
         }
@@ -22,7 +22,7 @@ impl MenuRuntime {
             return;
         }
         let over_world = self.over_world();
-        let state = &mut self.shader_catalog;
+        let state = &mut self.renderer.shader_catalog;
         let previous_page = state.view.page;
         let was_comparing = state.view.preview.is_some();
         match action {
@@ -35,24 +35,25 @@ impl MenuRuntime {
                 launcher_host::desktop::open_url(&pack.pack().page(gallery));
             }
             Action::Install(pack)
-                if self.shader_pack_import == PackImport::Idle
+                if self.renderer.shader_pack_import == PackImport::Idle
                     && pack.pack().release.is_some_and(|release| {
                         !self
+                            .renderer
                             .shader_packs
                             .iter()
                             .any(|name| name == release.filename)
                     }) =>
             {
-                self.shader_pack_import = PackImport::Running;
+                self.renderer.shader_pack_import = PackImport::Running;
                 state.view.installing = Some(pack);
                 state.install_request = Some(pack);
             }
             Action::Compare(index, revision)
-                if revision == self.shader_packs_revision
+                if revision == self.renderer.shader_packs_revision
                     && state.view.device != Device::Blocked
-                    && self.shader_pack_import == PackImport::Idle
-                    && self.shader_pack_removing.is_none()
-                    && self.shader_packs.get(usize::from(index)).is_some()
+                    && self.renderer.shader_pack_import == PackImport::Idle
+                    && self.renderer.shader_pack_removing.is_none()
+                    && self.renderer.shader_packs.get(usize::from(index)).is_some()
                     && over_world =>
             {
                 state.view.preview = Some(Preview {
@@ -74,42 +75,42 @@ impl MenuRuntime {
             _ => return,
         }
         if previous_page != state.view.page || was_comparing != state.view.preview.is_some() {
-            self.focused = 0;
+            self.nav.focused = 0;
         }
     }
 
     /// Consumes the fixed catalog entry authorized by an explicit install press.
     pub fn take_shader_catalog_install(&mut self) -> Option<PackId> {
-        self.shader_catalog.install_request.take()
+        self.renderer.shader_catalog.install_request.take()
     }
 
     /// Releases the shared picker/install gate when a catalog installation finishes.
     pub fn finish_shader_catalog_install(&mut self) {
         self.finish_shader_pack_import();
-        self.shader_catalog.view.installing = None;
+        self.renderer.shader_catalog.view.installing = None;
     }
 
     /// Reports the renderer's baseline capability for the current GPU.
     pub fn sync_shader_catalog_device(&mut self, device: Device) {
-        self.shader_catalog.view.device = device;
+        self.renderer.shader_catalog.view.device = device;
     }
 
     /// Resolves the transient comparison choice against the current library and screen.
     pub fn shader_preview(&self) -> Option<(&str, Preview)> {
-        let preview = self.shader_catalog.view.preview?;
+        let preview = self.renderer.shader_catalog.view.preview?;
         if !self.takes_shader_pack_drops()
             || !self.over_world()
-            || preview.revision != self.shader_packs_revision
+            || preview.revision != self.renderer.shader_packs_revision
         {
             return None;
         }
-        let name = self.shader_packs.get(usize::from(preview.index))?;
+        let name = self.renderer.shader_packs.get(usize::from(preview.index))?;
         Some((name, preview))
     }
 
     /// Publishes the feedback associated with the current comparison request.
     pub fn sync_shader_preview_load(&mut self, load: PreviewLoad) {
-        if let Some(preview) = self.shader_catalog.view.preview.as_mut() {
+        if let Some(preview) = self.renderer.shader_catalog.view.preview.as_mut() {
             preview.load = load;
         }
     }
@@ -119,7 +120,7 @@ impl MenuRuntime {
         if !self.takes_shader_pack_drops() || self.shader_options_view().is_some() {
             return false;
         }
-        let view = &mut self.shader_catalog.view;
+        let view = &mut self.renderer.shader_catalog.view;
         if view.preview.take().is_some() {
             return true;
         }
@@ -133,7 +134,7 @@ impl MenuRuntime {
 
     /// Clears comparison state when the Settings route disappears.
     pub(super) fn clear_shader_preview(&mut self) {
-        self.shader_catalog.view.preview = None;
+        self.renderer.shader_catalog.view.preview = None;
     }
 }
 
@@ -156,7 +157,7 @@ mod tests {
         let after = MenuAction::ShaderCatalog(Action::ShowShader(true));
         let done = MenuAction::ShaderCatalog(Action::EndCompare);
         menu.refresh_settings_focus([before, after, done]);
-        menu.focused = 1;
+        menu.nav.focused = 1;
         menu.activate_focused();
         assert!(menu.view().shader_catalog.preview.unwrap().after);
         assert_eq!(menu.view().focused_action, Some(after));

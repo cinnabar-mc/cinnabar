@@ -109,9 +109,6 @@ pub(crate) struct State {
     camera_writes: u32,
     pending_camera: Option<CameraDelta>,
     camera_delta: Option<CameraDelta>,
-    packet_delay_ms: u32,
-    pending_packet_delay: Option<u32>,
-    packet_delay_writes: u32,
     /// Client facts delivered before this frame's callback and dropped after it.
     gameplay_facts: crate::GameplayFacts,
     controls: controls::ControlState,
@@ -167,9 +164,6 @@ impl State {
             camera_writes: 0,
             pending_camera: None,
             camera_delta: None,
-            packet_delay_ms: 0,
-            pending_packet_delay: None,
-            packet_delay_writes: 0,
             gameplay_facts: Default::default(),
             controls: controls::ControlState::new(settings),
             world: gameplay::WorldState::default(),
@@ -351,8 +345,6 @@ impl Instance {
         state.motion.begin_frame();
         state.pending_camera = None;
         state.camera_delta = None;
-        state.pending_packet_delay = None;
-        state.packet_delay_writes = 0;
         state.environment.begin_frame();
         state.controls.begin_frame();
         state.render.begin_frame();
@@ -673,8 +665,6 @@ impl Instance {
         state.world = gameplay::WorldState::default();
         state.camera_policy = camera::CameraPolicy::default();
         state.item_use_policy = item_use::ItemUsePolicy::default();
-        state.packet_delay_ms = 0;
-        state.pending_packet_delay = None;
         state.gameplay_facts = Default::default();
         state.pending_screens = None;
         state.screens = ModScreens::default();
@@ -774,9 +764,6 @@ impl Instance {
             .filter(|_| !blocked)
     }
 
-    pub(super) fn packet_delay_ms(&self) -> u32 {
-        self.store.data().packet_delay_ms
-    }
     pub(super) fn fullbright(&self) -> bool {
         self.store.data().environment.fullbright
     }
@@ -930,8 +917,8 @@ impl Instance {
         self.last_fuel
     }
 
-    /// Returns the granted complete movement input from the last callback completed in its frame.
-    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Returns the granted movement override from the last callback completed in its frame.
+    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.store
             .data()
             .world
@@ -968,6 +955,12 @@ impl Instance {
     /// report.
     pub(super) fn set_food_catalog(&mut self, food: Option<Arc<assets::RuntimeEquipmentCatalog>>) {
         self.store.data_mut().facts.set_food(food);
+    }
+
+    /// Installs the effects `facts.read-invisible-effects` reports. A suspended callback keeps the
+    /// list it started with, and the next one reads the new list.
+    pub(super) fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.store.data_mut().facts.set_invisible_effects(effects);
     }
 
     /// The installation's food table, which a replacement instance inherits.

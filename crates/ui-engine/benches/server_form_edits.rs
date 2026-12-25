@@ -1,5 +1,6 @@
-//! Main-thread cost of opening a server form and of each value edit made in it, over the local
-//! vanilla templates alone and under a server pack with title-selected layouts.
+//! Main-thread cost of opening a server form, of each value edit made in it, of scrolling a
+//! long one and of each frame of a size animation, over the local vanilla templates alone and
+//! under server packs with title-selected layouts or a growing control.
 #![expect(
     clippy::print_stdout,
     reason = "reports each edit's allocations and time"
@@ -20,6 +21,7 @@ use ui_engine::{
         FormEngine,
         screen::{PaintFrame, ScreenRegistry},
     },
+    frame::EngineFrame,
     sources::{ImageWork, RemoteImage, RemoteSource},
     test_support::fixture_font,
     text_metrics::TextMetrics,
@@ -30,6 +32,12 @@ static ALLOCATOR: test_alloc::CountingAllocator = test_alloc::CountingAllocator;
 
 const EDITS: usize = 32;
 const PACK_LAYOUTS: usize = 12;
+/// Copies of the settings elements in the scrolled form.
+const SCROLL_REPEATS: usize = 8;
+/// Virtual pixels each scroll step moves.
+const SCROLL_STEP: f64 = 6.0;
+/// How long a pack's size animation runs.
+const GROW_SECONDS: f64 = 1.0;
 
 struct Offline;
 impl RemoteSource for Offline {
@@ -84,6 +92,57 @@ fn title_selected_pack() -> Vec<(String, Vec<u8>)> {
             "control_ids": {
                 "long_form": "@server_form.long_form",
                 "custom_form": "@server_form.pack_custom_form"
+            }
+        }
+    });
+    vec![("ui/server_form.json".into(), file.to_string().into_bytes())]
+}
+
+/// A pack that grows the control `case` names: a small button beside the form (`grow_leaf`,
+/// `grow_fitted`, `settled_scroll`), the first item of its scrolled stack or the whole dialog.
+fn growing_pack(case: &str) -> Vec<(String, Vec<u8>)> {
+    let grow = |from: [u32; 2], to: [u32; 2]| json!({"anim_type": "size", "from": from, "to": to, "duration": GROW_SECONDS});
+    let (screen, grow) = match case {
+        "grow_page" => (
+            json!({"form@server_form.custom_form": {"size": "@server_form.grow"}}),
+            grow([112, 100], [225, 200]),
+        ),
+        "grow_stack_item" => (
+            json!({"form@server_form.custom_form": {"$child_control": "server_form.grow_panel"}}),
+            grow([20, 4], [20, 40]),
+        ),
+        _ => (
+            json!({"form@server_form.custom_form": {}}),
+            grow([4, 4], [24, 24]),
+        ),
+    };
+    let mut controls = vec![screen];
+    if !matches!(case, "grow_page" | "grow_stack_item") {
+        controls.push(json!({"leaf": {
+            "type": "button", "size": "@server_form.grow",
+            "anchor_from": "top_left", "anchor_to": "top_left",
+            "controls": [{"fill": {"type": "image", "color": [1, 1, 1]}}]
+        }}));
+    }
+    let file = json!({
+        "namespace": "server_form",
+        "grow": grow,
+        "grow_panel@server_form.custom_form_panel": {
+            "$scrolling_content": "server_form.grow_content"
+        },
+        "grow_content": {
+            "type": "stack_panel", "size": ["100% - 4px", "100%c"], "orientation": "vertical",
+            "anchor_from": "top_left", "anchor_to": "top_left",
+            "controls": [
+                {"first": {"type": "panel", "size": "@server_form.grow"}},
+                {"generated_form@server_form.generated_contents": {}}
+            ]
+        },
+        "grow_screen": {"type": "panel", "size": ["100%", "100%"], "controls": controls},
+        "main_screen_content/server_form_factory": {
+            "control_ids": {
+                "long_form": "@server_form.long_form",
+                "custom_form": "@server_form.grow_screen"
             }
         }
     });
@@ -176,8 +235,25 @@ fn apply(form: &mut CustomForm, edit: &str, step: usize) {
 
 /// The measured frame, kept out of line so an instruction profiler can select it.
 #[inline(never)]
-fn measured_render(engine: &mut FormEngine, model: &FormModel, frame: &mut PaintFrame<'_>) {
-    black_box(engine.render(model, &ViewState::default(), frame).unwrap()).expect("form draws");
+fn measured_render(
+    engine: &mut FormEngine,
+    model: &FormModel,
+    view: &ViewState,
+    frame: &mut PaintFrame<'_>,
+) -> EngineFrame {
+    black_box(engine.render(model, view, frame).unwrap()).expect("form draws")
+}
+
+/// The key and range of the frame's longest scroll view.
+fn longest_scroll(frame: &EngineFrame) -> (String, f64) {
+    frame
+        .report
+        .scrolls
+        .iter()
+        .map(|(key, metrics)| (key.clone(), metrics.max_offset()))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .filter(|(_, range)| *range > 0.0)
+        .expect("the long form scrolls")
 }
 
 fn run(name: &str, edit: &str, engine: &mut FormEngine) {
@@ -185,38 +261,65 @@ fn run(name: &str, edit: &str, engine: &mut FormEngine) {
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), None);
     let mut layouts = TextLayoutCache::new(256, 4 * 1024 * 1024);
     let mut nodes = Vec::new();
-    let mut paint = |engine: &mut FormEngine, model: &FormModel, measured: bool| {
-        nodes.clear();
-        let mut frame = PaintFrame {
-            layouts: &mut layouts,
-            font: &font,
-            metrics,
-            solid_page: 0,
-            safe_area: SafeArea::ZERO,
-            content: [1280.0, 720.0],
-            translate: &|_| None,
-            language: [0; 3],
-            now: 0.0,
-            nodes: &mut nodes,
-            next: &mut 1,
-            renderers: &mut [],
+    let mut paint =
+        |engine: &mut FormEngine, model: &FormModel, view: &ViewState, now: f64, measured: bool| {
+            nodes.clear();
+            let mut frame = PaintFrame {
+                layouts: &mut layouts,
+                font: &font,
+                metrics,
+                solid_page: 0,
+                safe_area: SafeArea::ZERO,
+                content: [1280.0, 720.0],
+                translate: &|_| None,
+                language: [0; 3],
+                now,
+                nodes: &mut nodes,
+                next: &mut 1,
+                renderers: &mut [],
+            };
+            let drawn = if measured {
+                measured_render(engine, model, view, &mut frame)
+            } else {
+                engine
+                    .render(model, view, &mut frame)
+                    .unwrap()
+                    .expect("form draws")
+            };
+            engine.animator().end_frame();
+            drawn
         };
-        if measured {
-            measured_render(engine, model, &mut frame);
-        } else {
-            engine
-                .render(model, &ViewState::default(), &mut frame)
-                .unwrap()
-                .expect("form draws");
-        }
-        engine.animator().end_frame();
-    };
     let mut form = settings_form();
+    let (grows, scrolls) = (
+        edit.starts_with("grow_"),
+        matches!(edit, "scroll" | "settled_scroll"),
+    );
+    if grows || edit == "settled_scroll" {
+        // A dropdown's short list hides its bar, which alone keeps a frame from being spliced.
+        form.elements
+            .retain(|element| !matches!(element, CustomElement::Dropdown { .. }));
+    }
+    if edit == "grow_fitted" {
+        form.elements.truncate(1);
+    } else if grows || scrolls {
+        form.elements = vec![form.elements; SCROLL_REPEATS].concat();
+    }
+    let now = |step: usize| match edit {
+        _ if grows => step as f64 * GROW_SECONDS / (EDITS + 2) as f64,
+        "settled_scroll" if step > 0 => 2.0 * GROW_SECONDS,
+        _ => 0.0,
+    };
+    let mut view = ViewState::default();
+    let mut scrolled = None;
+    let mut first = Vec::new();
     let catalog = Arc::clone(engine.catalog());
     engine.install_pack_catalog(Arc::clone(&catalog), None);
     for step in 0..2 {
         apply(&mut form, edit, step);
-        paint(engine, &FormModel::Custom(form.clone()), false);
+        let model = FormModel::Custom(form.clone());
+        let drawn = paint(engine, &model, &view, now(step), false);
+        scrolled = scrolls.then(|| longest_scroll(&drawn));
+        first = drawn.hits.to_vec();
     }
     let (mut elapsed, mut allocations) = (Duration::ZERO, 0);
     for step in 2..2 + EDITS {
@@ -224,12 +327,20 @@ fn run(name: &str, edit: &str, engine: &mut FormEngine) {
             engine.install_pack_catalog(Arc::clone(&catalog), None);
         }
         apply(&mut form, edit, step);
+        if let Some((key, range)) = &scrolled {
+            let offset = step as f64 * SCROLL_STEP % range;
+            view.scroll.insert(key.clone(), offset);
+        }
         let model = FormModel::Custom(form.clone());
         let before = test_alloc::thread_allocations();
         let started = Instant::now();
-        paint(engine, &model, true);
+        let drawn = paint(engine, &model, &view, now(step), true);
         elapsed += started.elapsed();
         allocations += test_alloc::thread_allocations() - before;
+        assert!(
+            !grows || *drawn.hits != *first,
+            "{edit} must move something each frame"
+        );
     }
     println!(
         "{name}/{edit}: {} allocations and {:.1} us per frame",
@@ -251,13 +362,28 @@ fn main() {
         ("server_pack", vec![title_selected_pack()]),
     ] {
         engine.set_server_pack(&layers);
-        for edit in ["slider", "keystroke", "toggle", "open"] {
+        for edit in ["slider", "keystroke", "toggle", "open", "scroll"] {
             if filter
                 .as_ref()
                 .is_none_or(|filter| format!("{name}/{edit}").contains(filter))
             {
                 run(name, edit, &mut engine);
             }
+        }
+    }
+    for edit in [
+        "grow_leaf",
+        "grow_stack_item",
+        "grow_page",
+        "grow_fitted",
+        "settled_scroll",
+    ] {
+        if filter
+            .as_ref()
+            .is_none_or(|filter| format!("growing_pack/{edit}").contains(filter))
+        {
+            engine.set_server_pack(&[growing_pack(edit)]);
+            run("growing_pack", edit, &mut engine);
         }
     }
 }

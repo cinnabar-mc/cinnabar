@@ -3,6 +3,7 @@ use crate::local_player::resolve_camera_pose;
 use bevy::prelude::*;
 use client_state::ClientFrameSet;
 use client_state::RuntimeSettings;
+use session_scope::SessionScopeExt;
 use {
     crate::semantic_controls::{
         PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
@@ -16,6 +17,8 @@ use client_presentation::camera::{
 use client_presentation::camera::{antialiasing, motion_blur, overlay_publish};
 pub(crate) mod aim_assist;
 pub(crate) mod aim_highlight;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod dynamic_resolution;
 mod facts;
 mod focus;
 pub(crate) mod freeform_pick;
@@ -60,7 +63,7 @@ impl Plugin for FlyCameraPlugin {
             auto_fly: self.auto_fly,
             capture_on_start: self.capture_on_start,
         })
-        .init_resource::<client_presentation::aim_assist::ServerAimAssist>()
+        .init_session_resource::<client_presentation::aim_assist::ServerAimAssist>()
         .init_resource::<client_presentation::aim_assist::AimAssistFrame>()
         .init_resource::<SemanticInputRuntime>()
         .init_resource::<SemanticInputSnapshot>()
@@ -68,7 +71,7 @@ impl Plugin for FlyCameraPlugin {
         .init_resource::<client_state::GameplayScreenControls>()
         .init_resource::<PendingDeviceFrame>()
         .init_resource::<SemanticRouteState>()
-        .init_resource::<SemanticTouchTargets>()
+        .init_session_resource::<SemanticTouchTargets>()
         .init_resource::<freeform_pick::FreeformPickPoint>()
         .init_resource::<RuntimeSettings>()
         .init_resource::<client_presentation::camera::SpectatorCamera>()
@@ -168,13 +171,13 @@ mod tests;
 /// Publishes the connected world's camera facts: whether the local player is dead, for the
 /// death view, and whether the server denies Freelook. Both clear when there is no connection.
 fn publish_server_camera_facts(
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
     mut death: ResMut<client_presentation::camera::LocalPlayerDeath>,
     mut settings: ResMut<client_presentation::camera::CameraSettingsAuthority>,
 ) {
     let authority = world
         .as_deref()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| (stream.authority(), stream.local_player_runtime_id()));
     let dead = authority
         .and_then(|(authority, local_player)| authority.actor(local_player))

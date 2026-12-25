@@ -15,6 +15,7 @@
     <application
         android:label="@PRODUCT_NAME@"
         android:icon="@mipmap/ic_launcher"
+        android:appCategory="game"
         android:hasCode="true"
         android:allowBackup="false"
         android:extractNativeLibs="true"

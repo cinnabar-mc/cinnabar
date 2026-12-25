@@ -2,11 +2,7 @@ use super::*;
 use crate::{
     modding::{begin_mod_frame, mod_frame_start, packet_render, packets::PacketMods, registration},
     movement::teleport_ack_wiring_tests::{authorized_ticker, wiring_app},
-    runtime::{
-        network::receive_network_events,
-        telemetry::bedrock_camera_rotation,
-        world::{ClientWorld, reconcile_world_stream_before_physics},
-    },
+    runtime::{network::receive_network_events, world::reconcile_world_stream_before_physics},
 };
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit, MouseWheel},
@@ -18,6 +14,7 @@ use client_presentation::local_player::LocalViewPose;
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use mod_host::{ModGrants, ModHost, packet_mod::CompiledPacketMod};
 use protocol::WorldEvent;
+use session_world::{ClientWorld, bedrock_camera_rotation};
 use std::sync::Arc;
 
 fn stream() -> chunk_pipeline::WorldStream {
@@ -72,8 +69,7 @@ fn denial(revision: u64, mods: &[&str]) -> WorldEvent {
 fn send(app: &mut App, sequence: u64, mods: &[&str]) {
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(sequence, denial(sequence, mods))
         .unwrap();
@@ -98,17 +94,14 @@ fn the_frame_applies_the_connections_policy_before_any_callback() {
         registration::HostMetadata::environment(1),
     );
     let mut app = App::new();
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    })
-    .insert_resource(runtime)
-    .insert_resource(ModInteraction {
-        block_breaks: vec![[1, 2, 3]],
-        ..Default::default()
-    })
-    .init_resource::<packet_render::Drawing>()
-    .add_systems(Update, begin_mod_frame);
+    app.insert_resource(ClientWorld::with_stream(stream))
+        .insert_resource(runtime)
+        .insert_resource(ModInteraction {
+            block_breaks: vec![[1, 2, 3]],
+            ..Default::default()
+        })
+        .init_resource::<packet_render::Drawing>()
+        .add_systems(Update, begin_mod_frame);
     app.update();
     assert_eq!(active(&app), [true, true]);
     assert_eq!(
@@ -133,7 +126,7 @@ fn the_frame_applies_the_connections_policy_before_any_callback() {
     send(&mut app, 3, &["example.a", "example.b"]);
     app.update();
     assert_eq!(active(&app), [false, false]);
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     let hosts = &app.world().resource::<ModRuntime>().hosts;
     for index in 0..2 {
@@ -153,7 +146,7 @@ fn commit_ingress(mut ingress: ResMut<Ingress>, mut world: ResMut<ClientWorld>) 
     let events = std::mem::take(&mut ingress.events);
     for event in events {
         ingress.committed += 1;
-        let stream = world.stream.as_mut().unwrap();
+        let stream = world.stream_mut().unwrap();
         stream.submit(ingress.committed, event).unwrap();
     }
 }
@@ -168,7 +161,7 @@ fn ingress_app() -> (App, u64) {
         .init_resource::<packet_render::Drawing>()
         .init_resource::<ButtonInput<KeyCode>>()
         .insert_resource(client_shell::ui_resources::UiPresentationResource(
-            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
+            Box::new(UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap()),
         ))
         .add_systems(
             Update,
@@ -181,7 +174,7 @@ fn ingress_app() -> (App, u64) {
             ),
         );
     let world = app.world().resource::<ClientWorld>();
-    let connection = world.stream.as_ref().unwrap().authority();
+    let connection = world.stream().unwrap().authority();
     let connection = connection.actor_session_id();
     (app, connection)
 }

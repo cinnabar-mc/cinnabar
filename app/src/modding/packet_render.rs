@@ -146,6 +146,10 @@ impl Drawing {
             .as_ref()
             .is_some_and(|scene| !scene.entities.is_empty())
     }
+    /// Whether the scene selects actors it is allowed to outline, including translated coverage.
+    pub(super) fn outlines_actors(&self) -> bool {
+        self.needs_targets() && self.session.permissions.entity_highlight
+    }
     /// Reconciles actor identity and vertex admission through the shared mask owner.
     pub(super) fn targets(&mut self, targets: Vec<(mod_api::drawing::MaskEntity, u64)>) {
         self.highlights.targets(targets);
@@ -400,8 +404,8 @@ pub(super) fn session(gameplay: &super::gameplay::GameplayContext<'_>) -> Drawin
     let Some(stream) = gameplay
         .world
         .as_ref()
-        .filter(|world| !world.dimension_transfer.active())
-        .and_then(|world| world.stream.as_ref())
+        .filter(|world| !world.dimension_transfer_active())
+        .and_then(|world| world.stream())
     else {
         return DrawingSession::default();
     };

@@ -59,6 +59,19 @@ fn ambience_prefix(
     Some(own.unwrap_or_else(|| fallback.to_owned()))
 }
 
+/// Whether the eye's block holds water, alone or around seagrass, kelp or another waterlogged
+/// block. Unloaded blocks count as dry.
+fn eye_in_water(
+    world: &PaletteWorld<'_>,
+    registry: &sim::CollisionRegistry,
+    eye: bevy::prelude::Vec3,
+) -> bool {
+    let block = eye.to_array().map(|axis| axis.floor() as i32);
+    world
+        .liquid_runtime_id(block)
+        .is_ok_and(|id| is_water(registry, id))
+}
+
 /// Advances environmental loops and music from current world and player observations.
 #[allow(clippy::too_many_arguments)]
 pub fn drive_ambience(
@@ -83,22 +96,14 @@ pub fn drive_ambience(
 
     let underwater = match (stream, collisions) {
         (Some(stream), Some(collisions)) => {
-            let mode = stream.network_id_mode();
+            let registry = collisions.registry(stream.network_id_mode());
             let palette = PaletteWorld::new(
                 stream.collision_store(),
-                collisions.registry(mode),
+                registry,
                 stream.current_dimension(),
                 Default::default(),
             );
-            let block = [
-                eye.x.floor() as i32,
-                eye.y.floor() as i32,
-                eye.z.floor() as i32,
-            ];
-            palette
-                .primary_runtime_id(block)
-                .ok()
-                .is_some_and(|id| is_water(collisions.registry(mode), id))
+            eye_in_water(&palette, registry, eye)
         }
         _ => false,
     };
@@ -162,4 +167,81 @@ pub fn drive_ambience(
 
     let key = music_key(stream.is_some(), dimension, creative, credits_active);
     super::super::music::drive_music(&mut engine, &mut state.music, key, dt);
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::Vec3;
+    use sim::{BlockPhysicsFlags, CollisionRegistry, PaletteWorld, SurfaceResponse};
+    use world::{BlockUpdate, ChunkKey, ChunkStore, SubChunkKey};
+
+    const AIR: u32 = 0;
+    const WATER: u32 = 1;
+    /// Seagrass, kelp, coral and sea pickles: plants with no water of their own.
+    const PLANT: u32 = 2;
+    const BUBBLES: u32 = 3;
+
+    /// Swimming through waterlogged plants or a bubble column must not cut the underwater loop
+    /// or sound like leaving the water.
+    #[test]
+    fn plants_and_bubble_columns_in_water_keep_the_eye_underwater() {
+        let mut registry = CollisionRegistry::new();
+        for (id, height, flags, response) in [
+            (AIR, 0.0, BlockPhysicsFlags::PASSABLE, SurfaceResponse::None),
+            (
+                WATER,
+                8.0 / 9.0,
+                BlockPhysicsFlags::WATER,
+                SurfaceResponse::None,
+            ),
+            (
+                PLANT,
+                0.0,
+                BlockPhysicsFlags::PASSABLE,
+                SurfaceResponse::None,
+            ),
+            (
+                BUBBLES,
+                1.0,
+                BlockPhysicsFlags::WATER,
+                SurfaceResponse::BubbleUp,
+            ),
+        ] {
+            registry
+                .register_physics(id, [], 0.6, 1.0, 1.0, height, flags, response)
+                .unwrap();
+        }
+        let mut store = ChunkStore::new();
+        store.mark_chunk_loaded(ChunkKey::new(0, 0, 0)).unwrap();
+        let cells = [
+            (WATER, AIR, true),
+            (PLANT, WATER, true),
+            (BUBBLES, WATER, true),
+            (PLANT, AIR, false),
+            (AIR, AIR, false),
+        ];
+        for (x, (primary, extra, _)) in (0..).zip(cells) {
+            for (layer, id) in [(0, primary), (1, extra)] {
+                store
+                    .update_block(
+                        SubChunkKey::new(0, 0, 0, 0),
+                        BlockUpdate::new(x, 4, 0, layer, id),
+                        AIR,
+                    )
+                    .unwrap();
+            }
+        }
+        let world = PaletteWorld::new(&store, &registry, 0, Default::default());
+        for (x, (primary, extra, underwater)) in (0_u8..).zip(cells) {
+            assert_eq!(
+                super::eye_in_water(&world, &registry, Vec3::new(f32::from(x) + 0.5, 4.5, 0.5)),
+                underwater,
+                "layers {primary}/{extra}"
+            );
+        }
+        assert!(
+            !super::eye_in_water(&world, &registry, Vec3::new(40.5, 4.5, 0.5)),
+            "unloaded"
+        );
+    }
 }

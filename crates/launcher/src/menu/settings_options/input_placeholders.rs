@@ -304,7 +304,7 @@ mod tests {
             named(InputMode::KeyboardMouse),
             Ok(Some("Mouse 1 / Space".to_owned()))
         );
-        assert_eq!(named(InputMode::GamePad), Ok(Some("LT / A".to_owned())));
+        assert_eq!(named(InputMode::GamePad), Ok(Some("RT / A".to_owned())));
     }
 
     #[test]

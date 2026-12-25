@@ -445,6 +445,7 @@ fn assert_controller_entry_effects_survive_deactivation(nested: bool) {
             animations.push(assets::EntityControllerAnimation {
                 target: assets::EntityControllerAnimationTarget::Controller(0),
                 weight: Some(6),
+                alias: None,
             });
             compiled.controller_animations = animations.into();
             compiled.rig_controllers[0].controller = 1;

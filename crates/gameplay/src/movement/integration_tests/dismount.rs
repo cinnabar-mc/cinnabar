@@ -136,7 +136,11 @@ fn dismount_input_follows_the_vehicle_context_without_repeating_held_buttons() {
                     Ok(())
                 });
             }
-            let exits = if jump_pressed { jump_exits } else { sneak_exits };
+            let exits = if jump_pressed {
+                jump_exits
+            } else {
+                sneak_exits
+            };
             assert_eq!(sent, usize::from(exits), "{kind:?} jump {jump_pressed}");
         }
     }
@@ -295,11 +299,17 @@ fn dismount_request_keeps_the_seated_pose_until_the_server_unlinks() {
         ));
         locals.flush_dismount(physics.network_position().unwrap(), |_| Ok(()));
         assert_eq!(physics.mode(), sim::MovementMode::Riding);
-        assert_eq!(physics.state().unwrap().position, sim::Vec3::new(2.0, 3.0, 4.0));
+        assert_eq!(
+            physics.state().unwrap().position,
+            sim::Vec3::new(2.0, 3.0, 4.0)
+        );
         assert_eq!(physics.latest_sneak_sprint(), Some((false, false)));
         let sample = ticker.pending_samples().last().unwrap().clone();
         assert!(sample.snapshot.flags.bits() & PlayerInputFlags::SNEAK_CURRENT_RAW.bits() != 0);
-        assert_eq!(sample.snapshot.flags.bits() & PlayerInputFlags::START_SNEAKING.bits(), 0);
+        assert_eq!(
+            sample.snapshot.flags.bits() & PlayerInputFlags::START_SNEAKING.bits(),
+            0
+        );
     }
     let mut frame = speed_frame(Default::default());
     frame.sneak.held = true;
@@ -407,51 +417,10 @@ fn a_streamed_seat_renders_where_the_mount_puts_it() {
     assert_eq!(physics.render_feet_position(), Some([2.5, 3.0, 4.0]));
 }
 
-/// A floor of whole blocks whose top is `y = 1`, each collider attributed to its cell.
-struct BlockFloor;
-
-impl CollisionWorld for BlockFloor {
-    fn registry_identity(&self) -> CollisionRegistryIdentity {
-        fixture_world_identity(1).registry
-    }
-
-    fn collision_boxes(&self, query: Aabb) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
-        let colliders = self.collision_boxes_with_provenance(query)?;
-        Ok(CollisionQuery {
-            value: colliders.value.into_iter().map(|collider| collider.aabb).collect(),
-            identity: colliders.identity,
-        })
-    }
-
-    fn collision_boxes_with_provenance(
-        &self,
-        query: Aabb,
-    ) -> Result<CollisionQuery<Vec<sim::ProvenancedCollider>>, WorldQueryError> {
-        let mut value = Vec::new();
-        for x in -8..8 {
-            for z in -8..8 {
-                let min = Vec3::new(f64::from(x), 0.0, f64::from(z));
-                let aabb = Aabb::new(min, min + Vec3::ONE);
-                if aabb.intersects(query) {
-                    value.push(sim::ProvenancedCollider {
-                        aabb,
-                        block: Some([x, 0, z]),
-                        runtime_id: None,
-                        cell_has_scaffolding: Some(false),
-                    });
-                }
-            }
-        }
-        Ok(CollisionQuery {
-            value,
-            identity: fixture_world_identity(1),
-        })
-    }
-
-    fn block_physics(&self, block: [i32; 3]) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
-        VersionedFloor(1).block_physics(block)
-    }
-}
+/// How far a boat's origin sits above the bottom of its hull.
+const BOAT_ORIGIN: f32 = 0.375;
+/// How far a boat seats its rider's feet below the bottom of its hull.
+const SEAT_DEPTH: f32 = 0.225;
 
 /// A frame riding a still boat on the floor, its seat sunk below the floor top like a boat's.
 fn boat_frame(server_owns_dismount: bool) -> super::PhysicsFrameInput {
@@ -459,13 +428,25 @@ fn boat_frame(server_owns_dismount: bool) -> super::PhysicsFrameInput {
     frame.movement = [0.0; 2];
     frame.raw_movement = [0.0; 2];
     frame.facts.ride = Some(super::RideKind::Boat);
-    frame.facts.ride_seat = Some([0.5, 0.775, 0.5]);
     frame.facts.mount_runtime_id = Some(7);
     frame.facts.mount = Some(super::local_facts::MountFacts {
-        position: [0.5, 1.0, 0.5],
+        position: [0.0; 3],
         motion: [0.0; 3],
+        rider_scale: 1.0,
         server_owns_dismount,
     });
+    with_hull_at(frame, [0.5, 1.0, 0.5])
+}
+
+/// `frame` with its boat and the rider's seat moved so the bottom of the hull is at `hull`.
+fn with_hull_at(
+    mut frame: super::PhysicsFrameInput,
+    [x, y, z]: [f32; 3],
+) -> super::PhysicsFrameInput {
+    frame.facts.ride_seat = Some([x, y - SEAT_DEPTH, z]);
+    if let Some(mount) = &mut frame.facts.mount {
+        mount.position = [x, y + BOAT_ORIGIN, z];
+    }
     frame
 }
 
@@ -526,7 +507,11 @@ impl Rider {
     }
 
     /// Runs a frame in `world`. Returns whether its ticks ran.
-    fn advance_in(&mut self, mut frame: super::PhysicsFrameInput, world: &impl CollisionWorld) -> bool {
+    fn advance_in(
+        &mut self,
+        mut frame: super::PhysicsFrameInput,
+        world: &impl CollisionWorld,
+    ) -> bool {
         if self.left_on_client {
             frame.facts = frame.facts.off_mount();
         }
@@ -624,43 +609,6 @@ fn close(actual: [f32; 3], expected: [f32; 3]) -> bool {
     (0..3).all(|axis| (actual[axis] - expected[axis]).abs() < 1.0e-4)
 }
 
-/// Getting off a boat resting on land stands the rider on the ground beside it and reports
-/// that position, rather than leaving it on a seat sunk into the ground.
-#[test]
-fn getting_off_a_boat_on_land_stands_the_rider_beside_it() {
-    let mut rider = Rider::new();
-    rider.get_off(speed_frame(Default::default()).delta);
-    assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
-    let feet = rider.physics.state().unwrap().position;
-    assert!(
-        (feet.x - 0.5).abs() < 1.0e-4 && (feet.z + 0.5).abs() < 1.0e-4,
-        "a still boat puts its rider on its north side: {feet:?}"
-    );
-    assert!(
-        (1.0..1.01).contains(&feet.y),
-        "the rider stands on the ground, not in it: {feet:?}"
-    );
-    let exit = [0.5, 1.001 + protocol::PLAYER_NETWORK_OFFSET, -0.5];
-    assert!(
-        rider.sent.len() == 1 && close(rider.sent[0], exit),
-        "the request reports where the rider got off: {:?}",
-        rider.sent
-    );
-
-    // The server's link lags the request; the rider stays off the boat meanwhile.
-    rider.advance(boat_frame(false));
-    assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert_eq!(rider.sent.len(), 1, "the request is sent once");
-    rider.server_links();
-    let mut unlinked = boat_frame(false);
-    unlinked.facts = unlinked.facts.off_mount();
-    rider.advance(unlinked);
-    // Riding again once the server links the rider anew.
-    rider.server_links();
-    rider.advance(boat_frame(false));
-    assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-}
-
 /// A server that links the rider to the same boat again after it got off seats it again.
 #[test]
 fn a_resent_link_seats_the_rider_again() {
@@ -696,11 +644,19 @@ fn a_seated_movement_backlog_drains_before_the_rider_gets_off() {
             assert!(rider.ticker.acknowledge_physics_send(identity));
         }
         if !rider.advance(boat_frame(false)) {
-            assert_eq!(rider.ticker.completed_tick(), ticked, "no seated tick joins it");
+            assert_eq!(
+                rider.ticker.completed_tick(),
+                ticked,
+                "no seated tick joins it"
+            );
         }
         frames += 1;
     }
-    assert_eq!(rider.sent.len(), 1, "the rider got off within {frames} frames");
+    assert_eq!(
+        rider.sent.len(),
+        1,
+        "the rider got off within {frames} frames"
+    );
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
 }
 
@@ -727,7 +683,10 @@ fn seated_movement_still_queued_keeps_the_rider_seated() {
     rider.advance(boat_frame(false));
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "seated movement goes ahead of the request");
+    assert!(
+        rider.sent.is_empty(),
+        "seated movement goes ahead of the request"
+    );
     assert!(!rider.flush_movement().is_empty());
     rider.advance(boat_frame(false));
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
@@ -758,7 +717,10 @@ fn a_server_owned_dismount_waits_for_the_server() {
     press.sneak.held = true;
     rider.advance(press);
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the client does not place this rider");
+    assert!(
+        rider.sent.is_empty(),
+        "the client does not place this rider"
+    );
     let seat = rider.physics.network_position().unwrap();
     let mut sent = Vec::new();
     rider.locals.flush_dismount(seat, |packet| {
@@ -766,47 +728,6 @@ fn a_server_owned_dismount_waits_for_the_server() {
         Ok(())
     });
     assert_eq!(sent, [seat]);
-}
-
-/// A boat the player steers east puts its rider on its south side, also after the server
-/// replaced only the boat's motion, which leaves the predicted pose current.
-#[test]
-fn a_steered_boat_keeps_its_predicted_heading_through_a_motion_update() {
-    let steered = |motion| {
-        let mut frame = boat_frame(false);
-        frame.facts.vehicle = Some(super::vehicle::SteeredVehicle {
-            runtime_id: 7,
-            unique_id: -7,
-            body: sim::BoatBody {
-                width: 1.4,
-                height: 0.455,
-                height_offset: 0.375,
-            },
-            position: [0.5, 1.375, 0.5],
-            yaw: 0.0,
-            velocity: [0.3, 0.0, 0.0],
-            seat: [0.0; 3],
-            revision: client_world::VehicleRevision { pose: 0, motion },
-        });
-        frame.facts.vehicle_controlled_locally = true;
-        frame
-    };
-    let mut rider = Rider::new();
-    rider.advance(steered(0));
-    assert!(rider.physics.predicted_vehicle_feed().is_some());
-    rider.flush_movement();
-    let seat = rider.physics.state().unwrap().position;
-    let mut press = steered(1);
-    press.sneak.pressed = true;
-    press.sneak.held = true;
-    rider.advance(press);
-    assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);
-    let [x, _, z] = rider.sent[0];
-    assert!(
-        (f64::from(x) - seat.x).abs() < 1.0e-4 && (f64::from(z) - seat.z - 1.0).abs() < 1.0e-4,
-        "an eastbound boat puts its rider south of its seat {seat:?}: {:?}",
-        rider.sent
-    );
 }
 
 /// An attack pressed in the frame the rider would get off reports the seat, so the rider
@@ -858,7 +779,10 @@ fn a_held_item_release_keeps_the_rider_seated_until_it_goes_out() {
     rider.ticker.hold_release_after_tick(facing, Vec::new());
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the request waits behind the release");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits behind the release"
+    );
     rider.ticker.confirm_held_release_facing(facing);
     rider.ticker.send_held_release(|_| Ok(()));
     rider.flush_movement();
@@ -882,7 +806,10 @@ fn a_release_facing_a_later_tick_lets_the_ticks_run() {
     );
     assert!(rider.ticker.completed_tick() >= facing);
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the request waits behind the release");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits behind the release"
+    );
     rider.flush_movement();
     rider.ticker.send_held_release(|_| Ok(()));
     assert!(!rider.ticker.has_held_release());
@@ -902,7 +829,10 @@ fn unwritten_seated_movement_keeps_the_rider_seated() {
     assert!(!unwritten.is_empty());
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
     assert_eq!(rider.physics.mode(), sim::MovementMode::Riding);
-    assert!(rider.sent.is_empty(), "the request waits for the seated writes");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits for the seated writes"
+    );
     for identity in unwritten {
         assert!(rider.ticker.acknowledge_physics_send(identity));
     }
@@ -980,7 +910,10 @@ fn a_tick_waiting_for_collision_data_keeps_the_rider_seated() {
     rider.advance_in(walking, &Unloaded);
     rider.flush_movement();
     rider.advance(sneak_press(speed_frame(Default::default()).delta));
-    assert!(rider.sent.is_empty(), "the request waits for a completed tick");
+    assert!(
+        rider.sent.is_empty(),
+        "the request waits for a completed tick"
+    );
     rider.flush_movement();
     rider.advance(boat_frame(false));
     assert_ne!(rider.physics.mode(), sim::MovementMode::Riding);

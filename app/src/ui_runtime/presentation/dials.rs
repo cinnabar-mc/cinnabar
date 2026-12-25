@@ -10,7 +10,7 @@ use bevy::{
 use client_shell::ui_resources::UiPresentationResource;
 use inventory::{ClockReading, CompassReading, DialFrames, DialNeedle};
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// The local player's dial needles, the tick they last advanced on, and the random state
 /// their spin draws from.
@@ -125,7 +125,7 @@ pub(crate) fn advance_dials(
         mut presentation,
         equipment,
     } = resources;
-    let local = client_world.stream.as_ref().and_then(|stream| {
+    let local = client_world.stream().and_then(|stream| {
         let authority = stream.authority();
         let actor = authority.actor(stream.local_player_runtime_id())?;
         let last_death = actor

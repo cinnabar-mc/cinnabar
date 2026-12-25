@@ -9,6 +9,11 @@ use {super::*, simulation_clock::TICK_DURATION as ACTOR_TICK_DURATION};
 type PoseValue = fn(&SpearPose) -> f32;
 const MODEL_SCALE: f32 = 40.0;
 
+/// Names of the pose variables, whether completed here or authored by the owner's script.
+pub(super) fn names() -> impl Iterator<Item = &'static str> {
+    VARIABLES.iter().map(|&(name, _)| name)
+}
+
 /// Resolved slots keep the formulas independent from a carrier's symbol ordering.
 #[derive(Debug, Default)]
 pub(super) struct Slots(Vec<(usize, PoseValue)>);

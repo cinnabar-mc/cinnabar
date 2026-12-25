@@ -672,6 +672,7 @@ fn a_form_over_a_container_ends_the_drag_in_flight() {
         secondary_pressed: false,
         secondary_released: false,
         shift: false,
+        quick_move: false,
         holding: true,
         hit: Some(hit),
         hit_stack: None,

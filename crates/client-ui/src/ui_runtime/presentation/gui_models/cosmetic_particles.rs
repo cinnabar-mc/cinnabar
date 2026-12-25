@@ -43,7 +43,7 @@ impl UiPresentationRuntime {
             ..Default::default()
         };
         self.rebuild_dynamic_textures();
-        self.last_frame = None;
+        self.publication.last_frame = None;
     }
 
     /// Advances only a painted player control, independently of the world particle system.
@@ -51,9 +51,9 @@ impl UiPresentationRuntime {
         let previews = &mut self.gui_models.particles;
         let live = &self.gui_models.live_player;
         // A live renderer draws the captured actor, whose emitters it places.
-        let live_actor = self.player_preview_view == player_preview::PreviewView::Hud
+        let live_actor = self.preview.player_preview_view == player_preview::PreviewView::Hud
             || (matches!(
-                self.player_preview_view,
+                self.preview.player_preview_view,
                 player_preview::PreviewView::Live { .. }
             ) && live.fresh);
         let owner = if live_actor {
@@ -68,16 +68,17 @@ impl UiPresentationRuntime {
         previews.placements.clear();
         if shown {
             let rig = Rig::new(
-                self.player_preview_pose.unwrap_or_default(),
-                self.player_preview_view,
-                self.player_preview_bob,
-                self.player_preview_gear
+                self.preview.player_preview_pose.unwrap_or_default(),
+                self.preview.player_preview_view,
+                self.preview.player_preview_bob,
+                self.preview
+                    .player_preview_gear
                     .hands
                     .each_ref()
                     .map(Option::is_some),
             );
             if live_actor {
-                let turn = (self.player_preview_view != player_preview::PreviewView::Hud)
+                let turn = (self.preview.player_preview_view != player_preview::PreviewView::Hud)
                     .then(|| {
                         let (pitch, yaw) = rig.head_look();
                         live.head_turn(pitch, yaw)
@@ -99,7 +100,7 @@ impl UiPresentationRuntime {
                     ));
                 }
             } else {
-                for &item in &self.menu_preview_model.cosmetics {
+                for &item in &self.preview.menu_preview_model.cosmetics {
                     let model = hats::rig(item);
                     let Some(part) = model.rest_vertices.first().map(|vertex| vertex.part) else {
                         continue;
@@ -115,12 +116,13 @@ impl UiPresentationRuntime {
                 }
             }
         }
-        let page = (self.textures.dynamic_start() + render_model::UI_PARTICLE_PAGE_OFFSET) as u16;
+        let page =
+            (self.images.textures.dynamic_start() + render_model::UI_PARTICLE_PAGE_OFFSET) as u16;
         // Without placements the previews only reset, reading no time.
         let now = if previews.placements.is_empty() {
             0.0
         } else {
-            self.clock.seconds()
+            self.time.clock.seconds()
         };
         if previews.sync(now, page) {
             self.rebuild_dynamic_textures();
@@ -161,7 +163,7 @@ impl PreviewParticles {
         });
         for &(key @ (item, index), transform) in &self.placements {
             if let Some(&id) = self.live.get(&key) {
-                system.set_transform(id, transform.position, transform.basis);
+                system.set_transform(id, transform.position, [0.0; 3], transform.basis);
                 continue;
             }
             let emitter = &hats::rig(item).emitters()[index];
@@ -303,7 +305,7 @@ fn particle_mesh(draw: &particles::DrawLists, page: u16, side: u32) -> Option<Ar
                             },
                     )
                     .expect("UI particle styles fit vertex flags"),
-                    alpha_test: instance.axis_x[3] > 0.5,
+                    alpha_test: instance.is_alpha_tested(),
                 });
             }
         }

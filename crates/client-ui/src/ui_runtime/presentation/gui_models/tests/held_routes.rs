@@ -42,7 +42,7 @@ fn pane_fixture() -> (RuntimeAssets, RuntimeEntityAssets, Arc<RuntimeIconCatalog
         assets::MODEL_TEMPLATE_FLAG_PANE,
     );
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &[assets::IconSprite {
                 width: 16,
@@ -60,6 +60,8 @@ fn pane_fixture() -> (RuntimeAssets, RuntimeEntityAssets, Arc<RuntimeIconCatalog
                 visual: assets::BlockVisualId(1),
                 held_sprite: None,
             }],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -101,7 +103,7 @@ fn player_preview_holds_the_carried_glass_plate_in_both_hands() {
         assert_eq!(vertex.position[2].abs(), 0.60009766);
         assert_eq!(vertex.back_uv, render_model::ONE_SIDED_BACK_UV);
     }
-    let page = &preview.textures.pages()[usize::from(model.source.page)];
+    let page = &preview.images.textures.pages()[usize::from(model.source.page)];
     let offset = (usize::from(model.source.uv[1]) * page.dimensions()[0] as usize
         + usize::from(model.source.uv[0]))
         * 4;
@@ -184,7 +186,7 @@ fn assert_ordinary_routes(
             let sprite = icons
                 .lookup_held_index(&entry.identifier, entry.metadata)
                 .unwrap();
-            let source = preview.icon_refs.as_deref().unwrap()[sprite];
+            let source = preview.images.icon_refs.as_deref().unwrap()[sprite];
             assert_eq!(
                 (model.source.page, model.source.uv),
                 (source.page, source.uv)
@@ -252,9 +254,9 @@ fn preview_held_cutout_texels_render_opaque() {
     for alpha in [192, threshold - 1, threshold] {
         let (preview, entities) = alpha_preview(assets::MATERIAL_FLAG_ALPHA_CUTOUT, alpha);
         let model = held_model(&preview, &entities.item_visuals()[0].key)
-            .model(preview.icon_catalog.as_deref().unwrap())
+            .model(preview.images.icon_catalog.as_deref().unwrap())
             .unwrap();
-        let page = &preview.textures.pages()[usize::from(model.source.page)];
+        let page = &preview.images.textures.pages()[usize::from(model.source.page)];
         let offset = (usize::from(model.source.uv[1]) * page.dimensions()[0] as usize
             + usize::from(model.source.uv[0]))
             * 4;
@@ -270,7 +272,7 @@ fn preview_held_cutout_texels_render_opaque() {
 fn preview_held_blend_keeps_low_alpha_texels() {
     let (mut preview, entities) = alpha_preview(assets::MATERIAL_FLAG_ALPHA_BLEND, 64);
     let mut model = held_model(&preview, &entities.item_visuals()[0].key)
-        .model(preview.icon_catalog.as_deref().unwrap())
+        .model(preview.images.icon_catalog.as_deref().unwrap())
         .unwrap();
     let mesh = player_preview::geometry::mesh(
         Default::default(),
@@ -336,9 +338,9 @@ fn preview_held_blend_keeps_low_alpha_texels() {
 fn preview_held_opaque_material_ignores_texture_alpha() {
     let (preview, entities) = alpha_preview(0, 64);
     let model = held_model(&preview, &entities.item_visuals()[0].key)
-        .model(preview.icon_catalog.as_deref().unwrap())
+        .model(preview.images.icon_catalog.as_deref().unwrap())
         .unwrap();
-    let page = &preview.textures.pages()[usize::from(model.source.page)];
+    let page = &preview.images.textures.pages()[usize::from(model.source.page)];
     let offset = (usize::from(model.source.uv[1]) * page.dimensions()[0] as usize
         + usize::from(model.source.uv[0]))
         * 4;
@@ -378,7 +380,7 @@ fn full_model_atlas_reuses_resident_held_face_sheets() {
             .into(),
     });
     let icons = RuntimeIconCatalog::decode(
-        &assets::encode_icon_catalog_with_blocks(
+        &assets::encode_icon_catalog_with_gui_cube_sheets(
             entities.source_manifest_sha256(),
             &sprites,
             original.entries(),
@@ -391,6 +393,8 @@ fn full_model_atlas_reuses_resident_held_face_sheets() {
                 visual: assets::BlockVisualId(1),
                 held_sprite: None,
             }],
+            &[],
+            &[],
         )
         .unwrap(),
     )
@@ -401,7 +405,7 @@ fn full_model_atlas_reuses_resident_held_face_sheets() {
         Arc::new(icons),
     )
     .unwrap();
-    let resident = preview.icon_refs.as_deref().unwrap()[sheet as usize];
+    let resident = preview.images.icon_refs.as_deref().unwrap()[sheet as usize];
     preview.set_equipment_catalog(Some(cubes::equipment(&entities, MODEL_PAGES)));
     preview.set_gui_models(&world, &entities).unwrap();
     let held = held_model(&preview, &entities.item_visuals()[0].key);
@@ -410,7 +414,7 @@ fn full_model_atlas_reuses_resident_held_face_sheets() {
         "resident artwork must preserve the model even when the atlas is full"
     );
     assert_eq!(
-        held.model(preview.icon_catalog.as_deref().unwrap())
+        held.model(preview.images.icon_catalog.as_deref().unwrap())
             .unwrap()
             .source,
         resident

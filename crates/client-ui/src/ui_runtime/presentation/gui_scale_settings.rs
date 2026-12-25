@@ -71,7 +71,8 @@ impl UiPresentationRuntime {
     /// Authored focus order includes controls keyboard navigation can scroll into view.
     pub fn menu_focus_actions(&self) -> impl Iterator<Item = launcher::menu::MenuAction> + '_ {
         self.projections.menu_focus.iter().copied().chain(
-            self.menu_hit_targets
+            self.menu
+                .menu_hit_targets
                 .iter()
                 .map(|(action, _)| *action)
                 .filter(|_| self.projections.menu_focus.is_empty()),
@@ -85,7 +86,8 @@ impl UiPresentationRuntime {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn menu_action_bounds(&self, action: launcher::menu::MenuAction) -> Option<ui::UiRect> {
-        self.menu_hit_targets
+        self.menu
+            .menu_hit_targets
             .iter()
             .rev()
             .find_map(|(candidate, bounds)| (*candidate == action).then_some(*bounds))
@@ -102,33 +104,16 @@ impl UiPresentationRuntime {
     }
 
     /// The GUI-scale stop a captured pointer at `point` selects, clamping to the end modifiers
-    /// beyond the track. On the OreUI screen, `captured_track` replaces the live track so a
-    /// relayout after each step cannot move the stops under a held pointer.
+    /// beyond the track. `captured_track` replaces the live track so a relayout after each step
+    /// cannot move the stops under a held pointer.
     pub fn gui_scale_drag_action(
         &self,
         point: ui::UiPoint,
         captured_track: Option<ui::UiRect>,
     ) -> Option<launcher::menu::MenuAction> {
-        if let Some(track) = self.gui_scale_slider_track() {
-            return self.oreui_gui_scale_drag_action(captured_track.unwrap_or(track), point);
-        }
-        captured_slider_action(
-            self.settings_slider_drag_targets
-                .iter()
-                .filter(|(action, _)| {
-                    matches!(action, launcher::menu::MenuAction::SettingsScale(_))
-                }),
-            point,
-        )
-    }
-
-    /// The nearest modifier stop to `point` along an OreUI GUI-scale `track`.
-    fn oreui_gui_scale_drag_action(
-        &self,
-        track: ui::UiRect,
-        point: ui::UiPoint,
-    ) -> Option<launcher::menu::MenuAction> {
-        let choices = &self.menu_view.as_ref()?.gui_scale_choices;
+        let live = self.gui_scale_slider_track()?;
+        let track = captured_track.unwrap_or(live);
+        let choices = &self.menu.menu_view.as_ref()?.gui_scale_choices;
         let width = track.width();
         if choices.len() <= 1 || width <= 0.0 || !point.x().is_finite() {
             return None;
@@ -146,13 +131,8 @@ impl UiPresentationRuntime {
         index: u16,
         point: ui::UiPoint,
     ) -> Option<launcher::menu::MenuAction> {
-        let targets = if self.settings_slider_drag_targets.is_empty() {
-            &self.menu_hit_targets
-        } else {
-            &self.settings_slider_drag_targets
-        };
         captured_slider_action(
-            targets.iter().filter(|(action, _)| {
+            self.menu.menu_hit_targets.iter().filter(|(action, _)| {
                 matches!(action, launcher::menu::MenuAction::SettingsOption(at, _) if *at == index)
             }),
             point,
@@ -168,7 +148,7 @@ impl UiPresentationRuntime {
     ) -> Option<launcher::menu::MenuAction> {
         use launcher::menu::MenuAction;
         use launcher::shader_options::{Action, Control, Input};
-        let view = self.menu_view.as_ref()?.shader_options.as_ref()?;
+        let view = self.menu.menu_view.as_ref()?.shader_options.as_ref()?;
         if view.screen != screen {
             return None;
         }

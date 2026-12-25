@@ -34,10 +34,7 @@ fn seasonal_scheduled_palette_update_reaches_render_resource_with_same_mesh_iden
     let before = stream.resolved_biome_tints_snapshot();
     let table = stream.biome_tint_identity();
     let active = ChunkBiomeTints::from_resolved_with_identity(&before, table);
-    let client = ClientWorld {
-        stream: Some(stream),
-        ..ClientWorld::default()
-    };
+    let client = ClientWorld::with_stream(stream);
     let mut app = App::new();
     app.insert_resource(client)
         .insert_resource(active)
@@ -53,20 +50,14 @@ fn seasonal_scheduled_palette_update_reaches_render_resource_with_same_mesh_iden
         let snapshot = app
             .world()
             .resource::<ClientWorld>()
-            .stream
-            .as_ref()
+            .stream()
             .unwrap()
             .resolved_biome_tints_snapshot();
         if !Arc::ptr_eq(&snapshot, &before) {
             break;
         }
     }
-    let stream = app
-        .world()
-        .resource::<ClientWorld>()
-        .stream
-        .as_ref()
-        .unwrap();
+    let stream = app.world().resource::<ClientWorld>().stream().unwrap();
     let after = stream.resolved_biome_tints_snapshot();
     let active = app.world().resource::<ChunkBiomeTints>();
     assert!(!Arc::ptr_eq(&before, &after));

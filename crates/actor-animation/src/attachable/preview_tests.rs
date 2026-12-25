@@ -109,7 +109,8 @@ fn dynamic_state(runtime: &AttachablesRuntime) -> (f32, f32) {
                     .named_slot(&runtime.assets, "variable.counter"),
             )
             .unwrap_or(0.0),
-        rig.clip_clocks
+        rig.clips
+            .clocks
             .values()
             .next()
             .map_or(0.0, |clock| clock.time),
@@ -217,7 +218,6 @@ fn seed_ui(runtime: &mut AttachablesRuntime, owner: &TestActor) {
         actor_left: MAX_MOLANG_OPS_PER_ACTOR_TICK,
         world_left: &mut world_left,
         work_left: MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK,
-        transitions_left: MAX_CONTROLLER_TRANSITIONS_PER_TICK,
         used: 0,
         stack: Default::default(),
         static_draw: None,

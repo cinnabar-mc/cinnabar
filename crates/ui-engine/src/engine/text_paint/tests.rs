@@ -1,6 +1,8 @@
 use super::*;
 
+mod edit_caret;
 mod glyph_overflow;
+mod label_faces;
 
 use assets::{
     FontPixels, FontRendering, FontTexturePage, GlyphMetrics, RuntimeUiAssets, encode_font_catalog,
@@ -67,9 +69,10 @@ fn line_geometry(layout: &ui::TextLayout) -> [i32; 2] {
 }
 
 #[test]
-fn minecraftten_alias_normalizes_outline_line_height_across_rasters() {
+fn native_face_normalizes_outline_line_height_across_rasters() {
     let face = assets::carriers::FONT_TEN.font_face.unwrap();
-    let alias = face.json_ui_alias.unwrap();
+    // The substitute's own name: the JSON-UI alias moves two-line labels to the backup.
+    let alias = face.name;
     let default = fixture_font();
     // Different raster sizes ensure sizing follows the catalog rather than a face-name table.
     for em in [26, 52] {
@@ -119,6 +122,7 @@ fn minecraftten_alias_normalizes_outline_line_height_across_rasters() {
                     scale: f64::from(factor),
                     line_padding: 0.0,
                     hide_hyphen: false,
+                    caret_line: false,
                 };
                 let measured = Measure {
                     layouts: &RefCell::new(&mut layouts),
@@ -211,6 +215,7 @@ fn named_labels_paint_all_lines_at_their_measured_height() {
                             scale: f64::from(factor),
                             line_padding: f64::from(padding),
                             hide_hyphen: false,
+                            caret_line: false,
                         },
                     );
                     let options = TextOptions {
@@ -236,7 +241,8 @@ fn named_labels_paint_all_lines_at_their_measured_height() {
                         "em {em}, DPI {dpi}, factor {factor}, padding {padding}"
                     );
                     assert!(!painted.ellipsized());
-                    assert_eq!(painted.size_64()[1] as f32 / 64.0, height);
+                    let device_height = painted.device_height().unwrap();
+                    assert_eq!(device_height / f64::from(metrics.gui_scale), measured[1]);
                     let shortened = layouts
                         .layout(painted_label_request(
                             metrics,
@@ -297,7 +303,7 @@ fn paint_fixture(
     metrics: TextMetrics,
     json: &str,
 ) -> (EngineFrame, Vec<UiNode>) {
-    paint_fixture_selection(font, metrics, json, None, None)
+    paint_fixture_selection(font, metrics, json, None, None, None)
 }
 
 #[test]
@@ -354,6 +360,7 @@ fn paint_fixture_selection(
     json: &str,
     selection: Option<[usize; 2]>,
     opacity_scale: Option<f32>,
+    text_format: Option<crate::engine::TextFormat<'_>>,
 ) -> (EngineFrame, Vec<UiNode>) {
     static REGISTRY: std::sync::OnceLock<ScreenRegistry> = std::sync::OnceLock::new();
     let registry = REGISTRY.get_or_init(|| ScreenRegistry::new(Context::desktop()));
@@ -397,6 +404,7 @@ fn paint_fixture_selection(
         .draw(
             ScreenArt {
                 opacity_scale,
+                text_format,
                 view: selection.map(|_| &view),
                 edit: selection.map(|range| super::super::host_edit::Feedback::new(Some(range))),
                 ..Default::default()
@@ -408,7 +416,7 @@ fn paint_fixture_selection(
                 solid_page: 0,
                 safe_area: SafeArea::ZERO,
                 content: [1280.0, 720.0].map(|edge| edge / metrics.dpi_scale.get()),
-                translate: &|_| None,
+                translate: &|key| (key == "000").then(|| "0\n0".into()),
                 language: [0; 3],
                 now: 0.0,
                 nodes: &mut nodes,
@@ -770,7 +778,7 @@ fn named_descender_selection_covers_the_painted_glyph() {
                 .iter()
                 .all(|node| !matches!(node.visual(), UiVisual::InvertedSprite { .. }))
         );
-        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]), None);
+        let (_, nodes) = paint_fixture_selection(&font, metrics, &json, Some([0, 1]), None, None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -810,7 +818,7 @@ fn multi_line_selection_skips_formatting_codes_and_highlights_each_line_box() {
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     let highlights = |selection| {
         let (_, nodes) =
-            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None, None);
         let text = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -857,7 +865,7 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
     for (selection, glyphs) in [([1, 2], 1..2), ([0, 3], 0..3)] {
         let (_, nodes) =
-            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None);
+            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), None, None);
         let (bounds, layout) = nodes
             .iter()
             .find_map(|node| match node.visual() {
@@ -882,8 +890,14 @@ fn centered_single_line_selection_covers_the_selected_glyphs_where_they_are_pain
         assert_eq!(boxes[0].min().y(), bounds.min().y());
         assert_eq!(boxes[0].max().y(), bounds.max().y());
 
-        let (_, faded) =
-            paint_fixture_selection(&fixture_font(), metrics, &json, Some(selection), Some(0.4));
+        let (_, faded) = paint_fixture_selection(
+            &fixture_font(),
+            metrics,
+            &json,
+            Some(selection),
+            Some(0.4),
+            None,
+        );
         let mut tree = UiTree::new(faded).unwrap();
         tree.layout(
             rect(0.0, 0.0, 1280.0, 720.0).unwrap(),
@@ -914,7 +928,8 @@ fn screen_opacity_does_not_change_custom_invert_artwork() {
     }})
     .to_string();
     let metrics = TextMetrics::for_viewport([1280, 720], DpiScale::new(1.0).unwrap(), Some(2));
-    let (_, nodes) = paint_fixture_selection(&fixture_font(), metrics, &json, None, Some(0.4));
+    let (_, nodes) =
+        paint_fixture_selection(&fixture_font(), metrics, &json, None, Some(0.4), None);
     assert!(
         nodes
             .iter()
@@ -946,15 +961,13 @@ fn filtered_outline_labels_preserve_fractional_positions() {
             };
             let first = label_positioned(
                 [8.125, 8.125, 100., 20.],
-                &font,
-                &options,
+                label_font(&font, "0", &options),
                 metrics.gui_scale,
                 px,
             );
             let next = label_positioned(
                 [8.375, 8.375, 100., 20.],
-                &font,
-                &options,
+                label_font(&font, "0", &options),
                 metrics.gui_scale,
                 px,
             );
@@ -974,7 +987,8 @@ fn filtered_outline_labels_preserve_fractional_positions() {
 #[test]
 fn unavailable_primary_uses_backup_for_label_measurement_and_paint() {
     let face = assets::carriers::FONT_TEN.font_face.unwrap();
-    let alias = face.json_ui_alias.unwrap();
+    // The substitute's own name: the JSON-UI alias moves two-line labels to the backup.
+    let alias = face.name;
     let font = fixture_font()
         .with_named_font(face.name, &native_font(26))
         .unwrap();

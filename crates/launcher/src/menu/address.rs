@@ -1,9 +1,4 @@
-//! Saved server address parsing and size limits.
-
-/// Maximum saved server name size in UTF-8 bytes.
-pub const MAX_SERVER_NAME_BYTES: usize = 64;
-/// Maximum saved server address size in UTF-8 bytes.
-pub const MAX_SERVER_ADDRESS_BYTES: usize = 128;
+//! Saved server addresses and the limits on their fields.
 
 /// The default Bedrock server port displayed by launcher address fields.
 pub const DEFAULT_PORT: &str = bridge::contract::DEFAULT_BEDROCK_PORT_TEXT;
@@ -26,3 +21,11 @@ pub fn split_address(address: &str) -> (String, String) {
         _ => (address.to_owned(), DEFAULT_PORT.to_owned()),
     }
 }
+
+/// Maximum saved server name size in UTF-8 bytes.
+pub const MAX_SERVER_NAME_BYTES: usize = 64;
+/// Maximum saved server address size in UTF-8 bytes.
+pub const MAX_SERVER_ADDRESS_BYTES: usize = 128;
+
+#[cfg(test)]
+mod tests;

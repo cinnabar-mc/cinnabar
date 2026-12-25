@@ -89,9 +89,7 @@ impl Inherited {
             if fades {
                 alpha_anims.push(Arc::clone(own));
             }
-            if own.moves()
-                && control.properties.get(super::GEOMETRY_KEY) != Some(&Value::Bool(true))
-            {
+            if own.moves_draws() {
                 movers.push(Arc::clone(own));
             }
         }

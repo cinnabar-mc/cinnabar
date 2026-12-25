@@ -17,6 +17,30 @@ pub struct HoverSnapshot {
     pub held_item: (i32, u16),
 }
 
+/// The key of the held stack; it ignores stack counts and inventory IDs, and damageable armour
+/// uses its retained damage value.
+pub fn held_item_key(
+    held: Option<&protocol::NetworkItemStack>,
+    world: &client_world::WorldAuthority,
+) -> (i32, u16) {
+    let Some(stack) = held.filter(|stack| !stack.is_empty()) else {
+        return (0, 0);
+    };
+    let armour_damage = matches!(
+        world.item_armour(stack.network_id),
+        assets::item::armour::ItemArmour::Wearable { .. }
+    ) && world
+        .item_durability(stack.network_id)
+        .maximum()
+        .is_some_and(|maximum| maximum > 0);
+    let aux = if armour_damage {
+        protocol::item_extra_damage(&stack.extra_data).unwrap_or(0)
+    } else {
+        stack.metadata
+    };
+    (stack.network_id, aux as u16)
+}
+
 /// The hovered actor's unique ID and actor-data revision, with the held item key.
 type HoverReportKey = (Option<(i64, u64)>, (i32, u16));
 

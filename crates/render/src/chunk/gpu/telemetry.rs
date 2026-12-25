@@ -56,7 +56,7 @@ pub(in crate::chunk) fn log_arena_capacity(arena: &ChunkGpuArena, event: &'stati
         arena.model_index_buffer.size(),
         arena.vertex_offset_buffer.size(),
         arena.indirect_buffer.size(),
-        arena.transparent_indirect_buffer.size(),
+        arena.indirect_offset_buffer.size(),
         arena.transparent_ref_buffer.size(),
     ]);
     let migration_bytes = arena

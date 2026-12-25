@@ -11,8 +11,9 @@ use zip::ZipArchive;
 
 pub mod picked;
 
-/// Imported items retained by one skin library.
-pub const MAX_IMPORTED_SKINS: usize = 256;
+/// Imported skins retained by one library, whose decoded pixels stay within 256 MiB.
+pub const MAX_IMPORTED_SKINS: usize =
+    256 * 1024 * 1024 / (render_api::MAX_CLASSIC_SKIN_SIDE.pow(2) * 4);
 /// Geometry without an explicit minimum engine version uses Bedrock's default.
 use render_api::DEFAULT_SKIN_GEOMETRY_ENGINE_VERSION;
 
@@ -30,8 +31,10 @@ pub struct SkinPackEntry {
 pub enum SkinImportError {
     #[error("The skin pack is malformed or has unsafe or duplicate paths.")]
     Archive,
-    #[error("The skin pack exceeds the import size or item limit.")]
+    #[error("The skin pack exceeds the import size or file limit.")]
     TooLarge,
+    #[error("The skin pack lists {0} skins, but a library holds at most {max}.", max = MAX_IMPORTED_SKINS)]
+    TooManySkins(usize),
     #[error("The skin pack is missing a required file.")]
     MissingFile,
     #[error("The skin pack metadata could not be read.")]
@@ -147,8 +150,11 @@ impl<T: AsRef<[u8]>> SkinPackReader<T> {
         )?;
         let catalog: Catalog =
             serde_json::from_slice(&catalog).map_err(|_| SkinImportError::Metadata)?;
-        if catalog.skins.is_empty() || catalog.skins.len() > MAX_IMPORTED_SKINS {
-            return Err(SkinImportError::TooLarge);
+        if catalog.skins.is_empty() {
+            return Err(SkinImportError::Metadata);
+        }
+        if catalog.skins.len() > MAX_IMPORTED_SKINS {
+            return Err(SkinImportError::TooManySkins(catalog.skins.len()));
         }
         let data = if paths.contains(&format!("{root}geometry.json").to_ascii_lowercase()) {
             Some(read(

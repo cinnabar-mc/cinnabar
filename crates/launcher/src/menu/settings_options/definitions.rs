@@ -85,11 +85,15 @@ pub const ANIMATION_CHOICES: &[SettingChoice] = &[
     },
     SettingChoice {
         name: "animations_radio_bedrock",
-        label: "Bedrock",
+        label: "Bedrock 1.12",
+    },
+    SettingChoice {
+        name: "animations_radio_latest_bedrock",
+        label: "Latest Bedrock",
     },
 ];
 
-/// Bedrock animation is the default; Java 1.7 stays selectable.
+/// Bedrock 1.12 is the default; saved indexes keep their meaning, so new choices append.
 pub const ANIMATIONS_OPTION: SettingDefinition = SettingId::Animations.definition();
 
 /// Bobbing choices retain the saved toggle values and append the hand-only mode.
@@ -111,6 +115,61 @@ pub const VIEW_BOBBING_CHOICES: &[SettingChoice] = &[
 /// Native placement is enabled; disabling it centers the authored cube.
 pub const NATIVE_SKYBOX_OFFSET_OPTION: SettingDefinition =
     SettingId::NativeSkyboxOffset.definition();
+
+/// Derives each radio choice from the exhaustive mode contract.
+const fn far_terrain_choice(mode: render_api::far_terrain::FarTerrainMode) -> SettingChoice {
+    use render_api::far_terrain::FarTerrainMode;
+    match mode {
+        FarTerrainMode::Auto => SettingChoice {
+            name: "far_terrain_radio_auto",
+            label: "Auto",
+        },
+        FarTerrainMode::On => SettingChoice {
+            name: "far_terrain_radio_on",
+            label: "On",
+        },
+        FarTerrainMode::Off => SettingChoice {
+            name: "far_terrain_radio_off",
+            label: "Off",
+        },
+    }
+}
+
+/// Mode captions and bindings in their persisted index order.
+pub const FAR_TERRAIN_CHOICES: &[SettingChoice] = &{
+    let modes = render_api::far_terrain::FarTerrainMode::ALL;
+    let mut choices =
+        [far_terrain_choice(modes[0]); render_api::far_terrain::FarTerrainMode::ALL.len()];
+    let mut index = 0;
+    while index < choices.len() {
+        assert!(modes[index].index() as usize == index);
+        choices[index] = far_terrain_choice(modes[index]);
+        index += 1;
+    }
+    choices
+};
+
+/// Upscaling choices derived from [`render_api::UpscalingMode::ALL`]; each radio index is the
+/// mode's persisted value.
+const UPSCALING_CHOICES: &[SettingChoice] = &{
+    let modes = render_api::UpscalingMode::ALL;
+    let mut choices = [upscaling_choice(modes[0]); render_api::UpscalingMode::ALL.len()];
+    let mut index = 0;
+    while index < choices.len() {
+        assert!(modes[index] as usize == index);
+        choices[index] = upscaling_choice(modes[index]);
+        index += 1;
+    }
+    choices
+};
+
+/// Derives each upscaling radio choice from the persisted mode contract.
+const fn upscaling_choice(mode: render_api::UpscalingMode) -> SettingChoice {
+    SettingChoice {
+        name: mode.binding(),
+        label: mode.label(),
+    }
+}
 
 pub const MOTION_BLUR_CHOICES: &[SettingChoice] = &[
     SettingChoice {
@@ -209,8 +268,9 @@ pub const MOUSE_SENSITIVITY_OPTION: SettingDefinition =
 /// Lowest selectable frame-rate cap, in frames per second.
 pub const MIN_FIXED_FRAME_RATE: i32 = 1;
 /// Highest selectable frame-rate cap, in frames per second.
-pub const MAX_FIXED_FRAME_RATE: i32 = 240;
-/// Unlimited follows the numeric caps on the frame-rate slider.
+pub const MAX_FIXED_FRAME_RATE: i32 = 480;
+/// Unlimited follows the numeric caps on the frame-rate slider. Settings files store this number,
+/// so moving it needs a schema migration.
 pub const FRAME_RATE_UNLIMITED: i32 = MAX_FIXED_FRAME_RATE + 1;
 
 /// Supplies the common persisted fields; the registry adds section and reset membership.
@@ -252,6 +312,21 @@ const fn slider(
     default: i32,
 ) -> SettingDefinition {
     option(id, label, SettingKind::Slider, min, max, default)
+}
+
+/// Defines a slider whose valid values are evenly spaced from its minimum.
+const fn stepped_slider(
+    id: SettingId,
+    label: &'static str,
+    min: i32,
+    max: i32,
+    default: i32,
+    step: i32,
+) -> SettingDefinition {
+    SettingDefinition {
+        step,
+        ..slider(id, label, min, max, default)
+    }
 }
 
 /// Defines a dropdown in its displayed radio-choice order.
@@ -324,7 +399,7 @@ const fn host(id: SettingId, label: &'static str) -> SettingDefinition {
     }
 }
 
-// Defaults remain provisional where documented in plan.md.
+// Defaults are provisional until confirmed (`docs/evidence/gates/ui.toml`).
 macro_rules! settings {
     ($($id:ident => $name:literal, $kind:ident($($arg:expr),*),
         [$($placement:expr),*], [$($reset:expr),*], $volume:expr, $label:expr;)+) => {
@@ -390,8 +465,14 @@ settings! {
         [(SettingPanel::AccessibilityGameplay, 4)], [SettingsGroup::Accessibility], None, None;
     RenderDistance => "render_distance", slider("options.renderDistance", ui::MIN_RENDER_DISTANCE_CHUNKS as i32, render_api::MAX_VIEW_RADIUS_CHUNKS, ui::MIN_RENDER_DISTANCE_CHUNKS as i32),
         [(SettingPanel::VideoPerformance, 1), (SettingPanel::VideoOverview, 1)], [SettingsGroup::Video], None, None;
+    FarTerrain => "far_terrain_mode", dropdown("Far Terrain (LOD)", FAR_TERRAIN_CHOICES, render_api::far_terrain::FarTerrainMode::DEFAULT.index()),
+        [(SettingPanel::VideoPerformance, 2)], [SettingsGroup::Video], None, None;
+    FullDetailDistance => "far_terrain_full_detail_distance", stepped_slider("Full-Detail Distance", render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::MAX_FULL_DETAIL_CHUNKS as i32, render_api::far_terrain::FULL_DETAIL_AUTO as i32, render_api::far_terrain::FULL_DETAIL_STEP_CHUNKS as i32),
+        [(SettingPanel::VideoPerformance, 3)], [SettingsGroup::Video], None, None;
     ChunkOcclusionCulling => "chunk_occlusion_culling", toggle("Chunk Occlusion Culling", render_api::DEFAULT_CHUNK_OCCLUSION_CULLING),
-        [(SettingPanel::VideoPerformance, 4)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 7)], [SettingsGroup::Video], None, None;
+    EntityDistance => "entity_distance", stepped_slider("Entity Distance", render_api::EntityDistance::MIN_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::MAX_PERCENT, render_api::EntityDistance::STEP_PERCENT),
+        [(SettingPanel::VideoPerformance, 8)], [SettingsGroup::Video], None, None;
     MaxFramerate => "max_framerate", slider("options.framerateLimit", MIN_FIXED_FRAME_RATE, FRAME_RATE_UNLIMITED, FRAME_RATE_UNLIMITED),
         [(SettingPanel::VideoPerformance, 0), (SettingPanel::VideoOverview, 3)], [SettingsGroup::Video], None, None;
     Msaa => "msaa", slider("options.msaa", ui::ANTI_ALIASING_SAMPLE_COUNTS[0] as i32, ui::ANTI_ALIASING_SAMPLE_COUNTS[ui::ANTI_ALIASING_SAMPLE_COUNTS.len() - 1] as i32, ui::DEFAULT_ANTI_ALIASING_SAMPLES as i32),
@@ -454,7 +535,7 @@ settings! {
         [(SettingPanel::VideoCamera, 2)], [SettingsGroup::Video], None, None;
     GraphicsMode => "graphics_mode", dropdown("options.graphicsMode", GRAPHICS, 1),
         [(SettingPanel::VideoGraphics, 0)], [SettingsGroup::Video], None, Some("menu.video.mode");
-    KeyboardMouseSensitivity => "keyboard_mouse_sensitivity", slider("options.sensitivity", 0, 100, (semantic_input::DEFAULT_MOUSE_SENSITIVITY * 100.0) as i32),
+    KeyboardMouseSensitivity => "keyboard_mouse_sensitivity", slider("options.sensitivity", 0, 100, (semantic_input::DEFAULT_LOOK_SENSITIVITY * 100.0) as i32),
         [(SettingPanel::Keyboard, 0)], [], None, Some("options.sensitivity.Mouse.name");
     SpyglassMouseDampening => "spyglass_mouse_dampening", slider("options.spyglassdampen", 0, 100, 50),
         [(SettingPanel::Keyboard, 1)], [], None, Some("options.spyglassdampen.name");
@@ -555,9 +636,11 @@ settings! {
     GuiScale => "gui_scale", host("options.guiScale.optionName"),
         [(SettingPanel::AccessibilityUi, 2), (SettingPanel::VideoHud, 0)], [SettingsGroup::Video, SettingsGroup::Accessibility], None, None;
     RenderResolution => "render_resolution", slider("Render Resolution", ui::MIN_RENDER_SCALE_PERCENT as i32, ui::MAX_RENDER_SCALE_PERCENT as i32, ui::DEFAULT_RENDER_SCALE_PERCENT as i32),
-        [(SettingPanel::VideoPerformance, 2)], [SettingsGroup::Video], None, None;
-    RenderScaleSharpen => "render_scale_sharpen", toggle("FSR Sharpness", ui::DEFAULT_RENDER_SCALE_SHARPEN),
-        [(SettingPanel::VideoPerformance, 3)], [SettingsGroup::Video], None, None;
+        [(SettingPanel::VideoPerformance, 4)], [SettingsGroup::Video], None, None;
+    Upscaling => "render_scale_sharpen", dropdown("Upscaling", UPSCALING_CHOICES, render_api::UpscalingMode::DEFAULT as i32),
+        [(SettingPanel::VideoPerformance, 5)], [SettingsGroup::Video], None, None;
+    DynamicResolution => "dynamic_resolution", toggle("Dynamic Resolution", false),
+        [(SettingPanel::VideoPerformance, 6)], [SettingsGroup::Video], None, None;
     DynamicLights => "dynamic_lights", toggle("Dynamic Lights", false),
         [(SettingPanel::VideoGraphics, 5)], [SettingsGroup::Video], None, None;
     GraphicsApi => "graphics_api", dropdown("Graphics API", super::graphics_api::CHOICES, 0),
@@ -578,5 +661,7 @@ settings! {
         [(SettingPanel::GlobalResources, 0)], [], None, None;
     BorderlessFullscreen => "borderless_fullscreen", toggle("options.borderlessFullscreen", false),
         [(SettingPanel::VideoDisplay, 1)], [SettingsGroup::Video], None, None;
+    OpenPlainInventory => "open_plain_inventory", toggle("Open Plain Inventory", false),
+        [(SettingPanel::AccessibilityGameplay, 5)], [SettingsGroup::Accessibility], None, None;
 
 }

@@ -231,11 +231,14 @@ fn socket_ack_publishes_the_immutable_admission_evidence_context() {
     }));
     assert!(handoff.is_err());
     assert_eq!(
-        ordering_probe.pending_sends.len(),
+        ordering_probe.queues.pending_sends.len(),
         1,
         "the complete evidence record must be staged before the send closure can begin handoff"
     );
-    assert_eq!(ordering_probe.pending_sends[0].evidence.context, admitted);
+    assert_eq!(
+        ordering_probe.queues.pending_sends[0].evidence.context,
+        admitted
+    );
 
     let mut ticker = MovementTicker::default();
     ticker.reset(7, 40, [0.0; 3]);
@@ -251,10 +254,10 @@ fn socket_ack_publishes_the_immutable_admission_evidence_context() {
         Ok::<_, &str>(())
     })
     .unwrap();
-    let admitted_network_position = ticker.pending_sends[0].evidence.network_position;
-    ticker.pending_sends[0].sample.snapshot.position = [9.0, 70.0, -4.0];
+    let admitted_network_position = ticker.queues.pending_sends[0].evidence.network_position;
+    ticker.queues.pending_sends[0].sample.snapshot.position = [9.0, 70.0, -4.0];
     assert_ne!(
-        ticker.pending_sends[0].sample.snapshot.position, admitted_network_position,
+        ticker.queues.pending_sends[0].sample.snapshot.position, admitted_network_position,
         "the fixture must distinguish immutable admission evidence from mutable queued state"
     );
 

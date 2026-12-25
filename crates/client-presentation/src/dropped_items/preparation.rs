@@ -1,11 +1,28 @@
 //! Conservative rejection after model admission and before per-copy publication and lighting.
 
 use super::{ModelCache, ModelKey};
+use bevy::{
+    ecs::system::SystemParam,
+    prelude::{Query, Res, With},
+};
 use client_world::{DroppedItemView, MAX_DROPPED_ITEM_COPIES};
 use render_model::{
-    ActorCullView, DroppedItemInstance, DroppedItemShape, DroppedItemSpawnPose,
+    ActorCullView, DroppedItemInstance, DroppedItemModel, DroppedItemShape, DroppedItemSpawnPose,
     dropped_item::DroppedItemFrustum, native_dropped_item_transform,
 };
+
+/// Sampled frame inputs shared by dropped-item and rope publication.
+#[derive(Default)]
+pub(crate) struct DroppedItemFrame<'a> {
+    pub(crate) partial_tick: f32,
+    pub(crate) entity_distance: render_api::EntityDistance,
+    pub(crate) fishing_line_anchors:
+        &'a [crate::actor_publication::fishing_line::FishingLineAnchor],
+    /// Blocks actors carry this frame, drawn with the world's block models.
+    pub(crate) carried_blocks: &'a [crate::actor_publication::carried_blocks::CarriedBlock],
+    pub(crate) prepared_blocks:
+        Option<&'a std::sync::Arc<crate::presentation::equipment::PreparedBlockItems>>,
+}
 
 /// A shared draw list may reject against one view only when it has exactly one 3D camera.
 pub(super) fn publication_frustum(
@@ -28,6 +45,53 @@ pub(super) fn retain_lifetimes(cache: &mut ModelCache, dropped: &[DroppedItemVie
         .retain(|lifetime, _| live.contains(lifetime));
 }
 
+/// Drops items past the Entity Distance setting from this frame. Run after
+/// [`retain_lifetimes`], so a hidden item keeps its captured spawn pose.
+pub(super) fn retain_near(
+    dropped: &mut Vec<DroppedItemView>,
+    view: Option<ActorCullView>,
+    distance: render_api::EntityDistance,
+) {
+    if let Some(view) = view.filter(|_| !distance.is_full()) {
+        let camera = view.camera_position.to_array();
+        dropped.retain(|item| {
+            crate::presentation::actors::within_entity_distance(item.position, camera, distance)
+        });
+    }
+}
+
+/// Placed items whose holder the block-entity scene culled. That scene updates after item
+/// publication, so its result belongs to the previous frame's camera.
+#[derive(SystemParam)]
+pub(super) struct HolderCulling<'w, 's> {
+    culled: Option<Res<'w, render_scene::CulledItemPlacementsResource>>,
+    pack_cameras: Query<'w, 's, (), With<render_scene::shaderpack::ShaderPackRendering>>,
+}
+
+impl HolderCulling<'_, '_> {
+    /// Whether the holder of the placement at `index` is hidden from this frame's `view`. A
+    /// shader pack's shadow map draws unseen items, so nothing is hidden while one renders.
+    pub(super) fn hides(&self, index: usize, view: Option<ActorCullView>) -> bool {
+        self.culled
+            .as_ref()
+            .is_some_and(|culled| culled.hides(index, view.map(|view| view.clip_from_world)))
+            && self.pack_cameras.is_empty()
+    }
+}
+
+impl ModelCache {
+    /// Whether `model` stays within the reach its holder's cull box assumed.
+    pub(super) fn stays_in_holder(&mut self, model: u32) -> bool {
+        // Static sprites and cubes are centred and span one unit.
+        matches!(
+            self.models[model as usize],
+            DroppedItemModel::Sprite(_) | DroppedItemModel::Cube(_)
+        ) || self
+            .bounds(model)
+            .is_some_and(|bounds| bounds.within(render_model::PLACED_ITEM_REACH))
+    }
+}
+
 /// One item's current interpolation and its lifetime's original first-render inputs.
 pub(super) struct DropPreparation<'a> {
     pub view: &'a DroppedItemView,
@@ -41,6 +105,8 @@ pub(super) struct PreparedDrop {
     model: u32,
     position: [f32; 3],
     transforms: [[[f32; 4]; 3]; MAX_DROPPED_ITEM_COPIES],
+    /// What 32-bit rounding took from each transform's position.
+    remainders: [[f32; 3]; MAX_DROPPED_ITEM_COPIES],
     visible: bool,
     copies: usize,
 }
@@ -61,6 +127,7 @@ impl DropPreparation<'_> {
                 model,
                 position: self.view.position,
                 transforms: [[[0.0; 4]; 3]; MAX_DROPPED_ITEM_COPIES],
+                remainders: [[0.0; 3]; MAX_DROPPED_ITEM_COPIES],
                 visible: false,
                 copies: 0,
             });
@@ -73,27 +140,34 @@ impl DropPreparation<'_> {
             pose.bob(self.view.age_ticks, self.view.bob_phase, shape) * self.view.bob_multiplier;
         let yaw = pose.yaw(self.view.yaw_radians);
         let mut transforms = [[[0.0; 4]; 3]; MAX_DROPPED_ITEM_COPIES];
+        let mut remainders = [[0.0; 3]; MAX_DROPPED_ITEM_COPIES];
         let count = if shape == DroppedItemShape::Shield {
             1
         } else {
             usize::from(self.view.copy_count).min(MAX_DROPPED_ITEM_COPIES)
         };
-        for (rows, offset) in transforms
+        for ((rows, remainder), offset) in transforms
             .iter_mut()
+            .zip(&mut remainders)
             .zip(&self.view.copy_offsets)
             .take(count)
         {
-            *rows = native_dropped_item_transform(
-                position,
-                yaw,
-                if shape == DroppedItemShape::Shield {
-                    [0.0; 3]
-                } else {
-                    *offset
-                },
-                self.view.render_scale,
-                shape,
-            );
+            let offset = if shape == DroppedItemShape::Shield {
+                [0.0; 3]
+            } else {
+                *offset
+            };
+            let placed = |origin| {
+                let scale = self.view.render_scale;
+                native_dropped_item_transform(origin, yaw, offset, scale, shape)
+            };
+            *rows = placed(position);
+            // The copy's offset turns with the item, so it rounds apart from the position.
+            let turned = placed([0.0; 3]);
+            *remainder = std::array::from_fn(|axis| {
+                let exact = f64::from(position[axis]) + f64::from(turned[axis][3]);
+                (exact - f64::from(rows[axis][3])) as f32 + self.view.position_remainder[axis]
+            });
         }
         let hidden = self.valid_inputs()
             && self
@@ -110,6 +184,7 @@ impl DropPreparation<'_> {
             model,
             position,
             transforms,
+            remainders,
             visible: !hidden,
             copies: count,
         })
@@ -155,6 +230,7 @@ impl PreparedDrop {
             model,
             position,
             transforms,
+            remainders,
             visible,
             copies,
         } = self;
@@ -162,10 +238,13 @@ impl PreparedDrop {
             return;
         }
         let (block_level, sky_level) = light(position);
-        for world_from_item in transforms.into_iter().take(copies) {
+        for (world_from_item, position_remainder) in
+            transforms.into_iter().zip(remainders).take(copies)
+        {
             instances.push(DroppedItemInstance {
                 model,
                 world_from_item,
+                position_remainder,
                 block_level: u32::from(block_level),
                 sky_level: u32::from(sky_level),
                 overlay_rgba8: 0,

@@ -59,9 +59,10 @@ named_facts!(
     Dispenser,
     Piston,
     Button,
-    FrogSpawn,
+    WaterSurface,
     WeepingVines,
-    TwistingVines
+    TwistingVines,
+    Ladder
 });
 
 named_facts!(

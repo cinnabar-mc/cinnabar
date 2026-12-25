@@ -21,6 +21,7 @@ pub mod settings_options;
 pub mod settings_sections;
 pub mod settings_storage;
 pub mod settings_support;
+pub mod settings_transfer;
 pub mod shader_catalog;
 pub mod shader_pack_status;
 pub mod sign_in;
@@ -36,10 +37,10 @@ pub use profile::{
 };
 pub use view::{
     ButtonArt, CatalogFile, CatalogFriend, CatalogServer, EXPERIENCE_ADDRESS_PREFIX,
-    FRIEND_ADDRESS_PREFIX, InboxItem, JoinKind, JoinProgress, JoinStage, LiveEventCard,
-    LocalWorldCard, MenuCaret, MenuFeeds, MenuFriendCard, MenuGameCard, MenuHome, MenuProfile,
-    MenuRealmCard, MenuServerCard, MenuView, PingInfo, REALM_ADDRESS_PREFIX, SavedServer,
-    ServerDetails, ServerTrustPrompt, is_nethernet_target, joined_realm, pingable,
+    FRIEND_ADDRESS_PREFIX, InboxItem, JoinKind, JoinProgress, JoinStage, LAN_ADDRESS_PREFIX,
+    LocalWorldCard, MenuCaret, MenuFeeds, MenuFriendCard, MenuGameCard, MenuHome, MenuLanCard,
+    MenuProfile, MenuRealmCard, MenuServerCard, MenuView, PingInfo, REALM_ADDRESS_PREFIX,
+    SavedServer, ServerDetails, ServerTrustPrompt, is_nethernet_target, joined_realm, pingable,
 };
 pub use worlds_tab::{LocalWorldAction, civil_date, file_size};
 
@@ -100,6 +101,8 @@ pub enum MenuDialog {
     SettingsSupport(settings_support::SupportDialog),
     SettingsResetBindings(bool),
     SettingsResetGroup(settings_options::SettingsGroup),
+    /// Confirms replacing the settings with the checked file.
+    SettingsImport,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -127,7 +130,6 @@ pub enum MenuField {
 pub enum RendererChoice {
     /// The vanilla renderer ("Off").
     Vanilla,
-    Enhanced,
     ShaderPack(u16, u64),
 }
 
@@ -151,7 +153,6 @@ pub enum MenuAction {
     ServerList(server_list::ServerListAction),
     SelectProfileTab(ProfileTab),
     RefreshProfile,
-    RefreshCatalog,
     StartSignIn,
     CancelSignIn,
     /// The sign-in header's close control, with feedback independent of the cancel button.
@@ -168,6 +169,7 @@ pub enum MenuAction {
     /// Leaves the joined Realm with this service id after the player confirmed.
     ConfirmLeaveRealm(u32),
     PlayFriend(usize),
+    PlayLan(usize),
     ToggleFavorite(usize),
     ToggleCatalogPin(usize),
     RemoveSavedDialog(usize),
@@ -199,6 +201,7 @@ pub enum MenuAction {
     SettingsFullscreen(bool),
     SettingsStorage(settings_storage::StorageAction),
     SettingsSupport(settings_support::SupportAction),
+    SettingsTransfer(settings_transfer::SettingsTransferAction),
     SettingsOption(u16, i32),
     /// Applies one graphics preset without changing personal video preferences.
     SettingsVideoPreset(settings_options::video_presets::VideoPreset),
@@ -214,8 +217,6 @@ pub enum MenuAction {
     SettingsConfirmResetGroup(settings_options::SettingsGroup),
     SettingsResetChat,
     SettingsAdvancedGraphics,
-    /// The JSON-UI Enhanced switch: Vanilla and Enhanced flip; a shader pack turns into Enhanced.
-    ToggleRenderMode,
     /// The OreUI renderer and shader-pack pickers.
     SelectRenderer(RendererChoice),
     /// Opens the Shaders settings tab from Video.
@@ -254,10 +255,6 @@ pub enum MenuAction {
     ServerDetail(view::ServerDetailPart),
     /// Show a Realm's details on the Realms tab.
     SelectRealm(usize),
-    /// Flip the info panel's description (0) or news (1) past "read more".
-    ToggleReadMore(u8),
-    /// The start screen's live-event button.
-    OpenLiveEvent,
     GlobalResources(crate::global_resources::Action),
     /// A press on the Settings Mods tab.
     Mods(crate::mods::Action),
@@ -270,8 +267,6 @@ pub enum MenuAction {
     JoinRequest(bool),
     /// A press on the Shader Pack Settings screen or its Shaders-tab button.
     ShaderOptions(crate::shader_options::Action),
+    /// A press in the shader catalog or its comparison.
     ShaderCatalog(shader_catalog::Action),
 }
-
-#[cfg(test)]
-mod address_tests;
