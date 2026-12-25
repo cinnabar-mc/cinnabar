@@ -172,7 +172,6 @@ impl UiPresentationRuntime {
                         // Fixed host previews keep their measured bounds.
                         editor_size: Some([hit.rect.w as f32, hit.rect.h as f32]),
                         width: 1.,
-                        ..Card::default()
                     })
                 })
                 .collect();
