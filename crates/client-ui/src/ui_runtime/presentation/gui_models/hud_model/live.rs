@@ -364,7 +364,11 @@ impl UiPresentationRuntime {
 
 impl HudModel {
     /// Applies the controller's material and texture transforms to the just-appended geometry.
-    fn style_last_layer(&mut self, start: usize, layer: &actor_animation::RenderTextureLayer) {
+    pub(super) fn style_last_layer(
+        &mut self,
+        start: usize,
+        layer: &actor_animation::RenderTextureLayer,
+    ) {
         let state = layer.material_state.unwrap_or_default();
         let raster = layer.render_state.unwrap_or_default();
         for bone in &mut self.bones[start..] {

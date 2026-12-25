@@ -11,6 +11,8 @@ use ui_engine::engine::{
 };
 use ui_engine::frame::EngineFrame;
 
+pub mod portrait;
+
 pub const NPC_SCREEN: &str = "npc_interact.npc_screen";
 const ACTION_COLUMNS: usize = 3;
 

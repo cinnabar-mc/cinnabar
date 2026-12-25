@@ -57,6 +57,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     collisions: Option<Res<'w, client_interaction::movement::PhysicsCollisionRegistries>>,
     profiler: Option<Res<'w, render_scene::RuntimeStageProfiler>>,
     actor_pipelines: Option<Res<'w, render_scene::ActorPipelineReadiness>>,
+    actor_artwork: Option<Res<'w, render_scene::ActorArtworkResource>>,
     warmed_pipelines: Option<Res<'w, render_scene::PipelineWarmupReadiness>>,
     server_camera: Option<Res<'w, client_presentation::camera::ServerCameraView>>,
     picked_actor: Option<Res<'w, crate::block_selection::CrosshairActor>>,
@@ -119,6 +120,7 @@ pub(crate) fn prepare_ui_runtime(
         collisions,
         profiler,
         actor_pipelines,
+        actor_artwork,
         warmed_pipelines,
         server_camera,
         picked_actor,
@@ -342,6 +344,17 @@ pub(crate) fn prepare_ui_runtime(
             system_ticks.this_run(),
         );
         dressed_presentation.record([presentation.last_changed()], system_ticks.this_run());
+    }
+    if let Some(startup) = actor_artwork {
+        let artwork = hand_rig.actor_artwork(&startup.0);
+        let npc = runtime
+            .server_forms()
+            .active()
+            .and_then(client_ui::ui_runtime::forms::ServerFormEntry::npc_actor)
+            .and_then(|npc| stream?.authority().actor_portrait_ui(npc));
+        client_shell::ui_resources::update(&mut presentation, |presentation| {
+            presentation.observe_npc_portrait(npc, artwork)
+        });
     }
     let doll_state = client_world
         .stream()
