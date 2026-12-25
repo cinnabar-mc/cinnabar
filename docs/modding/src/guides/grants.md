@@ -33,7 +33,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, nametag style and rules, annotation policy, actor tints, tooltip lines, chat actions |
-| `audio` | Sound filtering | Sound handlers, which observe and cancel local playback requests |
+| `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
 | `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, teleport handlers |
 | `interaction` | Attack reach | Bounded attack reach, held-attack press pulses and ordinary crosshair mining holds |
