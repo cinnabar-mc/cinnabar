@@ -132,6 +132,7 @@ guest memory and act on it in the next `frame`, answering with `hud.local-messag
 line has its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Leave lines you do not recognise
 unchanged.
 
-In Rust, `mod_api::chat_send_handler` binds only this handler. Implement its `Guest` and
-call `export_chat_send_handler!` beside your world's own export macro; packing combines
-both worlds, so you do not take on the action filter that `handled-player-mod` claims.
+In Rust, `mod_api::chat_send_handler` binds only this handler. Implement its `Guest` and call
+`mod_api::chat_send_handler::export_chat_send_handler!(MyMod with_types_in mod_api::chat_send_handler)`
+beside your world's own export macro; packing combines both worlds, so you do not take on
+the action filter that `handled-player-mod` claims.

@@ -519,12 +519,16 @@ fn configure_systems(app: &mut App, watching: bool) {
         .add_systems(Update, bindings::apply_binding_writes.after(drive_mod));
 }
 
-/// The mod frame begins before world reconciliation, whose teleports reach handlers. Input is
-/// routed after it, so a mod that a just-committed policy stops claims none of this frame's.
+/// The mod frame begins before world reconciliation and the chat flush, whose teleports and lines
+/// reach handlers. Input is routed after reconciliation, so a mod that a just-committed policy
+/// stops claims none of this frame's.
 fn mod_frame_start() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
     use crate::runtime::world::reconcile_world_stream_before_physics;
+    use crate::ui_runtime::outbound::flush_chat_network;
     (
-        begin_mod_frame.before(reconcile_world_stream_before_physics),
+        begin_mod_frame
+            .before(reconcile_world_stream_before_physics)
+            .before(flush_chat_network),
         input::prepare_mod_input
             .after(reconcile_world_stream_before_physics)
             .before(ClientFrameSet::RawInput),

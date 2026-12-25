@@ -1,5 +1,6 @@
 //! Bindings for only the `chat-send-handler` world. A component adds this handler to another
-//! world's exports by implementing [`Guest`] and calling `export_chat_send_handler!` beside that
+//! world's exports by implementing [`Guest`] and calling
+//! `export_chat_send_handler!(MyMod with_types_in mod_api::chat_send_handler)` beside that
 //! world's own export macro; packing combines both worlds.
 wit_bindgen::generate!({
     path: [
