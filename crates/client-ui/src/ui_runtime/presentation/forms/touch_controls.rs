@@ -76,6 +76,8 @@ pub(in super::super) struct TouchControls {
     knob: Option<(String, [f64; 2])>,
     /// Held contacts, which press their controls and move the stick's knob.
     contacts: Vec<TouchContact>,
+    sprint_toggled: bool,
+    sneak_toggled: bool,
     /// Presented mod buttons in load order; a button's index is its slot.
     mod_buttons: Vec<ui::mod_touch::TouchButton>,
     /// Owner token of each presented slot.
@@ -191,12 +193,22 @@ impl UiPresentationRuntime {
         state.enabled && state.mode.interacts_by_touch()
     }
 
-    /// Replaces the held contacts. Whether any was added, lifted or moved.
-    pub fn set_touch_contacts(&mut self, contacts: Vec<TouchContact>) -> bool {
-        if self.screens.touch.contacts == contacts {
+    /// Whether the held contacts or the sprint and sneak toggles changed the overlay.
+    pub fn set_touch_feedback(
+        &mut self,
+        contacts: &[TouchContact],
+        (sprint, sneak): (bool, bool),
+    ) -> bool {
+        let state = &mut self.screens.touch;
+        if state.contacts == contacts
+            && state.sprint_toggled == sprint
+            && state.sneak_toggled == sneak
+        {
             return false;
         }
-        self.screens.touch.contacts = contacts;
+        contacts.clone_into(&mut state.contacts);
+        state.sprint_toggled = sprint;
+        state.sneak_toggled = sneak;
         true
     }
 
@@ -371,7 +383,15 @@ impl UiPresentationRuntime {
                 .contacts
                 .iter()
                 .any(|contact| contact.hit_id == Some(id));
-            data.set_global(format!("#touch_{name}_pressed"), Scalar::Bool(held));
+            let toggled = match id {
+                touch::SPRINT => state.sprint_toggled,
+                touch::SNEAK => state.sneak_toggled,
+                _ => false,
+            };
+            data.set_global(
+                format!("#touch_{name}_pressed"),
+                Scalar::Bool(held || toggled),
+            );
         }
         for (slot, button) in state.mod_buttons.iter().enumerate() {
             data.set_global(

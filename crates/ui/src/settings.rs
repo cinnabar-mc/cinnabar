@@ -344,6 +344,10 @@ pub struct GameplaySettings {
     pub always_sprint: bool,
     /// Sneak key toggles a persistent sneak instead of requiring hold.
     pub toggle_sneak: bool,
+    /// Tap the on-screen sprint button again to release it.
+    pub touch_toggle_sprint: bool,
+    /// Tap the on-screen crouch button again to stand up.
+    pub touch_toggle_sneak: bool,
     /// How touch controls move and interact.
     pub touch_control_mode: semantic_input::TouchControlMode,
     /// Opacity of on-screen touch controls as a percentage.
@@ -357,6 +361,8 @@ impl Default for GameplaySettings {
             toggle_sprint: false,
             always_sprint: false,
             toggle_sneak: false,
+            touch_toggle_sprint: false,
+            touch_toggle_sneak: false,
             touch_control_mode: semantic_input::TouchControlMode::default(),
             touch_controls_opacity: DEFAULT_TOUCH_CONTROLS_OPACITY_PERCENT,
         }

@@ -30,6 +30,18 @@ use client_interaction::movement::{
 
 use client_interaction::movement::LocomotionState;
 
+/// Lifting the last finger can leave only an idle mouse or controller in the router.
+/// A release alone should not clear a toggle. Fresh input from another device should.
+fn idle_after_touch(snapshot: &semantic_input::ActionSnapshot) -> bool {
+    !snapshot.authority_released
+        && snapshot.raw_movement == [0.0; 2]
+        && snapshot.look_delta == [0.0; 2]
+        && !snapshot
+            .phases
+            .iter()
+            .any(|phase| phase.pressed || phase.held)
+}
+
 /// Reads user movement settings, mods' control modes and the camera's movement capture in one
 /// system parameter.
 #[derive(SystemParam)]
@@ -116,6 +128,8 @@ pub(crate) fn advance_local_physics(
         .mods
         .as_deref()
         .map_or(gameplay, |mods| mods.apply(gameplay));
+    let touch_toggles = input_mode == PlayerInputMode::Touch
+        || (locals.latched_buttons() != (false, false) && semantic.is_some_and(idle_after_touch));
     let mut frame = gameplay::movement::PhysicsFrameInput {
         delta: time.delta(),
         now: time.elapsed(),
@@ -149,9 +163,9 @@ pub(crate) fn advance_local_physics(
         sneak: input.phase(Action::Sneak),
         fly_up_slow: input.phase(Action::FlyUpSlow),
         fly_down_slow: input.phase(Action::FlyDownSlow),
-        toggle_sprint: gameplay.toggle_sprint,
+        toggle_sprint: gameplay.toggle_sprint || (touch_toggles && gameplay.touch_toggle_sprint),
         always_sprint: gameplay.always_sprint && input_mode != PlayerInputMode::GamePad,
-        toggle_sneak: gameplay.toggle_sneak,
+        toggle_sneak: gameplay.toggle_sneak || (touch_toggles && gameplay.touch_toggle_sneak),
         facts,
         item_use_modifier: interaction
             .item_use

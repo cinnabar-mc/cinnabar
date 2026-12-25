@@ -179,7 +179,7 @@ fn the_dpad_keeps_only_its_arrows_from_the_hud() {
     assert_eq!(region(&presentation, top_left).hit_id, touch::HOTBAR_9);
     let up = [(min[0] + max[0]) / 2., top_left[1]];
     assert!(fingers.move_to(1, up, 2));
-    presentation.set_touch_contacts(fingers.sample());
+    presentation.set_touch_feedback(&fingers.sample(), (false, false));
     assert_eq!(region(&presentation, top_left).hit_id, touch::DPAD);
 }
 

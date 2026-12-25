@@ -143,6 +143,11 @@ pub struct SeatedInteractions {
 }
 
 impl LocomotionState {
+    /// Sprint and sneak button artwork follows the same toggle intent used by physics.
+    pub fn latched_buttons(&self) -> (bool, bool) {
+        self.controls.latched_buttons()
+    }
+
     /// Revokes a waiting dismount, including through its triggering category.
     pub fn revoke_input_requests(&mut self, locks: protocol::ClientInputLocks) {
         if self.pending_dismount.is_some_and(|pending| {

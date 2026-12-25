@@ -331,7 +331,7 @@ fn held_utility_choice_paints_pressed_feedback() {
     p.enable_touch_controls(true);
     p.toggle_touch_utilities();
     for held in [false, true, false] {
-        p.set_touch_contacts(if held {
+        let contacts = if held {
             vec![TouchContact {
                 contact_id: 1,
                 activity_sequence: 0,
@@ -341,7 +341,8 @@ fn held_utility_choice_paints_pressed_feedback() {
             }]
         } else {
             vec![]
-        });
+        };
+        p.set_touch_feedback(&contacts, (false, false));
         let mut nodes = Vec::new();
         p.append_touch_controls(
             &runtime,
@@ -448,5 +449,32 @@ fn touch_controls_opacity_scales_rendered_node_alpha() {
         for (before, after) in full_alphas.iter().zip(faded_alphas) {
             assert!(after.abs_diff((f32::from(*before) * 0.4).round() as u8) <= 1);
         }
+    }
+}
+
+#[test]
+fn toggled_touch_buttons_look_held_after_the_finger_lifts() {
+    let mut p = crate::test_support::mini_engine_presentation();
+    let runtime = UiRuntime::new(1);
+    let size = [854, 480];
+    p.enable_touch_controls(true);
+    let idle = paint_touch(&mut p, &runtime, size);
+    for button in [touch::SPRINT, touch::SNEAK] {
+        let finger = TouchContact {
+            contact_id: 1,
+            activity_sequence: 1,
+            hit_id: Some(button),
+            position: [0.5; 2],
+            delta: [0.; 2],
+        };
+        p.set_touch_feedback(&[finger], (false, false));
+        let held = paint_touch(&mut p, &runtime, size);
+        assert_ne!(held, idle);
+        let toggles = (button == touch::SPRINT, button == touch::SNEAK);
+        assert!(p.set_touch_feedback(&[], toggles));
+        assert_eq!(paint_touch(&mut p, &runtime, size), held);
+        assert!(!p.set_touch_feedback(&[], toggles));
+        assert!(p.set_touch_feedback(&[], (false, false)));
+        assert_eq!(paint_touch(&mut p, &runtime, size), idle);
     }
 }

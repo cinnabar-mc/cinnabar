@@ -60,6 +60,11 @@ pub struct ControlModes {
 }
 
 impl ControlModes {
+    /// Toggle intent survives finger lift and sprint stopping when the player stands still.
+    pub(super) fn latched_buttons(&self) -> (bool, bool) {
+        (self.sprint_toggled, self.sneak_toggled)
+    }
+
     pub fn reset(&mut self) {
         *self = Self::default();
     }

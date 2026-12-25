@@ -119,7 +119,7 @@ id = "movement-inherited-movement-acceptance"
 kind = "unverified"
 gate = "P3-MOVEMENT"
 paths = ["crates/gameplay/src/movement/locomotion.rs"]
-summary = "Sprint, double-tap and toggle timing, forced sneak and crawl, mode entry and exit, flight, swimming, gliding, liquid correction and scaffolding descent lack live acceptance."
+summary = "Sprint, double-tap and toggle timing (including touch sprint and crouch), forced sneak and crawl, mode entry and exit, flight, swimming, gliding, liquid correction and scaffolding descent lack live acceptance."
 closes_when = "A strict live server accepts each without corrections."
 
 [[gap]]
@@ -417,7 +417,7 @@ id = "movement-touch-sprint-latch"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/gameplay/src/movement/control_modes.rs", "crates/input/src/touch_controls.rs"]
-summary = "The touch sprint button works only while held instead of staying on until the stick finger lifts, and Easy Sprint, which sprints once the finger passes 1.05 stick radii, is missing."
+summary = "Neither hold nor tap-to-toggle ends sprint specifically when the stick finger lifts, and Easy Sprint beyond 1.05 stick radii is missing."
 closes_when = "Both follow vanilla."
 
 [[gap]]
