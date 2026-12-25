@@ -658,7 +658,7 @@ fn bundle_extract_takes_the_newest_item_from_the_dynamic_container() {
     let mut ledger = bundle_ledger(7, vec![stack(80, 3), stack(81, 2)]);
     assert_eq!(ledger.bundle_contents(7).map(<[_]>::len), Some(2));
     ledger
-        .begin_bundle_extract(InventoryTarget::Player(0))
+        .begin_bundle_extract(InventoryTarget::Player(0), None)
         .unwrap();
     let Some(StackRequestAction::Take {
         amount,
