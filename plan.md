@@ -714,7 +714,8 @@ Particles and actor events:
   crumbs and remote drinking.
 - Pack-declared particle materials draw with their own blend factors, inherited and merged across
   packs. Unverified: no retail side-by-side comparison. Open: `DisableCulling`, unsupported factor
-  pairs, `+name` declarations and zero-alpha tints.
+  pairs, `+name` declarations, and blending in the linear view instead of Bedrock's gamma-encoded
+  one, which darkens or brightens custom blends.
 - Actor event 60 after a baby is fed draws the crop-growth effect. This is provisional and
   incomplete: the native effect, origin, count and any repetition need a version-matched vanilla
   capture. BDS sends no event 76 when a fed or event-driven baby grows up, so that event draws

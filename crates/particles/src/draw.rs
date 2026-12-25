@@ -3,9 +3,9 @@
 use bytemuck::{Pod, Zeroable};
 
 use super::{
-    def::{Billboard, DirectionMode, EffectDef, Facing, Material, TextureSource, Tint},
+    def::{Billboard, DirectionMode, EffectDef, Facing, TextureSource, Tint},
     emitter::{Emitter, transform},
-    material::ParticleBlend,
+    material::{Material, ParticleBlend},
     molang::{Program, Queries, Rng},
     system::ParticleSystem,
     world::ParticleWorld,
@@ -382,7 +382,8 @@ fn emit_emitter(
         } else {
             color[3].clamp(0.0, 1.0)
         };
-        if color[3] <= 0.0 {
+        // The stock blends scale colour by alpha; pack-chosen factors show it at zero alpha.
+        if color[3] <= 0.0 && !matches!(def.material, Material::Custom(_)) {
             continue;
         }
         // Each effect draws independent quads, including beam and trail pieces. The sum

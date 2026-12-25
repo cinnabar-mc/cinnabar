@@ -2,9 +2,8 @@
 
 use serde_json::Value;
 
-pub use super::material::Material;
 use super::{
-    material::ParticleMaterials,
+    material::{Material, ParticleMaterials},
     molang::{Interner, Program, variable_key},
 };
 

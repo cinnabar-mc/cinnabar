@@ -57,6 +57,9 @@ Bedrock blends particles with these factor pairs only:
 
 A material with any other pair draws as a cutout.
 
+Only cutouts discard pixels, where the sprite's alpha is below 0.5. Blended pixels are kept
+at zero alpha, because every pair without `SourceAlpha` still shows their colour.
+
 Shader packs draw the cutout, alpha-blended and additive lists. Runs with any other
 factors always draw natively, after the pack's frame.
 
@@ -68,5 +71,6 @@ Incomplete:
   one side of a material without it.
 - The cutout fallback for other factor pairs is provisional. Bedrock also draws those
   particles unblended, but in its translucent pass and without writing depth.
-- Blended particles whose tint alpha is zero are dropped, even when the factors would
-  show them.
+- Particles blend in the scene's linear view, while Bedrock blends gamma-encoded colour.
+  `DestColor`/`SourceColor` and `OneMinusDestColor`/`OneMinusSrcColor` show it most, coming
+  out darker or brighter than retail. Particles need an encoded pass like the one actors use.

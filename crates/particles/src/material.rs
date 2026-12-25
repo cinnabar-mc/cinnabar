@@ -36,7 +36,7 @@ const ALPHA_BLEND: ParticleBlend = pair(Factor::SourceAlpha, Factor::OneMinusSrc
 const ADDITIVE: ParticleBlend = pair(Factor::SourceAlpha, Factor::One);
 
 /// The only factor pairs Bedrock blends particles with.
-const SUPPORTED_BLENDS: [ParticleBlend; 8] = [
+pub(crate) const SUPPORTED_BLENDS: [ParticleBlend; 8] = [
     pair(Factor::One, Factor::Zero),
     ALPHA_BLEND,
     pair(Factor::One, Factor::OneMinusSrcAlpha),

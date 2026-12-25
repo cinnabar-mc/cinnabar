@@ -105,8 +105,9 @@ impl ParticleSystem {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_materials(mut self, materials: ParticleMaterials) -> Self {
+    /// Drops every registered effect; those registered later read their materials from `materials`.
+    #[must_use]
+    pub fn with_materials(mut self, materials: ParticleMaterials) -> Self {
         self.library = EffectLibrary::with_materials(materials);
         self
     }
