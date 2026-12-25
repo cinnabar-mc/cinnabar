@@ -744,6 +744,11 @@ impl MovementTicker {
         self.mark_unsent_flag(tick, protocol::PlayerInputFlags::START_USING_ITEM)
     }
 
+    /// Asks the server to swap the held and off-hand items with the next tick's input.
+    pub fn mark_offhand_swap(&mut self) -> bool {
+        self.mark_unsent_flag(self.next_tick, protocol::PlayerInputFlags::SWAP_OFFHAND)
+    }
+
     fn mark_unsent_flag(&mut self, tick: u64, flag: protocol::PlayerInputFlags) -> bool {
         if let Some(sample) = self
             .queues

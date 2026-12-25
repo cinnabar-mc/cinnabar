@@ -229,6 +229,16 @@ impl SafeArea {
     pub const fn bottom(self) -> f32 {
         self.bottom
     }
+
+    /// Returns the window edges relative to the safe content origin, in logical pixels.
+    pub fn window_bounds(self, content: [f32; 2]) -> [f32; 4] {
+        [
+            -self.left,
+            -self.top,
+            content[0] + self.right,
+            content[1] + self.bottom,
+        ]
+    }
 }
 
 impl Default for SafeArea {

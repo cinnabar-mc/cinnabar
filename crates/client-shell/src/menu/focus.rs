@@ -528,6 +528,12 @@ impl MenuRuntime {
                 ),
                 MenuAction::DismissDialog,
             ],
+            MenuDialog::SettingsImport => vec![
+                MenuAction::SettingsTransfer(
+                    launcher::menu::settings_transfer::SettingsTransferAction::ConfirmImport,
+                ),
+                MenuAction::DismissDialog,
+            ],
             MenuDialog::Exit => vec![MenuAction::ConfirmExit, MenuAction::DismissDialog],
             MenuDialog::DeathQuit => {
                 vec![MenuAction::ConfirmDeathQuit, MenuAction::DismissDialog]

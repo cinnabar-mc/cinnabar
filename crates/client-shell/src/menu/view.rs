@@ -109,6 +109,7 @@ impl MenuRuntime {
             settings: self.preferences.settings,
             settings_options: std::sync::Arc::clone(&self.preferences.settings_options),
             storage: std::sync::Arc::clone(&self.preferences.storage),
+            settings_transfer: self.preferences.transfer.view(),
             language_choices: std::sync::Arc::clone(&self.preferences.language_choices),
             feeds: self.presented_feeds(),
             hosting: self.hosting_world(),

@@ -253,8 +253,9 @@ fn an_action_bar_update_redraws_only_its_nodes() {
             .set_actionbar(Arc::from(format!("CPS: {cps}")), 2 + index as u64, now);
         let (emitted, rebuilt) = twin.step(&player, &runtime, now);
         assert!(!rebuilt, "the HUD keeps its shape");
+        // The message, and the nine slices of its box when its width changes.
         assert!(
-            (1..=4).contains(&emitted),
+            (1..=10).contains(&emitted),
             "CPS {cps} redrew {emitted} nodes"
         );
     }

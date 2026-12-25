@@ -44,6 +44,8 @@ mod retention_tests;
 mod scoreboard;
 #[cfg(test)]
 mod scoreboard_tests;
+#[cfg(test)]
+mod text_background_tests;
 mod titles;
 mod touch;
 #[cfg(test)]

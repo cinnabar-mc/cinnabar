@@ -56,5 +56,5 @@ pub(super) fn draw(
         }]),
     )
     .map_err(|_| PaintError::Tree(ui::UiError::DrawIndexOverflow))?;
-    canvas.mesh([0.0, 0.0, size[0], size[1]], Arc::new(mesh))
+    canvas.over_window(size, |canvas, bounds| canvas.mesh(bounds, Arc::new(mesh)))
 }
