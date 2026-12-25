@@ -34,6 +34,11 @@ fn candidates() -> Arc<RuntimeEntityAssets> {
 
 /// Adds one real authored controller so mutable clocks can differ under identical topology.
 fn controller_catalog() -> Arc<RuntimeEntityAssets> {
+    Arc::new(RuntimeEntityAssets::from_compiled(controller_compiled()).unwrap())
+}
+
+/// The item attachable with a one-state controller that plays its only clip.
+pub(crate) fn controller_compiled() -> CompiledEntityAssets {
     let mut compiled = crate::test_support::compiled_fixture();
     let mut sources = compiled.sources.into_vec();
     sources.insert(
@@ -94,7 +99,7 @@ fn controller_catalog() -> Arc<RuntimeEntityAssets> {
     }]
     .into();
     compiled.rig_geometries[0].controller_count = 1;
-    Arc::new(RuntimeEntityAssets::from_compiled(compiled).unwrap())
+    compiled
 }
 
 #[test]

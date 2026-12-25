@@ -242,7 +242,6 @@ pub(super) fn clocks_are_timeless(
                 let first = clip.first_channel as usize;
                 clip.loop_mode != EntityAnimationLoop::Once
                     && clip.anim_time_update.is_none()
-                    && assets.clip_schedule(clip.symbol).is_none()
                     && assets
                         .animation_channels()
                         .get(first..first + clip.channel_count as usize)

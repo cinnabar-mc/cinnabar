@@ -432,4 +432,4 @@ fn arc_bytes<T>(payload: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

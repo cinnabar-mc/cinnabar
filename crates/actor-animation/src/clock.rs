@@ -179,6 +179,10 @@ pub(super) fn prepare(
         if weighted.weight < f32::EPSILON {
             continue;
         }
+        if assets.clip_schedule(clip.symbol).is_some() {
+            // A start delay or scheduled script changes the draw with time alone.
+            budget.static_draw = None;
+        }
         let delay = clocks.draw_delay(evaluator, variables, weighted, clip.symbol, budget)?;
         let retained = clip.anim_time_update.is_some() || weighted.clock == Basis::Direct;
         if retained && !updated.insert(key) {
