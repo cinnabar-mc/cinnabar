@@ -596,6 +596,9 @@ Equipment and attachables:
     comparison with vanilla.
   - Open: rendered qualification of server-modified skins, including standard 64-pixel appearances,
     and matched in-game qualification of received skin transparency.
+  - Entity queries marked `Unimplemented` in the [manifest](crates/assets/src/entity/query_manifest.rs)
+    are placeholders that answer 0. The flag, slot, clock, health, owner and item-use queries have no
+    retail comparison.
   - Incomplete, with no matched retail comparison: every reference to an animation controller shares
     one state (native: one each), and a tick chains up to `MAX_CONTROLLER_TRANSITIONS_PER_TICK`
     transitions until it re-enters a state (native: at most one per frame).

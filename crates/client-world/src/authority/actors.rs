@@ -271,6 +271,10 @@ impl WorldAuthority {
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
         self.actors.set_camera_position(position);
     }
+    /// Sets the level's day time that clock-driven queries sample per tick.
+    pub fn set_actor_world_time(&mut self, ticks: Option<i64>) {
+        self.actors.set_world_time(ticks);
+    }
     /// Feeds this frame's client-authored local-player pose into the shared actor rig. Call
     /// before [`Self::advance_actor_interpolation_ticks`] and [`Self::actor_rigs`] so the
     /// third-person body and first-person hand read a driven rig instead of a static fallback.

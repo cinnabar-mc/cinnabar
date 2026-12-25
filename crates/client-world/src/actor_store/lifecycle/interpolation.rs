@@ -213,6 +213,7 @@ impl ActorStore {
             );
             let camera_rotation = self.view.camera_rotation;
             let camera_position = self.view.camera_position;
+            let world_time = self.view.world_time;
             let combat_visuals = self.view.combat_visuals;
             let property_registry = &self.facts.property_registry;
             let prepared = self.animation.has_skin_preparation();
@@ -236,6 +237,11 @@ impl ActorStore {
             let air_block_network_id = self.facts.air_block_network_id;
             let local_hands = self.hands.local_hands.clone();
             let local_equipment_count = self.hands.local_equipment_count;
+            let slot_items = slot_items(&self.items, &self.hands.local_slot_ids);
+            if *self.hands.local_slot_items != slot_items {
+                self.hands.local_slot_items = std::sync::Arc::new(slot_items);
+            }
+            let local_slot_items = std::sync::Arc::clone(&self.hands.local_slot_items);
             let local_held_network_ids = self.hands.local_held_network_ids;
             let local_item_use = self.hands.local_item_use;
             let local_main_metadata = self.hands.local_main_metadata;
@@ -460,6 +466,8 @@ impl ActorStore {
                     has_player_rider,
                     air_block_network_id,
                     world_game_mode,
+                    world_time,
+                    slot_items: is_local.then(|| std::sync::Arc::clone(&local_slot_items)),
                     armor: worn_armor(items, armor),
                     equipment_count: if is_local {
                         local_equipment_count
@@ -509,6 +517,23 @@ fn worn_armor(
         })
     };
     snapshot.map_or_else(Default::default, |armor| armor.pieces().map(piece))
+}
+
+/// Names what the local player's own slots hold.
+fn slot_items(
+    items: &crate::item::ItemStateStore,
+    ids: &crate::LocalSlotIds,
+) -> actor_animation::SlotItems {
+    let name = |id: i32| {
+        (id != 0)
+            .then(|| items.identifier_for_network_id(id))
+            .flatten()
+    };
+    actor_animation::SlotItems {
+        armor: ids.armor.map(name),
+        hotbar: ids.hotbar.map(name),
+        inventory: ids.inventory.map(name),
+    }
 }
 
 /// Replaces `contexts` with the rider flags used by each ridden actor's animation context.

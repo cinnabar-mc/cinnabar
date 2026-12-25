@@ -104,6 +104,8 @@ fn check_typed_item_use_queries(attachable: bool) {
         query(&inputs, Q::MainHandItemMaxDuration, &[]).number(),
         25.0
     );
+    assert_eq!(query(&inputs, Q::ItemInUseDuration, &[]).number(), 100.0);
+    assert_eq!(query(&inputs, Q::ItemMaxUseDuration, &[]).number(), 500.0);
     let slot = MolangValue::String("main_hand".into());
     let range = MolangValue::Number(2.0);
     for arguments in [vec![range.clone()], vec![slot.clone(), range]] {
