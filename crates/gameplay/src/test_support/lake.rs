@@ -90,7 +90,8 @@ pub fn boat() -> SteeredVehicle {
 #[must_use]
 pub fn boarded() -> (MovementTicker, LocalPhysicsController) {
     let position = [0.5, 62.4 + protocol::PLAYER_NETWORK_OFFSET, 0.5];
-    let mut movement = MovementTicker::default();
+    let (epoch, _) = tokio::sync::watch::channel(Default::default());
+    let mut movement = MovementTicker::with_epoch_publisher(epoch);
     movement.reset(SESSION, 100, position);
     movement.set_source(MovementSource::Physics);
     let mut physics = LocalPhysicsController::default();
