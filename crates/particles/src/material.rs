@@ -74,7 +74,11 @@ impl Inherited {
 
     fn material(self) -> Material {
         match self.blend {
-            blend if !self.blending || !SUPPORTED_BLENDS.contains(&blend) => Material::Alpha,
+            _ if !self.blending => Material::Alpha,
+            // Bedrock turns blending off here but keeps the particle translucent.
+            blend if !SUPPORTED_BLENDS.contains(&blend) => {
+                Material::Custom(pair(Factor::One, Factor::Zero))
+            }
             ALPHA_BLEND => Material::Blend,
             ADDITIVE => Material::Add,
             blend => Material::Custom(blend),
@@ -296,7 +300,7 @@ mod tests {
         assert_eq!(declared.resolve("loop"), Material::Alpha);
     }
 
-    /// Factors outside the supported pairs draw as a cutout.
+    /// Other pairs replace the scene's colour in the translucent pass, which writes no depth.
     #[test]
     fn only_supported_factor_pairs_blend() {
         let glow = |blend: ParticleBlend| {
@@ -321,7 +325,7 @@ mod tests {
             (Factor::Zero, Factor::One),
         ] {
             let blend = pair(source, destination);
-            assert_eq!(glow(blend), Material::Alpha, "{blend:?}");
+            assert_eq!(glow(blend), custom(Factor::One, Factor::Zero), "{blend:?}");
         }
     }
 

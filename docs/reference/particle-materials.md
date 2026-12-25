@@ -55,7 +55,8 @@ Bedrock blends particles with these factor pairs only:
 | `DestColor` | `Zero` or `SourceColor` |
 | `OneMinusDestColor` | `OneMinusSrcColor` |
 
-A material with any other pair draws as a cutout.
+As in Bedrock, a material with any other pair draws unblended in the translucent pass, without
+writing depth.
 
 Only cutouts discard pixels, where the sprite's alpha is below 0.5. Blended pixels are kept
 at zero alpha, because every pair without `SourceAlpha` still shows their colour.
@@ -69,8 +70,6 @@ Incomplete:
 - `+name:parent` declarations are ignored.
 - `DisableCulling` is ignored: every particle draws double-sided, while Bedrock draws
   one side of a material without it.
-- The cutout fallback for other factor pairs is provisional. Bedrock also draws those
-  particles unblended, but in its translucent pass and without writing depth.
 - Particles blend in the scene's linear view, while Bedrock blends gamma-encoded colour.
   `DestColor`/`SourceColor` and `OneMinusDestColor`/`OneMinusSrcColor` show it most, coming
   out darker or brighter than retail. Particles need an encoded pass like the one actors use.
