@@ -159,14 +159,14 @@ impl Field {
             "Home" => Some(0),
             "End" => Some(self.text.len()),
             "ArrowLeft" => Some(if !selecting && !range.is_empty() {
-                range.start
+                ui::visual_selection_edge(&self.text, self.anchor, self.cursor, true)
             } else if word {
                 previous_word(&self.text, self.cursor)
             } else {
                 ui::visual_caret_step(&self.text, self.cursor, true)
             }),
             "ArrowRight" => Some(if !selecting && !range.is_empty() {
-                range.end
+                ui::visual_selection_edge(&self.text, self.anchor, self.cursor, false)
             } else if word {
                 next_word(&self.text, self.cursor)
             } else {

@@ -1,6 +1,6 @@
 use std::{collections::VecDeque, sync::Arc};
 
-use crate::visual_caret_step;
+use crate::{visual_caret_step, visual_selection_edge};
 
 mod edit_keys;
 
@@ -149,8 +149,11 @@ impl ChatEditor {
     }
 
     pub fn move_left(&mut self) {
-        if let Some(range) = self.selection() {
-            self.cursor = range.start;
+        if let Some(anchor) = self
+            .selection_anchor
+            .filter(|&anchor| anchor != self.cursor)
+        {
+            self.cursor = visual_selection_edge(&self.text, anchor, self.cursor, true);
         } else {
             self.cursor = visual_caret_step(&self.text, self.cursor, true);
         }
@@ -158,8 +161,11 @@ impl ChatEditor {
     }
 
     pub fn move_right(&mut self) {
-        if let Some(range) = self.selection() {
-            self.cursor = range.end;
+        if let Some(anchor) = self
+            .selection_anchor
+            .filter(|&anchor| anchor != self.cursor)
+        {
+            self.cursor = visual_selection_edge(&self.text, anchor, self.cursor, false);
         } else {
             self.cursor = visual_caret_step(&self.text, self.cursor, false);
         }

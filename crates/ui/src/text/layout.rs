@@ -11,6 +11,9 @@ use super::{
     parse::parse_bedrock_text_with_sources, shaping, units::Units,
 };
 
+/// Shaping passes allowed while emergency wraps relocate join-run boundaries.
+const MAX_WRAP_SHAPING_PASSES: usize = 4;
+
 pub(super) fn build_layout(
     id: u64,
     key: TextLayoutKey,
@@ -30,10 +33,9 @@ pub(super) fn build_layout(
         })
         .collect();
     let plain: Vec<char> = characters.iter().map(|&(codepoint, _)| codepoint).collect();
-    // Shaping resolves each letter's presentation form before glyph lookup;
-    // BiDi levels reorder each finished line into visual order. Both stay
+    let styles: Vec<TextStyle> = characters.iter().map(|&(_, style)| style).collect();
+    // BiDi levels reorder each finished line into visual order; they stay
     // `None` for text that cannot need them.
-    let shaped = shaping::shape_characters(&plain, request.font);
     let bidi_levels = bidi::levels(&plain);
     let glyph_count = characters.iter().filter(|(c, _)| *c != '\n').count();
     let scale_1024 = i64::from(key.scale_1024);
@@ -55,97 +57,29 @@ pub(super) fn build_layout(
         first_line_pen_end_64: 0,
         ellipsized: false,
     };
-    let label = request.wrap.chop != WordChop::Glyph;
-    // A label's last break ends its last line without starting another, unless a caret goes there
-    // or a formatting code follows it.
-    let ends_label = |index: usize| {
-        label
-            && !request.wrap.caret_line
-            && index == characters.len()
-            && sources.last() == Some(&request.text.len())
-    };
-    let mut space: Option<WrapPoint> = None;
-    let mut index = 0usize;
-    while let Some(&(codepoint, style)) = characters.get(index) {
-        let source = index;
-        index += 1;
-        if codepoint == '\n' {
-            if ends_label(index) || !lines.break_line()? {
-                break;
-            }
-            space = None;
-            continue;
+    // Shaping resolves each letter's presentation form before glyph lookup.
+    // Emergency wraps can split a join run, so the breaks they reveal feed
+    // back into shaping until the wrap points stabilize.
+    let mut shaped = shaping::shape_characters(&plain, &styles, request.font, &[]);
+    for pass in 0..MAX_WRAP_SHAPING_PASSES {
+        if pass > 0 {
+            lines.reset();
         }
-        if invisible::is_invisible(codepoint) {
-            continue;
+        let mut breaks = Vec::new();
+        lines.lay_out(&characters, shaped.as_deref(), &sources, &mut breaks)?;
+        lines.finish_line()?;
+        if shaped.is_none() || breaks.is_empty() {
+            return lines.into_layout(id, key, &sources);
         }
-        // A shaped `None` is a character consumed into a ligature: no glyph.
-        let Some(lookup) = shaped
-            .as_ref()
-            .map_or(Some(codepoint), |shaped| shaped[source])
-        else {
-            continue;
-        };
-        let glyph = lines.glyph(codepoint, lookup, style)?;
-        let mut candidate = lines.candidate(&glyph)?;
-        if lines.glyphs.len() > lines.line_start && lines.overflows(&candidate)? {
-            let point = space.take().filter(|point| point.glyphs > lines.line_start);
-            if label && codepoint == ' ' {
-                // The space goes with the line it overflows, as do a space it doubles and a newline
-                // right behind it in the source, with no formatting code between them.
-                if let Some(point) = point.filter(|point| point.resume == source) {
-                    lines.truncate(point.glyphs);
-                }
-                let newline = characters.get(index).is_some_and(|next| next.0 == '\n')
-                    && sources[index] == sources[source] + 1;
-                index += usize::from(newline);
-                if ends_label(index) || !lines.break_line()? {
-                    break;
-                }
-                continue;
-            }
-            if let Some(point) = point {
-                // Drop the space and the partial word; the word restarts the next line.
-                lines.truncate(point.glyphs);
-                index = point.resume;
-                if !lines.break_line()? {
-                    break;
-                }
-                continue;
-            }
-            if label {
-                index = lines.chop(source)?;
-                if !lines.break_line()? {
-                    break;
-                }
-                continue;
-            }
-            if !lines.break_line()? {
-                break;
-            }
-            candidate = lines.candidate(&glyph)?;
+        breaks.sort_unstable();
+        breaks.dedup();
+        let reshaped = shaping::shape_characters(&plain, &styles, request.font, &breaks);
+        if reshaped == shaped || pass + 1 == MAX_WRAP_SHAPING_PASSES {
+            return lines.into_layout(id, key, &sources);
         }
-        // Clipped controls keep indivisible wide glyphs; strict measurement requests
-        // still reject ink wider than the whole line.
-        if request.wrap.chop == WordChop::Glyph
-            && !request.wrap.allow_visual_overflow
-            && lines.overflows(&candidate)?
-        {
-            return Err(TextError::VisualWidthExceeded {
-                actual_64: lines.output_width(&candidate)?,
-                limit_64: u64::from(request.width_64),
-            });
-        }
-        if codepoint == ' ' {
-            space = Some(WrapPoint {
-                glyphs: lines.glyphs.len(),
-                resume: index,
-            });
-        }
-        lines.push(glyph, style, candidate, source)?;
+        shaped = reshaped;
     }
-    lines.finish_line()?;
-    lines.into_layout(id, key, &sources)
+    unreachable!()
 }
 
 /// Where a line may break: the space's glyph index and the character after it.
@@ -445,6 +379,124 @@ impl Lines<'_> {
         }
     }
 
+    /// Clears the finished state for another pass over the same request.
+    fn reset(&mut self) {
+        self.glyphs.clear();
+        self.marks.clear();
+        self.widths.clear();
+        self.line = 0;
+        self.line_start = 0;
+        self.min_64 = 0;
+        self.max_64 = 0;
+        self.x_64 = 0;
+        self.first_line_origin_64 = 0;
+        self.first_line_pen_end_64 = 0;
+        self.ellipsized = false;
+    }
+
+    /// Lays out every character, recording in `breaks` the character indices
+    /// at which an emergency wrap split a join run so shaping can re-evaluate
+    /// them on the next pass.
+    fn lay_out(
+        &mut self,
+        characters: &[(char, TextStyle)],
+        shaped: Option<&[Option<char>]>,
+        sources: &[usize],
+        breaks: &mut Vec<usize>,
+    ) -> Result<(), TextError> {
+        let request = self.request;
+        let label = request.wrap.chop != WordChop::Glyph;
+        // A label's last break ends its last line without starting another, unless a caret goes there
+        // or a formatting code follows it.
+        let ends_label = |index: usize| {
+            label
+                && !request.wrap.caret_line
+                && index == characters.len()
+                && sources.last() == Some(&request.text.len())
+        };
+        let mut space: Option<WrapPoint> = None;
+        let mut index = 0usize;
+        while let Some(&(codepoint, style)) = characters.get(index) {
+            let source = index;
+            index += 1;
+            if codepoint == '\n' {
+                if ends_label(index) || !self.break_line()? {
+                    break;
+                }
+                space = None;
+                continue;
+            }
+            if invisible::is_invisible(codepoint) {
+                continue;
+            }
+            // A shaped `None` is a character consumed into a ligature: no glyph.
+            let Some(lookup) = shaped.map_or(Some(codepoint), |shaped| shaped[source]) else {
+                continue;
+            };
+            let glyph = self.glyph(codepoint, lookup, style)?;
+            let mut candidate = self.candidate(&glyph)?;
+            if self.glyphs.len() > self.line_start && self.overflows(&candidate)? {
+                let point = space.take().filter(|point| point.glyphs > self.line_start);
+                if label && codepoint == ' ' {
+                    // The space goes with the line it overflows, as do a space it doubles and a newline
+                    // right behind it in the source, with no formatting code between them.
+                    if let Some(point) = point.filter(|point| point.resume == source) {
+                        self.truncate(point.glyphs);
+                    }
+                    let newline = characters.get(index).is_some_and(|next| next.0 == '\n')
+                        && sources[index] == sources[source] + 1;
+                    index += usize::from(newline);
+                    if ends_label(index) || !self.break_line()? {
+                        break;
+                    }
+                    continue;
+                }
+                if let Some(point) = point {
+                    // Drop the space and the partial word; the word restarts the next line.
+                    self.truncate(point.glyphs);
+                    index = point.resume;
+                    if !self.break_line()? {
+                        break;
+                    }
+                    continue;
+                }
+                if label {
+                    let resume = self.chop(source)?;
+                    breaks.push(resume);
+                    index = resume;
+                    if !self.break_line()? {
+                        break;
+                    }
+                    continue;
+                }
+                if !self.break_line()? {
+                    break;
+                }
+                breaks.push(source);
+                candidate = self.candidate(&glyph)?;
+            }
+            // Clipped controls keep indivisible wide glyphs; strict measurement requests
+            // still reject ink wider than the whole line.
+            if request.wrap.chop == WordChop::Glyph
+                && !request.wrap.allow_visual_overflow
+                && self.overflows(&candidate)?
+            {
+                return Err(TextError::VisualWidthExceeded {
+                    actual_64: self.output_width(&candidate)?,
+                    limit_64: u64::from(request.width_64),
+                });
+            }
+            if codepoint == ' ' {
+                space = Some(WrapPoint {
+                    glyphs: self.glyphs.len(),
+                    resume: index,
+                });
+            }
+            self.push(glyph, style, candidate, source)?;
+        }
+        Ok(())
+    }
+
     /// Reorder the finished line's glyphs into visual order when its resolved
     /// BiDi levels call for it, then re-place their pens left to right. Glyph
     /// advances are order-invariant, so wrap decisions made in logical order
@@ -462,20 +514,7 @@ impl Lines<'_> {
         // Generated hyphens and ellipses carry no source character; they take
         // the level of the item before them so a trailing `...` lands at the
         // visual end of an RTL line.
-        let mut item_levels = Vec::with_capacity(count);
-        let mut carried = self.marks[start..end]
-            .iter()
-            .find(|mark| mark.source != usize::MAX)
-            .and_then(|mark| levels.get(mark.source).copied())
-            .unwrap_or_else(unicode_bidi::Level::ltr);
-        for mark in &self.marks[start..end] {
-            let level = match mark.source {
-                usize::MAX => carried,
-                source => levels.get(source).copied().unwrap_or(carried),
-            };
-            carried = level;
-            item_levels.push(level);
-        }
+        let item_levels = item_levels(levels, &self.marks[start..end]);
         let Some(order) = bidi::visual_order(&item_levels) else {
             return Ok(());
         };
@@ -642,12 +681,56 @@ impl Lines<'_> {
             units.to_output(origin)? + offsets[0]
         };
         let mut caret_stops_64 = vec![(0, checked_i32(start_pen)?)];
-        for mark in &self.marks[..first_line] {
-            if let Some(&byte) = sources.get(mark.source) {
-                caret_stops_64.push((
-                    byte,
-                    checked_i32(units.to_output(mark.pen_64)? + offsets[0])?,
-                ));
+        let marks = &self.marks[..first_line];
+        let mut visual_stops = false;
+        if let Some(levels) = self.levels {
+            let item_levels = item_levels(levels, marks);
+            if item_levels.iter().any(|level| level.number() % 2 == 1)
+                && let Some(order) = bidi::visual_order(&item_levels)
+            {
+                // Each stop's pen is the visual gap of its byte boundary, the
+                // same positions `visual_caret_step` steps through, so the
+                // caret lands on the edge arrow keys expect at direction
+                // changes. `order[visual] = logical`; `slots` inverts it.
+                let count = item_levels.len();
+                let mut slots = vec![0usize; count];
+                for (visual, &logical) in order.iter().enumerate() {
+                    slots[logical] = visual;
+                }
+                let odd = |index: usize| usize::from(item_levels[index].number() % 2 == 1);
+                // The visual gap after logical glyph `index`: the leading edge
+                // of the next glyph, or the trailing edge of the last one.
+                let gap_after = |index: usize| {
+                    if index + 1 < count {
+                        slots[index + 1] + odd(index + 1)
+                    } else {
+                        slots[count - 1] + 1 - odd(count - 1)
+                    }
+                };
+                // Gap `gap` sits at the pen end of the previous visual glyph.
+                let pen_at = |gap: usize| {
+                    if gap == 0 {
+                        self.glyphs[0].pen_64[0]
+                    } else {
+                        self.glyphs[gap - 1].pen_64[1]
+                    }
+                };
+                for (visual, mark) in marks.iter().enumerate() {
+                    if let Some(&byte) = sources.get(mark.source) {
+                        caret_stops_64.push((byte, pen_at(gap_after(order[visual]))));
+                    }
+                }
+                visual_stops = true;
+            }
+        }
+        if !visual_stops {
+            for mark in marks {
+                if let Some(&byte) = sources.get(mark.source) {
+                    caret_stops_64.push((
+                        byte,
+                        checked_i32(units.to_output(mark.pen_64)? + offsets[0])?,
+                    ));
+                }
             }
         }
         // Reordered lines visit their characters in visual order; caret lookup
@@ -672,6 +755,26 @@ impl Lines<'_> {
             rendering: self.request.font.rendering(),
         })
     }
+}
+
+/// The resolved BiDi level of each mark on a line; generated marks inherit
+/// the level of the item before them.
+fn item_levels(levels: &[unicode_bidi::Level], marks: &[Mark]) -> Vec<unicode_bidi::Level> {
+    let mut item_levels = Vec::with_capacity(marks.len());
+    let mut carried = marks
+        .iter()
+        .find(|mark| mark.source != usize::MAX)
+        .and_then(|mark| levels.get(mark.source).copied())
+        .unwrap_or_else(unicode_bidi::Level::ltr);
+    for mark in marks {
+        let level = match mark.source {
+            usize::MAX => carried,
+            source => levels.get(source).copied().unwrap_or(carried),
+        };
+        carried = level;
+        item_levels.push(level);
+    }
+    item_levels
 }
 
 /// Moves glyph ink that rises above the first line box down into the layout; returns the

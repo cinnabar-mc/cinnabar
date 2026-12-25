@@ -5,11 +5,12 @@
 //! the finished glyphs of a line; wrapping decisions stay in logical order,
 //! which keeps caret and selection bookkeeping intact.
 
-use unicode_bidi::{BidiInfo, Level};
+use unicode_bidi::{BidiInfo, Level, ParagraphBidiInfo};
 
 /// Whether a character can make the text bidirectional. The range list covers
-/// the RTL scripts and the explicit directional marks; anything else resolves
-/// to left-to-right anyway, so callers skip the analysis entirely.
+/// the RTL scripts, including Arabic Extended-B, and the explicit directional
+/// marks; anything else resolves to left-to-right anyway, so callers skip the
+/// analysis entirely.
 pub(super) fn rtl_candidate(codepoint: char) -> bool {
     matches!(
         u32::from(codepoint),
@@ -22,6 +23,7 @@ pub(super) fn rtl_candidate(codepoint: char) -> bool {
             | 0x0800..=0x083F
             | 0x0840..=0x085F
             | 0x0860..=0x086F
+            | 0x0870..=0x089F
             | 0x08A0..=0x08FF
             | 0x200E..=0x200F
             | 0x202A..=0x202E
@@ -50,10 +52,15 @@ pub(super) fn levels(characters: &[char]) -> Option<Vec<Level>> {
         .collect();
     let mut levels = vec![Level::ltr(); characters.len()];
     for paragraph in &info.paragraphs {
-        let per_char = info.reordered_levels_per_char(paragraph, paragraph.range.clone());
+        // `BidiInfo::reordered_levels_per_char` clones the whole text's levels
+        // per call, which is quadratic across many paragraphs; analyzing each
+        // paragraph on its own slice stays linear.
+        let slice = &text[paragraph.range.clone()];
+        let para = ParagraphBidiInfo::new(slice, Some(paragraph.level));
+        let per_char = para.reordered_levels_per_char(0..slice.len());
         let first = byte_starts.partition_point(|&at| at < paragraph.range.start);
         let last = byte_starts.partition_point(|&at| at < paragraph.range.end);
-        for (level, slot) in per_char.iter().skip(first).zip(&mut levels[first..last]) {
+        for (level, slot) in per_char.iter().zip(&mut levels[first..last]) {
             *slot = *level;
         }
     }

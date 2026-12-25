@@ -184,12 +184,12 @@ impl Geometry {
                 top + height,
             ],
             selection: (state.composition.is_empty() && !selection.is_empty()).then(|| {
-                [
-                    x(selection.start),
-                    top,
-                    x(selection.end).max(x(selection.start) + px * 0.5),
-                    top + height,
-                ]
+                // Caret stops follow visual order, so the byte-low end of the
+                // selection can paint right of the byte-high end in RTL text.
+                let start = x(selection.start);
+                let end = x(selection.end);
+                let left = start.min(end);
+                [left, top, end.max(start).max(left + px * 0.5), top + height]
             }),
             composition: (!state.composition.is_empty()).then(|| {
                 [

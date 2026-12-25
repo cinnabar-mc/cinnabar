@@ -9,7 +9,7 @@ mod bidi;
 mod cache;
 mod caret;
 pub use cache::TextLayoutCache;
-pub use caret::visual_caret_step;
+pub use caret::{visual_caret_step, visual_selection_edge};
 mod colors;
 #[cfg(test)]
 mod colors_tests;

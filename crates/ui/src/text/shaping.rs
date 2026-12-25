@@ -9,12 +9,15 @@
 //! A substituted form is used only when the font chain can resolve it, so
 //! faces that map the base letters but not the forms keep their old output.
 //! Marks and digits keep their own glyphs; combining-mark attachment needs
-//! font positioning data the atlas does not carry.
+//! font positioning data the atlas does not carry. The harakat rows
+//! (U+064B..=U+0652) stay out of the letter-forms table so they never take
+//! a presentation form.
 
 use std::cmp::Ordering;
 
 use assets::CompiledFontCatalog;
 
+use super::TextStyle;
 use super::shaping_table::{JOINING_RANGES, LAM_ALEF, LETTER_FORMS};
 
 // Joining_Type codes emitted by the table generator.
@@ -71,43 +74,66 @@ fn joins_forward(typ: u8) -> bool {
     matches!(typ, JOIN_DUAL | JOIN_CAUSE | JOIN_LEFT)
 }
 
-/// The first non-transparent character index from `from` stepping `step`,
-/// skipping Joining_Type T characters such as harakat and tatweel marks.
-fn neighbor(chars: &[char], types: &[u8], from: usize, step: isize) -> Option<usize> {
-    let mut index = from as isize + step;
-    while index >= 0 && (index as usize) < chars.len() {
-        if types[index as usize] != JOIN_TRANSPARENT {
-            return Some(index as usize);
+/// The character stream and its joining context for one shaping pass.
+struct Context<'a> {
+    chars: &'a [char],
+    types: &'a [u8],
+    /// Sorted character indices before which a line wrap broke the text; no
+    /// letter joins across one of these boundaries.
+    breaks: &'a [usize],
+}
+
+impl Context<'_> {
+    /// The first non-transparent character index from `from` stepping `step`,
+    /// skipping Joining_Type T characters such as harakat and tatweel marks
+    /// and stopping at wrap breaks.
+    fn neighbor(&self, from: usize, step: isize) -> Option<usize> {
+        let mut at = from as isize + step;
+        while at >= 0 && (at as usize) < self.chars.len() {
+            let index = at as usize;
+            // Moving into `index` crosses the boundary before it going forward,
+            // or the boundary before `index + 1` going backward.
+            let crossed = if step > 0 { index } else { index + 1 };
+            if self.breaks.binary_search(&crossed).is_ok() {
+                return None;
+            }
+            if self.types[index] != JOIN_TRANSPARENT {
+                return Some(index);
+            }
+            at += step;
         }
-        index += step;
+        None
     }
-    None
-}
 
-/// Whether the character at `index` connects to the previous letter.
-fn joins_prev(chars: &[char], types: &[u8], index: usize) -> bool {
-    joins_back(types[index])
-        && neighbor(chars, types, index, -1).is_some_and(|prev| joins_forward(types[prev]))
-}
-
-/// Whether the character at `index` connects to the next letter.
-fn joins_next(chars: &[char], types: &[u8], index: usize) -> bool {
-    joins_forward(types[index])
-        && neighbor(chars, types, index, 1).is_some_and(|next| joins_back(types[next]))
-}
-
-/// The lam-alef ligature following a lam at `index`: the next non-transparent
-/// letter's index and its `[isolated, final]` forms, when it is an alef
-/// variant that has one.
-fn lam_alef_follow(chars: &[char], types: &[u8], index: usize) -> Option<(usize, [u32; 2])> {
-    let next = neighbor(chars, types, index, 1)?;
-    if !joins_back(types[next]) {
-        return None;
+    /// Whether the character at `index` connects to the previous letter.
+    fn joins_prev(&self, index: usize) -> bool {
+        joins_back(self.types[index])
+            && self
+                .neighbor(index, -1)
+                .is_some_and(|prev| joins_forward(self.types[prev]))
     }
-    LAM_ALEF
-        .binary_search_by_key(&u32::from(chars[next]), |&(follow, _)| follow)
-        .ok()
-        .map(|at| (next, LAM_ALEF[at].1))
+
+    /// Whether the character at `index` connects to the next letter.
+    fn joins_next(&self, index: usize) -> bool {
+        joins_forward(self.types[index])
+            && self
+                .neighbor(index, 1)
+                .is_some_and(|next| joins_back(self.types[next]))
+    }
+
+    /// The lam-alef ligature following a lam at `index`: the next non-transparent
+    /// letter's index and its `[isolated, final]` forms, when it is an alef
+    /// variant that has one.
+    fn lam_alef_follow(&self, index: usize) -> Option<(usize, [u32; 2])> {
+        let next = self.neighbor(index, 1)?;
+        if !joins_back(self.types[next]) {
+            return None;
+        }
+        LAM_ALEF
+            .binary_search_by_key(&u32::from(self.chars[next]), |&(follow, _)| follow)
+            .ok()
+            .map(|at| (next, LAM_ALEF[at].1))
+    }
 }
 
 /// The presentation-form codepoint when the font chain resolves it.
@@ -118,31 +144,50 @@ fn resolvable(font: &CompiledFontCatalog, codepoint: u32) -> Option<char> {
 
 /// Replaces each cursive letter with its contextual presentation form.
 ///
+/// `styles` parallels `characters` and `breaks` lists the sorted character
+/// indices at which an emergency line wrap split a join run; both stay empty
+/// for text without formatting codes or mid-word wraps.
+///
 /// Returns `None` when no character can shape, so callers keep the plain
 /// path. Otherwise the result parallels `characters`: `Some` is the glyph
 /// lookup codepoint (the original character when unshaped) and `None` marks a
 /// character consumed into a ligature, which emits no glyph.
 pub(super) fn shape_characters(
     characters: &[char],
+    styles: &[TextStyle],
     font: &CompiledFontCatalog,
+    breaks: &[usize],
 ) -> Option<Vec<Option<char>>> {
     if !characters.iter().any(|&c| letter_forms(c).is_some()) {
         return None;
     }
+    debug_assert_eq!(characters.len(), styles.len());
     let types: Vec<u8> = characters.iter().map(|&c| joining_type(c)).collect();
+    let context = Context {
+        chars: characters,
+        types: &types,
+        breaks,
+    };
     let mut shaped: Vec<Option<char>> = characters.iter().map(|&c| Some(c)).collect();
     let mut consumed = vec![false; characters.len()];
     for index in 0..characters.len() {
-        if consumed[index] {
+        if consumed[index] || types[index] == JOIN_TRANSPARENT {
             continue;
         }
         // Lam-alef is a mandatory ligature: it replaces the pair before the
-        // lam's own contextual form is considered.
+        // lam's own contextual form is considered. It never forms across a
+        // style change (the ligature has one color) or when the alef variant
+        // joins onward — U+0649 is dual-joining, so ل + ى + letter stays
+        // cursive instead of ligating.
         if characters[index] == '\u{0644}'
-            && joins_next(&characters, &types, index)
-            && let Some((follow, forms)) = lam_alef_follow(&characters, &types, index)
+            && context.joins_next(index)
+            && let Some((follow, forms)) = context.lam_alef_follow(index)
+            && !context.joins_next(follow)
+            && styles[index..=follow]
+                .iter()
+                .all(|&style| style == styles[index])
         {
-            let slot = usize::from(joins_prev(&characters, &types, index));
+            let slot = usize::from(context.joins_prev(index));
             if let Some(ligature) = resolvable(font, forms[slot]) {
                 shaped[index] = Some(ligature);
                 shaped[follow] = None;
@@ -153,10 +198,7 @@ pub(super) fn shape_characters(
         let Some(forms) = letter_forms(characters[index]) else {
             continue;
         };
-        let slot = match (
-            joins_prev(&characters, &types, index),
-            joins_next(&characters, &types, index),
-        ) {
+        let slot = match (context.joins_prev(index), context.joins_next(index)) {
             (true, true) => FORM_MEDIAL,
             (true, false) => FORM_FINAL,
             (false, true) => FORM_INITIAL,
@@ -173,15 +215,24 @@ pub(super) fn shape_characters(
 mod tests {
     use super::*;
 
+    fn context<'a>(chars: &'a [char], types: &'a [u8]) -> Context<'a> {
+        Context {
+            chars,
+            types,
+            breaks: &[],
+        }
+    }
+
     #[test]
     fn isolated_and_joined_forms_follow_neighbours() {
         // beh(0628) dal(062F): beh joins forward, dal joins back only.
         let chars: Vec<char> = "بد".chars().collect();
         let types: Vec<u8> = chars.iter().map(|&c| joining_type(c)).collect();
-        assert!(joins_next(&chars, &types, 0));
-        assert!(!joins_next(&chars, &types, 1));
-        assert!(joins_prev(&chars, &types, 1));
-        assert!(!joins_prev(&chars, &types, 0));
+        let context = context(&chars, &types);
+        assert!(context.joins_next(0));
+        assert!(!context.joins_next(1));
+        assert!(context.joins_prev(1));
+        assert!(!context.joins_prev(0));
     }
 
     #[test]
@@ -190,8 +241,9 @@ mod tests {
         let chars: Vec<char> = "ب\u{64e}ب".chars().collect();
         let types: Vec<u8> = chars.iter().map(|&c| joining_type(c)).collect();
         assert_eq!(types[1], JOIN_TRANSPARENT);
-        assert!(joins_next(&chars, &types, 0));
-        assert!(joins_prev(&chars, &types, 2));
+        let context = context(&chars, &types);
+        assert!(context.joins_next(0));
+        assert!(context.joins_prev(2));
     }
 
     #[test]
@@ -199,7 +251,22 @@ mod tests {
         // hamza(0621, non-joining) between two behs.
         let chars: Vec<char> = "بءب".chars().collect();
         let types: Vec<u8> = chars.iter().map(|&c| joining_type(c)).collect();
-        assert!(!joins_next(&chars, &types, 0));
-        assert!(!joins_prev(&chars, &types, 2));
+        let context = context(&chars, &types);
+        assert!(!context.joins_next(0));
+        assert!(!context.joins_prev(2));
+    }
+
+    #[test]
+    fn wrap_breaks_stop_joining() {
+        // beh + beh split across an emergency wrap: neither joins the other.
+        let chars: Vec<char> = "بب".chars().collect();
+        let types: Vec<u8> = chars.iter().map(|&c| joining_type(c)).collect();
+        let context = Context {
+            chars: &chars,
+            types: &types,
+            breaks: &[1],
+        };
+        assert!(!context.joins_next(0));
+        assert!(!context.joins_prev(1));
     }
 }
