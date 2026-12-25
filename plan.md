@@ -172,6 +172,9 @@ Render Resolution and `HardwareTier`-sized Video presets, incomplete:
 - [ ] Qualify weeping and twisting vine placement prediction. Slabs and other partial supports wait
   for the server, and full blocks that vanilla rejects, such as invisible bedrock under twisting
   vines, are not yet excluded.
+- [ ] Qualify ladder placement prediction. Only a side-face click on a full, non-leaf support is
+  predicted; other supports and any fallback to a different wall wait for the server. Native
+  `LadderBlock` support rules are unverified.
 - [ ] Predict bed placement. Beds are drawn only from the server's update; native places both halves
   and colors them locally, so a prediction needs the same block entity color. The local room check
   accepts any non-empty support. Unverified: stricter native support and liquid rules, the red
