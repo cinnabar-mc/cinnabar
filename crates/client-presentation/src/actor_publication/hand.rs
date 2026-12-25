@@ -437,7 +437,7 @@ pub(super) fn vanilla_hand_source(
         && stream
             .authority()
             .actor(runtime_id)
-            .is_some_and(|actor| rig.animation_variables.uses_legacy_swing(actor));
+            .is_some_and(|actor| rig.animation_variables.uses_legacy_hand(actor));
     let bare = legacy && inputs.equipment_input.main.is_none();
     let unposed = !java_mode
         && main_selection.is_none()

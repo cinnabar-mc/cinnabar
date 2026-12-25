@@ -104,7 +104,7 @@ impl NativePoseCache {
                     .stream
                     .authority()
                     .actor(runtime_id)
-                    .is_some_and(|actor| rig.animation_variables.uses_legacy_swing(actor)));
+                    .is_some_and(|actor| rig.animation_variables.uses_legacy_hand(actor)));
         self.sample_layers(
             inputs.stream,
             &inputs.presentation,
