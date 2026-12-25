@@ -17,10 +17,11 @@
 //! selection outline through its own programs (`effects`). What it does not draw (block-entity
 //! portals and unsupported actor materials) draws natively after final, against restored
 //! pack depth. Native hands keep their own depth and screen overlays draw before the HUD. The
-//! Vanilla terrain and far-terrain passes skip the pack's cameras (`ShaderPackDrawnCategories`
-//! `terrain`), so a section not expanded yet shows the pack's sky or fog, as Iris draws no
-//! unbuilt section. Packs without terrain programs get the Vanilla scene copied into
-//! `colortex0` instead.
+//! Vanilla terrain and far-terrain passes skip the pack's cameras (`ShaderPackDrawnCategories`),
+//! so a section not expanded yet shows the pack's sky or fog, as Iris draws no unbuilt section.
+//! Only a pack that opts in (`shaderpack::FAR_TERRAIN_PROPERTY`) gets far terrain, drawn natively
+//! after final behind whatever the pack drew. Packs without terrain programs get the Vanilla
+//! scene copied into `colortex0` instead.
 //!
 //! Conventions: pack buffers are stored bottom-up and gamma-encoded as in OpenGL Minecraft
 //! (the translator flips clip-space Y and remaps clip depth), uniforms use OpenGL matrices,
@@ -30,6 +31,7 @@ pub(crate) mod actors;
 mod alpha_test;
 pub(crate) mod atlas;
 mod center_depth;
+mod depth_prepass;
 mod dispatch;
 mod draw_pipelines;
 mod draws;

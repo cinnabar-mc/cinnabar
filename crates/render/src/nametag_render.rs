@@ -68,37 +68,61 @@ pub(crate) mod overlay;
 mod cosmetics_tests;
 
 #[cfg(test)]
+#[path = "nametag_render/batching_tests.rs"]
+mod batching_tests;
+
+#[cfg(test)]
 #[path = "nametag_render/composition_tests.rs"]
 mod composition_tests;
+
+#[cfg(test)]
+#[path = "nametag_render/gate_tests.rs"]
+mod gate_tests;
 
 #[cfg(test)]
 #[path = "nametag_render/overlay_tests.rs"]
 mod overlay_tests;
 
+/// Depth state of a record, the only pipeline state that varies between records of one view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum NametagDepth {
+    /// Neither tests nor writes depth, so plates and glyphs share one pipeline.
+    Through,
+    TestedPlate,
+    /// Tested glyphs also write depth.
+    TestedText,
+}
+
+impl NametagDepth {
+    const ALL: [Self; 3] = [Self::Through, Self::TestedPlate, Self::TestedText];
+
+    fn of(record: &NametagRecord) -> Self {
+        match (record.depth_tested != 0, record.text != 0) {
+            (false, _) => Self::Through,
+            (true, false) => Self::TestedPlate,
+            (true, true) => Self::TestedText,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 struct NametagBatch {
     records: Range<u32>,
-    depth_tested: bool,
-    text: bool,
+    depth: NametagDepth,
 }
 
-/// Refills `batches` with adjacent material modes batched, without moving records across
-/// label boundaries; the vector's allocation is reused.
+/// Refills `batches` with adjacent records of equal depth state, keeping record order;
+/// the vector's allocation is reused.
 fn record_batches(records: &[NametagRecord], batches: &mut Vec<NametagBatch>) {
     batches.clear();
     for (index, record) in records.iter().enumerate() {
-        let depth_tested = record.depth_tested != 0;
-        let text = record.text != 0;
-        if let Some(last) = batches
-            .last_mut()
-            .filter(|last| last.depth_tested == depth_tested && last.text == text)
-        {
+        let depth = NametagDepth::of(record);
+        if let Some(last) = batches.last_mut().filter(|last| last.depth == depth) {
             last.records.end += 1;
         } else {
             batches.push(NametagBatch {
                 records: index as u32..index as u32 + 1,
-                depth_tested,
-                text,
+                depth,
             });
         }
     }
@@ -129,17 +153,35 @@ pub(crate) fn install_nametag_render(app: &mut App) {
         .add_systems(
             Render,
             (
-                overlay::install_graph.in_set(RenderSystems::Prepare),
-                prepare_nametags.in_set(RenderSystems::PrepareResources),
-                overlay::prepare
-                    .in_set(RenderSystems::PrepareResources)
-                    .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
-                prepare_nametag_bind_group.in_set(RenderSystems::PrepareBindGroups),
-                queue_nametags
-                    .in_set(crate::world_passes::WorldPassSystems)
-                    .in_set(RenderSystems::Queue),
+                overlay::install_graph
+                    .run_if(overlay::graph_missing)
+                    .in_set(RenderSystems::Prepare),
+                overlay::release_disabled.in_set(RenderSystems::PrepareResources),
+                (
+                    prepare_nametags.in_set(RenderSystems::PrepareResources),
+                    overlay::prepare
+                        .in_set(RenderSystems::PrepareResources)
+                        .after(bevy::core_pipeline::core_3d::prepare_core_3d_depth_textures),
+                    prepare_nametag_bind_group.in_set(RenderSystems::PrepareBindGroups),
+                    queue_nametags
+                        .in_set(crate::world_passes::WorldPassSystems)
+                        .in_set(RenderSystems::Queue),
+                )
+                    .run_if(nametags_due),
             ),
         );
+}
+
+/// Runs label preparation while records exist, and once more after the last one leaves so
+/// the uploaded total returns to zero. Atlas changes made meanwhile are uploaded with the
+/// next records, because the atlas update compares against the last uploaded atlas.
+fn nametags_due(scene: Res<NametagSceneResource>, gpu: Option<Res<NametagGpu>>) -> bool {
+    !scene.records.is_empty() || gpu.is_none_or(|gpu| gpu.total != 0)
+}
+
+/// Encodes label passes only when records were uploaded; none are queued otherwise.
+fn nametags_uploaded(gpu: Option<Res<NametagGpu>>) -> bool {
+    gpu.is_some_and(|gpu| gpu.total != 0)
 }
 
 #[derive(Resource)]
@@ -340,8 +382,7 @@ struct NametagPipelineKey {
     msaa: Msaa,
     hdr: bool,
     gamma_blend: bool,
-    depth_tested: bool,
-    text: bool,
+    depth: NametagDepth,
 }
 
 impl Specializer<RenderPipeline> for NametagPipelineSpecializer {
@@ -368,13 +409,12 @@ impl Specializer<RenderPipeline> for NametagPipelineSpecializer {
             fragment.shader_defs.push("NAMETAG_GAMMA_BLEND".into());
         }
         // Reverse-Z: nearer fragments carry larger depth.
-        descriptor.depth_stencil.as_mut().unwrap().depth_compare = Some(if key.depth_tested {
-            CompareFunction::GreaterEqual
-        } else {
-            CompareFunction::Always
-        });
         let depth = descriptor.depth_stencil.as_mut().unwrap();
-        depth.depth_write_enabled = Some(key.text && key.depth_tested);
+        depth.depth_compare = Some(match key.depth {
+            NametagDepth::Through => CompareFunction::Always,
+            NametagDepth::TestedPlate | NametagDepth::TestedText => CompareFunction::GreaterEqual,
+        });
+        depth.depth_write_enabled = Some(key.depth == NametagDepth::TestedText);
         depth.bias = default();
         descriptor.fragment.as_mut().unwrap().targets[0]
             .as_mut()
@@ -435,7 +475,6 @@ type NametagQueueView = (
     &'static ExtractedView,
     &'static bevy::render::camera::ExtractedCamera,
     &'static Msaa,
-    Option<&'static render_scene::EnhancedRendering>,
     Option<&'static render_scene::shaderpack::ShaderPackRendering>,
 );
 
@@ -453,8 +492,8 @@ fn queue_nametags(
     let functions = draw_functions.read();
     // Preserve complete back-to-front labels and their individual passes after world alpha.
     // At this magnitude one float ULP is 64; 128 avoids losing the batch ordering.
-    for (view_entity, main_entity, view, extracted_camera, msaa, enhanced, pack) in &views {
-        let overlay = overlay::enabled(enhanced.is_some(), pack.is_some());
+    for (view_entity, main_entity, view, extracted_camera, msaa, pack) in &views {
+        let overlay = pack.is_some();
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -468,10 +507,8 @@ fn queue_nametags(
                         || crate::chunk::transparent::gamma_pass::admitted(
                             extracted_camera.hdr,
                             *msaa,
-                            enhanced.is_some(),
                         ),
-                    depth_tested: batch.depth_tested,
-                    text: batch.text,
+                    depth: batch.depth,
                 },
             ) else {
                 continue;
@@ -572,27 +609,23 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
         let ordinary = (
             view.msaa,
             view.hdr,
-            crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa, view.enhanced),
+            crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa),
         );
         let overlay_mode = (view.msaa, false, true);
-        let warm_overlay =
-            overlay::enabled(view.enhanced, view.shader_pack) && ordinary != overlay_mode;
+        let warm_overlay = view.shader_pack && ordinary != overlay_mode;
         for (msaa, hdr, gamma_blend) in
             std::iter::once(ordinary).chain(warm_overlay.then_some(overlay_mode))
         {
-            for depth_tested in [false, true] {
-                for text in [false, true] {
-                    ids.push(self.variants.specialize(
-                        cache,
-                        NametagPipelineKey {
-                            msaa,
-                            hdr,
-                            gamma_blend,
-                            depth_tested,
-                            text,
-                        },
-                    )?);
-                }
+            for depth in NametagDepth::ALL {
+                ids.push(self.variants.specialize(
+                    cache,
+                    NametagPipelineKey {
+                        msaa,
+                        hdr,
+                        gamma_blend,
+                        depth,
+                    },
+                )?);
             }
         }
         Ok(())
@@ -604,12 +637,6 @@ mod tests {
     use super::*;
     use render_model::NAMETAG_BLOCKS_PER_FONT_PIXEL;
 
-    fn batches_of(records: &[NametagRecord]) -> Vec<NametagBatch> {
-        let mut batches = Vec::new();
-        record_batches(records, &mut batches);
-        batches
-    }
-
     #[test]
     fn records_reupload_on_the_first_frame_and_each_scene_change_only() {
         use bevy::ecs::system::RunSystemOnce;
@@ -620,23 +647,26 @@ mod tests {
         world.insert_resource(RenderQueue::new(queue));
         let plate = NametagRecord::default();
         let glyph = NametagRecord { text: 1, ..plate };
-        world.insert_resource(NametagSceneResource(render_model::NametagScene {
-            records: vec![plate, glyph],
-            ..default()
-        }));
+        let scene = |records| {
+            NametagSceneResource::from(render_model::NametagScene {
+                records,
+                ..default()
+            })
+        };
+        world.insert_resource(scene(vec![plate, glyph]));
         world.run_system_once(init_nametag_gpu).unwrap();
         let mut system = IntoSystem::into_system(prepare_nametags);
         system.initialize(&mut world);
         system.run((), &mut world).unwrap();
         assert_eq!(world.resource::<NametagGpu>().total, 2);
-        assert_eq!(world.resource::<NametagGpu>().batches.len(), 2);
+        assert_eq!(world.resource::<NametagGpu>().batches.len(), 1);
 
         // An unchanged scene leaves the uploaded state alone.
         world.resource_mut::<NametagGpu>().total = 0;
         system.run((), &mut world).unwrap();
         assert_eq!(world.resource::<NametagGpu>().total, 0);
 
-        world.resource_mut::<NametagSceneResource>().records = vec![glyph];
+        world.insert_resource(scene(vec![glyph]));
         system.run((), &mut world).unwrap();
         let gpu = world.resource::<NametagGpu>();
         assert_eq!(gpu.total, 1);
@@ -644,8 +674,7 @@ mod tests {
             gpu.batches,
             [NametagBatch {
                 records: 0..1,
-                depth_tested: false,
-                text: true
+                depth: NametagDepth::Through
             }]
         );
     }
@@ -661,158 +690,60 @@ mod tests {
     }
 
     #[test]
-    fn records_batch_only_adjacent_identical_native_material_modes() {
-        let plate = NametagRecord::default();
-        let glyph = NametagRecord { text: 1, ..plate };
-        let tested_plate = NametagRecord {
-            depth_tested: 1,
-            ..plate
-        };
-        let tested_glyph = NametagRecord {
-            depth_tested: 1,
-            ..glyph
-        };
-        let batches = batches_of(&[plate, glyph, glyph, tested_plate, tested_glyph]);
-        assert_eq!(
-            batches,
-            [
-                NametagBatch {
-                    records: 0..1,
-                    depth_tested: false,
-                    text: false
-                },
-                NametagBatch {
-                    records: 1..3,
-                    depth_tested: false,
-                    text: true
-                },
-                NametagBatch {
-                    records: 3..4,
-                    depth_tested: true,
-                    text: false
-                },
-                NametagBatch {
-                    records: 4..5,
-                    depth_tested: true,
-                    text: true
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn complete_labels_keep_their_interleaved_depth_passes_in_draw_order() {
-        let plate = NametagRecord::default();
-        let dim = NametagRecord { text: 1, ..plate };
-        let full = NametagRecord {
-            depth_tested: 1,
-            ..dim
-        };
-        let batches = batches_of(&[plate, dim, full, plate, dim, full]);
-        assert_eq!(
-            batches
-                .iter()
-                .map(|batch| (batch.depth_tested, batch.text))
-                .collect::<Vec<_>>(),
-            [
-                (false, false),
-                (false, true),
-                (true, true),
-                (false, false),
-                (false, true),
-                (true, true)
-            ]
-        );
-        assert_eq!(
-            batches
-                .into_iter()
-                .flat_map(|batch| batch.records)
-                .collect::<Vec<_>>(),
-            [0, 1, 2, 3, 4, 5]
-        );
-    }
-
-    #[test]
-    fn multiline_material_batches_visit_every_record_once_in_the_sorted_phase() {
-        let plate = NametagRecord::default();
-        let glyph = NametagRecord { text: 1, ..plate };
-        let mut records = [
-            plate, glyph, glyph, plate, glyph, plate, glyph, glyph, glyph,
-        ];
-        for record in &mut records[5..] {
-            record.depth_tested = 1;
-        }
-        let batches = batches_of(&records);
-        let mut phase_index = 0;
-        let mut visited = Vec::new();
-        while phase_index < batches.len() {
-            let phase = phase_batch_range(phase_index);
-            visited.extend(batches[phase.start as usize].records.clone());
-            // SortedRenderPhase::render_range advances by the phase batch length.
-            phase_index += phase.len();
-        }
-        assert_eq!(visited, (0..records.len() as u32).collect::<Vec<_>>());
-    }
-
-    #[test]
     fn encoded_blending_selects_the_matching_attachment_and_shader() {
         for hdr in [false, true] {
             for msaa in [Msaa::Off, Msaa::Sample4] {
-                for enhanced in [false, true] {
-                    let gamma_blend =
-                        crate::chunk::transparent::gamma_pass::admitted(hdr, msaa, enhanced);
-                    for text in [false, true] {
-                        let mut descriptor = RenderPipelineDescriptor {
-                            fragment: Some(FragmentState {
-                                targets: vec![Some(ColorTargetState {
-                                    format: render_scene::SCENE_COLOR_FORMAT,
-                                    blend: Some(BlendState::ALPHA_BLENDING),
-                                    write_mask: ColorWrites::ALL,
-                                })],
-                                ..default()
-                            }),
-                            depth_stencil: Some(DepthStencilState {
-                                format: CORE_3D_DEPTH_FORMAT,
-                                depth_write_enabled: Some(false),
-                                depth_compare: Some(CompareFunction::Always),
-                                stencil: default(),
-                                bias: default(),
-                            }),
+                let gamma_blend = crate::chunk::transparent::gamma_pass::admitted(hdr, msaa);
+                for depth in NametagDepth::ALL {
+                    let mut descriptor = RenderPipelineDescriptor {
+                        fragment: Some(FragmentState {
+                            targets: vec![Some(ColorTargetState {
+                                format: render_scene::SCENE_COLOR_FORMAT,
+                                blend: Some(BlendState::ALPHA_BLENDING),
+                                write_mask: ColorWrites::ALL,
+                            })],
                             ..default()
-                        };
-                        NametagPipelineSpecializer
-                            .specialize(
-                                NametagPipelineKey {
-                                    msaa,
-                                    hdr,
-                                    gamma_blend,
-                                    depth_tested: false,
-                                    text,
-                                },
-                                &mut descriptor,
-                            )
-                            .unwrap();
-                        let fragment = descriptor.fragment.unwrap();
-                        let target = fragment.targets[0].as_ref().unwrap();
-                        let base = if hdr {
-                            render_scene::SCENE_HDR_FORMAT
+                        }),
+                        depth_stencil: Some(DepthStencilState {
+                            format: CORE_3D_DEPTH_FORMAT,
+                            depth_write_enabled: Some(false),
+                            depth_compare: Some(CompareFunction::Always),
+                            stencil: default(),
+                            bias: default(),
+                        }),
+                        ..default()
+                    };
+                    NametagPipelineSpecializer
+                        .specialize(
+                            NametagPipelineKey {
+                                msaa,
+                                hdr,
+                                gamma_blend,
+                                depth,
+                            },
+                            &mut descriptor,
+                        )
+                        .unwrap();
+                    let fragment = descriptor.fragment.unwrap();
+                    let target = fragment.targets[0].as_ref().unwrap();
+                    let base = if hdr {
+                        render_scene::SCENE_HDR_FORMAT
+                    } else {
+                        render_scene::SCENE_COLOR_FORMAT
+                    };
+                    assert_eq!(
+                        target.format,
+                        if gamma_blend {
+                            base.remove_srgb_suffix()
                         } else {
-                            render_scene::SCENE_COLOR_FORMAT
-                        };
-                        assert_eq!(
-                            target.format,
-                            if gamma_blend {
-                                base.remove_srgb_suffix()
-                            } else {
-                                base
-                            }
-                        );
-                        assert_eq!(target.blend, Some(NAMETAG_BLEND));
-                        assert_eq!(
-                            fragment.shader_defs.contains(&"NAMETAG_GAMMA_BLEND".into()),
-                            gamma_blend
-                        );
-                    }
+                            base
+                        }
+                    );
+                    assert_eq!(target.blend, Some(NAMETAG_BLEND));
+                    assert_eq!(
+                        fragment.shader_defs.contains(&"NAMETAG_GAMMA_BLEND".into()),
+                        gamma_blend
+                    );
                 }
             }
         }
@@ -847,8 +778,11 @@ mod tests {
                                 msaa,
                                 hdr: false,
                                 gamma_blend: false,
-                                depth_tested,
-                                text,
+                                depth: NametagDepth::of(&NametagRecord {
+                                    depth_tested: u32::from(depth_tested),
+                                    text: u32::from(text),
+                                    ..default()
+                                }),
                             },
                             &mut descriptor,
                         )

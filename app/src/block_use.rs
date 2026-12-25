@@ -6,16 +6,15 @@
 //! use lives in `item_use`.
 
 use client_interaction::block_use::{
-    BlockUseRuntime, FramePick, held_block_store_id, paired_item_block, paired_item_fits,
-    predicted_placement, predicted_seed_planting, predicted_toggle, verified_use_selection,
+    BlockUseRuntime, FramePick, held_block_store_id, player_rotation, verified_use_selection,
 };
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Real, Res, ResMut, Time, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::{ItemUseTrigger, PlayerGameMode, PlayerInputMode};
 use semantic_input::Action;
@@ -23,29 +22,44 @@ use sim::PaletteWorld;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         melee::{MeleeRuntime, SwingTracker},
         movement::{LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries},
     },
     client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose},
     client_state::SemanticInputSnapshot,
-    gameplay::{
-        interaction_authority::FrozenBlockObservation, melee::obstructs_placement,
-        mining::protocol_input_mode,
-    },
+    gameplay::{interaction_authority::FrozenBlockObservation, mining::protocol_input_mode},
+    session_world::ClientWorld,
 };
 
 mod actor_use;
 mod build;
-mod world_observation;
-use world_observation::use_surroundings;
 pub(crate) mod ordered;
 
-use gameplay::block_use::{LocalUse, RepeatClock, UseSurroundings, placement_cell, use_packets};
+use gameplay::block_use::{
+    LocalUse, RepeatClock, UseFacts, UsePlan, UsePose, UseScene, use_packets,
+};
+
+/// Only a routed touch hold can reserve Use for eating. A mouse or controller may
+/// have taken over while the finger is still down.
+#[derive(SystemParam)]
+struct TouchFoodHold<'w> {
+    touch: Option<Res<'w, crate::semantic_controls::SemanticTouchTargets>>,
+    input: Option<Res<'w, SemanticInputSnapshot>>,
+}
+
+impl TouchFoodHold<'_> {
+    /// Food reserved by the active input device before hotbar selection.
+    fn captured(&self) -> Option<crate::semantic_controls::TouchFood> {
+        let food = self.touch.as_ref()?.food_hold?;
+        (self.input.as_ref()?.snapshot()?.input_mode == semantic_input::InputMode::Touch)
+            .then_some(food)
+    }
+}
 
 #[derive(SystemParam)]
 pub(crate) struct BlockUseContext<'w, 's> {
+    food_hold: TouchFoodHold<'w>,
     input: Res<'w, SemanticInputSnapshot>,
     ordered: Option<Res<'w, crate::ordered_interactions::InteractionRuntime>>,
     frame: Res<'w, bevy::diagnostic::FrameCount>,
@@ -64,6 +78,8 @@ pub(crate) struct BlockUseContext<'w, 's> {
     locomotion: Res<'w, client_interaction::movement::LocomotionState>,
     /// The level's sneaking dimensions size the player box that blocks placement.
     physics: Option<Res<'w, client_interaction::movement::LocalPhysicsController>>,
+    /// Dust from the local brush's strokes on blocks.
+    brush_dust: bevy::prelude::MessageWriter<'w, crate::particles::LocalBrushDust>,
 }
 
 /// Drains physical interactions before physics, then evaluates the buffered held picks.
@@ -105,7 +121,7 @@ pub(crate) use press_target::UsePressTarget;
 
 /// Sends the held-use stop action before dropping its successful-placement history.
 fn stop_block_use(runtime: &mut BlockUseRuntime, context: &BlockUseContext, repress: bool) -> bool {
-    let Some(stream) = context.client_world.stream.as_ref() else {
+    let Some(stream) = context.client_world.stream() else {
         runtime.clear();
         return true;
     };

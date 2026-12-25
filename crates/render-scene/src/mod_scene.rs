@@ -12,9 +12,13 @@ pub struct ActorCoverageRequests {
 }
 
 /// Publishes incarnation keys and the admitted body/equipment cost without model or pose data.
+/// The first-person hand's layers belong to no actor a mod could name.
 pub fn mask_targets(frame: &crate::ActorRenderFrame) -> Vec<(mod_api::drawing::MaskEntity, u64)> {
     let mut targets = std::collections::BTreeMap::<_, u64>::new();
     for (entry, instance) in frame.rig.manifest.iter().zip(frame.rig.instances.iter()) {
+        if entry.identity.runtime_id == render_model::hand::HAND_LAYER_RUNTIME_ID {
+            continue;
+        }
         let key = mod_api::drawing::MaskEntity {
             connection: entry.identity.session_id,
             dimension: entry.identity.dimension,
@@ -80,10 +84,12 @@ impl ModRenderScene {
     }
 
     /// Publishes changed personal content without comparing it to the merged server layer.
-    pub fn apply_if_changed(&mut self, output: &RenderOutput) {
-        if self.personal != *output {
+    pub fn apply_if_changed(&mut self, output: &RenderOutput) -> bool {
+        let changed = self.personal != *output;
+        if changed {
             self.apply(output, self.personal_generation.wrapping_add(1));
         }
+        changed
     }
 
     /// Publishes session-owned client-part drawing beside personal mod output.

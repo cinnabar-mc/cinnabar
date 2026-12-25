@@ -1,11 +1,18 @@
 # Android (experimental)
 
-The Android client is the desktop client built for arm64-v8a Android 8+ devices with Vulkan.
-The APK holds the client library, the Go core, the Dragonfly local server, `assetc` and the
-shader-pack compiler, plus the prep kit. It ships no game assets: first launch asks you to accept
-the Minecraft EULA, then downloads Mojang's sample resource pack and compiles the carriers into
-the app's private storage. Consent, progress and any failure appear on the startup screen. Keep
-the app open until setup finishes.
+The Android client is the desktop client built for arm64-v8a Android 8+ devices.
+Auto considers Vulkan first and also supports OpenGL ES 3.2. Select **GLES** in
+**Settings → Video → Display → Advanced → Graphics API** and restart to request it explicitly.
+If the app crashes while Auto prepares graphics behind the first menu, the next launch tries GLES
+until the app updates or the setting changes. GLES requires
+`GL_OES_texture_view` or `GL_EXT_texture_view` plus sufficient vertex and fragment storage.
+The APK cannot express that choice of drivers as a single install requirement. Startup
+checks the available drivers and reports an error if neither can run the renderer.
+The APK holds the client library, the Go core, `assetc` and the shader-pack compiler, plus
+the prep kit. It ships no game assets: first launch asks you to accept the Minecraft EULA,
+then downloads Mojang's sample resource pack and compiles the carriers into the app's private
+storage. Consent, progress and any failure appear on the startup screen. Keep the app open
+until setup finishes.
 
 ## Release APKs
 
@@ -21,6 +28,16 @@ duplicate log lines appear once with a repeat count. Include those details when 
 **Save report** writes a ZIP to Downloads with those details and Android's retained crash trace,
 when available. For native crashes on Android 12+, the trace is the original tombstone protobuf;
 attach the ZIP to the crash report. Nothing is uploaded automatically.
+
+On Android 15 and newer, a native crash during Vulkan graphics pipeline creation can include
+a `vkCreateGraphicsPipelines` entry in the tombstone's `crash_details`. Save the ZIP to keep
+this information. Each record gives the Vulkan caller’s thread ID (`tid`), pipeline label,
+sample count and shader entry points. Match `tid` to the crashing thread. If the driver
+crashes on a separate internal thread, treat the active pipelines as candidates only.
+The hex value after an entry point identifies SPIR-V generated for that stage within the
+same build. Raw shader modules omit it. The record may be absent if Android cannot supply
+a crash-detail handle. A pipeline can include several stages, so the record alone cannot
+tell which stage triggered a driver fault.
 
 ## Build and install
 
@@ -39,6 +56,32 @@ Without `CINNABAR_ANDROID_KEYSTORE` the script signs with a test key in `target/
 Android CI workflow builds a test APK for pull requests that change `packaging/android/` or the
 release workflow, every six hours and on manual runs, and attaches it to the run. Each run uses its own key, so
 uninstall an earlier build (which clears its data) before installing a newer one.
+
+## Profile an optimized APK
+
+For native CPU attribution on Android 10+, build an opt-in release APK that permits local
+shell profilers and retains Rust line tables and symbol names:
+
+```sh
+ANDROID_HOME=/path/to/sdk CINNABAR_ANDROID_PROFILEABLE=true \
+  bash packaging/android/build-apk.sh
+```
+
+This writes `target/android/Cinnabar-<version>-profileable-arm64-v8a.apk`. It keeps release
+optimization settings and does not enable Android's `debuggable` flag. The extra debug sections
+make this diagnostic APK larger; normal builds keep their existing symbol settings and disable
+shell profiling. Other Cargo profiles are rejected in this mode.
+
+Keep the exact APK with the capture. Its `lib/arm64-v8a/` directory contains the matching
+unstripped Rust libraries, including line tables and ELF build IDs; extract them for simpleperf's
+binary cache when symbolizing the recording. Record the source commit and APK SHA-256 alongside
+the trace. Rebuilding the same source is not a substitute for preserving the sampled binaries.
+Go and third-party library symbol settings are unchanged. A test-signed APK cannot update an
+installation signed with a different key; use the existing signing identity to preserve app data.
+
+See Android's [profileable manifest documentation](https://developer.android.com/guide/topics/manifest/profileable-element)
+and [simpleperf application guide](https://android.googlesource.com/platform/system/extras/+/master/simpleperf/doc/android_application_profiling.md).
+This build mode still needs full APK and device capture acceptance.
 
 ## Local terrain checks
 
@@ -78,7 +121,7 @@ remote phone:
 ```sh
 min_sdk=$(python3 -c 'import json; print(json.load(open("packaging/android/runtime.json"))["min_sdk"])')
 cargo ndk -t arm64-v8a --platform "$min_sdk" test --locked -p render --lib \
-  --features bevy/android-native-activity --no-run
+  --features bevy/android-native-activity,wgpu/gles --no-run
 ```
 
 Use the test executable printed by Cargo, optionally stripping its debug information with
@@ -88,7 +131,8 @@ the NDK's `llvm-strip --strip-debug -o /tmp/terrain-test <test-executable>`. The
 bash packaging/android/test-terrain.sh /tmp/terrain-test <adb-serial> /tmp/terrain-capture
 ```
 
-Use a fresh output directory for each device. The runner checks the device's Vulkan GPU,
+Use a fresh directory for each run. Set `WGPU_BACKEND=gl` before the script to require
+a GLES capture. The runner defaults to Vulkan, checks the selected GPU,
 compares terrain across supported storage layouts and draw paths, and saves completed PNG
 frames with adapter metadata. Missing baseline GPU evidence fails the device run; unsupported
 optional paths remain named skips. Inspect those frames as well as the test result. The
@@ -118,11 +162,11 @@ Back button.
 
 ## Local worlds
 
-Dragonfly is bundled for local worlds with Flat terrain. The server runs from the
-APK's native-library directory and saves worlds in private app storage. Android creation,
-reopening, offline play and suspend/resume still need device acceptance.
+All local worlds use BDS through the bundled translated runtime. Legacy Dragonfly saves
+remain in private app storage and cannot open in this version. Export and conversion are
+not available in the app yet.
 
-BDS is the default for new worlds. Android APK builds include the Box64 runtime and require
+Android APK builds include the Box64 runtime and require
 CMake, Ninja and a Linux ARM64 GCC/G++ cross-toolchain. The tested native runtime package
 is preserved in a project-owned dependency release, with the same content hash and matching
 sources; its URLs are in `packaging/android/runtime.json`. Set `CINNABAR_ANDROID_BDS_CC`
@@ -144,16 +188,17 @@ test. This runtime test does not establish acceptance of the complete client APK
 Android asset setup acquires the official Linux server and pinned guest runtime after
 Minecraft EULA acceptance. It prepares reusable startup code before starting the client, using
 an isolated temporary world and the installed server binary. Saved worlds are never opened by
-setup. The first saved-world open and later starts load the prepared code without rewriting it
-at every stop. A changed server or packaged runtime needs preparation again. Preparation failures
-are recorded in the setup log and leave remote play and Dragonfly available. BDS world opens
+setup. Low available memory defers code generation until a later launch. Worlds can run
+uncached in the meantime. A changed server or packaged runtime needs preparation again. Preparation failures
+are recorded in the setup log and leave remote play available. BDS world opens
 continue without cached code when it is unavailable; they never run another scratch preparation.
 No server binaries or game assets ship in the APK. The guest runtime downloads only the required library, checks
 its size and SHA-256, and reuses verified cached copies. An older source-archive cache is removed
-after the library is verified. Cache writes are skipped before creating a file if they would
-exceed the 512 MiB cache budget or leave less than 512 MiB free. Physical-phone startup,
+after the library is verified. Startup code is produced only with twice the cache budget
+(`LIMIT_MIB` in `local_worlds/code_cache.rs`) free; cache writes are skipped before creating a
+file if they would exceed that budget or leave less free space than it. Physical-phone startup,
 shutdown, storage and executable-cache acceptance remain incomplete.
-Dragonfly remains available as an alternative. Login, offline play, lifecycle and
+Login, offline play, lifecycle and
 performance acceptance remain incomplete across supported Android versions, CPU vendors and
 4/16 KB page devices.
 The Android runtime supplies a route over the existing loopback interface so an installed world

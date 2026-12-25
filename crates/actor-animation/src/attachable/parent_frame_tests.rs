@@ -10,7 +10,13 @@ fn skeleton(specs: &[(&str, Option<usize>, bool)]) -> render::LayerSkeleton {
         })
         .collect();
     let names: Vec<Box<str>> = specs.iter().map(|(name, _, _)| Box::from(*name)).collect();
-    bind_roots(&mut bones, &names, &["rightitem".into(), "head".into()]);
+    bind_bones(
+        &mut bones,
+        &names,
+        0,
+        &BoundBones::slot_only(AttachableAnimationInput::default()),
+        crate::attachment::OwnerSkeleton::body(&[], &[], &["rightitem".into(), "head".into()]),
+    );
     render::LayerSkeleton {
         bones,
         names,
@@ -44,6 +50,7 @@ fn selected_geometry_descendants_inherit_their_own_root_parent_frame() {
         axis_scale: [1.0; 3],
         bones: &primary.bones,
         layer_skeletons: &layers,
+        bound: &BoundBones::slot_only(AttachableAnimationInput::default()),
     };
     for index in 0..2 {
         assert_eq!(
@@ -69,4 +76,74 @@ fn selected_geometry_descendants_inherit_their_own_root_parent_frame() {
     }
     assert_eq!(snapshot.bone_parent(0, 6), None);
     assert_eq!(snapshot.bone_parent(2, 0), None);
+}
+
+/// `root > rightArm > rightItem > book`, the layout Blockbench exports for held models.
+#[test]
+fn nested_bones_leave_their_parents_for_the_owner_bones_they_match() {
+    let mut skeleton = skeleton(&[
+        ("root", None, false),
+        ("arm", Some(0), false),
+        ("rightitem", Some(1), false),
+        ("book", Some(2), false),
+        ("page", Some(3), true),
+    ]);
+    let pivots = [
+        [0.0; 3],
+        [5.0, 22.0, 0.0],
+        [6.0, 15.0, 1.0],
+        [7.0, 18.0, 3.0],
+        [9.0, 19.0, 3.0],
+    ];
+    for (bone, pivot) in skeleton.bones.iter_mut().zip(pivots) {
+        bone.pivot = pivot;
+        bone.rotation = [0.0, 0.0, 90.0];
+    }
+    let snapshot = AttachableRigSnapshot {
+        geometry: 0,
+        pose: &[],
+        bone_names: &skeleton.names,
+        render: &[],
+        scale: 1.0,
+        axis_scale: [1.0; 3],
+        bones: &skeleton.bones,
+        layer_skeletons: &BTreeMap::new(),
+        bound: &BoundBones::slot_only(AttachableAnimationInput::default()),
+    };
+    let parents = (0..5).map(|index| snapshot.bone_parent(0, index).unwrap());
+    assert_eq!(
+        parents.collect::<Vec<_>>(),
+        [
+            AttachableBoneParent::Actor,
+            AttachableBoneParent::Actor,
+            AttachableBoneParent::OwnerNamed("rightitem"),
+            AttachableBoneParent::OwnerNamed("rightitem"),
+            AttachableBoneParent::BindingExpression,
+        ],
+    );
+
+    let local = [pose::LocalDelta::default(); 5];
+    let composed = pose::compose_pose(&skeleton.bones, &local).unwrap();
+    let mut planned = vec![BoneTransform::default(); 5];
+    pose::Composition::new(&skeleton.bones)
+        .unwrap()
+        .compose_into(&skeleton.bones, |index| local[index], &mut planned)
+        .unwrap();
+    assert_eq!(composed, planned);
+    let offset = |index: usize| {
+        let [x, y, z, _] = composed[index].translation_scale;
+        [x, y, z]
+    };
+    assert_eq!(offset(2), [0.0; 3], "a name match sits on the owner bone");
+    assert_eq!(composed[2].rotation, [0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(
+        offset(3),
+        [1.0, 3.0, 2.0],
+        "its child keeps only their own offset"
+    );
+    assert_eq!(
+        offset(4),
+        [2.0, 1.0, 0.0],
+        "a binding expression keeps the bone's authored offset from its parent"
+    );
 }

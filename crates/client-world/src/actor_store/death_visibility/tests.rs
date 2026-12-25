@@ -143,7 +143,7 @@ fn spectator_deaths_wait_until_the_player_leaves_spectator() {
         GameModeUpdate::WorldDefault,
     ] {
         let mut store = player();
-        store.world_default_game_mode = Some(PlayerGameMode::Spectator);
+        store.facts.world_default_game_mode = Some(PlayerGameMode::Spectator);
         store.actors.get_mut(&7).unwrap().player_game_mode = Some(mode);
         event(&mut store, ActorStatusKind::Death);
         store.advance_interpolation_ticks(30);

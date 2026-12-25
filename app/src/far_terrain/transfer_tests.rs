@@ -7,7 +7,7 @@ use far_terrain::ColumnSummary;
 /// Commits both dimension packets before the next scene publication.
 pub(super) fn round_trip(app: &mut bevy::prelude::App) {
     let mut world = app.world_mut().resource_mut::<ClientWorld>();
-    let stream = world.stream.as_mut().unwrap();
+    let stream = world.stream_mut().unwrap();
     for (sequence, dimension) in [(1, 1), (2, 0)] {
         stream
             .submit(

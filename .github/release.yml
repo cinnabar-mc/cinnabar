@@ -1,4 +1,7 @@
 changelog:
+  # The daily AGENTS block sync opens unlabelled PRs as this bot.
+  exclude:
+    authors: ["github-actions[bot]"]
   categories:
     - title: ✨ New
       labels: [new]

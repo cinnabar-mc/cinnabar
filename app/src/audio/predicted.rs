@@ -4,11 +4,12 @@ use client_audio::audio::AudioEngine;
 use client_audio::audio::predicted::{ConsumeAudio, LocalBlockCue, MiningAudio};
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::{particles::ParticleInbox, runtime::world::ClientWorld},
+    crate::particles::ParticleInbox,
     client_interaction::{
         movement::PhysicsCollisionRegistries, survival_mining::SurvivalMiningRuntime,
     },
     client_presentation::local_player::LocalViewPose,
+    session_world::ClientWorld,
 };
 
 /// Borrows current owner facts and forwards them at the existing system boundary.
@@ -30,7 +31,7 @@ pub(crate) fn drive_block_cues(
         cues,
         time,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         collisions
             .as_deref()
@@ -57,7 +58,7 @@ pub(crate) fn drive_attack_cues(
     client_audio::audio::predicted::drive_attack_cues(
         cues,
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         view.eye_translation(),
         engine,
@@ -85,7 +86,7 @@ pub(crate) fn drive_consume_audio(
         time,
         ui.as_deref().map(|ui| &ui.0),
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         view.eye_translation(),
         engine,
@@ -107,7 +108,7 @@ pub(crate) fn drive_actor_audio(
         .map(|profiler| profiler.time(render_scene::RuntimeStage::Audio));
     client_audio::audio::predicted::drive_actor_audio(
         client_audio::observations::WorldObservation {
-            stream: world.stream.as_ref(),
+            stream: world.stream(),
         },
         inbox
             .as_deref_mut()

@@ -53,6 +53,14 @@ pub fn patterns(text: &str) -> String {
     RULES.apply(text)
 }
 
+/// The player's home directory, which shared text never includes.
+#[must_use]
+pub fn home() -> Option<String> {
+    std::env::var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .ok()
+        .filter(|home| !home.is_empty())
+}
+
 /// Private values learned from text and JSON, to be removed wherever they appear.
 #[derive(Debug, Default)]
 pub struct Learned {
@@ -84,6 +92,11 @@ impl Learned {
     /// Learns `value` itself, such as the player's home directory.
     pub fn value(&mut self, value: impl Into<String>) {
         self.push(value.into());
+    }
+
+    /// Learns a home directory, which may lie outside the folders the rules recognise.
+    pub fn home(&mut self, home: &str) {
+        self.value(home.trim_end_matches(['/', '\\']));
     }
 
     /// The redactor removing everything learned, in every escaped spelling.

@@ -49,8 +49,8 @@ impl ModHost {
     pub fn queue_touch_press(&mut self, id: &str) -> bool {
         self.instance.queue_touch_press(id)
     }
-    /// Complete movement input from the last frame callback completed in its frame.
-    pub fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Movement override from the last frame callback completed in its frame.
+    pub fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.instance.movement_input()
     }
     /// Sprint and sneak held as if bound, from the last frame callback completed in its frame.
@@ -112,6 +112,12 @@ impl ModHost {
     /// reports to later callbacks; none while the panel is not up.
     pub fn observe_panel_layout(&mut self, layout: Option<ui::mod_hud::PanelLayout>) {
         self.instance.observe_panel_layout(layout);
+    }
+
+    /// Records this mod's open panel's last pointer press on a declared control, which
+    /// `panel.read-press` reports to later callbacks; none while the panel is not up.
+    pub fn observe_panel_press(&mut self, press: Option<ui::mod_hud::PanelPress>) {
+        self.instance.observe_panel_press(press);
     }
 
     /// Installs the host label metrics `measure-text` uses; none reports them unavailable.

@@ -44,7 +44,16 @@ pub(super) struct BlockLayers<'a> {
     air: u32,
 }
 
-impl BlockLayers<'_> {
+impl<'a> BlockLayers<'a> {
+    /// The layers of the block at `position` in a loaded section.
+    pub(super) fn new(section: Option<&'a SubChunk>, position: [i32; 3], air: u32) -> Self {
+        Self {
+            section: section.filter(|section| !section.storages().is_empty()),
+            local: position.map(|coordinate| coordinate.rem_euclid(16) as u8),
+            air,
+        }
+    }
+
     /// Number of layers; always at least one.
     pub(super) fn len(self) -> usize {
         self.section.map_or(1, |section| section.storages().len())
@@ -92,12 +101,6 @@ impl PaletteWorld<'_> {
             }
             return Err(WorldQueryError::UnloadedChunk(key.chunk()));
         };
-        Ok(BlockLayers {
-            section: loaded
-                .as_deref()
-                .filter(|section| !section.storages().is_empty()),
-            local: [x, y, z].map(|coordinate| coordinate.rem_euclid(16) as u8),
-            air,
-        })
+        Ok(BlockLayers::new(loaded.as_deref(), [x, y, z], air))
     }
 }

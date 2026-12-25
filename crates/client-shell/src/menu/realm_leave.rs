@@ -31,25 +31,28 @@ impl MenuRuntime {
     pub(super) fn activate_realm_leave(&mut self, action: MenuAction) {
         if self.current_auth().as_ref() != &AuthState::Authenticated
             || self.over_world()
-            || self.realm_leave.pending.is_some()
+            || self.catalog.realm_leave.pending.is_some()
         {
             return;
         }
         match action {
-            MenuAction::LeaveRealmDialog(id) if joined_realm(&self.realms, id).is_some() => {
-                self.dialog = Some(MenuDialog::LeaveRealm(id));
-                self.focused = 0;
+            MenuAction::LeaveRealmDialog(id)
+                if joined_realm(&self.catalog.realms, id).is_some() =>
+            {
+                self.nav.dialog = Some(MenuDialog::LeaveRealm(id));
+                self.nav.focused = 0;
             }
             MenuAction::ConfirmLeaveRealm(id)
-                if self.dialog == Some(MenuDialog::LeaveRealm(id)) =>
+                if self.nav.dialog == Some(MenuDialog::LeaveRealm(id)) =>
             {
-                self.dialog = None;
-                self.focused = 0;
-                let Some(name) = joined_realm(&self.realms, id).map(|realm| realm.name.clone())
+                self.nav.dialog = None;
+                self.nav.focused = 0;
+                let Some(name) =
+                    joined_realm(&self.catalog.realms, id).map(|realm| realm.name.clone())
                 else {
                     return;
                 };
-                let leave = &mut self.realm_leave;
+                let leave = &mut self.catalog.realm_leave;
                 leave.ticket = leave.ticket.wrapping_add(1);
                 leave.request = Some(id);
                 leave.pending = Some((leave.ticket, id, name));
@@ -62,7 +65,7 @@ impl MenuRuntime {
     pub(super) fn sync_realm_leave(&mut self, control: &mut dyn AccountControl) {
         let generation = control.account_generation();
         let signed_in = self.current_auth().as_ref() == &AuthState::Authenticated;
-        let leave = &mut self.realm_leave;
+        let leave = &mut self.catalog.realm_leave;
         if !signed_in
             || leave
                 .account_generation
@@ -74,8 +77,8 @@ impl MenuRuntime {
             leave.failure = None;
         }
         leave.account_generation = generation;
-        if let Some(id) = self.realm_leave.request.take() {
-            let ticket = self.realm_leave.ticket;
+        if let Some(id) = self.catalog.realm_leave.request.take() {
+            let ticket = self.catalog.realm_leave.ticket;
             if !control.request_realm_leave(ticket, id) {
                 self.receive_realm_leave(ticket, Err(()));
             }
@@ -84,10 +87,10 @@ impl MenuRuntime {
             self.receive_realm_leave(ticket, result);
         }
         if !self.navigation_popup_open()
-            && self.realm_membership.state.is_none()
+            && self.catalog.realm_membership.state.is_none()
             && !self.is_connecting()
-            && self.disconnect_message.is_none()
-            && let Some(message) = self.realm_leave.failure.take()
+            && self.play.disconnect_message.is_none()
+            && let Some(message) = self.catalog.realm_leave.failure.take()
         {
             self.show_notice(&message);
         }
@@ -96,6 +99,7 @@ impl MenuRuntime {
     /// Drops the Realm the account left, or explains a failure so the player can retry.
     fn receive_realm_leave(&mut self, ticket: u64, result: Result<(), ()>) {
         let Some((_, id, name)) = self
+            .catalog
             .realm_leave
             .pending
             .take_if(|(pending, _, _)| *pending == ticket)
@@ -104,12 +108,14 @@ impl MenuRuntime {
         };
         match result {
             Ok(()) => {
-                self.realms.retain(|realm| realm.leave_id() != Some(id));
-                self.feeds.selected_realm = None;
+                self.catalog
+                    .realms
+                    .retain(|realm| realm.leave_id() != Some(id));
+                self.catalog.feeds.selected_realm = None;
                 self.message = Some(format!("You left {name}."));
             }
             Err(()) => {
-                self.realm_leave.failure =
+                self.catalog.realm_leave.failure =
                     Some(format!("Unable to leave {name}. Please try again."));
             }
         }

@@ -34,12 +34,45 @@ pub(in crate::stream) fn mesh_worker_cap() -> usize {
     mesh_job_cap(workers::WORKERS.size().threads())
 }
 
+/// A dispatched mesh build. Its record outlives cancellation and eviction, until the worker's
+/// result is accepted.
+#[derive(Debug)]
+pub(in crate::stream) struct MeshJob {
+    pub(in crate::stream) revision: u64,
+    pub(in crate::stream) urgent: bool,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl MeshJob {
+    pub(in crate::stream) fn new(revision: u64, urgent: bool) -> Self {
+        Self {
+            revision,
+            urgent,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// The flag the worker checks before each expensive phase.
+    pub(in crate::stream) fn cancellation(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancelled)
+    }
+}
+
 impl WorldStream {
     /// Stops a superseded job before its next expensive worker phase.
-    pub(in crate::stream) fn cancel_mesh_job(&mut self, key: SubChunkKey) {
-        if let Some(cancelled) = self.mesh_cancellations.remove(&key) {
-            cancelled.store(true, Ordering::Release);
+    pub(in crate::stream) fn cancel_mesh_job(&self, key: SubChunkKey) {
+        if let Some(job) = self.mesh.mesh_jobs.in_flight.get(&key) {
+            job.cancelled.store(true, Ordering::Release);
         }
+    }
+
+    /// Whether a running job, even a cancelled one, was dispatched as urgent.
+    pub(in crate::stream) fn urgent_mesh_is_in_flight(&self, key: SubChunkKey) -> bool {
+        self.mesh
+            .mesh_jobs
+            .in_flight
+            .get(&key)
+            .is_some_and(|job| job.urgent)
     }
 }
 

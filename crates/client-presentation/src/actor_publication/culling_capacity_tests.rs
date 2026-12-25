@@ -85,8 +85,11 @@ fn catalog(
     let compiled = pack_entity_compiler::compile_actor_pack(files)
         .unwrap()
         .unwrap();
-    let artwork =
-        ActorArtworkPages::default().with_pack_artwork(&compiled.textures, &compiled.bindings);
+    let artwork = ActorArtworkPages::default().with_pack_artwork(
+        &compiled.textures,
+        &compiled.bindings,
+        &Default::default(),
+    );
     let assets = Arc::new(assets::RuntimeEntityAssets::from_compiled(compiled.entities).unwrap());
     (assets, artwork)
 }
@@ -142,6 +145,10 @@ fn new_stream(assets: &Arc<assets::RuntimeEntityAssets>, local_id: u64) -> World
     stream
 }
 
+/// Where the crowd stands: outside the view even with the wide model its controller selects,
+/// which a player draws beside or instead of its skin.
+const OFFSCREEN_FEET: [f32; 3] = [40.0, 0.0, -5.0];
+
 /// Publishes real roster appearances before spawning remote players in runtime-id order.
 fn player_world(
     assets: &Arc<assets::RuntimeEntityAssets>,
@@ -149,9 +156,25 @@ fn player_world(
     skin_of: impl Fn(u64) -> protocol::PlayerSkin,
     visible_feet: [f32; 3],
 ) -> WorldStream {
-    let mut stream = new_stream(assets, offscreen as u64 + 2);
     let visible = offscreen as u64 + 1;
-    let entries: Vec<_> = (1..=visible)
+    crowd_world(assets, visible, skin_of, |id| {
+        if id == visible {
+            visible_feet
+        } else {
+            OFFSCREEN_FEET
+        }
+    })
+}
+
+/// Spawns `count` remote players with ready appearances where `feet_of` places each runtime id.
+fn crowd_world(
+    assets: &Arc<assets::RuntimeEntityAssets>,
+    count: u64,
+    skin_of: impl Fn(u64) -> protocol::PlayerSkin,
+    feet_of: impl Fn(u64) -> [f32; 3],
+) -> WorldStream {
+    let mut stream = new_stream(assets, count + 1);
+    let entries: Vec<_> = (1..=count)
         .map(|id| PlayerListEntry::Add {
             uuid: (id as u128).to_le_bytes(),
             unique_id: id as i64,
@@ -169,7 +192,7 @@ fn player_world(
             })),
         )
         .unwrap();
-    for id in 1..=visible {
+    for id in 1..=count {
         stream
             .submit(
                 id + 1,
@@ -179,16 +202,12 @@ fn player_world(
                         uuid: (id as u128).to_le_bytes(),
                         username: "fixture".into(),
                     },
-                    if id == visible {
-                        visible_feet
-                    } else {
-                        [8.0, 0.0, -5.0]
-                    },
+                    feet_of(id),
                 ))),
             )
             .unwrap();
     }
-    prepare_player_crowd(&mut stream, visible as usize);
+    prepare_player_crowd(&mut stream, count as usize);
     stream.advance_actor_interpolation_frame(3);
     stream
 }
@@ -273,10 +292,27 @@ fn input() -> ActorFrameInput {
     }
 }
 
+#[path = "equipped_occlusion_tests.rs"]
+mod equipped_occlusion;
+
+#[path = "entity_distance_tests.rs"]
+mod entity_distance;
+
+#[path = "animation_lod_tests.rs"]
+mod animation_lod;
+
 #[derive(Default)]
 struct Caches {
     coverage: Vec<u64>,
+    entity_distance: render_api::EntityDistance,
+    animation_lod: Option<actor_animation::AnimationLod>,
     occluded: bool,
+    /// Opaque cells the production occlusion proof tests bounds against.
+    wall: Option<fn([i32; 3]) -> bool>,
+    equipment: Option<EquipmentRuntime>,
+    cape_reach: f32,
+    remote_hats: Vec<RemoteHat>,
+    remote_emotes: Vec<RemoteEmote>,
     poses: PoseConversions,
     java_poses: java::PoseScratch,
     native_pose: hand::NativePoseCache,
@@ -312,9 +348,14 @@ impl Caches {
         self.poses.begin_frame();
         self.skin_rigs.begin_frame();
         let mut geometries = Vec::new();
+        let input = ActorFrameInput {
+            remote_hats: self.remote_hats.clone(),
+            remote_emotes: self.remote_emotes.clone(),
+            ..input()
+        };
         let sampled = bodies::sample(
             Some(stream),
-            &input(),
+            &input,
             (
                 bodies::PoseView {
                     partial_tick: alpha,
@@ -329,14 +370,29 @@ impl Caches {
             artwork,
             bodies::BodyCaches {
                 coverage: &self.coverage,
+                camera_subject: None,
+                entity_distance: self.entity_distance,
+                animation_lod: self.animation_lod,
                 poses: &mut self.poses,
                 java_poses: &mut self.java_poses,
                 native_pose: &mut self.native_pose,
                 skin_rigs: &mut self.skin_rigs,
-                equipment: None,
+                equipment: self.equipment.as_mut(),
+                cape_reach: self.cape_reach,
                 scratch: &mut self.scratch,
+                profiler: None,
             },
-            |_, _, _, _| self.occluded,
+            |_, view, low, high| {
+                self.occluded
+                    || self.wall.is_some_and(|wall| {
+                        meshing::occlusion::OcclusionBudget::default().hides_box(
+                            view.camera_position.to_array(),
+                            low,
+                            high,
+                            |cell, _| wall(cell),
+                        )
+                    })
+            },
             &mut geometries,
         );
         (sampled, geometries)
@@ -408,6 +464,70 @@ fn assert_player_capacity(custom_model: bool, offscreen: usize) {
         assert_eq!(built.manifest.len(), 1);
         assert_eq!(built.manifest[0].identity.runtime_id, visible);
     }
+}
+
+/// Later runtime ids stand nearer, so admission by runtime id would keep exactly the wrong bodies.
+#[test]
+fn crowds_past_the_skin_arrays_draw_the_nearest_players_and_never_sample_the_rest() {
+    let slots = render_model::MAX_PLAYER_SKIN_SLOTS as u64;
+    let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, "Geometry.default");
+    for count in [150, slots + 8] {
+        let stream = crowd_world(
+            &assets,
+            count,
+            |id| skin(id, false),
+            |id| [0.0, 0.0, -5.0 - (count - id) as f32 * 0.25],
+        );
+        let (sampled, _) = Caches::default().sample(&stream, &artwork, 0.5);
+        let batch =
+            select_actor_presentations(sampled.local_runtime_id, false, None, sampled.remotes);
+        let mut drawn: Vec<_> = batch
+            .submissions
+            .iter()
+            .filter(|draw| draw.route != ActorRigRoute::NoDraw)
+            .map(|draw| draw.input.identity.runtime_id)
+            .collect();
+        drawn.sort_unstable();
+        let first_drawn = count.saturating_sub(slots) + 1;
+        assert!(
+            drawn.iter().copied().eq(first_drawn..=count),
+            "{count} players: only the farthest may be dropped, drew {drawn:?}"
+        );
+        let mut frame = sampled.render_frame.unwrap();
+        for id in 1..=count {
+            let before = frame.remaining_ops();
+            frame.layers(id).unwrap();
+            assert_eq!(
+                frame.remaining_ops() == before,
+                id >= first_drawn,
+                "{count} players: actor {id} is sampled only when drawn"
+            );
+        }
+    }
+}
+
+/// Controllers that may replace the body defer its frustum test until after sampling.
+#[test]
+fn nearer_players_behind_the_camera_return_their_skins_to_visible_ones() {
+    let behind = render_model::MAX_PLAYER_SKIN_SLOTS as u64;
+    let (assets, artwork) = catalog(
+        None,
+        true,
+        "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default",
+    );
+    let stream = crowd_world(
+        &assets,
+        behind + 1,
+        |id| skin(id, false),
+        |id| [0.0, 0.0, if id > behind { -30.0 } else { 20.0 }],
+    );
+    let (sampled, _) = Caches::default().sample(&stream, &artwork, 0.5);
+    let ids: Vec<_> = sampled
+        .remotes
+        .iter()
+        .map(|body| body.submission.input.identity.runtime_id)
+        .collect();
+    assert_eq!(ids, [behind + 1]);
 }
 
 #[test]
@@ -680,7 +800,7 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
                 &mut conversions,
             )
             .unwrap();
-            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body);
+            hand::NativePoseCache::apply_frame_body(&mut frame, &mut body, &mut conversions);
             expected.push((
                 body.submission.input.identity.runtime_id,
                 body.submission.input.previous_bones,
@@ -717,9 +837,70 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
             sampled.render_frame.as_ref().unwrap().remaining_ops(),
             frame.remaining_ops()
         );
-        caches
-            .scratch
-            .recycle(sampled.java_posed, sampled.remote_skin_layers);
+        caches.scratch.recycle(
+            sampled.java_posed,
+            sampled.remote_skin_layers,
+            sampled.remote_equipment,
+        );
+    }
+}
+
+/// Mobs standing among players leave their poses in one shared sample unless a mob's own admission
+/// spends the frame budget. Either way bodies publish nearest first and spend as in serial order.
+#[test]
+fn mobs_between_players_keep_one_pose_sample_in_admission_order() {
+    const PLAYERS: u64 = 12;
+    const MOB: u64 = 100;
+    let fixed = "Geometry.default";
+    let chosen = "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default";
+    for (choice, samples) in [(fixed, 1), (chosen, PLAYERS as u32)] {
+        let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, choice);
+        // Distance alternates a player with a mob one block behind.
+        let depth = |id: u64| -4.0 - id as f32 * 2.0;
+        let world = || {
+            let mut stream = crowd_world(
+                &assets,
+                PLAYERS,
+                |id| skin(id, false),
+                |id| [0.0, 0.0, depth(id)],
+            );
+            for id in 1..=PLAYERS {
+                let mob = spawn(
+                    MOB + id,
+                    ActorKind::Entity {
+                        identifier: "minecraft:creeper".into(),
+                    },
+                    [0.0, 0.0, depth(id) - 1.0],
+                );
+                stream
+                    .submit(PLAYERS + 1 + id, WorldEvent::Actor(ActorEvent::Spawn(mob)))
+                    .unwrap();
+            }
+            stream.advance_actor_interpolation_frame(3);
+            stream
+        };
+        let (serial, batched) = (world(), world());
+        let order: Vec<u64> = (1..=PLAYERS).flat_map(|id| [id, MOB + id]).collect();
+        let mut frame = serial.authority().actor_render_frame(0.5);
+        for &id in &order {
+            if id <= PLAYERS || frame.may_replace_body_geometry(id) {
+                frame.layers_with_skin(id);
+            }
+        }
+        let before = bodies::PLAYER_SAMPLES.get();
+        let (sampled, _) = Caches::default().sample(&batched, &artwork, 0.5);
+        assert_eq!(bodies::PLAYER_SAMPLES.get() - before, samples, "{choice}");
+        let drawn: Vec<_> = sampled
+            .remotes
+            .iter()
+            .map(|body| body.submission.input.identity.runtime_id)
+            .collect();
+        assert_eq!(drawn, order, "{choice}");
+        assert_eq!(
+            sampled.render_frame.as_ref().unwrap().remaining_ops(),
+            frame.remaining_ops(),
+            "{choice}"
+        );
     }
 }
 

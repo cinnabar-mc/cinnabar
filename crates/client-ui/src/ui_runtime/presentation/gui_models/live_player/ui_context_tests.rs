@@ -133,6 +133,7 @@ fn pack_with_overlay(
             )
             .unwrap(),
         )),
+        material_report: None,
     })
 }
 
@@ -220,8 +221,8 @@ fn draw_captured(
     ui: &mut UiPresentationRuntime,
     view: PreviewView,
 ) -> Option<(Arc<ui::UiMesh>, Vec<UiMeshVertex>)> {
-    ui.hud_preview_view = view;
-    ui.player_preview_view = view;
+    ui.preview.hud_preview_view = view;
+    ui.preview.player_preview_view = view;
     let icon = ui.player_preview_icon().unwrap();
     let bounds = crate::ui_runtime::presentation::rect(0., 0., 96., 112.).unwrap();
     let mut nodes =
@@ -285,7 +286,7 @@ fn wear_helmet_block(ui: &mut UiPresentationRuntime) {
         "minecraft:carved_pumpkin".into(),
         [(0, super::super::held::HeldModel::ready(block))].into(),
     );
-    ui.player_preview_gear.head = Some(player_preview::PreviewHandItem {
+    ui.preview.player_preview_gear.head = Some(player_preview::PreviewHandItem {
         shield_pattern: None,
         grip: None,
         glint: Some(false),
@@ -576,7 +577,7 @@ fn json_hud_live_player_control_publishes_the_captured_item_palette() {
     .unwrap();
     ui.enable_json_ui_inline(Arc::new(assets::RuntimeUiAssets::decode(&encoded).unwrap()))
         .unwrap();
-    ui.hud_frame.player_preview = ui.player_preview_icon();
+    ui.hud.hud_frame.player_preview = ui.player_preview_icon();
     let mut player = player_state::PlayerState::new(1);
     player
         .facts

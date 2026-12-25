@@ -46,8 +46,8 @@ fn assisted_fixture(distance: f32, clear_block: bool) -> (World, client_session:
         .facts
         .publish_player_game_mode(PlayerGameMode::Creative);
     if clear_block {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         stream.predict_block([4, 2, 6], 0, stream.air_block_id());
     }
     let point = Vec3::new(4.5, 2.5, 8.5 - distance);
@@ -130,10 +130,25 @@ fn controller_and_touch_attacks_record_the_admitted_actor_for_storage() {
         ),
     ] {
         let (mut world, mut captured) = unpublished_attack_fixture(7.5);
-        let snapshot = world
-            .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
-            .route_and_finalize(frame)
-            .unwrap();
+        let mut input = world.resource_mut::<crate::semantic_controls::SemanticInputRuntime>();
+        // The fixture has already routed a frame, so a controller first seen mid-press stays
+        // quarantined. Connect it at rest first, as a polled controller would be.
+        if !frame.controllers.is_empty() {
+            input
+                .route_and_finalize(semantic_input::DeviceFrame {
+                    controllers: frame
+                        .controllers
+                        .iter()
+                        .map(|controller| semantic_input::ControllerFrame {
+                            device_id: controller.device_id,
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let snapshot = input.route_and_finalize(frame).unwrap();
         assert_eq!(snapshot.input_mode, mode);
         assert!(snapshot.phases[Action::Attack as usize].pressed);
         assert!(snapshot.ordered.is_none());
@@ -379,8 +394,8 @@ fn attack_admission_assisted_visibility_uses_the_segment_from_the_published_eye(
     for obstructed in [false, true] {
         let (mut world, mut captured) = assisted_fixture(3.0, false);
         {
-            let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_mut().unwrap();
+            let mut client = world.resource_mut::<session_world::ClientWorld>();
+            let stream = client.stream_mut().unwrap();
             let block = stream
                 .collision_store()
                 .sub_chunk_ref(world::SubChunkKey::new(0, 0, 0, 0))
@@ -397,8 +412,8 @@ fn attack_admission_assisted_visibility_uses_the_segment_from_the_published_eye(
         world.insert_resource(ray);
         let point = world.resource::<AimAssistFrame>().target.unwrap().point;
         {
-            let client = world.resource::<crate::runtime::world::ClientWorld>();
-            let stream = client.stream.as_ref().unwrap();
+            let client = world.resource::<session_world::ClientWorld>();
+            let stream = client.stream().unwrap();
             let registries = world.resource::<PhysicsCollisionRegistries>();
             let blocks = sim::PaletteWorld::new(
                 stream.collision_store(),
@@ -438,8 +453,8 @@ fn attack_admission_assisted_visibility_uses_the_segment_from_the_published_eye(
 fn attack_admission_removed_target_becomes_a_miss() {
     let (mut world, mut captured) = attack_fixture(7.5);
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = client.stream.as_mut().unwrap();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
+        let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence() + 1;
         stream
             .submit(

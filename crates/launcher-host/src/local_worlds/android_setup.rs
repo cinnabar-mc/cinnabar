@@ -29,9 +29,9 @@ pub fn android_server_needs_preparation(layout: &InstallLayout) -> bool {
     let Some((provisioner, translation)) = setup(layout) else {
         return false;
     };
-    provisioner
-        .installed()
-        .is_none_or(|(binary, _)| !translation.is_prepared(&binary))
+    provisioner.installed().is_none_or(|(binary, _)| {
+        translation.needs_setup(&binary, (translation.available_memory)())
+    })
 }
 
 /// Downloads and prepares Android local worlds after the caller resolves Minecraft EULA

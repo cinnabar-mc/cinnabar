@@ -36,11 +36,12 @@ fn take_decode_job(
     matches: impl Fn(&super::DecodeJob) -> bool,
 ) -> super::QueuedDecodeJob {
     let index = stream
+        .decode
         .pending_decode
         .iter()
         .position(|queued| matches(&queued.job))
         .expect("the decode job is queued");
-    stream.pending_decode.remove(index).unwrap()
+    stream.decode.pending_decode.remove(index).unwrap()
 }
 
 #[test]
@@ -246,7 +247,7 @@ fn move_commits_in_the_frame_whose_budget_sub_chunk_commits_spent() {
         .unwrap();
     stream.begin_frame_work();
     apply_spent_slice(&mut stream);
-    stream.polling = false;
+    stream.budget.polling = false;
     assert!(stream.order.pending_batch_sequence().is_some());
     stream.submit(3, remote_move(9)).unwrap();
     assert!(stream.order.is_finished(3));
@@ -286,9 +287,9 @@ fn randomized_interleavings_match_strict_fifo_world_state() {
         for (index, event) in events.into_iter().enumerate() {
             lanes.submit(index as u64 + 1, event).unwrap();
         }
-        while !lanes.pending_decode.is_empty() {
-            let index = next(lanes.pending_decode.len() as u64) as usize;
-            let job = lanes.pending_decode.remove(index).unwrap();
+        while !lanes.decode.pending_decode.is_empty() {
+            let index = next(lanes.decode.pending_decode.len() as u64) as usize;
+            let job = lanes.decode.pending_decode.remove(index).unwrap();
             complete_decode_job(&mut lanes, job);
         }
         complete_pending_decode_jobs(&mut lanes);
@@ -429,7 +430,7 @@ fn randomized_ingress_drains_with_commit_budget(budget: Duration) {
     };
     for _ in 0..40 {
         let mut stream = block_entity_visual_stream();
-        stream.poll_budget = budget;
+        stream.budget.poll_budget = budget;
         let total = 160 + next(320);
         let mut sequence = 0;
         let mut stalled = 0;
@@ -453,7 +454,7 @@ fn randomized_ingress_drains_with_commit_budget(budget: Duration) {
             // The frame consumes retained deltas and finishes one worker job.
             stream.take_committed_controls();
             stream.take_committed_ui();
-            if let Some(job) = stream.pending_decode.pop_front() {
+            if let Some(job) = stream.decode.pending_decode.pop_front() {
                 complete_decode_job(&mut stream, job);
             }
             stream.promote_deferred_ingress();
@@ -479,7 +480,7 @@ fn randomized_ingress_drains_with_commit_budget(budget: Duration) {
 fn empty_sub_chunk_flood_past_the_deadline_stays_bounded() {
     let mut stream = block_entity_visual_stream();
     stream.begin_frame_work();
-    stream.poll_deadline = Some(Instant::now());
+    stream.budget.poll_deadline = Some(Instant::now());
     for sequence in 1..=1_000 {
         if stream.remaining_admission_capacity() == 0 {
             break;
@@ -523,12 +524,12 @@ fn deferred_burst_gets_one_guaranteed_heavy_step_per_poll() {
             .unwrap();
     }
     assert_eq!(stream.order.deferred_count(), 4);
-    while let Some(queued) = stream.pending_decode.pop_front() {
-        stream.in_flight_decode_jobs += 1;
+    while let Some(queued) = stream.decode.pending_decode.pop_front() {
+        stream.decode.in_flight_decode_jobs += 1;
         let completion = queued.job.run(queued.queued_at);
-        stream.decode_tx.send(completion).unwrap();
+        stream.decode.decode_tx.send(completion).unwrap();
     }
-    stream.frame_deadline = Some(Instant::now());
+    stream.budget.frame_deadline = Some(Instant::now());
     stream.poll([0.0; 3], 0);
     assert_eq!(stream.committed_sequence(), 1, "one guaranteed heavy step");
     assert!(!stream.order.is_finished(heavy + 1));
@@ -544,7 +545,7 @@ fn correction_after_a_teleport_in_the_same_pass_waits_for_earlier_terrain() {
         MovementCorrectionSubject::Vehicle,
     ] {
         let mut stream = block_entity_visual_stream();
-        stream.local_player_chunk = Some(ChunkKey::new(0, 0, 0));
+        stream.retention.local_player_chunk = Some(ChunkKey::new(0, 0, 0));
         let context = stream.lane_context();
         let ready = |stream: &mut WorldStream, sequence, event: WorldEvent, prepared| {
             stream
@@ -579,7 +580,7 @@ fn correction_after_a_teleport_in_the_same_pass_waits_for_earlier_terrain() {
         ready(&mut stream, 3, correction, true);
         stream.apply_ready();
         assert!(stream.order.is_finished(1), "the teleport committed");
-        assert!(stream.local_player_chunk.is_none());
+        assert!(stream.retention.local_player_chunk.is_none());
         assert!(
             !stream.order.is_finished(3),
             "the {subject:?} correction waits for the chunk"

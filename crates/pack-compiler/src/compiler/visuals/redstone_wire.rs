@@ -304,8 +304,8 @@ mod tests {
         assert_eq!(legacy.len(), 16);
         assert!(!legacy.iter().any(is_record));
         let current = wires(
-            include_bytes!("../../../../assets/data/block-registry-v2225.bin"),
-            2225,
+            include_bytes!("../../../../assets/data/block-registry-v2259.bin"),
+            2259,
         );
         assert!(!current.is_empty());
         assert!(current.iter().all(is_record));

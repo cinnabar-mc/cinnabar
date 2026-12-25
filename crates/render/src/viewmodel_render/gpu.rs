@@ -138,7 +138,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
     }
     *drawn.0.lock().expect("hand drawn lock") = None;
     if !device_valid {
-        ViewmodelCompletionGate::observe_stage(2, 1, scene.frame.as_ref().map(|frame| frame.token));
         if let Some(frame) = &scene.frame {
             gate.reject(frame.token);
         }
@@ -150,13 +149,11 @@ pub(super) fn prepare(params: PrepareViewmodel) {
         return;
     }
     let Some(frame) = &scene.frame else {
-        ViewmodelCompletionGate::observe_stage(2, 2, None);
         deactivate_hand(&mut gpu);
         return;
     };
     let token = frame.token;
     if frame.fallback.is_none() {
-        ViewmodelCompletionGate::observe_stage(2, 3, Some(token));
         gate.reject(token);
         gpu.token = None;
         return;
@@ -166,7 +163,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             && !std::sync::Arc::ptr_eq(&old.pixels, &frame.skin.rgba8)
             && old.pixels != frame.skin.rgba8
     }) {
-        ViewmodelCompletionGate::observe_stage(2, 4, Some(token));
         gate.reject(token);
         gpu.token = None;
         return;
@@ -184,15 +180,12 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             hand_render_extent(
                 token,
                 view.viewport,
-                target
-                    .out_texture()
-                    .map(|output| crate::render_bounds::extent(output)),
+                target.out_texture_size().map(|output| output.to_array()),
                 scaled.map(|scaled| scaled.0.to_array()),
                 [main.width, main.height],
             )
         });
     let Some(render_size) = render_size else {
-        ViewmodelCompletionGate::observe_stage(2, 5, Some(token));
         gate.reject(token);
         gpu.token = None;
         gpu.depth = None;
@@ -207,7 +200,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             .allowed_usages
             .contains(TextureUsages::RENDER_ATTACHMENT)
     {
-        ViewmodelCompletionGate::observe_stage(2, 5, Some(token));
         gate.reject(token);
         gpu.token = None;
         gpu.depth = None;
@@ -219,7 +211,6 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             .as_ref()
             .is_some_and(|depth| depth.size == render_size && depth.samples == token.samples)
     {
-        ViewmodelCompletionGate::observe_stage(2, 0, Some(token));
         return;
     }
     if gpu.geometry != Some(token.geometry) {
@@ -308,13 +299,11 @@ pub(super) fn prepare(params: PrepareViewmodel) {
             ))
         });
     if gpu.pipeline.is_none() {
-        ViewmodelCompletionGate::observe_stage(2, 6, Some(token));
         gate.reject(token);
         gpu.token = None;
         return;
     }
     gpu.token = Some(token);
-    ViewmodelCompletionGate::observe_stage(2, 0, Some(token));
 }
 
 /// Keeps the published output identity while admitting a bounded internal hand attachment.
@@ -524,7 +513,7 @@ pub(super) fn hand_pipeline_descriptor(
 
 /// Publishes hand coverage once the frame's device poll sees its encoded draw complete.
 pub(super) fn submit_completion(
-    queue: Res<RenderQueue>,
+    completion: crate::device_poll::FrameCompletion,
     drawn: Res<HandDrawn>,
     gate: Res<ViewmodelCompletionGate>,
     gpu: Res<HandGpu>,
@@ -542,17 +531,10 @@ pub(super) fn submit_completion(
     }
     if let Some(reservation) = token.and_then(|token| gate.reserve(token)) {
         let callback = gate.clone();
-        crate::device_poll::on_frame_complete(&queue, move || {
+        completion.on_frame_complete(move || {
             #[cfg(feature = "tracy")]
             let _span = bevy::log::info_span!("viewmodel.completion_callback").entered();
             callback.complete(reservation);
         });
-        ViewmodelCompletionGate::observe_stage(4, 1, token);
-    } else {
-        ViewmodelCompletionGate::observe_stage(
-            4,
-            if token.is_some() { 2 } else { 3 },
-            token.or(gpu.token),
-        );
     }
 }

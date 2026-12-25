@@ -84,7 +84,7 @@ fn server_form_item_controls_draw_negotiated_item_variants() {
         .unwrap();
     let expected =
         [0, 3].map(|metadata| presentation.item_icon("fixture:supply", metadata).unwrap());
-    let nodes = &presentation.last_frame.as_ref().unwrap().nodes;
+    let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
     let drawn = expected.map(|icon| nodes.iter().filter(|node| {
         matches!(node.visual(), UiVisual::Sprite { texture_page, uv, .. } if *texture_page == icon.page && *uv == icon.uv)
     }).count());
@@ -122,7 +122,7 @@ fn server_form_item_controls_draw_negotiated_item_variants() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    assert!(!presentation.last_frame.as_ref().unwrap().nodes.iter().any(|node| {
+    assert!(!presentation.publication.last_frame.as_ref().unwrap().nodes.iter().any(|node| {
         matches!(node.visual(), UiVisual::Sprite { texture_page, uv, .. } if expected.iter().any(|icon| *texture_page == icon.page && *uv == icon.uv))
     }), "a registry replacement must not keep stale item artwork");
     assert_eq!(runtime.server_forms().active().unwrap().identity, identity);
@@ -158,7 +158,7 @@ fn image_path_item_keys_draw_through_chained_view_bindings() {
             DpiScale::new(1.0).unwrap(),
         )
         .unwrap();
-    let nodes = &presentation.last_frame.as_ref().unwrap().nodes;
+    let nodes = &presentation.publication.last_frame.as_ref().unwrap().nodes;
     for metadata in [0, 3] {
         let icon = presentation.item_icon("fixture:supply", metadata).unwrap();
         assert!(

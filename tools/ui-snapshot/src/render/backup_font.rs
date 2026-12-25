@@ -21,7 +21,7 @@ pub(super) fn paint(engine: &FormEngine, frame: &mut PaintFrame<'_>) -> Result<(
         "namespace":"backup_font",
         "screen":{"type":"panel","size":[280,130],"controls":[
             {"title":{"type":"label","text":"Backup font","size":[260,20],"offset":[0,-45]}},
-            {"sample":{"type":"label","text":"A backup font keeps\nthe layout in sync.","localize":false,
+            {"sample":{"type":"label","text":"A backup font in use.","localize":false,
                 "font_type":"unavailable-face","backup_font_type":alias,"size":["default","default"]}}
         ]}
     }).to_string();

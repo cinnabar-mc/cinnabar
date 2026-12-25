@@ -14,20 +14,20 @@ fn pending_outer_mesh(published: bool) -> (WorldStream, MeshCompletion) {
         .commit_sub_chunk(key, uniform_sub_chunk(2))
         .unwrap();
     install_current_light(&mut stream, key, 0, 0, false);
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(None);
     let revision = stream.mark_dirty_exact(key, Instant::now());
     if published {
         let now = Instant::now();
-        let since = stream.revisions.dirty(key).unwrap().since;
+        let since = stream.mesh.revisions.dirty(key).unwrap().since;
         stream.acknowledge_mesh_upload(key, revision, since, now);
-        assert!(stream.applied_mesh_generations.contains_key(&key));
+        assert_eq!(stream.mesh.sections.applied_generation(key), Some(revision));
         stream.mark_dirty_exact(key, now);
     }
     assert_eq!(stream.dispatch_mesh_jobs([0.0; 3], 1), 1);
     let mut result = None;
     test_time::eventually("the captured outer mesh", || {
-        result = stream.mesh_rx.try_recv().ok();
+        result = stream.mesh.mesh_rx.try_recv().ok();
         result.is_some()
     });
     (stream, result.unwrap())
@@ -38,12 +38,13 @@ fn pending_outer_mesh(published: bool) -> (WorldStream, MeshCompletion) {
 fn transition_rejects_unpublished_outer_completion() {
     let (mut stream, completion) = pending_outer_mesh(false);
     stream.set_full_detail_radius(Some(1));
-    stream.between_frames_service = false;
+    stream.budget.between_frames_service = false;
     stream.reevaluate_full_detail();
     assert!(!stream.wants_mesh(completion.key.chunk()));
     stream.accept_mesh_completion(completion);
     assert!(
         !stream
+            .mesh
             .mesh_changes
             .iter()
             .any(|change| matches!(change, WorldMeshChange::Upsert { .. })),
@@ -56,12 +57,13 @@ fn transition_rejects_unpublished_outer_completion() {
 fn transition_keeps_published_outer_handoff_completion() {
     let (mut stream, completion) = pending_outer_mesh(true);
     stream.set_full_detail_radius(Some(1));
-    stream.between_frames_service = false;
+    stream.budget.between_frames_service = false;
     stream.reevaluate_full_detail();
     assert!(stream.wants_mesh(completion.key.chunk()));
     stream.accept_mesh_completion(completion);
     assert!(
         stream
+            .mesh
             .mesh_changes
             .iter()
             .any(|change| matches!(change, WorldMeshChange::Upsert { .. }))
@@ -73,11 +75,12 @@ fn transition_keeps_published_outer_handoff_completion() {
 fn transition_relights_hysteresis_handoff_and_halo() {
     let mut stream = super::handoffs::delivered_handoff();
     let column = ChunkKey::new(0, 5, 0);
-    let key = *stream.resident.column(column).next().unwrap();
+    let key = *stream.residency.resident.column(column).next().unwrap();
     let halo = SubChunkKey::new(0, 6, key.y, 0);
     install_current_light(&mut stream, halo, 0, 15, false);
     stream.set_full_detail_radius(Some(3));
     stream
+        .budget
         .service_yield
         .as_ref()
         .unwrap()
@@ -109,20 +112,20 @@ fn transition_refreshes_recreated_column_behind_cursor() {
     complete_pending_decode_jobs(&mut stream);
     stream.set_full_detail_radius(Some(2));
     assert!(!upload(&mut stream, -2).is_empty());
-    stream.between_frames_service = true;
+    stream.budget.between_frames_service = true;
     stream.set_full_detail_radius(None);
     stream.set_full_detail_radius(Some(2));
-    stream.service_yield = Some(Arc::new(AtomicBool::new(false)));
-    stream.poll_deadline = Some(Instant::now());
-    stream.maintenance_guarantee = true;
-    let items = stream.maintenance_items;
+    stream.budget.service_yield = Some(Arc::new(AtomicBool::new(false)));
+    stream.budget.poll_deadline = Some(Instant::now());
+    stream.budget.maintenance_guarantee = true;
+    let items = stream.budget.maintenance_items;
     stream.reevaluate_full_detail();
     let column = ChunkKey::new(0, -2, 0);
-    assert_eq!(stream.maintenance_items - items, 1);
+    assert_eq!(stream.budget.maintenance_items - items, 1);
     assert!(stream.has_pending_full_detail());
-    stream.mesh_jobs.pending.clear();
+    stream.mesh.mesh_jobs.pending.clear();
     stream.evict_column(column);
-    stream.poll_deadline = None;
+    stream.budget.poll_deadline = None;
     stream.dispatch_mesh_jobs([0.0; 3], usize::MAX);
     let mut removed = 0;
     while let Some(change) = stream.pop_mesh_change() {
@@ -164,6 +167,7 @@ fn transition_rejects_completion_before_detail_scan() {
     stream.accept_mesh_completion(completion);
     assert!(
         !stream
+            .mesh
             .mesh_changes
             .iter()
             .any(|change| matches!(change, WorldMeshChange::Upsert { .. }))
@@ -178,12 +182,13 @@ fn transition_withdraws_unacknowledged_outer_publication() {
     stream.accept_mesh_completion(completion);
     assert!(
         stream
+            .mesh
             .mesh_changes
             .iter()
             .any(|change| matches!(change, WorldMeshChange::Upsert { .. }))
     );
     stream.set_full_detail_radius(Some(1));
-    stream.between_frames_service = false;
+    stream.budget.between_frames_service = false;
     stream.reevaluate_full_detail();
     stream.dispatch_mesh_jobs([0.0; 3], usize::MAX);
     let change = stream

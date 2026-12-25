@@ -9,12 +9,13 @@ use {
 };
 
 use {
-    crate::runtime::{network::prepare_actor_render_frame, world::ClientWorld},
+    crate::runtime::network::prepare_actor_render_frame,
     assets::SessionEntityPack,
     client_presentation::{
         actor_publication::{HandRigBuilder, publish_actor_render_frame},
         session_assets::SessionItems,
     },
+    session_world::ClientWorld,
 };
 
 /// Publishes through the actor stages used by the native main frame.
@@ -34,6 +35,7 @@ fn session_pack(assets: Arc<assets::RuntimeEntityAssets>) -> Arc<SessionEntityPa
         textures: Arc::from([]),
         bindings: Arc::from([]),
         equipment: None,
+        material_report: None,
     })
 }
 
@@ -48,8 +50,8 @@ fn session_world(
         Arc::new(assets::RuntimeAssets::diagnostic()),
         entities.clone(),
     );
-    client.stream = Some(super::actor_rest_presentation::stream(entities.clone()));
-    client.pack_entities = Some(pack);
+    client.set_stream(super::actor_rest_presentation::stream(entities.clone()));
+    client.connection.pack_entities = Some(pack);
     super::actor_frame_allocations::actor_frame_world(
         client,
         scene,
@@ -82,7 +84,10 @@ fn item_and_artwork_refreshes_retain_pack_geometry() {
                 .clone();
             *world.resource_mut::<render_scene::ActorArtworkResource>() = artwork;
         } else {
-            world.resource_mut::<ClientWorld>().session_items = Some(Arc::new(SessionItems {
+            world
+                .resource_mut::<ClientWorld>()
+                .session_mut()
+                .session_items = Some(Arc::new(SessionItems {
                 components: Arc::default(),
                 icons: None,
             }));
@@ -104,7 +109,7 @@ fn item_and_artwork_refreshes_retain_pack_geometry() {
             "unchanged geometry was rebuilt after artwork_changed={artwork_changed}",
         );
     }
-    world.resource_mut::<ClientWorld>().pack_entities = Some(session_pack(entities));
+    world.resource_mut::<ClientWorld>().connection.pack_entities = Some(session_pack(entities));
     let replacement = publish(&mut world);
     assert!(!Arc::ptr_eq(
         &replacement.rig.geometry_vertices.segments,
@@ -115,7 +120,7 @@ fn item_and_artwork_refreshes_retain_pack_geometry() {
             .resource::<ActorRenderScene>()
             .contains_geometry(render_model::pack_rig_id(0))
     );
-    world.resource_mut::<ClientWorld>().pack_entities = None;
+    world.resource_mut::<ClientWorld>().connection.pack_entities = None;
     publish(&mut world);
     assert!(
         !world
@@ -180,6 +185,7 @@ fn with_equipment_geometry(
         rig_bindings: entities.rig_bindings().into(),
         rig_geometries: entities.rig_geometries().into(),
         rig_animations: entities.rig_animations().into(),
+        clip_schedules: entities.clip_schedules().into(),
         rig_controllers: entities.rig_controllers().into(),
         item_visuals: entities.item_visuals().into(),
         item_visual_aliases: entities.item_visual_aliases().into(),
@@ -304,7 +310,10 @@ fn staged_pack_rigs_become_resident_when_drawn_without_refresh_rebuilds() {
     let entity = render_model::pack_rig_id(0);
     let resident = |world: &World, id| world.resource::<ActorRenderScene>().contains_geometry(id);
     assert!(!resident(&world, entity) && !resident(&world, equipment));
-    world.resource_mut::<ClientWorld>().session_items = Some(Arc::new(SessionItems {
+    world
+        .resource_mut::<ClientWorld>()
+        .session_mut()
+        .session_items = Some(Arc::new(SessionItems {
         components: Arc::default(),
         icons: None,
     }));
@@ -418,9 +427,10 @@ fn prepared_actor_artwork_is_shared_and_stale_sources_fall_back() {
         assets::ActorPoseMode::CompiledLiteral,
     );
     let pack = textured_pack(entities.clone(), 19);
-    let expected = artwork
-        .clone()
-        .with_pack_artwork(&pack.textures, &pack.bindings);
+    let expected =
+        artwork
+            .clone()
+            .with_pack_artwork(&pack.textures, &pack.bindings, &Default::default());
     let base = artwork.clone();
     let input = pack.clone();
     let prepared = Arc::new(
@@ -432,7 +442,10 @@ fn prepared_actor_artwork_is_shared_and_stale_sources_fall_back() {
     let pixel_page = pages.pages().last().unwrap().shared_pixels();
     let scene = ActorRenderScene::with_runtime_entity_assets(&entities).unwrap();
     let mut world = session_world(pack, artwork, scene);
-    world.resource_mut::<ClientWorld>().prepared_actor_artwork = Some(prepared);
+    world
+        .resource_mut::<ClientWorld>()
+        .session_mut()
+        .prepared_actor_artwork = Some(prepared);
     let published = publish(&mut world);
     same_artwork(published.artwork_pages(), &expected);
     assert!(
@@ -450,8 +463,12 @@ fn prepared_actor_artwork_is_shared_and_stale_sources_fall_back() {
         .resource::<render_scene::ActorArtworkResource>()
         .0
         .clone()
-        .with_pack_artwork(&replacement.textures, &replacement.bindings);
-    world.resource_mut::<ClientWorld>().pack_entities = Some(replacement.clone());
+        .with_pack_artwork(
+            &replacement.textures,
+            &replacement.bindings,
+            &Default::default(),
+        );
+    world.resource_mut::<ClientWorld>().connection.pack_entities = Some(replacement.clone());
     let changed_pack = publish(&mut world);
     same_artwork(changed_pack.artwork_pages(), &expected);
     assert!(
@@ -468,7 +485,10 @@ fn prepared_actor_artwork_is_shared_and_stale_sources_fall_back() {
         world.resource::<render_scene::ActorArtworkResource>(),
         &replacement,
     ));
-    world.resource_mut::<ClientWorld>().prepared_actor_artwork = Some(prepared);
+    world
+        .resource_mut::<ClientWorld>()
+        .session_mut()
+        .prepared_actor_artwork = Some(prepared);
     let (base, _) = world
         .resource::<render_scene::ActorArtworkResource>()
         .0
@@ -478,19 +498,15 @@ fn prepared_actor_artwork_is_shared_and_stale_sources_fall_back() {
             height: 1,
             rgba8: Arc::from([43; 4]),
         }]);
-    let expected = base
-        .clone()
-        .with_pack_artwork(&replacement.textures, &replacement.bindings);
+    let expected = base.clone().with_pack_artwork(
+        &replacement.textures,
+        &replacement.bindings,
+        &Default::default(),
+    );
     world.resource_mut::<render_scene::ActorArtworkResource>().0 = base.clone();
     let changed_base = publish(&mut world);
     same_artwork(changed_base.artwork_pages(), &expected);
-    world.resource_mut::<ClientWorld>().stream = None;
+    world.resource_mut::<ClientWorld>().session = None;
     let disconnected = publish(&mut world);
-    assert!(
-        world
-            .resource::<ClientWorld>()
-            .prepared_actor_artwork
-            .is_none()
-    );
     same_artwork(disconnected.artwork_pages(), &base);
 }

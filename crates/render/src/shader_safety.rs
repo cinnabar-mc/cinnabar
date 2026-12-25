@@ -6,6 +6,8 @@ use bevy::{prelude::Shader, shader::ValidateShader};
 ///
 /// Bevy's ordinary WGSL constructor opts out of these checks. Vertex pulling
 /// must not turn a stale GPU address into an unchecked device-memory access.
+/// The wgpu GLES backend ignores these checks, so OpenGL relies on a robust-access
+/// context, which Android Adreno GLES and Windows OpenGL do not create.
 pub(crate) fn from_wgsl(source: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Shader {
     let mut shader = Shader::from_wgsl(source, path);
     shader.validate_shader = ValidateShader::Enabled;

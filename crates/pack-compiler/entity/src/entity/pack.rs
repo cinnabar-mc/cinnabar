@@ -51,6 +51,8 @@ pub struct EntityPackSkips {
     pub over_budget: u32,
     /// Files dropped because the pack failed to compile with them and succeeded without.
     pub isolated: u32,
+    /// Materials past their declaration or definition bounds, drawn as layers without one.
+    pub unresolved_materials: u32,
     /// Attachables whose description could not be read into a binding.
     pub unusable_attachables: u32,
 }
@@ -65,17 +67,23 @@ pub struct EntityPackCompilation {
     /// Attachable bindings for the pack's items, geometry and texture resolved within it.
     pub equipment_bindings: Box<[EquipmentBinding]>,
     pub skipped: EntityPackSkips,
+    /// Counted entity material behaviour the client skips, ignores or approximates.
+    pub material_diagnostics: assets::EntityMaterialDiagnostics,
+    /// How each material actors draw was declared and draws.
+    pub material_provenance: Box<[assets::entity::material_report::EntityMaterialProvenance]>,
     /// Retained source bytes by pack-relative path, for consumers that read rasters.
     pub payloads: BTreeMap<Box<str>, Box<[u8]>>,
 }
 
 /// Whether a pack file feeds the entity catalog: definition JSON, geometry anywhere under
-/// `models/`, and pack-relative rasters selected by the collector.
+/// `models/`, pack-relative rasters selected by the collector, and the entity material list and
+/// files.
 fn in_families(path: &str) -> bool {
     let extension = path.rsplit_once('.').map(|(_, extension)| extension);
     let json = extension == Some("json");
     let raster = matches!(extension, Some("png" | "tga"));
-    let material = path.starts_with("materials/") && extension == Some("material");
+    let material = super::materials::is_material_source(path)
+        || path == super::materials::extension::MATERIAL_BINDINGS_PATH;
     (json
         && [
             "entity/",
@@ -338,7 +346,9 @@ fn compile_selected(
     }
     // With no budget skips, omission only removes the file's own entries. Otherwise
     // it can admit a larger file that displaces several later sources.
-    let excess_symbols = symbols.len().saturating_sub(MAX_ENTITY_ASSET_SYMBOLS);
+    let excess_symbols = symbols
+        .len()
+        .saturating_sub(assets::MAX_ENTITY_ASSET_SYMBOLS);
     *can_isolate = skipped.over_budget > 0
         || selected
             .iter()
@@ -433,9 +443,12 @@ fn compile_selected(
                 reference_outcomes: compilation.reference_outcomes,
                 equipment_bindings: compilation.equipment_bindings,
                 skipped: EntityPackSkips {
+                    unresolved_materials: compilation.unresolved_materials,
                     unusable_attachables: compilation.unusable_attachables,
                     ..skipped
                 },
+                material_diagnostics: compilation.material_diagnostics,
+                material_provenance: compilation.material_provenance,
                 payloads,
             })
         }),
@@ -610,6 +623,36 @@ mod tests {
         let bytes = assets::encode_entity_blob(&compiled.assets).unwrap();
         let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
         assert_eq!(runtime.geometries()[0].bones[0].cubes.len(), 16_384);
+    }
+
+    #[test]
+    fn a_player_naming_more_than_a_thousand_clips_keeps_its_description() {
+        let animations: serde_json::Map<_, _> = (0..1_200)
+            .map(|index| {
+                (
+                    format!("clip_{index}"),
+                    json!(format!("animation.fixture.{index}")),
+                )
+            })
+            .collect();
+        let entity = json!({"format_version":"1.10.0","minecraft:client_entity":{
+            "description":{"identifier":"minecraft:player",
+                "geometry":{"default":"geometry.marker"},
+                "animations":animations,
+                "render_controllers":["controller.render.marker"]}
+        }});
+        let compiled = compile_entity_pack(vec![file("entity/player.json", &entity.to_string())])
+            .unwrap()
+            .expect("the player is a usable entity");
+        assert_eq!(compiled.skipped.unparsable, 0);
+        let bytes = assets::encode_entity_blob(&compiled.assets).unwrap();
+        let runtime = assets::RuntimeEntityAssets::decode(&bytes).unwrap();
+        let player = runtime
+            .symbols()
+            .iter()
+            .find(|symbol| symbol.identifier.as_ref() == "minecraft:player")
+            .expect("the player's description is kept");
+        assert_eq!(player.dependencies.len(), 1_202);
     }
 
     #[test]

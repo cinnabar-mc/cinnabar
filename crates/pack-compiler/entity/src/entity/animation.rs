@@ -6,9 +6,10 @@ use std::{
 use assets::{
     AssetError, EntityAnimationChannel, EntityAnimationClip, EntityAnimationController,
     EntityAnimationKeyframe, EntityAssetKind, EntityAssetSource, EntityAssetSymbol,
-    EntityControllerAnimation, EntityControllerAnimationTarget, EntityControllerState,
-    EntityControllerTransition, EntityGeometry, EntityRenderData, EntityRigAnimationBinding,
-    EntityRigBinding, EntityRigControllerBinding, EntityRigGeometryBinding,
+    EntityClipSchedule, EntityControllerAnimation, EntityControllerAnimationTarget,
+    EntityControllerState, EntityControllerTransition, EntityGeometry, EntityRenderData,
+    EntityRigAnimationBinding, EntityRigBinding, EntityRigControllerBinding,
+    EntityRigGeometryBinding,
 };
 use serde_json::Value;
 
@@ -21,6 +22,7 @@ mod outcome;
 mod render;
 mod rig;
 pub(crate) mod roots;
+mod schedule;
 mod selection;
 
 use clip::{
@@ -50,8 +52,14 @@ pub(super) struct AnimationPayload {
     pub rig_bindings: Box<[EntityRigBinding]>,
     pub rig_geometries: Box<[EntityRigGeometryBinding]>,
     pub rig_animations: Box<[EntityRigAnimationBinding]>,
+    pub clip_schedules: Box<[EntityClipSchedule]>,
     pub rig_controllers: Box<[EntityRigControllerBinding]>,
     pub render: EntityRenderData,
+    /// Materials left unresolved past their bounds; they draw as layers without one.
+    pub unresolved_materials: u32,
+    /// Entity material counts the pack compile reports once.
+    pub material_diagnostics: assets::EntityMaterialDiagnostics,
+    pub material_provenance: Box<[assets::entity::material_report::EntityMaterialProvenance]>,
     pub outcomes: Box<[CompileReferenceOutcome<u32>]>,
 }
 
@@ -186,6 +194,7 @@ pub(super) fn compile(
     let mut clips = Vec::new();
     let mut channels = Vec::new();
     let mut keyframes = Vec::new();
+    let mut clip_schedules = Vec::new();
     let mut clip_indices = ClipIndices::new();
     // A player's skin can replace its model with one that adds bones, whichever geometry the
     // player's controllers select, so every player geometry keeps those bones' channels.
@@ -338,6 +347,9 @@ pub(super) fn compile(
         };
         match result {
             Ok(partial) => {
+                let (schedule, dropped) = schedule::compile(symbol, definition, molang);
+                clip_schedules.extend(schedule);
+                let partial = partial || dropped > 0;
                 for (geometry, clip) in compiled {
                     clip_indices.insert((identifier.into(), geometry), clip);
                 }
@@ -359,6 +371,7 @@ pub(super) fn compile(
             }
         }
     }
+    clip_schedules.sort_by_key(|schedule: &EntityClipSchedule| schedule.animation);
     let PendingControllers {
         controllers: pending_controllers,
         failed: controller_fallbacks,
@@ -461,7 +474,12 @@ pub(super) fn compile(
     }
     let finalized_rigs = rig_payload.finalize(&name_index, &finalized.indices)?;
     outcomes.extend(finalized_rigs.outcomes);
-    let render = compile_render(
+    let render::RenderOutput {
+        render,
+        unresolved: unresolved_materials,
+        diagnostics: material_diagnostics,
+        provenance: material_provenance,
+    } = compile_render(
         RenderSources {
             root,
             payloads,
@@ -485,8 +503,12 @@ pub(super) fn compile(
         rig_bindings: finalized_rigs.bindings,
         rig_geometries: finalized_rigs.geometries,
         rig_animations: finalized_rigs.animations,
+        clip_schedules: clip_schedules.into(),
         rig_controllers: finalized_rigs.controllers,
         render,
+        unresolved_materials,
+        material_diagnostics,
+        material_provenance,
         outcomes: outcomes.into_boxed_slice(),
     })
 }

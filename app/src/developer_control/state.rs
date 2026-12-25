@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::ui_runtime::{presentation::forms::scene_policy::MenuScene, scene_stack::SceneHost};
-use developer_control::{protocol::Condition, server::Reply};
+use developer_control::{input::bedrock_forward, protocol::Condition, server::Reply};
 use serde_json::{Value, json};
 
 use super::{camera::ScriptedCamera, capture::Recording};
 use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalViewPose,
-    client_shell::menu::MenuRuntime,
+    client_presentation::local_player::LocalViewPose, client_shell::menu::MenuRuntime,
+    session_world::ClientWorld,
 };
 
 /// Waits without a timeout give up after this long so a controller is never wedged.
@@ -81,8 +81,7 @@ fn evaluate(world: &World, condition: &Condition) -> Result<Value, String> {
         Condition::ChunksLoaded { radius } => {
             let stream = world
                 .resource::<ClientWorld>()
-                .stream
-                .as_ref()
+                .stream()
                 .ok_or("no world yet")?;
             let radius = u16::try_from(*radius).unwrap_or(u16::MAX);
             let position = world.get_resource::<LocalViewPose>().map_or_else(
@@ -132,18 +131,26 @@ fn evaluate(world: &World, condition: &Condition) -> Result<Value, String> {
         Condition::InventoryReady | Condition::InventorySettled => {
             super::inventory::evaluate(world, condition)
         }
+        Condition::Ticks { .. }
+        | Condition::Grounded { .. }
+        | Condition::Moved { .. }
+        | Condition::Dimension { .. }
+        | Condition::Health { .. }
+        | Condition::Item { .. }
+        | Condition::Chat { .. }
+        | Condition::Form { .. } => Err("evaluated only by the renderer-free client".to_owned()),
     }
 }
 
 fn player_position(world: &World) -> Option<[f32; 3]> {
-    let stream = world.resource::<ClientWorld>().stream.as_ref()?;
+    let stream = world.resource::<ClientWorld>().stream()?;
     Some(stream.authority().resolved_server_position().position)
 }
 
 /// The local player's integer skin ID actor metadata, which `query.skin_id` reads, once the
 /// server has sent it.
 fn local_skin_id(world: &World) -> Option<i64> {
-    let stream = world.resource::<ClientWorld>().stream.as_ref()?;
+    let stream = world.resource::<ClientWorld>().stream()?;
     let key = protocol_ids::ActorDataKey::SkinID.wire_value();
     match stream.authority().local_actor()?.metadata.get(&key)? {
         protocol::ActorMetadataValue::Byte(value) => Some(i64::from(*value)),
@@ -173,7 +180,7 @@ fn screens(world: &World) -> Vec<String> {
 }
 
 fn actors(world: &World) -> Vec<Value> {
-    let Some(stream) = world.resource::<ClientWorld>().stream.as_ref() else {
+    let Some(stream) = world.resource::<ClientWorld>().stream() else {
         return Vec::new();
     };
     let eye = world
@@ -253,7 +260,7 @@ fn visible_parts<'a>(
 }
 
 fn player_motion(world: &World) -> Option<Value> {
-    let stream = world.get_resource::<ClientWorld>()?.stream.as_ref()?;
+    let stream = world.get_resource::<ClientWorld>()?.stream()?;
     let player = world.get_resource::<client_state::PlayerRuntime>()?;
     let physics = world.get_resource::<client_interaction::movement::LocalPhysicsController>()?;
     let authority = stream.authority();
@@ -302,9 +309,9 @@ fn player_motion(world: &World) -> Option<Value> {
         "jump_held": jump_held,
         "flying": player.facts.game_mode_capabilities().map(|abilities| abilities.flight.is_flying()),
         "dimension_transfer": world.get_resource::<ClientWorld>()
-            .map(|world| world.dimension_transfer.active()),
+            .map(|world| world.dimension_transfer_active()),
         "respawn_input_held": world.get_resource::<ClientWorld>()
-            .map(|world| world.respawn.input_held()),
+            .map(|world| world.respawn_holds_input()),
         "mount_unique_id": player.facts.mount_unique_id(),
         "java": {
             "walked": java.walked,
@@ -318,7 +325,7 @@ fn player_motion(world: &World) -> Option<Value> {
 
 pub(super) fn snapshot(world: &World) -> Value {
     let view = world.get_resource::<LocalViewPose>();
-    let stream = world.resource::<ClientWorld>().stream.as_ref();
+    let stream = world.resource::<ClientWorld>().stream();
     let health = world
         .get_resource::<UiRuntimeResource>()
         .and_then(|ui| ui.hud().health())
@@ -360,12 +367,11 @@ pub(super) fn snapshot(world: &World) -> Value {
         }),
         "health": health,
         "form": form_snapshot(world),
-        "hud": world.get_resource::<UiRuntimeResource>().map(|ui| json!({
-            "title": ui.hud().title_text(),
-            "subtitle": ui.hud().subtitle_text(),
-        })),
+        "hud": world.get_resource::<UiRuntimeResource>().map(|ui| hud_snapshot(ui.hud())),
         "java_animations": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
             .map(|settings| settings.feel().java_animations),
+        "combat_visuals": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
+            .map(|settings| format!("{:?}", settings.feel().combat_visuals)),
         "perspective": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
             .map(|settings| format!("{:?}", settings.perspective())),
         "view_tilt": world.get_resource::<client_presentation::camera::CameraSettingsAuthority>()
@@ -432,22 +438,26 @@ pub(super) fn snapshot(world: &World) -> Value {
             "skips": format!("{:?}", camera.skips()),
         })),
         "aim_assist": aim_assist(world),
-        "cave_visibility": world.get_resource::<crate::runtime::visibility::CaveVisibilityCache>()
-            .map(crate::runtime::visibility::CaveVisibilityCache::telemetry_snapshot),
+        "cave_visibility": world.get_resource::<session_world::visibility::CaveVisibilityCache>()
+            .map(session_world::visibility::CaveVisibilityCache::telemetry_snapshot),
         "recording": world.get_resource::<Recording>().map(Recording::summary),
         "game_seconds": world.resource::<Time>().elapsed_secs_f64(),
         "frame_count": world.get_resource::<bevy::diagnostic::FrameCount>().map(|count| count.0),
-        "placement_frames": world.get_resource::<client_interaction::block_use::BlockUseRuntime>().map(|runtime| json!({
-            "committed": runtime.prediction_frames.committed_frame,
-            "staged": runtime.prediction_frames.staged_frame,
-            "upload_acknowledged": runtime.prediction_frames.upload_acknowledged_frame,
-        })),
     });
     // Keep added diagnostics outside the large snapshot macro's expansion budget.
+    snapshot["placement_frames"] = json!(
+        world
+            .get_resource::<client_interaction::block_use::BlockUseRuntime>()
+            .map(|runtime| json!({
+                "committed": runtime.prediction_frames.committed_frame,
+                "staged": runtime.prediction_frames.staged_frame,
+                "upload_acknowledged": runtime.prediction_frames.upload_acknowledged_frame,
+            }))
+    );
     snapshot["frame_stats"] = frame_stats(world);
     snapshot["terrain_culling"] = json!({
         "occlusion_enabled": world.get_resource::<render_scene::ChunkOcclusionCulling>().map(|preference| preference.0),
-        "sections": world.get_resource::<crate::runtime::visibility::CaveVisibilityCache>().map(|cache| json!({
+        "sections": world.get_resource::<session_world::visibility::CaveVisibilityCache>().map(|cache| json!({
             "resident": cache.rendered.len(),
             "cave_visible": cache.visible_rendered,
         })),
@@ -476,7 +486,26 @@ pub(super) fn snapshot(world: &World) -> Value {
             "blindness": vision.blindness, "darkness": vision.darkness})
         })
         .unwrap_or(Value::Null);
+    snapshot["aim_forward"] = json!(view.map(aim_forward));
     snapshot
+}
+
+/// Unit forward vector of the angles `rotation` reports. Picks instead follow the look vector
+/// quantized by the game's sine table.
+fn aim_forward(view: &LocalViewPose) -> [f32; 3] {
+    let [yaw, pitch] = super::input::view_angles(view);
+    bedrock_forward(yaw, pitch)
+}
+
+/// The HUD text a scripted test reads: the latest title and subtitle, and the
+/// action bar until its title timing ends or it is cleared, then null. A pack
+/// that keeps the action bar drawn longer than that timing is not reflected.
+fn hud_snapshot(hud: &ui::HudStore) -> Value {
+    json!({
+        "title": hud.title_text(),
+        "subtitle": hud.subtitle_text(),
+        "action_bar": hud.actionbar().map(|bar| bar.text.as_ref()),
+    })
 }
 
 /// Exposes the active form's rendered input targets in window coordinates for headless checks.
@@ -598,6 +627,26 @@ mod frame_stats_tests {
 }
 
 #[cfg(test)]
+mod aim_forward_tests {
+    use super::{LocalViewPose, aim_forward};
+    use bevy::prelude::Vec3;
+    use session_world::bedrock_camera_rotation;
+
+    /// Checked against the camera rotation, so a flipped yaw or pitch sign fails.
+    #[test]
+    fn aim_forward_points_where_the_view_faces() {
+        for (yaw, pitch) in [(0.0, 0.0), (90.0, 60.0), (215.0, -60.0)] {
+            let view = LocalViewPose::new(Vec3::ZERO, bedrock_camera_rotation(yaw, pitch));
+            let forward = Vec3::from_array(aim_forward(&view));
+            assert!(
+                forward.abs_diff_eq(view.rotation() * Vec3::NEG_Z, 1e-5),
+                "{yaw} {pitch}: {forward}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod visible_parts_tests {
     use super::visible_parts;
 
@@ -612,5 +661,24 @@ mod visible_parts_tests {
             ["body", "head", "tracer"]
         );
         assert!(visible_parts([], &names).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod hud_snapshot_tests {
+    use std::sync::Arc;
+
+    use super::hud_snapshot;
+
+    /// The action bar is reported until its title timing ends, then as null.
+    #[test]
+    fn the_action_bar_is_reported_until_it_fades() {
+        let mut hud = ui::HudStore::default();
+        assert!(hud_snapshot(&hud)["action_bar"].is_null());
+        hud.set_actionbar(Arc::from("Place: Oak Planks"), 1, 0);
+        hud.expire(4_999);
+        assert_eq!(hud_snapshot(&hud)["action_bar"], "Place: Oak Planks");
+        hud.expire(5_000);
+        assert!(hud_snapshot(&hud)["action_bar"].is_null());
     }
 }

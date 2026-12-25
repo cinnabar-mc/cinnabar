@@ -83,20 +83,15 @@ impl BiomeStorage {
     }
 
     /// Every Y of each column repeats this storage's top layer.
-    fn extruded_top_layer(&self) -> Self {
-        let mut storage = PalettedStorage::uniform(self.biome_id(0, 15, 0).unwrap_or_default());
-        let mut updates = Vec::with_capacity(crate::BLOCKS_PER_SUB_CHUNK);
-        for x in 0..16_u8 {
-            for z in 0..16_u8 {
-                let biome = self.biome_id(x, 15, z).unwrap_or_default();
-                for y in 0..16_u8 {
-                    let linear = (usize::from(x) << 8) | (usize::from(z) << 4) | usize::from(y);
-                    updates.push((linear, biome));
-                }
-            }
+    fn extruded_top_layer(self: &Arc<Self>) -> Arc<Self> {
+        if self.0.is_uniform() {
+            return Arc::clone(self);
         }
-        storage.apply_runtime_updates(&updates);
-        Self(storage)
+        let columns = std::array::from_fn(|column| {
+            self.biome_id((column >> 4) as u8, 15, (column & 15) as u8)
+                .unwrap_or_default()
+        });
+        Arc::new(Self(PalettedStorage::from_columns(&columns)))
     }
 }
 
@@ -144,15 +139,14 @@ impl DecodedBiomeColumn {
             slots.push(storage.map(|storage| Arc::new(BiomeStorage(storage))));
         }
         let fallback = Arc::new(BiomeStorage::uniform(ids.default_biome()));
-        let above = slots
-            .iter()
-            .rev()
-            .find_map(Option::as_ref)
-            .map(|top| Arc::new(top.extruded_top_layer()));
         let count = slots
             .iter()
             .rposition(Option::is_some)
             .map_or(0, |last| last + 1);
+        let above = match slots.split_at(count) {
+            ([.., Some(top)], [_, ..]) => Some(top.extruded_top_layer()),
+            _ => None,
+        };
         let storages = slots
             .into_iter()
             .enumerate()
@@ -201,3 +195,6 @@ impl DecodedBiomeColumn {
         self.storages.get(offset).cloned()
     }
 }
+
+#[cfg(test)]
+mod tests;

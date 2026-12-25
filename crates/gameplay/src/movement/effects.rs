@@ -71,21 +71,24 @@ struct ActiveEffect {
     sequence: u64,
 }
 
-/// Movement boosts the simulator reads, from the server or a predicted rocket.
+/// Movement boosts the simulator reads, from the server or predicted from a rocket or geyser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MovementBoost {
     Glide,
     Dolphin,
+    Geyser,
 }
 
 impl MovementBoost {
+    pub(super) const ALL: [Self; 3] = [Self::Glide, Self::Dolphin, Self::Geyser];
+
     #[must_use]
     pub const fn from_kind(kind: protocol::MovementEffectKind) -> Option<Self> {
         match kind {
             protocol::MovementEffectKind::GlideBoost => Some(Self::Glide),
             protocol::MovementEffectKind::DolphinBoost => Some(Self::Dolphin),
-            protocol::MovementEffectKind::GeyserBoost
-            | protocol::MovementEffectKind::Unknown(_) => None,
+            protocol::MovementEffectKind::GeyserBoost => Some(Self::Geyser),
+            protocol::MovementEffectKind::Unknown(_) => None,
         }
     }
 
@@ -94,6 +97,7 @@ impl MovementBoost {
         match self {
             Self::Glide => &mut effects.glide_boost,
             Self::Dolphin => &mut effects.dolphin_boost,
+            Self::Geyser => &mut effects.geyser_boost,
         }
     }
 }
@@ -155,6 +159,7 @@ pub struct LocalMovementEffectTimeline {
     diagnostics: MovementEffectDiagnostics,
     recent_mining: [(MiningEffects, MiningEffects); super::MAX_LOCAL_PHYSICS_TICKS_PER_FRAME],
     recent_tick_count: usize,
+    pub(super) frame_remainder: Option<std::time::Duration>,
 }
 
 impl LocalMovementEffectTimeline {
@@ -163,7 +168,7 @@ impl LocalMovementEffectTimeline {
         self.last_sequence = None;
         self.active = [None; TRACKED_EFFECT_COUNT];
         self.diagnostics = MovementEffectDiagnostics::default();
-        self.recent_tick_count = 0;
+        self.begin_frame();
     }
 
     pub fn apply(&mut self, session_generation: u64, sequence: u64, event: ActorEffectEvent) {
@@ -241,6 +246,14 @@ impl LocalMovementEffectTimeline {
     /// Starts a render frame's bounded history of successfully committed effects.
     pub fn begin_frame(&mut self) {
         self.recent_tick_count = 0;
+        self.frame_remainder = None;
+    }
+
+    /// Returns committed ticks and fractional time, including frames between ticks.
+    /// A paused or blocked simulation leaves other actors on elapsed time.
+    pub fn simulation_step(&self) -> Option<(u32, std::time::Duration)> {
+        self.frame_remainder
+            .map(|remainder| (self.recent_tick_count as u32, remainder))
     }
 
     /// Number of successful ticks recorded since the latest frame began.
@@ -271,6 +284,7 @@ impl LocalMovementEffectTimeline {
             // The physics controller's boost timeline owns the boost lanes.
             glide_boost: false,
             dolphin_boost: false,
+            geyser_boost: false,
         }
     }
 

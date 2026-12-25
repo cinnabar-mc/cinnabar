@@ -50,7 +50,7 @@ pub(super) struct JavaRasterFrame {
 /// One stack an actor wears or holds, reduced to what drawing needs.
 #[derive(Clone, Debug)]
 pub struct WornItem {
-    pub trim: Option<protocol::ItemTrim>,
+    pub trim: Option<render_api::ItemTrim>,
     /// Image identity a held map samples, independent of its atlas icon variant.
     pub map_id: Option<i64>,
     /// Shield decoration shared with canonical inventory and actor equipment.
@@ -153,6 +153,10 @@ pub struct FirstPersonItem {
     pub emitted_light: u8,
     /// Camera from item space under Java's hand stack; the item's bones then sit at rest.
     pub java_camera: Option<bevy::math::Mat4>,
+    /// What a pack model's other controllers draw, in their order.
+    pub overlays: Vec<EquipmentPresentation>,
+    /// Whether the actor shader draws the item, as only it draws a pack model's materials.
+    pub pack_model: bool,
     /// Java's sprite-depth normal in this rig frame, used for legacy normal rescaling.
     pub java_normal_axis: bevy::math::Vec3,
 }
@@ -213,10 +217,33 @@ pub(in crate::presentation::equipment) struct ArmorGeometry {
 
 /// A controller's armour draw, including poses for bones absent from the owner's model.
 pub(super) struct WornRender {
-    pub texture: Box<str>,
-    pub geometry: Box<str>,
+    /// The catalog `layer` and `geometry` index.
+    pub assets: Arc<assets::RuntimeEntityAssets>,
+    pub geometry: u32,
     pub layer: actor_animation::RenderTextureLayer,
     pub pose: Arc<[render_model::RenderBoneTransform]>,
+    /// Bones named like a body bone that take `pose` instead, as they hang elsewhere.
+    pub off_body: Vec<u32>,
+}
+
+impl WornRender {
+    /// The selected model's identifier; `None` when the catalog lacks it.
+    pub(super) fn geometry(&self) -> Option<&str> {
+        let geometry = self.assets.geometries().get(self.geometry as usize)?;
+        Some(&geometry.identifier)
+    }
+
+    /// The selected texture without its extension; a trimmed piece keeps the binding's own.
+    pub(super) fn texture<'a>(&'a self, binding: &'a assets::EquipmentBinding) -> Option<&'a str> {
+        if self.layer.trimmed {
+            return Some(&binding.texture.identifier);
+        }
+        let source = self.assets.sources().get(self.layer.source as usize)?;
+        source
+            .path
+            .strip_suffix(".png")
+            .or_else(|| source.path.strip_suffix(".tga"))
+    }
 }
 
 impl EquipmentAnimation<'_> {

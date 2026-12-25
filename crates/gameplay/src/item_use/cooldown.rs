@@ -7,17 +7,18 @@ impl ItemUseRuntime {
         !self
             .cooldowns
             .iter()
-            .any(|(category, until)| *category == cooldown.category && tick < *until)
+            .any(|(category, until, _)| *category == cooldown.category && tick < *until)
     }
 
-    /// Starts an admitted item's category clock without creating duplicate timers for that category.
+    /// Replaces a category's clock; zero ticks end it.
     pub fn start_cooldown(&mut self, cooldown: Cooldown, tick: u64) {
         self.cooldowns
-            .retain(|(category, _)| *category != cooldown.category);
+            .retain(|(category, ..)| *category != cooldown.category);
         if cooldown.ticks > 0 {
             self.cooldowns.push((
                 cooldown.category,
                 tick.saturating_add(u64::from(cooldown.ticks)),
+                cooldown.ticks,
             ));
         }
     }
@@ -59,6 +60,9 @@ mod tests {
             106
         ));
         runtime.start_cooldown(cooldown, 107);
-        assert_eq!(runtime.cooldowns, [(cooldown.category, 113)]);
+        assert_eq!(
+            runtime.cooldowns,
+            [(cooldown.category, 113, cooldown.ticks)]
+        );
     }
 }

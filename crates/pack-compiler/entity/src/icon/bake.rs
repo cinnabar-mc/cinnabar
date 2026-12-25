@@ -107,7 +107,14 @@ pub(super) fn run(
                 .name(id)
                 .is_some_and(assets::gui_item::has_carried_bitmap_shape)
                 && blocks.is_carried_cube(world, id)
-                && let Some(tiles) = blocks.carried_cube_tiles(root, id)?
+                && let Some(tiles) = blocks.carried_cube_tiles(
+                    root,
+                    id,
+                    Some(&|visual, face| {
+                        let block = world.resolve(NetworkIdMode::Sequential, visual.0);
+                        world.material_texels(block.face(face).material_id())
+                    }),
+                )?
             {
                 carried_tiles.insert(visual, tiles);
             } else if let Some(tiles) = blocks.inventory_cube_tiles(root, id)? {

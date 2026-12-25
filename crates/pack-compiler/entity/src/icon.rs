@@ -244,6 +244,7 @@ fn compile(
             });
         }
     }
+    bake_spawn_egg_sources(root, &compiled, &mut sprite_baker, &mut sprites)?;
     entries.sort_by(|a, b| {
         (a.identifier.as_ref(), a.metadata).cmp(&(b.identifier.as_ref(), b.metadata))
     });
@@ -288,6 +289,35 @@ fn compile(
         },
         bytes,
     })
+}
+
+/// Bakes the pinned legacy spawn egg variants, including the shared mask, so session icons can
+/// resolve an authored `texture_index` and colour authored eggs without the pinned item atlas.
+fn bake_spawn_egg_sources(
+    root: &Path,
+    compiled: &assets::CompiledEntityAssets,
+    baker: &mut sprites::SpriteBaker,
+    sprites: &mut Vec<IconSprite>,
+) -> Result<(), AssetError> {
+    for path in assets::icon::spawn_egg_atlas().textures() {
+        let Some(source) = source_index(compiled, path) else {
+            continue;
+        };
+        baker.bake(root, compiled, source, sprites, None)?;
+    }
+    Ok(())
+}
+
+/// Finds the compiled raster a generated atlas path names without assuming one image extension.
+fn source_index(compiled: &assets::CompiledEntityAssets, stem: &str) -> Option<u32> {
+    let index = compiled.sources.iter().position(|source| {
+        source
+            .path
+            .strip_suffix(".png")
+            .or_else(|| source.path.strip_suffix(".tga"))
+            == Some(stem)
+    })?;
+    u32::try_from(index).ok()
 }
 
 /// A 3D inventory thumbnail of state `visual` of a session block overlay; `None` when it has no

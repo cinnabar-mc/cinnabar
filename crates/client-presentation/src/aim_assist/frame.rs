@@ -201,7 +201,7 @@ impl AimAssistFrame {
             local_actor,
             ActorDataKey::AimAssistPriorityCategoryID.wire_value(),
         );
-        for actor in world.remote_actors() {
+        for actor in world.pick_candidates() {
             // The threshold admits whole actors, including all of their custom boxes.
             if self.entities.len() >= MAX_ENTITY_CANDIDATES {
                 break;
@@ -229,7 +229,7 @@ impl AimAssistFrame {
             let Some(priority) = priority else {
                 continue;
             };
-            for (minimum, maximum) in world.pick_hit_boxes(actor) {
+            for (minimum, maximum) in world.pick_hit_boxes(actor).into_inner() {
                 let minimum = Vec3::from_array(minimum);
                 let maximum = Vec3::from_array(maximum);
                 if !frustum.contains_box(minimum, maximum) {

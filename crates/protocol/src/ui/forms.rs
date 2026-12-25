@@ -15,16 +15,16 @@ use text::{literal_value, optional_text, text_value};
 
 use std::sync::Arc;
 
-pub use custom::{CustomForm, CustomFormElement, FormControlLock, FormNumber};
+pub use custom::{CustomForm, CustomFormElement, FormControlLock, FormNumber, slider_grid_value};
 pub use npc::{
-    NPC_DIALOGUE_FORM_ID, NpcButton, NpcDialogueForm, NpcRequestKind, npc_request_packet,
-    server_settings_request_packet,
+    NPC_DIALOGUE_FORM_ID, NpcActorDialogue, NpcButton, NpcDialogueForm, NpcRequestKind,
+    npc_request_packet, server_settings_request_packet,
 };
 pub(crate) use npc::{normalize_npc_dialogue, normalize_server_settings};
 
-use bedrock_protocol_1_26_60::enums::ModalFormCancelReason;
-use bedrock_protocol_1_26_60::packets::{ModalFormRequest, ModalFormResponse};
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::enums::ModalFormCancelReason;
+use bedrock_protocol_1_26_70::packets::{ModalFormRequest, ModalFormResponse};
+use bedrock_protocol_1_26_70::wire;
 use serde::{
     Deserializer,
     de::{DeserializeSeed, IgnoredAny},

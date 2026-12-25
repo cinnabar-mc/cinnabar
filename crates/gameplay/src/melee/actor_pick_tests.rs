@@ -1,4 +1,6 @@
 use super::*;
+use protocol::{ActorMetadata, ActorMetadataValue};
+use protocol_ids::{ActorDataKey, ActorFlag};
 use std::sync::Arc;
 
 /// Supplies an empty authority for pick targets.
@@ -35,7 +37,13 @@ fn native_painting_pick_resolves_unique_id_and_respects_walls_and_removal() {
     world.apply_ordered_event(event, Some(1)).unwrap();
     for block in [None, Some(4.0)] {
         assert_eq!(
-            actor_pick_unique_id(&world, [0.0, 70.5, 0.0], [0.0, 0.0, 1.0], 5.0, block, None),
+            actor_pick_unique_id(
+                &world,
+                [0.0, 70.5, 0.0],
+                [0.0, 0.0, 1.0],
+                TargetRange::uncapped(5.0),
+                block
+            ),
             Some(-73)
         );
     }
@@ -44,24 +52,18 @@ fn native_painting_pick_resolves_unique_id_and_respects_walls_and_removal() {
             &world,
             [0.0, 70.5, 0.0],
             [0.0, 0.0, 1.0],
-            5.0,
-            Some(2.0),
-            None
+            TargetRange::uncapped(5.0),
+            Some(2.0)
         ),
-        None
-    );
-    assert_eq!(
-        actor_pick_unique_id(&world, [2.0, 70.5, 0.0], [0.0, 0.0, 1.0], 5.0, None, None),
         None
     );
     assert_eq!(
         actor_pick_unique_id(
             &world,
-            [0.0, 70.5, 0.0],
+            [2.0, 70.5, 0.0],
             [0.0, 0.0, 1.0],
-            5.0,
-            None,
-            Some(-73)
+            TargetRange::uncapped(5.0),
+            None
         ),
         None
     );
@@ -75,7 +77,13 @@ fn native_painting_pick_resolves_unique_id_and_respects_walls_and_removal() {
         )
         .unwrap();
     assert_eq!(
-        actor_pick_unique_id(&world, [0.0, 70.5, 0.0], [0.0, 0.0, 1.0], 5.0, None, None),
+        actor_pick_unique_id(
+            &world,
+            [0.0, 70.5, 0.0],
+            [0.0, 0.0, 1.0],
+            TargetRange::uncapped(5.0),
+            None
+        ),
         None
     );
 }
@@ -116,31 +124,134 @@ fn mob_pick_resolves_the_unique_id_instead_of_the_backing_block() {
                     &world,
                     [0.0, 70.5, 0.0],
                     [0.0, 0.0, 1.0],
-                    5.0,
-                    block_distance,
-                    None
+                    TargetRange::uncapped(5.0),
+                    block_distance
                 ),
                 Some(-73),
                 "{identifier}"
             );
         }
-        for (reach, block_distance, excluded) in [
-            (5.0, Some(1.0), None),
-            (1.0, None, None),
-            (5.0, None, Some(-73)),
-        ] {
+        for (reach, block_distance) in [(5.0, Some(1.0)), (1.0, None)] {
             assert_eq!(
                 actor_pick_unique_id(
                     &world,
                     [0.0, 70.5, 0.0],
                     [0.0, 0.0, 1.0],
-                    reach,
-                    block_distance,
-                    excluded
+                    TargetRange::uncapped(reach),
+                    block_distance
                 ),
                 None,
                 "{identifier}"
             );
         }
+    }
+}
+
+#[test]
+fn a_ride_hides_its_actors_from_the_local_players_rays() {
+    const LOCAL: i64 = 999;
+    const VEHICLE: i64 = -80;
+    const OTHER: i64 = -73;
+    for (links, pickable) in [
+        (&[][..], true),
+        (&[(OTHER, LOCAL)][..], false),
+        (&[(LOCAL, OTHER)][..], false),
+        (&[(LOCAL, VEHICLE), (OTHER, VEHICLE)][..], false),
+        (&[(OTHER, VEHICLE)][..], true),
+        (&[(LOCAL, VEHICLE)][..], true),
+    ] {
+        for passengers_can_pick in [false, true] {
+            let mut world = world();
+            let flags = u64::from(passengers_can_pick) << ActorFlag::PassengerCanPick.wire_value();
+            let mut events = [VEHICLE, OTHER]
+                .map(|unique_id| {
+                    protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(cow(unique_id, flags)))
+                })
+                .to_vec();
+            events.extend(links.iter().map(|&(rider_unique_id, ridden_unique_id)| {
+                protocol::WorldEvent::ActorLink(protocol::ActorLinkEvent {
+                    dimension: 0,
+                    ridden_unique_id,
+                    rider_unique_id,
+                    link_type: protocol::ActorLinkType::Passenger,
+                    immediate: false,
+                    rider_initiated: false,
+                })
+            }));
+            for (sequence, event) in (1..).zip(events) {
+                world.apply_ordered_event(event, Some(sequence)).unwrap();
+            }
+            assert_eq!(
+                world
+                    .pick_candidates()
+                    .any(|actor| actor.unique_id == OTHER),
+                pickable || passengers_can_pick,
+                "{links:?}, passengers can pick: {passengers_can_pick}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_actor_unpickable_from_inside_is_hit_only_from_outside() {
+    for (flagged, eye, picked) in [
+        (false, [0.0, 70.5, 3.0], Some(-73)),
+        (true, [0.0, 70.5, 3.0], None),
+        (true, [0.0, 70.5, 0.0], Some(-73)),
+        // Between the box and its pick margin.
+        (true, [0.0, 70.5, 2.5], Some(-73)),
+    ] {
+        let mut world = world();
+        let mut spawn = cow(-73, 0);
+        spawn.metadata = [ActorMetadata {
+            key: ActorDataKey::FlagsThird.wire_value(),
+            value: ActorMetadataValue::Flags(
+                u64::from(flagged) << (ActorFlag::NotPickableFromInside.wire_value() - 128),
+            ),
+        }]
+        .into();
+        world
+            .apply_ordered_event(
+                protocol::WorldEvent::Actor(protocol::ActorEvent::Spawn(spawn)),
+                Some(1),
+            )
+            .unwrap();
+        assert_eq!(
+            actor_pick_unique_id(
+                &world,
+                eye,
+                [0.0, 0.0, 1.0],
+                TargetRange::uncapped(5.0),
+                None,
+            ),
+            picked,
+            "flagged: {flagged}, eye: {eye:?}"
+        );
+    }
+}
+
+fn cow(unique_id: i64, flags: u64) -> protocol::ActorSpawnEvent {
+    protocol::ActorSpawnEvent {
+        dimension: 0,
+        unique_id,
+        runtime_id: unique_id.unsigned_abs(),
+        kind: protocol::ActorKind::Entity {
+            identifier: "minecraft:cow".into(),
+        },
+        position: [0.0, 70.0, 3.0],
+        velocity: [0.0; 3],
+        pitch: 0.0,
+        yaw: 0.0,
+        head_yaw: 0.0,
+        body_yaw: 0.0,
+        held_item: Default::default(),
+        metadata: [ActorMetadata {
+            key: ActorDataKey::Flags.wire_value(),
+            value: ActorMetadataValue::Flags(flags),
+        }]
+        .into(),
+        attributes: Arc::from([]),
+        properties: Arc::from([]),
+        links: Arc::from([]),
     }
 }

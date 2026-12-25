@@ -25,10 +25,12 @@ impl SettingsOptions {
 
     /// Resolves device-sensitive defaults for untouched options and resets.
     pub(super) fn option_default(&self, option: &SettingDefinition) -> i32 {
-        if option.id == SettingId::RenderDistance {
-            self.render_distance_defaults.recommended as i32
-        } else {
-            option.default
+        match option.id {
+            SettingId::RenderDistance => self.render_distance_defaults.recommended as i32,
+            SettingId::RenderResolution => self
+                .render_resolution_default
+                .map_or(option.default, i32::from),
+            _ => option.default,
         }
     }
 }
@@ -55,27 +57,48 @@ mod tests {
         }
     }
 
+    /// Selects devices with distinct recommendations even under the Android cap.
+    fn device_change() -> [(ui::RenderDistanceDevice, u8); 2] {
+        if cfg!(target_os = "android") {
+            let low_memory = ui::RenderDistanceDevice {
+                physical_memory_bytes: 1664 << 20,
+                ..Default::default()
+            };
+            [(device(8, 4), 8), (low_memory, 6)]
+        } else {
+            [(device(8, 4), 28), (device(16, 4), 35)]
+        }
+    }
+
     #[test]
     fn untouched_settings_follow_the_device_after_loading_and_after_unrelated_saves() {
+        let [(first, initial), (second, updated)] = device_change();
         let mut options =
             SettingsOptions::decode(br#"{"schema":1,"values":{"gamma":60}}"#).unwrap();
-        options.set_render_distance_device(device(8, 4));
-        assert_eq!(options.user_settings().video.render_distance_chunks, 28);
+        options.set_render_distance_device(first);
+        assert_eq!(
+            options.user_settings().video.render_distance_chunks,
+            initial
+        );
         let mut reloaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
-        reloaded.set_render_distance_device(device(16, 4));
-        assert_eq!(reloaded.user_settings().video.render_distance_chunks, 35);
+        reloaded.set_render_distance_device(second);
+        assert_eq!(
+            reloaded.user_settings().video.render_distance_chunks,
+            updated
+        );
     }
 
     #[test]
     fn explicit_choice_equal_to_the_guess_survives_device_changes_and_video_reset() {
+        let [(first, initial), (second, updated)] = device_change();
         let mut options = SettingsOptions::default();
-        options.set_render_distance_device(device(8, 4));
+        options.set_render_distance_device(first);
         assert!(options.set(index(), options.value(SettingId::RenderDistance)));
         let mut loaded = SettingsOptions::decode(&serde_json::to_vec(&options).unwrap()).unwrap();
-        loaded.set_render_distance_device(device(16, 4));
-        assert_eq!(loaded.value(SettingId::RenderDistance), 28);
+        loaded.set_render_distance_device(second);
+        assert_eq!(loaded.value(SettingId::RenderDistance), i32::from(initial));
         assert!(loaded.reset_group(SettingsGroup::Video));
-        assert_eq!(loaded.value(SettingId::RenderDistance), 35);
+        assert_eq!(loaded.value(SettingId::RenderDistance), i32::from(updated));
     }
 
     #[test]

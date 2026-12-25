@@ -19,6 +19,12 @@ impl SettingsState {
         self.user_settings.video.fullscreen = fullscreen;
     }
 
+    /// Updates the world resolution without a new revision. The window size drives it, and a new
+    /// revision during a fullscreen transition would request the previous window mode again.
+    pub fn set_render_scale_percent(&mut self, percent: u8) {
+        self.user_settings.video.render_scale_percent = percent;
+    }
+
     /// Publishes a complete settings replacement with its next revision.
     pub fn replace_user_settings(&mut self, settings: UserSettings) -> u64 {
         self.generation = self.generation.saturating_add(1);

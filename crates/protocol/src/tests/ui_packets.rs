@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     BossBarColor, BossBarOverlay, BossEventUpdateType, ModalFormCancelReason, PlayStatusType,
     SoftEnumUpdateType, TextPacketType, TitleType,
 };
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::packets::{
     self, BossEvent as BossEventPacket, CommandOutput, LevelEvent, ModalFormRequest,
     ModalFormResponse, PacketId, PlayStatus, SetHealth, SetScore, SetTitle, Text, ToastRequest,
     UpdateSoftEnum,
 };
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::types::{
     ActorUniqueID, CommandOutputData, CommandOutputMessage, ScoreboardId, SetScoreInfoItem,
     TextData,
 };
-use bedrock_protocol_1_26_60::wire::{self, Decode, Encode};
+use bedrock_protocol_1_26_70::wire::{self, Decode, Encode};
 use bytes::{BufMut, BytesMut};
 use protocol::{
     BossAction, BossColor, ChatAutocompleteAction, CustomFormValue, FormButtonImage, FormKind,
@@ -220,6 +220,7 @@ fn command_output_is_bounded_and_normalized_for_chat_presentation() {
             output_type: "all_output".into(),
             success_count: wire::U32LE(1),
             output_messages: vec![CommandOutputMessage {
+                raw_message: None,
                 message_id: "commands.generic.success".into(),
                 successful: true,
                 parameters: vec!["sm3".into()],

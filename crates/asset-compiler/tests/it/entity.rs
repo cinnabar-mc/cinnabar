@@ -105,7 +105,7 @@ fn compiler_enumerates_entity_authority_and_dependencies_deterministically() {
         first
             .sources
             .iter()
-            .any(|source| source.path.as_ref() == "registry/default-sprite-bindings-1.26.60.json")
+            .any(|source| source.path.as_ref() == "registry/default-sprite-bindings-1.26.70.json")
     );
     assert_eq!(first.geometries.len(), 1);
     let geometry = &first.geometries[0];
@@ -723,6 +723,25 @@ fn compiler_rejects_modified_manifest_and_unsupported_texture_payloads() {
 #[test]
 fn assetc_entity_assets_writes_deterministic_carrier_and_report() {
     let pack = synthetic_pack();
+    let entity = pack.path().join("entity/allay.entity.json");
+    let source = fs::read_to_string(&entity).unwrap().replace(
+        r#""geometry":{"default":"geometry.allay"},"#,
+        r#""geometry":{"default":"geometry.allay"},"materials":{"default":"allay"},"#,
+    );
+    fs::write(&entity, source).unwrap();
+    let controllers = pack
+        .path()
+        .join("render_controllers/allay.render_controllers.json");
+    let source = fs::read_to_string(&controllers).unwrap().replace(
+        r#"{"geometry":"Geometry.default","textures""#,
+        r#"{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures""#,
+    );
+    fs::write(&controllers, source).unwrap();
+    write(
+        pack.path(),
+        "materials/entity.material",
+        br#"{"materials":{"version":"1.0.0","allay:entity_alphatest":{"+defines":["ALLAY_GLOW"]}}}"#,
+    );
     let outputs = tempfile::tempdir().unwrap();
     let manifest = outputs.path().join("vanilla-source.json");
     let blob = outputs.path().join("vanilla-v1.mcbeent");
@@ -763,21 +782,22 @@ fn assetc_entity_assets_writes_deterministic_carrier_and_report() {
             .iter()
             .filter(|source| pack.path().join(source.path.as_ref()).is_file())
             .count(),
-        SYNTHETIC_PACK_SOURCE_COUNT
+        // The synthetic pack plus this test's material file.
+        SYNTHETIC_PACK_SOURCE_COUNT + 1
     );
     let binding_source = decoded
         .sources()
         .iter()
-        .find(|source| source.path.as_ref() == "registry/default-sprite-bindings-1.26.60.json")
+        .find(|source| source.path.as_ref() == "registry/default-sprite-bindings-1.26.70.json")
         .expect("default sprite binding provenance source");
-    let binding_bytes = include_bytes!("../../../assets/data/default-sprite-bindings-1.26.60.json");
+    let binding_bytes = include_bytes!("../../../assets/data/default-sprite-bindings-1.26.70.json");
     assert_eq!(binding_source.source_bytes as usize, binding_bytes.len());
     assert_eq!(
         binding_source.source_sha256,
         <[u8; 32]>::from(Sha256::digest(binding_bytes))
     );
     let report: serde_json::Value = serde_json::from_slice(&first_report).unwrap();
-    assert_eq!(report["schema"], 4);
+    assert_eq!(report["schema"], 6);
     assert_eq!(report["counts"]["sources"], decoded.sources().len());
     assert_eq!(report["counts"]["symbols"], decoded.symbols().len());
     assert_eq!(report["counts"]["geometries"], 1);
@@ -815,6 +835,27 @@ fn assetc_entity_assets_writes_deterministic_carrier_and_report() {
         );
     }
     assert!(report["reference_outcomes"].is_array());
+    let allay = report["material_provenance"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|material| material["name"] == "allay")
+        .expect("the drawn material has provenance");
+    assert_eq!(allay["source"], "materials/entity.material");
+    assert_eq!(
+        allay["chain"],
+        serde_json::json!(["allay", "entity_alphatest (client base)"])
+    );
+    assert_eq!(allay["carried_defines"], serde_json::json!(["ALLAY_GLOW"]));
+    assert!(
+        allay["reason"].is_null(),
+        "an unknown define is ignored, not approximated"
+    );
+    assert!(!report["materials"].as_array().unwrap().is_empty());
+    assert_eq!(
+        report["materials"],
+        serde_json::to_value(&decoded.render_data().materials).unwrap()
+    );
     let reported_sources = report["sources"].as_array().unwrap();
     assert_eq!(reported_sources.len(), decoded.sources().len());
     assert_eq!(
