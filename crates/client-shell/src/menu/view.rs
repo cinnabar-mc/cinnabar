@@ -35,7 +35,8 @@ impl MenuRuntime {
             gamepad_input: self.nav.input_mode.gamepad(),
             touch_input: self.nav.input_mode.touch(),
             touch_available: self.nav.touch_available,
-            touch_editor_open: self.touch_editor_active(),
+            touch_editor_open: self.touch_editor_shown(),
+            touch_layout: self.preferences.touch_layout.view(),
             server_tab: self.nav.server_tab,
             profile_tab: self.nav.profile_tab,
             dialog: self.nav.dialog,
@@ -69,6 +70,7 @@ impl MenuRuntime {
             shader_pack_removing: self.renderer.shader_pack_removing.clone(),
             shader_pack_importing: self.renderer.shader_pack_import
                 != super::renderer::PackImport::Idle,
+            shader_catalog: self.shader_catalog_view(),
             shader_pack: (self.renderer.render_mode == ui::RenderMode::ShaderPack)
                 .then(|| self.renderer.shader_pack.clone())
                 .flatten(),
@@ -109,6 +111,7 @@ impl MenuRuntime {
             settings: self.preferences.settings,
             settings_options: std::sync::Arc::clone(&self.preferences.settings_options),
             storage: std::sync::Arc::clone(&self.preferences.storage),
+            settings_transfer: self.preferences.transfer.view(),
             language_choices: std::sync::Arc::clone(&self.preferences.language_choices),
             feeds: self.presented_feeds(),
             hosting: self.hosting_world(),
@@ -146,6 +149,9 @@ impl client_ui::ui_runtime::presentation::forms::scene_policy::MenuScene for Men
     /// Preserves the launcher's panorama policy.
     fn uses_panorama(&self) -> bool {
         self.uses_panorama()
+    }
+    fn shader_comparison_open(&self) -> bool {
+        self.shader_preview().is_some()
     }
 }
 

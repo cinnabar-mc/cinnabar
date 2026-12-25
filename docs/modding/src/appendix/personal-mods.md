@@ -64,13 +64,14 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | HUD surface, text metrics and vanilla elements | WIT `hud`; see [HUD surfaces](#hud-surfaces); retained output clears on quarantine/reload/unload |
 | Nametag style and visibility, actor annotations and tints, tooltip lines, chat actions | WIT `presentation`; `hud`, plus `players`/`entities` for per-actor rows; merged across mods in load order |
 | Item, food, potion and effect facts, and every installed food | WIT `facts`; `player-state`, with its own per-callback read budget |
-| Time/weather and local menu branding | WIT `environment`; changes presentation, not server state |
+| Time, weather, fog and local menu branding | WIT `environment`; changes presentation, not server state |
 | World primitives and post passes | WIT `render`; [render example](https://github.com/cinnabar-mc/cinnabar/tree/main/examples/mods/render-sample) |
 | Retained world drawing | [drawing WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/deps/world-draw/drawing.wit); separate material/depth/post/through-wall grants |
 | Entity masks | [Mask reference](entity-masks.md) |
-| Nearby terrain | [Terrain reference](terrain.md) |
+| Loaded terrain, near the player or as whole columns at any distance | [Terrain reference](terrain.md) |
 | Block search and fullbright | `terrain.find-blocks` drawn with world drawing; `environment.set-fullbright` |
 | Attack/use filtering | Opt-in `filter-actions` export through `mod_api::filtered_player_mod`; `controls` |
+| Sound playback and filtering | `audio` grants [`gameplay.play-sound`](../reference/gameplay.md#play-sound) for nonempty names using only `[a-z0-9._-]` and [`handle-sound`](../guides/presentation.md#sounds) for cancellation |
 | Remaining callback fuel | WIT `budget`; no grant: it reads only the running callback's own allowance |
 | Modules and features the server turns off | WIT `server-policy`; no grant: it reads only this mod's entries and the shared feature IDs |
 
@@ -362,8 +363,9 @@ each kind, so an entities-only mod reads at least as many mobs as `read-mobs` ga
 ## Trusted packet mods
 
 `CINNABAR_PACKET_MOD` selects a packet mod on its own; the `packets` grant exposes
-session packets and pack insertion through the private core relay. A packet mod
-cannot share a registration with gameplay/package mod authority. Grant changes
+session packets and pack insertion through the private core relay. A component with
+ordinary callbacks too runs both under one registration; `CINNABAR_PACKET_MOD` runs
+only its packet callbacks. Grant changes
 revoke current authority; reload selects the next session's source. Optional
 `CINNABAR_PACKET_MOD_WASI=1` adds clocks, randomness and captured output, never
 files or network. See [packet WIT](https://github.com/cinnabar-mc/cinnabar/blob/main/crates/mod-api/wit/extension.wit) for callbacks.

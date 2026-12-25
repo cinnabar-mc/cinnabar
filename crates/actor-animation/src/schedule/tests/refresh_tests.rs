@@ -307,7 +307,8 @@ fn local_swing_refresh_replaces_retained_script_and_clock_assignments_once() {
         assert_eq!(state.variables.get(count), Some(3.0));
         assert_eq!(state.variables.get(clock), Some(3.0));
         assert_eq!(state.current[0].translation_scale[2], 3.0);
-        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 3.0);
+        // The UI script counts on from the world's third tick.
+        assert_eq!(state.ui_pose.as_ref().unwrap()[0].translation_scale[2], 4.0);
     }
 }
 

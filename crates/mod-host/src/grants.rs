@@ -8,7 +8,8 @@ pub struct Capability {
     pub description: &'static str,
     /// Short name shown in permission controls.
     pub label: &'static str,
-    /// Whether this capability can change combat, movement or gameplay input.
+    /// Whether this capability can change combat, movement or gameplay input, read the player's
+    /// chat, or write files outside the client.
     pub sensitive: bool,
     /// Whether this permission belongs exclusively to packet runtimes.
     pub packet_only: bool,
@@ -16,6 +17,8 @@ pub struct Capability {
     /// Whether every requested value for this capability is already granted.
     pub requested_allowed: fn(&ModGrants, &ModGrants) -> bool,
     pub set: fn(&mut ModGrants, bool, Option<&ModGrants>),
+    /// The names a capability is limited to; empty for capabilities without a list.
+    pub values: fn(&ModGrants) -> &[String],
 }
 
 impl Capability {
@@ -36,6 +39,10 @@ trait GrantValue {
     fn set(&mut self, enabled: bool, requested: Option<&Self>);
     /// Removes authority the ceiling does not hold, keeping the rest unchanged.
     fn cap(&mut self, ceiling: &Self);
+    /// The names this value is limited to.
+    fn values(&self) -> &[String] {
+        &[]
+    }
 }
 impl GrantValue for bool {
     fn include(&mut self, other: &Self) {
@@ -78,6 +85,9 @@ impl GrantValue for Vec<String> {
     fn cap(&mut self, ceiling: &Self) {
         self.retain(|value| ceiling.contains(value));
     }
+    fn values(&self) -> &[String] {
+        self
+    }
 }
 
 macro_rules! grants {
@@ -111,13 +121,14 @@ macro_rules! grants {
                 enabled: |grants| GrantValue::enabled(&grants.$field),
                 requested_allowed: |grants, requested| GrantValue::covers(&grants.$field, &requested.$field),
                 set: |grants, enabled, requested| GrantValue::set(&mut grants.$field, enabled, requested.map(|grants| &grants.$field)),
+                values: |grants| GrantValue::values(&grants.$field),
             },)*];
         }
     };
 }
 
 grants! {
-    /// Allows bounded read-only regions and resolved block properties.
+    /// Allows reading loaded blocks, biomes and block entities at any distance from the player.
     #[permission("Terrain", false)]
     pub terrain: bool,
     /// Allows read-only current-session local inventory and status effect snapshots.
@@ -126,7 +137,7 @@ grants! {
     /// Allows reading the local wall-clock time and UTC offset.
     #[permission("Clock", false)]
     pub clock: bool,
-    /// Allows this instance to replace visual time and local menu branding.
+    /// Allows this instance to replace visual time, weather, fog and local menu branding.
     #[permission("Environment", false)]
     pub environment: bool,
     /// Allows current-frame remote player and camera pose reads with independent user consent.
@@ -153,6 +164,9 @@ grants! {
     /// Allows the selected component's bounded companion settings file.
     #[permission("Settings file", false)]
     pub settings: bool,
+    /// Slash commands whose argument names a new home-folder subfolder to write files in.
+    #[permission("Output folders", true)]
+    pub files: Vec<String>,
     /// Allows sandboxed post passes and bounded world primitives.
     #[permission("Rendering", false)]
     pub render: bool,
@@ -183,6 +197,9 @@ grants! {
     /// Command names this instance may request; empty denies command requests.
     #[permission("Commands", true)]
     pub commands: Vec<String>,
+    /// Allows reading and stopping sent chat and commands, and reading, changing and hiding received chat.
+    #[permission("Chat", true)]
+    pub chat: bool,
     /// Allows a package's overlay and view beside the container screens.
     #[permission("Screens", false)]
     pub screen: bool,
@@ -204,10 +221,10 @@ grants! {
     /// Allows retained local fullbright lighting, without altering server light data.
     #[permission("Fullbright", false)]
     pub fullbright: bool,
-    /// Allows sound handlers that observe and cancel local sound playback requests.
-    #[permission("Sound filtering", false)]
+    /// Allows observing and cancelling local sounds and requesting one-shot playback.
+    #[permission("Sound", false)]
     pub audio: bool,
-    /// Lets a trusted packet mod see and change every session packet, and add resource packs.
+    /// Lets a trusted mod see and change every session packet, and add resource packs.
     #[permission("Session packets", true, true)]
     pub packets: bool,
     /// Links WASI clocks, randomness and captured output into a packet mod, never files or network.
@@ -306,6 +323,7 @@ mod tests {
         let ceiling = ModGrants {
             hud: true,
             commands: vec!["help".into(), "list".into()],
+            files: vec!["export".into()],
             ..Default::default()
         };
         assert!(ModGrants::default().is_subset_of(&ceiling));
@@ -331,6 +349,23 @@ mod tests {
                 requested.is_subset_of(&ModGrants::default()),
                 !(capability.enabled)(&requested)
             );
+        }
+    }
+
+    #[test]
+    fn list_capabilities_expose_the_names_they_are_limited_to() {
+        let grants = ModGrants {
+            hud: true,
+            files: vec!["export".into()],
+            ..Default::default()
+        };
+        for capability in ModGrants::CAPABILITIES {
+            let expected: &[&str] = if capability.name == "files" {
+                &["export"]
+            } else {
+                &[]
+            };
+            assert_eq!((capability.values)(&grants), expected);
         }
     }
 
@@ -373,6 +408,8 @@ mod tests {
             "controls",
             "movement",
             "commands",
+            "chat",
+            "files",
             "keys",
             "inventory",
         ] {

@@ -78,6 +78,8 @@ mod screen_registry;
 pub mod server_pack;
 #[cfg(test)]
 pub mod settings_storage_support_tests;
+#[cfg(test)]
+mod settings_transfer_tests;
 pub mod sign_editor;
 #[cfg(any(test, feature = "test-support"))]
 pub mod snapshot;
@@ -161,6 +163,7 @@ pub(super) struct ScreenStates {
     /// OreUI's artwork, look and motion.
     oreui: oreui::OreUiScreen,
     touch: touch_controls::TouchControls,
+    touch_preview: touch_controls::TouchControls,
 }
 
 /// The pressable cells of one drawn container frame, with the hit regions they came from.

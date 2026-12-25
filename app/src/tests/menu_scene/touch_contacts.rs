@@ -71,6 +71,25 @@ fn touch_world() -> World {
     world
 }
 
+/// After movement clears a toggle, UI preparation must drop the previous highlight
+/// even when no finger moved and raw input has no reason to repaint.
+#[test]
+fn touch_toggle_feedback_refreshes_after_movement() {
+    let mut world = touch_world();
+    world.init_resource::<client_interaction::movement::LocomotionState>();
+    assert_rests(&mut world, "untouched controls");
+    world
+        .resource_mut::<UiPresentationResource>()
+        .set_touch_toggles((true, true));
+    assert_eq!(frame(&mut world), (false, true));
+    assert!(
+        !world
+            .resource_mut::<UiPresentationResource>()
+            .set_touch_toggles((false, false))
+    );
+    assert_rests(&mut world, "cleared toggles");
+}
+
 #[test]
 fn a_resting_finger_repeats_the_hud_and_every_contact_change_builds_it() {
     let mut world = touch_world();

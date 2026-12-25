@@ -73,7 +73,7 @@ The `masks` interface builds retained union silhouettes of actors under `entity_
 
 ## Terrain
 
-The `terrain` interface reads bounded local terrain under the `terrain` grant. Unknown terrain is never reported as air.
+The `terrain` interface reads loaded terrain under the `terrain` grant: regions and block searches near the player, and whole columns at any distance. Unknown terrain is never reported as air.
 
 `read_region` takes a `region_query` — inclusive minimum, exclusive maximum, and requested `collision`/`selection` geometry flags — and returns `pending`, `unchanged(stamp)` or `changed(region)`. A query your callback makes becomes a subscription the client samples before later frames, so a new query reads `pending` first; pass the stamp you last received to skip unchanged data. Stamps compare only within the same query, session, dimension and registry generation.
 
@@ -83,12 +83,14 @@ The region's cells are indexed `((x * size-z) + z) * size-y + y` relative to the
 
 `find_blocks` returns positions of loaded blocks matching 1 to `MAX_FOUND_BLOCK_IDENTIFIERS` (8) namespaced identifiers, nearest first. A new search returns nothing, and results fill in as loaded terrain is scanned between frames. Searches, block regions and light regions share the query budget and the callback's terrain call budget.
 
+`list_columns` and `read_column` suit mods that map or export the world. They copy a column's packed blocks, state names, biomes and block entities, work at any distance and keep working while a screen is open. They share the same query and call budgets; [Terrain reads](../appendix/terrain.md#whole-columns) covers their paging and limits.
+
 | Limit | Value | Constant |
 | --- | --- | --- |
 | Extent per axis | 16 blocks | `MAX_TERRAIN_EXTENT` |
 | Cells per query | 4096 | `MAX_TERRAIN_CELLS` |
 | Queries per mod per frame | 4 | `MAX_TERRAIN_QUERIES` |
-| Distance from the player's feet, per axis | 128 blocks | `MAX_TERRAIN_DISTANCE` |
+| Region and search distance from the player's feet, per axis | 128 blocks | `MAX_TERRAIN_DISTANCE` |
 | Results per search | 1024 | `MAX_FOUND_BLOCKS` |
 
 Errors are typed: `denied`, `unavailable`, `invalid-query`, `out-of-range`, `budget-exhausted` or `limit-exceeded`. On `limit-exceeded`, shrink the query. Sampling is host work, but your own pathfinding and caching over the result still spend frame fuel, so work through a large region incrementally with `budget::remaining-fuel`, as [How mods run](how-mods-run.md) describes.

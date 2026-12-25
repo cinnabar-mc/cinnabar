@@ -131,6 +131,7 @@ pub(super) fn link(
         forward!("read-camera", read_camera);
         forward!("set-camera-rig", set_camera_rig, rig: Option<gameplay::CameraRig>);
         forward!("request-command", request_command, command: String);
+        forward!("play-sound", play_sound, name: String, volume: f32, pitch: f32);
         forward!("read-frame", read_frame);
         forward!("read-movement", read_movement);
         imports.func_wrap(

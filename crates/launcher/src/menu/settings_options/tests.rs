@@ -111,12 +111,12 @@ fn chat_position_defaults_to_bottom_persists_and_resets_only_with_chat() {
 }
 
 #[test]
-fn existing_f_binding_survives_freelook_default() {
+fn existing_v_binding_survives_freelook_default() {
     let settings =
-        SettingsOptions::decode(br#"{"keys":{"key.drop":9,"key.inventory":12}}"#).unwrap();
+        SettingsOptions::decode(br#"{"keys":{"key.drop":25,"key.inventory":12}}"#).unwrap();
     assert_eq!(
         settings.named_key_control(BindingId::Drop),
-        Some(PhysicalControl::KeyboardUsage(9))
+        Some(PhysicalControl::KeyboardUsage(0x19))
     );
     assert_eq!(
         settings.named_key_control(BindingId::Inventory),
@@ -133,7 +133,7 @@ fn existing_f_binding_survives_freelook_default() {
 }
 
 #[test]
-fn freelook_defaults_to_f_and_remaps_to_mouse_across_reload() {
+fn freelook_defaults_to_v_and_remaps_to_mouse_across_reload() {
     let mut settings = SettingsOptions::default();
     let row = KEY_BINDINGS
         .iter()
@@ -141,7 +141,7 @@ fn freelook_defaults_to_f_and_remaps_to_mouse_across_reload() {
         .unwrap();
     assert_eq!(
         settings.key_control(row),
-        Some(PhysicalControl::KeyboardUsage(0x09))
+        Some(PhysicalControl::KeyboardUsage(0x19))
     );
     assert!(settings.remap(row, PhysicalControl::MouseButton(4)));
     let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
@@ -541,6 +541,31 @@ fn always_sprint_defaults_off_and_persists_into_runtime_settings() {
 }
 
 #[test]
+fn mouse_wheel_hotbar_scrolling_defaults_on_and_survives_opt_out() {
+    let id = SettingId::MouseWheelHotbarScrolling;
+    assert_eq!(id.name(), "mouse_wheel_hotbar_scrolling");
+    assert!(id.definition().reset_group.is_empty());
+    let mut settings = SettingsOptions::default();
+    assert!(
+        settings
+            .user_settings()
+            .gameplay
+            .mouse_wheel_hotbar_scrolling
+    );
+    assert!(settings.set(index("mouse_wheel_hotbar_scrolling"), 0));
+    let restored = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(
+        !restored
+            .user_settings()
+            .gameplay
+            .mouse_wheel_hotbar_scrolling
+    );
+    let mut reset = restored;
+    reset.reset_group(SettingsGroup::Video);
+    assert!(!reset.user_settings().gameplay.mouse_wheel_hotbar_scrolling);
+}
+
+#[test]
 fn touch_controls_opacity_defaults_clamps_persists_and_propagates_to_runtime_settings() {
     let mut settings = SettingsOptions::default();
     assert_eq!(
@@ -573,6 +598,22 @@ fn touch_controls_opacity_defaults_clamps_persists_and_propagates_to_runtime_set
             .options()
             .any(|option| option.id == SettingId::TouchControlsOpacity)
     );
+}
+
+#[test]
+fn touch_button_modes_persist_independently() {
+    let defaults = SettingsOptions::default().user_settings().gameplay;
+    assert!(!defaults.touch_toggle_sprint && !defaults.touch_toggle_sneak);
+    for (sprint, sneak) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let mut settings = SettingsOptions::default();
+        settings.set(index("touch_toggle_sprint"), sprint);
+        settings.set(index("touch_toggle_sneak"), sneak);
+        let loaded = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+        let gameplay = loaded.user_settings().gameplay;
+        assert_eq!(gameplay.touch_toggle_sprint, sprint != 0);
+        assert_eq!(gameplay.touch_toggle_sneak, sneak != 0);
+        assert!(!gameplay.toggle_sprint && !gameplay.toggle_sneak);
+    }
 }
 
 #[test]

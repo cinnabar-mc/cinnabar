@@ -7,11 +7,11 @@ use bevy::prelude::DetectChanges;
 use client_extensions::modding::multi::ModHosts;
 use client_interaction::movement::PhysicsCollisionRegistries;
 use mod_host::{
-    TerrainBlockState, TerrainCheck, TerrainChunkRevision, TerrainGeometry, TerrainLightChannels,
-    TerrainLightColumn, TerrainLightQuery, TerrainLightRegion, TerrainPhysics, TerrainPhysicsFlags,
-    TerrainPosition, TerrainReadError, TerrainRefresh, TerrainRegion, TerrainRequest,
-    TerrainSample, TerrainShape, TerrainShapeBinding, TerrainShapeOverride, TerrainStamp,
-    TerrainSurfaceResponse,
+    TerrainBlockState, TerrainCheck, TerrainChunkRevision, TerrainColumnState, TerrainGeometry,
+    TerrainLightChannels, TerrainLightColumn, TerrainLightQuery, TerrainLightRegion,
+    TerrainPhysics, TerrainPhysicsFlags, TerrainPosition, TerrainReadError, TerrainRefresh,
+    TerrainRegion, TerrainRequest, TerrainSample, TerrainShape, TerrainShapeBinding,
+    TerrainShapeOverride, TerrainStamp, TerrainSurfaceResponse,
 };
 use sim::{BlockPhysicsFlags, PaletteWorld, SurfaceResponse};
 use world::{ChunkKey, LightChannel, SUB_CHUNK_SIDE, SubChunkKey, SubChunkLight};
@@ -34,12 +34,13 @@ const PHYSICS_FLAGS: [(BlockPhysicsFlags, TerrainPhysicsFlags); 7] = [
 ];
 
 /// Sampler scratch, cached block metadata, the registry generation they describe, the
-/// round-robin cursor across every mod's subscriptions and the scans behind block searches.
+/// round-robin cursors across every mod's subscriptions and the scans behind block searches.
 #[derive(Default)]
 pub(super) struct TerrainSampling {
     sampler: sim::TerrainSampler,
     descriptors: mod_host::TerrainDescriptors,
     scheduler: mod_host::TerrainScheduler,
+    columns: mod_host::ColumnScheduler,
     searches: super::block_search::BlockSearches,
     scope: Option<(u64, NetworkIdMode)>,
     generation: u64,
@@ -56,6 +57,23 @@ impl mod_host::TerrainMetadata for Metadata<'_> {
     }
     fn tags(&self, runtime_id: u32) -> &[Arc<str>] {
         self.0.block_tags(self.1, runtime_id)
+    }
+}
+
+impl Metadata<'_> {
+    /// Names a state for column reads, including the custom states region reads leave out of
+    /// their smaller budget.
+    fn column_state(&self, runtime_id: u32) -> TerrainColumnState {
+        let Self(registries, mode) = self;
+        let identifier = registries.block_identifier(*mode, runtime_id);
+        let canonical_state = registries.block_canonical_state(*mode, runtime_id);
+        TerrainColumnState {
+            runtime_id,
+            identifier: identifier.map(str::to_owned),
+            canonical_state: canonical_state
+                .map(str::to_owned)
+                .or_else(|| registries.custom_block_canonical_state(*mode, runtime_id)),
+        }
     }
 }
 
@@ -105,6 +123,22 @@ impl TerrainSampling {
         let mut hosts: Vec<_> = hosts.iter_mut().collect();
         self.scheduler
             .refresh(&mut hosts, mod_api::MAX_TERRAIN_FRAME_CELLS, &mut source);
+        // Without a known height range, columns still list and report which are held.
+        let sections = authority
+            .dimension_range(observation.dimension)
+            .map_or(0..0, |range| {
+                let bottom = range.base_sub_chunk_y;
+                bottom..bottom.saturating_add(range.sub_chunk_count as i32)
+            });
+        let metadata = Metadata(registries, mode);
+        let mut columns = super::terrain_columns::Source {
+            store: authority.terrain(),
+            sections,
+            scope: source.stamp(),
+            describe: |runtime_id| metadata.column_state(runtime_id),
+        };
+        self.columns
+            .refresh(&mut hosts, mod_host::ColumnBudget::FRAME, &mut columns);
         self.searches.refresh(&mut hosts, stream, observation);
     }
 }

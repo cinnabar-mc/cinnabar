@@ -69,6 +69,18 @@ fn registered_ids_keep_names_and_indices_unique_at_string_boundaries() {
     }
 }
 
+/// The wheel toggle occupies the row after Always Sprint and before Macro Modifier.
+#[test]
+fn wheel_scrolling_row_follows_always_sprint_before_macro_modifier() {
+    let keyboard: Vec<_> = SettingPanel::Keyboard.options().map(|row| row.id).collect();
+    let sprint = keyboard
+        .iter()
+        .position(|id| *id == SettingId::AlwaysSprint)
+        .unwrap();
+    assert_eq!(keyboard[sprint + 1], SettingId::MouseWheelHotbarScrolling);
+    assert_eq!(keyboard[sprint + 2], SettingId::MacroModifier);
+}
+
 #[test]
 fn section_rows_keep_order_and_shared_controls_from_the_registry() {
     for panel in SettingPanel::ALL {
@@ -669,4 +681,22 @@ fn custom_pack_hotbar_defaults_on_persists_and_sits_in_global_resources() {
         .map(|row| row.id)
         .collect();
     assert_eq!(rows, [SettingId::CustomPackHotbar]);
+}
+
+/// Opening the plain inventory is opt-in, so the inventory stays vanilla until the player asks.
+#[test]
+fn plain_inventory_defaults_off_persists_and_resets_with_the_accessibility_group() {
+    let id = SettingId::OpenPlainInventory;
+    let mut settings = SettingsOptions::default();
+    assert_eq!(settings.value(id), 0);
+    settings.set(id.index(), 1);
+    settings = SettingsOptions::decode(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert_eq!(settings.value(id), 1);
+    assert!(
+        SettingPanel::AccessibilityGameplay
+            .options()
+            .any(|row| row.id == id)
+    );
+    settings.reset_group(SettingsGroup::Accessibility);
+    assert_eq!(settings.value(id), 0);
 }

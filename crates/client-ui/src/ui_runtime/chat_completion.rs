@@ -187,7 +187,7 @@ impl UiRuntime {
         self.session.chat_editor.clear();
         self.session
             .chat_editor
-            .insert(&next)
+            .insert_completion(&next)
             .expect("length was checked against the chat input bound");
         for _ in 0..tail_chars {
             self.session.chat_editor.move_left();

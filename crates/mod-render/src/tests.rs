@@ -155,3 +155,31 @@ fn pass_changes_keep_the_merged_primitives_of_unchanged_mods() {
     let changed = cache.merge([&camera, &effects]).primitives;
     assert_eq!(changed.decals.len(), 3);
 }
+
+/// Each medium answers for itself, powder snow included.
+#[test]
+fn fog_suppression_covers_each_medium_on_its_own() {
+    use meshing::CameraMedium::{Air, Lava, PowderSnow, Water};
+    let none = FogSuppression::default();
+    let requests = [
+        FogSuppression { air: true, ..none },
+        FogSuppression {
+            water: true,
+            ..none
+        },
+        FogSuppression { lava: true, ..none },
+        FogSuppression {
+            powder_snow: true,
+            ..none
+        },
+    ];
+    let mediums = [Air, Water, Lava, PowderSnow];
+    for (index, request) in requests.into_iter().enumerate() {
+        for (other, medium) in mediums.into_iter().enumerate() {
+            assert_eq!(request.covers(medium), index == other, "{medium:?}");
+            assert!(!none.covers(medium));
+        }
+    }
+    let all = requests.into_iter().fold(none, FogSuppression::union);
+    assert!(mediums.into_iter().all(|medium| all.covers(medium)));
+}

@@ -43,7 +43,7 @@ pub(crate) fn drive_chat_ui_actions(
         Local<MessageCursor<TouchInput>>,
     ),
     mut gesture: Local<touch::ChatTouch>,
-    gamepads: Query<&Gamepad>,
+    mut gamepads: Query<&mut Gamepad>,
     coordinates: super::chat_coordinates::ChatCoordinateContext,
     mut presentation: ResMut<UiPresentationResource>,
     mut runtime: ResMut<UiRuntimeResource>,
@@ -207,7 +207,9 @@ pub(crate) fn drive_chat_ui_actions(
             }
             Some(ChatHit::SubmitCommand(index)) => {
                 if let Some(command) = presentation.chat_submission(index)
-                    && runtime.queue_chat_message(command, now_millis).is_ok()
+                    && runtime
+                        .queue_supplied_chat_message(command, now_millis)
+                        .is_ok()
                 {
                     runtime.close_chat();
                     if let Some(focus) = focus.as_deref_mut() {
@@ -267,10 +269,11 @@ pub(crate) fn drive_chat_ui_actions(
             }
         }
     }
-    if !runtime.chat_focused()
-        && let Some(focus) = focus.as_deref_mut()
-    {
-        focus.authorize_screen_return();
+    if !runtime.chat_focused() {
+        menu_cancel::end_pad_edges(&mut gamepads);
+        if let Some(focus) = focus.as_deref_mut() {
+            focus.authorize_screen_return();
+        }
     }
 }
 

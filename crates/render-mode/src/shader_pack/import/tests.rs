@@ -22,6 +22,7 @@ fn config(packs: &Path) -> RenderModeConfig {
             packs: packs.to_path_buf(),
             cache: packs.join("cache"),
             discovered: Vec::new(),
+            releases_unread: false,
         }),
         shader_pack_revision: 0,
     }
@@ -100,14 +101,11 @@ fn a_pack_dropped_on_shader_settings_is_copied_in_and_listed() {
     assert!(packs.join("Dusk/shaders").is_dir());
 }
 
-#[test]
-fn a_picked_zip_is_copied_in_listed_and_toasted_with_a_bounded_picker() {
+/// Writes a minimal pack archive to `path`.
+fn write_archive(path: &Path) {
     use std::io::Write as _;
 
-    let root = tempfile::tempdir().unwrap();
-    let packs = root.path().join("shaderpacks");
-    let picked = root.path().join("Dusk.zip");
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(&picked).unwrap());
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
     zip.start_file(
         "shaders/final.fsh",
         zip::write::SimpleFileOptions::default(),
@@ -115,6 +113,14 @@ fn a_picked_zip_is_copied_in_listed_and_toasted_with_a_bounded_picker() {
     .unwrap();
     zip.write_all(b"void main() {}").unwrap();
     zip.finish().unwrap();
+}
+
+#[test]
+fn a_picked_zip_is_copied_in_listed_and_toasted_with_a_bounded_picker() {
+    let root = tempfile::tempdir().unwrap();
+    let packs = root.path().join("shaderpacks");
+    let picked = root.path().join("Dusk.zip");
+    write_archive(&picked);
     let expected = std::fs::read(&picked).unwrap();
     let mut app = app_picking(
         &packs,
@@ -213,6 +219,79 @@ fn drops_elsewhere_are_left_to_other_importers() {
     app.update();
     assert!(!packs.exists());
     assert!(listed(&app).is_empty());
+}
+
+/// The worker lists the folder: once it has, the frame that finishes the import needs no disk.
+#[test]
+fn finishing_an_import_does_not_read_the_pack_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let packs = root.path().join("shaderpacks");
+    std::fs::create_dir_all(packs.join("Dusk/shaders")).unwrap();
+    let mut app = app(&packs, SettingSection::Shaders);
+    let world = app.world();
+    let config = world.resource::<RenderModeConfig>();
+    world
+        .resource::<ShaderPackImports>()
+        .run("test", config.shader_packs.as_ref().unwrap(), |_| {
+            Work::Dropped(DropOutcome::Added(vec!["Dusk".into()]))
+        })
+        .unwrap();
+    test_time::eventually("the worker's outcome", || work_pending(app.world()));
+    std::fs::remove_dir_all(&packs).unwrap();
+    app.update();
+    assert_eq!(listed(&app), ["Dusk"]);
+}
+
+#[test]
+fn a_worker_checks_for_releases_after_the_frame_lists_packs() {
+    let root = tempfile::tempdir().unwrap();
+    let packs = root.path().join("shaderpacks");
+    std::fs::create_dir_all(packs.join("Dusk/shaders")).unwrap();
+    let mut app = app(&packs, SettingSection::Shaders);
+    app.world_mut()
+        .resource_mut::<RenderModeConfig>()
+        .shader_packs
+        .as_mut()
+        .unwrap()
+        .releases_unread = true;
+    test_time::eventually("the worker's reading", || {
+        app.update();
+        listed(&app) == ["Dusk"]
+    });
+    let config = app.world().resource::<RenderModeConfig>();
+    assert!(!config.shader_packs.as_ref().unwrap().releases_unread);
+}
+
+/// Another pack under the release's name is neither replaced nor in the way.
+#[test]
+fn a_release_installs_beside_a_pack_with_its_name() {
+    let root = tempfile::tempdir().unwrap();
+    let packs = root.path().join("shaderpacks");
+    let cache = root.path().join("cache");
+    std::fs::create_dir_all(&packs).unwrap();
+    std::fs::write(packs.join("Dusk-1.zip"), b"edited").unwrap();
+    for expected in ["Dusk-1 (2).zip", "Dusk-1 (3).zip"] {
+        let added = install_release(PackId::Makeup, "Dusk-1.zip", &packs, &cache, |archive| {
+            write_archive(archive);
+            Ok(())
+        });
+        assert_eq!(added.unwrap(), DropOutcome::Added(vec![expected.into()]));
+    }
+    assert_eq!(std::fs::read(packs.join("Dusk-1.zip")).unwrap(), b"edited");
+}
+
+#[test]
+fn a_failed_download_leaves_nothing_behind() {
+    let root = tempfile::tempdir().unwrap();
+    let packs = root.path().join("shaderpacks");
+    let cache = root.path().join("cache");
+    let result = install_release(PackId::Makeup, "Dusk-1.zip", &packs, &cache, |archive| {
+        write_archive(archive);
+        anyhow::bail!("the archive did not match")
+    });
+    assert!(result.is_err());
+    assert!(!packs.exists());
+    assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
 }
 
 #[test]

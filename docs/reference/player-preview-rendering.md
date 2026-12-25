@@ -64,7 +64,8 @@ texture color-space equivalence and hardware MSAA coverage still require a match
 ## Cinnabar implementation
 
 The HUD keeps its controller clocks and Molang variables separately from the world and
-first-person hand evaluation. The native actor selects the UI animation component while
+first-person hand evaluation, and copies the variables the world's scripts wrote before each
+tick's UI evaluation. The native actor selects the UI animation component while
 UI rendering is active, and the HUD sets
 `variable.is_first_person` to zero before drawing that same actor. The installed pack's `animation_controllers/player.animation_controllers.json` root
 starts in `first_person` and enters `third_person` when `!variable.is_first_person`.

@@ -27,6 +27,23 @@ pub(super) fn tab(section: u8) -> u16 {
     TAB_BASE + u16::from(section) * 2
 }
 
+/// The focus regions drawn so far, and the one that new regions and targets nest in.
+#[derive(Default)]
+pub(super) struct Landmarks {
+    pub(super) regions: Vec<SettingsFocusLandmark>,
+    pub(super) parent: Option<u16>,
+}
+
+impl Landmarks {
+    /// The region being drawn.
+    fn current(&mut self) -> Option<&mut SettingsFocusLandmark> {
+        let parent = self.parent;
+        self.regions
+            .iter_mut()
+            .find(|region| Some(region.id) == parent)
+    }
+}
+
 impl Canvas<'_> {
     pub(super) fn begin_focus_region(
         &mut self,
@@ -35,8 +52,8 @@ impl Canvas<'_> {
         scroll_axis: Option<SettingsFocusAxis>,
         remember: bool,
     ) -> Result<Option<u16>, PaintError> {
-        let parent = self.focus_parent;
-        self.focus_landmarks.push(SettingsFocusLandmark {
+        let parent = self.landmarks.parent;
+        self.landmarks.regions.push(SettingsFocusLandmark {
             id,
             parent,
             bounds: rect(bounds[0], bounds[1], bounds[2], bounds[3])?,
@@ -47,49 +64,37 @@ impl Canvas<'_> {
             trap: false,
             focus_control_disabled: false,
         });
-        self.focus_parent = Some(id);
+        self.landmarks.parent = Some(id);
         Ok(parent)
     }
 
     pub(super) fn focus_delegate(&mut self, action: Option<MenuAction>, landmark: Option<u16>) {
-        if let Some(region) = self
-            .focus_landmarks
-            .iter_mut()
-            .find(|region| Some(region.id) == self.focus_parent)
-        {
+        if let Some(region) = self.landmarks.current() {
             region.delegate = action;
             region.delegate_landmark = landmark;
         }
     }
 
     pub(super) fn focus_trap(&mut self) {
-        if let Some(region) = self
-            .focus_landmarks
-            .iter_mut()
-            .find(|region| Some(region.id) == self.focus_parent)
-        {
+        if let Some(region) = self.landmarks.current() {
             region.trap = true;
         }
     }
 
     pub(super) fn disable_focus_delegation(&mut self) {
-        if let Some(region) = self
-            .focus_landmarks
-            .iter_mut()
-            .find(|region| Some(region.id) == self.focus_parent)
-        {
+        if let Some(region) = self.landmarks.current() {
             region.focus_control_disabled = true;
         }
     }
 
     pub(super) fn end_focus_region(&mut self, parent: Option<u16>) {
-        self.focus_parent = parent;
+        self.landmarks.parent = parent;
     }
 
     pub(super) fn clear_focus_geometry(&mut self) {
         self.focus_hits.clear();
         self.focus_targets.clear();
-        self.focus_landmarks.clear();
-        self.focus_parent = None;
+        self.landmarks.regions.clear();
+        self.landmarks.parent = None;
     }
 }

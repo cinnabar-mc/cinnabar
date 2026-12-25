@@ -252,6 +252,14 @@ summary = "Vanilla unassigns Menu Cancel duplicates on remap and reset; ours can
 closes_when = "Both match on a physical device."
 
 [[gap]]
+id = "ui-offhand-swap"
+kind = "unverified"
+gate = "P5.1-UI"
+paths = ["app/src/ui_runtime/interaction/inventory.rs", "crates/gameplay/src/movement/outbox.rs"]
+summary = "Off-hand swapping remains unverified with client-authoritative inventory, creative or spectator mode, mounted or dead players, empty hands, touch or controller input and the offhand_parity experiment."
+closes_when = "Matched retail runs confirm the input flags, packet order and resulting slots for each case."
+
+[[gap]]
 id = "ui-controller-cursor"
 kind = "defect"
 gate = "P5.1-UI"
@@ -405,6 +413,22 @@ summary = "Action-bar and tip binding state across a mid-session reload, control
 closes_when = "A comparison passes."
 
 [[gap]]
+id = "ui-late-subtitle-fade"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "assets/java-hud/ui/hud_screen.json"]
+summary = "A subtitle that reaches a title shown without one appears at once with its box, where Bedrock 26.30 fades both in over the title's fade-in time."
+closes_when = "A late subtitle and its box fade in from its arrival."
+
+[[gap]]
+id = "ui-hud-text-boxes"
+kind = "defect"
+gate = "P5.2-HUD"
+paths = ["crates/json-ui/src/hud.rs", "assets/java-hud/ui/hud_screen.json"]
+summary = "Action bar boxes follow the text background opacity, where Bedrock 26.30 has a separate action bar setting, and popups, jukebox messages and tips lack the box Bedrock draws behind them."
+closes_when = "The action bar has its own opacity setting and each message draws its box."
+
+[[gap]]
 id = "ui-locator-bar"
 kind = "provisional"
 gate = "P5.2-HUD"
@@ -529,9 +553,17 @@ closes_when = "Each matches the current client."
 id = "ui-managed-chat"
 kind = "defect"
 gate = "P5.3-CHAT"
-paths = ["crates/protocol/src/ui/text.rs"]
-summary = "Managed Chat lacks signature checks, room visibility, matched filtering, outbound signing and dropping legacy text; the client still sends plain Text."
+paths = ["crates/protocol/src/ui/text.rs", "core/proxy/managed_chat.go"]
+summary = "Managed Chat lacks signature verification, room visibility, matched filtering and suppression of legacy Text when signing fails."
 closes_when = "A managed session matches retail."
+
+[[gap]]
+id = "ui-managed-chat-signing"
+kind = "unverified"
+gate = "P5.3-CHAT"
+paths = ["core/proxy/managed_chat.go"]
+summary = "Outbound signing and the bounded queue's fallback to legacy Text lack a version-matched retail comparison of packet bodies, order and timing."
+closes_when = "Matched captures confirm the signed chat packets and their timing."
 
 [[gap]]
 id = "ui-chat-scrolling"

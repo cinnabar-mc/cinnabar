@@ -30,7 +30,7 @@ impl ActorFluidSampler {
                 self.fluids.push((probe.runtime_id, water, lava));
             }
             if let Ok(submerged) =
-                sample_actor_liquid_submersion(&world, vector(breathing_point(&probe)))
+                sample_actor_liquid_submersion(&world, vector(probe.breathing_point()))
             {
                 self.breathing.push((probe.runtime_id, submerged));
             }
@@ -74,16 +74,6 @@ fn sampled_bed_rotation(
 ) -> Option<f32> {
     let runtime = world.primary_runtime_id(bed).ok()?;
     collisions.bed_rotation_degrees(mode, runtime)
-}
-
-/// The body-box point tested for submersion: the eye at nine tenths of the height, as vanilla
-/// places a mob's eyes by default; per-entity breathing offsets are not modelled.
-fn breathing_point(probe: &client_world::ActorFluidProbe) -> [f32; 3] {
-    [
-        (probe.min[0] + probe.max[0]) * 0.5,
-        probe.min[1] + (probe.max[1] - probe.min[1]) * 0.9,
-        (probe.min[2] + probe.max[2]) * 0.5,
-    ]
 }
 
 #[cfg(test)]

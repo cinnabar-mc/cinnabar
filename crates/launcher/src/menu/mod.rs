@@ -1,5 +1,6 @@
 //! Launcher actions and immutable menu views shared with presentation.
 
+mod address;
 pub mod audio_output;
 pub mod auth;
 pub mod death;
@@ -20,6 +21,8 @@ pub mod settings_options;
 pub mod settings_sections;
 pub mod settings_storage;
 pub mod settings_support;
+pub mod settings_transfer;
+pub mod shader_catalog;
 pub mod shader_pack_status;
 pub mod sign_in;
 mod text_fields;
@@ -27,6 +30,7 @@ pub mod updates;
 pub mod view;
 pub mod worlds_tab;
 
+pub use address::{DEFAULT_PORT, MAX_SERVER_ADDRESS_BYTES, MAX_SERVER_NAME_BYTES, split_address};
 pub use list::MenuList;
 pub use profile::{
     ProfileTab, profile_banner_index, profile_count_display, profile_minutes_display,
@@ -97,6 +101,8 @@ pub enum MenuDialog {
     SettingsSupport(settings_support::SupportDialog),
     SettingsResetBindings(bool),
     SettingsResetGroup(settings_options::SettingsGroup),
+    /// Confirms replacing the settings with the checked file.
+    SettingsImport,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -115,6 +121,7 @@ pub enum MenuField {
     WorldOption(crate::local_worlds::options::WorldOption),
     SkinName,
     RealmCode,
+    TouchLayoutCode,
     /// One command macro slot's command box.
     MacroCommand(usize),
 }
@@ -191,10 +198,12 @@ pub enum MenuAction {
     AddBack,
     /// Opens the native touch-control layout draft.
     EditTouchControls,
+    TouchLayout(settings_options::touch_layout::TouchLayoutAction),
     SettingsScale(i8),
     SettingsFullscreen(bool),
     SettingsStorage(settings_storage::StorageAction),
     SettingsSupport(settings_support::SupportAction),
+    SettingsTransfer(settings_transfer::SettingsTransferAction),
     SettingsOption(u16, i32),
     /// Applies one graphics preset without changing personal video preferences.
     SettingsVideoPreset(settings_options::video_presets::VideoPreset),
@@ -260,34 +269,6 @@ pub enum MenuAction {
     JoinRequest(bool),
     /// A press on the Shader Pack Settings screen or its Shaders-tab button.
     ShaderOptions(crate::shader_options::Action),
+    /// A press in the shader catalog or its comparison.
+    ShaderCatalog(shader_catalog::Action),
 }
-
-/// The default Bedrock server port displayed by launcher address fields.
-pub const DEFAULT_PORT: &str = bridge::contract::DEFAULT_BEDROCK_PORT_TEXT;
-
-/// Host and port of a saved `host:port`; a bare host gets the default port.
-pub fn split_address(address: &str) -> (String, String) {
-    let literal = address
-        .strip_prefix('[')
-        .and_then(|host| host.strip_suffix(']'))
-        .unwrap_or(address);
-    if literal.parse::<std::net::Ipv6Addr>().is_ok() {
-        return (literal.to_owned(), DEFAULT_PORT.to_owned());
-    }
-    match address.rsplit_once(':') {
-        Some((host, port))
-            if !host.is_empty() && !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            (host.trim_matches(['[', ']']).to_owned(), port.to_owned())
-        }
-        _ => (address.to_owned(), DEFAULT_PORT.to_owned()),
-    }
-}
-
-#[cfg(test)]
-mod address_tests;
-
-/// Maximum saved server name size in UTF-8 bytes.
-pub const MAX_SERVER_NAME_BYTES: usize = 64;
-/// Maximum saved server address size in UTF-8 bytes.
-pub const MAX_SERVER_ADDRESS_BYTES: usize = 128;
