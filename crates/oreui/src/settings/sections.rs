@@ -574,7 +574,7 @@ fn settings_transfer(content: &mut Content<'_, '_>) -> Result<(), PaintError> {
         super::services::action_row(
             content,
             "Export settings",
-            "Save settings to a file, including key bindings and command macros. Check the macros before sharing it.",
+            "Save settings and key bindings to a file. Server pins and command macros stay on this device.",
             "Export",
             idle.then_some(MenuAction::SettingsTransfer(SettingsTransferAction::Export)),
         )?;

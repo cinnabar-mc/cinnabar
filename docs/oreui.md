@@ -13,8 +13,9 @@ Back up the file and both Favorites directories when moving profiles. If
 `.cinnabar-favorites-recovery` contains a list for the profile, the client uses
 that list. It preserves pin changes when the primary list cannot be replaced.
 
-Settings → General exports settings, key bindings and command macros to a JSON file under
-`settings-exports` and imports one after confirmation.
+Settings → General exports settings and key bindings to a JSON file under `settings-exports`.
+Imports require confirmation. Favorites, server pins, command macros and their bindings,
+privacy, recording, logging and update preferences stay on this device.
 
 The other routes below retain their documented selection policy. OreUI is drawn in our
 own code with vanilla component geometry, states, spacing and type metrics, using shipped original

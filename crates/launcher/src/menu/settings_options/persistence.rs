@@ -117,6 +117,16 @@ impl SettingsOptions {
 
     /// Saves edits to the open profile. To back it up, copy the profile and Favorites directories.
     pub fn save(&self, path: &Path) -> io::Result<()> {
+        self.save_profile(path, false)
+    }
+
+    /// Unlike a routine save, an import must leave the old profile intact on any error.
+    pub fn save_import(&self, path: &Path) -> io::Result<()> {
+        self.save_profile(path, true)
+    }
+
+    /// Routine edits can still reach disk while a separate favorites file needs repair.
+    fn save_profile(&self, path: &Path, require_favorites: bool) -> io::Result<()> {
         let mut profile = self.clone();
         profile.favorites = Default::default();
         let bytes = profile_bytes(&profile)?;
@@ -129,6 +139,9 @@ impl SettingsOptions {
             .as_ref()
             .map_err(|error| io::Error::new(error.kind(), error.to_string()))
             .and_then(|_| self.save_favorites(path));
+        if require_favorites && pins.is_err() {
+            return pins;
+        }
         replace(path, &bytes)?;
         pins
     }

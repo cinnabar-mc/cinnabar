@@ -5,8 +5,9 @@ use crate::{
         self,
         picker::{self, Filter, PickedFile},
     },
-    video_settings::SavedVideoSettings,
+    video_settings::{self, SavedVideoSettings},
 };
+use anyhow::Context;
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
 use launcher::{PRODUCT_NAME, menu::settings_options::SettingsOptions};
 use serde::{Serialize, de::DeserializeOwned};
@@ -43,6 +44,36 @@ const FILTER: Filter = Filter {
 pub struct Profile {
     pub settings: SettingsOptions,
     pub video: SavedVideoSettings,
+}
+
+impl Profile {
+    /// Keeps local choices and publishes both files. A failed profile restores video.
+    pub fn save_import(
+        &mut self,
+        current: &SettingsOptions,
+        path: &Path,
+        config_root: &Path,
+    ) -> anyhow::Result<()> {
+        self.settings.prepare_import(current)?;
+        let video_path = config_root.join(video_settings::FILE_NAME);
+        let previous = if video_path.try_exists()? {
+            Some(video_settings::load(config_root)?)
+        } else {
+            None
+        };
+        video_settings::save(config_root, self.video).context("save video settings")?;
+        if let Err(error) = self.settings.save_import(path) {
+            let restored = match previous {
+                Some(video) => video_settings::save(config_root, video),
+                None => fs::remove_file(video_path).map_err(anyhow::Error::from),
+            };
+            restored.with_context(|| {
+                format!("save settings failed ({error}), then restore video failed")
+            })?;
+            return Err(error).context("save settings");
+        }
+        Ok(())
+    }
 }
 
 /// A checked file awaiting the player's confirmation.

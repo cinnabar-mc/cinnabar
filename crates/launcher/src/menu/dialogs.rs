@@ -65,7 +65,7 @@ pub fn dialog(view: &MenuView, dialog: MenuDialog, translate: Translate<'_>) -> 
         MenuDialog::SettingsImport => (
             "Import settings?".into(),
             format!(
-                "Replace your current settings, key bindings and command macros with those in {}? This cannot be undone.",
+                "Replace your settings and key bindings with those in {}? This cannot be undone.",
                 short_file_name(&view.settings_transfer.file_name)
             ),
             "Import".into(),

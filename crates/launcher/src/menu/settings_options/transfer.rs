@@ -1,11 +1,48 @@
 //! Moves preferences between installs without the state that belongs to one of them.
 
-use super::{SETTINGS_SCHEMA, SettingId, SettingsOptions, persistence::profile_bytes};
+use super::{
+    SETTINGS_SCHEMA, SettingId, SettingsOptions, command_macros::MACRO_KEY_PREFIX,
+    persistence::profile_bytes,
+};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-/// Field holding navigation pins, which stay with the install that made them.
-const FAVORITES_FIELD: &str = "favorites";
+/// Files cannot grant consent, change update policy or arm local commands.
+const LOCAL_OPTIONS: &[SettingId] = &[
+    SettingId::AutoUpdateEnabled,
+    SettingId::InstallUpdatesOnQuit,
+    SettingId::UpdateChannel,
+    SettingId::ModUpdateChecks,
+    SettingId::ModAutoUpdate,
+    SettingId::RecordNetworkSession,
+    SettingId::RecordReplays,
+    SettingId::VerboseLogging,
+    SettingId::CinnabarVisible,
+    SettingId::CinnabarBadges,
+    SettingId::DiscordPresence,
+    SettingId::DiscordServerDetails,
+    SettingId::DiscordPartySize,
+    SettingId::DiscordAllowJoins,
+    SettingId::DiscordTimestamp,
+    SettingId::MacroModifier,
+];
+
+/// Apply the same exclusions to outgoing files and untrusted input before validation.
+fn strip_local_fields(fields: &mut Map<String, Value>) {
+    fields.remove("favorites");
+    fields.remove("command_macros");
+    if let Some(list) = fields.get_mut("server_list").and_then(Value::as_object_mut) {
+        list.remove("pinned_catalog");
+    }
+    if let Some(keys) = fields.get_mut("keys").and_then(Value::as_object_mut) {
+        keys.retain(|name, _| !name.starts_with(MACRO_KEY_PREFIX));
+    }
+    if let Some(values) = fields.get_mut("values").and_then(Value::as_object_mut) {
+        for option in LOCAL_OPTIONS {
+            values.remove(option.name());
+        }
+    }
+}
 
 /// Why transferred preferences cannot replace the player's own.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -56,51 +93,58 @@ impl SettingsOptions {
         self.detected_hardware.clone_from(detected_hardware);
     }
 
-    /// Readies checked preferences to replace `current`, this install's stored ones, or explains why
-    /// the result could not be saved. Installing updates on quit stays this install's choice, because
-    /// a file must not grant it.
+    /// Restores local choices, including untouched defaults, before checking the final size.
     pub fn prepare_import(&mut self, current: &Self) -> Result<(), TransferError> {
         self.adopt_runtime_state(current);
-        let install_on_quit = current
-            .option_preference(SettingId::InstallUpdatesOnQuit.index())
-            .expect("registered option");
-        self.restore_option_preference(install_on_quit);
-        // Pins are saved apart from the profile and do not count towards its size.
+        self.server_list
+            .pinned_catalog
+            .clone_from(&current.server_list.pinned_catalog);
+        self.command_macros.clone_from(&current.command_macros);
+        self.keys
+            .retain(|name, _| !name.starts_with(MACRO_KEY_PREFIX));
+        for (name, &code) in &current.keys {
+            if name.starts_with(MACRO_KEY_PREFIX) {
+                self.keys.insert(name.clone(), code);
+            }
+        }
+        for option in LOCAL_OPTIONS {
+            let stored = current
+                .option_preference(option.index())
+                .expect("registered option");
+            self.restore_option_preference(stored);
+        }
+        // Only navigation favorites live outside the profile.
         let mut profile = self.clone();
         profile.favorites = Default::default();
         profile_bytes(&profile).map_err(|_| TransferError::TooLarge)?;
         Ok(())
     }
 
-    /// Serializes the preferences another install can use, leaving out navigation pins.
+    /// Only portable preferences belong in a shared file.
     pub fn encode_transfer(&self) -> serde_json::Result<Value> {
         let mut value = serde_json::to_value(self)?;
         if let Some(fields) = value.as_object_mut() {
-            fields.remove(FAVORITES_FIELD);
+            strip_local_fields(fields);
         }
         Ok(value)
     }
 
-    /// Validates transferred preferences, rejecting whatever a stored profile would replace with
-    /// defaults. Single option values are still clamped or skipped as in a stored profile. Only the
-    /// option values and, in the current format, the key bindings must be present; another missing
-    /// field takes its default, because an earlier build of the same format may not have written it.
+    /// Requires a versioned profile and uses the saved settings migrations for older choices.
     pub fn decode_transfer(value: &Value) -> Result<Self, TransferError> {
         let mut fields = value.as_object().ok_or(TransferError::Malformed)?.clone();
-        fields.remove(FAVORITES_FIELD);
-        if !fields.get("values").is_some_and(Value::is_object) {
+        match fields.get("schema").and_then(Value::as_u64) {
+            None | Some(0) => return Err(TransferError::Malformed),
+            Some(schema) if schema > u64::from(SETTINGS_SCHEMA) => {
+                return Err(TransferError::Newer);
+            }
+            Some(_) => {}
+        }
+        if !fields.get("values").is_some_and(Value::is_object)
+            || !fields.get("keys").is_some_and(Value::is_object)
+        {
             return Err(TransferError::Malformed);
         }
-        let current = u64::from(SETTINGS_SCHEMA);
-        match fields.get("schema").and_then(Value::as_u64) {
-            Some(schema) if schema > current => return Err(TransferError::Newer),
-            Some(schema)
-                if schema == current && !fields.get("keys").is_some_and(Value::is_object) =>
-            {
-                return Err(TransferError::Malformed);
-            }
-            _ => {}
-        }
+        strip_local_fields(&mut fields);
         let value = Value::Object(fields);
         let raw = Self::deserialize(&value).map_err(|_| TransferError::Malformed)?;
         if !raw.stored_bindings_valid() {
@@ -118,10 +162,14 @@ impl SettingsOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::server_list::{ServerGroup, ServerListAction};
     use crate::menu::settings_options::{
-        BindingId, SETTINGS_OPTIONS, control_bindings::UNBOUND_CONTROL,
+        BindingId, FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE, SETTINGS_OPTIONS,
+        control_bindings::{UNBOUND_CONTROL, encode_control},
+        macro_modifier::MacroModifier,
         persistence::MAX_SETTINGS_BYTES,
     };
+    use semantic_input::PhysicalControl;
     use serde_json::json;
 
     /// Preferences touching each kind of transferred field.
@@ -130,8 +178,7 @@ mod tests {
         options.set(SettingId::Gamma.index(), 70);
         options.set(SettingId::GraphicsApi.index(), 0);
         options.set_language("de_DE");
-        options.set_macro_command(0, "/spawn");
-        options.toggle_catalog_pin("play.example.test");
+        options.apply_server_list(ServerListAction::Toggle(ServerGroup::Featured));
         options
             .keys
             .insert(BindingId::Chat.name().into(), UNBOUND_CONTROL);
@@ -139,23 +186,69 @@ mod tests {
     }
 
     #[test]
-    fn preferences_round_trip_without_navigation_pins() {
+    fn only_portable_preferences_round_trip() {
         let mut options = customized();
         options.toggle_favorite(SettingId::Gamma);
+        options.toggle_catalog_pin("play.example.test");
+        options.set_macro_command(0, "/login private");
+        options.remap_macro(0, PhysicalControl::KeyboardUsage(4));
+        options.set(SettingId::MacroModifier.index(), MacroModifier::None as i32);
         let value = options.encode_transfer().unwrap();
-        assert!(value.get(FAVORITES_FIELD).is_none());
-        let decoded = SettingsOptions::decode_transfer(&value).unwrap();
-        assert!(!decoded.favorite(SettingId::Gamma));
-        assert_eq!(decoded, customized());
+        assert!(value.get("favorites").is_none());
+        assert!(value.get("command_macros").is_none());
+        assert!(value["server_list"].get("pinned_catalog").is_none());
+        assert_eq!(
+            value["keys"],
+            json!({ BindingId::Chat.name(): UNBOUND_CONTROL })
+        );
+        assert!(!value.to_string().contains("private"));
+        assert!(!value.to_string().contains("play.example.test"));
+        assert_eq!(
+            SettingsOptions::decode_transfer(&value).unwrap(),
+            customized()
+        );
     }
 
     #[test]
-    fn pins_added_to_a_file_are_ignored() {
-        let mut value = customized().encode_transfer().unwrap();
-        for pins in [json!(["gamma"]), json!(7)] {
-            value[FAVORITES_FIELD] = pins;
-            let decoded = SettingsOptions::decode_transfer(&value).unwrap();
-            assert!(!decoded.favorite(SettingId::Gamma));
+    fn injected_pins_and_commands_cannot_change_local_commands_or_their_triggers() {
+        let mut local = SettingsOptions::default();
+        local.toggle_favorite(SettingId::GuiScale);
+        local.toggle_catalog_pin("local.example.test");
+        local.set_macro_command(0, "/home");
+        local.remap_macro(0, PhysicalControl::KeyboardUsage(5));
+        local.set(
+            SettingId::MacroModifier.index(),
+            MacroModifier::Control as i32,
+        );
+        let mut foreign = customized();
+        foreign.toggle_favorite(SettingId::Gamma);
+        foreign.toggle_catalog_pin("foreign.example.test");
+        foreign.set_macro_command(0, "/spawn");
+        foreign.remap_macro(0, PhysicalControl::KeyboardUsage(4));
+        foreign.set(SettingId::MacroModifier.index(), MacroModifier::None as i32);
+        let injected = serde_json::to_value(&foreign).unwrap();
+        let mut malformed = injected.clone();
+        malformed["favorites"] = json!(7);
+        malformed["server_list"]["pinned_catalog"] = json!(7);
+        malformed["command_macros"] = json!(7);
+        for value in [injected, malformed, foreign.encode_transfer().unwrap()] {
+            let mut imported = SettingsOptions::decode_transfer(&value).unwrap();
+            assert_eq!(imported, customized());
+            imported.prepare_import(&local).unwrap();
+            assert!(imported.favorite(SettingId::GuiScale));
+            assert!(!imported.favorite(SettingId::Gamma));
+            assert!(imported.server_list().collapsed(ServerGroup::Featured));
+            assert_eq!(
+                imported.server_list.pinned_catalog,
+                local.server_list.pinned_catalog
+            );
+            assert_eq!(imported.macro_command(0), "/home");
+            assert_eq!(imported.macro_modifier(), MacroModifier::Control);
+            assert_eq!(imported.macro_control(0), local.macro_control(0));
+            assert_eq!(
+                imported.match_macro(PhysicalControl::KeyboardUsage(4)),
+                None
+            );
         }
     }
 
@@ -176,10 +269,12 @@ mod tests {
             json!(null),
             json!([]),
             json!({}),
-            json!({ "values": [] }),
-            json!({ "values": { "gamma": "bright" } }),
-            json!({ "values": {}, "schema": "3" }),
-            json!({ "values": {}, "keys": 4 }),
+            json!({ "values": {}, "keys": {} }),
+            json!({ "schema": 0, "values": {}, "keys": {} }),
+            json!({ "schema": "3", "values": {}, "keys": {} }),
+            json!({ "schema": SETTINGS_SCHEMA, "values": [], "keys": {} }),
+            json!({ "schema": SETTINGS_SCHEMA, "values": { "gamma": "bright" }, "keys": {} }),
+            json!({ "schema": SETTINGS_SCHEMA, "values": {}, "keys": 4 }),
             json!({ "values": {}, "schema": SETTINGS_SCHEMA }),
         ] {
             assert_eq!(
@@ -209,9 +304,30 @@ mod tests {
     }
 
     #[test]
+    fn transfers_use_profile_migrations_and_reject_left_click_for_menu_cancel() {
+        let mut value = customized().encode_transfer().unwrap();
+        let cap = SettingId::MaxFramerate;
+        value["values"][cap.name()] = json!(MAX_FIXED_FRAME_RATE);
+        value["keys"][BindingId::MenuCancel.name()] =
+            json!(encode_control(PhysicalControl::MouseButton(1)).unwrap());
+        for (schema, expected) in [
+            (SETTINGS_SCHEMA, MAX_FIXED_FRAME_RATE),
+            (3, FRAME_RATE_UNLIMITED),
+        ] {
+            value["schema"] = json!(schema);
+            let decoded = SettingsOptions::decode_transfer(&value).unwrap();
+            assert_eq!(decoded.value(cap), expected);
+            assert!(!decoded.keys.contains_key(BindingId::MenuCancel.name()));
+            assert_eq!(decoded.keys[BindingId::Chat.name()], UNBOUND_CONTROL);
+        }
+    }
+
+    #[test]
     fn preferences_too_large_to_save_are_rejected() {
         let mut options = SettingsOptions::default();
-        options.toggle_catalog_pin(&"x".repeat(64 * 1024));
+        options
+            .keys
+            .insert("x".repeat(MAX_SETTINGS_BYTES as usize), UNBOUND_CONTROL);
         assert_eq!(
             SettingsOptions::decode_transfer(&options.encode_transfer().unwrap()),
             Err(TransferError::TooLarge)
@@ -221,41 +337,46 @@ mod tests {
     #[test]
     fn an_import_that_outgrows_the_save_limit_with_local_state_is_rejected() {
         let limit = MAX_SETTINGS_BYTES as usize;
-        let mut imported = SettingsOptions::default();
-        imported.toggle_catalog_pin("x");
-        let size = serde_json::to_vec(&imported).unwrap().len();
-        let mut imported = SettingsOptions::default();
-        imported.toggle_catalog_pin(&"x".repeat(limit - size + 1));
-        assert_eq!(serde_json::to_vec(&imported).unwrap().len(), limit);
-        let checked =
-            SettingsOptions::decode_transfer(&imported.encode_transfer().unwrap()).unwrap();
-
-        let mut current = SettingsOptions::default();
-        current.toggle_favorite(SettingId::Gamma);
-        assert_eq!(checked.clone().prepare_import(&current), Ok(()));
-        current.graphics_api_revision = 10;
+        let mut local = SettingsOptions::default();
+        local.toggle_catalog_pin("x");
+        let size = serde_json::to_vec(&local).unwrap().len();
+        local.toggle_catalog_pin("x");
+        local.toggle_catalog_pin(&"x".repeat(limit - size + 1));
+        assert_eq!(serde_json::to_vec(&local).unwrap().len(), limit);
+        local.toggle_favorite(SettingId::Gamma);
+        assert_eq!(SettingsOptions::default().prepare_import(&local), Ok(()));
         assert_eq!(
-            checked.clone().prepare_import(&current),
+            customized().prepare_import(&local),
             Err(TransferError::TooLarge)
         );
     }
 
     #[test]
-    fn a_file_cannot_change_whether_updates_install_on_quit() {
-        let option = SettingId::InstallUpdatesOnQuit;
+    fn explicit_and_omitted_values_keep_local_privacy_diagnostics_and_update_policy() {
         for (local, foreign) in [(None, 1), (Some(0), 1), (Some(1), 0)] {
             let mut current = SettingsOptions::default();
-            if let Some(local) = local {
-                current.values.insert(option.name().into(), local);
+            let mut source = customized();
+            for option in LOCAL_OPTIONS {
+                if let Some(local) = local {
+                    current.set(option.index(), local);
+                }
+                source.set(option.index(), foreign);
             }
-            let mut imported = customized();
-            imported.values.insert(option.name().into(), foreign);
-            imported.prepare_import(&current).unwrap();
-            assert_eq!(
-                imported.option_preference(option.index()),
-                current.option_preference(option.index())
-            );
-            assert_eq!(imported.value(SettingId::Gamma), 70);
+            let exported = source.encode_transfer().unwrap();
+            assert_eq!(exported, customized().encode_transfer().unwrap());
+            for value in [exported, serde_json::to_value(&source).unwrap()] {
+                let mut imported = SettingsOptions::decode_transfer(&value).unwrap();
+                imported.prepare_import(&current).unwrap();
+                assert_eq!(imported.update_preferences(), current.update_preferences());
+                for option in LOCAL_OPTIONS {
+                    assert_eq!(
+                        imported.option_preference(option.index()),
+                        current.option_preference(option.index()),
+                        "{option:?}"
+                    );
+                }
+                assert_eq!(imported.value(SettingId::Gamma), 70);
+            }
         }
     }
 
@@ -299,6 +420,5 @@ mod tests {
             current.anti_aliasing_support
         );
         assert_eq!(imported.value(SettingId::Gamma), 70);
-        assert_eq!(imported.macro_command(0), "/spawn");
     }
 }

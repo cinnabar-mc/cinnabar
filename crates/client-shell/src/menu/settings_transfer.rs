@@ -4,25 +4,39 @@ use super::MenuRuntime;
 use launcher::menu::{
     MenuDialog, MenuScreen,
     flow::MenuInputOwner,
-    settings_options::SettingsOptions,
+    settings_options::{SETTINGS_FILE, SettingsOptions},
     settings_transfer::{SettingsTransferAction, SettingsTransferView},
 };
 use launcher_host::{
     settings_transfer::{Checked, Outcome, Profile, Transfer},
     video_settings::SavedVideoSettings,
 };
-use std::sync::Arc;
+use std::{sync::Arc, thread};
+
+/// The import owns both files until the worker exits, even if Settings closes.
+#[derive(Debug)]
+struct PendingSave {
+    job: thread::JoinHandle<Result<Profile, String>>,
+    previous_video: SavedVideoSettings,
+    unsaved_edits: bool,
+}
 
 /// The running file operation and the checked file its confirmation asks about.
 #[derive(Debug, Default)]
 pub(super) struct SettingsTransfer {
     worker: Transfer,
     checked: Option<Checked>,
+    saving: Option<PendingSave>,
     /// The player left Settings while the running operation was pending.
     abandoned: bool,
 }
 
 impl SettingsTransfer {
+    /// Regular saves pause while the import owns the files.
+    pub(super) fn saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
     /// Keeps a pending import from asking anything once its visit to Settings has ended.
     pub(super) fn abandon(&mut self) {
         self.abandoned = self.worker.busy();
@@ -31,7 +45,7 @@ impl SettingsTransfer {
     /// Presents the running operation and the file awaiting an answer.
     pub(super) fn view(&self) -> SettingsTransferView {
         SettingsTransferView {
-            busy: self.worker.busy(),
+            busy: self.worker.busy() || self.saving(),
             file_name: self
                 .checked
                 .as_ref()
@@ -45,7 +59,7 @@ impl MenuRuntime {
     /// Starts a file operation, or applies the checked file while its question is open.
     pub(super) fn activate_settings_transfer(&mut self, action: SettingsTransferAction) {
         let transfer = &mut self.preferences.transfer;
-        if transfer.worker.busy() {
+        if transfer.worker.busy() || transfer.saving() {
             return;
         }
         let started = match action {
@@ -62,17 +76,7 @@ impl MenuRuntime {
                 if self.settings_import_open()
                     && let Some(checked) = self.preferences.transfer.checked.take()
                 {
-                    let Profile {
-                        mut settings,
-                        video,
-                    } = checked.profile;
-                    match settings.prepare_import(&self.persistent_settings()) {
-                        Ok(()) => {
-                            self.replace_preferences(settings, video);
-                            self.show_notice("Settings imported.");
-                        }
-                        Err(error) => self.show_notice(&error.to_string()),
-                    }
+                    self.save_settings_import(checked.profile);
                 }
                 return;
             }
@@ -82,9 +86,95 @@ impl MenuRuntime {
         }
     }
 
+    /// Drains earlier edits off the input thread before replacing either file.
+    fn save_settings_import(&mut self, mut profile: Profile) {
+        if self.external.is_some() {
+            self.show_notice("Settings files are unavailable on this device.");
+            return;
+        }
+        let current = self.persistent_settings();
+        let path = self.preferences.config_path.with_file_name(SETTINGS_FILE);
+        let root = self.layout.user_config_root.clone();
+        let writer = self.preferences.settings_writer.take();
+        let video_writer = self.display.video_settings_writer.take();
+        let unsaved_edits = self.preferences.settings_dirty || writer.is_some();
+        let job = thread::Builder::new()
+            .name("settings-import".into())
+            .spawn(move || {
+                drop(video_writer);
+                if let Some(mut writer) = writer {
+                    writer.finish().map_err(|error| error.to_string())?;
+                }
+                profile
+                    .save_import(&current, &path, &root)
+                    .map_err(|error| format!("{error:#}"))?;
+                Ok(profile)
+            });
+        match job {
+            Ok(job) => {
+                self.preferences.transfer.saving = Some(PendingSave {
+                    job,
+                    previous_video: self.video_preferences(),
+                    unsaved_edits,
+                });
+                self.preferences.settings_dirty = false;
+                self.show_notice("Saving settings…");
+            }
+            Err(error) => {
+                self.preferences.settings_dirty = unsaved_edits;
+                self.show_notice(&format!("Could not save imported settings: {error}"));
+            }
+        }
+    }
+
+    /// Called after completion or at shutdown, before either regular writer can restart.
+    pub(super) fn finish_settings_import(&mut self) {
+        let Some(pending) = self.preferences.transfer.saving.take() else {
+            return;
+        };
+        let saved = pending
+            .job
+            .join()
+            .unwrap_or_else(|_| Err("Settings writer stopped.".into()));
+        self.display.failed_video_settings_save = None;
+        let message = match saved {
+            Ok(profile) => {
+                self.display.last_saved_video_settings = profile.video;
+                if self.preferences.settings_dirty
+                    || self.video_preferences() != pending.previous_video
+                {
+                    self.preferences.settings_dirty = true;
+                    super::video_settings::sync_video_settings(self);
+                    "Settings changed during import. Your newer edits were kept.".to_owned()
+                } else {
+                    self.replace_preferences(profile.settings, profile.video);
+                    self.preferences.settings_dirty = false;
+                    "Settings imported.".to_owned()
+                }
+            }
+            Err(error) => {
+                self.preferences.settings_dirty |= pending.unsaved_edits;
+                format!("Could not save imported settings: {error}")
+            }
+        };
+        if self.scene() == Some(MenuScreen::Settings)
+            && matches!(self.nav.dialog, None | Some(MenuDialog::Notice))
+        {
+            self.show_notice(&message);
+        } else {
+            self.message = Some(message);
+        }
+    }
+
     /// Publishes a finished file operation once Settings is uncovered, and drops it, or an
     /// unanswered question, when the player has left.
     pub fn poll_settings_transfer(&mut self) {
+        if let Some(pending) = &self.preferences.transfer.saving {
+            if pending.job.is_finished() {
+                self.finish_settings_import();
+            }
+            return;
+        }
         if self.preferences.transfer.checked.is_some() && !self.settings_import_open() {
             self.preferences.transfer.checked = None;
             if self.nav.dialog == Some(MenuDialog::SettingsImport) {

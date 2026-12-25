@@ -59,7 +59,6 @@ fn imported(transfer: &mut Transfer) -> Result<Option<Checked>, String> {
 fn profile() -> Profile {
     let mut settings = SettingsOptions::default();
     settings.set(SettingId::Gamma.index(), 70);
-    settings.set_macro_command(0, "/spawn");
     Profile {
         settings,
         video: SavedVideoSettings {
@@ -85,14 +84,20 @@ fn rejection(document: &Value) -> String {
 }
 
 #[test]
-fn an_exported_file_imports_unchanged() {
+fn an_exported_file_keeps_only_portable_settings() {
     let directory = launcher::test_support::scratch("transfer-round-trip").settings_exports_dir();
     let path = directory.join(file_name(1));
     let (mut transfer, opened) = transfer(move || Ok(Some(path.clone().into())));
+    let mut source = profile();
+    source.settings.set_macro_command(0, "/login private");
+    source.settings.toggle_catalog_pin("play.example.test");
     assert_eq!(
-        exported(&mut transfer, &directory, &profile()),
+        exported(&mut transfer, &directory, &source),
         Ok(file_name(1))
     );
+    let contents = fs::read_to_string(directory.join(file_name(1))).unwrap();
+    assert!(!contents.contains("private"));
+    assert!(!contents.contains("play.example.test"));
     assert_eq!(*opened.lock().unwrap(), std::slice::from_ref(&directory));
     let checked = imported(&mut transfer).unwrap().unwrap();
     assert_eq!(checked.file_name, file_name(1));
