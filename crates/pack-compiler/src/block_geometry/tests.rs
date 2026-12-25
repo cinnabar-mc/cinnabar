@@ -8,7 +8,11 @@ const NORTH: f32 = 0.0;
 const SOUTH: f32 = 16.0;
 
 fn full_cube(uv: Value) -> Cube {
-    parse_cube(&json!({ "origin": [-8, 0, -8], "size": [16, 16, 16], "uv": uv })).unwrap()
+    parse_cube(
+        &json!({ "origin": [-8, 0, -8], "size": [16, 16, 16], "uv": uv }),
+        &Default::default(),
+    )
+    .unwrap()
 }
 
 fn face(cube: &Cube, index: usize) -> FaceQuad {
@@ -67,9 +71,12 @@ fn half_turned_per_face_top_starts_at_the_opposite_corner() {
 
 #[test]
 fn box_layout_maps_top_and_bottom_from_the_cross() {
-    let cube = parse_cube(&json!({
-        "origin": [-8, 0, -8], "size": [16, 2, 16], "uv": [10, 20],
-    }))
+    let cube = parse_cube(
+        &json!({
+            "origin": [-8, 0, -8], "size": [16, 2, 16], "uv": [10, 20],
+        }),
+        &Default::default(),
+    )
     .unwrap();
     assert_eq!(
         corners(&face(&cube, 3)),
@@ -127,7 +134,7 @@ fn builtin_cross_is_two_diagonal_planes_using_the_whole_texture() {
         .iter()
         .zip([[[inset, far], [far, inset]], [[inset, inset], [far, far]]])
     {
-        assert_eq!((cube.bone.as_str(), cube.per_face_uv), ("cube", true));
+        assert_eq!((cube.bone.as_ref(), cube.per_face_uv), ("cube", true));
         let [(pivot, angles)] = cube.rotations[..] else {
             panic!("cross planes turn once each");
         };
