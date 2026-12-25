@@ -194,6 +194,7 @@ fn cycling_controllers_run_their_scripts_once_a_tick_without_holding_back_others
     });
 }
 
+/// Pins the approximation that references share one state; vanilla keeps a state for each.
 #[test]
 fn a_cycling_controller_two_others_play_runs_its_script_once_a_tick() {
     let mut compiled = fixture();

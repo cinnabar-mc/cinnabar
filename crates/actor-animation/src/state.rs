@@ -18,11 +18,14 @@ pub(super) fn evaluations_budget(
     if ORDINARY_BUDGET.get() {
         return MAX_MOLANG_OPS_PER_ACTOR_TICK;
     }
-    let work = evaluations * assets.rig_pose_work(rig_binding);
-    let needed = evaluations * assets.rig_script_ops(rig_binding)
-        + work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK);
+    let work = evaluations.saturating_mul(assets.rig_pose_work(rig_binding));
+    let needed = evaluations
+        .saturating_mul(assets.rig_script_ops(rig_binding))
+        .saturating_add(work.saturating_sub(MAX_RUNTIME_POSE_WORK_PER_ACTOR_TICK));
     if needed > MAX_MOLANG_OPS_PER_ACTOR_TICK {
-        (needed + MAX_MOLANG_OPS_PER_ACTOR_TICK).min(MAX_MOLANG_OPS_PER_WORLD_TICK)
+        needed
+            .saturating_add(MAX_MOLANG_OPS_PER_ACTOR_TICK)
+            .min(MAX_MOLANG_OPS_PER_WORLD_TICK)
     } else {
         MAX_MOLANG_OPS_PER_ACTOR_TICK
     }

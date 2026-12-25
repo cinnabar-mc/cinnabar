@@ -308,9 +308,9 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
         Ok(state)
     }
 
-    /// Follows a controller's transitions. Vanilla takes one per frame, so a tick chains several
-    /// and ends once it re-enters a state: controllers that cycle to rerun a script do so once,
-    /// however many references reach them.
+    /// Follows a controller's transitions. Vanilla takes at most one per frame, which a tick
+    /// approximates by chaining them up to a limit or a state it already left. References to a
+    /// controller share one state and chain here, unlike vanilla, which keeps a state for each.
     fn advance_tick(&mut self, slot: usize) -> Result<usize, EvalError> {
         let assets = self.evaluator.assets;
         let runtime = self.controllers[slot];
