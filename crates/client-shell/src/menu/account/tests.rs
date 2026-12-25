@@ -66,27 +66,22 @@ fn completed_add_account_helper_preserves_cancel_focus() {
     menu.nav.dialog = Some(MenuDialog::Accounts);
     menu.catalog.feeds.account_adding = true;
     menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the sign-in prompt", || {
         menu.poll_sign_in();
         matches!(
             menu.current_auth().as_ref(),
             AuthState::AwaitingCode { .. } | AuthState::AwaitingXboxSignup { .. }
         )
     });
-    assert!(matches!(
-        menu.current_auth().as_ref(),
-        AuthState::AwaitingCode { .. } | AuthState::AwaitingXboxSignup { .. }
-    ));
     menu.move_focus(1);
     assert_eq!(menu.nav.focused, 1);
     assert_eq!(menu.view().focused_action, Some(MenuAction::CancelSignIn));
     input.write_all(b"finish\n").unwrap();
     input.flush().unwrap();
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the helper to authenticate", || {
         menu.poll_sign_in();
         matches!(menu.current_auth().as_ref(), AuthState::Authenticated)
     });
-    assert_eq!(menu.current_auth().as_ref(), &AuthState::Authenticated);
     menu.poll_accounts();
     let focused = menu.view().focused_action;
     assert!(menu.account.accounts.pending_ready);
@@ -448,19 +443,16 @@ fn connect_abandons_interactive_sign_in_and_waits_for_its_reap() {
         Some(AuthState::SignedOut)
     ));
 
-    test_time::wait_until(Duration::from_secs(5), || {
-        menu.poll_sign_in();
-        menu.account
-            .auth_process
-            .as_ref()
-            .is_some_and(AuthSupervisor::cleanup_complete)
-    });
-    assert!(
-        menu.account
-            .auth_process
-            .as_ref()
-            .is_some_and(AuthSupervisor::cleanup_complete),
-        "cancelled sign-in helper was not reaped"
+    test_time::eventually_within(
+        Duration::from_secs(5),
+        "the cancelled helper to be reaped",
+        || {
+            menu.poll_sign_in();
+            menu.account
+                .auth_process
+                .as_ref()
+                .is_some_and(AuthSupervisor::cleanup_complete)
+        },
     );
     let pending = menu.take_join_intent().expect("offline connection");
     assert_eq!(pending.address, "offline.example:19132");
@@ -476,7 +468,7 @@ fn authenticated_connect_waits_for_sign_in_reap_and_keeps_validated_cache() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
     menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
 
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the helper to authenticate", || {
         menu.poll_sign_in();
         matches!(
             menu.account
@@ -486,29 +478,19 @@ fn authenticated_connect_waits_for_sign_in_reap_and_keeps_validated_cache() {
             Some(AuthState::Authenticated)
         )
     });
-    assert!(matches!(
-        menu.account
-            .auth_process
-            .as_ref()
-            .map(AuthSupervisor::state),
-        Some(AuthState::Authenticated)
-    ));
 
     menu.request_connect("authenticated.example:19132".to_owned());
     assert!(menu.take_join_intent().is_none());
-    test_time::wait_until(Duration::from_secs(5), || {
-        menu.poll_sign_in();
-        menu.account
-            .auth_process
-            .as_ref()
-            .is_some_and(AuthSupervisor::cleanup_complete)
-    });
-    assert!(
-        menu.account
-            .auth_process
-            .as_ref()
-            .is_some_and(AuthSupervisor::cleanup_complete),
-        "authenticated sign-in helper was not reaped"
+    test_time::eventually_within(
+        Duration::from_secs(5),
+        "the signed-in helper to be reaped",
+        || {
+            menu.poll_sign_in();
+            menu.account
+                .auth_process
+                .as_ref()
+                .is_some_and(AuthSupervisor::cleanup_complete)
+        },
     );
     let pending = menu.take_join_intent().expect("authenticated connection");
     assert_eq!(pending.address, "authenticated.example:19132");
@@ -525,7 +507,7 @@ fn validation_failure_releases_the_queued_connection_offline() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".to_owned());
     menu.account.auth_process = Some(launcher_host::auth::test_support::from_child(child).unwrap());
 
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the helper to fail", || {
         menu.poll_sign_in();
         matches!(
             menu.account
@@ -535,28 +517,18 @@ fn validation_failure_releases_the_queued_connection_offline() {
             Some(AuthState::Failed(_))
         )
     });
-    assert!(matches!(
-        menu.account
-            .auth_process
-            .as_ref()
-            .map(AuthSupervisor::state),
-        Some(AuthState::Failed(_))
-    ));
 
     menu.request_connect("offline-after-failure.example:19132".to_owned());
-    test_time::wait_until(Duration::from_secs(5), || {
-        menu.poll_sign_in();
-        menu.account
-            .auth_process
-            .as_ref()
-            .is_some_and(AuthSupervisor::cleanup_complete)
-    });
-    assert!(
-        menu.account
-            .auth_process
-            .as_ref()
-            .is_some_and(AuthSupervisor::cleanup_complete),
-        "failed sign-in helper was not reaped"
+    test_time::eventually_within(
+        Duration::from_secs(5),
+        "the failed helper to be reaped",
+        || {
+            menu.poll_sign_in();
+            menu.account
+                .auth_process
+                .as_ref()
+                .is_some_and(AuthSupervisor::cleanup_complete)
+        },
     );
     let pending = menu.take_join_intent().expect("offline connection");
     assert_eq!(pending.address, "offline-after-failure.example:19132");
@@ -593,11 +565,15 @@ fn connect_during_cached_check_waits_for_it_and_joins_signed_in() {
     input.write_all(b"finish\n").unwrap();
     drop(input);
     let mut joined = None;
-    test_time::wait_until(Duration::from_secs(5), || {
-        menu.poll_sign_in();
-        joined = menu.take_join_intent();
-        joined.is_some()
-    });
+    test_time::eventually_within(
+        Duration::from_secs(5),
+        "the held join to be released",
+        || {
+            menu.poll_sign_in();
+            joined = menu.take_join_intent();
+            joined.is_some()
+        },
+    );
     let joined = joined.expect("held join released once the check settled");
     assert_eq!(joined.auth_cache, Some(menu.layout.auth_cache()));
     assert_eq!(menu.sign_in_status(), SignInStatus::SignedIn);
@@ -626,11 +602,10 @@ fn expired_sign_in_wait_joins_signed_out_and_the_check_still_applies() {
 
     input.write_all(b"finish\n").unwrap();
     drop(input);
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the late check to sign in", || {
         menu.poll_sign_in();
         menu.sign_in_status() == SignInStatus::SignedIn
     });
-    assert_eq!(menu.sign_in_status(), SignInStatus::SignedIn);
     assert_eq!(menu.launcher_auth_cache(), Some(menu.layout.auth_cache()));
     drop(menu);
     fs::remove_dir_all(directory).unwrap();
@@ -660,7 +635,7 @@ fn held_join_cancels_a_fallback_prompt_without_opening_the_browser() {
     menu.account.auth_attempted = true;
 
     menu.request_connect("fallback.example:19132".to_owned());
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the cached check to end", || {
         menu.poll_catalog(true);
         menu.account
             .auth_process
@@ -680,11 +655,15 @@ fn held_join_cancels_a_fallback_prompt_without_opening_the_browser() {
         Some(&AuthState::SignedOut)
     );
     let mut joined = None;
-    test_time::wait_until(Duration::from_secs(5), || {
-        menu.poll_catalog(true);
-        joined = menu.take_join_intent();
-        joined.is_some()
-    });
+    test_time::eventually_within(
+        Duration::from_secs(5),
+        "the held join to be released",
+        || {
+            menu.poll_catalog(true);
+            joined = menu.take_join_intent();
+            joined.is_some()
+        },
+    );
     assert_eq!(joined.expect("join released signed out").auth_cache, None);
     drop(menu);
     fs::remove_dir_all(directory).unwrap();
@@ -706,7 +685,7 @@ fn check_outliving_its_join_cancels_a_later_fallback_prompt() {
 
     input.write_all(b"finish\n").unwrap();
     input.flush().unwrap();
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the cached check to end", || {
         menu.poll_catalog(true);
         menu.account
             .auth_process
@@ -754,13 +733,17 @@ fn signed_in_held_join_waits_for_the_account_core() {
     );
     input.write_all(b"finish\n").unwrap();
     drop(input);
-    test_time::wait_until(Duration::from_secs(5), || {
-        menu.poll_sign_in();
-        menu.account
-            .auth_process
-            .as_ref()
-            .is_some_and(AuthSupervisor::cleanup_complete)
-    });
+    test_time::eventually_within(
+        Duration::from_secs(5),
+        "the signed-in helper to be reaped",
+        || {
+            menu.poll_sign_in();
+            menu.account
+                .auth_process
+                .as_ref()
+                .is_some_and(AuthSupervisor::cleanup_complete)
+        },
+    );
     assert_eq!(menu.sign_in_status(), SignInStatus::SignedIn);
     assert!(
         menu.take_join_intent().is_none(),

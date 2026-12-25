@@ -552,8 +552,9 @@ pub(super) fn wait_for_mesh_publication<T>(mut poll: impl FnMut() -> Option<T>) 
     test_time::wait_until(WORLD_STREAM_COMPLETION_TIMEOUT, || {
         publication = poll();
         publication.is_some()
-    });
-    publication
+    })
+    .then_some(publication)
+    .flatten()
 }
 
 #[test]

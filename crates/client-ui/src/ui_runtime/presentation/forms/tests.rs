@@ -489,9 +489,11 @@ fn path_and_url_button_images_resolve_like_vanilla() {
         1,
         "the block decodes from the vanilla pack"
     );
-    test_time::wait_until(std::time::Duration::from_secs(5), || {
-        remote.state(&url) != ui_engine::sources::RemoteImage::Loading
-    });
+    test_time::eventually_within(
+        std::time::Duration::from_secs(5),
+        "the button image download to finish",
+        || remote.state(&url) != ui_engine::sources::RemoteImage::Loading,
+    );
     let loaded = frame(&mut presentation);
     assert_eq!(on_server(&loaded), 2, "the downloaded image joins it");
     assert_eq!(presentation.server_ui_pages().len(), 1);
