@@ -89,6 +89,15 @@ pub struct CanonicalItemRegistryRecord {
     pub durability: assets::item::durability::ItemDurability,
 }
 
+/// One due step of the local player's eating or drinking, voiced without waiting for the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConsumeStep {
+    pub network_id: i32,
+    pub metadata: u32,
+    /// The use ends with this step.
+    pub finishes: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ActorSourceTick {
     Packet(i64),
