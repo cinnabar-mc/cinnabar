@@ -568,6 +568,13 @@ impl WorldAuthority {
     ) -> Option<actor_animation::ActorRenderLayers<'_>> {
         self.actors.actor_ui_layers(runtime_id)
     }
+    /// The actor posed for a menu portrait, independently of its world pose.
+    pub fn actor_portrait_pose(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorPortraitPose> {
+        self.actors.actor_portrait_pose(runtime_id)
+    }
     /// Controller layers for a paper doll drawn over the level view.
     pub fn actor_paper_doll_layers(
         &self,

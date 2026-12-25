@@ -27,6 +27,7 @@ mod live_equipment;
 mod live_player;
 #[cfg(debug_assertions)]
 pub(super) use live_player::debug_digest;
+mod npc_portrait;
 mod pack_equipment;
 mod player_layers;
 mod preparation;
@@ -149,6 +150,9 @@ pub(super) struct GuiModels {
     pub(super) hud_model: std::sync::Mutex<hud_model::HudModel>,
     /// A screen's live renderer draws beside the HUD doll with its own head turn.
     pub(super) screen_model: std::sync::Mutex<hud_model::HudModel>,
+    /// The NPC an open dialogue shows, and its retained model.
+    pub(super) npc_portrait: npc_portrait::NpcPortrait,
+    portrait_model: std::sync::Mutex<hud_model::HudModel>,
     live_renderer_shown: std::sync::atomic::AtomicBool,
     /// Whether the last build drew the player model in any preview.
     player_model_drawn: std::sync::atomic::AtomicBool,
@@ -206,6 +210,11 @@ impl GuiModels {
         } else {
             &self.screen_model
         }
+    }
+
+    /// Every retained model a frame may place, the HUD's doll first.
+    pub(super) fn skinned_models(&self) -> [&std::sync::Mutex<hud_model::HudModel>; 3] {
+        [&self.hud_model, &self.screen_model, &self.portrait_model]
     }
 
     /// Clears selected hand models when their equipment catalog changes.
@@ -358,14 +367,14 @@ impl UiPresentationRuntime {
         self.gui_models
             .screen_model_drawn
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        // Node identities change between frames, so no doll keeps another frame's controls.
-        for in_hud in [true, false] {
-            self.gui_models
-                .doll_model(in_hud)
+        // Node identities change between frames, so no model keeps another frame's controls.
+        for model in self.gui_models.skinned_models() {
+            model
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .clear_scopes();
         }
+        self.apply_npc_portrait(nodes);
         if !self.gui_models.enabled {
             return;
         }

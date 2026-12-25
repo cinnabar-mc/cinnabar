@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{ActorSnapshot, CanonicalItemStack, EffectiveItemUse, PlayerProfile, WorldAuthority};
-use actor_animation::{ActorRigSnapshot, BoneTransform};
+use actor_animation::{ActorLifetimeId, ActorRigSnapshot, BoneTransform};
 use world::{BlockEntityKey, BlockPos, NbtCompound};
 
 /// The local actor and evaluated appearance at one caller-selected observation point.
@@ -11,6 +11,13 @@ use world::{BlockEntityKey, BlockPos, NbtCompound};
 #[derive(Clone, Copy)]
 pub struct LocalPlayerUi<'a> {
     authority: &'a WorldAuthority,
+}
+
+/// One admitted actor as a menu portrait draws it.
+#[derive(Clone, Copy)]
+pub struct ActorPortraitUi<'a> {
+    authority: &'a WorldAuthority,
+    actor: &'a ActorSnapshot,
 }
 
 /// Container, mount and item facts needed while capturing an inventory/HUD frame.
@@ -29,6 +36,17 @@ impl WorldAuthority {
     /// Borrows the local profile and completed full-body evaluation without advancing animation.
     pub fn local_player_ui(&self) -> LocalPlayerUi<'_> {
         LocalPlayerUi { authority: self }
+    }
+
+    /// Borrows the actor of `lifetime` for its portrait; `None` once that life ended.
+    pub fn actor_portrait_ui(&self, lifetime: ActorLifetimeId) -> Option<ActorPortraitUi<'_>> {
+        if self.actor_lifetime(lifetime.runtime_id)? != lifetime {
+            return None;
+        }
+        Some(ActorPortraitUi {
+            authority: self,
+            actor: self.actor(lifetime.runtime_id)?,
+        })
     }
 
     /// Borrows only the world queries used by inventory and station presentation.
@@ -99,6 +117,29 @@ impl<'a> LocalPlayerUi<'a> {
     /// Borrows the completed full-body pose, independently of first-person hand evaluation.
     pub fn pose(self) -> Option<&'a [BoneTransform]> {
         self.authority.actor_ui_pose(self.runtime_id())
+    }
+}
+
+impl<'a> ActorPortraitUi<'a> {
+    /// Borrows the admitted actor without creating a presentation copy.
+    pub fn actor(self) -> &'a ActorSnapshot {
+        self.actor
+    }
+
+    /// Borrows the rig that names the portrait's geometry and scale.
+    pub fn rig(self) -> Option<ActorRigSnapshot<'a>> {
+        self.authority.actor_rig(self.actor.runtime_id)
+    }
+
+    /// Changes whenever the actor or its rig may have; see [`crate::ActorPresentationRevision`].
+    pub fn presentation_revision(self) -> Option<crate::ActorPresentationRevision> {
+        self.authority
+            .actor_presentation_revision(self.actor.runtime_id)
+    }
+
+    /// Evaluates the portrait pose; see [`actor_animation::ActorAnimationStore::portrait_pose`].
+    pub fn pose(self) -> Option<actor_animation::ActorPortraitPose> {
+        self.authority.actor_portrait_pose(self.actor.runtime_id)
     }
 }
 

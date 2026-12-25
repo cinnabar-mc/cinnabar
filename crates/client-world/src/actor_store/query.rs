@@ -383,6 +383,13 @@ impl ActorStore {
     ) -> Option<actor_animation::ActorRenderLayers<'_>> {
         self.animation.paper_doll_layers(runtime_id)
     }
+    /// The actor posed for a menu portrait, independently of its world pose.
+    pub(crate) fn actor_portrait_pose(
+        &self,
+        runtime_id: u64,
+    ) -> Option<actor_animation::ActorPortraitPose> {
+        self.animation.portrait_pose(self.actors.get(&runtime_id)?)
+    }
     /// Full-body pose for the local HUD while first-person hands have a separate pose.
     pub(crate) fn actor_ui_pose(
         &self,

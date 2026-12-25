@@ -186,6 +186,22 @@ impl ActorSnapshot {
         }
     }
 
+    /// Where a dialogue places this actor's portrait; `None` unless the server marks it an NPC.
+    #[must_use]
+    pub fn npc_portrait_offsets(&self) -> Option<protocol::NpcPortraitOffsets> {
+        let data = |key: ActorDataKey| self.metadata.get(&key.wire_value());
+        match data(ActorDataKey::HasNPC) {
+            Some(ActorMetadataValue::Byte(marked)) if *marked != 0 => {}
+            _ => return None,
+        }
+        Some(match data(ActorDataKey::NPCData) {
+            Some(ActorMetadataValue::String(json)) => {
+                protocol::NpcPortraitOffsets::from_npc_data(json)
+            }
+            _ => protocol::NpcPortraitOffsets::default(),
+        })
+    }
+
     /// Reads the server's packed spell RGB color as an opaque particle tint.
     #[must_use]
     pub fn spell_color(&self) -> [f32; 4] {

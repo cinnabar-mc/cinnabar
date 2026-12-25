@@ -89,6 +89,8 @@ pub use java::retarget::JavaRetargetCache;
 pub use java::{JavaHeldItem, JavaMotion, java_mounted_body_yaw, java_walked_distance};
 mod motion;
 mod particles;
+mod portrait;
+pub use portrait::ActorPortraitPose;
 mod pose;
 pub use particles::{ActorParticleController, ActorParticleQueries, ActorQueryArgument};
 mod query;
