@@ -1,7 +1,8 @@
 //! [`AccountControl`] over the core's launcher control endpoint. Workers poll
 //! auth/events often, catalogs and Home/public feeds rarely. Profile has an
 //! independent worker woken by opening, retry and account changes, so it never
-//! waits on unrelated feeds. Sign-out requests queue to the events worker.
+//! waits on unrelated feeds. Server pings have their own worker too, since a dead
+//! server takes seconds. Sign-out requests queue to the events worker.
 
 use std::{
     collections::HashSet,
@@ -39,6 +40,7 @@ mod shared_players;
 use feeds::{CatalogSchedule, CoreFeeds, catalog_round};
 mod invites;
 mod message_reports;
+mod pings;
 pub mod profile_worker;
 mod realm_leave;
 mod realm_membership;
@@ -61,8 +63,6 @@ const FEED_INTERVAL: Duration = Duration::from_secs(30);
 const FEED_RETRY: Duration = Duration::from_secs(15);
 /// The longest one feed waits for its artwork downloads, as the core bounded a refresh.
 pub const ARTWORK_BUDGET: Duration = Duration::from_secs(40);
-/// How often shown server rows are pinged.
-const PING_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 struct Snapshot {
@@ -192,6 +192,8 @@ impl LauncherAccount {
         let shared = Arc::clone(&snapshot);
         let dir = socket_dir.clone();
         thread::spawn(move || poll_events(&dir, &shared, &requests));
+        let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
+        thread::spawn(move || pings::poll(&dir, &shared, &until));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
         thread::spawn(move || poll_catalog(&dir, &shared, &until, &catalog_changes));
         let (shared, dir, until) = (Arc::clone(&snapshot), socket_dir.clone(), stop.clone());
@@ -348,8 +350,6 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
     let mut presence_failed = false;
     let mut sent_cinnabar = None;
     let mut seen_release = None;
-    let mut ping_due = Instant::now();
-    let mut pinged: Arc<[String]> = Arc::default();
     loop {
         let joining = shared
             .lock()
@@ -433,26 +433,6 @@ fn poll_events(socket_dir: &std::path::Path, shared: &Mutex<Snapshot>, requests:
                 snapshot.set_account(events.auth);
             });
         }
-        let targets = shared
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .ping_targets
-            .clone();
-        // The feeds worker publishes first, so rows it adds are new targets here
-        // and are pinged on the next tick instead of a round later.
-        if targets != pinged {
-            ping_due = Instant::now();
-        }
-        if !targets.is_empty() && Instant::now() >= ping_due {
-            ping_due = Instant::now() + PING_INTERVAL;
-            pinged = targets.clone();
-            let pongs = runtime.block_on(bridge::ping_servers(socket_dir, &targets));
-            let pings = round_results(
-                &targets,
-                settle("ping", pongs, &mut false).unwrap_or_default(),
-            );
-            publish(shared, |snapshot| snapshot.pings = Some(pings));
-        }
     }
 }
 
@@ -501,24 +481,6 @@ fn poll_catalog(
             return;
         }
     }
-}
-
-/// One result per pinged address: a server that sent no pong reads offline, as
-/// vanilla's red offline icon shows it, never as still loading.
-fn round_results(targets: &[String], pongs: Vec<ServerPing>) -> Vec<ServerPing> {
-    let pongs: std::collections::HashMap<String, ServerPing> = pongs
-        .into_iter()
-        .map(|pong| (pong.address.clone(), pong))
-        .collect();
-    targets
-        .iter()
-        .map(|address| {
-            pongs.get(address).cloned().unwrap_or_else(|| ServerPing {
-                address: address.clone(),
-                ..ServerPing::default()
-            })
-        })
-        .collect()
 }
 
 /// A feed's value, or `None` after logging which feed failed; the core logs the
