@@ -26,6 +26,9 @@ const (
 	localChunkTransactions = 64
 )
 
+// serverKeyFile holds the private key that identifies a world's server to clients.
+const serverKeyFile = "server_identity_key.pem"
+
 const maxPlayers = 4 // one local player plus a reconnect overlapping its predecessor
 
 // settings are the per-world options the core passes on the command line.
@@ -209,7 +212,9 @@ func (s settings) worldDifficulty() (world.Difficulty, error) {
 func (s settings) userConfig() server.UserConfig {
 	uc := server.DefaultConfig()
 	uc.Network.Address = s.addr
-	uc.Network.Transport = []string{"raknet"}
+	// Kept with the world, so a client asks whether to trust the server only once.
+	uc.Network.NetherNet.KeyFile = filepath.Join(s.dir, serverKeyFile)
+	uc.Network.NetherNet.UDPPorts = "" // chosen by the system, so servers can run side by side
 	uc.Server.Name = s.name
 	uc.Server.AuthEnabled = false
 	uc.Server.DisableJoinQuitMessages = true

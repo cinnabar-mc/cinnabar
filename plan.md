@@ -1029,8 +1029,8 @@ invites and required-pack failures. Preserve transport/session identity.
 
 NetherNet:
 
-- If ICE fails while a signed-in addressed join sets up NetherNet, the join tries RakNet once at the
-  same address. Parity and live acceptance of this recovery are unverified.
+- NetherNet is the only transport. A server without HTTP signaling reads offline and cannot be joined,
+  and a gathering assigned `DEFAULT` (RakNet) is refused; retail's handling of `DEFAULT` is unverified.
 - Joins gather ICE candidates through the account's relay config STUN URL, as vanilla does. A
   refused relay request, or one past the unverified 10 s implementation bound, leaves the join on
   local candidates.

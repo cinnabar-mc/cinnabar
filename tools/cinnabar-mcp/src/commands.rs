@@ -1,7 +1,6 @@
 //! Tool arguments mapped onto control commands, with paths resolved against the checkout.
 
 use std::{
-    net::IpAddr,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -194,15 +193,4 @@ pub fn command(
         "record_stop" => (Command::RecordStop, RECORD_STOP_TIMEOUT),
         _ => return Err(format!("unknown tool `{name}`")),
     })
-}
-
-/// Whether `address` names this machine; remote joins need an explicit opt-in.
-pub fn is_loopback(address: &str) -> bool {
-    let host = match address.rsplit_once(':') {
-        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host,
-        _ => address,
-    };
-    let host = host.trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }

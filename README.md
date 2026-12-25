@@ -110,8 +110,7 @@ Vanilla behaviour is the default. Everything below is extra:
 
 ```text
 cinnabar (Rust, Bevy/wgpu)  ── local socket ──  bedrock-core (Go)
-                                                        ├─ RakNet ──── servers
-                                                        └─ NetherNet ─ Realms and friend worlds
+                                                        └─ NetherNet ─ servers, Realms and friend worlds
 ```
 
 The Rust client owns everything you see and play. The Go core owns Xbox sign-in, encryption and
@@ -124,8 +123,7 @@ Built on these libraries:
 | [protocolgen](https://github.com/cinnabar-mc/protocolgen) | Generates the Bedrock packet codec vendored in `crates/protocol/vendor`. |
 | [Axolotl Stack](https://github.com/axolotl-stack/axolotl-stack) | Jolyne (client session library), whose raw packet entries and spawn sequence `crates/protocol` adapts. MIT; see `THIRD_PARTY_NOTICES.md`. |
 | [gophertunnel](https://github.com/Sandertv/gophertunnel) | Bedrock login, encryption, resource packs and the packet relay. |
-| [go-raknet](https://github.com/Sandertv/go-raknet) | RakNet transport to servers, plus server-list pings. |
-| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for Realms and friend worlds. |
+| [go-nethernet](https://github.com/df-mc/go-nethernet) | WebRTC transport for servers, Realms and friend worlds. |
 | [go-xsapi](https://github.com/df-mc/go-xsapi) | Xbox Live identity, friends, presence and signaling. |
 | [go-playfab](https://github.com/df-mc/go-playfab) | PlayFab sign-in and the menu catalog (featured servers). |
 | [dragonfly](https://github.com/df-mc/dragonfly) | Checkout-only server and mod development tools in `tools/localserver`; player worlds use BDS. |

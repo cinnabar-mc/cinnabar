@@ -84,7 +84,7 @@ carrier's full-resolution cube faces (FOV 85°, 2°/s turn, 25±5° tilt follow 
 cube; the real values remain unresolved and need measurement).
 The Servers tab lists featured servers then gatherings with the vanilla info panel (description,
 news, screenshots, games; artwork up to 512 px, selected-row highlight,
-NetherNet or RakNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
+NetherNet player counts and ping icons with provisional 150/300 ms thresholds); Realms split
 owned/member with players and expiry. Every client-owned menu, including the main menu, play,
 settings, pause, connecting, death, profile and inbox, is drawn with our code-drawn OreUI design
 system (`docs/oreui.md`), also where vanilla defaults to JSON-UI. The home screen does not draw the

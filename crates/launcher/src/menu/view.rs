@@ -227,7 +227,7 @@ pub struct MenuFeeds {
     pub selected_saved: Option<usize>,
     /// The Realm the Realms tab's details show.
     pub selected_realm: Option<usize>,
-    /// RakNet pongs keyed by the address the row joins.
+    /// Server statuses keyed by the address the row joins.
     pub pings: HashMap<String, PingInfo>,
     pub home: MenuHome,
     /// The join the progress screen reports while connecting.
