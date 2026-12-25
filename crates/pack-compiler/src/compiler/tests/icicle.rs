@@ -176,7 +176,9 @@ fn find(
 }
 
 /// The ten authored shell quads of a downward-attached icicle, before state rotation.
-const SHELL_DOWN: [(u32, [[i16; 3]; 4], [[u16; 2]; 4]); 10] = [
+type ExpectedQuad = (u32, [[i16; 3]; 4], [[u16; 2]; 4]);
+
+const SHELL_DOWN: [ExpectedQuad; 10] = [
     (
         2 | (2 << 4),
         [[0, 256, 0], [0, 256, 256], [256, 256, 256], [256, 256, 0]],
@@ -230,7 +232,7 @@ const SHELL_DOWN: [(u32, [[i16; 3]; 4], [[u16; 2]; 4]); 10] = [
 ];
 
 /// The two authored crossed planes of a downward icicle, each drawn from both sides.
-const CROSS_DOWN: [(u32, [[i16; 3]; 4], [[u16; 2]; 4]); 2] = [
+const CROSS_DOWN: [ExpectedQuad; 2] = [
     (
         MODEL_QUAD_FLAG_TWO_SIDED,
         [[13, 0, 243], [13, 256, 243], [243, 256, 13], [243, 0, 13]],
