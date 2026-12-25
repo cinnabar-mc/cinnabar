@@ -1,4 +1,5 @@
 mod action_filter;
+mod environment_host;
 mod handlers;
 pub(crate) mod input_bindings;
 pub(super) mod input_host;
@@ -239,49 +240,6 @@ impl cinnabar::extension::hud::Host for State {
             return Ok(Err("label must be short plain text".into()));
         }
         self.pending = Some(text);
-        Ok(Ok(()))
-    }
-}
-
-impl cinnabar::extension::environment::Host for State {
-    /// Stages presentation weather under the same authority and budget as visual time.
-    fn set_weather_override(
-        &mut self,
-        value: Option<cinnabar::extension::environment::Weather>,
-    ) -> Result<Result<(), String>> {
-        self.environment.write()?;
-        if self.exclusive.environment {
-            return Ok(Err(self.exclusive.refuse()));
-        }
-        if !self.grants.environment {
-            return Ok(Err("environment capability denied".into()));
-        }
-        self.environment.pending_weather = Some(value);
-        Ok(Ok(()))
-    }
-
-    fn set_fullbright(&mut self, enabled: bool) -> Result<Result<(), String>> {
-        self.environment.write()?;
-        if !self.grants.fullbright {
-            return Ok(Err("fullbright capability denied".into()));
-        }
-        self.environment.pending_fullbright = Some(enabled);
-        Ok(Ok(()))
-    }
-
-    /// Stages a fixed visual clock only with explicit authority and a valid tick.
-    fn set_time_override(&mut self, ticks: Option<u32>) -> Result<Result<(), String>> {
-        self.environment.write()?;
-        if self.exclusive.environment {
-            return Ok(Err(self.exclusive.refuse()));
-        }
-        if !self.grants.environment {
-            return Ok(Err("environment capability denied".into()));
-        }
-        if ticks.is_some_and(|tick| tick >= mod_api::BEDROCK_DAY_TICKS) {
-            return Ok(Err("time override must be within one Bedrock day".into()));
-        }
-        self.environment.pending_time = Some(ticks);
         Ok(Ok(()))
     }
 }

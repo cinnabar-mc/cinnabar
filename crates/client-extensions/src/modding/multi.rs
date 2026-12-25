@@ -894,6 +894,8 @@ pub struct Merged {
     pub delta: Option<CameraDelta>,
     pub time_override: Option<u32>,
     pub weather_override: Option<[f32; 2]>,
+    /// Every mod's fog requests combined; any mod skipping a medium's fog skips it.
+    pub fog_suppression: mod_render::FogSuppression,
     pub attack_reach: Option<f32>,
     pub attack_pulse: bool,
     /// Any active mod requesting an ordinary crosshair mining hold.
@@ -956,6 +958,7 @@ impl Merged {
         self.view_tilt = self.view_tilt.or(host.camera_view_tilt());
         self.time_override = self.time_override.or(host.time_override());
         self.weather_override = self.weather_override.or(host.weather_override());
+        self.fog_suppression = self.fog_suppression.union(host.fog_suppression());
         self.commands.extend(host.take_commands());
         self.cues.extend(host.take_cues());
     }
