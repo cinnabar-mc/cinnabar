@@ -9,7 +9,7 @@ use launcher::menu::view::MenuLanCard;
 
 use super::{Snapshot, publish};
 
-/// How often the shown list is refreshed; LAN hosts answer every one to two seconds.
+/// How often the shown list is refreshed; the core asks LAN hosts to answer every two seconds.
 pub(super) const LAN_INTERVAL: Duration = Duration::from_secs(1);
 /// How long the worker sleeps while the tab is hidden before checking again.
 const HIDDEN_WAIT: Duration = Duration::from_secs(60);

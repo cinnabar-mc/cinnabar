@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/discovery"
@@ -16,15 +19,16 @@ import (
 
 // fakeLANWorlds lists one world and counts releases.
 type fakeLANWorlds struct {
-	world    minecraft.LANWorld
-	released int
+	world     minecraft.LANWorld
+	signaling nethernet.Signaling
+	released  int
 }
 
 func (f *fakeLANWorlds) Find(_ context.Context, id uint64) (minecraft.LANWorld, nethernet.Signaling, func(), error) {
 	if id != f.world.NetworkID {
 		return minecraft.LANWorld{}, nil, nil, errors.New("not listed")
 	}
-	return f.world, nil, func() { f.released++ }, nil
+	return f.world, f.signaling, func() { f.released++ }, nil
 }
 
 // A LAN world logs in online only when signed in and the host accepts it, else self-signed, and
@@ -149,6 +153,54 @@ func TestLANOnlineLoginFallsBackSelfSignedWhenAccountServicesFail(t *testing.T) 
 			})
 			if len(online) != tt.wantAttempts || !online[0] || (len(online) == 2 && online[1]) {
 				t.Fatalf("attempts online = %v, want %d attempts, online first", online, tt.wantAttempts)
+			}
+		})
+	}
+}
+
+// refusingLANSignaling counts join offers and refuses each one.
+type refusingLANSignaling struct {
+	*memorySignaling
+	offers atomic.Int32
+}
+
+func (s *refusingLANSignaling) Signal(_ context.Context, signal *nethernet.Signal) error {
+	if signal.Type == nethernet.SignalTypeOffer {
+		s.offers.Add(1)
+	}
+	return errors.New("stop after the offer")
+}
+
+// A LAN host that admits self-signed login gets one self-signed offer when account services fail or
+// hang, instead of the join waiting on them.
+func TestLANJoinWithoutAccountServices(t *testing.T) {
+	for name, service := range map[string]http.RoundTripper{
+		"failing": unavailableLocalAccountService{}, "hanging": hungAccountService{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			account := authcache.NewAccount(t.Context(), "", oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "unused"}), nil)
+			defer account.Close()
+			hub := &memorySignalHub{peers: map[string]*memorySignaling{}}
+			signaling := &refusingLANSignaling{memorySignaling: hub.peer("1")}
+			defer signaling.Close()
+			lan := &fakeLANWorlds{signaling: signaling, world: minecraft.LANWorld{NetworkID: 42, ServerData: discovery.ServerData{
+				AcceptsOnlineAuth: true, AcceptsSelfSignedAuth: true,
+			}}}
+			connections := newPreparedConnections("unused.invalid:19132", account, slog.New(slog.DiscardHandler))
+			defer connections.shutdown()
+			connections.httpClient = &http.Client{Transport: service}
+			connections.loopbackAccountWait = 50 * time.Millisecond
+			connections.resolveTarget = func(ctx context.Context) (*resolvedUpstreamTarget, error) {
+				return resolveLANTarget(ctx, "lan/42", lan, account, nil)
+			}
+			_, err := connections.connect(ctx, dialerTestDownstream{
+				protocol: minecraft.DefaultProtocol,
+				identity: login.IdentityData{DisplayName: "Local Player", Identity: "local-player"},
+			})
+			if err == nil || ctx.Err() != nil || signaling.offers.Load() != 1 || lan.released != 1 {
+				t.Fatalf("offers = %d, releases = %d, error = %v; want one self-signed offer and a release", signaling.offers.Load(), lan.released, err)
 			}
 		})
 	}

@@ -15,7 +15,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// localBDSLoginError identifies a failure at a server on this device, before any transfer.
+// localBDSLoginError identifies a failure at a server on this device or a LAN host, before any transfer.
 type localBDSLoginError struct {
 	err             error
 	beforeTransport bool
@@ -49,15 +49,15 @@ func (n *localBDSAuthNetwork) DialContextIdentityProvider(ctx context.Context, a
 	return n.localNetherNetNetwork.DialContextIdentityProvider(ctx, address, token, key, provider)
 }
 
-// loopbackAccountWait bounds account authentication for a same-device server, which can admit a
-// local identity when account services hang instead of failing.
+// loopbackAccountWait bounds account authentication for a same-device server or LAN host, which can
+// admit a local identity when account services hang instead of failing.
 const loopbackAccountWait = 10 * time.Second
 
-// errAccountWait ends a same-device login whose account authentication took too long.
-var errAccountWait = errors.New("proxy: account authentication timed out for a server on this device")
+// errAccountWait ends a same-device or LAN login whose account authentication took too long.
+var errAccountWait = errors.New("proxy: account authentication timed out for a server on this device or network")
 
-// accountLogin is one account login to a same-device server. Its state settles once: either the
-// login reaches the server or the wait for its authentication is abandoned.
+// accountLogin is one account login to a same-device server or LAN host. Its state settles once:
+// either the login reaches the server or the wait for its authentication is abandoned.
 type accountLogin struct {
 	minecraft.Network
 	state atomic.Uint32
@@ -83,7 +83,7 @@ func (l *accountLogin) abandon() bool {
 	return l.state.CompareAndSwap(accountAuthenticating, accountAbandoned)
 }
 
-// dialLoopbackAccount dials an addressed same-device server with the account. Its error records
+// dialLoopbackAccount dials an added same-device server or a LAN host with the account. Its error records
 // whether authentication failed, or outlasted wait, before the login reached the server.
 func dialLoopbackAccount(
 	ctx context.Context,

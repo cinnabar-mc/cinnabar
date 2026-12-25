@@ -504,14 +504,6 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 			}
 			network := withDiagnosticDialStages(ctx, connections.hopNetwork(target, address), attempt)
-			if lan, ok := network.(minecraft.NetherNet); ok && target.lanFallback && strings.EqualFold(address, target.address) {
-				observed := &lanAuthNetwork{NetherNet: lan}
-				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)
-				if err != nil {
-					err = &localBDSLoginError{err: err, beforeTransport: !observed.started.Load()}
-				}
-				return upstream, err
-			}
 			if local, ok := network.(localNetherNetNetwork); ok && target.keylessFallback && strings.EqualFold(address, target.address) {
 				observed := &localBDSAuthNetwork{localNetherNetNetwork: local}
 				upstream, err := dialMinecraftUpstream(ctx, observed, address, dial)
@@ -520,7 +512,7 @@ func newPreparedConnections(upstreamAddress string, account *authcache.Account, 
 				}
 				return upstream, err
 			}
-			if target.keylessFallback && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
+			if (target.keylessFallback || target.lanFallback) && attempt.TokenSource != nil && strings.EqualFold(address, target.address) {
 				return dialLoopbackAccount(ctx, withLoginClient(network, attempt), address, connections.loopbackAccountWait, login)
 			}
 			return dialMinecraftUpstream(ctx, network, address, dial)
