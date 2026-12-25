@@ -79,6 +79,7 @@ pub(super) struct ControllerWalk<'e, 'v, 'b, 'w, 'c> {
     pub(super) variables: &'v mut MolangVariables,
     pub(super) controllers: &'v mut Controllers<'c>,
     pub(super) clip_clocks: &'v super::clock::ClipClocks,
+    pub(super) skin: &'v skin::SkinClips,
     pub(super) clips: &'v mut Vec<WeightedClip>,
     pub(super) budget: &'b mut EvalBudget<'w>,
     pub(super) journal: &'v mut ControllerJournal,
@@ -170,6 +171,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
             .iter()
             .enumerate()
         {
+            let target = self.skin.target(animation);
             self.budget.charge_work()?;
             let weight = blend_weight(
                 &evaluator,
@@ -179,12 +181,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 self.budget,
             )?;
             if weight == 0.0 {
-                if self.replay
-                    && matches!(
-                        animation.target,
-                        EntityControllerAnimationTarget::Controller(_)
-                    )
-                {
+                if self.replay && matches!(target, EntityControllerAnimationTarget::Controller(_)) {
                     self.path[depth] = first + index;
                     self.journal.replay_inactive(
                         self.reference,
@@ -195,7 +192,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                 }
                 continue;
             }
-            match animation.target {
+            match target {
                 EntityControllerAnimationTarget::Clip(clip) => self.clips.push(WeightedClip {
                     clip: clip as usize,
                     weight,
@@ -243,7 +240,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
         let mut all = true;
         let mut any = false;
         for animation in state_animations(self.evaluator.assets, state)? {
-            let EntityControllerAnimationTarget::Clip(index) = animation.target else {
+            let EntityControllerAnimationTarget::Clip(index) = self.skin.target(animation) else {
                 continue;
             };
             let clip = self

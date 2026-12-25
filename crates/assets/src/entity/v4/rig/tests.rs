@@ -66,6 +66,7 @@ fn shared_controller_graph() -> CompiledEntityAssets {
     .map(|target| EntityControllerAnimation {
         target,
         weight: None,
+        alias: None,
     })
     .into();
     compiled
@@ -114,6 +115,7 @@ fn controller_graph_checks_the_height_of_cached_shared_subgraphs() {
     animations.push(EntityControllerAnimation {
         target: EntityControllerAnimationTarget::Clip(0),
         weight: None,
+        alias: None,
     });
     compiled.controller_animations = animations.into();
     assert!(validate_controller_nesting(&compiled).is_err());
@@ -139,6 +141,7 @@ fn dense_controller_graph_summarizes_each_leaf_once() {
             animations.push(EntityControllerAnimation {
                 target: EntityControllerAnimationTarget::Clip(0),
                 weight: None,
+                alias: None,
             });
         } else {
             state.animation_count = width as u16;
@@ -146,6 +149,7 @@ fn dense_controller_graph_summarizes_each_leaf_once() {
                 animations.push(EntityControllerAnimation {
                     target: EntityControllerAnimationTarget::Controller(next as u32),
                     weight: None,
+                    alias: None,
                 });
             }
         }

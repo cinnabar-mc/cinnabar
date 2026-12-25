@@ -105,6 +105,22 @@ pub fn skin_geometry_name(resource_patch: &str) -> Option<String> {
     geometry_name(resource_patch, "default")
 }
 
+/// The player animations a skin's resource patch replaces, as `(alias, animation)` pairs in
+/// alias order.
+#[must_use]
+pub fn skin_animations(resource_patch: &str) -> Vec<(Box<str>, Box<str>)> {
+    let patch: Value = serde_json::from_str(resource_patch).unwrap_or_default();
+    let mut animations: Vec<(Box<str>, Box<str>)> = patch
+        .get("animations")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(alias, animation)| Some((alias.as_str().into(), animation.as_str()?.into())))
+        .collect();
+    animations.sort_unstable();
+    animations
+}
+
 /// Reads one geometry alias from a serialized skin's patch.
 fn geometry_name(resource_patch: &str, key: &str) -> Option<String> {
     let patch: Value = serde_json::from_str(resource_patch).ok()?;

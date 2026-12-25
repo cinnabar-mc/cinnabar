@@ -226,6 +226,9 @@ fn is_default_blend<T: Default + PartialEq>(value: &T) -> bool {
 pub struct EntityControllerAnimation {
     pub target: EntityControllerAnimationTarget,
     pub weight: Option<u32>,
+    /// The state's own name for the target, kept on players because a worn skin can replace it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -922,6 +925,9 @@ fn validate_controller_state(
             }
         };
         if !target_valid
+            || animation.alias.is_some_and(|name| {
+                !molang_symbol_has_kind(compiled, name, &[MolangSymbolKind::Name])
+            })
             || animation
                 .weight
                 .is_some_and(|index| index as usize >= compiled.molang_expressions.len())

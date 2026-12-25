@@ -404,10 +404,12 @@ pub(super) fn swell_controller_fixture_with(
                 EntityControllerAnimation {
                     target: EntityControllerAnimationTarget::Clip(0),
                     weight: Some(0),
+                    alias: None,
                 },
                 EntityControllerAnimation {
                     target: EntityControllerAnimationTarget::Clip(0),
                     weight: Some(1),
+                    alias: None,
                 },
             ]
             .into();
