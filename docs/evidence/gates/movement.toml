@@ -485,6 +485,14 @@ summary = "The stick's dead zone, partial-deflection response and full-tilt rate
 closes_when = "A controller comparison passes."
 
 [[gap]]
+id = "movement-controller-touch-controls"
+kind = "defect"
+gate = "P3.4-INPUT-CAMERA"
+paths = ["app/src/platform_devices.rs", "crates/client-shell/src/menu/screen_focus.rs"]
+summary = "On Android and iOS the touch controls stay on screen while the player uses a controller, where vanilla switches to its controller mode; Android arbitrates only touch and keyboard and mouse, and iOS arbitrates nothing for them."
+closes_when = "Using a controller hides them and a gameplay touch brings them back on both."
+
+[[gap]]
 id = "movement-raw-mouse-reports"
 kind = "unmeasured"
 gate = "P3.4-INPUT-CAMERA"
