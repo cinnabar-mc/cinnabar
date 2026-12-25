@@ -34,7 +34,10 @@ use ui::{FONT_DESIGN_PIXEL_TEXELS, IconRef};
 use ui_engine::caret::TextSpot;
 use ui_engine::scroll::ScrollArea;
 use ui_engine::{
-    engine::{rect, screen::PaintError},
+    engine::{
+        rect,
+        screen::{PaintError, PaintFrame},
+    },
     text_metrics::TextMetrics,
 };
 
@@ -48,6 +51,11 @@ const MEASUREMENT_WIDTH_64: u32 = 65_536 * 64;
 
 /// A logical-pixel rect `[left, top, right, bottom]`.
 pub(super) type Bounds = [f32; 4];
+
+/// The scissor is absolute even though root bounds are relative to the safe area.
+fn window_clip([left, top, right, bottom]: Bounds) -> Result<UiRect, PaintError> {
+    rect(0.0, 0.0, right - left, bottom - top)
+}
 
 /// The installed sprite catalog addresses immutable texture pages.
 pub struct Originals {
@@ -65,6 +73,7 @@ pub(super) struct Canvas<'a> {
     pub(super) layouts: &'a mut TextLayoutCache,
     pub(super) font: &'a assets::RuntimeFontCatalog,
     pub(super) metrics: TextMetrics,
+    safe_area: ui::SafeArea,
     pub(super) solid_page: u16,
     pub(super) originals: Option<&'a Originals>,
     pub(super) artwork: Option<&'a HashMap<String, IconRef>>,
@@ -109,6 +118,26 @@ pub(super) struct Scroll {
 }
 
 impl<'a> Canvas<'a> {
+    /// Menu backdrops use the frame's insets even when accessibility scales the controls.
+    pub(super) fn for_frame(
+        screen: &super::OreUiScreen,
+        frame: &'a mut PaintFrame<'_>,
+        originals: Option<&'a Originals>,
+    ) -> Self {
+        let mut canvas = Self::new(
+            frame.nodes,
+            frame.next,
+            frame.layouts,
+            frame.font,
+            screen.accessibility_metrics(frame.metrics),
+            frame.solid_page,
+            originals,
+        );
+        canvas.safe_area = frame.safe_area;
+        canvas.seconds = frame.now;
+        canvas
+    }
+
     pub(super) fn new(
         nodes: &'a mut Vec<UiNode>,
         next: &'a mut u32,
@@ -125,6 +154,7 @@ impl<'a> Canvas<'a> {
             layouts,
             font,
             metrics,
+            safe_area: ui::SafeArea::ZERO,
             solid_page,
             originals,
             artwork: None,
@@ -151,6 +181,25 @@ impl<'a> Canvas<'a> {
             capture_focus: false,
             clip: None,
         }
+    }
+
+    /// Root backdrops cover the window. A nested one keeps its enclosing clip.
+    pub(super) fn over_window(
+        &mut self,
+        size: [f32; 2],
+        draw: impl FnOnce(&mut Self, Bounds) -> Result<(), PaintError>,
+    ) -> Result<(), PaintError> {
+        if self.clip.is_some() || self.safe_area == ui::SafeArea::ZERO {
+            return draw(self, [0.0, 0.0, size[0], size[1]]);
+        }
+        let bounds = self.safe_area.window_bounds(size);
+        let first = self.nodes.len();
+        draw(self, bounds)?;
+        let clip = window_clip(bounds)?;
+        for node in &mut self.nodes[first..] {
+            *node = node.clone().with_viewport_clip(clip);
+        }
+        Ok(())
     }
 
     /// Logical pixels for `value` rem.

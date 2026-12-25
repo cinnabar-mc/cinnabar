@@ -1,6 +1,6 @@
 use super::super::super::motion::{Surface, Tween};
 use super::{PaintError, transform_nodes};
-use ui::{UiNode, UiNodeId, UiVisual};
+use ui::{SafeArea, UiNode, UiNodeId, UiVisual};
 use ui_engine::engine::rect;
 
 const OVERLAY_SECONDS: f64 = 0.100;
@@ -111,11 +111,12 @@ impl Effects {
         next: &mut u32,
         seconds: &dyn Fn() -> f64,
         size: [f32; 2],
+        safe_area: SafeArea,
     ) -> Result<(), PaintError> {
         if !self.enabled {
             return Ok(());
         }
-        self.overlays(nodes, next, seconds, size)?;
+        self.overlays(nodes, next, seconds, safe_area.window_bounds(size))?;
         self.overlay_ids.clear();
         if self.dialogs.is_empty() {
             self.primed |= !nodes.is_empty();
@@ -161,8 +162,10 @@ impl Effects {
         nodes: &mut Vec<UiNode>,
         next: &mut u32,
         seconds: &dyn Fn() -> f64,
-        size: [f32; 2],
+        window: [f32; 4],
     ) -> Result<(), PaintError> {
+        let [left, top, right, bottom] = window;
+        let bounds = rect(left, top, right, bottom)?;
         // Read only when an overlay is drawn or fading.
         let time = std::cell::OnceCell::new();
         let seconds = || *time.get_or_init(seconds);
@@ -171,7 +174,6 @@ impl Effects {
             if !self.overlay_ids.contains(&node.id()) {
                 continue;
             }
-            let bounds = node.bounds();
             let UiVisual::Solid {
                 texture_page,
                 color,
@@ -182,10 +184,7 @@ impl Effects {
             if node.parent().is_some()
                 || color[..3] != [0; 3]
                 || color[3] == 255
-                || bounds.min().x() != 0.0
-                || bounds.min().y() != 0.0
-                || bounds.max().x() != size[0]
-                || bounds.max().y() != size[1]
+                || node.bounds() != bounds
             {
                 continue;
             }
@@ -208,15 +207,12 @@ impl Effects {
         for (index, overlay) in self.overlays.iter_mut().enumerate().skip(count) {
             let alpha = overlay.alpha.retarget(0.0, EXIT_SECONDS, seconds());
             if alpha > 0.0 {
-                let node = UiNode::new(
-                    UiNodeId::new(allocate(next, 1)?),
-                    None,
-                    rect(0.0, 0.0, size[0], size[1])?,
-                )
-                .with_visual(UiVisual::Solid {
-                    texture_page: overlay.page,
-                    color: [0, 0, 0, alpha.round() as u8],
-                });
+                let node = UiNode::new(UiNodeId::new(allocate(next, 1)?), None, bounds)
+                    .with_viewport_clip(super::super::window_clip(window)?)
+                    .with_visual(UiVisual::Solid {
+                        texture_page: overlay.page,
+                        color: [0, 0, 0, alpha.round() as u8],
+                    });
                 if index == 0 {
                     nodes.insert(0, node);
                 } else {

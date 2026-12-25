@@ -174,19 +174,10 @@ impl OreUiScreen {
             .originals
             .clone()
             .filter(|_| self.look == Look::Originals);
-        let mut editor = Canvas::new(
-            &mut *frame.nodes,
-            &mut *frame.next,
-            &mut *frame.layouts,
-            frame.font,
-            self.accessibility_metrics(frame.metrics),
-            frame.solid_page,
-            originals.as_deref(),
-        );
+        let mut editor = Canvas::for_frame(self, frame, originals.as_deref());
         editor.appearance = theme::Appearance::from_dark(self.dark_mode);
         editor.artwork = Some(artwork);
         editor.capture_focus = true;
-        editor.seconds = frame.now;
         editor.surface = paint.surface;
         editor.transitions = Some(&mut self.transitions);
         dressing_room::draw_overlay(&mut editor, view, size, paint.dressing_filter_anchor)?;
@@ -233,21 +224,12 @@ impl Screen for OreUiScreen {
             .filter(|_| self.look == Look::Originals);
         let offsets = scrolls.offsets().clone();
         let seconds = frame.now;
-        let mut canvas = Canvas::new(
-            &mut *frame.nodes,
-            &mut *frame.next,
-            &mut *frame.layouts,
-            frame.font,
-            self.accessibility_metrics(frame.metrics),
-            frame.solid_page,
-            originals.as_deref(),
-        );
+        let mut canvas = Canvas::for_frame(self, frame, originals.as_deref());
         self.dark_mode = view.settings_options.oreui_dark_mode();
         canvas.appearance = theme::Appearance::from_dark(self.dark_mode);
         canvas.offsets = offsets;
         canvas.artwork = Some(artwork);
         canvas.title_artwork = title_artwork;
-        canvas.seconds = seconds;
         canvas.slider_tracks = geometry.slider_tracks;
         canvas.focus_targets = geometry.focus_targets;
         canvas.focus_landmarks = geometry.focus_landmarks;
