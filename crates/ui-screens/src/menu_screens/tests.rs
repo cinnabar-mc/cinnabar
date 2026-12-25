@@ -432,6 +432,28 @@ fn antialiasing_slider_uses_device_sample_stops_and_numeric_labels() {
     assert_eq!(actual, expected);
 }
 
+/// Unlimited sits at the end of the slider, one step past the highest cap.
+#[test]
+fn max_framerate_slider_binds_the_top_cap_and_unlimited() {
+    use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE};
+    let option = SettingId::MaxFramerate.definition();
+    let position = |value: i32| f64::from(value - option.min) / f64::from(option.max - option.min);
+    let mut view = view(MenuScreen::Settings);
+    for (value, shown) in [
+        (MAX_FIXED_FRAME_RATE, MAX_FIXED_FRAME_RATE.to_string()),
+        (FRAME_RATE_UNLIMITED, "options.framerateLimit.max".into()),
+    ] {
+        Arc::make_mut(&mut view.settings_options).set(option.id.index(), value);
+        let mut actual = DataSource::default();
+        super::super::settings_controls::bind(&view, &mut actual, &str::to_owned);
+        let mut expected = actual.clone();
+        expected.set_global("#max_framerate", Scalar::Num(position(value)));
+        expected.set_global("#max_framerate_text_value", Scalar::Text(shown));
+        assert_eq!(actual, expected);
+    }
+    assert_eq!(position(FRAME_RATE_UNLIMITED), 1.0);
+}
+
 #[test]
 fn motion_blur_dropdown_binds_saved_presets_and_edits_the_registered_option() {
     use launcher::menu::settings_options::{

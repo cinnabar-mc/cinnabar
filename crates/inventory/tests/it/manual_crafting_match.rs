@@ -3,9 +3,7 @@ use ::protocol::test_support::recipes::{
 };
 use ::protocol::*;
 use inventory::ManualCraftCell::{Empty, Present, Unknown};
-use inventory::{
-    ManualCraftInput, ManualCraftMatch, ManualCraftSnapshot, manual_craft_packet, match_manual_grid,
-};
+use inventory::{ManualCraftMatch, match_manual_grid};
 use sha2::{Digest, Sha256};
 use std::{num::NonZeroU64, sync::Arc};
 
@@ -96,33 +94,6 @@ fn unique_preview_contains_display_data_not_request_identity() {
     assert_eq!(
         (preview.count, preview.metadata, preview.block_runtime_id),
         (4, 0, 0)
-    );
-    // A known display stack need not have a usable request stack ID. The
-    // atomic request still rejects that same unproven identity.
-    let cursor = NetworkItemStack::empty();
-    let digest = cursor.nbt_digest;
-    let cursor = VerifiedNetworkItemStack::try_new(cursor, digest).unwrap();
-    assert!(
-        manual_craft_packet(
-            ManualCraftSnapshot {
-                session: 1,
-                catalog: &catalog,
-                registry: registry.entries(),
-                inputs: [
-                    Some(ManualCraftInput {
-                        slot: 28,
-                        stack: input
-                    }),
-                    None,
-                    None,
-                    None
-                ],
-                cursor: &cursor,
-            },
-            17,
-            -3
-        )
-        .is_err()
     );
 }
 

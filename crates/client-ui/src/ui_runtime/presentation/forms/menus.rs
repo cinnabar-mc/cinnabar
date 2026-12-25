@@ -96,7 +96,12 @@ impl UiPresentationRuntime {
         let result = match drawn {
             Ok(Some(hits)) => Ok(hits),
             Err(error) if shown.out_of_game() => Err(error),
-            Ok(None) | Err(_) => {
+            undrawn => {
+                if let Err(error) = undrawn {
+                    self.screens
+                        .paint_failures
+                        .log(&format!("{:?} menu", shown.screen), &error);
+                }
                 let owned_dialog = has_native_dialog(shown.dialog);
                 let fallback = owned_dialog.then(|| {
                     let mut view = shown.clone();
@@ -364,9 +369,12 @@ impl UiPresentationRuntime {
                 &mut paint_frame,
             ) {
                 Ok(Some(frame)) => drawn = Some(frame),
-                Ok(None) | Err(_) => {
+                failed => {
                     nodes.truncate(rollback.0);
                     *next = rollback.1;
+                    self.screens
+                        .paint_failures
+                        .log_undrawn(layer.reference, failed.err());
                     return Ok(None);
                 }
             }
@@ -507,9 +515,12 @@ impl UiPresentationRuntime {
             };
             return Some(match drawn {
                 Ok(hits) => (hits, Vec::new()),
-                Err(_) => {
+                Err(error) => {
                     nodes.truncate(rollback.0);
                     *next = rollback.1;
+                    self.screens
+                        .paint_failures
+                        .log(&format!("{owner:?}"), &error);
                     (Vec::new(), Vec::new())
                 }
             });
@@ -528,9 +539,12 @@ impl UiPresentationRuntime {
             return Some(
                 match self.append_oreui_popup(view, &popup, nodes, next, metrics, [width, height]) {
                     Ok(hits) => (hits, Vec::new()),
-                    Err(_) => {
+                    Err(error) => {
                         nodes.truncate(rollback.0);
                         *next = rollback.1;
+                        self.screens
+                            .paint_failures
+                            .log(&format!("{owner:?}"), &error);
                         (Vec::new(), Vec::new())
                     }
                 },
@@ -584,9 +598,12 @@ impl UiPresentationRuntime {
         );
         let popup = match popup {
             Ok(Some(popup)) => popup,
-            _ => {
+            failed => {
                 nodes.truncate(rollback.0);
                 *next = rollback.1;
+                self.screens
+                    .paint_failures
+                    .log_undrawn(reference, failed.err());
                 self.menu.menu_scrolls.set_areas(Vec::new());
                 return Some((Vec::new(), Vec::new()));
             }
