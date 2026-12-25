@@ -494,9 +494,11 @@ fn vanilla_form_button_images_resolve() {
     let engine = presentation.engine.as_ref().unwrap();
     let remote = engine.textures.remote.clone();
     render(&mut presentation, &runtime, [1280, 720], 1.0);
-    test_time::wait_until(std::time::Duration::from_secs(5), || {
-        remote.state(&url) != ui_engine::sources::RemoteImage::Loading
-    });
+    test_time::eventually_within(
+        std::time::Duration::from_secs(5),
+        "the button image download to finish",
+        || remote.state(&url) != ui_engine::sources::RemoteImage::Loading,
+    );
     render(&mut presentation, &runtime, [1280, 720], 1.0);
     let (drawn, missing) = presentation.engine.as_ref().unwrap().drawn_sprites();
     eprintln!("drawn {drawn:?}, unresolved {missing:?}");

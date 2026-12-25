@@ -128,11 +128,11 @@ mod tests {
     };
 
     /// Waits for an asynchronous answer, with a deadline only to bound fixture failures.
+    #[track_caller]
     fn answer(shared: &Arc<Mutex<Snapshot>>) {
-        test_time::wait_until(Duration::from_secs(2), || {
+        test_time::eventually_within(Duration::from_secs(2), "the membership answer", || {
             shared.lock().unwrap().realm_membership.is_some()
         });
-        assert!(shared.lock().unwrap().realm_membership.is_some());
     }
 
     #[test]

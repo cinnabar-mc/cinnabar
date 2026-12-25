@@ -466,6 +466,17 @@ fn a_superseded_prepared_atlas_cannot_be_installed() {
     assert!(loader.take().is_none());
 }
 
+/// A hung worker must fail the test instead of leaving it to check stale artwork.
+#[test]
+#[should_panic(expected = "menu artwork request 1 never finished")]
+fn waiting_for_a_hung_worker_panics() {
+    let mut loader = ArtworkLoader::default();
+    let (_hung, results) = crossbeam_channel::unbounded();
+    loader.results = results;
+    loader.request(ArtworkSet::default());
+    loader.wait_within(std::time::Duration::ZERO);
+}
+
 // Artwork stays straight alpha, as the UI shader samples it.
 #[test]
 fn artwork_is_straight_alpha() {
