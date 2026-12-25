@@ -33,7 +33,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `players` | Player poses | Remote player rows in actor reads; `gameplay.read-frame` and `gameplay.read-camera`; per-actor presentation rows for players |
 | `entities` | Entities | Non-player actor rows in actor reads; per-actor presentation rows for other actors |
 | `hud` | HUD | HUD surfaces, nametag style and rules, annotation policy, actor tints, tooltip lines, chat actions |
-| `audio` | Sound filtering | Sound handlers, which observe and cancel local playback requests |
+| `audio` | Sound | Observe and cancel playback with `handle-sound` and request one-shot sounds with `gameplay.play-sound` |
 | `controls` | Controls | Key edges, reserved keys, text input, touch buttons, the panel, chat-action clicks |
 | `camera` | Camera rotation | Camera rotation, rigs, view tilt and scale, teleport handlers |
 | `interaction` | Attack reach | Bounded attack reach, held-attack press pulses and ordinary crosshair mining holds |
@@ -41,7 +41,6 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `movement` | Movement | Movement snapshots, jump pulses, movement intents and control modes |
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
 | `packet_delay` | Packet delay | Bounded post-login packet delay and the relayed-position read |
-| `audio` | Sound | Sound handlers that cancel playback requests; `gameplay.play-sound`, a bounded one-shot named sound |
 | `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |

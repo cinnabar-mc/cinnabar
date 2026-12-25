@@ -107,12 +107,16 @@ decodes are not offered again, and playing sounds are not stopped. Managed loops
 offer a new start when they need one, so a later call may admit a previously
 cancelled loop. Resource packs are observed after routing to their sound definitions.
 
-Playing a sound is a separate, one-shot request: `gameplay.play-sound` plays a named sound
-definition once, non-positionally, after the frame returns. It needs the same `audio` grant. A
-mod can ask for at most `MAX_SOUNDS_PER_FRAME` sounds per frame, at a volume up to
-`MAX_PLAYED_SOUND_VOLUME` and a pitch between `MIN_PLAYED_SOUND_PITCH` and
-`MAX_PLAYED_SOUND_PITCH` (see [limits](../reference/limits.md)). A name no sound definition has
-plays nothing. It cannot start loops, place a sound in the world or stop one.
+With the same grant, call [`gameplay.play-sound`](../reference/gameplay.md#play-sound)
+from `frame` for a one-shot sound without a world position. Only committed frames
+can play sounds. Requests from `init` and event callbacks expire without playback.
+Each attempt counts toward `MAX_SOUNDS_PER_FRAME`, even on error. Exceeding the
+limit traps the frame and discards its sounds. An unknown definition plays nothing.
+
+The client queues built-in cues first, then takes one request per mod per round
+up to [`TOTAL_SOUNDS_PER_FRAME`](../reference/limits.md). The first mod rotates
+with frame priority. Extra requests expire that frame. Sound handlers can cancel
+these requests like any other playback.
 
 ### Teleports
 

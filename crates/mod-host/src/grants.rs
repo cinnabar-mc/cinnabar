@@ -205,7 +205,7 @@ grants! {
     /// Allows retained local fullbright lighting, without altering server light data.
     #[permission("Fullbright", false)]
     pub fullbright: bool,
-    /// Allows sound handlers that cancel local sound playback requests, and bounded named sounds.
+    /// Allows observing and cancelling local sounds and requesting one-shot playback.
     #[permission("Sound", false)]
     pub audio: bool,
     /// Lets a trusted packet mod see and change every session packet, and add resource packs.

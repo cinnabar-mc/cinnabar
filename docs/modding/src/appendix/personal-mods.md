@@ -71,6 +71,7 @@ other grants with the [development switches](https://github.com/cinnabar-mc/cinn
 | Nearby terrain | [Terrain reference](terrain.md) |
 | Block search and fullbright | `terrain.find-blocks` drawn with world drawing; `environment.set-fullbright` |
 | Attack/use filtering | Opt-in `filter-actions` export through `mod_api::filtered_player_mod`; `controls` |
+| Sound playback and filtering | `audio` grants [`gameplay.play-sound`](../reference/gameplay.md#play-sound) for nonempty names using only `[a-z0-9._-]` and [`handle-sound`](../guides/presentation.md#sounds) for cancellation |
 | Remaining callback fuel | WIT `budget`; no grant: it reads only the running callback's own allowance |
 | Modules and features the server turns off | WIT `server-policy`; no grant: it reads only this mod's entries and the shared feature IDs |
 

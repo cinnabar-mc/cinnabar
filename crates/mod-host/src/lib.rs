@@ -129,7 +129,7 @@ pub struct InteractionOutput {
     pub block_mining_target: Option<GameplayVector3>,
 }
 
-/// A sound a mod asked to play once, committed with its frame and consumed once.
+/// A non-positional, one-shot sound committed with a mod frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModSound {
     /// A sound definition name, validated by the host.

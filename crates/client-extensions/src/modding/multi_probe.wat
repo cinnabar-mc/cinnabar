@@ -9,6 +9,8 @@
     (type $r (record (field "offset" $vector3) (field "roll" f32) (field "fov-delta" f32)))
     (export "camera-rig" (type $rig (eq $r)))
     (export "set-camera-rig" (func (param "rig" (option $rig)) (result (result (error string)))))
+    (export "play-sound" (func (param "name" string) (param "volume" f32) (param "pitch" f32)
+      (result (result (error string)))))
     (export "request-command" (func (param "command" string) (result (result (error string)))))))
   (import "$EVENTS" (instance $events
     (type $c (record (field "name" string) (field "values" (list f32))))
@@ -20,6 +22,7 @@
   (alias export $environment "set-time-override" (func $set-time))
   (alias export $gameplay "set-camera-rig" (func $set-rig))
   (alias export $gameplay "request-command" (func $request-command))
+  (alias export $gameplay "play-sound" (func $play-sound))
   (alias export $events "emit" (func $emit))
   (alias export $events "poll" (func $poll))
   (core module $memory-module
@@ -40,6 +43,7 @@
   (core func $lower-time (canon lower (func $set-time) (memory $memory) (realloc $realloc)))
   (core func $lower-rig (canon lower (func $set-rig) (memory $memory) (realloc $realloc)))
   (core func $lower-command (canon lower (func $request-command) (memory $memory) (realloc $realloc)))
+  (core func $lower-sound (canon lower (func $play-sound) (memory $memory) (realloc $realloc)))
   (core func $lower-emit (canon lower (func $emit) (memory $memory) (realloc $realloc)))
   (core func $lower-poll (canon lower (func $poll) (memory $memory) (realloc $realloc)))
   (core module $code
@@ -47,11 +51,15 @@
     (import "host" "time" (func $time (param i32 i32 i32)))
     (import "host" "rig" (func $rig (param i32 f32 f32 f32 f32 f32 i32)))
     (import "host" "command" (func $command (param i32 i32 i32)))
+    (import "host" "sound" (func $sound (param i32 i32 f32 f32 i32)))
     (import "host" "emit" (func $emit (param i32 i32 i32 i32 i32)))
     (import "host" "poll" (func $poll (param i32)))
     (import "host" "memory" (memory 1))
     (global $frames (mut i32) (i32.const 0))
-    (func (export "init"))
+    (func $play
+      i32.const 0 i32.const $LABEL_LENGTH f32.const 0.5 f32.const 1.25 i32.const 512 call $sound
+      i32.const 512 i32.load8_u if unreachable end)
+    (func (export "init") $INIT)
     (func (export "frame")
       global.get $frames i32.const 1 i32.add global.set $frames
       i32.const 0 i32.const $LABEL_LENGTH i32.const 512 call $label
@@ -69,6 +77,7 @@
     (export "time" (func $lower-time))
     (export "rig" (func $lower-rig))
     (export "command" (func $lower-command))
+    (export "sound" (func $lower-sound))
     (export "emit" (func $lower-emit))
     (export "poll" (func $lower-poll))
     (export "memory" (memory $memory)))

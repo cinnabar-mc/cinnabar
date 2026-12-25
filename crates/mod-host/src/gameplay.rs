@@ -13,7 +13,7 @@ use mod_api::{
     MAX_SOUND_NAME_BYTES, MAX_SOUNDS_PER_FRAME, MIN_PLAYED_SOUND_PITCH,
 };
 
-/// Retained movement output and rig, and per-frame command and cue output.
+/// Retained movement and camera state plus one frame's commands, cues and sounds.
 #[derive(Default)]
 pub(super) struct WorldState {
     /// Movement override from the last frame callback that completed in its frame.
@@ -31,11 +31,11 @@ pub(super) struct WorldState {
     pub rig: Option<GameplayCameraRig>,
     pub commands: Vec<String>,
     pub cues: Vec<ModCue>,
-    /// Sounds the last committed frame asked to play.
     pub sounds: Vec<ModSound>,
     /// Delivered before a callback and dropped after it.
     pub incoming: Vec<ModCue>,
     polls: u32,
+    sound_attempts: usize,
     pending_rig: Option<Option<GameplayCameraRig>>,
     pending_commands: Vec<String>,
     pending_cues: Vec<ModCue>,
@@ -61,6 +61,7 @@ impl WorldState {
             sounds: Vec::new(),
             incoming: self.incoming.clone(),
             polls: 0,
+            sound_attempts: 0,
             pending_rig: None,
             pending_commands: Vec::new(),
             pending_cues: Vec::new(),
@@ -82,6 +83,7 @@ impl WorldState {
             }
             self.pending_commands = transaction.pending_commands;
             self.pending_cues = transaction.pending_cues;
+            self.sound_attempts = transaction.sound_attempts;
             self.pending_sounds = transaction.pending_sounds;
         }
     }
@@ -95,6 +97,7 @@ impl WorldState {
         self.pending_control_modes = None;
         self.hold = false;
         self.polls = 0;
+        self.sound_attempts = 0;
         self.commands.clear();
         self.cues.clear();
         self.sounds.clear();
@@ -113,10 +116,10 @@ impl WorldState {
         }
     }
 
-    /// Keeps retained movement output through the next commit, for an `init` callback, which
-    /// cannot renew it.
-    pub(super) fn hold_movement(&mut self) {
+    /// Initialization, including fuel recovery, cannot renew movement or publish frame sounds.
+    pub(super) fn prepare_init_commit(&mut self) {
         self.hold = true;
+        self.pending_sounds.clear();
     }
 
     /// Releases retained movement output that the guest could not renew under `controls`,
@@ -182,21 +185,10 @@ fn command_allowed(command: &str, granted: &[String]) -> bool {
         && granted.iter().any(|granted| granted == name)
 }
 
-/// A sound definition name of the characters the game's sound definitions use, with a volume and
-/// pitch inside the bounds a mod may ask for.
-fn sound_valid(name: &str, volume: f32, pitch: f32) -> bool {
+/// Cue and sound names share an alphabet but have separate byte limits.
+fn valid_name(name: &str, max_bytes: usize) -> bool {
     !name.is_empty()
-        && name.len() <= MAX_SOUND_NAME_BYTES
-        && name.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
-        })
-        && (0.0..=MAX_PLAYED_SOUND_VOLUME).contains(&volume)
-        && (MIN_PLAYED_SOUND_PITCH..=MAX_PLAYED_SOUND_PITCH).contains(&pitch)
-}
-
-fn cue_name_valid(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_CUE_NAME_BYTES
+        && name.len() <= max_bytes
         && name.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
         })
@@ -226,7 +218,9 @@ impl cinnabar::extension::events::Host for State {
 }
 
 fn cue_valid(name: &str, values: &[f32]) -> bool {
-    cue_name_valid(name) && values.len() <= MAX_CUE_VALUES && values.iter().all(|v| v.is_finite())
+    valid_name(name, MAX_CUE_NAME_BYTES)
+        && values.len() <= MAX_CUE_VALUES
+        && values.iter().all(|v| v.is_finite())
 }
 
 /// Keeps only cues a guest could have emitted, up to the per-callback bound.
@@ -609,16 +603,20 @@ impl cinnabar::extension::gameplay::Host for State {
     }
 
     fn play_sound(&mut self, name: String, volume: f32, pitch: f32) -> Result<Result<(), String>> {
-        if self.world.pending_sounds.len() >= MAX_SOUNDS_PER_FRAME {
+        self.world.sound_attempts += 1;
+        if self.world.sound_attempts > MAX_SOUNDS_PER_FRAME {
             bail!("sound budget exhausted");
         }
         if !self.grants.audio {
             return Ok(Err("audio capability denied".into()));
         }
-        if !sound_valid(&name, volume, pitch) {
-            return Ok(Err(
-                "sound must be a definition name, with volume and pitch in range".into(),
-            ));
+        if !valid_name(&name, MAX_SOUND_NAME_BYTES) {
+            return Ok(Err("invalid sound definition name".into()));
+        }
+        if !(0.0..=MAX_PLAYED_SOUND_VOLUME).contains(&volume)
+            || !(MIN_PLAYED_SOUND_PITCH..=MAX_PLAYED_SOUND_PITCH).contains(&pitch)
+        {
+            return Ok(Err("sound volume or pitch out of range".into()));
         }
         self.world.pending_sounds.push(ModSound {
             name,

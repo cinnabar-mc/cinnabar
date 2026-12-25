@@ -394,6 +394,33 @@ impl ModHosts {
             .unwrap_or(0)
     }
 
+    /// Drains committed playback in rounds, starting at the rotating frame priority.
+    /// Excess requests expire here so a second drain cannot replay them.
+    pub fn take_sounds(&mut self) -> impl Iterator<Item = mod_host::ModSound> {
+        let mut rounds = [const { Vec::new() }; mod_api::MAX_SOUNDS_PER_FRAME];
+        let first = self.frame_priority();
+        let (earlier, later) = self.hosts.split_at_mut(first);
+        for host in later.iter_mut().chain(earlier).filter(|h| h.is_active()) {
+            for (round, sound) in rounds.iter_mut().zip(host.take_sounds()) {
+                if round.len() < mod_api::TOTAL_SOUNDS_PER_FRAME {
+                    round.push(sound);
+                }
+            }
+        }
+        rounds
+            .into_iter()
+            .flatten()
+            .take(mod_api::TOTAL_SOUNDS_PER_FRAME)
+    }
+
+    /// Preserves the next mod's turn across changes in load order.
+    fn frame_priority(&self) -> usize {
+        self.hosts
+            .iter()
+            .position(|host| Some(host.frame_owner()) == self.next_frame_priority)
+            .unwrap_or(0)
+    }
+
     /// Offers each sound to every sound handler in load order, sound by sound, and returns
     /// whether each still plays. Cancellation is sticky. A failing handler is quarantined and
     /// leaves the sound as it received it; handlers are skipped once this audio frame's
@@ -714,9 +741,7 @@ pub fn run_frame_callbacks(
     let (snapshot, movement) = if active { world(&union) } else { (None, None) };
     let owner = runtime.panel_owner();
     let chat_owner = runtime.chat_action_owner();
-    let priority = (0..runtime.host_count())
-        .find(|&index| Some(runtime.host(index).frame_owner()) == runtime.next_frame_priority)
-        .unwrap_or(0);
+    let priority = runtime.frame_priority();
     let first = (0..runtime.host_count())
         .map(|offset| (priority + offset) % runtime.host_count())
         .find(|&index| runtime.host(index).is_active() && !runtime.host(index).is_recovering())
@@ -848,8 +873,6 @@ pub struct Merged {
     pub control_modes: Option<GameplayControlModes>,
     pub commands: Vec<String>,
     pub cues: Vec<ModCue>,
-    /// Sounds every mod asked to play this frame, in load order.
-    pub sounds: Vec<mod_host::ModSound>,
 }
 
 impl Merged {
@@ -900,7 +923,6 @@ impl Merged {
         self.weather_override = self.weather_override.or(host.weather_override());
         self.commands.extend(host.take_commands());
         self.cues.extend(host.take_cues());
-        self.sounds.extend(host.take_sounds());
     }
 }
 

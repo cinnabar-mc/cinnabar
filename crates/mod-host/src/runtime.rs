@@ -765,6 +765,7 @@ impl Instance {
         std::mem::take(&mut self.store.data_mut().world.cues)
     }
 
+    /// Leaves staged requests private until the frame commits.
     pub(super) fn take_sounds(&mut self) -> Vec<crate::ModSound> {
         std::mem::take(&mut self.store.data_mut().world.sounds)
     }
