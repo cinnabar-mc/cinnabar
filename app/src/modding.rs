@@ -459,9 +459,10 @@ fn install(app: &mut App, mut hosts: Vec<ModHost>) {
     };
     app.init_resource::<client_presentation::actor_publication::ActorPresentationStyle>();
     app.insert_resource(VisualTimeOverride(host.time_override()));
-    app.insert_resource(crate::environment::VisualWeatherOverride(
-        host.weather_override(),
-    ));
+    app.insert_resource(crate::environment::ModEnvironment {
+        weather: host.weather_override(),
+        fog: host.fog_suppression(),
+    });
     let mut runtime = ModRuntime::new(host, metadata);
     for (host, metadata) in hosts {
         runtime.push_host(host, metadata);

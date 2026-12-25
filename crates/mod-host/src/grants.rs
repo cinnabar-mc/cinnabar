@@ -127,7 +127,7 @@ grants! {
     /// Allows reading the local wall-clock time and UTC offset.
     #[permission("Clock", false)]
     pub clock: bool,
-    /// Allows this instance to replace visual time and local menu branding.
+    /// Allows this instance to replace visual time, weather, fog and local menu branding.
     #[permission("Environment", false)]
     pub environment: bool,
     /// Allows current-frame remote player and camera pose reads with independent user consent.
