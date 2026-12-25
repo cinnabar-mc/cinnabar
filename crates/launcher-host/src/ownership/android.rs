@@ -112,6 +112,7 @@ pub(crate) fn with_context<T>(
     // SAFETY: android-activity publishes the process's live VM and Application here.
     let vm = unsafe { JavaVM::from_raw(context.vm().cast())? };
     let mut env = vm.attach_current_thread()?;
+    // SAFETY: As above, the Application is a live global reference.
     let application = unsafe { JObject::from_raw(context.context().cast()) };
     clearing(&mut *env, |env| probe(env, &application))
 }

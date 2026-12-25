@@ -121,7 +121,7 @@ pub struct Profile {
 }
 
 /// The start screen's service data: messaging surfaces, inbox counts,
-/// treatments, the pending Realms invite count, live events and the persona head.
+/// treatments, the pending Realms invite count and the persona head.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Home {
     #[serde(default)]
@@ -132,8 +132,6 @@ pub struct Home {
     pub treatments: Vec<String>,
     #[serde(default)]
     pub realm_invites: u32,
-    #[serde(default)]
-    pub live_events: Vec<LiveEvent>,
     #[serde(default)]
     pub persona_head: Artwork,
 }
@@ -216,40 +214,13 @@ pub struct Inbox {
     pub unread: u32,
 }
 
-/// A live gathering with its active segment's start-screen UI.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
-pub struct LiveEvent {
-    #[serde(default)]
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub start_unix: i64,
-    #[serde(default)]
-    pub end_unix: i64,
-    #[serde(default)]
-    pub route_to_servers: bool,
-    #[serde(default)]
-    pub address: String,
-    #[serde(default)]
-    pub button_text: String,
-    #[serde(default)]
-    pub caption_text: String,
-    #[serde(default)]
-    pub caption_countdown: bool,
-    #[serde(default)]
-    pub badge: Artwork,
-    #[serde(default)]
-    pub event_image: Artwork,
-}
-
 #[derive(Deserialize)]
 struct HomeBody {
     #[serde(default)]
     home: Home,
 }
 
-/// One server's RakNet pong; `online` is false when it did not answer.
+/// One server's status; `online` is false when it did not answer.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 pub struct ServerPing {
     #[serde(default)]
@@ -612,10 +583,10 @@ mod tests {
             encoded,
             serde_json::json!({"jsonrpc":"2.0","id":1,"method":"connect.v1","params":{"kind":"realm","value":"42"}})
         );
-        let raknet = serde_json::to_value(ConnectTarget::RakNet("a:1".into()));
+        let server = serde_json::to_value(ConnectTarget::Server("a:1".into()));
         assert_eq!(
-            raknet.expect("encode"),
-            serde_json::json!({"kind":"raknet","value":"a:1"})
+            server.expect("encode"),
+            serde_json::json!({"kind":"server","value":"a:1"})
         );
         let friend = serde_json::to_value(ConnectTarget::Friend("9".into()));
         assert_eq!(
@@ -809,11 +780,10 @@ mod tests {
             "messages":[{"id":"m","surface":"PlayButton","template":"t",
               "images":[{"id":"tile","url":"https://a.test/t.png","path":"/art/t.img"}]}],
             "inbox":{"total":3,"unread":2,"categories":[]},"realm_invites":1,
-            "live_events":[{"id":"g","caption_countdown":true}],"extra":1}}}"#;
+            "extra":1}}}"#;
         let body: HomeBody = parse_response(reply).expect("home");
         assert_eq!(body.home.messages[0].images[0].path, "/art/t.img");
         assert_eq!(body.home.inbox.unread, 2);
-        assert!(body.home.live_events[0].caption_countdown);
         let event = MessageEvent {
             event_type: "Impression".into(),
             instance_id: "i".into(),

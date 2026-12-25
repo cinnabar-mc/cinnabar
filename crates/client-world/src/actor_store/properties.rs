@@ -127,13 +127,14 @@ fn parse(data: &[u8]) -> Option<(Arc<str>, Vec<PropertyDefinition>)> {
 impl ActorStore {
     pub(crate) fn seed_property_defaults(&mut self, types: &[(Arc<str>, Vec<PropertyDefault>)]) {
         for (entity_type, defaults) in types {
-            self.property_registry
+            self.facts
+                .property_registry
                 .seed(Arc::clone(entity_type), defaults);
         }
     }
 
     pub(crate) fn apply_property_sync(&mut self, event: &ActorPropertySyncEvent) -> bool {
-        self.property_registry.apply(event)
+        self.facts.property_registry.apply(event)
     }
 }
 

@@ -240,7 +240,7 @@ fn scripted_pose_survives_late_actor_camera_effects() {
         cameras: Query<&mut Transform, With<FlyCamera>>,
     ) {
         actor_effects::apply_actor_damage_camera_rotation(
-            settings, hand, shake, None, server, None, 0.0, 0.0, cameras,
+            settings, hand, shake, None, None, server, None, 0.0, 0.0, cameras,
         );
     }
 

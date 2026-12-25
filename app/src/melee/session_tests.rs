@@ -1,6 +1,6 @@
 //! The session FIFO must admit attack packets before their associated movement tick.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use gameplay::melee::{
     ActorHit, Crosshair, MeleeRuntime, PressContext, SwingTracker, resolve_and_send,
@@ -23,7 +23,9 @@ fn press(input_mode: PlayerInputMode) -> PressContext {
                 .unwrap(),
         }),
         swing_duration: 6,
+        creative: false,
         item_attack: None,
+        attack_cooldown: None,
         now_millis: 1_000,
     }
 }
@@ -50,6 +52,7 @@ fn standalone_attack_packets_precede_their_tick_player_auth_input() {
         (
             ZOMBIE,
             vec![
+                "AnimatePacket",
                 "InventoryTransactionPacket",
                 "AnimatePacket",
                 "PlayerAuthInputPacket",
@@ -98,14 +101,14 @@ fn standalone_attack_packets_precede_their_tick_player_auth_input() {
 
 #[test]
 fn a_full_queue_rolls_back_the_press_and_the_swing_together() {
-    use client_session::BatchSendError;
+    use protocol::BatchSendError;
     let (network, _open) = NetworkHandle::<PackApplication>::with_command_capacity(1);
     let mut runtime = MeleeRuntime::default();
     let mut swings = SwingTracker::default();
     runtime.observe_input(true, true);
     let press = press(PlayerInputMode::Mouse);
     let missed = resolve_and_send(&mut runtime, &mut swings, ZOMBIE, &press, 1, |packets| {
-        assert_eq!(packets.len(), 2);
+        assert_eq!(packets.len(), 3);
         network.send_inventory_packets(packets)
     });
     assert!(!missed);
@@ -123,7 +126,11 @@ fn a_full_queue_rolls_back_the_press_and_the_swing_together() {
     });
     assert_eq!(
         kinds(&sent),
-        ["InventoryTransactionPacket", "AnimatePacket"]
+        [
+            "AnimatePacket",
+            "InventoryTransactionPacket",
+            "AnimatePacket"
+        ]
     );
 }
 
@@ -177,14 +184,18 @@ fn catchup_attacks_and_misses_precede_the_first_input_with_its_previous_pose() {
             })
             .unwrap();
             assert_eq!(
-                protocol::encode(&packets[0]).unwrap(),
+                protocol::encode(&packets[1]).unwrap(),
                 protocol::encode(&expected).unwrap()
             );
             assert_eq!(
-                kinds(&packets[..2]),
-                ["InventoryTransactionPacket", "AnimatePacket"]
+                kinds(&packets[..3]),
+                [
+                    "AnimatePacket",
+                    "InventoryTransactionPacket",
+                    "AnimatePacket"
+                ]
             );
-            2
+            3
         } else {
             assert_eq!(kinds(&packets[..1]), ["AnimatePacket"]);
             1
@@ -259,6 +270,7 @@ fn frame_attacks_follow_completed_inputs_and_precede_the_next_tick_and_swing() {
             vec![
                 "PlayerAuthInputPacket",
                 "PlayerAuthInputPacket",
+                "AnimatePacket",
                 "InventoryTransactionPacket",
                 "AnimatePacket",
                 "PlayerAuthInputPacket",
@@ -291,7 +303,7 @@ fn frame_attacks_follow_completed_inputs_and_precede_the_next_tick_and_swing() {
             })
             .unwrap();
             assert_eq!(
-                protocol::encode(&packets[2]).unwrap(),
+                protocol::encode(&packets[3]).unwrap(),
                 protocol::encode(&expected).unwrap()
             );
         }

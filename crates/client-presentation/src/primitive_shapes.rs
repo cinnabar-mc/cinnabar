@@ -54,6 +54,7 @@ impl PrimitiveShapePublisher {
                 .authority()
                 .actor_by_unique_id(id)?
                 .interpolated_position(partial_tick)
+                .map(client_world::Presented::into_inner)
         });
     }
 }

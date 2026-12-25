@@ -3,11 +3,11 @@ use bevy::prelude::Resource;
 use chunk_pipeline::WorldStream;
 use client_ui::ui_runtime::UiRuntime;
 use client_world::LocalItemUse;
-use gameplay::item_use::AirUse;
+use gameplay::item_use::{
+    AirUse,
+    selection::{self, selected_air_use_with_projectile},
+};
 use inventory::{crossbow_animation_frame, held_animation_frame};
-use selection::selected_air_use_with_projectile;
-
-pub mod selection;
 
 /// Bevy resource adapter for the gameplay item_use owner.
 #[derive(Resource, Debug, Default, Clone)]
@@ -44,53 +44,6 @@ impl ItemUseRuntime {
         self.0.is_using()
     }
 
-    /// Whether an item in use makes the attack and use buttons do nothing now, as vanilla's
-    /// build action handler returns before any attack, block use or actor use while the player
-    /// uses an item. Derived from current state at each
-    /// admission point: the veto holds only while the selected slot still holds the item the
-    /// use started with, so any slot change, local or server-driven, ends it at once. A held
-    /// charged item, fishing rod or brush never vetoes, matching vanilla's exceptions; a
-    /// crossbow's charge is the locally predicted one when a prediction covers the stack.
-    pub fn vetoes_build_action(
-        &self,
-        player_runtime: &client_state::PlayerRuntime,
-        ui: &UiRuntime,
-        stream: Option<&WorldStream>,
-    ) -> bool {
-        let Some(active) = self.0.active_selection() else {
-            return false;
-        };
-        let Some(selected) = player_runtime
-            .inventory
-            .selected_backing_stack_snapshot(player_runtime.facts.player_game_mode())
-        else {
-            return false;
-        };
-        let inventory::PlayerInventorySlot::Present(stack) = selected.state else {
-            return false;
-        };
-        if selected.slot != active.slot || stack.network_id != active.item.network_id() {
-            return false;
-        }
-        let item = stream.and_then(|stream| stream.authority().canonical_item_stack(stack));
-        // A predicted crossbow charge or discharge wins over the server's stack, read against
-        // the same backing stack air use reads.
-        let charged = self.selected_projectile(player_runtime, ui).map_or_else(
-            || {
-                item.as_ref()
-                    .is_some_and(|item| item.charged_projectile.is_some())
-            },
-            |projectile| projectile.is_some(),
-        );
-        let exempt = item.as_ref().is_some_and(|item| {
-            matches!(
-                item.identifier.as_deref(),
-                Some(assets::facts::FISHING_ROD_IDENTIFIER | assets::facts::BRUSH_IDENTIFIER)
-            )
-        });
-        !charged && !exempt
-    }
-
     /// Native attachables read remaining ticks, not the actor animation's elapsed seconds.
     pub fn render_input(
         &self,
@@ -103,10 +56,9 @@ impl ItemUseRuntime {
         let max_use_ticks = self.active_timing().map_or_else(
             // A crossbow's maximum use duration remains its charge duration
             // when loaded; Instant describes the next action, not that query.
-            || match player_runtime
-                .selected_stack()
-                .and_then(|stack| selection::air_use_for_stack(stack, stream, Some(None)))
-            {
+            || match player_runtime.selected_stack().and_then(|stack| {
+                selection::air_use_for_stack(stack, stream.authority(), Some(None))
+            }) {
                 Some(AirUse::Hold { max_ticks, .. }) => max_ticks,
                 _ => 0,
             },
@@ -115,16 +67,14 @@ impl ItemUseRuntime {
         let use_elapsed_ticks = self.active_timing().map(|(started_tick, max_ticks)| {
             tick.saturating_sub(started_tick).min(u64::from(max_ticks)) as u32
         });
-        let selected = player_runtime
-            .selected_stack()
-            .and_then(|stack| stream.authority().canonical_item_stack(stack));
         let projectile = player_runtime
             .selected_hotbar_slot()
             .and_then(|slot| self.slot_projectile(player_runtime, ui, slot))
             .unwrap_or_else(|| {
-                selected
-                    .as_ref()
-                    .filter(|item| item.charged_projectile.is_some())
+                player_runtime
+                    .selected_stack()
+                    .filter(|stack| protocol::item_charged_projectile(&stack.extra_data).is_some())
+                    .and_then(|stack| stream.authority().canonical_item_stack(stack))
                     .map(|item| item.charged_projectile_role)
             });
         let charged = projectile.is_some();
@@ -168,7 +118,6 @@ impl ItemUseRuntime {
         tick: u64,
     ) -> Option<u32> {
         let stack = ui.inventory_ledger(player_runtime).displayed_stack(slot)?;
-        let canonical = stream.authority().canonical_item_stack(stack)?;
         if stream
             .authority()
             .item_use_profile(stack.network_id)
@@ -177,6 +126,7 @@ impl ItemUseRuntime {
         {
             return None;
         }
+        let canonical = stream.authority().canonical_item_stack(stack)?;
         if player_runtime.selected_hotbar_slot() == Some(slot) {
             return Some(
                 self.render_input(player_runtime, stream, ui, tick, 0.0)
@@ -200,37 +150,28 @@ impl ItemUseRuntime {
         &self,
         player_runtime: &client_state::PlayerRuntime,
         stream: &WorldStream,
-        ui: &UiRuntime,
     ) -> LocalItemUse {
         if self.is_using() {
             return LocalItemUse::Using;
         }
         match selected_air_use_with_projectile(
             player_runtime,
-            stream,
-            self.selected_projectile(player_runtime, ui),
+            stream.authority(),
+            self.selected_projectile(player_runtime),
         ) {
             Some(AirUse::Hold { .. } | AirUse::Instant { .. }) => LocalItemUse::Idle,
             // A brush's use starts and ends locally, so its idle state is predicted too.
-            _ if selection::selected_brush(player_runtime, stream) => LocalItemUse::Idle,
-            Some(AirUse::Swing | AirUse::Throw { .. } | AirUse::GlideRocket) | None => {
-                LocalItemUse::Unpredicted
+            _ if selection::selected_brush(player_runtime, stream.authority()) => {
+                LocalItemUse::Idle
             }
+            Some(
+                AirUse::Swing
+                | AirUse::Throw { .. }
+                | AirUse::GlideRocket
+                | AirUse::ServerRepeat { .. },
+            )
+            | None => LocalItemUse::Unpredicted,
         }
-    }
-    /// Resolves a charge prediction against the currently selected authoritative stack.
-    pub fn selected_projectile(
-        &self,
-        player_runtime: &client_state::PlayerRuntime,
-        ui: &UiRuntime,
-    ) -> Option<Option<assets::item_use::ItemProjectileRole>> {
-        let slot = player_runtime.selected_hotbar_slot()?;
-        self.predicted_projectile(
-            slot,
-            ui.inventory_ledger(player_runtime)
-                .authoritative_slot_revision(slot)?,
-            player_runtime.selected_backing_stack()?,
-        )
     }
     /// Resolves a charge prediction against an authoritative inventory slot.
     fn slot_projectile(

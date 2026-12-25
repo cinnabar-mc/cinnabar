@@ -74,8 +74,24 @@ impl Frames {
         }
     }
 
-    /// One rendered frame advancing `millis` with an optional admitted swing.
+    /// One rendered frame advancing `millis` whose optional swing only final preparation sees.
     fn frame(&mut self, millis: u64, swing: Option<actor_animation::LocalSwingProgress>) {
+        self.ready(millis, None);
+        self.finish(swing);
+    }
+
+    /// One rendered frame of a physics-owned swing, which readiness sees only when `early`.
+    fn swing_frame(&mut self, millis: u64, swing: super::super::LocalSwingFrame, early: bool) {
+        self.stream
+            .set_local_motion_authority(Some(swing.authority));
+        self.ready(millis, early.then(|| swing.clone()));
+        self.stream
+            .sync_local_swing_motion(swing.authority, swing.motion);
+        self.finish(Some(swing.progress));
+    }
+
+    /// Advances the actors by `millis` and readies the hand.
+    fn ready(&mut self, millis: u64, swing: Option<super::super::LocalSwingFrame>) {
         self.world
             .resource_mut::<Time<Real>>()
             .advance_by(std::time::Duration::from_millis(millis));
@@ -95,7 +111,7 @@ impl Frames {
                 predicted_eye: Some([0.0, 65.62, 0.0]),
                 predicted_feet: Some([0.0, 64.0, 0.0]),
                 local_equipment: (self.input.clone()).into(),
-                swing_progress: None,
+                swing_progress: swing,
                 renders_game: true,
                 hide_hand: false,
                 remote_emotes: Vec::new(),
@@ -106,6 +122,11 @@ impl Frames {
             |_, _| (None, None),
             self.params.get_mut(&mut self.world).unwrap(),
         );
+    }
+
+    /// Runs final preparation and publishes the hand.
+    fn finish(&mut self, swing: Option<actor_animation::LocalSwingProgress>) {
+        let mut prepared_artwork = None;
         super::super::prepare_actor_render_frame(
             super::super::ActorWorld {
                 stream: Some(&mut self.stream),
@@ -187,6 +208,48 @@ fn idle_empty_hand_reuses_its_source_across_frames() {
             .collect::<Vec<_>>()
     };
     assert_eq!(instance(frames.published()), instance(first));
+}
+
+/// Switching the combat profile between actor ticks replaces the kept hand on the next frame:
+/// the modern arm leaves the 1.12 camera stack, and switching back restores it.
+#[test]
+fn a_live_combat_profile_switch_replaces_the_kept_hand() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    let mut frames = Frames::new(None);
+    let placement = |frames: &Frames| {
+        let instances = frames.published();
+        instances
+            .iter()
+            .map(|instance| instance.world_from_actor)
+            .collect::<Vec<_>>()
+    };
+    let select = |frames: &mut Frames, generation, visuals| {
+        let mut user = ui::UserSettings::default();
+        user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+        user.video.combat_visuals = visuals;
+        frames
+            .world
+            .resource_mut::<crate::camera::CameraSettingsAuthority>()
+            .replace(generation, &user)
+            .unwrap();
+    };
+    frames.frame(7, None);
+    frames.frame(3, None);
+    let legacy = placement(&frames);
+    let tick = frames
+        .stream
+        .authority()
+        .actor_rig(1)
+        .unwrap()
+        .completed_tick;
+    select(&mut frames, 2, Modern);
+    frames.frame(3, None);
+    assert_ne!(placement(&frames), legacy);
+    select(&mut frames, 3, Legacy112);
+    frames.frame(3, None);
+    assert_eq!(placement(&frames), legacy);
+    let rig = frames.stream.authority().actor_rig(1).unwrap();
+    assert_eq!(rig.completed_tick, tick, "no actor tick separates them");
 }
 
 /// While the arm swings across ticks its phases move with the frame fraction, so no source is
@@ -416,4 +479,126 @@ fn artwork_edited_in_place_is_republished() {
             .is_some_and(|frame| frame.item_atlases[2].is_some()),
         "republishing restores the map background"
     );
+}
+
+/// A physics fraction may reach only final preparation. While the swing is still, the ready
+/// source is drawn unchanged, so the frame poses the body once and an item placed by the
+/// camera not at all.
+#[test]
+fn a_late_physics_fraction_does_not_sample_a_second_pose() {
+    for (main, poses) in [("minecraft:shield", 1), ("minecraft:diamond_sword", 0)] {
+        let mut frames = Frames::new(Some(main));
+        let still = |fraction| {
+            Some(actor_animation::LocalSwingProgress {
+                bedrock: [0.0; 2],
+                java: [0.0; 2],
+                frame_alpha: Some(fraction),
+            })
+        };
+        let sampled = |frames: &Frames| {
+            frames
+                .world
+                .resource::<super::super::ActorFrameState>()
+                .java_hand
+                .native_pose
+                .pose_samples
+        };
+        frames.frame(7, still(0.1));
+        frames.frame(3, still(0.2));
+        for fraction in [0.4, 0.6, 0.8] {
+            let before = sampled(&frames);
+            frames.frame(3, still(fraction));
+            assert_eq!(sampled(&frames) - before, poses, "{main} at {fraction}");
+            assert!(frames.drawn(), "{main} at {fraction}");
+        }
+    }
+}
+
+/// A moving swing that readiness already sees is sampled once per frame, within a tick and
+/// across ticks, and draws exactly what sampling it again in final preparation draws.
+#[test]
+fn a_swinging_hand_is_sampled_once_and_draws_the_same() {
+    use render_api::CombatVisuals::{Legacy112, Modern};
+    // The 1.12 bare arm rests its bones, so it samples only its visibility.
+    for (main, visuals, posed) in [
+        (None, Modern, true),
+        (None, Legacy112, false),
+        (Some("minecraft:bow"), Legacy112, true),
+        (Some("minecraft:shield"), Legacy112, true),
+        (Some(assets::facts::FILLED_MAP_IDENTIFIER), Legacy112, true),
+    ] {
+        let [mut early, mut late] = [(); 2].map(|()| {
+            let mut frames = Frames::new(main);
+            let mut user = ui::UserSettings::default();
+            user.gameplay.default_perspective = semantic_input::PerspectiveMode::FirstPerson;
+            user.video.java_animations = false;
+            user.video.combat_visuals = visuals;
+            frames
+                .world
+                .resource_mut::<crate::camera::CameraSettingsAuthority>()
+                .replace(2, &user)
+                .unwrap();
+            frames
+        });
+        let samples = |frames: &Frames| {
+            let pose = &frames
+                .world
+                .resource::<super::super::ActorFrameState>()
+                .java_hand
+                .native_pose;
+            [pose.layer_samples, pose.pose_samples]
+        };
+        for (frame, (millis, tick, swing, fraction)) in [
+            (7, 1, [0.0, 0.0], 0.3),
+            (3, 1, [0.0, 0.0], 0.5),
+            (50, 2, [0.0, 0.25], 0.2),
+            (3, 2, [0.0, 0.25], 0.6),
+            (50, 3, [0.25, 0.5], 0.1),
+            (4, 3, [0.25, 0.5], 0.7),
+            (100, 5, [0.5, 0.75], 0.4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let progress = actor_animation::LocalSwingProgress {
+                bedrock: swing,
+                java: swing,
+                frame_alpha: Some(fraction),
+            };
+            let swing = super::super::LocalSwingFrame {
+                authority: (
+                    simulation_clock::identity::SessionGeneration::new(1),
+                    simulation_clock::identity::PositionAuthorityGeneration::new(1),
+                ),
+                progress,
+                motion: vec![actor_animation::LocalSwingMotionSample {
+                    tick,
+                    delta: [0.1, 0.0, 0.05],
+                    yaw: 10.0 * tick as f32,
+                    jumping: false,
+                    progress,
+                }],
+            };
+            let before = [&early, &late].map(samples);
+            early.swing_frame(millis, swing.clone(), true);
+            late.swing_frame(millis, swing, false);
+            let context = format!("{main:?} {visuals:?} frame {frame}");
+            if frame >= 2 {
+                let taken = |frames: &Frames, before: [u64; 2]| {
+                    let after = samples(frames);
+                    [after[0] - before[0], after[1] - before[1]]
+                };
+                let posed = u64::from(posed);
+                assert_eq!(taken(&early, before[0]), [1, posed], "{context}");
+                assert_eq!(taken(&late, before[1]), [2, 2 * posed], "{context}");
+            }
+            let [drawn, expected] = [&early, &late].map(|frames| {
+                let scene = frames.world.resource::<render_scene::HandRigScene>();
+                &scene.frame().expect("the hand draws").rig
+            });
+            assert_eq!(drawn.instances, expected.instances, "{context}");
+            assert_eq!(drawn.previous_bones, expected.previous_bones, "{context}");
+            assert_eq!(drawn.current_bones, expected.current_bones, "{context}");
+        }
+    }
 }

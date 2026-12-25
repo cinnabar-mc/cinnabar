@@ -25,19 +25,22 @@ impl HungerAnimation {
         }
     }
 
+    /// The update count [`Self::advance`] would return.
+    pub fn next(&self, key: &str, instance: Option<u64>) -> u64 {
+        self.updates
+            .get(key)
+            .filter(|(last, _)| *last == instance)
+            .map_or(1, |(_, updates)| updates.wrapping_add(1))
+    }
+
     /// Advance only the custom control that survived binding and paint visibility gates.
     pub fn advance(&mut self, key: &str, instance: Option<u64>) -> u64 {
-        let updates = &mut self.updates;
-        if let Some(value) = updates.get_mut(key) {
-            value.1 = if value.0 == instance {
-                value.1.wrapping_add(1)
-            } else {
-                1
-            };
-            value.0 = instance;
-            return value.1;
+        let next = self.next(key, instance);
+        if let Some(value) = self.updates.get_mut(key) {
+            *value = (instance, next);
+        } else {
+            self.updates.insert(key.to_owned(), (instance, next));
         }
-        updates.insert(key.to_owned(), (instance, 1));
-        1
+        next
     }
 }

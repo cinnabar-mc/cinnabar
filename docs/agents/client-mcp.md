@@ -6,7 +6,8 @@ it over a loopback, token-authenticated endpoint written under `.local/developer
 schemas document every argument. Agents drive the client only through this endpoint, headless
 (`headless: true`); never with OS-level input or window automation.
 
-- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. Remote
+- `connect` with `local_server` runs `make local-server`'s binary on a free loopback port. The client
+  trusts servers on this machine without asking. Remote
   joins need `allow_remote`, since they sign in with the configured account; ask the owner first.
   The local server accepts `/give <item> [count] [data]`, `/fly`, `/speed`, `/tp`, `/weather` and
   `/time set <ticks|noon|midnight|…>` (frozen until `/time cycle`) for captures.
@@ -57,6 +58,8 @@ schemas document every argument. Agents drive the client only through this endpo
   station's. `wait_for` `inventory_settled` waits for the server's answers. Like the player's
   input, the commands refuse while another screen (a form, sign editor, menu or a mod's view)
   is in front.
+- `form_respond` answers a server form in the [renderer-free client](../../crates/headless/README.md)
+  only; here, click the targets `state.form.hits` reports.
 - `record_start` needs `ffmpeg` on PATH. Its default fixed clock steps game time exactly 1/fps per
   rendered frame, so it suits the local showcase server; record remote servers with
   `fixed_clock: false`. Audio is captured to a WAV and muxed in. A real-time recording never
@@ -85,7 +88,7 @@ schemas document every argument. Agents drive the client only through this endpo
 ```
 
 Keep default features enabled for client MCP builds so acceptance evidence remains available.
-`make package-binaries` excludes the acceptance harness and developer control.
+`make package-binaries` excludes acceptance runs and developer control.
 
 ## Join timing logs
 

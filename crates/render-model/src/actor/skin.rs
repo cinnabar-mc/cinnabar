@@ -4,6 +4,9 @@ use std::sync::{Arc, OnceLock};
 use render_api::SkinRgba8;
 
 pub const MAX_RENDERED_PLAYERS: usize = 128;
+/// Distinct skin, cape and cosmetic textures one frame draws. Any one resolution's array can
+/// hold them all: every backend guarantees this many texture array layers.
+pub const MAX_PLAYER_SKIN_SLOTS: usize = 256;
 /// Classic skin UV layouts use this many texels per side regardless of image resolution.
 const CLASSIC_SKIN_SIDE: usize = render_api::CLASSIC_SKIN_SIDE;
 /// The shared player array preserves every texel of every admitted skin resolution.
@@ -186,5 +189,6 @@ fn validated_skin_shape(skin: &ActorSkinPixels) -> Option<(usize, usize)> {
 
 mod native;
 pub use native::{
-    PLAYER_SKIN_BUDGET_BYTES, SKIN_CLASS_SIDES, actor_skin_side, prepare_actor_skin_cached,
+    PLAYER_SKIN_BUDGET_BYTES, SKIN_CLASS_SIDES, actor_skin_side, player_skins_fit,
+    prepare_actor_skin_cached,
 };

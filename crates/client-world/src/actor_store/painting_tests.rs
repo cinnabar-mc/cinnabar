@@ -65,7 +65,7 @@ fn unknown_painting_motives_fall_back_without_losing_actor_identity() {
         actor.painting.as_ref().unwrap().motive.as_ref(),
         "future_motive"
     );
-    assert_eq!(store.painting_motive_fallbacks, 1);
+    assert_eq!(store.skips.painting_motive_fallbacks, 1);
     let (low, high) = actor.bounding_box().unwrap();
     assert_eq!(high[0] - low[0], 0.9375);
     assert_eq!(high[1] - low[1], 0.9375);

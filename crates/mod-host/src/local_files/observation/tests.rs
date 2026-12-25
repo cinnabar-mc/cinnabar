@@ -317,6 +317,7 @@ fn mapped_writes_after_revalidation_are_observed() {
     }
     .unwrap();
     // Dirty the page before taking the first metadata snapshot.
+    // SAFETY: The mapping holds three writable bytes.
     unsafe { std::ptr::copy_nonoverlapping(b"old".as_ptr(), mapping.cast(), 3) };
     let mut cache = ObservationCache::default();
     let now = Instant::now();
@@ -325,8 +326,10 @@ fn mapped_writes_after_revalidation_are_observed() {
         .read(&path, 3, now + CONTENT_REVALIDATION_INTERVAL)
         .unwrap();
     assert!(Arc::ptr_eq(&first.bytes, &confirmed.bytes));
+    // SAFETY: The mapping holds three writable bytes.
     unsafe { std::ptr::copy_nonoverlapping(b"new".as_ptr(), mapping.cast(), 3) };
     let changed = cache.read(&path, 3, now + CONTENT_REVALIDATION_INTERVAL * 2);
+    // SAFETY: This is the mapping's exact range, and nothing uses it again.
     unsafe { munmap(mapping, 3) }.unwrap();
     assert_eq!(changed.unwrap().bytes.as_ref(), b"new");
     assert_eq!(first.bytes.as_ref(), b"old");

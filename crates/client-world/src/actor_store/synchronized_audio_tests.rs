@@ -199,7 +199,7 @@ fn synchronized_audio_waits_for_interpolation_and_frame_batching_matches_ticks()
 fn synchronized_audio_skips_missing_actor_and_clears_removal_replacement_and_reset() {
     let mut store = store();
     store.queue_synchronized_audio(sound(2, -1, [1.0, 2.0, 3.0]));
-    assert_eq!(store.synchronized_audio.skipped, 1);
+    assert_eq!(store.notices.synchronized_audio.skipped, 1);
     assert_eq!(store.synchronized_audio_count(), 0);
     store.queue_synchronized_audio(sound(3, 17, [1.0, 2.0, 3.0]));
     store.apply(

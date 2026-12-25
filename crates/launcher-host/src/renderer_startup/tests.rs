@@ -32,7 +32,9 @@ fn crash_guard_accumulates_finite_failures_and_overrides_do_not_poison_auto() {
 #[test]
 fn successful_fallback_clears_the_sentinel_and_survives_relaunch() {
     let dir = tempfile::tempdir().unwrap();
+    assert!(!has_started(dir.path()));
     let mut first = StartupGuard::open(dir.path()).unwrap();
+    assert!(has_started(dir.path()));
     first.begin(attempt(Backend::Dx12, false)).unwrap();
     drop(first); // Release the OS lease as an exited process would.
     let mut second = StartupGuard::open(dir.path()).unwrap();

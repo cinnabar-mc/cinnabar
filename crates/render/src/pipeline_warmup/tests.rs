@@ -88,7 +88,6 @@ impl PrewarmPipelines for TwoModes {
 const VIEW: WarmView = WarmView {
     msaa: Msaa::Off,
     hdr: false,
-    enhanced: false,
     shader_pack: false,
     output: None,
 };
@@ -209,7 +208,6 @@ fn cancelled_sample_requests_do_not_hold_ready_views() {
         .request(Some(SampleCountRequest {
             samples: Msaa::Sample8,
             hdr: false,
-            enhanced: false,
         }));
     world.run_schedule(Render);
     assert!(!world.resource::<PipelineWarmupReadiness>().is_ready());

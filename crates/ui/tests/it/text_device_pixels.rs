@@ -107,7 +107,7 @@ fn whole_display_scales_lay_out_as_before() {
         TextWrap {
             align: TextLineAlign::Center,
             chop: WordChop::Hyphen,
-            line_padding_64: 3 * 64,
+            line_padding_65536: 3 * 65_536,
             ..TextWrap::default()
         },
         TextWrap {
@@ -179,6 +179,39 @@ fn fractional_display_scales_keep_glyph_edges_on_whole_device_pixels() {
     }
 }
 
+/// Wrapped lines and the padding between them add up to whole device pixels at fractional
+/// display scales, where the rounded layout size does not.
+#[test]
+fn fractional_display_scales_keep_line_blocks_on_whole_device_pixels() {
+    let font = font();
+    let line = TEXT_LINE_HEIGHT_64 / 64 / FONT_DESIGN_PIXEL_TEXELS;
+    for dpi in [1.2, 1.25, 1.5, 1.75] {
+        for gui_scale in 1..=8 {
+            for lines in 1..=4 {
+                let laid = layout(
+                    &font,
+                    &vec!["H"; lines as usize].join("\n"),
+                    gui_text_scale(gui_scale, dpi),
+                    400.0,
+                    TextWrap {
+                        // One GUI pixel tighter than the line height.
+                        line_padding_65536: (-(gui_scale as f32) / dpi * 65_536.0).round() as i32,
+                        ..TextWrap::default()
+                    },
+                    Some(dpi),
+                );
+                assert_eq!(u32::from(laid.line_count()), lines);
+                let expected = gui_scale * (lines * line - (lines - 1));
+                assert_eq!(
+                    laid.device_height(),
+                    Some(f64::from(expected)),
+                    "display scale {dpi}, GUI scale {gui_scale}, {lines} lines"
+                );
+            }
+        }
+    }
+}
+
 /// A font scale whose texels fall between half device pixels has no device grid to keep, so
 /// its layout stays in output pixels.
 #[test]
@@ -191,5 +224,6 @@ fn fractional_text_scales_keep_output_pixels() {
         let device = layout(&font, &text, scale, 400.0, TextWrap::default(), Some(dpi));
         assert_eq!(device.glyphs(), plain.glyphs(), "display scale {dpi}");
         assert_eq!(device.size_64(), plain.size_64(), "display scale {dpi}");
+        assert_eq!(device.device_height(), None, "display scale {dpi}");
     }
 }

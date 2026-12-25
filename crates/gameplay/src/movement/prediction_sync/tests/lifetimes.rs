@@ -590,12 +590,8 @@ fn apply_cached_authority(
             }
             facts.apply_local_movement_flags(1, flags);
         }
-        if let CommittedControlEvent::LocalMovementSpeed {
-            air_drag_modifier: Some(value),
-            ..
-        } = control
-        {
-            facts.apply_air_drag_modifier(1, value);
+        if let CommittedControlEvent::LocalMovementSpeed { modifiers, .. } = control {
+            facts.apply_movement_modifiers(1, modifiers);
         }
         crate::committed_control::CommittedGameplayState {
             movement: &mut movement,
@@ -676,15 +672,15 @@ fn sync_lifetime_synthetic_body_preserves_effective_authority() {
     apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
     let accepted_speed = speed.reported_current().unwrap();
     assert!(accepted_speed as f32 > 0.2_f32);
-    assert_eq!(facts.air_drag_modifier(), Some(1.7));
+    assert_eq!(facts.movement_modifiers().air_drag, Some(1.7));
     world.sync_local_player_pose(&super::super::presentation_tests::feed());
     apply_cached_authority(&mut world, &mut physics, &mut speed, &mut facts);
     assert_eq!(speed.reported_current(), Some(accepted_speed));
-    assert_eq!(facts.air_drag_modifier(), Some(1.7));
+    assert_eq!(facts.movement_modifiers().air_drag, Some(1.7));
     send_movement_prediction_sync(
         &mut physics,
         &LocalActor(world.actor(7).unwrap().clone()),
-        facts.air_drag_modifier(),
+        facts.movement_modifiers().air_drag,
         speed.reported_current(),
         None,
         |packet| {

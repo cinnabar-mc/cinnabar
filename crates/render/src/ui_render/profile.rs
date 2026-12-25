@@ -96,7 +96,7 @@ pub(crate) struct UiProfile {
 impl Default for UiProfile {
     fn default() -> Self {
         Self {
-            baseline_replay: env_compat::var_os("CINNABAR_GPU_UI_BASELINE")
+            baseline_replay: std::env::var_os("CINNABAR_GPU_UI_BASELINE")
                 .is_some_and(|value| value == "1"),
             started: Instant::now(),
             interval: Mutex::default(),

@@ -35,7 +35,7 @@ impl ChatClipboard for Clipboard {
 }
 
 /// A server form drawn with one edit box of `max_length` characters, selected.
-fn selected_edit_box(max_length: i64) -> (UiRuntime, EngineFrame) {
+pub(super) fn selected_edit_box(max_length: i64) -> (UiRuntime, EngineFrame) {
     let mut player_runtime = player_state::PlayerState::new(1);
     let mut presentation = mini_engine_presentation();
     let form_button = format!(

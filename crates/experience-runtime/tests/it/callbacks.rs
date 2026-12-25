@@ -443,6 +443,26 @@ fn client_message_reaches_guest_without_world_access() {
     );
 }
 
+/// A reply through `send-control` commits like an ordinary send, marked for retained delivery.
+#[test]
+fn control_reply_commits_as_retained() {
+    let payload = vec![Scalar::Text("registry fingerprint".to_owned())];
+    let reply = Op::SendClient {
+        control: true,
+        player: ACTOR.to_owned(),
+        channel: "probe.control".to_owned(),
+        schema: 1,
+        payload: payload.clone(),
+    };
+    assert_eq!(
+        outcome(&client_message("probe.control", 1, payload)),
+        committed(vec![
+            reply,
+            tell("client probe.control 1 1 focus none read denied write denied echo ok"),
+        ])
+    );
+}
+
 /// Lists and records in a client message reach the guest whole and in order, nested as deep as
 /// a payload may be, and come back the same in its echo.
 #[test]

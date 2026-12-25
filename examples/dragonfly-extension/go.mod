@@ -42,7 +42,6 @@ require (
 	github.com/pion/transport/v5 v5.1.7 // indirect
 	github.com/pion/turn/v6 v6.0.0-rc.2 // indirect
 	github.com/pion/webrtc/v5 v5.0.0-rc.5 // indirect
-	github.com/sandertv/go-raknet v1.15.2-0.20260705184311-0d1fd09e2cf6 // indirect
 	github.com/sandertv/gophertunnel v1.62.0 // indirect
 	github.com/segmentio/fasthash v1.0.3 // indirect
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f // indirect
@@ -60,17 +59,15 @@ require (
 
 replace github.com/cinnabar-mc/cinnabar/tools/localserver => ../../tools/localserver
 
-replace github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261214170737-b57eb7185eef
+replace github.com/df-mc/dragonfly => github.com/cinnabar-mc/dragonfly v0.0.0-20261225031231-8ef2b195e413
 
-replace github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261214035435-e7b7fc41c22c
+replace github.com/sandertv/gophertunnel => github.com/hashimthearab/gophertunnel v1.25.3-0.20261222212546-c8bf836f11a7
 
-replace github.com/sandertv/go-raknet => github.com/hashimthearab/go-raknet v1.15.1-0.20261108113906-d4f2a990a702
-
-replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261214220222-1d6bd031943a
+replace github.com/df-mc/go-nethernet => github.com/hashimthearab/go-nethernet v0.0.0-20261223052042-bd6f2619f326
 
 replace (
 	github.com/pion/dtls/v4 => github.com/lunar-bedrock/dtls/v4 v4.0.3-0.20261213183133-ba62b78c9d9f
 	github.com/pion/sctp => github.com/lunar-bedrock/sctp v1.12.2-0.20261213055653-bf1bba54f4eb
 	github.com/pion/turn/v6 => github.com/lunar-bedrock/turn/v6 v6.0.0-20261213213509-5b27251cf78a
-	github.com/pion/webrtc/v5 => github.com/lunar-bedrock/webrtc/v5 v5.0.0-20261213200412-3183ae15d5b9
+	github.com/pion/webrtc/v5 => github.com/lunar-bedrock/webrtc/v5 v5.0.0-20261223025256-9ff1baff884e
 )

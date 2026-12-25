@@ -17,7 +17,12 @@ fn same_item_menu_cells_keep_distinct_custom_names_including_empty_names() {
         facts: &inventory::SessionItemFacts::default(),
         icons: &mut icons,
     };
-    for name in [Some("Market"), Some("Next page"), Some(""), None] {
+    for (name, hover) in [
+        (Some("Market"), "§o§fMarket§r§r§r"),
+        (Some("Next page"), "§o§fNext page§r§r§r"),
+        (Some(""), "§o§f§r§r§r"),
+        (None, "§fDiamond§r§r§r"),
+    ] {
         let extra_data = protocol::edit_item_extra(
             &[],
             &protocol::ItemNbtEdit {
@@ -35,7 +40,7 @@ fn same_item_menu_cells_keep_distinct_custom_names_including_empty_names() {
         let cell = cells.cell(Some(&stack), None, None);
         assert_eq!(
             cell.values["#hover_text"],
-            json_ui::Scalar::Text(name.unwrap_or("Diamond").to_owned()),
+            json_ui::Scalar::Text(hover.to_owned()),
         );
     }
 }
@@ -73,8 +78,60 @@ fn stack_lore_follows_its_name_in_the_hover_text() {
     };
     assert_eq!(
         cells.cell(Some(&stack), None, None).values["#hover_text"],
-        json_ui::Scalar::Text("Buy\n§5§otwo iron\n§5§oor gold".to_owned()),
+        json_ui::Scalar::Text("§o§fBuy§r\n§5§otwo iron\n§5§oor gold§r§r".to_owned()),
     );
+}
+
+// Plutonium's market pack pads `price` to 20 bytes and `count` to 6 in one custom name, then cuts
+// them out of the hover text by byte offset, counting the six bytes before the name.
+#[test]
+fn server_packs_slice_custom_names_after_their_six_byte_prefix() {
+    let label = format!("§r§f{:<20}{:^6}market_listing", "1500", "x16");
+    let extra_data = protocol::edit_item_extra(
+        &[],
+        &protocol::ItemNbtEdit {
+            custom_name: Some(Some(label)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let stack = NetworkItemStack {
+        network_id: 1,
+        count: 1,
+        extra_data,
+        ..NetworkItemStack::empty()
+    };
+    let text = super::hover_text(&Default::default(), &stack);
+    assert_eq!(text.find("§r§f"), Some(6));
+    assert_eq!(text[12..32].trim(), "1500");
+    assert_eq!(text[32..38].trim(), "x16");
+}
+
+/// Any `ench` list colours the name, including the empty one servers send for a plain glint.
+#[test]
+fn an_enchantment_list_colours_the_hover_name_even_when_empty() {
+    let names = [((1, 0), Arc::from("Stone"))].into();
+    let sharpness = b"\x02\x02\0id\x09\0\x02\x03\0lvl\x01\0\0";
+    for (count, entries) in [(0i32, &[][..]), (1, &sharpness[..])] {
+        let mut extra_data = vec![0xff, 0xff, 1, 10, 0, 0, 9, 4, 0];
+        extra_data.extend_from_slice(b"ench");
+        extra_data.push(10);
+        extra_data.extend_from_slice(&count.to_le_bytes());
+        extra_data.extend_from_slice(entries);
+        extra_data.push(0);
+        extra_data.extend_from_slice(&[0; 8]);
+        let stack = NetworkItemStack {
+            network_id: 1,
+            count: 1,
+            extra_data: extra_data.into(),
+            ..NetworkItemStack::empty()
+        };
+        assert_eq!(
+            protocol::item_display(&stack.extra_data).enchantments.len(),
+            entries.len().min(1)
+        );
+        assert_eq!(super::hover_text(&names, &stack), "§bStone§r§r§r");
+    }
 }
 
 fn cell_control() -> Arc<ResolvedControl> {

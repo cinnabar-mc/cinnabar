@@ -252,18 +252,6 @@ fn compile_prepared_with(
             material_shader::source(include_str!("../../../src/chunk_bindings.wesl")),
         ),
         (
-            "render::enhanced::common",
-            include_str!("../../../src/enhanced/common.wesl").to_owned(),
-        ),
-        (
-            "render::enhanced::view",
-            include_str!("../../../src/enhanced/view.wesl").to_owned(),
-        ),
-        (
-            "render::enhanced::caster",
-            include_str!("../../../src/enhanced/caster.wesl").to_owned(),
-        ),
-        (
             "render::liquid",
             material_shader::source(include_str!("../../../src/liquid.wesl")),
         ),

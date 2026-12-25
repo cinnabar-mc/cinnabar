@@ -6,7 +6,7 @@ fn update(stream: &mut WorldStream, id: i64, x: u32, pixels: &[u32]) {
     stream
         .submit(
             stream.committed_sequence() + 1,
-            client_world::ingestion::WorldEvent::MapData(protocol::MapDataEvent {
+            protocol::WorldEvent::MapData(protocol::MapDataEvent {
                 map_id: id,
                 initialized_ids: Default::default(),
                 start_x: x,

@@ -21,6 +21,7 @@ impl WorldStream {
                 break;
             }
             let Some(mut notification) = self
+                .mesh
                 .mesh_jobs
                 .pop_dependency_notification(RESIDENT_MESH_LANE)
             else {
@@ -31,6 +32,7 @@ impl WorldStream {
                 continue;
             }
             let Some(candidate) = self
+                .mesh
                 .mesh_jobs
                 .deferred_candidate(RESIDENT_MESH_LANE, notification.key)
                 .filter(|candidate| candidate.revision == notification.revision)
@@ -39,22 +41,26 @@ impl WorldStream {
             };
             notification.refresh_rank(view);
             if self
+                .mesh
                 .mesh_jobs
                 .peek_dependency_notification(RESIDENT_MESH_LANE)
                 .is_some_and(|next| next > notification)
             {
-                self.mesh_jobs
+                self.mesh
+                    .mesh_jobs
                     .requeue_dependency_notification(RESIDENT_MESH_LANE, notification);
                 continue;
             }
             if other_best.is_some_and(|ready| ready >= notification) {
-                self.mesh_jobs
+                self.mesh
+                    .mesh_jobs
                     .requeue_dependency_notification(RESIDENT_MESH_LANE, notification);
                 break;
             }
             examined = true;
             if self.mesh_retry_is_ready(candidate.key, candidate.revision, now) {
-                self.mesh_jobs
+                self.mesh
+                    .mesh_jobs
                     .wake_deferred(RESIDENT_MESH_LANE, candidate.key, view);
                 break;
             }

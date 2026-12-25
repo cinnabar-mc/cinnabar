@@ -1,4 +1,4 @@
-//! Client-channel values between the protocol's tree and server WIT 0.3's pre-order nodes.
+//! Client-channel values between the protocol's tree and the server WIT's pre-order nodes.
 //!
 //! WIT types cannot nest, so a record crosses into and out of the guest as its values in
 //! pre-order: a scalar is a leaf node, and a list or record is a header holding its item count,
@@ -84,17 +84,6 @@ pub(crate) fn depth(values: &[Scalar]) -> usize {
         })
         .max()
         .unwrap_or(0)
-}
-
-/// `value` as a WIT leaf; `None` for a list or record.
-pub(crate) fn leaf_of(value: &Scalar) -> Option<Leaf> {
-    Some(match value {
-        Scalar::Bool(value) => Leaf::Bool(*value),
-        Scalar::Integer(value) => Leaf::Integer(*value),
-        Scalar::Text(value) => Leaf::Text(value.clone()),
-        Scalar::Choice(value) => Leaf::Choice(*value),
-        Scalar::List(_) | Scalar::Record(_) => return None,
-    })
 }
 
 impl From<Leaf> for Scalar {

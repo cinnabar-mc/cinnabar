@@ -17,8 +17,9 @@ pub(super) fn prepare_frame_thread() {
         bevy::log::warn!(%error, "frame thread children may inherit its scheduling priority");
         return;
     }
-    // SAFETY: gettid has no preconditions, and both calls address only the calling task.
+    // SAFETY: gettid has no preconditions.
     let task = unsafe { libc::gettid() } as libc::id_t;
+    // SAFETY: This reads only the calling task's niceness.
     let current = unsafe { libc::getpriority(libc::PRIO_PROCESS, task) };
     let raised = raised_niceness(current);
     if raised == current {
@@ -47,12 +48,6 @@ fn start_children_at_normal_priority() -> std::io::Result<()> {
     } else {
         Err(std::io::Error::last_os_error())
     }
-}
-
-/// Exclusive execution keeps this one-time policy on the schedule's own thread.
-#[cfg(target_os = "android")]
-pub(super) fn prepare_schedule_thread(_world: &mut bevy::prelude::World) {
-    prepare_frame_thread();
 }
 
 #[cfg(test)]

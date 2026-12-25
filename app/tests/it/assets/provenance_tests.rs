@@ -100,6 +100,8 @@ fn foreign_registry_identity_fails_startup_closed_naming_the_component() {
         assert!(message.contains("stale provenance"), "{message}");
         assert!(message.contains(component), "{message}");
         assert!(message.contains(COMPILE_COMMAND), "{message}");
+        // Other carriers read the registries too, so the world carrier alone is not enough.
+        assert!(message.contains("with: make assets "), "{message}");
 
         fs::remove_dir_all(directory).unwrap();
     }

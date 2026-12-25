@@ -33,8 +33,6 @@ fn rejected_candidates_bound_rig_inspections_with_large_catalog_and_exhausted_bu
     let (assets, catalog) = large_catalog();
     assert!(RuntimeEntityAssets::take_attachable_rig_work() >= assets::MAX_ENTITY_RIG_BINDINGS);
     let mut runtime = AttachablesRuntime::new(assets);
-    // Partition search plus the matching and duplicate checks may inspect logarithmically many rigs.
-    let per_lookup = assets::MAX_ENTITY_RIG_BINDINGS.ilog2() as usize + 4;
     for limit in [
         MAX_MOLANG_OPS_PER_ACTOR_TICK,
         MAX_MOLANG_OPS_PER_ACTOR_TICK,
@@ -46,10 +44,10 @@ fn rejected_candidates_bound_rig_inspections_with_large_catalog_and_exhausted_bu
         let (selected, queries, spent) = select(&mut runtime, &catalog, &owner, &rig, limit);
         assert_eq!(selected, None, "all mapped predicates reject this owner");
         let inspected = RuntimeEntityAssets::take_attachable_rig_work();
-        assert!(inspected >= catalog.bindings().len());
-        assert!(
-            inspected <= catalog.bindings().len() * per_lookup,
-            "{inspected} rig inspections exceeded the candidate lookup bound"
+        assert_eq!(
+            inspected,
+            catalog.bindings().len(),
+            "each candidate costs one index lookup, however large the catalog"
         );
         assert!(spent <= limit);
         if limit == MAX_MOLANG_OPS_PER_ACTOR_TICK {

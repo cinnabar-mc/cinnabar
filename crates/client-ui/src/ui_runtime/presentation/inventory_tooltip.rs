@@ -1,4 +1,5 @@
-//! Item tooltip text: name, potion effects, enchantments, equipment stats, firework details and lore.
+//! Item tooltip text: name, potion effects, enchantments, equipment stats, firework details,
+//! shulker box contents and lore.
 
 use assets::facts::PotionForm;
 use inventory::inventory_ledger::PlayerInventoryLedger;
@@ -7,6 +8,7 @@ use protocol::NetworkItemStack;
 use super::UiRuntime;
 use super::hud_layout::TooltipLine;
 
+mod contents;
 mod equipment;
 mod fireworks;
 
@@ -198,6 +200,7 @@ pub(super) fn tooltip_lines(
     if let Some(identifier) = identifier {
         lines.extend(equipment::lines(runtime, ledger, identifier, stack));
         lines.extend(fireworks::lines(runtime, identifier, &stack.extra_data));
+        lines.extend(contents::lines(runtime, ledger, identifier, &facts));
     }
     lines.extend(display.lore.iter().map(|line| TooltipLine {
         text: line.to_string(),
