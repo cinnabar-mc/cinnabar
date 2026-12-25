@@ -573,6 +573,11 @@ Equipment and attachables:
     against the vanilla client remain incomplete.
   - Open: rendered qualification of server-modified skins, including standard 64-pixel appearances,
     and matched post-change in-game qualification of received skin transparency.
+  - Entity queries packs read: 27 actor-flag queries follow the synced flags. Another 83 are
+    provisional placeholders that answer 0, marked `Unimplemented` in the [query
+    manifest](crates/assets/src/entity/query_manifest.rs), and are incomplete. The side-by-side
+    retail comparison of these and of the slot, clock, health, owner and item-use queries is
+    unverified.
   - The graphics-mode, pack-setting and bone-orientation queries read their idle zero: there are no
     pack settings or bone transform readback yet. Loop-heavy scripts, rigs exceeding the shared
     world budget and hardware frame-work acceptance are incomplete. The large-script per-actor

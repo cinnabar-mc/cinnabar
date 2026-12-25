@@ -328,3 +328,65 @@ fn item_names_match_in_every_slot_an_actor_shows() {
         }
     }
 }
+
+#[test]
+fn first_person_reads_the_local_view() {
+    for first_person in [false, true] {
+        let context = ActorTickContext {
+            is_local_first_person: first_person,
+            ..ActorTickContext::default()
+        };
+        assert_eq!(
+            read(&context, "query.is_first_person", &[]),
+            f32::from(first_person)
+        );
+    }
+}
+
+#[test]
+fn max_health_rounds_up() {
+    let context = ActorTickContext::default();
+    assert_eq!(read(&context, "query.max_health", &[]), 0.0);
+    for (max, expected) in [(19.5, 20.0), (20.0, 20.0), (20.1, 21.0)] {
+        let mut actor = crate::tests::actor_with_metadata(HashMap::new());
+        actor.attributes.insert(
+            "minecraft:health".into(),
+            protocol::ActorAttribute {
+                name: "minecraft:health".into(),
+                min: 0.0,
+                max,
+                current: 1.0,
+                default: None,
+                modifiers: Arc::from([]),
+            },
+        );
+        assert_eq!(
+            read_actor(&actor, &context, "query.max_health", &[]),
+            expected,
+            "{max}"
+        );
+    }
+}
+
+#[test]
+fn owner_identifiers_match_until_an_argument_is_no_string() {
+    let text = |value: &str| MolangValue::String(value.into());
+    let context = ActorTickContext::default();
+    let mut actor = crate::tests::actor_with_metadata(HashMap::new());
+    actor.kind = protocol::ActorKind::Entity {
+        identifier: "minecraft:pig".into(),
+    };
+    let any = |actor: &TestActor, arguments: &[MolangValue]| {
+        read_actor(actor, &context, "query.is_owner_identifier_any", arguments)
+    };
+    let (pig, player) = (text("minecraft:pig"), text("minecraft:player"));
+    assert_eq!(any(&actor, &[player.clone(), pig.clone()]), 1.0);
+    assert_eq!(any(&actor, std::slice::from_ref(&player)), 0.0);
+    assert_eq!(any(&actor, &[]), 0.0);
+    assert_eq!(any(&actor, &[MolangValue::Number(1.0), pig.clone()]), 0.0);
+    actor.kind = protocol::ActorKind::Player {
+        uuid: [0; 16],
+        username: "fixture".into(),
+    };
+    assert_eq!(any(&actor, &[pig, player]), 1.0);
+}

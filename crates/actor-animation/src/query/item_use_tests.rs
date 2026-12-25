@@ -13,6 +13,23 @@ fn remaining_with_off_hand(
     off_hand_duration: u32,
     arguments: &[MolangValue],
 ) -> f32 {
+    read_use(
+        Q::ItemRemainingUseDuration,
+        elapsed,
+        duration,
+        off_hand_duration,
+        arguments,
+    )
+}
+
+/// Reads one use query on a player that holds an item and has used it for `elapsed` ticks.
+fn read_use(
+    name: Q,
+    elapsed: u32,
+    duration: u32,
+    off_hand_duration: u32,
+    arguments: &[MolangValue],
+) -> f32 {
     let mut actor = super::super::tests::actor_with_metadata(HashMap::new());
     actor.kind = protocol::ActorKind::Player {
         uuid: [0; 16],
@@ -49,10 +66,23 @@ fn remaining_with_off_hand(
             bones: &[],
             bone_names: &[],
         },
-        Q::ItemRemainingUseDuration,
+        name,
         arguments,
     )
     .number()
+}
+
+#[test]
+fn use_durations_read_twenty_per_tick() {
+    let in_use = |elapsed| read_use(Q::ItemInUseDuration, elapsed, 32, 0, &[]);
+    assert_eq!(in_use(0), 0.0);
+    assert_eq!(in_use(1), 20.0);
+    assert_eq!(in_use(20), 400.0);
+    assert_eq!(in_use(40), 640.0, "use past the maximum stays at it");
+    let max = |elapsed, duration| read_use(Q::ItemMaxUseDuration, elapsed, duration, 0, &[]);
+    assert_eq!(max(0, 32), 640.0, "an idle item keeps its maximum");
+    assert_eq!(max(20, 32), 640.0);
+    assert_eq!(max(0, 0), 0.0);
 }
 
 #[test]
