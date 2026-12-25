@@ -1,5 +1,5 @@
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::prelude::IntoScheduleConfigs;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use std::path::PathBuf;
 
@@ -197,7 +197,7 @@ fn drive(
     mut presentation: ResMut<UiPresentationResource>,
     network: Res<NetworkHandle<PackApplication>>,
     drawing: super::drawing::Frame,
-    fatal_error: Res<crate::runtime::shutdown::FatalError>,
+    fatal_error: Res<session_world::FatalError>,
     windows: Query<&Window, With<PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,

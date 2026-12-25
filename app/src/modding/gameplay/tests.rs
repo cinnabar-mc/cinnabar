@@ -20,8 +20,8 @@ mod world_time;
 /// Launcher-owned endpoints stay readable until the connected network handle retires.
 #[test]
 fn core_observations_use_the_live_network_endpoint_without_directory_ownership() {
-    use crate::runtime::network::resource_packs::PackApplication;
     use bevy::ecs::system::RunSystemOnce;
+    use client_packs::resource_packs::PackApplication;
     use client_runtime::network::NetworkHandle;
     use std::path::{Path, PathBuf};
 

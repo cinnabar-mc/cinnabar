@@ -533,25 +533,37 @@ fn ui_publication_line(counts: &UiPublicationCounts) -> Option<Line> {
     if counts.frames() == 0 {
         return None;
     }
-    let mut causes: Vec<_> = UiRebuildCause::ALL
-        .into_iter()
-        .map(|cause| (cause.name(), counts.caused_by(cause)))
-        .filter(|(_, builds)| *builds > 0)
-        .collect();
-    causes.sort_by_key(|(_, builds)| std::cmp::Reverse(*builds));
+    let mut causes = rebuild_causes(counts, false);
     causes.truncate(TOP_REBUILD_CAUSES);
+    let animations = rebuild_causes(counts, true);
     let mut line = format!(
         "HUD publication: {} built / {} repeated / {} pose-only",
         counts.built, counts.repeated, counts.pose_only
     );
     if !causes.is_empty() {
-        let causes: Vec<_> = causes
-            .iter()
-            .map(|(name, builds)| format!("{name} {builds}"))
-            .collect();
-        line.push_str(&format!(" (top rebuild causes: {})", causes.join(", ")));
+        line.push_str(&format!(" (top rebuild causes: {}", causes.join(", ")));
+        if !animations.is_empty() {
+            line.push_str(&format!("; animation by: {}", animations.join(", ")));
+        }
+        line.push(')');
     }
     Some(line.into())
+}
+
+/// The causes of `counts`' builds with how many each had, most frequent first: the details of
+/// `animation` rebuilds, or every other cause.
+fn rebuild_causes(counts: &UiPublicationCounts, animation: bool) -> Vec<String> {
+    let mut causes: Vec<_> = UiRebuildCause::ALL
+        .into_iter()
+        .filter(|cause| cause.is_animation_detail() == animation)
+        .map(|cause| (cause.name(), counts.caused_by(cause)))
+        .filter(|(_, builds)| *builds > 0)
+        .collect();
+    causes.sort_by_key(|(_, builds)| std::cmp::Reverse(*builds));
+    causes
+        .into_iter()
+        .map(|(name, builds)| format!("{name} {builds}"))
+        .collect()
 }
 
 /// Lists named times after `heading`, or `None` when every one would print as zero.

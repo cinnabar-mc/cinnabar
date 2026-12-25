@@ -30,9 +30,7 @@ protocol-ids = { path = "../protocol-ids" }
 resource-pack = { path = "../resource-pack" }
 rodio = { version = "=0.20.1", default-features = false }
 serde_json = "1"
-session-scope = { path = "../session-scope" }
 tokio.workspace = true
-sha2.workspace = true
 sim = { path = "../sim" }
 test-time = { path = "../test-time", optional = true }
 world = { path = "../world" }

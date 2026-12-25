@@ -76,12 +76,26 @@ pub struct ActorFrameInput {
     pub predicted_eye: Option<[f32; 3]>,
     pub predicted_feet: Option<[f32; 3]>,
     pub local_equipment: std::sync::Arc<crate::presentation::equipment::ActorEquipmentInput>,
-    pub swing_progress: Option<actor_animation::LocalSwingProgress>,
+    /// Applied after the actor tick, so readiness poses the hand final preparation draws.
+    /// Supplied only while that hand shows; see [`ActorFramePublication::shows_local_hand`].
+    pub swing_progress: Option<LocalSwingFrame>,
     pub renders_game: bool,
     pub hide_hand: bool,
     pub custom_emote: Option<(cosmetics::emotes::Item, f64)>,
     /// API-authenticated playback already resolved to this session's actor lifetimes.
     pub remote_emotes: Vec<RemoteEmote>,
+}
+
+/// The local swing on the physics clock, with the body motion of its completed ticks.
+#[derive(Clone, Debug)]
+pub struct LocalSwingFrame {
+    pub authority: (
+        simulation_clock::identity::SessionGeneration,
+        simulation_clock::identity::PositionAuthorityGeneration,
+    ),
+    pub progress: actor_animation::LocalSwingProgress,
+    /// Empty unless local physics moves the player.
+    pub motion: Vec<actor_animation::LocalSwingMotionSample>,
 }
 
 impl ActorFrameInput {
@@ -171,6 +185,19 @@ pub struct ActorFramePublication<'w, 's> {
     flames: Option<ResMut<'w, WorldActorFlames>>,
     cosmetic_emitters: Option<ResMut<'w, CosmeticEmitterPlacements>>,
     ground_effects: Option<ResMut<'w, GroundEffectWearers>>,
+}
+
+impl ActorFramePublication<'_, '_> {
+    /// Whether the camera shows the local player's own first-person hand. A spectating camera is
+    /// only final after the actor tick, so its hand waits for final preparation.
+    pub fn shows_local_hand(&self) -> bool {
+        let view = &self.presentation;
+        crate::camera::hand_first_person(Some(&*view.settings), view.server_camera.as_deref())
+            && view
+                .spectator
+                .as_deref()
+                .is_none_or(|spectator| spectator.target.is_none())
+    }
 }
 
 /// Builds final actor and hand poses after admission, without advancing remote actor ticks.
@@ -362,7 +389,7 @@ pub fn prepare_actor_render_frame(
     if let Some(stream) = stream {
         crate::presentation::actors::light_bodies(&mut batch, stream);
     }
-    let selected_count = bodies
+    bodies
         .occlusion
         .record_selection(&batch, bodies.local_runtime_id);
     drop(placement);
@@ -422,7 +449,8 @@ pub fn prepare_actor_render_frame(
             remote_emotes: Some(&bodies.remote_emote_poses),
         },
     );
-    layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
+    let needs =
+        layers::apply_style_and_visibility(&mut batch, stream, params.actor_style.as_deref());
     if let Some(wearers) = params.ground_effects.as_deref_mut() {
         wearers.capture(&input, stream, &batch, local_visible);
     }
@@ -436,7 +464,9 @@ pub fn prepare_actor_render_frame(
         bodies.remote_skin_layers,
         bodies.remote_equipment,
     );
-    if let Some(flames) = params.flames.as_deref_mut()
+    // Flame playback only advances on burning actors, and resets with the stream.
+    if (needs.burning || stream.is_none())
+        && let Some(flames) = params.flames.as_deref_mut()
         && let Ok((camera, _)) = params.presentation.camera.single()
     {
         let (yaw, _, _) = camera.rotation.to_euler(bevy::math::EulerRot::YXZ);
@@ -482,7 +512,7 @@ pub fn prepare_actor_render_frame(
         fishing_line_anchors.push(anchor);
     }
     let carried_blocks = match (stream, bodies.render_frame.as_mut()) {
-        (Some(stream), Some(frame)) => {
+        (Some(stream), Some(frame)) if needs.carried_blocks => {
             carried_blocks::carried_blocks_for(&batch, stream, frame, step.partial_tick)
         }
         _ => Vec::new(),
@@ -504,13 +534,6 @@ pub fn prepare_actor_render_frame(
     params.prepared.0 = Some(commit::PendingActorPublication::new(
         batch,
         step.partial_tick,
-        visibility,
-        local_visible,
-        (
-            stream.map(|stream| stream.authority().actor_session_id()),
-            bodies.local_runtime_id,
-        ),
-        selected_count,
         bodies.unrigged_actors,
     ));
     if let Some(pending) = params.prepared.0.as_mut() {

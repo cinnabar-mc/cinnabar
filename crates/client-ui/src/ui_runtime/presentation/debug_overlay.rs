@@ -276,7 +276,6 @@ fn row(column: usize, index: usize) -> Value {
             "type": "panel", "size": [0, LINE_HEIGHT], "visible": false,
             "anchor_from": anchor, "anchor_to": anchor,
             "offset": [if right { -INSET } else { INSET }, INSET + index as f64 * LINE_HEIGHT],
-            "clips_children": true,
             "bindings": [
                 {"binding_name": format!("{binding}_visible"), "binding_name_override": "#visible"},
                 {"binding_name": format!("{binding}_width"), "binding_name_override": "#size_binding_x_absolute"}
@@ -285,8 +284,9 @@ fn row(column: usize, index: usize) -> Value {
                 {"strip": {"type": "image", "size": ["100%", "100%"],
                     "color": STRIP_COLOR.map(|channel| f64::from(channel) / 255.0)}},
                 // Labels already start one GUI pixel down, so the row's eight glyph rows,
-                // descenders included, end on its bottom edge.
-                {"line": {"type": "label", "size": [format!("100% - {}px", 2.0 * STRIP_PADDING), "100%"],
+                // descenders included, end on its bottom edge. A layer above every strip, and no
+                // clip per row, lets all strips share one draw and all text another.
+                {"line": {"type": "label", "layer": 1, "size": [format!("100% - {}px", 2.0 * STRIP_PADDING), "100%"],
                     "anchor_from": "top_left", "anchor_to": "top_left", "offset": [STRIP_PADDING, 0],
                     "text": binding, "color": [1, 1, 1], "shadow": false,
                     "localize": false, "hide_hyphen": true,

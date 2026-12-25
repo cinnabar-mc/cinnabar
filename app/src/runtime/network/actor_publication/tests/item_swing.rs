@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use gameplay::movement::MovementEffectSource;
 use protocol::{ContainerIdentity, InventoryEvent, InventorySlotEvent, SlotIdentity};
 
-use super::{ClientWorld, custom_emotes, prepare_actor_render_frame};
+use super::{custom_emotes, prepare_actor_render_frame};
+use session_world::ClientWorld;
 
 /// Installs an original component-defined item through the registry and inventory owners.
 fn select_authored_swing(world: &mut World, ticks: u32) {
@@ -142,7 +143,7 @@ fn final_publication_preserves_authored_swing_ticks_without_attack_input() {
 fn server_swings_preserve_the_independent_java_restart_guard() {
     let mut world = custom_emotes::fixture();
     let (network, mut captured) = client_runtime::network::NetworkHandle::<
-        crate::runtime::network::resource_packs::PackApplication,
+        client_packs::resource_packs::PackApplication,
     >::stub_capturing_packets();
     world.insert_resource(network);
     let authored_ticks = 19;
@@ -275,7 +276,7 @@ fn server_swing_echo_uses_inventory_authority_before_the_next_tick() {
         swings.published_progress(tick);
         world.insert_resource(swings);
         let (network, mut captured) = client_runtime::network::NetworkHandle::<
-            crate::runtime::network::resource_packs::PackApplication,
+            client_packs::resource_packs::PackApplication,
         >::stub_capturing_packets();
         world.insert_resource(network);
         world

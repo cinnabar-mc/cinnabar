@@ -1,6 +1,5 @@
 //! Keyboard and pointer handling for the sign editor, and the request that opens it.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     input::{ButtonState, keyboard::KeyboardInput, mouse::AccumulatedMouseMotion},
     prelude::{
@@ -8,6 +7,7 @@ use bevy::{
     },
     window::{CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::physical_input::set_cursor_capture;
 
@@ -18,11 +18,9 @@ use crate::ui_runtime::{
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use client_ui::ui_runtime::{scene_stack::Scene, sign_editor::SignEdit};
 use {
-    crate::{
-        block_entities::{BlockEntityFont, BlockEntityRuntime},
-        runtime::world::ClientWorld,
-    },
+    crate::block_entities::{BlockEntityFont, BlockEntityRuntime},
     client_shell::menu::MenuRuntime,
+    session_world::ClientWorld,
 };
 
 /// Design pixels each visible character is assumed to take when no font is loaded.
@@ -60,7 +58,9 @@ pub(crate) fn drive_sign_editor(
         || (window.focused && focus.as_ref().is_none_or(|focus| focus.available()));
     let frame = owner.frame(&runtime, &player_runtime, menu.as_deref());
     if menu.as_ref().is_some_and(|menu| menu.is_visible()) {
-        runtime.sign_editor_mut().close();
+        if runtime.sign_editor().is_open() {
+            runtime.sign_editor_mut().close();
+        }
         keyboard.clear();
         *owned_last_frame = false;
         return;

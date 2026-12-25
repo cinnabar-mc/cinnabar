@@ -276,6 +276,37 @@ fn unchanged_publication_pixels_reuse_across_revisions_but_motion_has_damage() {
     );
 }
 
+/// A layer whose next segment holds another batch replays only what that batch covers.
+#[test]
+fn an_added_batch_damages_its_own_bounds() {
+    let input = input();
+    let held = held(Arc::clone(&input));
+    let mut current = (*input).clone();
+    current.revision = 2;
+    let added = input.vertices.iter().map(|vertex| UiRenderVertex {
+        position: vertex.position.map(|position| position + 15.0),
+        ..*vertex
+    });
+    current.vertices = input.vertices.iter().copied().chain(added).collect();
+    current.indices = Arc::from([0, 1, 2, 3, 4, 5]);
+    current.batches = Arc::from([
+        input.batches[0],
+        UiRenderBatch {
+            first_index: 3,
+            ..input.batches[0]
+        },
+    ]);
+    let content = UiLayerContent {
+        revision: 2,
+        segment: 0..2,
+        ..held.content.clone()
+    };
+    assert_eq!(
+        held.damage(&content, &current, [40; 2]),
+        super::super::damage::UiDamage::Rect(UiScissor::new(24, 24, 12, 12))
+    );
+}
+
 #[test]
 fn partial_replay_requires_matching_complete_full_target_content() {
     for change in 0..10 {
@@ -372,7 +403,6 @@ fn damage_clear_warmup_and_drawing_reuse_one_pipeline() {
                     WarmView {
                         msaa,
                         hdr,
-                        enhanced: false,
                         shader_pack: false,
                         output: None,
                     },

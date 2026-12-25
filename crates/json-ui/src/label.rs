@@ -23,6 +23,10 @@ pub struct TextOptions {
     pub backup_font_type: Option<String>,
     /// `enable_profanity_filter`.
     pub profanity_filter: bool,
+    /// The drawn text ends in the edit box's blinking [`CARET_GLYPH`](crate::CARET_GLYPH),
+    /// which neither sizes the label nor picks its font.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub caret: bool,
 }
 
 /// The measured shape of a label's text.
@@ -120,6 +124,7 @@ pub(crate) fn options(control: &ResolvedControl) -> TextOptions {
         font_type: string("font_type"),
         backup_font_type: string("backup_font_type"),
         profanity_filter: widgets::bound_bool(control, "enable_profanity_filter") == Some(true),
+        caret: false,
     }
 }
 

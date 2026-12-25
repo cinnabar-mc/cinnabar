@@ -526,7 +526,7 @@ impl MovementTicker {
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
-        let interaction_model = self.interaction_model(sample.input_mode);
+        let interaction_model = self.staged.touch_interaction_model;
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
             position: sample.position,

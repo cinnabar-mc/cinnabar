@@ -14,7 +14,7 @@ pub(crate) struct BlockJobs(Option<Task<()>>);
 /// Publishes worker results through the retained generation; idle frames only check readiness.
 pub(crate) fn prepare(
     scene: Res<render_scene::ModRenderScene>,
-    world: Res<crate::runtime::world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
     registries: Option<Res<client_interaction::movement::PhysicsCollisionRegistries>>,
     mut jobs: Local<BlockJobs>,
 ) {

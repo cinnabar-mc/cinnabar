@@ -2,11 +2,7 @@ use super::*;
 use crate::{
     modding::{begin_mod_frame, mod_frame_start, packet_render, packets::PacketMods, registration},
     movement::teleport_ack_wiring_tests::{authorized_ticker, wiring_app},
-    runtime::{
-        network::receive_network_events,
-        telemetry::bedrock_camera_rotation,
-        world::{ClientWorld, reconcile_world_stream_before_physics},
-    },
+    runtime::{network::receive_network_events, world::reconcile_world_stream_before_physics},
 };
 use bevy::{
     input::mouse::{AccumulatedMouseScroll, MouseScrollUnit, MouseWheel},
@@ -18,6 +14,7 @@ use client_presentation::local_player::LocalViewPose;
 use client_ui::ui_runtime::presentation::UiPresentationRuntime;
 use mod_host::{ModGrants, ModHost, packet_mod::CompiledPacketMod};
 use protocol::WorldEvent;
+use session_world::{ClientWorld, bedrock_camera_rotation};
 use std::sync::Arc;
 
 fn stream() -> chunk_pipeline::WorldStream {
@@ -164,7 +161,7 @@ fn ingress_app() -> (App, u64) {
         .init_resource::<packet_render::Drawing>()
         .init_resource::<ButtonInput<KeyCode>>()
         .insert_resource(client_shell::ui_resources::UiPresentationResource(
-            UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
+            Box::new(UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap()),
         ))
         .add_systems(
             Update,

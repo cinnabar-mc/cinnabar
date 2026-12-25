@@ -206,6 +206,14 @@ fn label(depth_tested: bool) -> NametagRecord {
     }
 }
 
+/// Publishes exactly `records` as the next frame's labels.
+fn publish(app: &mut App, records: Vec<NametagRecord>) {
+    app.insert_resource(NametagSceneResource::from(render_model::NametagScene {
+        records,
+        ..default()
+    }));
+}
+
 #[test]
 fn labels_keep_their_colour_after_ldr_and_hdr_world_replacement_and_retain_depth() {
     use crate::render_test_support::scene_raster::SIDE;
@@ -225,9 +233,7 @@ fn labels_keep_their_colour_after_ldr_and_hdr_world_replacement_and_retain_depth
                 )));
         }
         let background = pixels(&mut app, &image);
-        app.world_mut()
-            .resource_mut::<NametagSceneResource>()
-            .records = vec![label(false)];
+        publish(&mut app, vec![label(false)]);
         let visible = pixels(&mut app, &image);
         save(
             &format!(
@@ -270,19 +276,14 @@ fn labels_keep_their_colour_after_ldr_and_hdr_world_replacement_and_retain_depth
             &background[..4],
             "empty overlay pixels retain the scene"
         );
-        app.world_mut()
-            .resource_mut::<NametagSceneResource>()
-            .records = vec![label(true)];
+        publish(&mut app, vec![label(true)]);
         let occluded = pixels(&mut app, &image);
         assert_eq!(
             &occluded[center..center + 4],
             &background[center..center + 4],
             "sneaking ink tests the retained scene depth"
         );
-        app.world_mut()
-            .resource_mut::<NametagSceneResource>()
-            .records
-            .clear();
+        publish(&mut app, Vec::new());
         assert_eq!(
             pixels(&mut app, &image),
             background,
@@ -301,7 +302,6 @@ fn ordinary_views_do_not_warm_shader_pack_label_variants() {
     let view = WarmView {
         msaa: Msaa::Off,
         hdr: true,
-        enhanced: false,
         shader_pack: false,
         output: None,
     };

@@ -1,13 +1,8 @@
 //! Publishes completed world work and records terrain upload acknowledgements.
 
 use super::{
-    AppWorldState, WorldStreamFramePoll, flush_sub_chunk_requests, local_retention,
-    sub_chunk_request_center, synchronize_biome_tints, synchronize_terrain_generation,
-};
-use crate::runtime::{
-    network::resource_packs::PackApplication,
-    shutdown::record_fatal_error,
-    visibility::{CaveVisibilityCache, DiagnosticQuads},
+    AppWorldState, flush_sub_chunk_requests, local_retention, sub_chunk_request_center,
+    synchronize_terrain_generation,
 };
 use bevy::{
     log::info,
@@ -15,20 +10,26 @@ use bevy::{
     time::Virtual,
 };
 use chunk_pipeline::{WorldMeshChange, WorldStream};
+use client_packs::resource_packs::PackApplication;
 use client_presentation::local_player::LocalViewPose;
 use client_runtime::{
     ingress::OUTBOUND_SEND_BUDGET_PER_FRAME,
     network::NetworkHandle,
     publication::{PublicationController, PublicationFrameWork},
 };
+use client_shell::ui_resources::UiRuntimeResource;
 use render_scene::{
     ChunkBiomeTints, ChunkRenderQueue, ChunkUploadAcknowledgements, ChunkUploadPriority,
     ChunkUploadToken, RuntimeStage, RuntimeStageProfiler,
 };
+use session_world::{
+    WorldStreamFramePoll, record_fatal_error, synchronize_biome_tints,
+    visibility::{CaveVisibilityCache, DiagnosticQuads},
+};
 #[cfg(feature = "acceptance")]
 use {
-    crate::runtime::visibility::AppMetrics, acceptance::AcceptanceRun,
-    acceptance::mutation::deterministic_mutation_coordinate,
+    acceptance::AcceptanceRun, acceptance::mutation::deterministic_mutation_coordinate,
+    session_world::visibility::AppMetrics,
 };
 
 const MISSING_PUBLICATION_PERMIT_ERROR: &str =
@@ -41,6 +42,13 @@ pub(crate) fn mesh_change_has_publication_permit(change: &WorldMeshChange) -> bo
             permit.is_some()
         }
     }
+}
+
+/// Records the world's cracks for the UI runtime's diagnostics. The world draws them and no UI
+/// frame does, so their progress on every frame leaves the runtime unmarked.
+pub(super) fn project_block_cracks(ui: &mut ResMut<UiRuntimeResource>, stream: &WorldStream) {
+    ui.bypass_change_detection()
+        .project_block_cracks(stream.block_crack_snapshot());
 }
 
 /// Publishes ready terrain, handles upload acknowledgements and anchors resolved spawns.
@@ -148,7 +156,6 @@ pub(crate) fn drive_world_stream(
         #[cfg(feature = "acceptance")]
         if let Some(latency) = acceptance.acknowledge_mutation(
             acknowledgement.key,
-            acknowledgement.token.generation,
             acknowledgement.token.dirty_since,
             acknowledgement.applied_at,
             mutation_cohort,
@@ -168,9 +175,7 @@ pub(crate) fn drive_world_stream(
     } else {
         time.delta_secs()
     });
-    client_shell::ui_resources::update(&mut ui_runtime, |runtime| {
-        runtime.project_block_cracks(stream.block_crack_snapshot())
-    });
+    project_block_cracks(&mut ui_runtime, stream);
     let camera_position = view.eye_translation();
     let resolved_surface_spawn = client_world.session.as_ref().and_then(|session| {
         let [x, z] = session.pending_surface_spawn?;

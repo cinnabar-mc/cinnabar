@@ -240,8 +240,7 @@ pub(crate) fn install_present_node(world: &mut World) {
                     "UiPresent",
                 )
                 .after(Core3dSystems::PostProcess)
-                .after(super::overlay::UiOverlayLabel)
-                .after(super::overlay::UiOverlayPostLabel),
+                .after(super::overlay::UiOverlayLabel),
                 crate::gpu_timing::profiled(
                     upscaling,
                     (!cfg!(target_os = "macos")).then_some(render_scene::RuntimeStage::GpuBlit),

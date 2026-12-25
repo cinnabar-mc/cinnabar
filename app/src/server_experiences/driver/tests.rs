@@ -1,7 +1,7 @@
 use super::*;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::ecs::schedule::{IntoSystemSet, NodeId, ScheduleGraph, Schedules, SystemSet};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use server_experience::{
     manifest::{Offer, Scope},
@@ -12,8 +12,9 @@ use std::collections::BTreeSet;
 use {
     crate::{
         app::configure_client_production_frame_systems,
-        runtime::world::{ClientWorld, drain_committed_ui_before_authority},
+        runtime::world::drain_committed_ui_before_authority,
     },
+    session_world::ClientWorld,
     ui_engine::test_support::fixture_font,
 };
 
@@ -110,12 +111,12 @@ fn join_app(state: State) -> App {
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::test_support::mini_engine_presentation(),
-        ))
+        )))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
@@ -362,12 +363,12 @@ fn committed_dimension_transition_revokes_live_runtime_in_the_same_frame() {
     app.insert_resource(MenuRuntime::new(false, 2, "Test".into()))
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .insert_resource(ClientWorld::with_stream(stream))
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<client_presentation::environment::WorldClock>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
@@ -439,10 +440,10 @@ fn unadvertised_experience_preserves_input_and_rendered_menu() {
     app.insert_resource(menu)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .insert_resource(NetworkHandle::<PackApplication>::disconnected())
         .init_resource::<ClientWorld>()
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<Time<Real>>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()

@@ -46,12 +46,7 @@ pub(super) fn write(
             .ok_or("completed startup endpoint missing")?;
         reduced.metrics.insert(name.into(), Summary::single(value)?);
     }
-    if let Some(peak) = memory["sampled_family_peak_bytes"].as_u64() {
-        reduced.metrics.insert(
-            "memory.rss_peak_mb".into(),
-            Summary::single(peak as f64 / 1048576.)?,
-        );
-    }
+    add_memory(&mut reduced.metrics, &memory)?;
     let routes = serde_json::to_value(&plan.routes).map_err(|e| e.to_string())?;
     let mut settings = comparable_settings(initial);
     if effective
@@ -126,6 +121,25 @@ pub(super) fn write(
         ],
     });
     files::write(&output.join("manifest.json"), &companion)
+}
+
+/// Adds the peaks the sampler measured, leaving out those the platform does not report.
+pub(super) fn add_memory(
+    metrics: &mut BTreeMap<String, Summary>,
+    memory: &Value,
+) -> Result<(), String> {
+    for (name, key) in [
+        ("memory.rss_peak_mb", "sampled_family_peak_bytes"),
+        (
+            "memory.private_peak_mb",
+            "sampled_family_private_peak_bytes",
+        ),
+    ] {
+        if let Some(peak) = memory[key].as_u64() {
+            metrics.insert(name.into(), Summary::single(peak as f64 / 1048576.)?);
+        }
+    }
+    Ok(())
 }
 
 /// Selects only stable effective settings; startup measurements never affect comparability.

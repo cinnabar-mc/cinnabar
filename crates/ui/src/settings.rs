@@ -282,6 +282,8 @@ pub struct VideoSettings {
     pub damage_bob: f32,
     /// Java Edition 1.7 player animations instead of vanilla Bedrock's.
     pub java_animations: bool,
+    /// Attack swing, hurt, glint and view-bob rules.
+    pub combat_visuals: render_api::CombatVisuals,
     /// Bedrock's Fancy Graphics: server packs load `materials/fancy.json` as their entity
     /// material list, and `materials/sad.json` with it off.
     pub fancy_graphics: bool,
@@ -326,6 +328,7 @@ impl Default for VideoSettings {
             outline_selection: DEFAULT_OUTLINE_SELECTION,
             damage_bob: 1.0,
             java_animations: false,
+            combat_visuals: render_api::DEFAULT_COMBAT_VISUALS,
             fancy_graphics: true,
             show_custom_item_models: DEFAULT_SHOW_CUSTOM_ITEM_MODELS,
             show_other_player_cosmetics: DEFAULT_SHOW_OTHER_PLAYER_COSMETICS,
@@ -364,27 +367,25 @@ impl Default for GameplaySettings {
     }
 }
 
-/// World rendering path. `Enhanced` and `ShaderPack` are opt-in custom looks that never
-/// count toward vanilla parity.
+/// World rendering path. `ShaderPack` is an opt-in custom look that never counts toward vanilla
+/// parity.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub enum RenderMode {
     #[default]
     Vanilla,
-    Enhanced,
     /// The selected Java (OptiFine/Iris) shader pack.
     ShaderPack,
 }
 
 impl RenderMode {
     /// Every mode, in settings order.
-    pub const ALL: [Self; 3] = [Self::Vanilla, Self::Enhanced, Self::ShaderPack];
+    pub const ALL: [Self; 2] = [Self::Vanilla, Self::ShaderPack];
 
     #[must_use]
     /// Stable persisted spelling of this mode.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Vanilla => "vanilla",
-            Self::Enhanced => "enhanced",
             Self::ShaderPack => "shaderpack",
         }
     }
@@ -395,15 +396,6 @@ impl RenderMode {
         Self::ALL
             .into_iter()
             .find(|mode| value.trim().eq_ignore_ascii_case(mode.as_str()))
-    }
-
-    #[must_use]
-    /// The Enhanced switch: Enhanced turns it off to Vanilla; any other mode turns it on.
-    pub const fn toggled(self) -> Self {
-        match self {
-            Self::Vanilla | Self::ShaderPack => Self::Enhanced,
-            Self::Enhanced => Self::Vanilla,
-        }
     }
 }
 
@@ -430,11 +422,7 @@ mod tests {
         for mode in RenderMode::ALL {
             assert_eq!(RenderMode::parse(mode.as_str()), Some(mode));
         }
-        for mode in [RenderMode::Vanilla, RenderMode::Enhanced] {
-            assert_eq!(mode.toggled().toggled(), mode);
-        }
-        assert_eq!(RenderMode::ShaderPack.toggled(), RenderMode::Enhanced);
-        assert_eq!(RenderMode::parse(" ENHANCED "), Some(RenderMode::Enhanced));
+        assert_eq!(RenderMode::parse(" VANILLA "), Some(RenderMode::Vanilla));
         assert_eq!(
             RenderMode::parse("ShaderPack"),
             Some(RenderMode::ShaderPack)

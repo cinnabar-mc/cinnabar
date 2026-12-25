@@ -101,18 +101,12 @@ fn camera(world: &mut World) -> Entity {
 #[test]
 fn excluded_sessions_use_the_saved_value() {
     type Exclude = fn(&mut World);
-    let cases: [(&str, Exclude); 7] = [
+    let cases: [(&str, Exclude); 6] = [
         ("off", |world| {
             edit_video(world, |video| video.dynamic_resolution = false)
         }),
         ("no world", |world| {
             world.resource_mut::<PlayerRuntime>().begin_session(2)
-        }),
-        ("enhanced", |world| {
-            let camera = camera(world);
-            world
-                .entity_mut(camera)
-                .insert(EnhancedRendering::default());
         }),
         ("shader pack", |world| {
             let camera = camera(world);
@@ -148,7 +142,7 @@ fn loading_menus_and_background_windows_hold_the_level() {
     type Change = fn(&mut World);
     let cases: [(&str, Change); 4] = [
         ("loading", |world| {
-            world.insert_resource(crate::runtime::world::ClientWorld::default())
+            world.insert_resource(session_world::ClientWorld::default())
         }),
         ("menu", |world| {
             world.resource_mut::<ScreenFocus>().menu_visible = true

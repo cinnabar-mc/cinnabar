@@ -14,7 +14,6 @@ use protocol::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::{ActorEventIdentity, ActorSourceTick};
 use actor_animation::ActorLifetimeId;
 
 mod armour;
@@ -77,6 +76,8 @@ pub struct CanonicalItemRegistryRecord {
     /// Intrinsic shine resolved for the current numeric registry generation.
     pub glint: assets::item::glint::ItemGlint,
     pub identifier: Arc<str>,
+    /// Where this identifier's compiled visuals sit in the store's assets.
+    pub(crate) visuals: visual::VisualVariants,
     pub network_id: i32,
     pub component_based: bool,
     pub version: ItemRegistryVersion,
@@ -86,6 +87,21 @@ pub struct CanonicalItemRegistryRecord {
     /// Compiled facts after applying the current registry's component payload.
     pub armour: assets::item::armour::ItemArmour,
     pub durability: assets::item::durability::ItemDurability,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActorSourceTick {
+    Packet(i64),
+    IngressSequence(u64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ActorEventIdentity {
+    pub session_id: u64,
+    pub dimension: i32,
+    pub actor_lifetime: u64,
+    pub ingress_sequence: u64,
+    pub source_tick: ActorSourceTick,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -558,7 +574,11 @@ impl ItemStateStore {
     }
 
     pub(crate) fn canonicalize(&self, stack: &NetworkItemStack) -> Option<CanonicalItemStack> {
-        let digest: [u8; 32] = Sha256::digest(stack.extra_data.as_ref()).into();
+        let digest: [u8; 32] = if stack.extra_data.is_empty() {
+            NetworkItemStack::empty().nbt_digest
+        } else {
+            Sha256::digest(stack.extra_data.as_ref()).into()
+        };
         if digest != stack.nbt_digest {
             return None;
         }
@@ -616,6 +636,13 @@ impl ItemStateStore {
             .map(|record| Arc::clone(&record.identifier))
     }
 
+    /// The identifier [`Self::canonicalize`] gives `stack`, without hashing or reading its NBT.
+    pub(crate) fn stack_identifier(&self, stack: &NetworkItemStack) -> Option<Arc<str>> {
+        (!stack.is_empty())
+            .then(|| self.identifier_for_network_id(stack.network_id))
+            .flatten()
+    }
+
     /// The network id the session gave an item identifier.
     pub(crate) fn network_id_for_identifier(&self, identifier: &str) -> Option<i32> {
         self.registry
@@ -642,38 +669,30 @@ impl ItemStateStore {
                 enchanted: false,
             };
         }
-        let identifier = self
-            .registry
-            .get(&identity.network_id)
-            .map(|record| Arc::clone(&record.identifier));
+        let record = self.registry.get(&identity.network_id);
         let visual = visual::classify_retained_block(
-            identifier
-                .as_deref()
-                .map_or(ItemVisualRoute::Missing, |identifier| {
-                    self.resolve_visual(identifier, identity.metadata, identity.block_runtime_id)
-                }),
+            record.map_or(ItemVisualRoute::Missing, |record| {
+                self.record_visual(record, identity.metadata, identity.block_runtime_id)
+            }),
             identity.block_runtime_id,
         );
         CanonicalItemStack {
             trim: None,
             use_animation: self.item_use_profile(identity.network_id).animation,
             charged_projectile_role: assets::item_use::ItemProjectileRole::None,
-            grip: self
-                .registry
-                .get(&identity.network_id)
-                .map_or(Default::default(), |record| record.grip),
-            glint: self
-                .registry
-                .get(&identity.network_id)
-                .map_or(Default::default(), |record| record.glint),
+            grip: record.map_or(Default::default(), |record| record.grip),
+            glint: record.map_or(Default::default(), |record| record.glint),
             identity,
-            identifier,
+            identifier: record.map(|record| Arc::clone(&record.identifier)),
             visual,
             map_id: None,
             shield_pattern: None,
             charged_projectile: None,
             damage: None,
-            durability: self.item_durability(identity.network_id),
+            durability: record.map_or(
+                assets::item::durability::ItemDurability::Unresolved,
+                |record| record.durability,
+            ),
             enchanted: false,
         }
     }
@@ -729,6 +748,7 @@ fn registry_record(
         grip: grip::resolve(entry, assets),
         glint: glint::resolve(entry, assets),
         identifier: Arc::clone(&entry.identifier),
+        visuals: visual::VisualVariants::locate(&entry.identifier, assets),
         network_id: entry.network_id,
         component_based: entry.component_based,
         version: entry.version,
@@ -763,6 +783,28 @@ mod equip_identity_tests {
             .find(|item| item.identifier.as_ref() == identifier)
             .unwrap()
             .network_id
+    }
+
+    /// Per-frame readers ask only for the identifier, so it must match the full resolve.
+    #[test]
+    fn stack_identifiers_match_canonical_stacks() {
+        let store = ItemStateStore::diagnostic();
+        let sword = vanilla_network_id("minecraft:iron_sword");
+        for (network_id, count) in [(sword, 1), (sword, 0), (0, 1), (0, 0), (i32::MAX, 1)] {
+            let extra: Arc<[u8]> = Arc::from([0_u8; 10]);
+            let stack = NetworkItemStack {
+                network_id,
+                count,
+                nbt_digest: Sha256::digest(&extra).into(),
+                extra_data: extra,
+                ..Default::default()
+            };
+            assert_eq!(
+                store.stack_identifier(&stack),
+                store.canonicalize(&stack).and_then(|item| item.identifier),
+                "{network_id} x{count}"
+            );
+        }
     }
 
     /// The held identity animation compares ignores count and reads durability from stack tags.

@@ -43,7 +43,7 @@ fn teleport_rotation_keeps_production_position_reconciliation_and_ack() {
             view.eye_translation()
                 .abs_diff_eq(Vec3::new(30.5, 71.620_01, 0.5), 0.0001)
         );
-        let expected = crate::runtime::telemetry::bedrock_camera_rotation(90.0, 15.0);
+        let expected = session_world::bedrock_camera_rotation(90.0, 15.0);
         assert!(view.rotation().abs_diff_eq(expected, 0.0001));
         assert_eq!(
             app.world()
@@ -118,7 +118,7 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
             assert!(published.outbound_ray().is_some());
             assert_eq!(*current, published, "{mode:?}");
             let client_world = app.world().resource::<ClientWorld>();
-            assert!(crate::interaction_authority::ray_is_current(
+            assert!(session_world::interaction_authority::ray_is_current(
                 current.outbound_ray().unwrap(),
                 SessionGeneration::new(1),
                 client_world.stream().unwrap(),
@@ -126,7 +126,7 @@ fn a_rotation_only_move_keeps_the_published_interaction_ray() {
         } else {
             assert!(current.outbound_ray().is_none(), "{mode:?}");
         }
-        let expected = crate::runtime::telemetry::bedrock_camera_rotation(90.0, 15.0);
+        let expected = session_world::bedrock_camera_rotation(90.0, 15.0);
         let view = app.world().resource::<LocalViewPose>();
         assert!(view.rotation().abs_diff_eq(expected, 0.0001), "{mode:?}");
     }

@@ -19,8 +19,8 @@ fn fixed(fps: u16) -> FrameRateLimit {
 type Session = (Option<u32>, bool);
 
 /// Supplies an empty diagnostic world without carriers, networking or server fixtures.
-pub(crate) fn playing_world() -> crate::runtime::world::ClientWorld {
-    crate::runtime::world::ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
+pub(crate) fn playing_world() -> session_world::ClientWorld {
+    session_world::ClientWorld::with_stream(chunk_pipeline::WorldStream::new(
         protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,
@@ -112,6 +112,17 @@ fn the_saved_cap_paces_a_focused_window_and_a_launch_cap_outranks_it() {
     assert_eq!(pacing(&app).rate, None);
 }
 
+/// Nothing between the saved setting and the pacer lowers the slider's highest cap.
+#[test]
+fn the_highest_saved_cap_reaches_the_pacer() {
+    use launcher::menu::settings_options::{MAX_FIXED_FRAME_RATE, SettingId, SettingsOptions};
+    let mut options = SettingsOptions::default();
+    options.set(SettingId::MaxFramerate.index(), MAX_FIXED_FRAME_RATE);
+    let limit = options.user_settings().video.frame_rate_limit;
+    let (app, _) = pacing_app((None, false), limit);
+    assert_eq!(pacing(&app).rate, hz(MAX_FIXED_FRAME_RATE as u32));
+}
+
 #[test]
 fn background_windows_slow_down_without_spinning_and_recover() {
     let (mut app, window) = pacing_app((None, false), FrameRateLimit::Unlimited);
@@ -191,7 +202,7 @@ fn unlimited_limits_leave_pacing_to_the_display_or_rendering() {
 fn leaving_a_world_caps_menus_and_hidden_runs_keep_the_requested_limit() {
     for hidden in [false, true] {
         let (mut app, _) = pacing_app((None, hidden), FrameRateLimit::Unlimited);
-        app.insert_resource(crate::runtime::world::ClientWorld::default());
+        app.insert_resource(session_world::ClientWorld::default());
         app.update();
         let expected = if hidden {
             None
@@ -200,7 +211,7 @@ fn leaving_a_world_caps_menus_and_hidden_runs_keep_the_requested_limit() {
         };
         assert_eq!(pacing(&app).rate, expected);
         app.world_mut()
-            .remove_resource::<crate::runtime::world::ClientWorld>();
+            .remove_resource::<session_world::ClientWorld>();
         app.update();
         assert_eq!(pacing(&app).rate, expected);
     }
@@ -222,9 +233,7 @@ fn unsaved_frame_rate_settings_leave_gameplay_unlimited() {
 #[test]
 fn a_disconnected_session_returns_to_the_menu_ceiling() {
     let (mut app, _) = pacing_app((None, false), FrameRateLimit::Unlimited);
-    app.insert_resource(crate::runtime::shutdown::FatalError(Some(
-        "disconnected".into(),
-    )));
+    app.insert_resource(session_world::FatalError(Some("disconnected".into())));
     app.update();
     assert_eq!(
         pacing(&app).rate,
@@ -303,16 +312,6 @@ fn a_launch_cap_drives_both_the_present_mode_and_the_cadence() {
 }
 
 #[test]
-fn diagnostic_limits_survive_recording_and_unlimited_settings() {
-    let (mut app, _) = pacing_app((Some(30), true), FrameRateLimit::Unlimited);
-    let mut runtime = app.world_mut().resource_mut::<FramePacingRuntime>();
-    runtime.require_limit(hz(30).unwrap());
-    runtime.set_suspended(true);
-    app.update();
-    assert_eq!(pacing(&app).rate, hz(30));
-}
-
-#[test]
 fn vrr_preference_controls_low_latency_pacing_for_each_reported_state() {
     use render_api::VrrPreference;
     for status in [VrrStatus::Active, VrrStatus::Inactive, VrrStatus::Unknown] {
@@ -372,7 +371,7 @@ fn display_link_rate(app: &App, window: Entity) -> Option<FrameRate> {
 #[test]
 fn synchronized_native_refresh_requests_the_reported_rate_without_a_sixty_hz_ceiling() {
     let (mut app, window) = pacing_app((None, false), FrameRateLimit::Unlimited);
-    for rate in [60, 120, 144, 240] {
+    for rate in [60, 120, 144, 240, 480] {
         app.world_mut().resource_mut::<DisplayRefresh>().0.refresh = hz(rate);
         app.update();
         assert_eq!(display_link_rate(&app, window), hz(rate));
@@ -384,19 +383,14 @@ fn synchronized_native_refresh_requests_the_reported_rate_without_a_sixty_hz_cei
 }
 
 #[test]
-fn native_refresh_respects_saved_launch_and_required_limits() {
+fn native_refresh_respects_saved_and_launch_limits() {
     for (launch, saved, expected) in [
         (None, fixed(60), 60),
         (Some(30), fixed(60), 30),
         (Some(240), fixed(60), 120),
     ] {
-        let (mut app, window) = pacing_app((launch, false), saved);
+        let (app, window) = pacing_app((launch, false), saved);
         assert_eq!(display_link_rate(&app, window), hz(expected));
-        app.world_mut()
-            .resource_mut::<FramePacingRuntime>()
-            .require_limit(hz(20).unwrap());
-        app.update();
-        assert_eq!(display_link_rate(&app, window), hz(20));
     }
 }
 

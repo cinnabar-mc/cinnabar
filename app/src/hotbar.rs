@@ -3,14 +3,12 @@
 //! Number keys, the mouse wheel and controller buttons announce the selected slot through
 //! equipment packets. Selection-only input stays local until the next tick's announcement.
 
-use crate::runtime::{
-    network::resource_packs::PackApplication,
-    shutdown::{FatalError, record_fatal_error},
-};
 use bevy::prelude::{Res, ResMut};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_session::PacketSendError;
 use protocol::Packet;
+use session_world::{FatalError, record_fatal_error};
 
 pub(crate) mod ordered;
 
@@ -316,7 +314,7 @@ mod tests {
                 2,
                 "Tester".into(),
             ))
-            .insert_resource(UiPresentationResource(presentation))
+            .insert_resource(UiPresentationResource(Box::new(presentation)))
             .insert_resource(SemanticInputSnapshot::default())
             .insert_resource(AccumulatedMouseScroll {
                 delta: Vec2::new(0.0, -1.0),
@@ -343,7 +341,7 @@ mod tests {
             .world_mut()
             .remove_resource::<UiPresentationResource>()
             .unwrap();
-        (slot, presentation.0)
+        (slot, *presentation.0)
     }
 
     /// A client part's modal screen is a screen like any other: while it is open the wheel and

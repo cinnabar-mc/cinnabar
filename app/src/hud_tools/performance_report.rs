@@ -175,7 +175,7 @@ fn settings(world: &mut World) -> Settings {
     let mut cameras = world.query_filtered::<&Msaa, With<client_presentation::camera::FlyCamera>>();
     let actual_msaa = cameras.iter(world).next().map(Msaa::samples);
     let stream = world
-        .get_resource::<crate::runtime::world::ClientWorld>()
+        .get_resource::<session_world::ClientWorld>()
         .and_then(|client| client.stream());
     let video = world
         .get_resource::<client_state::RuntimeSettings>()

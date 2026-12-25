@@ -475,7 +475,6 @@ type NametagQueueView = (
     &'static ExtractedView,
     &'static bevy::render::camera::ExtractedCamera,
     &'static Msaa,
-    Option<&'static render_scene::EnhancedRendering>,
     Option<&'static render_scene::shaderpack::ShaderPackRendering>,
 );
 
@@ -493,8 +492,8 @@ fn queue_nametags(
     let functions = draw_functions.read();
     // Preserve complete back-to-front labels and their individual passes after world alpha.
     // At this magnitude one float ULP is 64; 128 avoids losing the batch ordering.
-    for (view_entity, main_entity, view, extracted_camera, msaa, enhanced, pack) in &views {
-        let overlay = overlay::enabled(enhanced.is_some(), pack.is_some());
+    for (view_entity, main_entity, view, extracted_camera, msaa, pack) in &views {
+        let overlay = pack.is_some();
         let Some(phase) = phases.get_mut(&view.retained_view_entity) else {
             continue;
         };
@@ -508,7 +507,6 @@ fn queue_nametags(
                         || crate::chunk::transparent::gamma_pass::admitted(
                             extracted_camera.hdr,
                             *msaa,
-                            enhanced.is_some(),
                         ),
                     depth: batch.depth,
                 },
@@ -611,11 +609,10 @@ impl crate::pipeline_warmup::PrewarmPipelines for NametagPipeline {
         let ordinary = (
             view.msaa,
             view.hdr,
-            crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa, view.enhanced),
+            crate::chunk::transparent::gamma_pass::admitted(view.hdr, view.msaa),
         );
         let overlay_mode = (view.msaa, false, true);
-        let warm_overlay =
-            overlay::enabled(view.enhanced, view.shader_pack) && ordinary != overlay_mode;
+        let warm_overlay = view.shader_pack && ordinary != overlay_mode;
         for (msaa, hdr, gamma_blend) in
             std::iter::once(ordinary).chain(warm_overlay.then_some(overlay_mode))
         {
@@ -650,10 +647,13 @@ mod tests {
         world.insert_resource(RenderQueue::new(queue));
         let plate = NametagRecord::default();
         let glyph = NametagRecord { text: 1, ..plate };
-        world.insert_resource(NametagSceneResource(render_model::NametagScene {
-            records: vec![plate, glyph],
-            ..default()
-        }));
+        let scene = |records| {
+            NametagSceneResource::from(render_model::NametagScene {
+                records,
+                ..default()
+            })
+        };
+        world.insert_resource(scene(vec![plate, glyph]));
         world.run_system_once(init_nametag_gpu).unwrap();
         let mut system = IntoSystem::into_system(prepare_nametags);
         system.initialize(&mut world);
@@ -666,7 +666,7 @@ mod tests {
         system.run((), &mut world).unwrap();
         assert_eq!(world.resource::<NametagGpu>().total, 0);
 
-        world.resource_mut::<NametagSceneResource>().records = vec![glyph];
+        world.insert_resource(scene(vec![glyph]));
         system.run((), &mut world).unwrap();
         let gpu = world.resource::<NametagGpu>();
         assert_eq!(gpu.total, 1);
@@ -693,60 +693,57 @@ mod tests {
     fn encoded_blending_selects_the_matching_attachment_and_shader() {
         for hdr in [false, true] {
             for msaa in [Msaa::Off, Msaa::Sample4] {
-                for enhanced in [false, true] {
-                    let gamma_blend =
-                        crate::chunk::transparent::gamma_pass::admitted(hdr, msaa, enhanced);
-                    for depth in NametagDepth::ALL {
-                        let mut descriptor = RenderPipelineDescriptor {
-                            fragment: Some(FragmentState {
-                                targets: vec![Some(ColorTargetState {
-                                    format: render_scene::SCENE_COLOR_FORMAT,
-                                    blend: Some(BlendState::ALPHA_BLENDING),
-                                    write_mask: ColorWrites::ALL,
-                                })],
-                                ..default()
-                            }),
-                            depth_stencil: Some(DepthStencilState {
-                                format: CORE_3D_DEPTH_FORMAT,
-                                depth_write_enabled: Some(false),
-                                depth_compare: Some(CompareFunction::Always),
-                                stencil: default(),
-                                bias: default(),
-                            }),
+                let gamma_blend = crate::chunk::transparent::gamma_pass::admitted(hdr, msaa);
+                for depth in NametagDepth::ALL {
+                    let mut descriptor = RenderPipelineDescriptor {
+                        fragment: Some(FragmentState {
+                            targets: vec![Some(ColorTargetState {
+                                format: render_scene::SCENE_COLOR_FORMAT,
+                                blend: Some(BlendState::ALPHA_BLENDING),
+                                write_mask: ColorWrites::ALL,
+                            })],
                             ..default()
-                        };
-                        NametagPipelineSpecializer
-                            .specialize(
-                                NametagPipelineKey {
-                                    msaa,
-                                    hdr,
-                                    gamma_blend,
-                                    depth,
-                                },
-                                &mut descriptor,
-                            )
-                            .unwrap();
-                        let fragment = descriptor.fragment.unwrap();
-                        let target = fragment.targets[0].as_ref().unwrap();
-                        let base = if hdr {
-                            render_scene::SCENE_HDR_FORMAT
+                        }),
+                        depth_stencil: Some(DepthStencilState {
+                            format: CORE_3D_DEPTH_FORMAT,
+                            depth_write_enabled: Some(false),
+                            depth_compare: Some(CompareFunction::Always),
+                            stencil: default(),
+                            bias: default(),
+                        }),
+                        ..default()
+                    };
+                    NametagPipelineSpecializer
+                        .specialize(
+                            NametagPipelineKey {
+                                msaa,
+                                hdr,
+                                gamma_blend,
+                                depth,
+                            },
+                            &mut descriptor,
+                        )
+                        .unwrap();
+                    let fragment = descriptor.fragment.unwrap();
+                    let target = fragment.targets[0].as_ref().unwrap();
+                    let base = if hdr {
+                        render_scene::SCENE_HDR_FORMAT
+                    } else {
+                        render_scene::SCENE_COLOR_FORMAT
+                    };
+                    assert_eq!(
+                        target.format,
+                        if gamma_blend {
+                            base.remove_srgb_suffix()
                         } else {
-                            render_scene::SCENE_COLOR_FORMAT
-                        };
-                        assert_eq!(
-                            target.format,
-                            if gamma_blend {
-                                base.remove_srgb_suffix()
-                            } else {
-                                base
-                            }
-                        );
-                        assert_eq!(target.blend, Some(NAMETAG_BLEND));
-                        assert_eq!(
-                            fragment.shader_defs.contains(&"NAMETAG_GAMMA_BLEND".into()),
-                            gamma_blend
-                        );
-                    }
+                            base
+                        }
+                    );
+                    assert_eq!(target.blend, Some(NAMETAG_BLEND));
+                    assert_eq!(
+                        fragment.shader_defs.contains(&"NAMETAG_GAMMA_BLEND".into()),
+                        gamma_blend
+                    );
                 }
             }
         }

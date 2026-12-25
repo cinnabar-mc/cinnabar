@@ -13,12 +13,12 @@ use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration}
 use std::{ops::Range, sync::Arc};
 
 use super::MeleeContext;
-use crate::{
-    interaction_authority::{BlockRayUnavailable, observe_nearest_block_ray, ray_is_current},
-    interaction_override::{block_pick_reach, effective_reach},
-};
+use crate::interaction_override::{block_pick_reach, effective_reach};
 use gameplay::mining::{
     creative_reach, hand_interaction_selection, protocol_input_mode, survival_reach,
+};
+use session_world::interaction_authority::{
+    BlockRayUnavailable, observe_nearest_block_ray, ray_is_current,
 };
 
 /// Attaches a frozen pick only to actor attacks built from that pick.

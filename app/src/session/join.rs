@@ -193,7 +193,10 @@ fn prepare_join(menu: &mut MenuRuntime, session: &mut SessionResources<'_, '_>, 
             .map(|watcher| watcher.active_grants())
             .unwrap_or_default(),
     );
-    session.controller.blob_cache = connection_cache;
+    session.controller.blob_cache = crate::modding::packets::complete_chunk_cache(
+        &connection_cache,
+        menu.settings_snapshot().0.record_network_session(),
+    );
     provision_join(menu, session);
 }
 
@@ -277,7 +280,7 @@ pub(super) fn poll_join(
                 session.packet_mods.as_ref().and_then(|mods| {
                     mods.session_relay(controller.blob_cache.enables_upstream_client_cache())
                 }),
-                crate::runtime::network::session_registries::RegistryBase::new(
+                client_packs::session_registries::RegistryBase::new(
                     &session.state.client_world.runtime_assets,
                     session
                         .collisions
@@ -343,10 +346,10 @@ fn start_network(
     login_settings: protocol::LoginSettings,
     client_random_id: protocol::ClientRandomId,
     actor_artwork: Option<&render_model::ActorArtworkPages>,
-    ui_catalog: Option<&crate::runtime::network::PackUiCatalog>,
+    ui_catalog: Option<&client_packs::resource_packs::ui_catalog::PackUiCatalog>,
     pack_reload: Option<&crate::runtime::network::PackReload>,
     packet_relay: Option<std::sync::Arc<dyn protocol::PacketRelay>>,
-    registry_base: crate::runtime::network::session_registries::RegistryBase,
+    registry_base: client_packs::session_registries::RegistryBase,
 ) -> Result<(), String> {
     bridge::join_profile::JoinProfile::current().mark("core_ready");
     let replacement = crate::runtime::network::session::spawn_network(

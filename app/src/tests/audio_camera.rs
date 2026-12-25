@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 use {
     crate::{
         local_player::{publish_local_player_frame, resolve_camera_pose},
-        runtime::world::ClientWorld,
+        runtime::telemetry::{local_subject_column, update_visibility_diagnostics},
     },
     client_interaction::movement::{LocalPhysicsController, PhysicsCollisionRegistries},
     client_presentation::environment::WorldClock,
@@ -15,6 +15,8 @@ use {
         camera::{CameraSettingsAuthority, FlyCamera},
         local_player::{CameraPose, LocalPlayerFrameCarrier, LocalViewPose},
     },
+    render_scene::VisibilityDiagnosticsInput,
+    session_world::{ClientWorld, visibility::CaveVisibilityCache},
 };
 
 struct EmptyWorld;
@@ -423,33 +425,36 @@ fn sub_chunk_origin_rejects_stale_camera_owners_and_falls_back_without_camera() 
     );
 }
 
-/// Publication stays on the completed subject frame even when the camera is moved later.
-#[cfg(feature = "acceptance")]
+/// The witness column stays on the completed subject frame even when the camera is moved later.
 #[test]
-fn publication_column_reads_the_frozen_subject_instead_of_the_mutable_camera() {
+fn visibility_witness_column_reads_the_frozen_subject_instead_of_the_mutable_camera() {
     let mut app = camera_app();
+    app.init_resource::<CaveVisibilityCache>()
+        .insert_resource(VisibilityDiagnosticsInput::new(true));
     let camera = app
         .world_mut()
         .spawn((FlyCamera::default(), Transform::default()))
         .id();
     app.update();
     let carrier = app.world().resource::<LocalPlayerFrameCarrier>();
-    let eye = carrier.snapshot().unwrap().eye();
-    let expected = crate::runtime::telemetry::local_subject_column(0, eye);
+    let subject = local_subject_column(0, carrier.snapshot().unwrap().eye());
+    assert!(subject.is_some());
+    let moved = Vec3::splat(2000.0);
+    assert_ne!(subject, local_subject_column(0, moved));
     app.world_mut()
         .entity_mut(camera)
         .get_mut::<Transform>()
         .unwrap()
-        .translation = Vec3::splat(2000.0);
+        .translation = moved;
+    app.world_mut()
+        .run_system_cached(update_visibility_diagnostics)
+        .unwrap();
+
+    let mut expected = VisibilityDiagnosticsInput::new(true);
+    expected.set_witness_column(subject);
+    expected.advance([], []);
     assert_eq!(
-        crate::runtime::telemetry::publication_subject_column(
-            0,
-            app.world().resource::<LocalPlayerFrameCarrier>()
-        ),
+        *app.world().resource::<VisibilityDiagnosticsInput>(),
         expected
-    );
-    assert_ne!(
-        expected,
-        crate::runtime::telemetry::local_subject_column(0, Vec3::splat(2000.0))
     );
 }

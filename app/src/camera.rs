@@ -171,7 +171,7 @@ mod tests;
 /// Publishes the connected world's camera facts: whether the local player is dead, for the
 /// death view, and whether the server denies Freelook. Both clear when there is no connection.
 fn publish_server_camera_facts(
-    world: Option<Res<crate::runtime::world::ClientWorld>>,
+    world: Option<Res<session_world::ClientWorld>>,
     mut death: ResMut<client_presentation::camera::LocalPlayerDeath>,
     mut settings: ResMut<client_presentation::camera::CameraSettingsAuthority>,
 ) {

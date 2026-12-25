@@ -84,7 +84,7 @@ fn grid_cases(model: bool) -> Vec<GridCase> {
 }
 
 /// Compares the production color sampler and coverage helper on identical controlled inputs.
-fn grid_raster(gpu: &Gpu, model: bool, enhanced: bool, samples: u32) -> Vec<u8> {
+fn grid_raster(gpu: &Gpu, model: bool, samples: u32) -> Vec<u8> {
     let cases = grid_cases(model);
     let words: Vec<_> = cases
         .iter()
@@ -109,17 +109,11 @@ fn grid_raster(gpu: &Gpu, model: bool, enhanced: bool, samples: u32) -> Vec<u8> 
     let mut bindings = Vec::new();
     for (page, view) in views.iter().enumerate() {
         bindings.push(wgpu::BindGroupEntry {
-            binding: if enhanced {
-                crate::material_shader::SAMPLED_TEXTURE_BINDINGS[page]
-            } else {
-                crate::material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[page]
-            },
+            binding: crate::material_shader::NATIVE_LEAF_TEXTURE_BINDINGS[page],
             resource: wgpu::BindingResource::TextureView(view),
         });
     }
-    for binding in std::iter::once(6)
-        .chain((model || !enhanced).then_some(crate::material_shader::NATIVE_LEAF_SAMPLER_BINDING))
-    {
+    for binding in [6, crate::material_shader::NATIVE_LEAF_SAMPLER_BINDING] {
         bindings.push(wgpu::BindGroupEntry {
             binding,
             resource: wgpu::BindingResource::Sampler(&sampler),
@@ -134,12 +128,7 @@ fn grid_raster(gpu: &Gpu, model: bool, enhanced: bool, samples: u32) -> Vec<u8> 
     } else {
         include_str!("../chunk.wesl")
     };
-    let definitions: &[&str] = if enhanced {
-        &[SHADER_DEF, "ENHANCED"]
-    } else {
-        &[SHADER_DEF]
-    };
-    let mut source = crate::shader_source::standalone(production, definitions);
+    let mut source = crate::shader_source::standalone(production, &[SHADER_DEF]);
     let (sample, footprint, threshold) = if model {
         (
             "var input: VertexOutput; input.uv = uv; input.visibility.x = select(1u, 1u | MODEL_BOUNDED_TILE, c.w != 0u); let sampled = sample_model_ref(input, c.x, dx, dy);",
@@ -202,48 +191,44 @@ fn assert_grid_coverage(model: bool) {
     let Some(gpu) = Gpu::for_fixture("gridded cutout color and alpha coverage") else {
         return;
     };
-    for enhanced in [false, true] {
-        let one = grid_raster(&gpu, model, enhanced, 1);
-        let four = grid_raster(&gpu, model, enhanced, 4);
-        if !enhanced {
-            crate::gpu_snapshot::save(
-                if model {
-                    "gridded-model"
-                } else {
-                    "gridded-cube"
-                },
-                &one,
-            );
-        }
-        let pixel = |frame: &[u8], index: usize| {
-            let cell = CELL_SIDE as usize;
-            let row = index / COLUMNS as usize * cell + cell / 2;
-            let column = index % COLUMNS as usize * cell + cell / 2;
-            let offset = (row * SNAPSHOT_SIDE as usize + column) * 4;
-            <[u8; 3]>::try_from(&frame[offset..offset + 3]).unwrap()
+    let one = grid_raster(&gpu, model, 1);
+    let four = grid_raster(&gpu, model, 4);
+    crate::gpu_snapshot::save(
+        if model {
+            "gridded-model"
+        } else {
+            "gridded-cube"
+        },
+        &one,
+    );
+    let pixel = |frame: &[u8], index: usize| {
+        let cell = CELL_SIDE as usize;
+        let row = index / COLUMNS as usize * cell + cell / 2;
+        let column = index % COLUMNS as usize * cell + cell / 2;
+        let offset = (row * SNAPSHOT_SIDE as usize + column) * 4;
+        <[u8; 3]>::try_from(&frame[offset..offset + 3]).unwrap()
+    };
+    let clear = pixel(&one, 1);
+    assert_ne!(clear, [255, 0, 0]);
+    for (index, case) in grid_cases(model).iter().enumerate() {
+        let expected = if case.coverage > 0.0 {
+            [255, 0, 0]
+        } else {
+            clear
         };
-        let clear = pixel(&one, 1);
-        assert_ne!(clear, [255, 0, 0]);
-        for (index, case) in grid_cases(model).iter().enumerate() {
-            let expected = if case.coverage > 0.0 {
-                [255, 0, 0]
-            } else {
-                clear
-            };
-            assert_eq!(pixel(&one, index), expected, "single-sample case {index}");
-            if case.coverage == 0.5 && (model || enhanced || !case.special_sampler) {
-                let actual = pixel(&four, index);
-                assert!(
-                    actual[0] > clear[0] && actual[0] < 255,
-                    "Model={model} Enhanced={enhanced} case={index}: scaled footprint retains partial contour coverage: {actual:?}"
-                );
-            } else {
-                assert_eq!(
-                    pixel(&four, index),
-                    expected,
-                    "Model={model} Enhanced={enhanced} case={index}: coverage must address the same alpha texels as color"
-                );
-            }
+        assert_eq!(pixel(&one, index), expected, "single-sample case {index}");
+        if case.coverage == 0.5 && (model || !case.special_sampler) {
+            let actual = pixel(&four, index);
+            assert!(
+                actual[0] > clear[0] && actual[0] < 255,
+                "Model={model} case={index}: scaled footprint retains partial contour coverage: {actual:?}"
+            );
+        } else {
+            assert_eq!(
+                pixel(&four, index),
+                expected,
+                "Model={model} case={index}: coverage must address the same alpha texels as color"
+            );
         }
     }
 }

@@ -101,6 +101,8 @@ pub struct CameraFeelSettings {
     pub damage_bob: f32,
     /// Java Edition 1.7 player animations, hand motion and view bob.
     pub java_animations: bool,
+    /// Attack swing, hurt, glint and view-bob rules.
+    pub combat_visuals: render_api::CombatVisuals,
     /// Whether server-pack custom held-item models are drawn.
     pub show_custom_item_models: bool,
     /// Whether other players' catalog cosmetics and their effects are drawn.
@@ -129,6 +131,7 @@ impl CameraFeelSettings {
             camera_shake: settings.video.camera_shake,
             damage_bob: unit(settings.video.damage_bob),
             java_animations: settings.video.java_animations,
+            combat_visuals: settings.video.combat_visuals,
             show_custom_item_models: settings.video.show_custom_item_models,
             show_other_player_cosmetics: settings.video.show_other_player_cosmetics,
             entity_distance: settings.video.entity_distance,

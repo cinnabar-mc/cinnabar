@@ -1,6 +1,6 @@
 //! Same-tick item admission through the real bounded session command queue.
 
-use crate::runtime::network::resource_packs::PackApplication;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use gameplay::{
     item_use::{ItemUseRuntime, UseFrame, admit_on_tick, fixtures::classify},

@@ -3,13 +3,13 @@
 //! One attack per press; a held button never re-attacks. Swings obey the
 //! half-swing guard shared with survival mining.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Real, Res, ResMut, Resource, Time, Window, With},
     window::PrimaryWindow,
 };
 use client_interaction::melee::{MeleeRuntime, SwingTracker};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use semantic_input::Action;
 
@@ -24,13 +24,13 @@ use crosshair::resolve_crosshair;
 use crate::interaction_override::ModInteraction;
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::movement::{
         LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries,
     },
     client_presentation::local_player::InteractionOriginSnapshot,
     client_state::SemanticInputSnapshot,
     gameplay::mining::{hand_interaction_selection, protocol_input_mode},
+    session_world::ClientWorld,
 };
 
 use gameplay::melee::{PressContext, press_admission, swing_duration};
@@ -506,13 +506,9 @@ pub(crate) fn selected_attack_timing<'a>(
     player: &client_state::PlayerRuntime,
     world: &'a ClientWorld,
 ) -> Option<&'a protocol::ItemAttackTiming> {
-    let stream = world.stream()?;
-    let item = stream
-        .authority()
-        .canonical_item_stack(player.selected_backing_stack()?)?;
-    stream
-        .authority()
-        .item_attack_timing(item.identifier.as_deref()?)
+    let authority = world.stream()?.authority();
+    let identifier = authority.stack_identifier(player.selected_backing_stack()?)?;
+    authority.item_attack_timing(&identifier)
 }
 
 #[cfg(test)]

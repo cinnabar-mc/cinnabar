@@ -31,11 +31,7 @@ use protocol::{
     PlayerListEntry, PlayerSkin, PlayerSkinUnavailable,
 };
 
-use crate::{
-    action::{ActorSourceTick, MAX_ACTION_EVENTS_PER_TICK, RemoteActionStore},
-    item::ItemStateStore,
-    timing::Presented,
-};
+use crate::{item::ItemStateStore, timing::Presented};
 use actor_animation::{ActorAnimationStore, ActorLifetimeId, MAX_ANIMATED_ACTORS};
 
 /// Every tracked actor keeps an animation rig.
@@ -43,6 +39,9 @@ pub(crate) const MAX_TRACKED_ACTORS: usize = MAX_ANIMATED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYERS: usize = 4_096;
 pub(crate) const MAX_TRACKED_ACTOR_LINKS: usize = MAX_TRACKED_ACTORS;
 pub(crate) const MAX_TRACKED_PLAYER_SKIN_BYTES: usize = MAX_PLAYER_LIST_SKIN_BYTES;
+
+/// Remote swings and server animations admitted between completed ticks.
+pub(crate) const MAX_ACTION_EVENTS_PER_TICK: usize = 4_096;
 
 const DEFAULT_ACTOR_COLLISION_WIDTH: f32 = 0.6;
 const DEFAULT_ACTOR_COLLISION_HEIGHT: f32 = 1.8;
@@ -704,7 +703,7 @@ struct LocalActorFeed {
     local_flying: bool,
 }
 
-/// Camera facts frame samples read.
+/// Camera and presentation facts frame samples read.
 #[derive(Debug)]
 struct ActorView {
     /// Advances whenever the camera rotation or position frame samples read changes.
@@ -715,6 +714,7 @@ struct ActorView {
     camera_position: [f32; 3],
     /// Rigs outside this view hold their pose instead of animating.
     animation_view: Option<actor_animation::ActorAnimationView>,
+    combat_visuals: render_api::CombatVisuals, // The player's selected attack rules.
 }
 
 /// Ride links, seats and the locally steered vehicle.
@@ -733,6 +733,16 @@ struct Riding {
     /// Seat descriptor per mount, for riders that stream no seat offset.
     seat_bindings: HashMap<u64, Option<u32>>,
     seat_bases: HashMap<std::sync::Arc<str>, Option<u32>>,
+    scratch: RidingScratch,
+}
+
+/// Riding facts of one tick, by unique id, refilled in place so steady ticks do not allocate.
+#[derive(Debug, Default)]
+struct RidingScratch {
+    /// Whether each ridden actor carries a rider, and a player rider.
+    riders: HashMap<i64, (bool, bool)>,
+    /// The seat facing of each rider in a locked seat.
+    facings: HashMap<i64, f32>,
 }
 
 /// Listed and retained player profiles with their limits.
@@ -794,7 +804,7 @@ pub(crate) struct ActorStore {
     riding: Riding,
     animation: ActorAnimationStore,
     items: ItemStateStore,
-    actions: RemoteActionStore,
+    actions_this_tick: usize, // at most MAX_ACTION_EVENTS_PER_TICK
     remote_state_excluded_runtime_id: Option<u64>,
     /// The local player's persistent id, known from the session start before its actor exists.
     local_unique_id: Option<i64>,

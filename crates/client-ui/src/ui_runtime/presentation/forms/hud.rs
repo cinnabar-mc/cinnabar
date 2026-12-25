@@ -18,7 +18,6 @@ use super::preview_renderer::PreviewRenderer;
 use crate::ui_runtime::{UiRuntime, presentation::frame_clock::FrameClock};
 
 mod elements;
-mod geometry;
 mod semantic;
 use elements::Drawn;
 pub(in crate::ui_runtime::presentation) use elements::HudElements;
@@ -67,6 +66,22 @@ pub(in crate::ui_runtime::presentation) fn prepare(catalog: &Arc<Catalog>) -> BT
 }
 
 impl UiPresentationRuntime {
+    /// Hides this frame's crosshair, painted as `nodes`, where the HUD just painted a pack
+    /// cursor over it. `screen` is the window's size in logical pixels.
+    pub(in super::super) fn hide_cancelled_crosshair(
+        &mut self,
+        metrics: TextMetrics,
+        screen: [f32; 2],
+        nodes: &mut [UiNode],
+    ) {
+        let px = metrics.scale.get() * ui::FONT_DESIGN_PIXEL_TEXELS as f32;
+        if self.hud.hud_painted == [true; 2]
+            && self.screens.hud.hide_cancelled_cursors(screen, px, nodes)
+        {
+            self.hud.hud_elements.cancel_crosshair();
+        }
+    }
+
     /// Draw the gameplay HUD screen, or its crosshair overlay screen, through
     /// the engine; `Ok(false)` when the engine is not loaded.
     #[allow(clippy::too_many_arguments)]
@@ -118,7 +133,7 @@ impl UiPresentationRuntime {
         }
         let frame = &self.hud.hud_frame;
         let clock = &self.time.clock;
-        let catalog = self.hud.mod_hud_bindings.catalog(renderer.catalog());
+        let catalog = renderer.catalog();
         let options = self.screens.chat.settings.options();
         let mut sidebar_shown = false;
         let mut position_shown = false;
@@ -160,13 +175,10 @@ impl UiPresentationRuntime {
                 options.value(SettingId::InterfaceOpacity),
             ))
         };
-        let data = self.screens.hud.begin(
-            model,
-            &self.time.scene_clock,
-            runtime.session_id(),
-            &catalog,
-        );
-        let data = self.hud.mod_hud_bindings.merge(data, crosshair);
+        let data =
+            self.screens
+                .hud
+                .begin(model, &self.time.scene_clock, runtime.session_id(), catalog);
         let mut paint = hud_layout::capture_hud_paint(
             player_runtime,
             runtime,
@@ -186,8 +198,8 @@ impl UiPresentationRuntime {
         }
         let drawn_elements = Drawn::of(&paint, sidebar_shown, position_shown);
         if !crosshair {
-            // Legacy HUDs embed this renderer; the separate overlay already draws it.
-            // Inverting the same pixels twice restores the world behind the cursor.
+            // The separate overlay draws the crosshair; a HUD cursor can only hide it, in
+            // `hide_cancelled_crosshair`.
             paint.crosshair = None;
         }
         // The HUD screen owns the vignette, so only its paint steps the light.
@@ -233,7 +245,7 @@ impl UiPresentationRuntime {
             HudInput {
                 renderers_unchanged,
                 crosshair,
-                catalog: &catalog,
+                catalog,
                 context: &context,
                 data,
                 paint: &paint,
@@ -268,7 +280,6 @@ impl UiPresentationRuntime {
                 effects.map(|bounds| bounds.map(|edge| edge / px)),
             );
             // Touch selects hotbar slots through the HUD's own laid-out cells.
-            self.screens.touch.hud_session = drawn.as_ref().map(|_| runtime.session_id());
             self.screens.touch.hud = drawn;
         }
         // A reused paint ran no player renderer; the pose it asked for still holds.
@@ -308,19 +319,28 @@ impl UiPresentationRuntime {
         (!hud || hud_holds()) && (!crosshair || self.screens.hud.native_paint_holds(true, None))
     }
 
-    /// Repeats, for a frame at `now_millis` that is not built, what reusing the last build's
-    /// held HUD paints does besides drawing; `false` when a paint would draw differently.
-    pub(in super::super) fn repeat_hud_paints(&mut self, now_millis: u64) -> bool {
+    /// Whether the last build kept each HUD paint to repeat; one drawing an animation that changes
+    /// every frame is not kept.
+    pub(in super::super) fn hud_paints_kept(&self) -> bool {
+        self.engine.as_deref().is_none_or(|engine| {
+            [false, true].into_iter().all(|crosshair| {
+                !self.hud.hud_painted[usize::from(crosshair)]
+                    || self.screens.hud.holds_until(engine, crosshair).is_some()
+            })
+        })
+    }
+
+    /// Ticks held HUD animations at `now_millis` without drawing; `false` when a paint would now
+    /// draw differently. Idempotent at the same `now_millis`, so a check build or animation
+    /// rebuild may follow immediately.
+    pub(in super::super) fn hud_animations_hold(&self, now_millis: u64) -> bool {
         let Some(engine) = self.engine.as_deref() else {
             return !self.hud.hud_painted.contains(&true);
         };
         // The time the paints would have read, as `EngineTime` gives it.
         let seconds = now_millis as f64 / 1_000.0;
-        let painted = [false, true].map(|crosshair| self.hud.hud_painted[usize::from(crosshair)]);
-        // Every paint ticks before any hunger control advances, so a frame that must be built
-        // after all advances them once, in its build.
         for crosshair in [false, true] {
-            if painted[usize::from(crosshair)]
+            if self.hud.hud_painted[usize::from(crosshair)]
                 && !self
                     .screens
                     .hud
@@ -329,6 +349,14 @@ impl UiPresentationRuntime {
                 return false;
             }
         }
+        true
+    }
+
+    /// Advances per-frame HUD renderers (hunger and vignette) for a frame at `now_millis` that is
+    /// repeated rather than built; call only once [`Self::hud_animations_hold`] succeeded and no
+    /// build will follow.
+    pub(in super::super) fn finish_repeated_hud_paints(&mut self, now_millis: u64) {
+        let painted = [false, true].map(|crosshair| self.hud.hud_painted[usize::from(crosshair)]);
         for crosshair in [false, true] {
             if painted[usize::from(crosshair)] {
                 self.screens.hud.repeat_settled_hunger(crosshair);
@@ -339,7 +367,6 @@ impl UiPresentationRuntime {
         {
             self.hud.hud_vignette = light;
         }
-        true
     }
 }
 

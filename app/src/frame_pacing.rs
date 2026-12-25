@@ -17,9 +17,11 @@ use bevy::{
 };
 use render::FramePacing;
 use render_api::FrameRateLimit;
+#[cfg(any(target_os = "macos", target_os = "ios", test))]
+use render_model::FrameRate;
 use render_model::{
-    DisplayTiming, FrameRate, FrameRateContext, PresentationIntent, WindowActivity,
-    effective_frame_rate, frame_rate_target,
+    DisplayTiming, FrameRateContext, PresentationIntent, WindowActivity, effective_frame_rate,
+    frame_rate_target,
 };
 
 use crate::present_mode::{DisplayRefresh, PresentModeRuntime};
@@ -31,9 +33,9 @@ const DISPLAY_RECHECK: Duration = Duration::from_secs(1);
 #[derive(SystemParam)]
 pub(crate) struct FramePacingEnvironment<'w> {
     display: Res<'w, DisplayRefresh>,
-    world: Option<Res<'w, crate::runtime::world::ClientWorld>>,
+    world: Option<Res<'w, session_world::ClientWorld>>,
     ui: Option<Res<'w, client_shell::ui_resources::UiPresentationResource>>,
-    failure: Option<Res<'w, crate::runtime::shutdown::FatalError>>,
+    failure: Option<Res<'w, session_world::FatalError>>,
 }
 
 impl FramePacingEnvironment<'_> {
@@ -66,10 +68,9 @@ pub(crate) struct FramePacingRuntime {
     /// Hidden developer surfaces and acceptance runs keep their requested cadence in the
     /// background, so window state never skews their measurements.
     ignore_window_state: bool,
-    /// Fixed-clock recordings lift ordinary pacing while retaining required limits.
+    /// Fixed-clock recordings lift pacing.
     suspended: bool,
     occluded: bool,
-    required_limit: Option<FrameRate>,
 }
 
 impl FramePacingRuntime {
@@ -78,17 +79,7 @@ impl FramePacingRuntime {
             ignore_window_state,
             suspended: false,
             occluded: false,
-            required_limit: None,
         }
-    }
-
-    /// Sets an immutable upper rate that remains active when recordings lift ordinary pacing.
-    #[cfg(any(test, feature = "enhanced-diagnostics"))]
-    pub(crate) fn require_limit(&mut self, rate: FrameRate) {
-        self.required_limit = Some(
-            self.required_limit
-                .map_or(rate, |current| current.min(rate)),
-        );
     }
 
     /// Lifts the cadence while a fixed-clock recording steps time per frame.
@@ -125,13 +116,9 @@ impl FramePacingRuntime {
             WindowActivity::Unfocused
         };
         let requested = frame_rate_target(intent, limit, display, context);
-        let ordinary = (!self.suspended)
+        let rate = (!self.suspended)
             .then(|| effective_frame_rate(requested, activity))
             .flatten();
-        let rate = match (ordinary, self.required_limit) {
-            (Some(ordinary), Some(required)) => Some(ordinary.min(required)),
-            (ordinary, required) => ordinary.or(required),
-        };
         FramePacing {
             rate,
             precise: activity == WindowActivity::Focused,

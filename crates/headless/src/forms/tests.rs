@@ -231,20 +231,21 @@ fn a_session_shows_answers_and_drops_forms() -> Result<()> {
         mut sent,
     } = rig;
     let mut session = Session::fixture(net, terrain);
-    let state = session.state(&physics);
+    let physics = Some(&physics);
+    let state = session.state(physics);
     assert_eq!(state["form"]["id"], 9);
     assert_eq!(state["screens"], json!(["ServerForm"]));
-    assert!(session.command(Command::InventoryOpen, &physics).is_err());
+    assert!(session.command(Command::InventoryOpen, physics).is_err());
     sent.drain();
     let respond = |form_id| Command::FormRespond {
         form_id,
         answer: FormAnswer::Button { index: 0 },
     };
-    assert!(session.command(respond(7), &physics).is_err());
-    session.command(respond(9), &physics)?;
+    assert!(session.command(respond(7), physics).is_err());
+    session.command(respond(9), physics)?;
     let selected = ModalFormResponseSelection::ButtonIndex(0);
     assert_eq!(sent.drain(), [modal_form_submit_response(9, selected)]);
-    let state = session.state(&physics);
+    let state = session.state(physics);
     assert_eq!(state["form"], Value::Null);
     assert_eq!(state["screens"], json!(["Gameplay"]));
     Ok(())

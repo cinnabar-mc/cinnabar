@@ -1,18 +1,15 @@
 #[cfg(feature = "acceptance")]
-use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-use crate::runtime::network::resource_packs::PackApplication;
-#[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 
-#[cfg(feature = "acceptance")]
-use bevy::ecs::system::SystemParam;
 use bevy::{
     prelude::{App, AppExit, Last, Local, MessageReader, MessageWriter, Res, ResMut, Resource},
     window::WindowCloseRequested,
 };
 #[cfg(feature = "acceptance")]
 use render_scene::TransparentSortMetrics;
+use session_world::FatalError;
 use std::sync::{Arc, Mutex, PoisonError};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -20,19 +17,7 @@ use client_runtime::shutdown::{ShutdownWatchdog, begin_bounded_shutdown};
 #[cfg(feature = "acceptance")]
 use diagnostics::metrics::TransparentSortMetricsSnapshot;
 #[cfg(feature = "acceptance")]
-use {crate::runtime::visibility::AppMetrics, client_interaction::movement::MovementTicker};
-
-/// The error that ends the current session, kept apart from `ClientWorld` so systems that only
-/// report a failure do not borrow the whole world mutably. Session teardown clears it; shutdown,
-/// session recovery and gameplay gates read it.
-#[derive(Resource, Debug, Default)]
-pub(crate) struct FatalError(pub(crate) Option<String>);
-
-pub(crate) fn record_fatal_error(fatal_error: &mut Option<String>, error: String) {
-    if fatal_error.is_none() {
-        *fatal_error = Some(error);
-    }
-}
+use session_world::visibility::AppMetrics;
 
 /// The first fatal error behind an error exit, readable after `App::run` consumes the world.
 #[derive(Resource, Clone, Default)]
@@ -151,53 +136,21 @@ pub(crate) fn exit_on_fatal_runtime_error(
     exit.write(exit_status);
 }
 
-#[cfg(feature = "acceptance")]
-#[derive(SystemParam)]
-pub(crate) struct MovementTerminalEvidence<'w> {
-    movement: Res<'w, MovementTicker>,
-    identity_source: Option<Res<'w, MovementEvidenceIdentitySource>>,
-    evidence: ResMut<'w, MovementEvidenceEmitter>,
-}
-
-/// Converts terminal observations into the ordinary network stop and app-exit commands.
+/// Converts a finished timed run into the ordinary network stop and app-exit commands.
 #[cfg(feature = "acceptance")]
 pub(crate) fn finish_acceptance_run(
-    #[cfg(feature = "acceptance")] mut acceptance: ResMut<AcceptanceRun>,
+    mut acceptance: ResMut<AcceptanceRun>,
     fatal_error: Res<FatalError>,
     mut metrics: ResMut<AppMetrics>,
     transparent_sort: Res<TransparentSortMetrics>,
-    terminal_evidence: MovementTerminalEvidence,
     mut network: ResMut<NetworkHandle<PackApplication>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let MovementTerminalEvidence {
-        movement,
-        identity_source,
-        mut evidence,
-    } = terminal_evidence;
-    let terminal = || {
-        let identity = identity_source
-            .as_deref()
-            .and_then(|source| source.for_session(movement.session_generation()).ok());
-        acceptance::finish::TerminalMovementObservation {
-            identity,
-            source: match movement.source() {
-                gameplay::movement::MovementSource::Physics => "Physics",
-                gameplay::movement::MovementSource::FreeCamera => "FreeCamera",
-            },
-            physics_packet_count: movement.sent_physics_packet_count(),
-            free_camera_packet_count: movement.sent_free_camera_packet_count(),
-            pending_count: movement.pending_count(),
-            outbox_reconciliation: movement.outbox_reconciliation().as_str(),
-        }
-    };
     if let Some(status) = acceptance::finish::finish_acceptance_run(
         &mut acceptance,
         fatal_error.0.as_deref(),
         &mut metrics.0,
         TransparentSortMetricsSnapshot::from(transparent_sort.snapshot()),
-        terminal,
-        &mut evidence,
     ) {
         network.shutdown();
         exit.write(status);

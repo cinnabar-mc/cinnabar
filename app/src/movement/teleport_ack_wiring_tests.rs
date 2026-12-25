@@ -5,10 +5,10 @@
 
 #[cfg(not(feature = "acceptance"))]
 use crate::acceptance::AcceptanceRun;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::prelude::{App, IntoScheduleConfigs, Update};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 use protocol::{
@@ -18,12 +18,7 @@ use protocol::{
 };
 
 use super::integration_tests::evidence_context;
-use crate::runtime::movement_evidence::MovementEvidenceEmitter;
-use crate::runtime::world::{
-    ClientWorld, WorldStreamFramePoll, advance_dimension_transfer,
-    reconcile_world_stream_before_physics,
-};
-use acceptance::model_witness::ModelWitnessFileSource;
+use crate::runtime::world::{advance_dimension_transfer, reconcile_world_stream_before_physics};
 use assets::read_registry_for_protocol;
 use chunk_pipeline::WorldStream;
 use client_presentation::camera::CameraSettingsAuthority;
@@ -35,6 +30,7 @@ use client_presentation::server_camera::ServerCameraInstructions;
 use client_ui::ui_runtime::UiRuntime;
 use gameplay::movement::TELEPORT_ACK_ADMITTED_TICK_BUDGET;
 use render_scene::ChunkUploadBudget;
+use session_world::{ClientWorld, WorldStreamFramePoll};
 use sim::{CollisionIdSpace, CollisionRegistryIdentity, WorldCollisionIdentity};
 use {
     client_interaction::movement::{
@@ -141,7 +137,7 @@ pub(crate) fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController
     let mut app = App::new();
     app.add_message::<client_audio::audio_ingress::SequencedAudioEvent>()
         .insert_resource(ClientWorld::with_stream(fixture_stream()))
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .init_resource::<WorldClock>()
         .init_resource::<WeatherState>()
         .insert_resource(ticker)
@@ -156,14 +152,12 @@ pub(crate) fn wiring_app(ticker: MovementTicker, physics: LocalPhysicsController
             1,
         )))
         .init_resource::<bevy::prelude::Time<bevy::time::Real>>()
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<ChunkUploadBudget>()
-        .insert_resource(ModelWitnessFileSource::new(None))
         .init_resource::<CameraSettingsAuthority>()
         .init_resource::<LocalViewPose>()
         .init_resource::<LocalPlayerFrameCarrier>()
         .init_resource::<InteractionOriginSnapshot>()
-        .init_resource::<MovementEvidenceEmitter>()
         .init_resource::<WorldStreamFramePoll>()
         .init_resource::<ServerCameraInstructions>()
         .add_systems(Update, reconcile_world_stream_before_physics);

@@ -188,7 +188,7 @@ impl DebugContext<'_, '_> {
                 line,
                 "UI: {} draws / {} vertices ({:.2} MiB GPU)",
                 ui.draw_calls,
-                ui.uploaded_vertices,
+                ui.drawn_vertices,
                 mib(ui.retained_gpu_bytes)
             )
             .unwrap();

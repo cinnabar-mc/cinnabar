@@ -1,14 +1,11 @@
-use super::{
-    equipment::{EquipmentIngress, route_equipment_ingress},
-    resource_packs::PackApplication,
-};
-use crate::runtime::{
-    shutdown::record_fatal_error,
-    world::{ClientWorld, WorldSession},
-};
+#[cfg(feature = "acceptance")]
+use ::acceptance::AcceptanceRun;
+
+use super::equipment::{EquipmentIngress, route_equipment_ingress};
 use bevy::log::info;
 use bevy::prelude::{DetectChangesMut, ResMut};
 use chunk_pipeline::WorldStream;
+use client_packs::resource_packs::PackApplication;
 use client_runtime::{
     ingress::{WORLD_INGRESS_DRAIN_BUDGET, WorldIngressDrain},
     inventory::{
@@ -19,20 +16,10 @@ use client_runtime::{
 use client_shell::ui_resources::UiRuntimeResource;
 use client_state::PlayerRuntime;
 use protocol::WorldEvent;
-use web_time::Instant;
-#[cfg(feature = "acceptance")]
-use {
-    crate::runtime::visibility::AppMetrics,
-    acceptance::{
-        AcceptanceRun,
-        model_witness::ModelWitnessFileSource,
-        mutation::{
-            accepted_move_player_ingress_marker, move_player_ingress_marker,
-            write_move_player_ingress_before_source_capture,
-        },
-    },
-    diagnostics::write_stdout_marker,
+use session_world::{
+    ClientWorld, WorldSession, digger_registry::PendingRegistry, record_fatal_error,
 };
+use web_time::Instant;
 
 /// Records a world event's commit in the latency trace; installed only while tracing.
 pub(super) fn trace_committed(fifo: u64) {
@@ -44,6 +31,14 @@ pub(super) fn trace_committed(fifo: u64) {
     }
 }
 
+/// Runs an item registry's compile off the frame.
+fn spawn_registry_compile(work: Box<dyn FnOnce() + Send>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    std::thread::spawn(work);
+    #[cfg(target_arch = "wasm32")]
+    client_runtime::pack_jobs::item_registry(work);
+}
+
 /// Drains available lanes while the stream preserves dependencies and transfer barriers.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drain(
@@ -53,8 +48,6 @@ pub(super) fn drain(
     player_runtime: &mut ResMut<PlayerRuntime>,
     ui_runtime: &mut ResMut<UiRuntimeResource>,
     #[cfg(feature = "acceptance")] acceptance: &mut ResMut<AcceptanceRun>,
-    #[cfg(feature = "acceptance")] metrics: &AppMetrics,
-    #[cfg(feature = "acceptance")] model_witness_source: &ModelWitnessFileSource,
 ) {
     let mut drain = WorldIngressDrain::new(Instant::now() + WORLD_INGRESS_DRAIN_BUDGET);
     loop {
@@ -134,22 +127,6 @@ pub(super) fn drain(
                     );
                     continue;
                 };
-                #[cfg(feature = "acceptance")]
-                let observed_at = Instant::now();
-                #[cfg(feature = "acceptance")]
-                let metadata = WorldEvent::LevelChunk(event.clone());
-                #[cfg(feature = "acceptance")]
-                acceptance.observe_mutation(&metadata, observed_at);
-                #[cfg(feature = "acceptance")]
-                if acceptance.observe_full_view_teleport_ingress(
-                    &metadata,
-                    sequence,
-                    observed_at,
-                    stream.current_dimension(),
-                    metrics.0.frame_count(),
-                ) {
-                    stream.schedule_source_capture(sequence);
-                }
                 let submitted = stream.submit_level_chunk_bytes(sequence, event, payload);
                 stream.dispatch_ingress_decode();
                 if let Err(error) = submitted {
@@ -228,9 +205,10 @@ pub(super) fn drain(
                 WorldEvent::ItemActor(protocol::ItemActorEvent::Registry(_))
             )
         {
-            *pending_digger_registry = Some(super::digger_registry::PendingRegistry::start(
+            *pending_digger_registry = Some(PendingRegistry::start(
                 sequenced,
                 std::sync::Arc::clone(digger_filters),
+                spawn_registry_compile,
             ));
             break;
         }
@@ -257,13 +235,7 @@ pub(super) fn drain(
             );
         }
         #[cfg(feature = "acceptance")]
-        observe_event(
-            acceptance,
-            metrics,
-            model_witness_source,
-            stream,
-            &sequenced,
-        );
+        acceptance.observe_mutation(&sequenced.event, Instant::now());
         let submitted = stream.submit(sequenced.sequence.get(), sequenced.event);
         stream.dispatch_ingress_decode();
         if let Err(error) = submitted {
@@ -331,48 +303,6 @@ fn route_player_ingress(
             return Err(format!("item registry ingress rejected: {error:?}"));
         }
         Ok(Some(sequenced))
-    }
-}
-
-/// Records ordinary ingress and schedules any requested source capture before submitting it.
-#[cfg(feature = "acceptance")]
-fn observe_event(
-    acceptance: &mut AcceptanceRun,
-    metrics: &AppMetrics,
-    model_witness_source: &ModelWitnessFileSource,
-    stream: &mut WorldStream,
-    sequenced: &client_session::SequencedWorldEvent,
-) {
-    let observed_at = Instant::now();
-    if model_witness_source.configured()
-        && let protocol::WorldEvent::MovePlayer(movement) = &sequenced.event
-        && let Some(marker) =
-            move_player_ingress_marker(sequenced.sequence.get(), movement.position)
-    {
-        let mut stdout = diagnostics::console::stdout();
-        write_stdout_marker(&mut stdout, &marker);
-    }
-    acceptance.observe_mutation(&sequenced.event, observed_at);
-    let accepted_binding_ingress = acceptance.observe_full_view_teleport_ingress(
-        &sequenced.event,
-        sequenced.sequence.get(),
-        observed_at,
-        stream.current_dimension(),
-        metrics.0.frame_count(),
-    );
-    if accepted_binding_ingress {
-        if let Some(ingress_marker) = accepted_move_player_ingress_marker(
-            accepted_binding_ingress,
-            sequenced.sequence.get(),
-            &sequenced.event,
-        ) {
-            let mut stdout = diagnostics::console::stdout();
-            write_move_player_ingress_before_source_capture(&mut stdout, &ingress_marker, || {
-                stream.schedule_source_capture(sequenced.sequence.get())
-            });
-        } else {
-            stream.schedule_source_capture(sequenced.sequence.get());
-        }
     }
 }
 
@@ -497,5 +427,18 @@ mod equipment_marks_tests {
                 "actor {actor_runtime_id}"
             );
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod registry_worker_tests {
+    #[test]
+    fn registry_compiler_runs_on_a_worker() {
+        let (compiled, thread) = std::sync::mpsc::channel();
+        super::spawn_registry_compile(Box::new(move || {
+            compiled.send(std::thread::current().id()).unwrap();
+        }));
+        let worker = thread.recv_timeout(test_time::DEFAULT_TIMEOUT).unwrap();
+        assert_ne!(worker, std::thread::current().id());
     }
 }

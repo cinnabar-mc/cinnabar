@@ -1,6 +1,7 @@
 //! Samples the viewmodel's world, screen and movement observations in the current frame.
 use bevy::{ecs::system::SystemParam, prelude::*};
-use {crate::runtime::world::ClientWorld, client_state::PlayerRuntime};
+use client_state::PlayerRuntime;
+use session_world::ClientWorld;
 
 use client_presentation::presentation::viewmodel::{ViewmodelAuthority, ViewmodelWorld};
 use client_ui::ui_runtime::UiRuntime;
@@ -73,35 +74,6 @@ impl ViewmodelPublish<'_, '_> {
             first_person,
             hidden,
             viewport,
-        )
-    }
-
-    /// Samples the evidence fields from exactly the same borrowed presentation inputs.
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)] // Mirrors the existing presentation snapshot inputs.
-    pub(crate) fn diagnostic_snapshot(
-        &self,
-        player: &PlayerRuntime,
-        ui: &UiRuntime,
-        world: &ClientWorld,
-        first_person: bool,
-        hidden: bool,
-        viewport: [u32; 2],
-        completed: bool,
-    ) -> (u8, [i128; 32]) {
-        #[cfg(target_arch = "wasm32")]
-        let renders_game = true;
-        #[cfg(not(target_arch = "wasm32"))]
-        let renders_game =
-            client_shell::screen_policy::renders_game(player, Some(ui), self.menu.as_deref(), None);
-        self.inner.diagnostic_snapshot(
-            player,
-            ui,
-            &observation(world, self.movement.as_deref(), renders_game),
-            first_person,
-            hidden,
-            viewport,
-            completed,
         )
     }
 }

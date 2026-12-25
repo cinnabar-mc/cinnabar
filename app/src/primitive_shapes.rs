@@ -6,8 +6,8 @@ use client_presentation::{
 };
 use client_shell::ui_resources::{UiPresentationResource, UiRuntimeResource};
 use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalViewPose,
-    client_state::ClientFrameSet,
+    client_presentation::local_player::LocalViewPose, client_state::ClientFrameSet,
+    session_world::ClientWorld,
 };
 use {render::PrimitiveShapesRenderPlugin, render_scene::PrimitiveShapesScene};
 
@@ -197,9 +197,9 @@ mod tests {
             .init_resource::<ActorFramePartialTick>()
             .init_resource::<LocalViewPose>()
             .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
-            .insert_resource(UiPresentationResource(
+            .insert_resource(UiPresentationResource(Box::new(
                 UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-            ))
+            )))
             .insert_resource(ClientWorld::with_stream(stream()))
             .add_systems(
                 Update,

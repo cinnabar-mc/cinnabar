@@ -3,33 +3,15 @@ use assets::EntityControllerAnimationTarget;
 use protocol_ids::ActorFlag;
 
 pub(super) mod controller;
-mod equip;
+pub(super) mod equip;
 pub(super) mod scale;
 pub(super) mod selection;
 use controller::ControllerWalk;
+pub use equip::StackVariant;
 
 #[cfg(test)]
 #[path = "tick_cape_tests.rs"]
 mod cape_tests;
-
-/// A held stack's data value, block and tags: a change re-equips the item, while its count and
-/// network instance do not.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub struct StackVariant {
-    pub metadata: u32,
-    pub block_runtime_id: i32,
-    pub nbt_digest: [u8; 32],
-}
-
-impl From<&assets::ItemStackIdentity> for StackVariant {
-    fn from(identity: &assets::ItemStackIdentity) -> Self {
-        Self {
-            metadata: identity.metadata,
-            block_runtime_id: identity.block_runtime_id,
-            nbt_digest: identity.nbt_digest,
-        }
-    }
-}
 
 /// Actor state beyond the snapshot that one tick's evaluation reads.
 #[derive(Clone, Debug, Default)]
@@ -50,7 +32,7 @@ pub struct ActorTickContext {
     pub off_hand: Option<Arc<str>>,
     /// Negotiated facts for main hand and off hand, copied at context admission.
     pub held_item_facts: [assets::facts::ItemFact; 2],
-    /// Stack facts beside each hand's identifier whose change re-equips it.
+    /// Stack facts beside each hand's identifier whose change can re-equip it.
     pub held_variants: [StackVariant; 2],
     /// The main-hand stack's data value.
     pub main_hand_metadata: u32,
@@ -157,10 +139,11 @@ pub(super) fn advance_motion(
         .map_or(actor.position(), |input| input.position);
     let position_delta =
         std::array::from_fn(|axis| actor.position()[axis] - previous_position[axis]);
+    let hurt_or_burning = actor.hurt_time() > 0 || actor.is_on_fire();
     state
         .java
         .local_body
-        .observe_walk(context.is_riding, actor.is_on_fire());
+        .observe_walk(context.is_riding, hurt_or_burning);
     let actor_walk = !state.java.local_body.active();
     let motion = &mut state.motion;
     if context.bedrock_swing_ticks > 0 {
@@ -172,7 +155,9 @@ pub(super) fn advance_motion(
         player: matches!(actor.kind(), ActorKind::Player { .. }),
         yaw: actor.yaw(),
         head_yaw: actor.head_yaw(),
-        on_fire: actor.is_on_fire(),
+        hurt_or_burning,
+        // Vanilla learns of a held jump only from local input, which has its own walk samples.
+        jumping: false,
         actor_walk,
     });
     if is_native_fish(actor) {
@@ -228,19 +213,25 @@ pub(super) fn advance_motion(
     let arm_height = match state.history.back() {
         Some(previous) => equip::advance_height(
             &mut state.equipped_main,
-            (&context.main_hand, main_variant),
+            (&context.main_hand, main_variant, context.main_hand_slot),
             previous.arm_height,
+            context.combat_visuals,
         ),
         None => {
-            state.equipped_main = (context.main_hand.clone(), main_variant);
+            state.equipped_main = (
+                context.main_hand.clone(),
+                main_variant,
+                context.main_hand_slot,
+            );
             1.0
         }
     };
     state.off_hand_animation[0] = state.off_hand_animation[1];
     let off_hand_arm_height = equip::advance_height(
         &mut state.equipped_off,
-        (&context.off_hand, off_variant),
+        (&context.off_hand, off_variant, 0),
         state.off_hand_animation[0].arm_height,
+        context.combat_visuals,
     );
     state.off_hand_animation[1].arm_height = off_hand_arm_height;
     let java_held = context
@@ -310,7 +301,11 @@ pub(super) fn seed_presentation_input(
         .copied()
         .filter(|_| !state.presentation_seeded);
     if retained.is_none() {
-        state.equipped_main = (context.main_hand.clone(), context.held_variants[0]);
+        state.equipped_main = (
+            context.main_hand.clone(),
+            context.held_variants[0],
+            context.main_hand_slot,
+        );
     }
     let counters = retained.unwrap_or_else(|| ActorTickInput {
         swim_amount: f32::from(query::actor_flag(actor, ActorFlag::Swimming.wire_value())),
@@ -621,6 +616,7 @@ pub(super) fn evaluate_state(
             journal: &mut journal,
             replay: false,
             record: retain_selection,
+            expected: 0,
         },
         budget,
     )?;

@@ -85,11 +85,15 @@ pub const ANIMATION_CHOICES: &[SettingChoice] = &[
     },
     SettingChoice {
         name: "animations_radio_bedrock",
-        label: "Bedrock",
+        label: "Bedrock 1.12",
+    },
+    SettingChoice {
+        name: "animations_radio_latest_bedrock",
+        label: "Latest Bedrock",
     },
 ];
 
-/// Bedrock animation is the default; Java 1.7 stays selectable.
+/// Bedrock 1.12 is the default; saved indexes keep their meaning, so new choices append.
 pub const ANIMATIONS_OPTION: SettingDefinition = SettingId::Animations.definition();
 
 /// Bobbing choices retain the saved toggle values and append the hand-only mode.
@@ -242,8 +246,9 @@ pub const MOUSE_SENSITIVITY_OPTION: SettingDefinition =
 /// Lowest selectable frame-rate cap, in frames per second.
 pub const MIN_FIXED_FRAME_RATE: i32 = 1;
 /// Highest selectable frame-rate cap, in frames per second.
-pub const MAX_FIXED_FRAME_RATE: i32 = 240;
-/// Unlimited follows the numeric caps on the frame-rate slider.
+pub const MAX_FIXED_FRAME_RATE: i32 = 480;
+/// Unlimited follows the numeric caps on the frame-rate slider. Settings files store this number,
+/// so moving it needs a schema migration.
 pub const FRAME_RATE_UNLIMITED: i32 = MAX_FIXED_FRAME_RATE + 1;
 
 /// Supplies the common persisted fields; the registry adds section and reset membership.

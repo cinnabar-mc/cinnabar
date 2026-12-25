@@ -1,8 +1,9 @@
 //! Per-frame HUD observation and publication.
 use std::sync::Arc;
 
-use crate::runtime::network::{PackReload, resource_packs::PackApplication};
+use crate::runtime::network::PackReload;
 use bevy::prelude::{DetectChanges, DetectChangesMut, Local, Projection, Transform};
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use inventory::inventory_ledger::PlayerInventorySlot;
 use {super::*, client_presentation::camera::CameraSettingsAuthority};
@@ -61,7 +62,7 @@ pub(crate) struct PublishExtras<'w, 's> {
     picked_actor: Option<Res<'w, crate::block_selection::CrosshairActor>>,
     spectator: Option<Res<'w, client_presentation::camera::SpectatorCamera>>,
     nametag_cache: Local<'s, nametags::NametagTextCache>,
-    fatal_error: ResMut<'w, crate::runtime::shutdown::FatalError>,
+    fatal_error: ResMut<'w, session_world::FatalError>,
     actor_partial: Res<'w, client_presentation::actor_publication::ActorFramePartialTick>,
     local_frame: Res<'w, client_presentation::local_player::LocalPlayerFrameCarrier>,
     local_visibility: Res<'w, client_presentation::local_player::LocalAvatarVisibilityCarrier>,

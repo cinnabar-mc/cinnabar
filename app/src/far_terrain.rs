@@ -12,7 +12,8 @@ use bevy::{
     render::renderer::RenderDevice,
 };
 use chunk_pipeline::{
-    FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, WorldStream, far_terrain_form,
+    FarColumnSummary, FarSummaryInbox, TerrainPublicationCursor, TerrainTargetMaps, WorldStream,
+    far_terrain_form, far_tiles,
 };
 use client_state::RuntimeSettings;
 use far_terrain::{
@@ -24,12 +25,13 @@ use render_api::{
     far_terrain::{far_horizon_chunks, full_detail_chunks},
 };
 use render_scene::{
-    FarTerrainCapacity, FarTerrainScene,
+    FarTerrainCapacity, FarTerrainScene, RuntimeStage, RuntimeStageProfiler,
     device_memory::DeviceTier,
     shaderpack::{ShaderPackFarTerrain, ShaderPackStatus},
 };
 
-use crate::{runtime::world::ClientWorld, session::SessionController};
+use crate::session::SessionController;
+use session_world::ClientWorld;
 
 #[cfg(test)]
 #[path = "far_terrain/publication_tests.rs"]
@@ -57,6 +59,8 @@ pub(crate) struct FarTerrain {
     horizon_blocks: Option<f32>,
     /// Stream requirements, tile revision and viewport used by the render publication target.
     publication: Option<PublicationKey>,
+    /// The target's section maps, edited in place of a rebuild.
+    target_maps: TerrainTargetMaps,
     /// Session/dimension identity and residency indexes used by near publication receipts.
     source_revision: Option<((u64, u64), u64, u64)>,
     source_cursor: TerrainPublicationCursor,
@@ -88,7 +92,7 @@ impl FarTerrain {
     pub(crate) fn new(disk_root: Option<std::path::PathBuf>) -> Self {
         Self {
             cache: FarTerrainCache::new(FarTerrainConfig::default(), disk_root, version_base()),
-            tiles: FarTiles::default(),
+            tiles: far_tiles(),
             drained: Vec::new(),
             unloaded: Vec::new(),
             near: Arc::new(NearMask::default()),
@@ -98,6 +102,7 @@ impl FarTerrain {
             published: None,
             horizon_blocks: None,
             publication: None,
+            target_maps: TerrainTargetMaps::default(),
             source_revision: None,
             source_cursor: TerrainPublicationCursor::default(),
             retiring: Vec::new(),
@@ -170,7 +175,7 @@ impl FarTerrain {
     /// Updates section requirements and reports whether extraction needs a new target.
     fn publish_target(
         &mut self,
-        stream: &WorldStream,
+        stream: &mut WorldStream,
         horizon: i32,
         scene: &mut FarTerrainScene,
     ) -> bool {
@@ -190,7 +195,9 @@ impl FarTerrain {
             .filter(|previous| previous.0 == revision && previous.2 == [centre.x, centre.z])
             .and(scene.target.as_deref())
             .cloned()
-            .unwrap_or_else(|| stream.terrain_publication_target(horizon));
+            .unwrap_or_else(|| {
+                stream.update_terrain_publication_target(&mut self.target_maps, horizon)
+            });
         target.centre = centre;
         target.horizon = horizon;
         target.empty_far = Arc::new(self.tiles.empty_columns().collect());
@@ -380,11 +387,15 @@ pub(crate) fn feed_far_terrain(
     pack: Option<Res<ShaderPackStatus>>,
     pack_far_terrain: Option<Res<ShaderPackFarTerrain>>,
     device: Option<Res<RenderDevice>>,
+    profiler: Option<Res<RuntimeStageProfiler>>,
     mut active: Local<ActiveWorld>,
 ) {
     let (Some(mut far), Some(mut world), Some(mut scene)) = (far, world, scene) else {
         return;
     };
+    let _timer = profiler
+        .as_deref()
+        .map(|profiler| profiler.time(RuntimeStage::FarTerrain));
     let far = &mut *far;
     let video = &settings.user_settings_update().1.video;
     let tier = device_tier.map_or(HardwareTier::Mid, |tier| tier.0);
@@ -479,6 +490,7 @@ pub(crate) fn feed_far_terrain(
         far.published = None;
         far.horizon_blocks = None;
         far.publication = None;
+        far.target_maps = TerrainTargetMaps::default();
         far.drained.clear();
         far.unloaded.clear();
         *scene = FarTerrainScene {
@@ -642,7 +654,8 @@ pub(crate) fn feed_far_terrain(
             scene.near = Arc::clone(&far.near);
         }
     }
-    if let Some(stream) = world.stream()
+    // Reading which columns changed alters nothing other systems see, so the world stays unchanged.
+    if let Some(stream) = world.bypass_change_detection().stream_mut()
         && far.publish_target(stream, horizon, scene.bypass_change_detection())
     {
         scene.set_changed();

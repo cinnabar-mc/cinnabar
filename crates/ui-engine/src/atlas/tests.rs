@@ -264,6 +264,28 @@ fn a_full_atlas_evicts_the_least_recently_drawn_page() {
     );
 }
 
+// Small sprites fill the shared pages first, so the page-sized icons need the image slots.
+#[test]
+fn small_sprites_leave_room_for_a_menu_of_page_sized_icons() {
+    let mut files: Vec<_> = (0..32)
+        .map(|index| {
+            (
+                format!("textures/ui/icon{index}.png"),
+                png(PAGE_SIDE, PAGE_SIDE),
+            )
+        })
+        .collect();
+    files.extend((0..8).map(|index| (format!("textures/ui/arrow{index}.png"), png(200, 200))));
+    let mut atlas = ServerAtlas::new(&files, None, crate::pages::SERVER_UI_PAGES)
+        .with_native_sheets(true)
+        .with_image_work(ImageWork::inline());
+    let keys = files.iter().map(|(path, _)| path.trim_end_matches(".png"));
+    atlas.require(keys.clone());
+    for key in keys {
+        assert!(atlas.placement(key).is_some(), "missing {key}");
+    }
+}
+
 #[test]
 fn server_ui_reservation_keeps_eight_page_sized_images_resident_together() {
     let side = PAGE_SIDE - GUTTER * 2;
@@ -553,12 +575,11 @@ fn a_decode_collected_by_another_request_changes_the_atlas_revision() {
     atlas.require(["textures/ui/w0"]);
     assert!(atlas.placement("textures/ui/w0").is_none());
     let before = atlas.revision();
-    test_time::eventually("the worker decode finishes", || {
-        atlas.decodes.jobs.completion_waiting()
+    test_time::eventually("another request collects the worker decode", || {
+        atlas.require(["textures/ui/absent"]);
+        atlas.revision() != before
     });
-    atlas.require(["textures/ui/absent"]);
     assert!(atlas.placement("textures/ui/w0").is_none());
-    assert_ne!(atlas.revision(), before);
 }
 
 /// A download whose state the test sets.

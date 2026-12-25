@@ -28,7 +28,7 @@ in a fresh file, and the newest 10 archives up to 64 MiB are kept.
 | Linux Flatpak (x86-64) | See [Flatpak](flatpak/README.md) | none |
 
 All native builds include the local mod host and Settings › Mods. Release targets use
-`--no-default-features` to exclude the acceptance harness. Developer defaults stay enabled for `make play`, live
+`--no-default-features` to exclude timed acceptance runs. Developer defaults stay enabled for `make play`, live
 testing, CI and client MCP. A local `cargo build --release` still includes acceptance; use
 `make package-binaries` for shipping.
 
@@ -47,6 +47,10 @@ The prep kit at `<resources>/prep-kit/` holds `bin/assetc` and each file
 `packaging/common/prep-kit-files.txt` lists, at its checkout path. `assetc kit-files` generates that
 list; an asset-compiler test fails when it is stale, and `check-payload.sh` plans a first run with
 the shipped compiler against the shipped kit.
+
+`.github/workflows/dev-build.yml` publishes a Linux client with the developer-control endpoint each
+day under the `dev-builds` prerelease, for tools and test suites that drive it. Files are named by
+commit and the 20 newest stay. `packaging/linux/build-dev.sh` builds the same archive.
 
 CI: `.github/workflows/package.yml`. The daily schedule and manual `nightly` runs replace
 its rolling prerelease from the default branch. To publish a tagged Beta release as the latest
@@ -130,7 +134,7 @@ Android must recognize the same signing key to install later APKs over an existi
 | `CINNABAR_ANDROID_KEY_ALIAS`, `CINNABAR_ANDROID_STORE_PASSWORD`, `CINNABAR_ANDROID_KEY_PASSWORD` (`release` environment secrets) | Alias and passwords for the Android release keystore; all required |
 | `UPDATE_TRUSTED_KEYS` (variable) | Keys the client trusts for update manifests |
 | `CINNABAR_MSA_CLIENT_ID` (variable) | Cinnabar's Microsoft app (client) ID, compiled in for the account ownership check; unset leaves that source out |
-| `DISCORD_CHANGELOG_WEBHOOK` | Posts each new `v*` release's changelog to Discord, grouped by PR label (`packaging/changelog.py`) |
+| `DISCORD_CHANGELOG_WEBHOOK` | Posts each new `v*` release's changelog to Discord, grouped by PR label. To repost one after correcting its notes, set the variable and run `packaging/changelog.py discord <tag>` |
 
 Without `CODESIGN_IDENTITY` the macOS app is ad-hoc signed and not notarized. Gatekeeper then blocks
 it on other Macs until the recipient runs `xattr -dr com.apple.quarantine /Applications/Cinnabar.app`

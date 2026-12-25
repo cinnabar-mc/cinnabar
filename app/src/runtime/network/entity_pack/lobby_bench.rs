@@ -305,10 +305,13 @@ fn build_world(
         .and_then(|bytes| assets::VanillaEntityRefs::from_json(&bytes))
         .or_else(|| loaded.vanilla_entity_refs.take());
     let pack = pack_path.map(|path| {
-        let view = super::super::local_pack::local_pack_view_at(path).unwrap();
+        let view = client_packs::local_pack::local_pack_view_at(path).unwrap();
         let pack = pack_runtime::entity_pack::compile(&view, vanilla_refs.as_ref(), None, None)
             .expect("the pack defines entities");
-        (pack, super::pack_property_defaults(&view))
+        (
+            pack,
+            client_packs::property_defaults::pack_property_defaults(&view),
+        )
     });
 
     let mut stream = WorldStream::new_with_asset_sets(
@@ -345,7 +348,7 @@ fn build_world(
     let eye = Vec3::from_array(replay.local_position) + Vec3::Y * 1.62;
     let target = entity_centroid(&stream).unwrap_or(eye + Vec3::NEG_Z);
     let target = if away { eye * 2.0 - target } else { target };
-    let mut client_world = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client_world = session_world::ClientWorld::new_with_entity_assets(
         Arc::clone(&loaded.runtime),
         entity_runtime,
     );
@@ -536,7 +539,7 @@ fn lobby_frame_bench() {
         let frame = frame_index;
         let due = rest.len() * (frame + 1) / frames;
         {
-            let mut client_world = world.resource_mut::<crate::runtime::world::ClientWorld>();
+            let mut client_world = world.resource_mut::<session_world::ClientWorld>();
             let stream = client_world.stream_mut().unwrap();
             while next_packet < due {
                 let (id, body) = &rest[next_packet];
@@ -605,7 +608,7 @@ fn lobby_frame_bench() {
         vertex_invocations.0.push(invocations as f64);
     }
     let stream = world
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .stream()
         .unwrap();
     let population = population(stream);

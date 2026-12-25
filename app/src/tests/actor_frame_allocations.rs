@@ -25,7 +25,7 @@ use {
 /// A world holding every resource the actor publication system reads, with a perspective camera
 /// at `eye` looking at `target`.
 pub(crate) fn actor_frame_world(
-    client_world: crate::runtime::world::ClientWorld,
+    client_world: session_world::ClientWorld,
     scene: ActorRenderScene,
     artwork: ActorArtworkPages,
     hand: HandRigBuilder,
@@ -36,7 +36,7 @@ pub(crate) fn actor_frame_world(
         1,
     )));
     world.insert_resource(client_world);
-    world.init_resource::<crate::runtime::shutdown::FatalError>();
+    world.init_resource::<session_world::FatalError>();
     world.insert_resource(Time::<Real>::new(Instant::now()));
     world.insert_resource(scene);
     world.insert_resource(ActorRenderFrame::default());
@@ -46,7 +46,6 @@ pub(crate) fn actor_frame_world(
     );
     world.insert_resource(client_presentation::camera::CameraSettingsAuthority::default());
     world.insert_resource(client_interaction::movement::LocalPhysicsController::default());
-    world.insert_resource(render_scene::ActorRuntimeWitness::default());
     world.insert_resource(render_scene::ActorArtworkResource(artwork));
     world.insert_resource(hand);
     world.insert_resource(render_scene::HandRigScene::default());
@@ -111,7 +110,7 @@ fn steady_actor_world(actors: u64) -> World {
     let mut scene =
         ActorRenderScene::with_runtime_entity_assets_and_equipment(&entities, &[]).unwrap();
     scene.configure_artwork(artwork.clone());
-    let mut client_world = crate::runtime::world::ClientWorld::new_with_entity_assets(
+    let mut client_world = session_world::ClientWorld::new_with_entity_assets(
         Arc::new(assets::RuntimeAssets::diagnostic()),
         Arc::clone(&entities),
     );
@@ -128,7 +127,7 @@ fn steady_actor_world(actors: u64) -> World {
 /// The first actor's last completed animation tick.
 fn rig_tick(world: &World) -> Option<u64> {
     world
-        .resource::<crate::runtime::world::ClientWorld>()
+        .resource::<session_world::ClientWorld>()
         .stream()
         .and_then(|stream| stream.authority().actor_rig(100))
         .map(|rig| rig.completed_tick)

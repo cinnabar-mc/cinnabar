@@ -21,17 +21,11 @@ use protocol::{
 };
 use {
     crate::{
-        runtime::{
-            movement_evidence::MovementEvidenceEmitter,
-            shutdown::FatalError,
-            world::{
-                ClientWorld, WorldStreamFramePoll, drain_committed_ui_before_authority,
-                reconcile_world_stream_before_physics,
-            },
+        runtime::world::{
+            drain_committed_ui_before_authority, reconcile_world_stream_before_physics,
         },
         ui_runtime::drain_inventory_authority,
     },
-    acceptance::model_witness::ModelWitnessFileSource,
     client_interaction::movement::{
         LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
         MovementTicker, PhysicsCollisionRegistries,
@@ -44,6 +38,7 @@ use {
         publish_bootstrap_inventory, route_inventory_ingress, route_item_registry_ingress,
     },
     client_session::SequencedWorldEvent,
+    session_world::{ClientWorld, FatalError, WorldStreamFramePoll},
 };
 use {
     client_ui::ui_runtime::UiRuntime,
@@ -86,8 +81,7 @@ fn app() -> App {
         .insert_resource(collisions)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<MovementTicker>()
         .init_resource::<LocalPhysicsController>()
         .init_resource::<LocalMovementEffectTimeline>()
@@ -100,7 +94,6 @@ fn app() -> App {
         .init_resource::<LocalViewPose>()
         .init_resource::<LocalPlayerFrameCarrier>()
         .init_resource::<InteractionOriginSnapshot>()
-        .init_resource::<MovementEvidenceEmitter>()
         .init_resource::<WorldStreamFramePoll>()
         .init_resource::<ServerCameraInstructions>()
         .add_message::<SequencedAudioEvent>()

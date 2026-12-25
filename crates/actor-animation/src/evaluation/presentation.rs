@@ -7,6 +7,8 @@ impl PresentationReads {
         Self {
             frame: self.frame || other.frame,
             time: self.time || other.time,
+            walk: self.walk || other.walk,
+            rotation: self.rotation || other.rotation,
             camera: self.camera || other.camera,
             swing: self.swing || other.swing,
         }
@@ -26,6 +28,8 @@ impl VariableLayout {
                     frame: sampling
                         .is_some_and(|sampling| sampling != assets::MolangQuerySampling::Tick),
                     time: sampling == Some(assets::MolangQuerySampling::Frame),
+                    walk: sampling == Some(assets::MolangQuerySampling::Walk),
+                    rotation: sampling == Some(assets::MolangQuerySampling::Rotation),
                     camera: camera::camera_symbol(assets, symbol as u32, false),
                     swing: camera::camera_symbol(assets, symbol as u32, true),
                 }
@@ -82,6 +86,8 @@ impl VariableLayout {
             .unwrap_or(PresentationReads {
                 frame: true,
                 time: true,
+                walk: true,
+                rotation: true,
                 camera: true,
                 swing: true,
             })
@@ -95,6 +101,8 @@ impl VariableLayout {
             .unwrap_or(PresentationReads {
                 frame: true,
                 time: true,
+                walk: true,
+                rotation: true,
                 camera: true,
                 swing: true,
             })

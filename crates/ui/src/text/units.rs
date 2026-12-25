@@ -69,6 +69,15 @@ impl Units {
         }
     }
 
+    /// A request value in output 1/65536 pixels, in layout units, rounded to nearest.
+    pub(super) fn fine_output_to_layout(self, value_65536: i64) -> Result<i64, TextError> {
+        let device_65536 = match self {
+            Self::Output { .. } => 65_536,
+            Self::Device { device_65536, .. } => device_65536,
+        };
+        divide_rounded(value_65536, device_65536, 65_536 * 1_024)
+    }
+
     /// A layout value in output 1/64 pixels, rounded to nearest.
     pub(super) fn to_output(self, value_64: i64) -> Result<i64, TextError> {
         match self {

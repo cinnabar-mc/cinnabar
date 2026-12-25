@@ -20,7 +20,7 @@ use ui_engine::{
     frame::EngineFrame,
 };
 
-use crate::hud_renderers::{HudPaint, HudRenderer, HungerAnimation, vignette};
+use crate::hud_renderers::{HudPaint, HudRenderer, HungerAnimation, PaintedCursor, vignette};
 
 mod chat;
 #[cfg(test)]
@@ -30,6 +30,9 @@ mod crisp_tests;
 mod effects;
 #[cfg(test)]
 mod image_tests;
+mod pack_cursor;
+#[cfg(test)]
+mod pack_cursor_tests;
 #[cfg(test)]
 mod placement_tests;
 pub mod prepared;
@@ -158,6 +161,8 @@ struct RetainedHud {
     reused: bool,
     /// Actual effect artwork bounds, retained alongside its paint.
     effect_bounds: Option<[f32; 4]>,
+    /// The cursors the paint reached, retained alongside it.
+    cursors: Vec<PaintedCursor>,
 }
 
 /// A hunger control one paint drew.
@@ -356,17 +361,20 @@ impl HudScreens {
             (&mut self.hud, &mut self.hud_paint)
         };
         screen.keeps_bindings = true;
+        screen.tree_hook = (!crosshair).then_some(pack_cursor::drop_fixed);
         let reuse = renderers_unchanged
             && retained.unchanged(paint, icons, [color, mention], &hunger_animation.borrow());
         let paints = retained.paint.paints;
         let caller = std::mem::take(&mut frame.renderers);
         let effect_bounds = ui_engine::engine::PaintBounds::default();
+        let cursors = std::cell::RefCell::default();
         let drawn = {
             let mut hud_renderer = HudRenderer {
                 hud: paint,
                 hunger_update: Some(&advance_hunger),
                 bounds: None,
                 effect_bounds: Some(&effect_bounds),
+                cursors: Some(&cursors),
             };
             let mut renderers: Vec<&mut dyn CustomRenderer> = Vec::with_capacity(caller.len() + 2);
             for renderer in caller.iter_mut() {
@@ -382,7 +390,10 @@ impl HudScreens {
                 &mut paint_frame,
                 |env, root| {
                     screen.render(reference, catalog, context, data, (root, px, language), env)?;
-                    screen.animate(env, &mut engine.animator(), now, Some(clocks))
+                    let mut animator = engine.animator();
+                    // `art` scales no opacity, so a fade's painted alpha is all it changes.
+                    animator.hold_fades();
+                    screen.animate(env, &mut animator, now, Some(clocks))
                 },
             )
         };
@@ -396,6 +407,7 @@ impl HudScreens {
             }
         } else {
             retained.effect_bounds = effect_bounds.get();
+            retained.cursors = cursors.into_inner();
             retained.drawn = matches!(drawn, Ok(Some(_)))
                 .then(|| (paint.clone(), icons.to_vec(), [color, mention]));
             retained.hunger = advanced.into_inner();
@@ -405,8 +417,10 @@ impl HudScreens {
 
     /// The clock value, in seconds, until which the HUD screen's, or the crosshair overlay's, last
     /// paint would be reused while everything it was painted from holds; infinite once settled.
-    /// None when it was not kept or an animation it drew still changes it. The renderers that
-    /// step once a paint are apart from the clock: see [`Self::native_paint_holds`].
+    /// None when it was not kept or an animation it drew still changes it. A fade that may still
+    /// paint alike bounds nothing: [`Self::repeat_settled_animations`] finds the frame it changes
+    /// on. The renderers that step once a paint are apart from the clock too: see
+    /// [`Self::native_paint_holds`].
     pub fn holds_until(&self, engine: &FormEngine, crosshair: bool) -> Option<f64> {
         let retained = self.retained(crosshair);
         retained.drawn.as_ref()?;
@@ -461,6 +475,24 @@ impl HudScreens {
     /// The last HUD paint's visible effect artwork, in logical pixels relative to safe content.
     pub fn effect_bounds(&self) -> Option<[f32; 4]> {
         self.hud_paint.effect_bounds
+    }
+
+    /// Blanks, in the crosshair overlay's painted `nodes`, each cursor the HUD's last paint put a
+    /// pack cursor over, and returns whether that left none. `screen` is the window's size in
+    /// logical pixels, and `px` a GUI pixel's.
+    pub fn hide_cancelled_cursors(
+        &self,
+        screen: [f32; 2],
+        px: f32,
+        nodes: &mut [ui::UiNode],
+    ) -> bool {
+        pack_cursor::blank_cancelled(
+            &self.hud_paint.cursors,
+            &self.crosshair_paint.cursors,
+            screen,
+            px,
+            nodes,
+        )
     }
 
     /// Whether the HUD screen's, or the crosshair overlay's, last paint reused its previous

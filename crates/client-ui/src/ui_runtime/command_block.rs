@@ -281,9 +281,10 @@ impl CommandBlockEditor {
         self.watched_epoch = Some(dimension_epoch);
     }
 
-    /// Drops pointer input in progress, for a frame the editor can't read input.
-    pub fn cancel_pointer_input(&mut self) {
-        self.engine.cancel_pointer_input();
+    /// Drops pointer input in progress, for a frame the editor can't read input. Whether any was
+    /// held.
+    pub fn cancel_pointer_input(&mut self) -> bool {
+        self.engine.cancel_pointer_input()
     }
 
     /// Routes one frame of input to the screen drawn as `frame`.

@@ -5,7 +5,6 @@ use super::*;
 use crate::acceptance::AcceptanceRun;
 use crate::app::authority::configure_client_authority_systems;
 use crate::game_frame::configure_client_frame_schedule;
-use crate::runtime::network::resource_packs::PackApplication;
 #[cfg(feature = "acceptance")]
 use ::acceptance::AcceptanceRun;
 use bevy::{
@@ -17,6 +16,7 @@ use bevy::{
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, bind_session_generation};
 use client_presentation::server_camera::ServerCameraInstructions;
 use client_runtime::network::NetworkHandle;
@@ -32,13 +32,9 @@ use render_scene::ChunkUploadBudget;
 use semantic_input::Action;
 use std::sync::Arc;
 use {
-    crate::{
-        runtime::movement_evidence::MovementEvidenceEmitter,
-        semantic_controls::{
-            PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
-        },
+    crate::semantic_controls::{
+        PendingDeviceFrame, SemanticInputRuntime, SemanticRouteState, SemanticTouchTargets,
     },
-    acceptance::model_witness::ModelWitnessFileSource,
     client_interaction::movement::{
         LocalMovementEffectTimeline, LocalMovementSpeedAuthority, LocalPhysicsController,
         MovementTicker, PhysicsCollisionRegistries,
@@ -114,13 +110,12 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         .insert_resource(collisions)
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime)
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(menu)
         .insert_resource(network)
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<MovementTicker>()
         .init_resource::<LocalPhysicsController>()
         .init_resource::<LocalMovementEffectTimeline>()
@@ -132,7 +127,6 @@ pub(crate) fn fixture_app() -> (App, Entity) {
         .init_resource::<LocalViewPose>()
         .init_resource::<LocalPlayerFrameCarrier>()
         .init_resource::<InteractionOriginSnapshot>()
-        .init_resource::<MovementEvidenceEmitter>()
         .init_resource::<ServerCameraInstructions>()
         .init_resource::<crate::session::SessionController>()
         .init_resource::<ClientBlobCacheOwner>()

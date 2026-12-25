@@ -121,6 +121,15 @@ impl WorldAuthority {
         self.actors.item_identifier(network_id)
     }
 
+    /// A stack's registered identifier. Per-frame readers that need nothing else use this, since
+    /// [`Self::canonical_item_stack`] hashes and parses the stack's NBT.
+    pub fn stack_identifier(
+        &self,
+        stack: &protocol::NetworkItemStack,
+    ) -> Option<std::sync::Arc<str>> {
+        self.actors.stack_identifier(stack)
+    }
+
     /// The network id this session's registry gives `identifier`.
     pub fn item_network_id(&self, identifier: &str) -> Option<i32> {
         self.actors.item_network_id(identifier)
@@ -170,6 +179,10 @@ impl WorldAuthority {
         self.actors.advance_interpolation_frame(ticks);
         self.publish_actor_particles();
         self.publish_actor_audio();
+    }
+    /// Re-evaluates visuals without a tick if the local view changed since the last advance.
+    pub fn refresh_local_view(&mut self) {
+        self.actors.refresh_local_view();
     }
 
     fn publish_actor_particles(&mut self) {
@@ -245,6 +258,10 @@ impl WorldAuthority {
     /// Sets the view outside which rigs hold their pose at each tick; `None` animates all.
     pub fn set_actor_animation_view(&mut self, view: Option<actor_animation::ActorAnimationView>) {
         self.actors.set_animation_view(view);
+    }
+    /// Selects the attack rules actors animate with: the local rig at once, others at their tick.
+    pub fn set_actor_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.actors.set_combat_visuals(visuals);
     }
     /// Sets the view's world position that camera-relative queries sample per tick.
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
@@ -677,18 +694,6 @@ impl WorldAuthority {
     /// Borrows the armor resolved for this actor.
     pub fn actor_armor(&self, runtime_id: u64) -> Option<&ActorArmorSnapshot> {
         self.actors.armor(runtime_id)
-    }
-    /// Borrows this actor’s current remote action.
-    pub fn actor_action(&self, runtime_id: u64) -> Option<&RemoteActionSnapshot> {
-        self.actors.action(runtime_id)
-    }
-    /// Borrows the bounded remote action history for this actor.
-    pub fn actor_action_history(&self, runtime_id: u64) -> &[RemoteActionSnapshot] {
-        self.actors.action_history(runtime_id)
-    }
-    /// Returns counters from remote action processing.
-    pub const fn actor_action_stats(&self) -> RemoteActionStats {
-        self.actors.action_stats()
     }
     /// Counts item stacks still waiting for their registry identity.
     pub fn pending_item_resolution_count(&self) -> usize {

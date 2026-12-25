@@ -62,7 +62,6 @@ impl WorldStream {
             self.requests.collision_failures.remove(&column);
             self.retention.unmarked_neighbours.remove(&column);
         }
-        self.block_entity_visuals.remove_chunks(&columns);
         self.requests.purge_columns(&columns);
         // A sorted, deduplicated Vec visits keys in the same ascending order a BTreeSet
         // would, without a node allocation per key on a full-view teleport.
@@ -264,6 +263,12 @@ impl WorldStream {
                 self.invalidate_mesh_with_priority(key, now, false);
             }
         }
+    }
+
+    /// Marks a column incomplete, so its sections stop being required of near terrain.
+    pub(super) fn unload_column(&mut self, column: ChunkKey) {
+        self.residency.loaded_columns.remove(&column);
+        self.near_drawn.requirement_changes.note(column);
     }
 
     /// Collects only the sections belonging to the columns being retired, each once.

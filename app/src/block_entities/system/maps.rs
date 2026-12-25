@@ -5,7 +5,8 @@ use client_runtime::network::NetworkHandle;
 use client_shell::ui_resources::UiRuntimeResource;
 
 use super::BlockEntityRuntime;
-use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
+use client_packs::resource_packs::PackApplication;
+use session_world::ClientWorld;
 
 /// Requests each missing held or framed map once per session after output admission.
 pub(super) fn request_missing_maps(

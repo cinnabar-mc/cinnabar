@@ -109,9 +109,9 @@ mod tests {
                 )))
                 .insert_resource(menu)
                 .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
-                .insert_resource(UiPresentationResource(
+                .insert_resource(UiPresentationResource(Box::new(
                     UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap(),
-                ))
+                )))
                 .add_systems(Update, drive_menu_input);
             app.world_mut().spawn((
                 Window {

@@ -845,6 +845,65 @@ fn remote_body_batches_keep_serial_order_layers_and_budget() {
     }
 }
 
+/// Mobs standing among players leave their poses in one shared sample unless a mob's own admission
+/// spends the frame budget. Either way bodies publish nearest first and spend as in serial order.
+#[test]
+fn mobs_between_players_keep_one_pose_sample_in_admission_order() {
+    const PLAYERS: u64 = 12;
+    const MOB: u64 = 100;
+    let fixed = "Geometry.default";
+    let chosen = "query.frame_alpha > 0.75 ? Geometry.wide : Geometry.default";
+    for (choice, samples) in [(fixed, 1), (chosen, PLAYERS as u32)] {
+        let (assets, artwork) = catalog(Some("query.frame_alpha < 0.75"), true, choice);
+        // Distance alternates a player with a mob one block behind.
+        let depth = |id: u64| -4.0 - id as f32 * 2.0;
+        let world = || {
+            let mut stream = crowd_world(
+                &assets,
+                PLAYERS,
+                |id| skin(id, false),
+                |id| [0.0, 0.0, depth(id)],
+            );
+            for id in 1..=PLAYERS {
+                let mob = spawn(
+                    MOB + id,
+                    ActorKind::Entity {
+                        identifier: "minecraft:creeper".into(),
+                    },
+                    [0.0, 0.0, depth(id) - 1.0],
+                );
+                stream
+                    .submit(PLAYERS + 1 + id, WorldEvent::Actor(ActorEvent::Spawn(mob)))
+                    .unwrap();
+            }
+            stream.advance_actor_interpolation_frame(3);
+            stream
+        };
+        let (serial, batched) = (world(), world());
+        let order: Vec<u64> = (1..=PLAYERS).flat_map(|id| [id, MOB + id]).collect();
+        let mut frame = serial.authority().actor_render_frame(0.5);
+        for &id in &order {
+            if id <= PLAYERS || frame.may_replace_body_geometry(id) {
+                frame.layers_with_skin(id);
+            }
+        }
+        let before = bodies::PLAYER_SAMPLES.get();
+        let (sampled, _) = Caches::default().sample(&batched, &artwork, 0.5);
+        assert_eq!(bodies::PLAYER_SAMPLES.get() - before, samples, "{choice}");
+        let drawn: Vec<_> = sampled
+            .remotes
+            .iter()
+            .map(|body| body.submission.input.identity.runtime_id)
+            .collect();
+        assert_eq!(drawn, order, "{choice}");
+        assert_eq!(
+            sampled.render_frame.as_ref().unwrap().remaining_ops(),
+            frame.remaining_ops(),
+            "{choice}"
+        );
+    }
+}
+
 #[test]
 fn translated_coverage_prepares_remote_sources_outside_the_live_view_or_behind_terrain() {
     for (feet, occluded) in [

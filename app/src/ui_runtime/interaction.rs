@@ -192,11 +192,11 @@ fn route_press(
     // Menu Cancel outranks a hotbar slot if a saved layout binds both to one button; remapping
     // either in Controls leaves the button on one of them.
     let cancel = menu_cancel_button(menu, button);
-    let view = presentation.as_deref().map(|view| &view.0);
+    let view = presentation.as_deref().map(|view| &*view.0);
     if cancel && inventory::handle_menu_cancel(player_runtime, runtime, view) {
         return (PressRoute::Binding, true);
     }
-    if cancel && chat::handle_menu_cancel(runtime, presentation.map(|view| &mut view.0)) {
+    if cancel && chat::handle_menu_cancel(runtime, presentation.map(|view| &mut *view.0)) {
         return (PressRoute::Binding, false);
     }
     if !runtime.chat_focused() && (!runtime.screen_state().text_focused() || mod_view) && !mod_text
@@ -268,7 +268,7 @@ pub(crate) fn drive_chat_keyboard_input(
     (owner, driven, world): (
         InputOwner,
         Option<Res<client_state::DrivenInput>>,
-        Option<Res<crate::runtime::world::ClientWorld>>,
+        Option<Res<session_world::ClientWorld>>,
     ),
     mut focus: Option<ResMut<client_state::CursorFocus>>,
     (window_events, mut window_cursor, mut semantic): (
@@ -463,12 +463,12 @@ pub(crate) fn drive_chat_keyboard_input(
         let inventory_cancelled = inventory::handle_menu_cancel(
             &mut player_runtime,
             &mut runtime,
-            presentation.as_deref().map(|view| &view.0),
+            presentation.as_deref().map(|view| &*view.0),
         );
         if inventory_cancelled
             || chat::handle_menu_cancel(
                 &mut runtime,
-                presentation.as_deref_mut().map(|view| &mut view.0),
+                presentation.as_deref_mut().map(|view| &mut *view.0),
             )
         {
             dismissed |= !runtime.ui_focused(&player_runtime);
@@ -552,7 +552,7 @@ pub(crate) fn drive_chat_keyboard_input(
                         &mut player_runtime,
                         &mut runtime,
                         window,
-                        presentation.as_deref().map(|view| &view.0),
+                        presentation.as_deref().map(|view| &*view.0),
                         menu.as_deref(),
                         focus.as_deref_mut(),
                         &time,
@@ -571,12 +571,12 @@ pub(crate) fn drive_chat_keyboard_input(
                 let inventory_cancelled = inventory::handle_menu_cancel(
                     &mut player_runtime,
                     &mut runtime,
-                    presentation.as_deref().map(|view| &view.0),
+                    presentation.as_deref().map(|view| &*view.0),
                 );
                 if inventory_cancelled
                     || chat::handle_menu_cancel(
                         &mut runtime,
-                        presentation.as_deref_mut().map(|view| &mut view.0),
+                        presentation.as_deref_mut().map(|view| &mut *view.0),
                     )
                 {
                     dismissed |= !runtime.ui_focused(&player_runtime);
@@ -875,7 +875,7 @@ pub(crate) fn drive_chat_keyboard_input(
             if menu_cancel_button(menu.as_deref(), button)
                 && inventory::accepts_menu_cancel(
                     &runtime,
-                    presentation.as_deref().map(|view| &view.0),
+                    presentation.as_deref().map(|view| &*view.0),
                 )
             {
                 for earlier in deferred_inventory.drain(..) {
@@ -884,7 +884,7 @@ pub(crate) fn drive_chat_keyboard_input(
                         &mut player_runtime,
                         &mut runtime,
                         window,
-                        presentation.as_deref().map(|view| &view.0),
+                        presentation.as_deref().map(|view| &*view.0),
                         menu.as_deref(),
                         focus.as_deref_mut(),
                         &time,
@@ -923,7 +923,7 @@ pub(crate) fn drive_chat_keyboard_input(
                         &mut player_runtime,
                         &mut runtime,
                         window,
-                        presentation.as_deref().map(|view| &view.0),
+                        presentation.as_deref().map(|view| &*view.0),
                         menu.as_deref(),
                         focus.as_deref_mut(),
                         &time,

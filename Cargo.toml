@@ -14,12 +14,14 @@ members = [
     "crates/bridge",
     "web/transport",
     "web/client",
+    "crates/block-overlay",
     "crates/block-transform",
     "crates/bootstrap-ui",
     "crates/client-world",
     "crates/client-state",
     "crates/client-shell",
     "crates/client-interaction",
+    "crates/client-packs",
     "crates/client-runtime",
     "crates/client-extensions",
     "crates/gameplay",
@@ -62,6 +64,7 @@ members = [
     "crates/resource-pack",
     "crates/server-experience",
     "crates/session-scope",
+    "crates/session-world",
     "crates/shaderpack",
     "crates/shaderpack-worker",
     "crates/zip-footer",
@@ -71,6 +74,7 @@ members = [
     "crates/test-alloc",
     "crates/test-instructions",
     "crates/test-time",
+    "crates/render-mode",
     "crates/render-model",
     "crates/render-scene",
     "crates/inventory",
@@ -109,7 +113,7 @@ exclude = ["crates/protocol/vendor/bedrock-protocol-1-26-70"]
 resolver = "3"
 
 [workspace.package]
-version = "0.3.6"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.99.0"
 

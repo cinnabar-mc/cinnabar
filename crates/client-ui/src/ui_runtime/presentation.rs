@@ -35,11 +35,9 @@ pub mod item_gui;
 pub mod item_sprite;
 pub mod item_viewmodel;
 mod local_player_identity;
-pub mod menu;
 pub mod menu_artwork;
 pub mod menu_branding;
 pub mod menu_scroll;
-mod mod_hud_bindings;
 mod mod_panel_font;
 mod runtime_assets;
 
@@ -51,7 +49,6 @@ pub mod primitive_shapes;
 pub mod primitives;
 pub mod publish;
 pub mod retained_hud;
-pub mod screens;
 pub mod session_glyphs;
 pub mod session_icons;
 pub use forms::{PreparedJsonUi, ServerUiPack};
@@ -219,8 +216,6 @@ struct HudPresentation {
     hud_painted: [bool; 2],
     /// What the presentation's renderers drew the engine HUD and its crosshair overlay from.
     hud_renderers: [forms::hud::HudRendererInputs; 2],
-    /// Owner-scoped extension globals layered over the gameplay HUD's retained data.
-    mod_hud_bindings: mod_hud_bindings::Bindings,
     /// The HUD vignette's light, smoothed once per engine HUD paint, repeated ones included.
     hud_vignette: ui_screens::hud_renderers::vignette::VignetteLight,
     /// Text metrics of the last painted HUD, for `hud.measure-text`.
@@ -298,8 +293,6 @@ struct MenuPresentation {
     menu_skin_thumbnail_indices: Vec<usize>,
     menu_cape_thumbnail_indices: Vec<usize>,
     menu_cosmetic_thumbnail_indices: Vec<usize>,
-    /// Full settings slider geometry, including steps clipped from view.
-    settings_slider_drag_targets: Vec<(MenuAction, UiRect)>,
     menu_scrolls: ui_engine::menu_scroll::MenuScrolls<launcher::menu::MenuAction>,
 }
 

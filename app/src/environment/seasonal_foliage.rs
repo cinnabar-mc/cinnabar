@@ -4,7 +4,7 @@ use bevy::prelude::{Res, ResMut};
 use client_presentation::environment::weather::WeatherTickFrame;
 use render_scene::ChunkBiomeTints;
 
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 pub(crate) fn update_seasonal_foliage(
     ticks: Res<WeatherTickFrame>,

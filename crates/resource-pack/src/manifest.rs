@@ -137,6 +137,31 @@ pub(crate) fn read_manifest_with_policy(
     Ok(Manifest { subpacks })
 }
 
+/// The engine version a pack's definitions load for, or `None` when the manifest states none the
+/// client reads. Formats below 2 predate 1.13: they default to 1.2.5, and a minimum of 1.13 or
+/// later counts as 1.12.
+pub(crate) fn engine_version(bytes: &[u8]) -> Option<[u16; 3]> {
+    let root: Value = parse_jsonc(bytes).ok()?;
+    let predates_1_13 = match format::layout(bytes, &root)? {
+        Layout::Legacy0 => true,
+        Layout::Legacy => root["format_version"]
+            .as_f64()
+            .is_some_and(|format| format < 2.0),
+        Layout::Current => false,
+    };
+    let minimum = &root["header"]["min_engine_version"];
+    if predates_1_13 && minimum.is_null() {
+        return Some([1, 2, 5]);
+    }
+    // `Version` admits only components that fit.
+    let minimum = Version::from_value(minimum)?.0.map(|part| part as u16);
+    Some(if predates_1_13 && minimum >= [1, 13, 0] {
+        [1, 12, 0]
+    } else {
+        minimum
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +292,28 @@ mod tests {
         assert!(read_manifest(format_zero.as_bytes(), ID, Version([1, 2, 3])).is_ok());
         let unversioned = format_zero.replace(r#""format_version": "2.0", "#, "");
         assert!(read_manifest(unversioned.as_bytes(), ID, Version([1, 2, 3])).is_ok());
+    }
+
+    #[test]
+    fn manifests_older_than_format_two_load_definitions_for_engines_before_1_13() {
+        for (format, minimum, expected) in [
+            ("2", "[1, 16, 0]", Some([1, 16, 0])),
+            ("3", "\"1.16.0\"", Some([1, 16, 0])),
+            ("2", "null", None),
+            ("2", "\"x\"", None),
+            ("1", "[1, 8, 0]", Some([1, 8, 0])),
+            ("1", "[1, 12, 5]", Some([1, 12, 5])),
+            ("1.9", "[1, 13, 0]", Some([1, 12, 0])),
+            ("1", "null", Some([1, 2, 5])),
+            ("1", "\"x\"", None),
+            // Text below three reads as format 0.
+            ("\"2\"", "null", Some([1, 2, 5])),
+        ] {
+            let text = format!(
+                r#"{{"format_version": {format}, "header": {{"min_engine_version": {minimum}}}}}"#
+            );
+            assert_eq!(engine_version(text.as_bytes()), expected, "{text}");
+        }
     }
 
     #[test]

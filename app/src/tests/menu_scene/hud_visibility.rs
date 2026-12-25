@@ -1,8 +1,8 @@
 //! HUD visibility through both first-person hand publishers and retained name tags.
 
-use crate::runtime::network::resource_packs::PackApplication;
 use crate::ui_runtime::presentation::publish::PreparedUiPublication;
 use bevy::window::{PrimaryWindow, Window};
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{WeatherState, WorldClock};
 use client_runtime::network::NetworkHandle;
 use protocol::identity::FifoSequence;
@@ -13,15 +13,13 @@ use {
     client_ui::test_support::mini_engine_presentation,
 };
 use {
-    crate::{
-        runtime::{visibility::CaveVisibilityCache, world::WorldStreamFramePoll},
-        ui_runtime::presentation::prepare_ui_runtime,
-    },
+    crate::ui_runtime::presentation::prepare_ui_runtime,
     client_interaction::{item_use::ItemUseRuntime, movement::MovementTicker},
     client_presentation::{
         camera::{CameraSettingsAuthority, FlyCamera, perspective_pose},
         local_player::{LocalPlayerFrameCarrier, LocalPlayerFrameSample},
     },
+    session_world::{WorldStreamFramePoll, visibility::CaveVisibilityCache},
 };
 
 use launcher::menu::settings_options::SettingId;
@@ -93,7 +91,7 @@ pub(super) fn fixture_world() -> World {
 /// and a drawing camera.
 pub(super) fn insert_ui(world: &mut World) {
     world.insert_resource(UiRuntimeResource(UiRuntime::new(1)));
-    world.insert_resource(UiPresentationResource(mini_engine_presentation()));
+    world.insert_resource(UiPresentationResource(Box::new(mini_engine_presentation())));
     world.insert_resource(MenuRuntime::new(false, 2, "Tester".into()));
     world.insert_resource(NetworkHandle::<PackApplication>::stub().0);
     world.init_resource::<PreparedUiPublication>();

@@ -25,7 +25,7 @@ pub(super) fn bridge_fixture(
 ) -> (World, client_session::CapturedPackets) {
     let (mut world, captured) = floor_fixture(eye, rotation);
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
         let stream = client.stream_mut().unwrap();
         let air = stream.air_block_id();
         stream
@@ -210,11 +210,11 @@ fn a_locked_line_uses_its_bounded_segment() {
     let rotation = Quat::from_rotation_x(-0.42);
     let (mut world, _) = floor_fixture(eye, rotation);
     let air = {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
+        let client = world.resource::<session_world::ClientWorld>();
         client.stream().unwrap().air_block_id()
     };
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
         let stream = client.stream_mut().unwrap();
         let updates = (3..=5)
             .flat_map(|x| (6..=9).map(move |z| [x, 0, z]))
@@ -275,7 +275,7 @@ pub(super) fn update_state(
     .find(|block| matches(block))
     .unwrap()
     .sequential_id;
-    let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+    let mut client = world.resource_mut::<session_world::ClientWorld>();
     let stream = client.stream_mut().unwrap();
     let sequence = stream.committed_sequence() + 1;
     stream
@@ -440,7 +440,7 @@ fn a_saved_miss_keeps_its_segment_when_the_current_reach_grows() {
     );
     update(&mut world, [4, 2, 4], "minecraft:stone");
     {
-        let client = world.resource::<crate::runtime::world::ClientWorld>();
+        let client = world.resource::<session_world::ClientWorld>();
         let stream = client.stream().unwrap();
         let collisions = world.resource::<PhysicsCollisionRegistries>();
         let palette = PaletteWorld::new(
@@ -485,7 +485,7 @@ fn buffered_picks_and_refresh_keep_server_overlay_geometry() {
         NbtValue::List(vec![NbtValue::Compound(overlay)]),
     );
     {
-        let mut client = world.resource_mut::<crate::runtime::world::ClientWorld>();
+        let mut client = world.resource_mut::<session_world::ClientWorld>();
         let stream = client.stream_mut().unwrap();
         let sequence = stream.committed_sequence();
         stream

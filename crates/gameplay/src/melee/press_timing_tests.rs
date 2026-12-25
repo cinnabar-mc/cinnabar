@@ -446,3 +446,53 @@ fn only_a_touch_miss_outside_creative_delays_the_next_action() {
         assert!(!runtime.delays_attack_at(1_201));
     }
 }
+
+/// A held sword use that kept repeating would renew its delay and swallow every later click.
+#[test]
+fn a_held_sword_delays_only_the_clicks_right_after_its_press() {
+    use crate::item_use::{ItemUseRuntime, UseFrame, fixtures};
+    let stack = protocol::NetworkItemStack {
+        network_id: 309,
+        stack_network_id: 41,
+        count: 1,
+        ..protocol::NetworkItemStack::empty()
+    };
+    let sword = FrozenMiningSelection {
+        slot: 0,
+        item: protocol::VerifiedNetworkItemStack::try_new(stack.clone(), stack.nbt_digest).unwrap(),
+    };
+    let mut item_use = ItemUseRuntime::default();
+    let mut melee = MeleeRuntime::default();
+    item_use.observe_press(true);
+    for tick in 100..=130 {
+        let press = PressContext {
+            now_millis: tick * 50,
+            selection: Some(sword.clone()),
+            ..press(tick)
+        };
+        item_use.step(&UseFrame {
+            riptide: None,
+            riptide_facing: Default::default(),
+            tick,
+            now_millis: press.now_millis,
+            position: press.player_position,
+            held: true,
+            selection: press.selection.clone(),
+            air_use: fixtures::classify("minecraft:iron_sword", false, 0, None),
+            ready: false,
+            creative: false,
+            inventory_revision: Some(1),
+            charge_projectile: None,
+            press_consumed: false,
+            target_takes_use: false,
+        });
+        melee.observe_item_use_delay(item_use.rearm_millis());
+        // A fresh tracker leaves the use delay as the only thing that can drop the swing.
+        let mut swings = SwingTracker::default();
+        assert_eq!(
+            click(&mut melee, &mut swings, Crosshair::Miss, &press),
+            if tick <= 104 { "" } else { "S" },
+            "at tick {tick}"
+        );
+    }
+}

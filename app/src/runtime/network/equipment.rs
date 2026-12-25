@@ -78,12 +78,12 @@ fn consume_equipment_route(
 pub(super) fn publish_bootstrap_equipment(
     player_runtime: &mut client_state::PlayerRuntime,
     ui_runtime: &mut UiRuntime,
-    client_world: &mut crate::runtime::world::ClientWorld,
+    client_world: &mut session_world::ClientWorld,
     fatal_error: &mut Option<String>,
     session_generation: u64,
     runtime_id: u64,
 ) -> bool {
-    use crate::runtime::shutdown::record_fatal_error;
+    use session_world::record_fatal_error;
     let routed = match publish_equipment_identity(
         player_runtime,
         ui_runtime,

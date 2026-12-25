@@ -232,13 +232,7 @@ impl BindState {
     /// Starts fresh lifetimes for changed preparation inputs, keeping unaffected controls,
     /// grid windows and measurements for the first visible bind.
     pub fn restart(&mut self, data: &super::DataSource) {
-        if self
-            .data
-            .as_deref()
-            .is_some_and(|previous| previous != data)
-        {
-            self.clear_grid_cell_cache();
-        }
+        self.expire_grid_cells(data);
         let changes = self
             .data
             .as_deref()
@@ -369,6 +363,18 @@ impl BindState {
         self.grid_windows.clear();
         self.placeholders.clear();
         self.clear_grid_cell_cache();
+    }
+
+    /// Drops the cached grid cells when `data` differs from what they were built against.
+    pub(super) fn expire_grid_cells(&mut self, data: &super::DataSource) {
+        if !self.grid_cell_cache.is_empty()
+            && self
+                .data
+                .as_deref()
+                .is_some_and(|previous| previous != data)
+        {
+            self.clear_grid_cell_cache();
+        }
     }
 
     pub(super) fn clear_grid_cell_cache(&mut self) {

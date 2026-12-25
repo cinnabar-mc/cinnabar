@@ -43,12 +43,12 @@ fn editor_app(runtime: UiRuntime, presentation: UiPresentationRuntime) -> (App, 
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<ButtonInput<MouseButton>>()
         .init_resource::<AccumulatedMouseMotion>()
-        .init_resource::<crate::runtime::world::ClientWorld>()
+        .init_resource::<session_world::ClientWorld>()
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(Update, drive_command_block);
     let window = app
         .world_mut()
@@ -319,7 +319,7 @@ fn app_among_other_screens() -> (App, Entity) {
 fn a_replaced_editor_ignores_the_click_of_the_frame_that_replaced_it() {
     let (mut app, window) = app_pointing_at_the_command_box();
     app.world_mut()
-        .resource_mut::<crate::runtime::world::ClientWorld>()
+        .resource_mut::<session_world::ClientWorld>()
         .set_stream(chunk_pipeline::WorldStream::new(protocol::WorldBootstrap {
             dimension: 0,
             local_player_runtime_id: 1,

@@ -58,7 +58,7 @@ fn app() -> (App, Entity, Arc<Mutex<Recorded>>) {
         block_network_ids_are_hashes: false,
     });
     let mut app = App::new();
-    app.insert_resource(crate::runtime::world::ClientWorld::with_stream(stream));
+    app.insert_resource(session_world::ClientWorld::with_stream(stream));
     app.add_message::<bevy::input::keyboard::KeyboardInput>()
         .add_message::<bevy::input::mouse::MouseButtonInput>()
         .add_message::<bevy::input::mouse::MouseWheel>()
@@ -70,12 +70,12 @@ fn app() -> (App, Entity, Arc<Mutex<Recorded>>) {
         .init_resource::<render_scene::mod_scene::retained::DrawingFrame>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(ui))
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             client_ui::ui_runtime::presentation::UiPresentationRuntime::new(
                 ui_engine::test_support::fixture_font(),
             )
             .unwrap(),
-        ));
+        )));
     let mut window = Window {
         focused: true,
         resolution: WindowResolution::new(1280, 800),
@@ -101,7 +101,7 @@ fn app() -> (App, Entity, Arc<Mutex<Recorded>>) {
 
 /// Loads a real guest that requests the center once, retrying denied requests.
 fn host(app: &App, granted: bool) -> ModHost {
-    let world = app.world().resource::<crate::runtime::world::ClientWorld>();
+    let world = app.world().resource::<session_world::ClientWorld>();
     let connection = world.stream().unwrap().authority().actor_session_id();
     let bytes = wat::parse_str(include_str!("probe.wat")).unwrap();
     let path = std::path::Path::new("pointer-probe.wasm");

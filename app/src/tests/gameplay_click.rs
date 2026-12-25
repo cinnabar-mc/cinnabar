@@ -18,7 +18,6 @@ use client_ui::ui_runtime::{UiRuntime, presentation::UiPresentationRuntime};
 use {
     crate::{
         game_frame::configure_client_frame_schedule,
-        runtime::world::ClientWorld,
         semantic_controls::{
             collect_raw_input, finalize_semantic_input_after_ui_authority, route_semantic_input,
             synchronize_semantic_input_authority,
@@ -31,6 +30,7 @@ use {
     },
     client_shell::menu::{MenuClipboard, MenuRuntime, drive_menu_input},
     client_state::{ClientFrameSet, RuntimeSettings, SemanticInputSnapshot},
+    session_world::ClientWorld,
     ui_engine::test_support::fixture_font,
 };
 
@@ -111,9 +111,9 @@ pub(crate) fn gameplay_app(menu_visible: bool) -> App {
         .add_message::<KeyboardInput>()
         .insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
-        .insert_resource(UiPresentationResource(
+        .insert_resource(UiPresentationResource(Box::new(
             UiPresentationRuntime::new(fixture_font()).unwrap(),
-        ))
+        )))
         .insert_resource(MenuRuntime::new(menu_visible, 2, "Tester".to_owned()));
     app.world_mut().spawn((
         Window {

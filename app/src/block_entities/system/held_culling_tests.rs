@@ -109,7 +109,7 @@ fn framed_world() -> (World, Entity) {
     world.init_resource::<render_scene::CulledItemPlacementsResource>();
     world.init_resource::<render_scene::DroppedItemScene>();
     world.insert_resource(client_shell::ui_resources::UiPresentationResource(
-        presentation(),
+        Box::new(presentation()),
     ));
     world.insert_resource(LocalViewPose::new(EYE, Quat::IDENTITY));
     let camera = world

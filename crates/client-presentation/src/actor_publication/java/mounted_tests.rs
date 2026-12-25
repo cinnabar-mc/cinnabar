@@ -449,6 +449,7 @@ fn local_java_torso_phase_without_motion_retains_the_same_hand_source() {
         tick: 1,
         delta: [0.0; 3],
         yaw: 0.0,
+        jumping: false,
         progress: actor_animation::LocalSwingProgress {
             frame_alpha: Some(alpha),
             ..Default::default()

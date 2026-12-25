@@ -2,12 +2,44 @@
 //! sign-in screens never see the transport. Without a launcher core the
 //! account catalog and the auth supervisor keep feeding the menu.
 
+use std::sync::Arc;
+
 use super::MenuRuntime;
+use launcher::menu::MenuList;
 #[cfg(test)]
 use launcher::menu::view::{JoinStage, ServerDetails, ServerTrustPrompt};
-use launcher::menu::view::{MenuHome, MenuProfile};
+use launcher::menu::view::{MenuHome, MenuProfile, MenuServerCard, SavedServer};
 
 use launcher_host::account_control::{AccountControl, AccountEvent};
+
+/// The addresses the shown server lists ping, kept until either list changes.
+#[derive(Debug, Default)]
+pub(super) struct PingTargets {
+    featured: MenuList<MenuServerCard>,
+    saved: MenuList<SavedServer>,
+    addresses: Arc<[String]>,
+}
+
+impl PingTargets {
+    /// The addresses for these lists, collected again only when a list has new storage.
+    fn refresh(
+        &mut self,
+        featured: &MenuList<MenuServerCard>,
+        saved: &MenuList<SavedServer>,
+    ) -> Arc<[String]> {
+        if !self.featured.shares_storage(featured) || !self.saved.shares_storage(saved) {
+            self.addresses = ping_targets(
+                featured
+                    .iter()
+                    .map(|server| server.address.as_str())
+                    .chain(saved.iter().map(|server| server.address.as_str())),
+            );
+            self.featured = featured.clone();
+            self.saved = saved.clone();
+        }
+        Arc::clone(&self.addresses)
+    }
+}
 
 impl MenuRuntime {
     /// Answers the shown trust prompt; "Don't Trust" also cancels the join.
@@ -137,22 +169,14 @@ impl MenuRuntime {
             control.report_message(event);
         }
         let targets = if self.nav.visible && !self.is_connecting() {
-            ping_targets(
-                self.catalog
-                    .featured
-                    .iter()
-                    .map(|server| server.address.as_str())
-                    .chain(
-                        self.catalog
-                            .servers
-                            .iter()
-                            .map(|server| server.address.as_str()),
-                    ),
-            )
+            self.catalog
+                .ping_targets
+                .refresh(&self.catalog.featured, &self.catalog.servers)
         } else {
-            Vec::new()
+            Arc::default()
         };
         control.set_ping_targets(targets);
+        control.set_catalogs_shown(self.nav.visible);
         control.set_player_counts_visible(self.experience_counts_visible());
         // A round updates the rows it covered; others keep their last pong.
         if let Some(pings) = control.pings() {
@@ -242,7 +266,7 @@ impl MenuRuntime {
 
 /// The featured and saved server addresses a ping round covers, each once. Experiences have no
 /// server until joined, so they are left out.
-fn ping_targets<'a>(addresses: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+fn ping_targets<'a>(addresses: impl IntoIterator<Item = &'a str>) -> Arc<[String]> {
     let mut seen = std::collections::HashSet::new();
     addresses
         .into_iter()
@@ -259,7 +283,7 @@ mod tests {
     use {
         super::*,
         launcher::menu::auth::AuthState,
-        launcher::menu::view::{MenuFriendCard, MenuRealmCard, MenuServerCard},
+        launcher::menu::view::{MenuFriendCard, MenuRealmCard},
     };
 
     struct Catalog(Option<Vec<(MenuServerCard, ServerDetails)>>);
@@ -365,7 +389,82 @@ mod tests {
             "play.example.test",
             "play.example.test",
         ];
-        assert_eq!(ping_targets(addresses), ["play.example.test"]);
+        assert_eq!(*ping_targets(addresses), ["play.example.test"]);
+    }
+
+    /// Keeps the ping targets it was last given.
+    #[derive(Default)]
+    struct Pinged(Arc<[String]>, bool);
+
+    impl AccountControl for Pinged {
+        fn account_status(&mut self) -> Option<AuthState> {
+            None
+        }
+        fn realms(&mut self) -> Option<Vec<MenuRealmCard>> {
+            None
+        }
+        fn friends(&mut self) -> Option<Vec<MenuFriendCard>> {
+            None
+        }
+        fn sign_out(&mut self) -> bool {
+            false
+        }
+        fn poll_event(&mut self) -> Option<AccountEvent> {
+            None
+        }
+        fn set_ping_targets(&mut self, targets: Arc<[String]>) {
+            self.0 = targets;
+        }
+        fn set_catalogs_shown(&mut self, shown: bool) {
+            self.1 = shown;
+        }
+    }
+
+    /// Playing with every menu closed must not keep the realm and friend lists fresh.
+    #[test]
+    fn catalogs_are_shown_only_while_a_menu_is_open() {
+        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+        let shown = |menu: &mut MenuRuntime| {
+            let mut control = Pinged::default();
+            menu.sync_account_control(&mut control);
+            control.1
+        };
+        assert!(shown(&mut menu));
+        menu.show_world();
+        assert!(!shown(&mut menu));
+        menu.nav.visible = true;
+        assert!(shown(&mut menu));
+    }
+
+    /// Frames share one target list until a server list changes, and every core is given it, so a
+    /// restarted one pings the same rows.
+    #[test]
+    fn ping_targets_are_collected_again_only_when_a_server_list_changes() {
+        let server = |address: &str| SavedServer {
+            name: address.into(),
+            address: address.into(),
+            favorite: false,
+            last_joined_unix: 0,
+        };
+        let targets = |menu: &mut MenuRuntime| {
+            let mut control = Pinged::default();
+            menu.sync_account_control(&mut control);
+            control.0
+        };
+        let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
+        menu.catalog.servers = vec![server("first.example.test")].into();
+        let first = targets(&mut menu);
+        assert_eq!(*first, ["first.example.test"]);
+        assert!(Arc::ptr_eq(&first, &targets(&mut menu)));
+
+        menu.catalog.servers.push(server("second.example.test"));
+        let grown = targets(&mut menu);
+        assert_eq!(*grown, ["first.example.test", "second.example.test"]);
+
+        menu.nav.visible = false;
+        assert!(targets(&mut menu).is_empty(), "a hidden menu pings nothing");
+        menu.nav.visible = true;
+        assert!(Arc::ptr_eq(&grown, &targets(&mut menu)));
     }
 
     #[test]

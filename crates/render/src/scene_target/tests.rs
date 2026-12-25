@@ -422,11 +422,13 @@ pub(super) fn view_fixture() -> (World, Entity, Schedule, RenderAdapter) {
         ..wgpu::InstanceDescriptor::new_without_display_handle()
     });
     let adapter = bevy::tasks::block_on(instance.request_adapter(&Default::default())).unwrap();
-    let (device, _) = bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
+    let (device, queue) =
+        bevy::tasks::block_on(adapter.request_device(&Default::default())).unwrap();
     let device = RenderDevice::from(device);
     let mut owned = World::new();
     let world = &mut owned;
     world.insert_resource(device.clone());
+    world.insert_resource(bevy::render::renderer::RenderQueue::new(queue));
     let output = device.create_texture(&TextureDescriptor {
         label: Some("scene sample ownership output"),
         size: size(),
@@ -802,19 +804,13 @@ fn only_plain_sdr_views_with_a_resolve_table_and_ui_output_resolve_lazily() {
             render_scene::shaderpack::ShaderPackRendering,
         ))
         .id();
-    let enhanced = world
-        .spawn((
-            crate::render_test_support::camera(false),
-            render_scene::EnhancedRendering::default(),
-        ))
-        .id();
     let scaled = world
         .spawn((
             crate::render_test_support::camera(false),
             crate::render_scale::RenderScaleOutput(bevy::math::UVec2::ONE),
         ))
         .id();
-    for view in [hdr, fxaa, pack, enhanced, scaled] {
+    for view in [hdr, fxaa, pack, scaled] {
         assert!(!super::nodes::resolves_lazily(&world, view));
     }
 }

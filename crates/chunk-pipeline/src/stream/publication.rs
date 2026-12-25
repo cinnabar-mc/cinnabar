@@ -219,6 +219,10 @@ impl WorldStream {
     pub fn advance_actor_interpolation_frame(&mut self, ticks: u32) {
         self.authority.advance_actor_interpolation_frame(ticks)
     }
+    /// Re-evaluates visuals without a tick if the local view changed since the last advance.
+    pub fn refresh_local_view(&mut self) {
+        self.authority.refresh_local_view()
+    }
     /// Drains decoded actor status events (hurt, death, taming, totem, ...) for particle and sound consumers.
     pub fn take_actor_status_notices(&mut self) -> Vec<client_world::ActorStatusNotice> {
         self.authority.take_actor_status_notices()
@@ -247,6 +251,10 @@ impl WorldStream {
     /// Sets the view outside which rigs hold their pose at each tick; `None` animates all.
     pub fn set_actor_animation_view(&mut self, view: Option<actor_animation::ActorAnimationView>) {
         self.authority.set_actor_animation_view(view)
+    }
+    /// Selects the attack rules actors animate with: the local rig at once, others at their tick.
+    pub fn set_actor_combat_visuals(&mut self, visuals: render_api::CombatVisuals) {
+        self.authority.set_actor_combat_visuals(visuals)
     }
     /// Sets the view's world position that camera-relative queries sample per tick.
     pub fn set_actor_camera_position(&mut self, position: [f32; 3]) {
@@ -367,21 +375,10 @@ impl WorldStream {
             .heavy_count()
             .saturating_sub(self.decode.pending_decode.len())
             .saturating_sub(self.decode.in_flight_decode_jobs);
-        let [
-            adjudicated_static_block_entities,
-            adjudicated_logical_block_entities,
-            deferred_block_entities,
-            unknown_block_entities,
-        ] = self.block_entity_visuals.counts();
         WorldStreamStats {
-            audio_nondefault_camera_observed: self.authority.audio_nondefault_camera_observed(),
             received_radius_chunks: self.retention.chunk_radius,
             publisher_radius_chunks: self.publisher.radius_chunks,
             resident_sub_chunks: self.residency.resident.len(),
-            adjudicated_static_block_entities,
-            adjudicated_logical_block_entities,
-            deferred_block_entities,
-            unknown_block_entities,
             pending_mesh_jobs: self.mesh.mesh_jobs.pending.len(),
             in_flight_mesh_jobs: self.mesh.mesh_jobs.in_flight.len(),
             pending_light_jobs: self.lighting.jobs.pending.len(),

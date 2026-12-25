@@ -15,6 +15,7 @@ mod frame_buffers;
 mod frame_latency;
 pub use frame_buffers::{CapacityRetention, FrameBuffers, FrameScratch};
 mod frame_pacing;
+pub mod hand_sway;
 pub mod hats;
 pub use font_atlas::{
     FONT_ATLAS_GUTTER, FONT_ATLAS_SIDE, FontAtlas, FontAtlasFrame, FontAtlasVertex, FontRect,
@@ -36,8 +37,7 @@ mod ui_model;
 mod ui_publication;
 mod ui_publication_pool;
 pub use ui_model::{
-    UI_MODEL_LAYER_BITS, UiModelBone, UiModelPose, UiModelProjection, project_ui_model_vertex,
-    ui_model_instance,
+    UiModelBone, UiModelPose, UiModelProjection, project_ui_model_vertex, ui_model_palette_base,
 };
 pub use ui_publication::{UiPublication, UiPublicationCounts, UiRebuildCause, UiRebuildCauses};
 pub mod ui_page_uniform;
@@ -83,8 +83,8 @@ pub use frame_pacing::{
     effective_frame_rate,
 };
 pub use item_geometry::{
-    HELD_SPRITE_BOUNDS, extruded_sprite_vertices, held_sprite_vertices,
-    sampled_sprite_vertex_count, textured_cube_vertices,
+    HELD_SPRITE_BOUNDS, HELD_SPRITE_MINIMUM_ALPHA, cut_out_alpha, extruded_sprite_vertices,
+    held_sprite_vertices, sampled_sprite_vertex_count, textured_cube_vertices,
 };
 pub use nametag::{
     MAX_NAMETAG_RECORDS, NAMETAG_ALPHA_CUTOFF, NAMETAG_ANNOTATION_TEXT, NAMETAG_ATLAS_SIDE,
@@ -101,12 +101,12 @@ pub use presentation::{
 pub use refresh_cap::{RefreshCapFrames, RefreshCapMonitor, RefreshCapRequest};
 pub use ui::{
     MAX_UI_BATCHES, MAX_UI_DRAW_BYTES, MAX_UI_FIXED_TEXTURE_BYTES, MAX_UI_INDICES,
-    MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_SIDE, MAX_UI_VERTICES,
-    UI_BLEND_ALPHA, UI_BLEND_BACKDROP, UI_BLEND_FILTER, UI_BLEND_INVERT, UI_STYLE_ADDITIVE,
-    UI_STYLE_COLOR_MASK, UI_STYLE_GLINT, UI_STYLE_PARTICLE, UI_STYLE_RADIAL_GRADIENT,
-    UiRenderBatch, UiRenderInput, UiRenderReject, UiRenderRejectReason, UiRenderScene,
-    UiRenderStats, UiRenderStatsSnapshot, UiRenderTextureArray, UiRenderVertex, UiScissor,
-    ui_particle_uv,
+    MAX_UI_TEXTURE_BYTES, MAX_UI_TEXTURE_LAYERS, MAX_UI_TEXTURE_PAGES, MAX_UI_TEXTURE_SIDE,
+    MAX_UI_VERTICES, UI_BLEND_ALPHA, UI_BLEND_BACKDROP, UI_BLEND_FILTER, UI_BLEND_INVERT,
+    UI_STYLE_ADDITIVE, UI_STYLE_COLOR_MASK, UI_STYLE_GLINT, UI_STYLE_PARTICLE,
+    UI_STYLE_RADIAL_GRADIENT, UiRenderBatch, UiRenderInput, UiRenderReject, UiRenderRejectReason,
+    UiRenderScene, UiRenderStats, UiRenderStatsSnapshot, UiRenderTextureArray, UiRenderVertex,
+    UiScissor, ui_particle_uv,
 };
 pub use ui_textures::{
     MAX_UI_ART_PAGES, MAX_UI_DYNAMIC_PAGES, MAX_UI_MODEL_ATLAS_PAGES, MAX_UI_NATIVE_SHEET_BYTES,
@@ -121,55 +121,12 @@ pub use ui_textures::{
     UI_SESSION_GLYPH_PAGE_SIDE, UI_SESSION_GLYPH_PAGES, UI_SESSION_ICON_PAGE_OFFSET,
     UI_SHIELD_PAGE_OFFSET, UI_TRIM_PAGE_OFFSET, UiServerImageGroup, UiTextureBucket,
     UiTextureCatalog, UiTextureFormat, UiTextureLocation, UiTexturePage, UiTexturePlan,
-    ui_server_image_group,
+    ui_native_sheet_growth, ui_server_image_group,
 };
 pub use visibility::{
     ExtractedCameraIdentity, GraphicsAdapterMetadata, OpaqueDrawMode, VisibilityDiagnosticSnapshot,
     VisibilityKeyDelta, VisibilityKeyDigest,
 };
-
-/// Enhanced is disabled until the GPU faults and system freezes are resolved.
-/// Ordinary settings, launch flags and camera components cannot override this switch.
-pub const ENHANCED_RENDERING_ENABLED: bool = false;
-
-#[cfg(feature = "enhanced-diagnostics")]
-static ENHANCED_DIAGNOSTIC: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Maximum offscreen or hidden viewport admitted for development diagnostics.
-#[cfg(feature = "enhanced-diagnostics")]
-pub const ENHANCED_DIAGNOSTIC_MAX_VIEWPORT: [u32; 2] = [320, 240];
-
-/// Allows an explicitly configured, bounded diagnostic process to exercise the renderer.
-/// The caller must establish an offscreen or hidden target before creating render plugins.
-#[cfg(feature = "enhanced-diagnostics")]
-pub fn enable_enhanced_diagnostics(viewport: [u32; 2]) -> Result<(), &'static str> {
-    if viewport
-        .into_iter()
-        .zip(ENHANCED_DIAGNOSTIC_MAX_VIEWPORT)
-        .any(|(size, maximum)| size == 0 || size > maximum)
-    {
-        return Err("Enhanced diagnostics require a nonzero viewport within the diagnostic limit");
-    }
-    ENHANCED_DIAGNOSTIC.store(true, std::sync::atomic::Ordering::Release);
-    Ok(())
-}
-
-/// Reports whether this process explicitly admitted the bounded diagnostic path.
-#[cfg(feature = "enhanced-diagnostics")]
-#[must_use]
-pub fn enhanced_diagnostics_enabled() -> bool {
-    ENHANCED_DIAGNOSTIC.load(std::sync::atomic::Ordering::Acquire)
-}
-
-/// Resolves the production switch and the separately compiled diagnostic admission.
-pub fn enhanced_rendering_enabled() -> bool {
-    #[cfg(feature = "enhanced-diagnostics")]
-    if enhanced_diagnostics_enabled() {
-        return true;
-    }
-    ENHANCED_RENDERING_ENABLED
-}
 
 #[cfg(test)]
 #[global_allocator]

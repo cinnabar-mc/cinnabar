@@ -158,7 +158,11 @@ impl UiPresentationRuntime {
             .as_ref()
             .map_or(first, |built| {
                 if !built.clock.holds_at(now_millis) {
-                    return build(UiRebuildCause::Animation);
+                    return build(if self.hud_paints_kept() {
+                        UiRebuildCause::AnimClock
+                    } else {
+                        UiRebuildCause::AnimReplay
+                    });
                 }
                 if let Some(cause) = built.inputs.change_besides_pose(inputs) {
                     return build(cause);
@@ -187,7 +191,7 @@ impl UiPresentationRuntime {
             return build(UiRebuildCause::AsyncWork);
         }
         if !self.native_hud_holds(now_millis) {
-            return build(UiRebuildCause::Animation);
+            return build(UiRebuildCause::AnimNative);
         }
         reuse
     }
@@ -235,16 +239,29 @@ impl UiPresentationRuntime {
         self.publication.built_frame = None;
     }
 
-    /// Does what building the repeated frame at `now_millis` would have done besides drawing it;
-    /// `false` when the frame would draw differently after all, so it must be built.
-    pub(super) fn repeat_built_frame(&mut self, now_millis: u64) -> bool {
-        if !self.repeat_hud_paints(now_millis) {
-            return false;
+    /// Whether held HUD and server form animations still draw the same pixels at `now_millis`,
+    /// evaluated before audit/verify checks so frames whose fades changed build normally instead
+    /// of failing a check.
+    pub(super) fn animations_hold_for_repeat(&self, now_millis: u64) -> bool {
+        self.hud_animations_hold(now_millis) && self.form_animations_hold(now_millis)
+    }
+
+    /// Why [`Self::animations_hold_for_repeat`] just failed.
+    pub(super) fn moved_animation(&self) -> UiRebuildCause {
+        let engine = self.engine.as_deref();
+        if engine.is_some_and(|engine| engine.animator().fade_moved()) {
+            UiRebuildCause::AnimFade
+        } else {
+            UiRebuildCause::AnimReplay
         }
+    }
+
+    /// Finishes the bookkeeping a repeated frame at `now_millis` would have done besides drawing.
+    pub(super) fn repeat_built_frame(&mut self, now_millis: u64) {
+        self.finish_repeated_hud_paints(now_millis);
         // The replay touched the paints' animation components as their paints would; a build
         // ends its frame by retiring what nothing touched, and so does a repeat.
         self.end_animation_frame();
-        true
     }
 
     /// Whether this repeated frame is built and compared instead: always when verifying, every

@@ -6,7 +6,6 @@ pub mod book_screen;
 mod boss;
 pub mod chat_completion;
 pub mod chat_send;
-pub mod crafting_observation;
 pub mod credits;
 pub mod data_driven;
 mod death;
@@ -49,7 +48,6 @@ pub mod session;
 pub mod session_data;
 pub mod sign_editor;
 mod toast_audio;
-pub mod use_on_identity_evidence;
 
 pub use forms::{
     FORM_HANDOFF_GRACE_MILLIS, FormRespondError, FormTransportError, LocalFormAction,
@@ -552,16 +550,15 @@ impl UiRuntime {
         true
     }
 
-    /// Publishes this frame's crack overlays; whether anything changed.
-    pub fn project_block_cracks(&mut self, snapshot: client_world::BlockCrackSnapshot) -> bool {
+    /// Records this frame's cracks for diagnostics; no UI frame draws them.
+    pub fn project_block_cracks(&mut self, snapshot: client_world::BlockCrackSnapshot) {
         if self.session.block_cracks.snapshot() == Some(&snapshot) {
-            return false;
+            return;
         }
         self.session.block_cracks.project(snapshot);
         self.session
             .block_cracks
             .report_status(self.session.session_id, self.block_cracks_status());
-        true
     }
 
     pub fn block_crack_snapshot(&self) -> Option<&client_world::BlockCrackSnapshot> {

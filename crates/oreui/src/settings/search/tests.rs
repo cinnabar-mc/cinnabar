@@ -580,6 +580,8 @@ fn choice_labels_find_the_setting_in_its_tab() {
         "Java 1.7",
         "1.7",
         "bedrock",
+        "Bedrock 1.12",
+        "Latest Bedrock",
         "camera java",
         "video java",
     ] {

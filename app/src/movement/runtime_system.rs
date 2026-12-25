@@ -4,22 +4,22 @@ use crate::acceptance::AcceptanceRun;
 use ::acceptance::AcceptanceRun;
 use web_time::Instant;
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{EulerRot, Res, ResMut, Time, Vec3},
     time::Real,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::PlayerInputMode;
 use semantic_input::Action;
 use {
-    crate::runtime::world::ClientWorld,
     client_presentation::{
         camera::{AutoFly, CameraSettingsAuthority, SpectatorCamera},
         local_player::LocalViewPose,
     },
     client_state::{PlayerRuntime, RuntimeSettings, SemanticInputSnapshot},
+    session_world::ClientWorld,
 };
 
 use client_interaction::movement::{
@@ -197,7 +197,7 @@ pub(crate) fn advance_local_physics(
         publish_physics_view(&mut physics, &mut view);
         return;
     }
-    let world = super::collision_world(
+    let world = session_world::colliders::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
         &session.movement_colliders,
@@ -291,7 +291,7 @@ pub(super) fn leave_local_mount<'a>(
     let client_world: &'a ClientWorld = client_world;
     let session = client_world.session.as_ref()?;
     let stream = &session.stream;
-    Some(super::collision_world(
+    Some(session_world::colliders::collision_world(
         stream,
         collisions.registry(stream.network_id_mode()),
         &session.movement_colliders,
@@ -324,9 +324,7 @@ pub(super) fn settle_passed_through_vehicle(
 /// Publishes retained physics while the shared presentation source resolves visual overrides.
 fn publish_physics_view(physics: &mut LocalPhysicsController, view: &mut LocalViewPose) {
     if let Some([yaw, pitch]) = physics.take_eased_rotation() {
-        view.set_rotation(crate::runtime::telemetry::bedrock_camera_rotation(
-            yaw, pitch,
-        ));
+        view.set_rotation(session_world::bedrock_camera_rotation(yaw, pitch));
     }
     if let (Some(eye), Some(feet)) = (
         physics.render_eye_position(),
@@ -369,11 +367,11 @@ mod tests {
         assert!(frame.blocked.is_none(), "{:?}", frame.blocked);
         let mut view = super::LocalViewPose::default();
         super::publish_physics_view(&mut physics, &mut view);
-        assert!(view.rotation().abs_diff_eq(
-            crate::runtime::telemetry::bedrock_camera_rotation(30.0, 10.0),
-            0.0001
-        ));
-        let mouse_rotation = crate::runtime::telemetry::bedrock_camera_rotation(35.0, 12.0);
+        assert!(
+            view.rotation()
+                .abs_diff_eq(session_world::bedrock_camera_rotation(30.0, 10.0), 0.0001)
+        );
+        let mouse_rotation = session_world::bedrock_camera_rotation(35.0, 12.0);
         view.set_rotation(mouse_rotation);
         super::publish_physics_view(&mut physics, &mut view);
         assert_eq!(view.rotation(), mouse_rotation);

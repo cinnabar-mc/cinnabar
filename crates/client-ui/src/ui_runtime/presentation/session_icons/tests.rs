@@ -37,6 +37,105 @@ fn metadata_variants_get_distinct_uvs_and_large_catalogs_grow_the_page() {
     assert_eq!(variants[&599].page, 7);
 }
 
+// Packs hide a held item with alpha 1 art and draw a model instead; its inventory icon stays whole.
+#[test]
+fn faint_icons_draw_in_full_in_the_inventory_but_not_in_the_hand() {
+    let mut presentation =
+        UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    let faint = |identifier: &str| {
+        let mut icon = SessionIcon {
+            identifier: Arc::from(identifier),
+            ..sprite(0)
+        };
+        for (index, texel) in icon.rgba8.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            *texel = [200, 100, 50, u8::from(index % 2 == 0)];
+        }
+        icon
+    };
+    let icons = Arc::new(SessionIcons {
+        icons: vec![faint("test:gun"), faint("test:glass")],
+        cut_out: BTreeSet::from([Arc::from("test:gun")]),
+        ..Default::default()
+    });
+    let packed = pack(&icons, 7).unwrap();
+    let texel = |identifier: &str| {
+        let [left, top, _, _] = packed.refs[identifier][&0].uv.map(usize::from);
+        let offset = (top * packed.page.dimensions()[0] as usize + left) * 4;
+        packed.page.pixels()[offset..offset + 8].to_vec()
+    };
+    assert_eq!(texel("test:gun"), [200, 100, 50, 255, 200, 100, 50, 0]);
+    assert_eq!(texel("test:glass"), [200, 100, 50, 1, 200, 100, 50, 0]);
+    install_landed(&mut presentation, &icons);
+    assert!(
+        presentation
+            .images
+            .session_icons
+            .icon("test:gun", 0)
+            .is_some()
+    );
+    assert!(
+        presentation
+            .images
+            .session_icons
+            .held_sprite("test:gun", 0)
+            .is_none()
+    );
+}
+
+// Slots and world sprites share a page but not an alpha rule, so no world route may read a slot.
+#[test]
+fn alpha_one_is_solid_in_slots_and_empty_in_every_world_sprite() {
+    let mut presentation =
+        UiPresentationRuntime::new(ui_engine::test_support::fixture_font()).unwrap();
+    let ramp = |identifier: &str| SessionIcon {
+        identifier: Arc::from(identifier),
+        metadata: 0,
+        width: 4,
+        height: 1,
+        rgba8: [0, 1, 2, 255]
+            .into_iter()
+            .flat_map(|alpha| [200, 100, 50, alpha])
+            .collect(),
+    };
+    let icons = Arc::new(SessionIcons {
+        icons: vec![ramp("test:gun"), ramp("test:glass")],
+        cut_out: BTreeSet::from([Arc::from("test:gun")]),
+        ..Default::default()
+    });
+    install_landed(&mut presentation, &icons);
+    for (identifier, slot, world) in [
+        ("test:gun", [0, 255, 255, 255], [0, 0, 255, 255]),
+        ("test:glass", [0, 1, 2, 255], [0, 1, 2, 255]),
+    ] {
+        let sampled = |icon: IconRef| {
+            let page = &presentation.images.textures.pages()[usize::from(icon.page)];
+            let row = usize::from(icon.uv[1]) * page.dimensions()[0] as usize;
+            let start = (row + usize::from(icon.uv[0])) * 4;
+            [3, 7, 11, 15].map(|alpha| page.pixels()[start + alpha])
+        };
+        let icon = presentation.item_icon(identifier, 0).unwrap();
+        assert_eq!(sampled(icon), slot);
+        let (held, _) = presentation
+            .images
+            .session_icons
+            .held_sprite(identifier, 0)
+            .unwrap();
+        assert_eq!(sampled(held), world, "the inventory player's hand");
+        let dropped = presentation.resolved_item_sprite(icon, 4).unwrap();
+        assert_eq!(
+            [3, 7, 11, 15].map(|alpha| dropped.rgba8[alpha]),
+            world,
+            "drops and frames"
+        );
+        presentation.set_item_viewmodels(Some(icon), None);
+        assert_eq!(
+            presentation.hands.held_viewmodel_source,
+            Some(held),
+            "the fallback first-person hand"
+        );
+    }
+}
+
 // A custom block item with a cube sheet draws as the GUI cube vanilla block items draw, sampling
 // the sheet rather than scaling its flat thumbnail; an item without one stays a flat sprite.
 #[test]

@@ -5,6 +5,7 @@ package joinprofile
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -71,4 +72,43 @@ func TestHTTPProfileDisabledAtInfo(t *testing.T) {
 		t.Fatal(err)
 	}
 	response.Body.Close()
+}
+
+// A transport names its peer by endpoint URL and logs whole signals when one is unusable. Only the
+// milestone tags may reach the log, whichever part of a record holds the private data.
+func TestStageLoggerWritesOnlyMilestones(t *testing.T) {
+	output := recordDebugLogs(t)
+	const (
+		endpoint    = "https://play.example.net:19132"
+		token       = "eyJhbGciOiJFUzM4NCJ9.eyJjcGsiOiJrZXkifQ.c2lnbmF0dXJl"
+		description = "v=0 c=IN IP4 203.0.113.7 a=ice-ufrag:frag a=ice-pwd:ice-secret a=candidate:1 1 udp 1 203.0.113.7 50000 typ host a=identity:" + token
+	)
+	logger := StageLogger(Start(t.Context(), 42), slog.Default(), map[string]string{
+		"starting DTLS transport": "ice_connected",
+		"error handling signal":   "signal_failed",
+	})
+	conn := logger.With("src", "dialer").With(slog.Group("connection", slog.Uint64("id", 7), slog.String("networkID", endpoint)))
+	conn.Debug("starting DTLS transport", "remoteRole", "server")
+	conn.Error("error handling signal", "error", errors.New("parse answer: "+description))
+	conn.WithGroup("signal").Warn("dropping signal", slog.Any("signal", "CONNECTRESPONSE 7 "+description))
+	logger.Error("POST "+endpoint+"/v1/join: "+description, "username", "relay-user", "password", "relay-secret")
+
+	for _, private := range []string{
+		"https://", "play.example.net", "19132", "203.0.113.7", "relay-user", "relay-secret", token, "eyJ",
+		"v=0", "ice-ufrag", "ice-secret", "a=candidate", "a=identity", "CONNECTRESPONSE",
+	} {
+		if strings.Contains(output.String(), private) {
+			t.Errorf("log contains %q", private)
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	want := []string{"core_connect_received", "ice_connected", "signal_failed"}
+	if len(lines) != len(want) {
+		t.Fatalf("recorded %d lines, want only the milestones %v:\n%s", len(lines), want, output)
+	}
+	for i, stage := range want {
+		if !strings.Contains(lines[i], `msg="join milestone" join_profile_id=42 stage=`+stage+" ") {
+			t.Errorf("line %d = %s, want milestone %s", i, lines[i], stage)
+		}
+	}
 }

@@ -26,8 +26,9 @@ fn native_video_settings_exposes_animation_choices_and_hud_toggles() {
             .unwrap()
     };
     let animation = index(ANIMATIONS_OPTION.name);
-    for value in [0, 1] {
-        Arc::make_mut(&mut view.settings_options).set(animation, value);
+    assert_eq!(ANIMATIONS_OPTION.max, 2);
+    for (choice, value) in [(0, 0), (1, 1), (2, 1)] {
+        Arc::make_mut(&mut view.settings_options).set(animation, choice);
         for option in [
             THIRD_PERSON_CROSSHAIR_OPTION,
             INVERT_CROSSHAIR_OPTION,
@@ -179,6 +180,36 @@ fn settings_focus_includes_offscreen_edits_and_reveals_the_selected_control() {
         .find_map(|(target, bounds)| (*target == action).then_some(*bounds))
         .expect("focusing an offscreen control must reveal it on that frame");
     assert_eq!(presentation.hit_test_menu(centre(bounds)), Some(action));
+}
+
+#[test]
+fn each_section_reset_is_reachable_and_routes_to_its_own_group() {
+    let size = [1280.0, 720.0];
+    for (section, group) in [
+        ("video_forced_index", SettingsGroup::Video),
+        ("accessibility_forced_index", SettingsGroup::Accessibility),
+        ("sound_forced_index", SettingsGroup::Audio),
+    ] {
+        let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
+        let mut view = settings_view(section);
+        let action = MenuAction::SettingsResetGroup(group);
+        present(&mut presentation, &view, size);
+        assert!(
+            presentation
+                .visible_menu_actions()
+                .any(|target| target == action),
+            "{section} offers its reset to keyboard navigation"
+        );
+        view.focused_action = Some(action);
+        present(&mut presentation, &view, size);
+        let bounds = presentation
+            .menu
+            .menu_hit_targets
+            .iter()
+            .find_map(|(target, bounds)| (*target == action).then_some(*bounds))
+            .unwrap_or_else(|| panic!("{section} reveals its focused reset"));
+        assert_eq!(presentation.hit_test_menu(centre(bounds)), Some(action));
+    }
 }
 
 #[test]

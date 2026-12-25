@@ -138,7 +138,7 @@ fn cached_output_matches_uncached_wrapping_fallback_effects_and_ellipsis() {
                     wrap: TextWrap {
                         align: TextLineAlign::Center,
                         letter_spacing_64: 1,
-                        line_padding_64: 2,
+                        line_padding_65536: 2 * 1_024,
                         allow_visual_overflow: true,
                         max_lines: Some(3),
                         device_scale_65536: 65536,

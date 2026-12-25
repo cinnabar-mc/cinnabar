@@ -454,6 +454,27 @@ fn overdeep_scripts_drop_and_count_all_entries_without_retaining_a_program() {
     assert_eq!(MolangCompiler::evaluate_default("20 - 5 - 2"), Some(13.0));
     assert_eq!(MolangCompiler::evaluate_default("24 / 3 / 2"), Some(4.0));
 }
+
+#[test]
+fn conditions_naming_dozens_of_items_compile() {
+    let names = (0..77)
+        .map(|index| format!("'pack:item_{index}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    assert!(compiles(&format!(
+        "q.is_item_name_any('slot.weapon.mainhand', 0, {names})"
+    )));
+    let nested = (0..30).fold("0".to_owned(), |rest, index| {
+        format!("(v.item_{index} ? {index}.5 : {rest})")
+    });
+    assert!(compiles(&nested));
+    let chain = (0..60)
+        .map(|index| format!("v.item_{index}"))
+        .collect::<Vec<_>>()
+        .join(" || ");
+    assert!(compiles(&format!("v.ready && ({chain})")));
+}
+
 #[test]
 fn incomplete_tag_membership_remains_unknown_through_negation() {
     let expression = super::ItemTagMolang::parse("!q.any_tag('wood')").unwrap();

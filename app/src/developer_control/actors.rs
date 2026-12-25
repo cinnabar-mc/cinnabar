@@ -7,8 +7,8 @@ use render_scene::ActorRenderFrame;
 use serde_json::{Value, json};
 
 use {
-    crate::{block_entities::SpawnerDisplayPublisher, runtime::world::ClientWorld},
-    client_presentation::camera::FlyCamera,
+    crate::block_entities::SpawnerDisplayPublisher, client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
 const MAX_INSTANCES: usize = 512;
@@ -238,7 +238,6 @@ pub(super) fn snapshot(world: &World) -> Value {
         "available": true,
         "frame_generation": rig.frame_generation,
         "geometry_revision": rig.geometry_revision,
-        "instance_revision": frame.instance_revision,
         "skin_revision": frame.skin_revision,
         "artwork_identity": frame.artwork_pages().identity(),
         "total_frame_instances": rig.instances.len(),

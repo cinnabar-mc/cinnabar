@@ -65,16 +65,14 @@ pub(super) fn charging_world(charge_ticks: u64) -> (World, client_session::Captu
     world.init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>();
     world.init_resource::<client_interaction::movement::LocomotionState>();
     world.init_resource::<client_presentation::camera::look::LookSmoother>();
-    world.init_resource::<crate::runtime::world::WorldStreamFramePoll>();
+    world.init_resource::<session_world::WorldStreamFramePoll>();
     world.init_resource::<render_scene::ChunkUploadBudget>();
     world.init_resource::<client_presentation::camera::CameraSettingsAuthority>();
     world.init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>();
     world.init_resource::<client_presentation::server_camera::ServerCameraInstructions>();
-    world.init_resource::<crate::runtime::movement_evidence::MovementEvidenceEmitter>();
-    world.insert_resource(acceptance::model_witness::ModelWitnessFileSource::new(None));
     world.insert_resource(client_presentation::camera::AutoFly::new(false));
     #[cfg(feature = "acceptance")]
-    world.insert_resource(AcceptanceRun::new(None, None, false, false));
+    world.insert_resource(AcceptanceRun::new(None, None, false));
     #[cfg(not(feature = "acceptance"))]
     world.init_resource::<AcceptanceRun>();
     item_phases(&mut world);
@@ -90,7 +88,7 @@ pub(super) fn charging_world(charge_ticks: u64) -> (World, client_session::Captu
 fn respawn_phase(world: &mut World, sequence: u64, state: u8) {
     let position = [4.5, 2.620_01, 8.5];
     world
-        .resource_mut::<crate::runtime::world::ClientWorld>()
+        .resource_mut::<session_world::ClientWorld>()
         .stream_mut()
         .unwrap()
         .submit(
@@ -237,7 +235,7 @@ fn riptide_respawn_retires_the_modifier_before_physics_and_blocks_full_completio
         respawn_phase(&mut world, 3, state);
         assert!(
             world
-                .resource::<crate::runtime::world::ClientWorld>()
+                .resource::<session_world::ClientWorld>()
                 .respawn_holds_input()
         );
         assert_eq!(world.resource::<ItemUseRuntime>().active_timing(), None);

@@ -28,13 +28,11 @@ use render_scene::{
     },
 };
 
-use crate::{
-    environment::{
-        CameraMediumState, ClientPartEnvironment, FixedTime, VisualTimeOverride, rendered_clock,
-        update_atmosphere_frame,
-    },
-    runtime::world::ClientWorld,
+use crate::environment::{
+    CameraMediumState, ClientPartEnvironment, FixedTime, VisualTimeOverride, rendered_clock,
+    update_atmosphere_frame,
 };
+use session_world::ClientWorld;
 
 #[cfg(test)]
 mod time_override_tests;

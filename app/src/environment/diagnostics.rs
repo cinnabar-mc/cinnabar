@@ -4,19 +4,19 @@ use std::time::Duration;
 
 use bevy::prelude::{Local, Res, Time};
 use bevy::time::Real;
-use diagnostics::rate::LogBudget;
+use diagnostics::rate::{ChangedLine, LogBudget};
 use render_scene::{AtmosphereFrame, WorldLighting};
 
 use client_presentation::environment::{EnvironmentContext, EnvironmentProfileRoute, WorldClock};
-use {
-    crate::runtime::world::ClientWorld, client_presentation::local_player::LocalPlayerFrameCarrier,
-};
+use client_presentation::local_player::LocalPlayerFrameCarrier;
+use session_world::ClientWorld;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 
 pub(crate) struct LightingLogState {
     identity: Option<(u64, i32)>,
     budget: LogBudget<Duration>,
+    line: ChangedLine<Duration>,
     session: Option<u64>,
     mode_mask: u8,
 }
@@ -26,6 +26,7 @@ impl Default for LightingLogState {
         Self {
             identity: None,
             budget: LogBudget::new(INTERVAL),
+            line: ChangedLine::default(),
             session: None,
             mode_mask: 0,
         }
@@ -103,29 +104,33 @@ pub(crate) fn log_world_lighting(
         stream.lighting_diagnostic(&positions)
     });
     let table = light.0.build();
-    bevy::log::info!(
-        session_generation = clock.session_generation(),
-        dimension = context.dimension,
-        ?eye,
-        block_evidence = %block_evidence.as_deref().unwrap_or("eye-unavailable"),
-        medium = ?frame.camera_medium(),
-        sky_kind = ?frame.sky_kind(),
-        daylight = frame.daylight(),
-        sky_darken = light.0.sky_darken,
-        brightness = light.0.brightness,
-        darkness = light.0.darkness,
-        darkness_pulse = light.0.darkness_pulse,
-        night_vision = light.0.night_vision,
-        fog_start = frame.fog_start(),
-        fog_end = frame.fog_end(),
-        fog_color = ?frame.fog_color(),
-        sky_zenith = ?frame.sky_zenith(),
-        biome = ?route.biome_identifier,
-        fog = ?route.fog_identifier,
-        lightmap_dark = ?table[0],
-        lightmap_full = ?table[255],
-        "WORLD_LIGHTING"
+    let facts = format!(
+        "session_generation={session} dimension={} eye={eye:?} block_evidence={} medium={:?} \
+         sky_kind={:?} daylight={} sky_darken={} brightness={} darkness={} darkness_pulse={} \
+         night_vision={} fog_start={} fog_end={} fog_color={:?} sky_zenith={:?} biome={:?} \
+         fog={:?} lightmap_dark={:?} lightmap_full={:?}",
+        context.dimension,
+        block_evidence.as_deref().unwrap_or("eye-unavailable"),
+        frame.camera_medium(),
+        frame.sky_kind(),
+        frame.daylight(),
+        light.0.sky_darken,
+        light.0.brightness,
+        light.0.darkness,
+        light.0.darkness_pulse,
+        light.0.night_vision,
+        frame.fog_start(),
+        frame.fog_end(),
+        frame.fog_color(),
+        frame.sky_zenith(),
+        route.biome_identifier,
+        route.fog_identifier,
+        table[0],
+        table[255],
     );
+    if state.line.admit(&facts, time.elapsed()) {
+        bevy::log::info!("WORLD_LIGHTING {facts}");
+    }
 }
 
 #[cfg(test)]

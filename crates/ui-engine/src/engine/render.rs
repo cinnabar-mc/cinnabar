@@ -9,7 +9,9 @@ use super::{
     Art, Canvas, FormEngine, ScreenArt, dependencies, host_edit,
     retained_paint::{PaintInputs, Painted, RetainedPaint, reusable},
     screen::{CustomRenderer, PaintError, PaintFrame},
-    text_paint::{Measure, label_font, label_metrics, label_positioned},
+    text_paint::{
+        Measure, label_font, label_font_name, label_metrics, label_positioned, sizing_text,
+    },
     tooltip,
 };
 use crate::{
@@ -53,26 +55,38 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
-        let textures = self.art();
-        let required = reusable(&art).then_some(&mut retained.required);
-        let Some(render) = prepare_with(textures, frame, art, draw, required) else {
-            retained.forget();
-            return Ok(None);
-        };
-        let render = render.borrow();
-        if reuse
-            && reusable(&art)
-            && let Some(painted) = retained.replay(textures, frame, art, render)
-        {
-            return Ok(Some(painted));
-        }
-        retained.paints += 1;
-        if !reusable(&art) {
-            retained.forget();
-            return paint(textures, frame, art, render, None);
-        }
-        paint(textures, frame, art, render, Some(retained))
+        draw_reusing(self.art(), retained, reuse, art, frame, draw)
     }
+}
+
+/// [`FormEngine::draw_retained`] over borrowed `textures`, for a caller that also borrows the
+/// engine's layout caches.
+pub(super) fn draw_reusing<R: Borrow<FormRender>>(
+    textures: Art<'_>,
+    retained: &mut RetainedPaint,
+    reuse: bool,
+    art: ScreenArt<'_>,
+    frame: &mut PaintFrame<'_>,
+    draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+) -> Result<Option<EngineFrame>, PaintError> {
+    let required = reusable(&art).then_some(&mut retained.required);
+    let Some(render) = prepare_with(textures, frame, art, draw, required) else {
+        retained.forget();
+        return Ok(None);
+    };
+    let render = render.borrow();
+    if reuse
+        && reusable(&art)
+        && let Some(painted) = retained.replay(textures, frame, art, render)
+    {
+        return Ok(Some(painted));
+    }
+    retained.paints += 1;
+    if !reusable(&art) {
+        retained.forget();
+        return paint(textures, frame, art, render, None);
+    }
+    paint(textures, frame, art, render, Some(retained))
 }
 
 /// Measures a screen and requests all textures its laid-out nodes and renderers use. A retained
@@ -91,7 +105,9 @@ fn prepare_with<R: Borrow<FormRender>>(
     ];
     let render = {
         let cache = RefCell::new(&mut *frame.layouts);
-        let atlas = textures.set.lock();
+        let mut atlas = textures.set.lock();
+        // A layout omits images whose size is unknown, so finished reads must arrive before it.
+        atlas.poll_native_images();
         let view = Textures {
             assets: textures.assets,
             set: textures.set,
@@ -179,10 +195,9 @@ fn paint(
     let inputs = retained.is_some().then(|| PaintInputs::of(&*frame, &art));
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-    let mut atlas = textures.set.lock();
+    let atlas = textures.set.lock();
     let layouts = &mut *frame.layouts;
     let mut canvas = Canvas {
-        prepared: Default::default(),
         textures: Textures {
             assets: textures.assets,
             set: textures.set,
@@ -218,14 +233,7 @@ fn paint(
     // Recording stops even when painting failed, so later samples are not collected.
     let animation = inputs.is_some().then(|| canvas.animator.finish_record());
     let top = painted?;
-    let prepared = std::mem::take(&mut canvas.prepared);
     drop(canvas);
-    let rasters = prepared.publish(
-        &mut atlas,
-        textures.set.server_page,
-        frame.nodes,
-        textures.set,
-    )?;
     let origin = [frame.safe_area.left(), frame.safe_area.top()];
     let painted = EngineFrame {
         hits: render.hits.clone(),
@@ -242,6 +250,7 @@ fn paint(
             origin[0],
             frame.metrics,
             frame.font,
+            frame.translate,
         ),
         top,
     };
@@ -258,7 +267,6 @@ fn paint(
                 .unwrap_or_else(|poison| poison.into_inner())
                 .events_fired(),
             animation,
-            rasters,
             nodes: frame.nodes[start..].to_vec(),
             next: *frame.next,
             frame: painted.clone(),
@@ -316,31 +324,36 @@ fn edit_texts(
     left: f32,
     metrics: TextMetrics,
     font: &assets::RuntimeFontCatalog,
+    translate: &dyn Fn(&str) -> Option<std::sync::Arc<str>>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
         .filter_map(|region| {
             let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
-                Draw::Text { scale, options, .. } if node.key == *target => {
-                    let label = label_metrics(metrics, font, label_font(font, options), *scale);
-                    let name = font.resolve_font_name(
-                        options.font_type.as_deref().unwrap_or("default"),
-                        options.backup_font_type.as_deref(),
-                    );
+                Draw::Text {
+                    text,
+                    scale,
+                    localize,
+                    options,
+                    ..
+                } if node.key == *target => {
+                    let text = sizing_text(text, *localize, options, translate);
+                    let face = label_font(font, &text, options);
+                    let label = label_metrics(metrics, font, face, *scale);
+                    let name = label_font_name(font, &text, options);
                     Some(EditText {
                         key: region.key.clone(),
                         left: left
                             + label_positioned(
                                 [node.dest.x, node.dest.y, node.dest.w, node.dest.h],
-                                font,
-                                options,
+                                face,
                                 metrics.gui_scale,
                                 px,
                             )[0],
                         scale: label.factor(),
                         effect_scale_1024: label.effect_scale_1024(),
-                        font: (name != "default").then(|| name.to_owned()),
+                        font: (!std::ptr::eq(face, font)).then(|| name.to_owned()),
                     })
                 }
                 _ => None,

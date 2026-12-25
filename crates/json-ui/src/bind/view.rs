@@ -4,12 +4,14 @@
 //! changes.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use serde_json::Value;
 
 use super::apply::BagScope;
 use super::native;
 use super::spec::{Binding, Kind, Source, ViewScope};
+use super::state::KeyMap;
 use super::{Binder, Node, Src};
 use crate::predicate::{self, Scalar};
 
@@ -21,7 +23,7 @@ const EXPANSION_ROUNDS: usize = 8;
 
 type Path = Vec<usize>;
 
-/// Reuses resolved view sources while the exact ordered template tree stays unchanged.
+/// Reuses resolved view sources while the ordered tree keeps its names and bindings.
 #[derive(Clone, Debug, Default)]
 pub(super) struct ViewWork {
     list: Vec<(Path, usize)>,
@@ -29,14 +31,65 @@ pub(super) struct ViewWork {
     sources: Vec<ViewSource>,
     shape: Vec<ViewNode>,
     source_count: usize,
+    /// Controls built or written before the round's views run.
+    disturbed: KeyMap<()>,
+    /// Source names no hidden subtree held when the last bind settled.
+    barren: HashSet<String>,
+}
+
+/// When views last wrote each control's bag, in writes counted across the bind.
+#[derive(Default)]
+pub(super) struct BagWrites {
+    count: usize,
+    last: KeyMap<usize>,
+}
+
+impl BagWrites {
+    fn mark(&mut self, key: u64) {
+        self.count += 1;
+        self.last.insert(key, self.count);
+    }
+
+    /// Whether the bag at `key` was written after the first `count` writes.
+    fn since(&self, key: u64, count: usize) -> bool {
+        self.last.get(&key).is_some_and(|last| *last > count)
+    }
 }
 
 /// One immutable source and its position in the ordered expanded tree.
 #[derive(Clone)]
 struct ViewNode {
     src: Src,
+    bindings: Arc<Vec<Binding>>,
     key: u64,
     children: usize,
+}
+
+impl ViewNode {
+    fn of(node: &Node) -> Self {
+        Self {
+            src: node.track.source(&node.src).clone(),
+            bindings: Arc::clone(&node.bindings),
+            key: node.key,
+            children: node.children.len(),
+        }
+    }
+
+    /// Whether `node` stands in the same place from the same template.
+    fn is(&self, node: &Node) -> bool {
+        self.key == node.key
+            && self.children == node.children.len()
+            && self.src.same(node.track.source(&node.src))
+    }
+
+    /// Whether `node` takes this one's place without moving any view or source: views resolve by
+    /// name and position alone.
+    fn resolves_as(&self, node: &Node) -> bool {
+        self.key == node.key
+            && self.children == node.children.len()
+            && self.src.name() == node.src.name()
+            && self.bindings == node.bindings
+    }
 }
 
 impl std::fmt::Debug for ViewNode {
@@ -50,43 +103,52 @@ impl std::fmt::Debug for ViewNode {
     }
 }
 
-/// Records the exact current tree in reusable storage and reports any identity or order change.
-fn refresh_shape(node: &Node, shape: &mut Vec<ViewNode>, next: &mut usize) -> bool {
-    let src = node.track.source(&node.src);
-    let mut changed = match shape.get_mut(*next) {
-        Some(previous)
-            if previous.key == node.key
-                && previous.children == node.children.len()
-                && previous.src.same(src) =>
-        {
+/// Records the current tree in reusable storage, noting its disturbed controls, and reports whether
+/// a view or a source may have moved. With `recorded`, `shape` holds the tree the last settling
+/// left, so an unchanged subtree found in its place is recorded already.
+fn refresh_shape(
+    node: &Node,
+    shape: &mut Vec<ViewNode>,
+    next: &mut usize,
+    disturbed: &mut KeyMap<()>,
+    recorded: bool,
+) -> bool {
+    if node.track.fresh || node.track.touched {
+        disturbed.insert(node.key, ());
+    }
+    let changed = match shape.get_mut(*next) {
+        Some(previous) if previous.is(node) => {
+            if recorded && node.track.quiet() {
+                *next += node.track.count();
+                return false;
+            }
             false
         }
         Some(previous) => {
-            previous.src.clone_from(src);
-            previous.key = node.key;
-            previous.children = node.children.len();
-            true
+            let changed = !previous.resolves_as(node);
+            *previous = ViewNode::of(node);
+            changed
         }
         None => {
-            shape.push(ViewNode {
-                src: src.clone(),
-                key: node.key,
-                children: node.children.len(),
-            });
+            shape.push(ViewNode::of(node));
             true
         }
     };
     *next += 1;
-    for child in &node.children {
-        changed |= refresh_shape(child, shape, next);
-    }
-    changed
+    node.children.iter().fold(changed, |changed, child| {
+        refresh_shape(child, shape, next, disturbed, recorded) || changed
+    })
 }
 
 #[derive(Clone, Debug, Default)]
 struct ViewSource {
     path: Path,
     found: bool,
+    /// The keys of the view's control and of its source.
+    owner: u64,
+    key: u64,
+    /// Bag writes counted when the view last ran or stood.
+    ran: usize,
 }
 
 impl ViewSource {
@@ -103,6 +165,16 @@ fn node_at<'n>(root: &'n Node, path: &[usize]) -> &'n Node {
 fn node_at_mut<'n>(root: &'n mut Node, path: &[usize]) -> &'n mut Node {
     path.iter()
         .fold(root, |node, &index| &mut node.children[index])
+}
+
+/// Marks the control at `path` changed, and so its ancestors' subtrees.
+fn touch(root: &mut Node, path: &[usize]) {
+    let mut node = root;
+    for &index in path {
+        node.track.dirty = true;
+        node = &mut node.children[index];
+    }
+    node.track.touched = true;
 }
 
 /// Every view binding, as `(control path, binding index)`, in tree order.
@@ -242,8 +314,15 @@ impl Binder<'_> {
         let mut work = std::mem::take(&mut self.state.view_work);
         let mut tried = HashSet::new();
         let mut settled = false;
+        // Only a settled bind left the tree it recorded.
+        let mut recorded = self.state.views_settled;
+        let mut barren = std::mem::take(&mut work.barren);
+        if !recorded {
+            barren.clear();
+        }
         for _ in 0..EXPANSION_ROUNDS {
-            let (missed, converged) = self.settle_round(root, &mut work);
+            let (missed, converged) = self.settle_round(root, &mut work, recorded);
+            recorded = true;
             if self.rebuild_revealed(root) {
                 // Rebuilding drops the still-hidden subtrees that names had built.
                 tried.clear();
@@ -251,14 +330,21 @@ impl Binder<'_> {
                 continue;
             }
             let mut expanded = self.link_pages(root);
+            let mut fruitless = HashSet::new();
             for name in missed {
                 if tried.insert(name.clone()) {
-                    expanded |= self.expand_named(root, &name, &|| true);
+                    let known = barren.contains(&name);
+                    if self.expand_named(root, &name, &|| true, known) {
+                        expanded = true;
+                    } else {
+                        fruitless.insert(name);
+                    }
                 }
             }
             expanded |= self.expand_deferred(root, false);
             if !expanded {
                 settled = converged;
+                work.barren = fruitless;
                 break;
             }
         }
@@ -268,13 +354,18 @@ impl Binder<'_> {
 
     /// Build the hidden subtrees whose templates hold a control named `name`,
     /// as the client resolves names through hidden controls. `shown` tells whether
-    /// `node`'s ancestors show their contents, asked only where a subtree builds.
+    /// `node`'s ancestors show their contents, asked only where a subtree builds. `barren` tells
+    /// that no subtree standing since the last bind holds one.
     pub(super) fn expand_named(
         &mut self,
         node: &mut Node,
         name: &str,
         shown: &dyn Fn() -> bool,
+        barren: bool,
     ) -> bool {
+        if barren && node.track.quiet() {
+            return false;
+        }
         let mut expanded = false;
         if node.deferred.is_some() && holds(node.src.get(), name) {
             let scope = node.deferred.take().unwrap_or_default();
@@ -291,7 +382,7 @@ impl Binder<'_> {
         } = node;
         let shown_below = || shown() && scope.shows_contents(src, native);
         for child in children {
-            expanded |= self.expand_named(child, name, &shown_below);
+            expanded |= self.expand_named(child, name, &shown_below, barren);
         }
         node.track.dirty |= expanded;
         expanded
@@ -325,51 +416,70 @@ impl Binder<'_> {
 
     /// Passes of view notifications; returns the source names that missed and whether no
     /// value changed in the last pass.
-    fn settle_round(&mut self, root: &mut Node, work: &mut ViewWork) -> (Vec<String>, bool) {
-        let mut used = 0;
-        work.path.clear();
-        views(root, &mut work.path, &mut work.list, &mut used);
-        let list = &work.list[..used];
-        let mut missed = Vec::new();
-        if list.is_empty() {
-            return (missed, true);
-        }
-        let mut shape_nodes = 0;
-        let changed = refresh_shape(root, &mut work.shape, &mut shape_nodes);
-        let sources_stand =
-            !changed && shape_nodes == work.shape.len() && used == work.source_count;
-        work.shape.truncate(shape_nodes);
-        if sources_stand {
-            for ((path, index), source) in list.iter().zip(&work.sources) {
-                if !source.found
-                    && let Kind::View { control, .. } = &node_at(root, path).bindings[*index].kind
-                {
-                    missed.push(control.clone());
-                }
-            }
-        } else {
+    fn settle_round(
+        &mut self,
+        root: &mut Node,
+        work: &mut ViewWork,
+        recorded: bool,
+    ) -> (Vec<String>, bool) {
+        work.disturbed.clear();
+        let mut nodes = 0;
+        let mut moved = refresh_shape(
+            root,
+            &mut work.shape,
+            &mut nodes,
+            &mut work.disturbed,
+            recorded,
+        );
+        moved |= nodes != work.shape.len();
+        work.shape.truncate(nodes);
+        if moved {
+            work.source_count = 0;
+            work.path.clear();
+            views(root, &mut work.path, &mut work.list, &mut work.source_count);
+            let list = &work.list[..work.source_count];
             let names = SourceNames::new(root, list);
-            work.sources.resize_with(used, ViewSource::default);
+            work.sources.resize_with(list.len(), ViewSource::default);
             for ((path, index), source) in list.iter().zip(&mut work.sources) {
-                let resolved = self.source_of(root, &names, path, *index, &mut source.path);
-                source.found = resolved.is_ok();
-                if let Err(name) = resolved {
-                    missed.push(name);
-                }
+                source.found = self.source_of(root, &names, path, *index, &mut source.path);
+                source.owner = node_at(root, path).key;
+                source.key = source.path().map_or(0, |path| node_at(root, path).key);
             }
-            work.source_count = used;
         }
-        let sources = &work.sources;
-        self.notify_creation_inputs(root, list, sources);
+        let list = &work.list[..work.source_count];
+        let sources = &mut work.sources;
+        let mut missed = Vec::new();
+        for ((path, index), source) in list.iter().zip(&*sources) {
+            if !source.found
+                && let Kind::View { control, .. } = &node_at(root, path).bindings[*index].kind
+            {
+                missed.push(control.clone());
+            }
+        }
+        self.notify_creation_inputs(root, list, sources, &work.disturbed);
         // Without a fixed point last bind, every view runs as if new.
-        let unchanged = self.state.views_settled;
-        for _ in 0..VIEW_PASSES {
+        let unchanged = self.state.views_settled && self.changes.is_some();
+        for pass in 0..VIEW_PASSES {
             let mut changed = false;
-            for ((path, index), source) in list.iter().zip(sources) {
-                if unchanged && self.stands(root, path, *index, source.path()) {
-                    continue;
+            for ((path, index), source) in list.iter().zip(&mut *sources) {
+                // A view run again over the bag it last read would write nothing.
+                let stands = if pass > 0 {
+                    !(source.found && self.bag_writes.since(source.key, source.ran))
+                } else {
+                    let disturbed = |key: u64| work.disturbed.contains_key(&key);
+                    unchanged
+                        && !disturbed(source.owner)
+                        && !(source.found
+                            && (disturbed(source.key) || self.bag_writes.since(source.key, 0)))
+                        // Sources that stayed in place are those the views last ran against.
+                        && (!moved || self.stands(root, path, *index, source.path()))
+                };
+                if pass == 0 || !stands {
+                    source.ran = self.bag_writes.count;
                 }
-                changed |= self.notify(root, path, *index, source.path());
+                if !stands {
+                    changed |= self.notify(root, path, *index, source.path());
+                }
             }
             if !changed {
                 return (missed, true);
@@ -385,10 +495,15 @@ impl Binder<'_> {
         root: &mut Node,
         list: &[(Path, usize)],
         sources: &[ViewSource],
+        disturbed: &KeyMap<()>,
     ) {
         let mut queued = HashSet::new();
         let mut pending = VecDeque::new();
-        for (path, _) in list {
+        for ((path, _), source) in list.iter().zip(sources) {
+            // Only a control built this bind received inputs.
+            if !disturbed.contains_key(&source.owner) {
+                continue;
+            }
             let node = node_at_mut(root, path);
             for name in std::mem::take(&mut node.memory.creation_writes) {
                 let input = (node.key, name);
@@ -466,7 +581,7 @@ impl Binder<'_> {
         *scope != ViewScope::Own || !changes.globals(expression.properties())
     }
 
-    /// The control a view reads, or the name that did not resolve.
+    /// Writes the path of the control a view reads to `out`; `false` when its name does not resolve.
     fn source_of(
         &self,
         root: &Node,
@@ -474,29 +589,26 @@ impl Binder<'_> {
         path: &Path,
         index: usize,
         out: &mut Path,
-    ) -> Result<(), String> {
+    ) -> bool {
         let node = node_at(root, path);
         let Kind::View { control, scope, .. } = &node.bindings[index].kind else {
-            return Err(String::new());
+            return false;
         };
         let source = match scope {
             ViewScope::Own => Some(path.as_slice()),
             ViewScope::Global => names.global.get(control).map(Vec::as_slice),
-            ViewScope::Sibling => {
-                return names
-                    .sibling(path, control, out)
-                    .then_some(())
-                    .ok_or_else(|| control.clone());
-            }
+            ViewScope::Sibling => return names.sibling(path, control, out),
             ViewScope::Ancestor => (0..path.len())
                 .rev()
                 .map(|depth| &path[..depth])
                 .find(|ancestor| node_at(root, ancestor).src.name() == control),
         };
-        let source = source.ok_or_else(|| control.clone())?;
+        let Some(source) = source else {
+            return false;
+        };
         out.clear();
         out.extend_from_slice(source);
-        Ok(())
+        true
     }
 
     /// Run one view: its first bind applies the target, registration writes a
@@ -543,14 +655,14 @@ impl Binder<'_> {
         let first = node.memory.once.insert(index);
         let registered = node.memory.views.contains_key(&index);
         let mut wrote = false;
-        node.track.touched |= first;
+        let mut touched = first;
         if source.is_some() {
             let refreshed = observed.is_some() && node.memory.creation_views.remove(&index);
             let fire = observed.is_some()
                 && (refreshed || node.memory.views.get(&index) != Some(&observed));
             if !registered || node.memory.views.get(&index) != Some(&observed) {
                 node.memory.views.insert(index, observed.clone());
-                node.track.touched = true;
+                touched = true;
             }
             if let (true, Some(value)) = (fire, observed) {
                 wrote = node.own.get(target) != Some(&value);
@@ -577,6 +689,10 @@ impl Binder<'_> {
         }
         if wrote || first {
             self.radio_after_view(node);
+            self.bag_writes.mark(node.key);
+        }
+        if touched && !node.track.touched {
+            touch(root, path);
         }
         wrote
     }

@@ -27,6 +27,7 @@ pub struct LocalDisplay {
     health_available: bool,
     respawn_ready: bool,
     hurt_pending: bool,
+    /// Set only while a frame draws from the tick.
     tick_anchor: Option<(u64, u64)>,
 }
 
@@ -272,7 +273,6 @@ impl UiRuntime {
     ) -> bool {
         let mut changed = self.drain_inventory_prefix(player_runtime, None);
         changed |= player_runtime.inventory.finish_drain();
-        self.sample_crafting_observation(player_runtime);
         changed | self.sync_anvil_name(player_runtime)
     }
 
@@ -289,17 +289,8 @@ impl UiRuntime {
             None => player_runtime.inventory.apply_next(),
         } {
             applied = true;
-            let event = match sequenced.event {
-                inventory::InventoryAuthorityEvent::Inventory(event) => event,
-                inventory::InventoryAuthorityEvent::Registry(registry) => {
-                    self.observe_use_on_identity(
-                        player_runtime,
-                        sequenced.session_generation,
-                        sequenced.fifo_sequence,
-                        &inventory::InventoryAuthorityEvent::Registry(registry),
-                    );
-                    continue;
-                }
+            let inventory::InventoryAuthorityEvent::Inventory(event) = sequenced.event else {
+                continue;
             };
             let ledger = player_runtime.inventory.ledger();
             self.session.inventory_open = self.session.screen.book.is_some()
@@ -310,12 +301,6 @@ impl UiRuntime {
             }
             self.observe_inventory_window(player_runtime);
             self.session.gameplay_hud.apply_inventory(&event);
-            self.observe_use_on_identity(
-                player_runtime,
-                sequenced.session_generation,
-                sequenced.fifo_sequence,
-                &inventory::InventoryAuthorityEvent::Inventory(event),
-            );
         }
         applied
     }
@@ -338,8 +323,17 @@ impl UiRuntime {
             health_available: session.local_player_health_available,
             respawn_ready: session.local_player_respawn_ready,
             hurt_pending: session.hurt_pending,
-            tick_anchor: session.presentation_tick_anchor,
+            tick_anchor: session
+                .presentation_tick_anchor
+                .filter(|_| self.draws_by_tick()),
         }
+    }
+
+    /// Whether a frame draws anything from the presentation tick: an effect's blink and expiry,
+    /// or hearts moving at low health. Servers lead the tick by a little on many packets.
+    fn draws_by_tick(&self) -> bool {
+        !self.session.gameplay_hud.effects().is_empty()
+            || super::presentation::hud_layout::low_hearts_move(self)
     }
 
     pub fn apply_local_attributes(

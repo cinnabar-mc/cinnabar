@@ -14,18 +14,16 @@ pub use culling::{
 #[doc(hidden)]
 pub use stream::benchmark_support;
 pub use stream::{
-    ActorBlockSyncFence, BuildProfileIdentity, CohortManifestIdentity, CohortProgress,
-    DECODE_DISPATCH_BUDGET_PER_POLL, DEFERRED_RETRY_CAPACITY, FULL_DETAIL_HYSTERESIS_CHUNKS,
-    FarColumnSummary, FarSummaryInbox, ForcedRemeshManifest, ForcedRemeshManifestState,
+    ActorBlockSyncFence, CohortProgress, DECODE_DISPATCH_BUDGET_PER_POLL, DEFERRED_RETRY_CAPACITY,
+    FULL_DETAIL_HYSTERESIS_CHUNKS, FarColumnSummary, FarSummaryInbox,
     LIGHT_DISPATCH_BUDGET_PER_POLL, MAX_ACTIVE_BLOCK_CRACKS, MAX_IN_FLIGHT_DECODE_JOBS,
-    MAX_IN_FLIGHT_LIGHT_JOBS, MAX_LOCAL_RESET_DISPATCH_EVIDENCE, MAX_PENDING_MESH_CHANGES,
-    MAX_SUB_CHUNK_RETRIES, OUTBOUND_REQUEST_CAPACITY, PendingSubChunkRequest, PresentModeIdentity,
-    PresentationSnapshot, PublicationSnapshot, PublicationStageCounters, RequestClass,
-    RequestClassDepth, RequestQueueEvidence, SUB_CHUNK_RESPONSE_TIMEOUT, ServicedStream,
-    StageDurations, SubChunkOutcomeCounters, SubChunkRequestBatch, TerrainPublicationCursor,
-    TerrainSampleCache, ViewCohortStatus, WORK_RESULT_CAPACITY, WorldMeshChange, WorldStream,
-    WorldStreamFatalError, WorldStreamNormalizationStats, WorldStreamPoll, WorldStreamService,
-    WorldStreamStats, far_terrain_form, world_worker_threads,
+    MAX_IN_FLIGHT_LIGHT_JOBS, MAX_PENDING_MESH_CHANGES, MAX_SUB_CHUNK_RETRIES,
+    OUTBOUND_REQUEST_CAPACITY, PendingSubChunkRequest, PublicationStageCounters,
+    SUB_CHUNK_RESPONSE_TIMEOUT, ServicedStream, SubChunkOutcomeCounters, SubChunkRequestBatch,
+    TerrainPublicationCursor, TerrainSampleCache, TerrainTargetMaps, ViewCohortStatus,
+    WORK_RESULT_CAPACITY, WorldMeshChange, WorldStream, WorldStreamFatalError,
+    WorldStreamNormalizationStats, WorldStreamPoll, WorldStreamService, WorldStreamStats,
+    far_terrain_form, far_tiles, world_worker_threads,
 };
 #[cfg(feature = "publication-test-support")]
 pub use stream::{FarSummaryFixture, PublicationFixtureIdentity, PublicationFixtureSnapshot};

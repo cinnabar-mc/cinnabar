@@ -167,7 +167,7 @@ fn prepare_ability_control_fixture(app: &mut App) {
         .init_resource::<render_scene::ChunkUploadAcknowledgements>()
         .init_resource::<client_presentation::local_player::LocalAvatarPresentation>()
         .init_resource::<client_interaction::movement::PhysicsAuthorityGate>()
-        .insert_resource(crate::runtime::visibility::AppMetrics(
+        .insert_resource(session_world::visibility::AppMetrics(
             diagnostics::metrics::MetricsCollector::new(),
         ))
         .insert_resource(client_presentation::camera::AutoFly::new(false));
@@ -279,7 +279,7 @@ fn actual_drain_cannot_repopulate_after_fatal_transfer_or_missing_stream() {
                 app.world_mut()
                     .resource_mut::<ClientWorld>()
                     .connection
-                    .transfer_notice = Some(crate::runtime::world::TransferNotice {
+                    .transfer_notice = Some(session_world::TransferNotice {
                     host: "127.0.0.1".into(),
                     port: 19132,
                 })
@@ -493,11 +493,11 @@ fn actual_stale_bootstrap_is_noop_but_current_failed_setup_retires_ability_evide
         app.update();
         let (handle, sender) = NetworkHandle::<PackApplication>::stub_with_control_sender();
         let custom_blocks = protocol::CustomBlocks::default();
-        let base = crate::runtime::network::session_registries::RegistryBase::new(
+        let base = client_packs::session_registries::RegistryBase::new(
             &app.world().resource::<ClientWorld>().runtime_assets,
             app.world().resource::<PhysicsCollisionRegistries>(),
         );
-        let packs = crate::runtime::network::session_registries::tests::prepared_packs(
+        let packs = client_packs::test_support::prepared_packs(
             base,
             simulation_clock::identity::SessionGeneration::new(generation),
             &custom_blocks,

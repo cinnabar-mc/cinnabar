@@ -1,4 +1,7 @@
 pub(crate) mod cache;
+mod pass;
+
+use pass::Pass;
 
 use super::{
     evaluation::Evaluator,
@@ -102,14 +105,18 @@ pub(super) struct LayerSkeleton {
     pub(super) channels: Arc<pose::ChannelBindings>,
 }
 
-pub(super) fn bind_attachable_roots(
+pub(super) fn bind_attachable_bones(
     state: &mut ActorRigState,
+    geometry: u32,
+    bound: &attachable::binding::BoundBones,
     owner: crate::attachment::OwnerSkeleton<'_>,
 ) {
-    attachable::bind_roots(&mut state.bones, &state.bone_names, owner);
-    for skeleton in state.layer_skeletons.values_mut().flatten() {
-        let skeleton = Arc::make_mut(skeleton);
-        attachable::bind_roots(&mut skeleton.bones, &skeleton.names, owner);
+    attachable::bind_bones(&mut state.bones, &state.bone_names, geometry, bound, owner);
+    for (&geometry, skeleton) in &mut state.layer_skeletons {
+        if let Some(skeleton) = skeleton {
+            let skeleton = Arc::make_mut(skeleton);
+            attachable::bind_bones(&mut skeleton.bones, &skeleton.names, geometry, bound, owner);
+        }
     }
 }
 
@@ -365,10 +372,19 @@ pub(super) fn evaluate_render_cached(
         .map_or([1.0; 4], |_| {
             super::query::tint::default_render_color(evaluator.actor, evaluator.life_tick)
         });
+    let mut pass = Pass::default();
     for (index, layer) in assets.render_layers(rig.binding).iter().enumerate() {
         let status = if let Some(cache) = cache.as_deref_mut() {
-            let evaluated =
-                cache.sample(index, evaluator, variables, rig, layer, actor_color, budget)?;
+            let evaluated = cache.sample(
+                index,
+                evaluator,
+                variables,
+                rig,
+                layer,
+                actor_color,
+                &mut pass,
+                budget,
+            )?;
             output.extend_from_slice(&evaluated.layers);
             evaluated.status
         } else {
@@ -379,6 +395,7 @@ pub(super) fn evaluate_render_cached(
                 layer,
                 actor_color,
                 &mut output,
+                &mut pass,
                 budget,
             )?
         };
@@ -440,6 +457,9 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "render/pass_tests.rs"]
+mod pass_tests;
+#[cfg(test)]
 #[path = "render/visibility_memo_tests.rs"]
 mod visibility_memo_tests;
 #[cfg(test)]
@@ -494,6 +514,7 @@ fn evaluate_layer(
     rig: RenderRig<'_>,
     layer: &assets::EntityRenderLayer,
     actor_color: [f32; 4],
+    pass: &mut Pass,
     budget: &mut EvalBudget<'_>,
 ) -> Result<LayerOutput, EvalError> {
     let mut output = Vec::new();
@@ -504,6 +525,7 @@ fn evaluate_layer(
         layer,
         actor_color,
         &mut output,
+        pass,
         budget,
     )?;
     Ok(LayerOutput {
@@ -520,6 +542,7 @@ fn evaluate_layer_into(
     layer: &assets::EntityRenderLayer,
     actor_color: [f32; 4],
     output: &mut Vec<RenderTextureLayer>,
+    pass: &mut Pass,
     budget: &mut EvalBudget<'_>,
 ) -> Result<LayerStatus, EvalError> {
     let assets = evaluator.assets;
@@ -527,9 +550,7 @@ fn evaluate_layer_into(
     let mut unresolved_artwork = false;
     budget.charge_work()?;
     if let Some(condition) = layer.condition
-        && !evaluator
-            .run(condition as usize, variables, 0.0, budget)?
-            .truthy()
+        && !pass.open(evaluator, condition, variables, budget)?
     {
         return Ok(LayerStatus::Inactive);
     }
@@ -539,7 +560,7 @@ fn evaluate_layer_into(
         definition: material_definition,
         masks: material_masks,
         uv_anim: material_uv_anim,
-    }) = selected_material(evaluator, variables, layer, budget)?
+    }) = selected_material(evaluator, variables, layer, pass, budget)?
     else {
         return Ok(LayerStatus::NoDraw);
     };
@@ -563,9 +584,7 @@ fn evaluate_layer_into(
         budget.charge_work()?;
         let selected = match choice.condition {
             None => true,
-            Some(condition) => evaluator
-                .run(condition as usize, variables, 0.0, budget)?
-                .truthy(),
+            Some(condition) => pass.open(evaluator, condition, variables, budget)?,
         };
         if selected {
             chosen = Some(choice.geometry);
@@ -582,28 +601,13 @@ fn evaluate_layer_into(
             }
         },
     };
-    let rules = render
-        .visibility
-        .get(
-            layer.first_visibility as usize
-                ..layer.first_visibility as usize + usize::from(layer.visibility_count),
-        )
-        .ok_or(EvalError::Invalid)?;
-    let mut hidden = vec![false; bone_names.len()];
-    for rule in rules {
-        let visible = evaluator
-            .run(rule.condition as usize, variables, 0.0, budget)?
-            .truthy();
-        for (index, name) in bone_names.iter().enumerate() {
-            if pattern_matches(&rule.pattern, name) {
-                if rule.hide_only {
-                    hidden[index] |= !visible;
-                } else {
-                    hidden[index] = !visible;
-                }
-            }
-        }
-    }
+    let hidden = pass.hidden_bones(
+        evaluator,
+        layer,
+        (geometry.unwrap_or(rig.geometry), bone_names),
+        variables,
+        budget,
+    )?;
     let visible = hidden.iter().any(|hidden| !hidden);
     if layer.unresolved_textures {
         unresolved_artwork |= visible;
@@ -666,9 +670,7 @@ fn evaluate_layer_into(
             budget.charge_work()?;
             let selected = match candidate.condition {
                 None => true,
-                Some(condition) => evaluator
-                    .run(condition as usize, variables, 0.0, budget)?
-                    .truthy(),
+                Some(condition) => pass.open(evaluator, condition, variables, budget)?,
             };
             if selected {
                 resolved = true;
@@ -766,6 +768,7 @@ fn selected_material(
     evaluator: &Evaluator<'_>,
     variables: &mut MolangVariables,
     layer: &assets::EntityRenderLayer,
+    pass: &mut Pass,
     budget: &mut EvalBudget<'_>,
 ) -> Result<Option<SelectedMaterial>, EvalError> {
     use assets::EntityRenderMaterialSelection as Node;
@@ -799,10 +802,7 @@ fn selected_material(
                 }));
             }
             Node::Branch { condition, yes, no } => {
-                if evaluator
-                    .run(*condition as usize, variables, 0.0, budget)?
-                    .truthy()
-                {
+                if pass.open(evaluator, *condition, variables, budget)? {
                     *yes
                 } else {
                     *no

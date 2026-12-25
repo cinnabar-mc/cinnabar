@@ -1,5 +1,5 @@
 //! The sole FIFO committed-UI drain, before frame input authority.
-use super::{ClientWorld, FatalError, WorldClock, record_fatal_error};
+use super::WorldClock;
 use bevy::prelude::DetectChangesMut;
 use bevy::{
     prelude::{Res, ResMut, Time},
@@ -10,6 +10,7 @@ use client_shell::ui_resources::UiRuntimeResource;
 use client_ui::block_cracks::consume_committed_block_crack;
 use client_ui::ui_runtime::{SequencedLocalAttributes, SequencedUiEvent, UiRuntime};
 use client_world::{CommittedControlEvent, CommittedUiEvent};
+use session_world::{ClientWorld, FatalError, record_fatal_error};
 
 pub(crate) fn drain_committed_ui_before_authority(
     mut player_runtime: bevy::prelude::ResMut<client_state::PlayerRuntime>,
@@ -228,18 +229,25 @@ pub(crate) fn drain_committed_ui_before_authority(
                         "player spawn readiness received"
                     );
                 }
-                ui_runtime
-                    .apply(
-                        &mut player_runtime,
-                        SequencedUiEvent {
-                            session_id: clock.session_generation(),
-                            fifo_sequence: sequence,
-                            local_millis,
-                            server_tick: None,
-                            event,
-                        },
-                    )
-                    .map(|_| ())
+                if UiRuntime::event_writes_player(&event) {
+                    player_runtime.set_changed();
+                }
+                let restated = matches!(&event, protocol::UiEvent::Score(scores)
+                    if ui_runtime.restates_scores(scores));
+                let applied = ui_runtime.bypass_change_detection().apply(
+                    player_runtime.bypass_change_detection(),
+                    SequencedUiEvent {
+                        session_id: clock.session_generation(),
+                        fifo_sequence: sequence,
+                        local_millis,
+                        server_tick: None,
+                        event,
+                    },
+                );
+                if !restated {
+                    ui_runtime.set_changed();
+                }
+                applied.map(|_| ())
             }
             CommittedUiEvent::BlockCrack {
                 sequence,
@@ -265,7 +273,8 @@ pub(crate) fn drain_committed_ui_before_authority(
                     &attributes,
                 );
                 let before = ui_runtime.local_display();
-                // Hunger, the only player fact among them, shows in the UI runtime too.
+                // The only player fact among them.
+                let hunger = player_runtime.facts.hunger();
                 let applied = ui_runtime.bypass_change_detection().apply_local_attributes(
                     player_runtime.bypass_change_detection(),
                     SequencedLocalAttributes {
@@ -278,6 +287,8 @@ pub(crate) fn drain_committed_ui_before_authority(
                 );
                 if ui_runtime.local_display() != before {
                     ui_runtime.set_changed();
+                }
+                if player_runtime.facts.hunger() != hunger {
                     player_runtime.set_changed();
                 }
                 applied

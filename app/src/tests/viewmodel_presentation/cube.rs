@@ -71,12 +71,12 @@ fn cube_world_assets(
 fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rejection() {
     let mut player_runtime = PlayerRuntime(player_state::PlayerState::new(1));
 
-    use crate::runtime::network::resource_packs::PackApplication;
     use bevy::{
         camera::{Camera, ComputedCameraValues, RenderTarget, RenderTargetInfo},
         ecs::system::RunSystemOnce,
         prelude::*,
     };
+    use client_packs::resource_packs::PackApplication;
     use client_runtime::network::NetworkHandle;
     use client_ui::test_support::fixture_hud;
     use client_ui::ui_runtime::presentation::{UiPresentationRuntime, refresh_hud_frame};
@@ -84,11 +84,12 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     use std::sync::Arc;
     use ui_engine::test_support::fixture_font;
     use {
-        crate::{presentation::viewmodel::ViewmodelPublish, runtime::world::ClientWorld},
+        crate::presentation::viewmodel::ViewmodelPublish,
         client_presentation::{
             camera::FlyCamera,
             presentation::viewmodel::{HandAdapter, HandFallback},
         },
+        session_world::ClientWorld,
     };
     let (pack, _geometry, _) = hand_fixture();
     // Match the decoded carrier's unsupported player-controller route: retain
@@ -237,7 +238,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
     app.insert_resource(UiRuntimeResource(runtime))
         .insert_resource(player_runtime.clone())
         .insert_resource(world)
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(movement)
         .insert_resource(visibility)
         .init_resource::<HandAdapter>()
@@ -269,26 +270,9 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
                   player_runtime: Res<PlayerRuntime>,
                   runtime: Res<UiRuntimeResource>,
                   world: Res<ClientWorld>| {
+                assert!(world.stream().unwrap().authority().actor(1).is_none());
                 assert!(!hand.observe(&player_runtime, &runtime, &world, true, false, [640, 480]));
                 hand.bind_cpu_fallback(&observed_input, empty, None);
-                let (reason, values) = hand.diagnostic_snapshot(
-                    &player_runtime,
-                    &runtime,
-                    &world,
-                    true,
-                    false,
-                    [640, 480],
-                    false,
-                );
-                assert_eq!(reason, 0);
-                assert_eq!(values[4], 0);
-                assert_eq!(values[6], 2);
-                assert_eq!(values[8], i128::from(item));
-                assert_eq!(values[9], 1);
-                assert_eq!(values[14], 2);
-                assert_eq!(values[21], 1);
-                assert_eq!(values[23], 0);
-                assert_eq!(values[24], 0);
             },
         )
         .unwrap();
@@ -297,6 +281,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         app.world().resource::<HandAdapter>().stats.mode,
         Some(render_scene::ViewmodelMode::OpaqueCubeNeutralStaticFallback)
     );
+    assert_eq!(app.world().resource::<HandAdapter>().stats.fallback, None);
     // Exercise the real committed-control reconciliation, not a fabricated
     // actor spawn counter. The free-camera correction branch anchors without
     // requiring loaded collision chunks; cube admission resumes only afterward.
@@ -318,8 +303,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         .insert_resource(weather)
         .insert_resource(collisions)
         .insert_resource(physics)
-        .insert_resource(AcceptanceRun::new(Some(900), None, false, false))
-        .insert_resource(acceptance::model_witness::ModelWitnessFileSource::new(None))
+        .insert_resource(AcceptanceRun::new(Some(900), None, false))
         .init_resource::<client_interaction::movement::LocalMovementEffectTimeline>()
         .init_resource::<client_interaction::movement::LocalMovementSpeedAuthority>()
         .init_resource::<client_interaction::movement::LocomotionState>()
@@ -330,8 +314,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         .init_resource::<client_presentation::local_player::LocalViewPose>()
         .init_resource::<client_presentation::local_player::LocalPlayerFrameCarrier>()
         .init_resource::<client_presentation::local_player::InteractionOriginSnapshot>()
-        .init_resource::<crate::runtime::movement_evidence::MovementEvidenceEmitter>()
-        .init_resource::<crate::runtime::world::WorldStreamFramePoll>()
+        .init_resource::<session_world::WorldStreamFramePoll>()
         .init_resource::<client_presentation::server_camera::ServerCameraInstructions>()
         .add_message::<client_audio::audio_ingress::SequencedAudioEvent>();
     let controls = [
@@ -430,7 +413,7 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
         assert_cube_scene(&app, true);
         assert!(
             app.world()
-                .resource::<crate::runtime::shutdown::FatalError>()
+                .resource::<session_world::FatalError>()
                 .0
                 .is_none()
         );
@@ -617,18 +600,6 @@ fn real_selected_block_provider_and_rotated_ui_publisher_bind_cube_and_clear_rej
              world: Res<ClientWorld>| {
                 assert!(world.stream().unwrap().authority().actor(1).is_none());
                 assert!(!hand.observe(&player_runtime, &runtime, &world, true, false, [640, 480]));
-                let (reason, values) = hand.diagnostic_snapshot(
-                    &player_runtime,
-                    &runtime,
-                    &world,
-                    true,
-                    false,
-                    [640, 480],
-                    false,
-                );
-                assert_eq!(reason, 3);
-                assert_eq!(values[4], 0);
-                assert_eq!(values[21], 0);
             },
         )
         .unwrap();

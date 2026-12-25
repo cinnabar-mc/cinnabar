@@ -1,5 +1,4 @@
 //! Spawner contents use the actor evaluator, artwork pages and draw publication.
-use crate::runtime::world::ClientWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::{Mat4, Projection, Query, Res, ResMut, Resource, Transform, Vec3, With};
 use client_presentation::{
@@ -14,6 +13,7 @@ use client_presentation::{
 use client_world::DisplayActorStore;
 use render_model::spawner::{SpawnerDisplayClock, spawner_actor_transform};
 use render_model::{ActorArtworkPages, ActorCullView, matrix_rows};
+use session_world::ClientWorld;
 use std::sync::{Arc, Weak};
 use world::{BlockEntityKey, BlockEntityNbt, Chunk, ChunkKey, SUB_CHUNK_SIDE};
 

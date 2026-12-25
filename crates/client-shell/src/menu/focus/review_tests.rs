@@ -304,6 +304,31 @@ fn review_settings_focus_reaches_visible_ordinary_controls() {
     );
 }
 
+/// Stepping right from the highest cap selects Unlimited and stops there; left returns to the cap.
+#[test]
+fn frame_rate_slider_steps_from_the_top_cap_to_unlimited() {
+    use launcher::menu::settings_options::{FRAME_RATE_UNLIMITED, MAX_FIXED_FRAME_RATE};
+    let mut menu = MenuRuntime::new(true, 2, "Test".into());
+    menu.nav.screen = MenuScreen::Settings;
+    let index = SettingId::MaxFramerate.index() as u16;
+    menu.set_option(index, MAX_FIXED_FRAME_RATE);
+    menu.refresh_settings_focus([MenuAction::SettingsOption(index, MAX_FIXED_FRAME_RATE)]);
+    menu.activate_focused();
+    for (direction, expected) in [
+        (1, FRAME_RATE_UNLIMITED),
+        (1, FRAME_RATE_UNLIMITED),
+        (-1, MAX_FIXED_FRAME_RATE),
+    ] {
+        menu.move_horizontal_focus(direction);
+        assert_eq!(
+            menu.preferences
+                .settings_options
+                .value(SettingId::MaxFramerate),
+            expected
+        );
+    }
+}
+
 #[test]
 fn settings_picker_retains_choices_and_commits_only_when_activated() {
     let mut menu = MenuRuntime::new(true, 2, "Test".into());

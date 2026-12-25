@@ -24,6 +24,7 @@ mod apply;
 mod bag;
 mod data;
 mod declarations;
+mod derive;
 pub(crate) mod feed;
 mod grid;
 mod native;
@@ -38,6 +39,7 @@ mod state;
 mod view;
 
 pub use data::{CollectionItem, DataSource, scoped_key};
+pub use derive::derives_from;
 pub use feed::FactoryItem;
 pub use state::BindState;
 pub(crate) use state::{KEY_ROOT, KeyMap, key_hash};
@@ -187,13 +189,7 @@ fn bind_with(
     let truncated = std::mem::take(&mut state.node_budget_exceeded);
     state.built.clear();
     state.views_run = 0;
-    if state
-        .data
-        .as_deref()
-        .is_some_and(|previous| previous != data)
-    {
-        state.clear_grid_cell_cache();
-    }
+    state.expire_grid_cells(data);
     let mut changes = match &state.data {
         Some(previous) if incremental && !truncated && data.components.is_empty() => {
             reuse::changes(previous, data)
@@ -231,6 +227,7 @@ fn bind_with(
         changes,
         published_dirty,
         pages: pages::Pages::default(),
+        bag_writes: view::BagWrites::default(),
     };
     let scope = Scope {
         values: Arc::clone(&data.creation_values),
@@ -390,6 +387,7 @@ struct Binder<'a> {
     /// Controls with queued bag writes and their ancestors, which cannot stand unchanged.
     published_dirty: state::KeyMap<()>,
     pages: pages::Pages,
+    bag_writes: view::BagWrites,
 }
 
 impl<'a> Binder<'a> {
@@ -428,16 +426,18 @@ impl<'a> Binder<'a> {
         declaration
     }
 
-    /// Create `src` under `scope`: its bag, its bindings for this refresh, and
-    /// its subtree unless it is hidden.
-    fn build(&mut self, src: Src, scope: &Scope, repeat: usize) -> Node {
-        let key = self.control_key(&src, scope.parent_key);
-        let (retained, prior) = match self.pool.remove(&key) {
-            Some(previous) if self.reusable(&previous, &src, scope) => {
-                return self.reuse(previous);
-            }
-            previous => self.resume(previous, key, &src, scope),
-        };
+    /// Create `src` at `key` under `scope`, continuing from `previous`: its bag, its bindings
+    /// for this refresh, and the scope its subtree builds under unless it is hidden.
+    #[inline(never)]
+    fn create_own(
+        &mut self,
+        key: u64,
+        src: Src,
+        scope: &Scope,
+        repeat: usize,
+        previous: Option<Node>,
+    ) -> (Node, Option<Scope>) {
+        let (retained, prior) = self.resume(previous, key, &src, scope);
         self.created += 1;
         self.state.built.push(key);
         let declaration = self.declaration(&src);
@@ -580,11 +580,9 @@ impl<'a> Binder<'a> {
         // View-selected collection roles and grid counts wait for settled views.
         if !builds || awaits_views {
             node.deferred = Some(child_scope);
-        } else {
-            node.children = self.children_of(&node, &child_scope);
-            node.update_collection_size();
+            return (node, None);
         }
-        node
+        (node, Some(child_scope))
     }
 
     /// A stable key for retained state and unchanged bound properties.
@@ -644,6 +642,7 @@ impl<'a> Binder<'a> {
         candidate
     }
 
+    /// Recurses once per tree level, so the expansions stay out of line to keep its frame small.
     fn children_of(&mut self, node: &Node, scope: &Scope) -> Vec<Node> {
         if !self.can_create() {
             return Vec::new();
@@ -771,11 +770,16 @@ impl<'a> Binder<'a> {
         }
         let mut expanded = false;
         // Newly created collections have yet to run the views selecting their children.
-        let unsettled = crate::component::page_target(node.src.get()).is_some()
-            || grid_awaits_views(node.src.get(), &node.bindings)
-            || factory_awaits_views(node.src.get(), &node.bindings);
-        let waits = (fresh && unsettled) || self.pages.awaits(node);
-        if !waits && let Some(scope) = node.deferred.take() {
+        let unsettled = |node: &Node| {
+            crate::component::page_target(node.src.get()).is_some()
+                || grid_awaits_views(node.src.get(), &node.bindings)
+                || factory_awaits_views(node.src.get(), &node.bindings)
+        };
+        if node.deferred.is_some()
+            && !(fresh && unsettled(node))
+            && !self.pages.awaits(node)
+            && let Some(scope) = node.deferred.take()
+        {
             self.build_deferred(node, scope, true);
             expanded = true;
         }
@@ -842,7 +846,10 @@ impl<'a> Binder<'a> {
             reuse::dormant(dropped, generation, &mut leftover);
         }
         if !leftover.is_empty() {
-            let mut built = state::KeyMap::default();
+            let mut built: state::KeyMap<_> = leftover
+                .values()
+                .map(|memory| (memory.parent, None))
+                .collect();
             reuse::live(&node, &mut built);
             // A control not built this refresh stays only under a still-hidden one.
             let kept: Vec<u64> = leftover
@@ -851,8 +858,8 @@ impl<'a> Binder<'a> {
                     let mut parent = memory.parent;
                     let mut expected = memory.parent_incarnation;
                     for _ in 0..MAX_KEEP_DEPTH {
-                        if let Some((deferred, incarnation)) = built.get(&parent) {
-                            return *deferred && *incarnation == expected;
+                        if let Some(&Some((deferred, incarnation))) = built.get(&parent) {
+                            return deferred && incarnation == expected;
                         }
                         match leftover.get(&parent) {
                             Some(above) if above.incarnation == expected => {

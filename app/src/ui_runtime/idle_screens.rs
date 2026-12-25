@@ -5,7 +5,7 @@ use client_ui::ui_runtime::scene_stack::Scene;
 
 use super::emotes::{EmoteIdentity, local_emote_identity};
 use super::input_owner::top_scene;
-use crate::runtime::world::ClientWorld;
+use session_world::ClientWorld;
 
 /// Screen drivers whose work on a frame without raw input, with gameplay on top, the menu
 /// hidden and no editor, emote or mob effects screen open, requested or playing, is only to

@@ -9,7 +9,7 @@ fn first_reload_skips_unused_file_reads() {
             "extras/unused.bin",
             b"unconsumed server payload",
         )]);
-        let globals = super::super::pack_reload_tests::stack(&[(
+        let globals = super::super::pack_reload_tests::player_stack(&[(
             "extras/unused.bin",
             b"unconsumed global payload",
         )]);
@@ -51,7 +51,7 @@ fn first_reload_skips_unused_file_reads() {
 fn global_packs_only_recompile_subscribers_with_changed_reads() {
     let server = super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"server=value")]);
     let joined = resource_packs::prepare_validated_application(server, Arc::default());
-    let globals = super::super::pack_reload_tests::stack(&[
+    let globals = super::super::pack_reload_tests::player_stack(&[
         ("texts/en_US.lang", b"global=value"),
         ("extras/global.txt", b"global-only"),
     ]);
@@ -247,7 +247,7 @@ fn graphics_mode_reload_preserves_biome_colors_and_dependencies() {
         }
         reload.previous = Some(previous);
         reload.previous_assets = Some(first.assets.clone());
-        reload.request_globals(super::super::pack_reload_tests::stack(&[(
+        reload.request_globals(super::super::pack_reload_tests::player_stack(&[(
             "texts/en_US.lang",
             b"global=value",
         )]));
@@ -323,7 +323,7 @@ fn a_reload_compiles_entities_against_its_installed_context() {
         ..Default::default()
     });
     let file = format!("{path}.png");
-    reload.request_globals(super::super::pack_reload_tests::stack(&[(
+    reload.request_globals(super::super::pack_reload_tests::player_stack(&[(
         file.as_str(),
         png.get_ref().as_slice(),
     )]));
@@ -369,7 +369,7 @@ fn pack_application_clones_do_no_dependency_sized_work() {
 /// server sent in between.
 #[test]
 fn joining_compiles_the_players_packs_below_the_servers() {
-    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
     use server_experience::policy::MARKER_PATH;
 
     let catalog = Arc::new(
@@ -379,7 +379,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
         ])
         .unwrap(),
     );
-    let globals = super::super::pack_reload_tests::stack(&[
+    let globals = super::super::pack_reload_tests::player_stack(&[
         ("texts/en_US.lang", b"shared=player\nplayer=kept"),
         ("textures/ui/player.png", b"player art"),
         (MARKER_PATH, b"player marker"),
@@ -452,7 +452,7 @@ fn joining_compiles_the_players_packs_below_the_servers() {
 /// The player's working packs never stand in for a required server pack that failed.
 #[test]
 fn the_players_packs_do_not_satisfy_a_required_server_pack() {
-    use crate::runtime::network::resource_packs::join::{JoinBases, prepare_join};
+    use client_packs::resource_packs::join::{JoinBases, prepare_join};
 
     let globals =
         super::super::pack_reload_tests::stack(&[("texts/en_US.lang", b"player=kept".as_slice())]);

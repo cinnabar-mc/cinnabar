@@ -18,10 +18,7 @@ use protocol::PlayerGameMode::Spectator;
 use protocol_ids::ActorFlag;
 use semantic_input::Action;
 
-use crate::{
-    block_ray_cache::CachedPickWorld,
-    runtime::world::{ClientWorld, WorldSession},
-};
+use session_world::{ClientWorld, WorldSession, block_ray_cache::CachedPickWorld};
 
 #[cfg(test)]
 mod tests;

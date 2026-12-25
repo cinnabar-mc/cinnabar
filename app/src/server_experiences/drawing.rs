@@ -8,7 +8,7 @@ use render_scene::ModRenderScene;
 /// Reads the native authority and render publication used by personal mods.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct Frame<'w, 's> {
-    pub world: Res<'w, crate::runtime::world::ClientWorld>,
+    pub world: Res<'w, session_world::ClientWorld>,
     actors: Option<Res<'w, render_scene::ActorRenderFrame>>,
     cameras: Query<'w, 's, &'static GlobalTransform, With<client_presentation::camera::FlyCamera>>,
 }
@@ -92,7 +92,7 @@ pub(super) fn present(
     mut service: ResMut<ExperienceService>,
     mut scene: ResMut<ModRenderScene>,
     mut environment: ResMut<ClientPartEnvironment>,
-    world: Res<crate::runtime::world::ClientWorld>,
+    world: Res<session_world::ClientWorld>,
 ) {
     let Some(live) = &mut service.live else {
         if scene

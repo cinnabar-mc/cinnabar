@@ -77,10 +77,6 @@ pub mod scene_policy;
 mod screen_registry;
 pub mod server_pack;
 #[cfg(test)]
-mod settings_reset_tests;
-#[cfg(test)]
-pub mod settings_snapshots;
-#[cfg(test)]
 pub mod settings_storage_support_tests;
 pub mod sign_editor;
 #[cfg(any(test, feature = "test-support"))]
@@ -102,13 +98,14 @@ use crate::ui_runtime::forms::engine_input;
 use crate::ui_runtime::scene_stack::ScreenSettingsTable;
 use crate::ui_runtime::{LocalFormAction, ServerFormIdentity, UiRuntime};
 use assets::RuntimeUiAssets;
-pub use containers::{container_screen_reference, engine_screen_for};
+pub use containers::container_screen_reference;
 pub(crate) use recipe_book::BookIconCache;
 pub use recipe_book::{BookIconSources, recipe_book_hover, recipe_book_icons, recipe_book_shown};
 use ui_engine::{
     engine::{FormEngine, PreparedCatalog, screen::PaintFrame},
     frame::EngineFrame,
     pages,
+    sources::RemoteImage,
     text_metrics::TextMetrics,
 };
 
@@ -128,13 +125,12 @@ pub(super) struct ScreenStates {
     menu_sound_capture: Option<menu_sounds::CapturedMenuSounds>,
     /// Where the installed catalog's title image draws from.
     menu_title: Option<menu_title::TitleSource>,
-    /// The title splash, picked once per resource reload.
-    splash: std::sync::OnceLock<Option<String>>,
-    splash_sources: Arc<[ui_screens::menu_renderers::splashes::SplashSource]>,
-    /// The menu clock when the splash first drew, which its pulse runs from.
-    splash_epoch: std::sync::OnceLock<f64>,
     /// The form whose render path was last logged, so each form logs once.
     logged: Option<ServerFormIdentity>,
+    /// Menu screens and dialogs that failed to paint under the installed pack.
+    paint_failures: PaintFailures,
+    /// Whether the last form paint drew an item icon, which may since resolve differently.
+    form_drew_item: bool,
     /// The engine HUD's cached screens.
     hud: ui_screens::hud::HudScreens,
     /// Whether the HUD of this catalog can show a player model of its own.
@@ -315,13 +311,11 @@ impl UiPresentationRuntime {
             (self.images.textures.dynamic_start() + pages::SERVER_UI_PAGE) as u16;
         self.engine = Some(Box::new(engine));
         self.engine_pack = None;
-        // A new carrier reads its own credits files and splashes.
+        // A new carrier reads its own credits files.
         self.screens.credits.forget_content();
-        self.screens.splash = std::sync::OnceLock::new();
         self.refresh_menu_title();
         self.refresh_screen_settings();
         self.sync_hotbar_texture_setting();
-        self.hud.hud_frame.engine_containers = true;
         Ok(())
     }
 
@@ -332,14 +326,10 @@ impl UiPresentationRuntime {
     pub fn set_server_ui_pack(&mut self, pack: &ServerUiPack) {
         self.images.item_glint.overlay = pack.item_glint.clone();
         let first = self.images.textures.dynamic_start() + pages::SERVER_UI_PAGE;
+        self.screens.paint_failures = PaintFailures::default();
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
-        if self.screens.splash_sources != pack.splashes {
-            self.screens.splash_sources = pack.splashes.clone();
-            self.screens.splash = std::sync::OnceLock::new();
-            self.screens.splash_epoch = std::sync::OnceLock::new();
-        }
         engine.server_ui = pack.ui_layers.iter().any(|layer| !layer.is_empty());
         if let Some(catalog) = &pack.catalog {
             engine.install_pack_catalog(catalog.clone(), pack.builtin_screen_catalog.clone());
@@ -369,7 +359,7 @@ impl UiPresentationRuntime {
         // A texture-only pack may retain the catalog while changing sprite
         // dimensions, UV metadata, or nine-slice borders used during layout.
         self.screens.hud.invalidate_textures();
-        self.screens.containers.invalidate_textures();
+        self.screens.containers.pack_changed();
         if let Some(settings) = pack
             .screen_settings
             .as_ref()
@@ -499,6 +489,16 @@ impl UiPresentationRuntime {
             engine.animator().end_frame();
         }
         self.screens.oreui.transitions.end_frame();
+    }
+
+    /// Ticks the drawn server form's animations at `now_millis` without drawing; `false` when a
+    /// paint would now draw differently. Ticking again at the same time changes nothing.
+    pub(super) fn form_animations_hold(&self, now_millis: u64) -> bool {
+        self.projections.form.frame.is_none()
+            || self
+                .engine
+                .as_deref()
+                .is_some_and(|engine| engine.repeat_form(now_millis as f64 / 1_000.0))
     }
 
     /// Keeps `TextureSet`'s hotbar pack-override toggle matched to persisted settings.
@@ -688,35 +688,6 @@ impl UiPresentationRuntime {
         self.screens.touch.begin_frame();
     }
 
-    /// Draws the open container's engine screen.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Player authority is borrowed separately from UI state."
-    )]
-    pub(super) fn append_container_scene(
-        &mut self,
-        player_runtime: &player_state::PlayerState,
-        runtime: &UiRuntime,
-        nodes: &mut Vec<UiNode>,
-        next: &mut u32,
-        metrics: TextMetrics,
-        width: f32,
-        height: f32,
-    ) -> Result<(), UiPresentationError> {
-        let previous = self.projections.previous_container.take();
-        self.append_engine_container(
-            player_runtime,
-            runtime,
-            previous.as_ref().map(|(frame, _)| frame),
-            nodes,
-            next,
-            metrics,
-            width,
-            height,
-        )?;
-        Ok(())
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(super) fn append_server_form(
         &mut self,
@@ -748,7 +719,9 @@ impl UiPresentationRuntime {
         let session_icons = &self.images.session_icons;
         let icon_catalog = self.images.icon_catalog.as_deref();
         let icon_refs = self.images.icon_refs.as_deref();
+        let drew_item = std::cell::Cell::new(false);
         let item_icon = |id, aux| {
+            drew_item.set(true);
             let entry = registry?.get(&id)?;
             super::session_icons::lookup_icon(
                 session_icons,
@@ -765,7 +738,12 @@ impl UiPresentationRuntime {
                 let translate = |key: &str| runtime.translation(key);
                 let state = runtime.server_forms().engine();
                 let remote = renderer.textures.remote.clone();
-                let images = |url: &str| remote.state(url);
+                let loading = std::cell::Cell::new(false);
+                let images = |url: &str| {
+                    let state = remote.state(url);
+                    loading.set(loading.get() || matches!(state, RemoteImage::Loading));
+                    state
+                };
                 renderer.set_form_input_mode(engine_input::engine_mode(runtime.input_mode));
                 match model::engine_model(
                     &entry.model,
@@ -778,6 +756,7 @@ impl UiPresentationRuntime {
                     None => "form kind has no engine template".to_owned(),
                     Some(form) => {
                         let rollback = (nodes.len(), *next);
+                        let time = self.time.clock.engine();
                         let mut frame = PaintFrame {
                             layouts: &mut self.text.layouts,
                             font: &self.text.font,
@@ -787,14 +766,22 @@ impl UiPresentationRuntime {
                             content: [width, height],
                             translate: &translate,
                             language: runtime.text_generation(),
-                            now: self.time.clock.seconds(),
+                            now: time.seconds(),
                             nodes: &mut *nodes,
                             next: &mut *next,
                             renderers: &mut [&mut items],
                         };
                         let catalog = renderer.catalog_label();
-                        match renderer.render(&form, &state.view, &mut frame) {
+                        let reuse = !self.screens.form_drew_item;
+                        let drawn = renderer.render_retained(reuse, &form, &state.view, &mut frame);
+                        self.screens.form_drew_item = drew_item.get();
+                        match drawn {
                             Ok(Some(frame)) => {
+                                // Only a build sees a download finish, and an edited box's caret
+                                // blinks.
+                                let live = loading.get()
+                                    || state.view.components.edit_activation().is_some();
+                                time.holds_until(renderer.form_holds_until().filter(|_| !live));
                                 self.projections.form.frame = Some((entry.identity, frame));
                                 log_path(
                                     &mut self.screens.logged,
@@ -827,6 +814,7 @@ impl UiPresentationRuntime {
             "fallback",
             &reason,
         );
+        self.time.clock.changes_every_frame();
         self.append_fallback_form(runtime, nodes, next, metrics, width, height)
     }
 }
@@ -844,6 +832,27 @@ pub fn host_screen_references() -> impl Iterator<Item = &'static str> {
     ]
     .into_iter()
     .chain(ui_screens::loading_screen::LOADING_SCREENS)
+}
+
+/// The screens whose paint failure was logged, so one that fails every frame logs once.
+#[derive(Default)]
+struct PaintFailures(std::collections::BTreeSet<String>);
+
+impl PaintFailures {
+    fn log(&mut self, screen: &str, error: &dyn std::fmt::Display) {
+        if self.0.insert(screen.to_owned()) {
+            tracing::warn!(screen, %error, "screen failed to paint");
+        }
+    }
+
+    /// [`Self::log`] for an engine screen that painted nothing: `error`, or none when it did not
+    /// resolve.
+    fn log_undrawn(&mut self, screen: &str, error: Option<ui_engine::engine::screen::PaintError>) {
+        match error {
+            Some(error) => self.log(screen, &error),
+            None => self.log(screen, &"the screen did not resolve"),
+        }
+    }
 }
 
 /// Logs which path draws `identity`, once per form.

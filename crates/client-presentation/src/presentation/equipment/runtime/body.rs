@@ -3,6 +3,25 @@
 
 use super::*;
 
+/// Whether catalog model `index` is the one `binding` names, which the scene registers up front.
+/// Geometries are sorted, so equal names are neighbours and only the first is registered.
+pub(super) fn is_default_model(
+    assets: &RuntimeEntityAssets,
+    binding: &assets::EquipmentBinding,
+    index: u32,
+) -> bool {
+    let named = |index: usize| {
+        assets
+            .geometries()
+            .get(index)
+            .is_some_and(|geometry| geometry.identifier == binding.geometry.identifier)
+    };
+    let index = index as usize;
+    binding.geometry.resolution == EntityDependencyResolution::Catalog
+        && named(index)
+        && !index.checked_sub(1).is_some_and(named)
+}
+
 impl EquipmentRuntime {
     /// Draws the body slot with the same owner context and root placement as other attachables.
     pub(super) fn push_body(
@@ -78,9 +97,6 @@ impl EquipmentRuntime {
         } else {
             (Arc::clone(&self.assets), &mut self.attachables)
         };
-        let registered = (binding.geometry.resolution == EntityDependencyResolution::Catalog)
-            .then(|| find_geometry_index(&assets, &binding.geometry.identifier))
-            .flatten();
         let Some(evaluated) = runtime.evaluate(
             binding.attachable_identifier(),
             animation.owner,
@@ -184,7 +200,7 @@ impl EquipmentRuntime {
                 return;
             };
             let registered = if source.from_pack {
-                registered == Some(geometry_index)
+                is_default_model(&assets, binding, geometry_index)
             } else {
                 self.rigs.startup.contains(&geometry.rig)
             };
@@ -221,5 +237,73 @@ impl EquipmentRuntime {
                 render_model::resolve_geometry_bones(assets, geometry_index as usize)
                     .is_ok_and(|bones| bones.iter().any(|bone| !bone.texture_meshes.is_empty()))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Skipping the catalog search must not change which models the scene has to register.
+    #[test]
+    fn the_default_model_test_agrees_with_a_catalog_search() {
+        let model = |name: &str| {
+            serde_json::json!({
+                "description": {"identifier": name, "texture_width": 16, "texture_height": 16},
+                "bones": [{"name": "body", "pivot": [0, 0, 0],
+                    "cubes": [{"origin": [0, 0, 0], "size": [1, 1, 1], "uv": [0, 0]}]}]
+            })
+        };
+        let models = [
+            "geometry.fixture.a",
+            "geometry.fixture.b",
+            "geometry.fixture.c",
+        ];
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([255; 4]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let mut files: Vec<(Box<str>, Vec<u8>)> = vec![
+            (
+                "models/entity/fixture.json".into(),
+                serde_json::json!({
+                    "format_version": "1.12.0", "minecraft:geometry": models.map(model)
+                })
+                .to_string()
+                .into_bytes(),
+            ),
+            (
+                "render_controllers/fixture.json".into(),
+                br#"{"format_version":"1.8.0","render_controllers":{"controller.render.fixture":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}}"#.to_vec(),
+            ),
+            ("textures/fixture.png".into(), png.into_inner()),
+        ];
+        for (item, geometry) in ["fixture:a", "fixture:b", "fixture:c"].iter().zip(models) {
+            files.push((
+                format!("attachables/{}.json", item.replace(':', "_")).into(),
+                serde_json::json!({
+                    "format_version": "1.10.0", "minecraft:attachable": {"description": {
+                        "identifier": item, "materials": {"default": "entity_alphatest"},
+                        "textures": {"default": "textures/fixture"},
+                        "geometry": {"default": geometry},
+                        "render_controllers": ["controller.render.fixture"]
+                    }}
+                })
+                .to_string()
+                .into_bytes(),
+            ));
+        }
+        let (assets, catalog) = crate::presentation::equipment::tests::pack_catalog(files);
+        let mut defaults = 0;
+        for binding in catalog.bindings() {
+            let searched = find_geometry_index(&assets, &binding.geometry.identifier)
+                .filter(|_| binding.geometry.resolution == EntityDependencyResolution::Catalog);
+            for index in 0..=assets.geometries().len() as u32 {
+                let default = is_default_model(&assets, binding, index);
+                assert_eq!(default, searched == Some(index));
+                defaults += usize::from(default);
+            }
+        }
+        assert_eq!(defaults, models.len());
     }
 }

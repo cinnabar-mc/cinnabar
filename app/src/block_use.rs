@@ -9,12 +9,12 @@ use client_interaction::block_use::{
     BlockUseRuntime, FramePick, held_block_store_id, player_rotation, verified_use_selection,
 };
 
-use crate::runtime::network::resource_packs::PackApplication;
 use bevy::{
     ecs::system::SystemParam,
     prelude::{Query, Real, Res, ResMut, Time, Window, With},
     window::PrimaryWindow,
 };
+use client_packs::resource_packs::PackApplication;
 use client_runtime::network::NetworkHandle;
 use protocol::{ItemUseTrigger, PlayerGameMode, PlayerInputMode};
 use semantic_input::Action;
@@ -22,7 +22,6 @@ use sim::PaletteWorld;
 
 use client_shell::ui_resources::UiRuntimeResource;
 use {
-    crate::runtime::world::ClientWorld,
     client_interaction::{
         melee::{MeleeRuntime, SwingTracker},
         movement::{LocalMovementEffectTimeline, MovementTicker, PhysicsCollisionRegistries},
@@ -30,6 +29,7 @@ use {
     client_presentation::local_player::{InteractionOriginSnapshot, LocalViewPose},
     client_state::SemanticInputSnapshot,
     gameplay::{interaction_authority::FrozenBlockObservation, mining::protocol_input_mode},
+    session_world::ClientWorld,
 };
 
 mod actor_use;

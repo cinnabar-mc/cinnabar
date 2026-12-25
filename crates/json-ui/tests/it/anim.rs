@@ -6,6 +6,7 @@ use json_ui::{
     LayoutEnv, TextMeasure, TextureMeta, TextureSource, emit, layout, resolve,
 };
 
+mod fade_hold;
 mod render_wait;
 mod wait_hold;
 

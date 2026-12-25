@@ -3,15 +3,16 @@ use client_shell::menu::test_support as menu_fixture;
 use launcher::menu::{MenuAction, MenuScreen};
 #[test]
 fn reconnect_drives_two_fresh_production_attempts_and_retires_old_controls() {
-    use crate::runtime::{network::resource_packs::PackApplication, world::ClientWorld};
     use crate::session::{SessionController, drive_session};
     use bevy::prelude::{App, AppExit, Update};
+    use client_packs::resource_packs::PackApplication;
     use client_runtime::{
         blob_cache::ClientBlobCacheOwner, network::NetworkHandle,
         pack_admission::ResourcePackAdmissionState,
     };
     use client_shell::ui_resources::UiRuntimeResource;
     use client_ui::ui_runtime::UiRuntime;
+    use session_world::ClientWorld;
 
     let mut menu = MenuRuntime::new(true, 2, "Player".into());
     menu_fixture::suppress_catalog(&mut menu);
@@ -28,13 +29,13 @@ fn reconnect_drives_two_fresh_production_attempts_and_retires_old_controls() {
         .insert_resource(network)
         .insert_resource(ClientBlobCacheOwner::default())
         .insert_resource(ResourcePackAdmissionState::default())
-        .insert_resource(crate::runtime::network::session_registries::tests::collision_resource())
+        .insert_resource(crate::runtime::network::registry_test_support::collision_resource())
         .insert_resource(UiRuntimeResource(UiRuntime::new(1)))
         .insert_resource(client_state::PlayerRuntime(player_state::PlayerState::new(
             1,
         )))
         .insert_resource(ClientWorld::default())
-        .init_resource::<crate::runtime::shutdown::FatalError>()
+        .init_resource::<session_world::FatalError>()
         .insert_resource(client_interaction::movement::MovementTicker::default())
         .insert_resource(client_interaction::movement::LocalPhysicsController::default())
         .insert_resource(client_presentation::local_player::LocalPlayerFrameCarrier::default())

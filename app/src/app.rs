@@ -1,13 +1,8 @@
 #[cfg(not(feature = "acceptance"))]
 use crate::acceptance::AcceptanceRun;
-#[cfg(feature = "acceptance")]
-use crate::runtime::movement_evidence::{MovementEvidenceEmitter, MovementEvidenceIdentitySource};
-use crate::runtime::network::resource_packs::PackApplication;
-#[cfg(feature = "acceptance")]
-use crate::runtime::shutdown::finish_acceptance_run;
 use crate::ui_runtime::outbound::flush_chat_network;
 #[cfg(feature = "acceptance")]
-use acceptance::model_witness::poll_model_witness_request;
+use crate::{acceptance::world_ready::emit_world_ready, runtime::shutdown::finish_acceptance_run};
 use anyhow::{Context, Result, bail};
 use assets::carriers::startup::select_asset_path_from_environment;
 use bevy::{
@@ -20,6 +15,7 @@ use bevy::{
     render::diagnostic::RenderDiagnosticsPlugin,
     window::WindowPlugin,
 };
+use client_packs::resource_packs::PackApplication;
 use client_presentation::environment::{
     EnvironmentContext, EnvironmentProfileRoute, WeatherState, WorldClock,
 };
@@ -32,11 +28,6 @@ use render_api::PublicationServiceConfig;
 use session_scope::SessionScopeExt;
 use std::io::Write;
 use std::{ffi::OsStr, sync::Arc};
-#[cfg(feature = "acceptance")]
-use {
-    crate::acceptance::{model_witness::drive_model_witness, world_ready::emit_world_ready},
-    acceptance::transparent_witness::poll_transparent_witness_request,
-};
 use {
     render::{ActorRenderPlugin, AtmospherePlugin, ChunkRenderPlugin, UiRenderPlugin},
     render_scene::{
@@ -65,7 +56,6 @@ use {
             self, update_atmosphere_frame, update_lightning, update_precipitation_scene,
             update_seasonal_foliage,
         },
-        local_player::publish_local_player_frame,
         present_mode::{PresentModeRuntime, apply_present_mode},
         runtime::{
             network::receive_network_events,
@@ -76,13 +66,9 @@ use {
             telemetry::{
                 publish_runtime_stage_profile, record_metrics, update_visibility_diagnostics,
             },
-            visibility::{
-                AppMetrics, CaveVisibilityCache, DiagnosticQuads, apply_added_chunk_visibility,
-                refresh_cave_visibility, remove_chunk_visibility,
-            },
             world::{
-                ClientWorld, WorldStreamFramePoll, camera_environment::update_camera_medium,
-                publication::drive_world_stream, reconcile_world_stream_before_physics,
+                camera_environment::update_camera_medium, publication::drive_world_stream,
+                reconcile_world_stream_before_physics,
             },
         },
         semantic_controls::{
@@ -118,6 +104,13 @@ use {
         },
     },
     client_shell::menu::MenuRuntime,
+    session_world::{
+        ClientWorld, WorldStreamFramePoll,
+        visibility::{
+            AppMetrics, CaveVisibilityCache, DiagnosticQuads, apply_added_chunk_visibility,
+            refresh_cave_visibility, remove_chunk_visibility,
+        },
+    },
 };
 
 mod render_setup;
@@ -138,8 +131,6 @@ use authority::configure_client_authority_systems;
 pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
     #[cfg(not(feature = "acceptance"))]
     app.init_resource::<AcceptanceRun>();
-    #[cfg(feature = "acceptance")]
-    app.init_resource::<MovementEvidenceEmitter>();
     configure_client_authority_systems(app);
     crate::melee::server_swings::configure(app);
     crate::game_frame::configure_world(app);
@@ -156,36 +147,12 @@ pub(crate) fn configure_client_production_frame_systems(app: &mut App) {
                 .before(drain_inventory_authority)
                 .before(ClientFrameSet::Physics),
         )
-        // The session-audio reader consumes exactly what the world-stream
-        // writer above produced. It drops messages left without a stream, so it
-        // must observe every system that can remove or replace the active
-        // stream in this frame. What follows a late teardown ignores its
-        // deferred restart, which the end of the frame applies.
-        .add_systems(
-            Update,
-            crate::session_audio::drain_sequenced_audio_into_session
-                .after(reconcile_world_stream_before_physics)
-                .after(drive_session)
-                .after_ignore_deferred(follow_server_transfer)
-                .after_ignore_deferred(recover_session_failure),
-        )
-
         .add_systems(
             Update,
             crate::far_terrain::feed_far_terrain
                 .after(drive_world_stream)
                 .before(ChunkRenderApplySet)
                 .in_set(ClientFrameSet::WorldPublication),
-        )
-        .add_systems(
-            Update,
-            crate::named_audio::drain_live_named_audio
-                .after(publish_local_player_frame)
-                .after(drive_world_stream)
-                .after(reconcile_world_stream_before_physics)
-                .after(drive_session)
-                .after_ignore_deferred(follow_server_transfer)
-                .after_ignore_deferred(recover_session_failure),
         )
         .add_systems(
             Update,
@@ -260,10 +227,6 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
                 flush_chat_network.before(ClientFrameSet::UiPreparation),
                 flush_server_form_network.in_set(ClientFrameSet::NetworkSend),
                 exit_on_fatal_runtime_error,
-                #[cfg(feature = "acceptance")]
-                poll_transparent_witness_request,
-                #[cfg(feature = "acceptance")]
-                poll_model_witness_request,
                 update_camera_medium,
                 update_atmosphere_frame,
                 update_seasonal_foliage,
@@ -274,8 +237,6 @@ pub(crate) fn configure_client_runtime_frame_systems(app: &mut App) {
                 update_visibility_diagnostics.after(ChunkRenderApplySet),
                 #[cfg(feature = "acceptance")]
                 emit_world_ready,
-                #[cfg(feature = "acceptance")]
-                drive_model_witness,
                 apply_present_mode,
                 record_metrics,
                 publish_runtime_stage_profile,
@@ -310,8 +271,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     }
     let feedback = crate::startup_feedback::Feedback::start();
     let app = render_scene::startup_timing::measure("application_create", App::new);
-    #[cfg(feature = "enhanced-diagnostics")]
-    let diagnostic_budget = crate::enhanced_diagnostics::configure(&args)?;
     #[cfg(feature = "developer-control")]
     crate::developer_control::prepare_native_application(
         args.address.is_some() || args.socket_dir_explicit,
@@ -325,8 +284,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     launcher_host::lifecycle::children::install_exit_hooks(|| {
         diagnostics::console::flush_before_exit();
     });
-    UiRuntime::configure_crafting_observation(args.address.as_deref());
-    render_scene::ViewmodelCompletionGate::configure_observation(args.address.as_deref());
     let layout = InstallLayout::discover().context("resolve install and user runtime layout")?;
     let replay_directory = layout.user_data_root.join(crate::replay::DIRECTORY);
     let global_pack_root = layout.global_resource_packs_dir();
@@ -406,21 +363,14 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         layout.vanilla_pack_dir(),
         args.gui_scale,
     )?);
-    let startup::AudioCarriers {
-        catalog: audio_catalog,
-        pcm,
-        sound_bank,
-    } = carriers.audio?;
+    let sound_bank = carriers.audio?;
     let audio_device = render_scene::startup_timing::measure("audio_device", || {
-        if pcm.is_some() || sound_bank.is_some() {
+        if sound_bank.is_some() {
             client_audio::named_audio::AudioDevice::open_default_once()
         } else {
             client_audio::named_audio::AudioDevice::disabled()
         }
     });
-    // The full engine supersedes the single-sample named path when a bank is present.
-    let named_audio =
-        client_audio::named_audio::NamedAudio::new(if sound_bank.is_some() { None } else { pcm });
     let audio_engine = client_audio::audio::AudioEngine::new(sound_bank);
     let (atmosphere_runtime, atmosphere_identity) = menu_assets.atmosphere.into_parts();
     let atmosphere_assets = AtmosphereTextureAssets::new(atmosphere_runtime, atmosphere_identity);
@@ -502,7 +452,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         )
         .with_language_assets(carriers.path.clone(), args.language.as_deref())
     });
-    crate::runtime::network::await_overlay_texture_device();
+    client_packs::resource_packs::await_overlay_texture_device();
     let network = NetworkHandle::<PackApplication>::disconnected();
     let movement_ticker = client_interaction::movement::MovementTicker::with_epoch_publisher(
         network.physics_epoch_publisher(),
@@ -614,10 +564,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     crate::frame_pacing::macos_presentation::install(&mut app);
     app.add_systems(Update, crate::window_icon::apply);
     app.add_systems(Update, logging::apply_verbose_setting_changes);
-    app.add_plugins(crate::hud_tools::HudToolsPlugin {
-        screenshots_dir,
-        debug_overlay: args.dev_debug_overlay,
-    });
+    app.add_plugins(crate::hud_tools::HudToolsPlugin { screenshots_dir });
     // Account feeds also serve Profile in direct-address and external-socket runs.
     app.init_resource::<client_shell::menu::LauncherCoreSlot>();
     app.add_plugins(render::PresentModePolicyPlugin::new(present_mode_policy));
@@ -653,7 +600,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(ResourcePackAdmissionState::default())
     .insert_resource(render_scene::ActorArtworkResource(Default::default()))
     .init_resource::<ClientWorld>()
-    .init_resource::<crate::runtime::shutdown::FatalError>()
+    .init_resource::<session_world::FatalError>()
     .insert_resource(UiRuntimeResource({
         let mut ui_runtime = UiRuntime::new(0);
         if let Some(address) = &args.address {
@@ -679,17 +626,11 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .insert_resource(movement_ticker)
     .insert_resource(if args.freecam || args.auto_fly {
         PhysicsAuthorityGate::ProductionDisabled
-    } else if args.movement_candidate_physics {
-        PhysicsAuthorityGate::CandidateEvidence
     } else {
         PhysicsAuthorityGate::ProductionEnabled
     })
     .insert_resource(local_player_skin)
     .insert_resource(menu.with_vsync_override(vsync_override))
-    .insert_resource(client_audio::session_audio::SessionAudioCatalog(
-        audio_catalog,
-    ))
-    .insert_resource(named_audio)
     .insert_resource(audio_engine)
     .insert_non_send(audio_device)
     .insert_resource(LocalPhysicsController::default())
@@ -698,13 +639,11 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     .init_resource::<ActorRenderScene>()
     .insert_resource(AtmosphereFrame::default())
     .insert_resource(weather_textures.clone())
-    .insert_resource(
-        crate::runtime::network::reload_environment::EnvironmentBase::new(
-            atmosphere_assets.clone(),
-            None,
-            weather_textures,
-        ),
-    )
+    .insert_resource(client_packs::reload_environment::EnvironmentBase::new(
+        atmosphere_assets.clone(),
+        None,
+        weather_textures,
+    ))
     .insert_resource(atmosphere_assets)
     .insert_resource(CaveVisibilityCache::default())
     .insert_resource(VisibilityDiagnosticsInput::new(diagnostics_enabled))
@@ -729,24 +668,9 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     app.add_plugins(acceptance::AcceptancePlugin {
         seconds: args.acceptance_seconds,
         metrics_out: args.metrics_out,
-        full_view_teleport_gate: args.full_view_teleport_gate,
         require_transparent_presentation: args.require_transparent_presentation,
-        transparent_witness_request: args.transparent_witness_request,
-        model_witness_request: args.model_witness_request,
     });
     world_preparation.install(&mut app);
-    #[cfg(feature = "acceptance")]
-    if let Some(target) = args.movement_evidence_target {
-        let collisions = app
-            .world()
-            .resource::<client_interaction::movement::PhysicsCollisionRegistries>();
-        let identity = MovementEvidenceIdentitySource::from_build(
-            target,
-            args.movement_candidate_physics,
-            collisions,
-        )?;
-        app.insert_resource(identity);
-    }
     crate::runtime::frame_profile::install(
         &mut app,
         crate::runtime::frame_profile::profiler(
@@ -762,10 +686,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         ChunkRenderPlugin::with_budget(
             PublicationController::new(PublicationServiceConfig::DEFAULT).budget(),
         ),
-        FlyCameraPlugin::with_startup_capture(
-            args.auto_fly,
-            args.auto_fly || args.freecam || args.movement_candidate_physics,
-        ),
+        FlyCameraPlugin::with_startup_capture(args.auto_fly, args.auto_fly || args.freecam),
         UiRenderPlugin,
         render::ViewmodelRenderPlugin,
         render::HandRigRenderPlugin,
@@ -782,7 +703,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
         render::FarTerrainRenderPlugin,
     ));
     app.add_plugins(
-        crate::render_mode::RenderModePlugin::new(args.render_mode, diagnostics_enabled)
+        render_mode::RenderModePlugin::new(args.render_mode, diagnostics_enabled)
             .with_shader_pack(args.shader_pack.clone()),
     );
     app.insert_resource(crate::environment::FixedTime(args.fixed_time));
@@ -825,7 +746,7 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
             ),
     );
     if let Some(service) = client_runtime::world_service::WorldServiceSlot::<
-        crate::runtime::world::WorldSession,
+        session_world::WorldSession,
     >::from_environment()?
     {
         app.insert_resource(service);
@@ -844,8 +765,6 @@ pub fn run(args: args::ClientArgs) -> Result<()> {
     crate::shell_adapters::configure_observations(&mut app);
     session::configure_finish_system(&mut app);
 
-    #[cfg(feature = "enhanced-diagnostics")]
-    crate::enhanced_diagnostics::install(&mut app, diagnostic_budget);
     executor::configure_frame_schedule_executors(&mut app);
     app.add_plugins(render::startup_presentation::StartupPresentationPlugin)
         .add_systems(

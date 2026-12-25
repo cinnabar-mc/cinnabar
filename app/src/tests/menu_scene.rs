@@ -11,11 +11,12 @@ use protocol::{
 };
 use render_api::StandardSkin;
 use {
-    crate::runtime::{network::prepare_actor_render_frame, world::ClientWorld},
+    crate::runtime::network::prepare_actor_render_frame,
     client_presentation::actor_publication::HandRigBuilder,
     client_shell::menu::MenuRuntime,
     client_ui::test_support::mini_engine_presentation,
     launcher::menu::{MenuAction, MenuScreen},
+    session_world::ClientWorld,
 };
 
 pub(super) mod fight_hud;
@@ -132,7 +133,7 @@ fn menu_input_leak_animated_hand_obeys_pack_visibility_and_restores_after_settin
     world.insert_resource(equipment);
     world.insert_resource(PlayerRuntime(player_state::PlayerState::new(1)));
     world.insert_resource(UiRuntimeResource(UiRuntime::new(1)));
-    world.insert_resource(UiPresentationResource(mini_engine_presentation()));
+    world.insert_resource(UiPresentationResource(Box::new(mini_engine_presentation())));
     world.insert_resource(MenuRuntime::new(false, 2, "Tester".into()));
     world
         .run_system_cached(crate::runtime::network::advance_actor_frame)

@@ -72,6 +72,18 @@ fn heart_rows(runtime: &UiRuntime) -> Option<HeartRows> {
     })
 }
 
+/// Whether health is low enough to move the hearts by the game tick, whatever the effects.
+pub(in crate::ui_runtime) fn low_hearts_move(runtime: &UiRuntime) -> bool {
+    heart_rows(runtime).is_some_and(|rows| {
+        HeartPaint {
+            current: rows.current,
+            absorption: rows.absorption,
+            ..HeartPaint::default()
+        }
+        .moves()
+    })
+}
+
 /// Capture the frame's native HUD art.
 pub(in super::super) fn capture(
     player_runtime: &player_state::PlayerState,
@@ -173,7 +185,7 @@ const JUMP_BAR_STEPS: f32 = 182.0;
 fn sheet_sprite(sheet: &HudTexturePages, role: HudTextureRole) -> SheetSprite {
     SheetSprite {
         page: sheet.page,
-        uv: sheet.sprite(role).uv,
+        uv: sheet.uv(role),
     }
 }
 

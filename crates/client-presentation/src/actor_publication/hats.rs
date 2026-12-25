@@ -242,6 +242,8 @@ impl HatState {
             self.attachments.clear();
             return;
         };
+        // Built for the first companion and shared by the rest.
+        let mut terrain = None;
         self.textures.clear();
         if self.local.is_empty() && items.is_empty() {
             self.attachments.clear();
@@ -328,13 +330,20 @@ impl HatState {
                     let Some(collisions) = frame.collisions else {
                         continue;
                     };
+                    let world = terrain.get_or_insert_with(|| {
+                        sim::PaletteWorld::new(
+                            stream.collision_store(),
+                            collisions.registry(stream.network_id_mode()),
+                            stream.current_dimension(),
+                            Default::default(),
+                        )
+                    });
                     let Some(frame) = attachment.companion.advance(
                         item,
                         &body,
                         actor.head_yaw,
                         self.seconds,
-                        stream,
-                        collisions,
+                        world,
                     ) else {
                         continue;
                     };

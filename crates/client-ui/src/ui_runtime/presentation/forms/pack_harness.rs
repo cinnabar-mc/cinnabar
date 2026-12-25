@@ -494,9 +494,11 @@ fn vanilla_form_button_images_resolve() {
     let engine = presentation.engine.as_ref().unwrap();
     let remote = engine.textures.remote.clone();
     render(&mut presentation, &runtime, [1280, 720], 1.0);
-    test_time::wait_until(std::time::Duration::from_secs(5), || {
-        remote.state(&url) != ui_engine::sources::RemoteImage::Loading
-    });
+    test_time::eventually_within(
+        std::time::Duration::from_secs(5),
+        "the button image download to finish",
+        || remote.state(&url) != ui_engine::sources::RemoteImage::Loading,
+    );
     render(&mut presentation, &runtime, [1280, 720], 1.0);
     let (drawn, missing) = presentation.engine.as_ref().unwrap().drawn_sprites();
     eprintln!("drawn {drawn:?}, unresolved {missing:?}");
@@ -529,7 +531,6 @@ fn large_server_pack_images_draw_at_full_resolution() {
         .unwrap();
     presentation.set_server_ui_pack(&ServerUiPack {
         item_glint: None,
-        splashes: Arc::default(),
         screen_settings: None,
         builtin_screen_catalog: None,
         ui_layers: Vec::new(),
@@ -596,176 +597,6 @@ fn training_labels_keep_practice_before_the_ellipsis() {
         !texts.iter().any(|text| text.contains("PRACTIC...")),
         "{texts:?}"
     );
-}
-
-// Writes PNG snapshots of pack forms for visual inspection (local only).
-#[test]
-fn snapshot_pack_forms() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let Some(mut presentation) = engine_presentation() else {
-        eprintln!("skipping: UI carrier absent");
-        eprintln!(
-            "skipping snapshot_pack_forms: fixture unavailable; requires installed local carriers (make assets) and CINNABAR_NAV_TITLE"
-        );
-        return;
-    };
-    if let Some(pack) = env_pack() {
-        presentation.set_server_ui_pack(&pack);
-    }
-    let training: Vec<String> = ["BRIDGING", "CLUTCH", "WALL RUN", "AIMING", "BOT DUEL"]
-        .iter()
-        .map(|name| entry(name))
-        .collect();
-    let ffa: Vec<String> = ["SUMO", "MACE", "BUILD", "SKYWARS"]
-        .iter()
-        .map(|name| entry(name))
-        .collect();
-    let boxes: Vec<String> = (0..90).map(|index| format!("Item {index}")).collect();
-    let forms: [(&str, &str, &[String]); 3] = [
-        ("training", "Training", &training),
-        ("ffa", "Free For All§zfp0;", &ffa),
-        ("boxes", "@mineville/boxes:Spirit Bundle", &boxes),
-    ];
-    let navigator: Vec<String> = [
-        "Lobby", "Factions", "Skyblock", "KitPvP", "Practice", "Events",
-    ]
-    .iter()
-    .map(|name| format!("§l{name}\n§r§7Click to join"))
-    .collect();
-    let navigator_title =
-        std::env::var("CINNABAR_NAV_TITLE").unwrap_or_else(|_| "Navigator".to_owned());
-    let icons = [
-        "compass",
-        "diamond",
-        "apple_golden",
-        "blaze_powder",
-        "paper",
-        "book_normal",
-    ];
-    for (name, title, buttons) in
-        forms
-            .into_iter()
-            .chain([("navigator", navigator_title.as_str(), navigator.as_slice())])
-    {
-        let labels: Vec<&str> = buttons.iter().map(String::as_str).collect();
-        let runtime = if name == "navigator" {
-            let images = icons
-                .iter()
-                .map(|icon| {
-                    Some(protocol::FormButtonImage::Path(
-                        format!("textures/items/{icon}").into(),
-                    ))
-                })
-                .collect();
-            image_form(&mut player_runtime, title, &labels, images)
-        } else {
-            action_form(&mut player_runtime, title, &labels)
-        };
-        let dpi = DpiScale::new(1.0).unwrap();
-        for _ in 0..2 {
-            presentation
-                .build(&player_runtime, &runtime, 0, [1280, 720], dpi)
-                .unwrap();
-        }
-        let input = presentation
-            .build(&player_runtime, &runtime, 0, [1280, 720], dpi)
-            .unwrap();
-        super::snapshot::write(&input, name);
-        // The same form with its second button hovered.
-        let identity = runtime.server_forms().active().unwrap().identity;
-        let hovered = presentation.form_engine_frame(identity).and_then(|frame| {
-            let mut buttons = frame
-                .hits
-                .iter()
-                .filter(|hit| hit.kind == json_ui::HitKind::Button);
-            buttons
-                .clone()
-                .nth(1)
-                .or(buttons.next_back())
-                .map(|hit| hit.key.clone())
-        });
-        let mut runtime = runtime;
-        runtime.server_forms_mut().engine_mut().view.hovered = hovered;
-        let input = presentation
-            .build(&player_runtime, &runtime, 0, [1280, 720], dpi)
-            .unwrap();
-        super::snapshot::write(&input, &format!("{name}-hover"));
-    }
-}
-
-// Writes a snapshot of a pack's 2x2 image grid with a featured card (local only).
-#[test]
-fn snapshot_pack_image_grid() {
-    let mut player_runtime = player_state::PlayerState::new(1);
-
-    let Some(mut presentation) = engine_presentation() else {
-        eprintln!("skipping: UI carrier absent");
-        eprintln!(
-            "skipping snapshot_pack_image_grid: fixture unavailable; requires installed UI carrier (make assets) and CINNABAR_FORM_PACK_DIR"
-        );
-        return;
-    };
-    let Some(pack) = env_pack() else {
-        eprintln!(
-            "skipping snapshot_pack_image_grid: fixture unavailable; requires installed UI carrier (make assets) and CINNABAR_FORM_PACK_DIR"
-        );
-        return;
-    };
-    presentation.set_server_ui_pack(&pack);
-    let modes = ["mace", "skywars", "crystalpvp", "sumo", "build", "mace"];
-    let labels: Vec<String> = modes
-        .iter()
-        .enumerate()
-        .map(|(index, mode)| {
-            let flags = if index == 0 {
-                "§f§e§a§x§p§i§r§s§h"
-            } else {
-                ""
-            };
-            format!(
-                "{flags}§e{}\n§a 19\n§7- - - - - - -",
-                mode.to_ascii_uppercase()
-            )
-        })
-        .collect();
-    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-    let images = modes
-        .iter()
-        .map(|mode| {
-            Some(protocol::FormButtonImage::Path(
-                format!("textures/ui/zeqa/icons/gm/{mode}").into(),
-            ))
-        })
-        .collect();
-    let runtime = image_form(&mut player_runtime, "Free For All§zfp0;", &labels, images);
-    let dpi = DpiScale::new(2.0).unwrap();
-    for _ in 0..2 {
-        presentation
-            .build(&player_runtime, &runtime, 0, [1280, 1440], dpi)
-            .unwrap();
-    }
-    let input = presentation
-        .build(&player_runtime, &runtime, 0, [1280, 1440], dpi)
-        .unwrap();
-    super::snapshot::write(&input, "image-grid");
-    let identity = runtime.server_forms().active().unwrap().identity;
-    let hovered = presentation.form_engine_frame(identity).and_then(|frame| {
-        frame
-            .hits
-            .iter()
-            .filter(|hit| hit.kind == json_ui::HitKind::Button)
-            .nth(3)
-            .map(|hit| hit.key.clone())
-    });
-    let mut runtime = runtime;
-    runtime.server_forms_mut().engine_mut().view.hovered = hovered;
-    let input = presentation
-        .build(&player_runtime, &runtime, 0, [1280, 1440], dpi)
-        .unwrap();
-    super::snapshot::write(&input, "image-grid-hover");
-    let (drawn, missing) = presentation.engine.as_ref().unwrap().drawn_sprites();
-    eprintln!("drawn {drawn:?}, unresolved {missing:?}");
 }
 
 /// The start screen shows no unresolved `$variable`, raw key or demo control.

@@ -14,7 +14,8 @@ pub(crate) use physical::{
 };
 
 use client_shell::ui_resources::UiRuntimeResource;
-use {crate::runtime::world::ClientWorld, client_state::RuntimeSettings};
+use client_state::RuntimeSettings;
+use session_world::ClientWorld;
 
 /// Physical controls already consumed before gameplay reads this frame's ordered events.
 #[derive(Resource, Default)]

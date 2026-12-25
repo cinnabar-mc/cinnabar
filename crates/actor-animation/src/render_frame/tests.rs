@@ -23,7 +23,7 @@ impl AnimatedActors for Snapshots<'_> {
 }
 
 /// Draws a one-clip rig's layer on a second geometry, whose copy of the clip reads keyframe 1.
-pub(super) fn add_layer_geometry(
+pub(crate) fn add_layer_geometry(
     mut compiled: assets::CompiledEntityAssets,
 ) -> assets::CompiledEntityAssets {
     let mut geometry = compiled.geometries[0].clone();

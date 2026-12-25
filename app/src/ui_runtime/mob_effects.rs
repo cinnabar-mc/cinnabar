@@ -28,8 +28,8 @@ use ui::UiPoint;
 
 use super::interaction::input_capture::ordered_pointer_presses;
 use super::interaction::{chat_modifiers, command_macros};
-use crate::runtime::world::ClientWorld;
 use client_state::PlayerRuntime;
+use session_world::ClientWorld;
 
 #[derive(SystemParam)]
 pub(crate) struct MobEffectInput<'w, 's> {
