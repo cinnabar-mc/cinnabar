@@ -6,8 +6,6 @@
 mod scene_policy;
 pub mod tooltip;
 
-pub(crate) mod masks;
-
 use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
@@ -105,7 +103,7 @@ pub struct FormEngine {
 pub enum ImageUpdate {
     /// No image readiness or dimensions changed.
     None,
-    /// Artwork or masks settled without changing layout inputs.
+    /// Artwork settled without changing layout inputs.
     Readiness,
     /// Image dimensions or source metadata changed, including during the previous paint.
     Metadata,
@@ -269,7 +267,7 @@ impl FormEngine {
     }
 
     /// Everything paints resolve textures from, as a value that changes whenever any of it does:
-    /// residency, finished decodes, original sheets, outlines and the installed atlas.
+    /// residency, finished decodes, original sheets and the installed atlas.
     pub fn texture_stamp(&self) -> TextureStamp {
         TextureStamp(self.textures.revision(&self.textures.lock()))
     }
@@ -497,7 +495,6 @@ impl ScreenArt<'_> {
 /// Turns draw nodes into retained UI nodes, opening a clip group per clip change to keep
 /// order; custom renderers draw through it.
 pub struct Canvas<'a> {
-    prepared: masks::PreparedRasters,
     edit: Option<host_edit::Target<'a>>,
     textures: Textures<'a>,
     solid_page: u16,

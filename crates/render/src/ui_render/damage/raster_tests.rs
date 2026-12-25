@@ -10,8 +10,6 @@ mod shared_draw_tests;
 use super::*;
 use fixture::{Raster, SIDE, buffer, target};
 
-#[path = "outline_raster.rs"]
-mod outline_raster;
 use render_model::{UiRenderBatch, UiTextureCatalog, UiTexturePage};
 
 impl Raster {
