@@ -1,5 +1,6 @@
 """Check artifact reuse, changed-input invalidation, and bounded cache retention."""
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -311,6 +312,13 @@ class RetentionTests(unittest.TestCase):
         cache.prune(self.env)
         self.deleted.assert_not_called()
 
+    def test_saved_entry_near_its_budget_warns(self):
+        for size, warnings in ((26, 0), (27, 1)):
+            self.entries[1]["size_in_bytes"] = size
+            with self.subTest(size=size), contextlib.redirect_stdout(io.StringIO()) as output:
+                cache.prune(self.env)
+            self.assertEqual(output.getvalue().count("::warning"), warnings)
+
     def test_valid_replacement_retires_only_older_entries(self):
         """Validated saves preserve concurrent newer writes and unrelated buckets."""
         self.entries.extend([
@@ -345,6 +353,25 @@ class BudgetTests(unittest.TestCase):
         budgets = json.loads(cache.BUDGETS.read_text())
         self.assertTrue(all(bucket.endswith("-ci-") for bucket in budgets["cache"]))
         self.assertTrue(all(bucket.endswith(("-release-", "-ci-")) for bucket in budgets["artifact"]))
+
+    def test_caches_near_their_budget_are_reported(self):
+        """Without a warning, the first sign of a full budget is a save that fails."""
+        for size, warns in ((0, False), (899, False), (900, True), (1000, True), (1001, False)):
+            with self.subTest(size=size), contextlib.redirect_stdout(io.StringIO()) as output:
+                cache.report_usage("linux", size, 1000)
+            self.assertEqual("::warning title=Cache budget::linux uses" in output.getvalue(), warns)
+
+    def test_ci_lanes_outlive_release_lanes(self):
+        """`preflight-ci` and the other small CI lanes used to expire with the release caches."""
+        action = MODULE.with_name("action.yml").read_text()
+        [suffix, days, otherwise] = re.search(
+            r"^        retention-days: \$\{\{ endsWith\(inputs\.lane, '(.+)'\) && (\d+) \|\| (\d+) \}\}$",
+            action, re.MULTILINE).groups()
+        self.assertEqual((days, otherwise), ("7", "3"))
+        workflows = "".join(path.read_text() for path in (MODULE.parents[2] / "workflows").glob("*.yml"))
+        lanes = {"ci", *re.findall(r"^ +(?:- )?lane: ([\w-]+)$", workflows, re.MULTILINE)}
+        self.assertLessEqual({"preflight-ci", "go-fixtures-ci", "perf-ci", "release"}, lanes)
+        self.assertEqual({lane for lane in lanes if not lane.endswith(suffix)}, {"release"})
 
     def test_unbudgeted_buckets_cannot_be_saved(self):
         with self.assertRaisesRegex(cache.BudgetError, "has no cache budget"):
@@ -725,6 +752,20 @@ class ArtifactRetentionTests(unittest.TestCase):
                 names.append(dict(line.split("=", 1) for line in output.read_text().splitlines())["name"])
             self.assertNotEqual(*names)
             self.assertTrue(all((Path(temporary) / f"{name}.tar.gz").is_file() for name in names))
+
+    def test_archive_near_its_budget_warns_and_is_still_published(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "output"
+            env = {"RUNNER_TEMP": temporary, "CACHE_PREFIX": "linux-ci-compiler-", "CACHE_BUCKET": "linux-ci-",
+                   "CACHE_PATHS": "source", "GITHUB_OUTPUT": str(output)}
+            def pack(paths, archive, live=None, pinned=None):
+                """Write a fixture archive at exactly 90% of the allocation."""
+                archive.write_bytes(b"x" * 27)
+            with patch.object(cache, "pack", side_effect=pack), patch.object(cache, "budget", return_value=30), \
+                    contextlib.redirect_stdout(io.StringIO()) as log:
+                cache.pack_artifact(env)
+            self.assertIn("::warning title=Cache budget::", log.getvalue())
+            self.assertIn("archive=", output.read_text())
 
     def test_oversized_archive_is_rejected_before_publication(self):
         """A compressed candidate over budget cannot replace an existing valid archive."""
