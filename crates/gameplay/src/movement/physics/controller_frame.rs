@@ -175,6 +175,7 @@ impl ControllerFrame {
             Err(_) if input.immobile => {
                 *modes = previous_modes;
                 super::super::locomotion::ModeChoice {
+                    can_auto_jump: false,
                     mode: modes.mode(),
                     travel_mode: None,
                     sneaking: self.requested_sneak || self.forced_sneak,

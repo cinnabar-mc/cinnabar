@@ -1,4 +1,5 @@
-//! Automatic ledge jumps use the same physics and permissions as a jump button press.
+//! Ledge jumps follow ordinary walking physics without synthesizing a button press.
+use super::super::{LocomotionState, PhysicsFrameInput, encoding::input_flags};
 use super::*;
 use sim::PlayerState;
 
@@ -47,75 +48,176 @@ fn touch_auto_jump_anticipates_glancing_and_corner_approaches() {
     }
 }
 
-#[test]
-fn touch_auto_jump_matches_a_manual_jump_under_a_low_ceiling_and_obeys_jump_permission() {
-    let ledge = Terrain(vec![
+/// Walk straight ahead on the touch stick, facing positive Z.
+fn touch_frame() -> PhysicsFrameInput {
+    PhysicsFrameInput {
+        yaw: 0.0,
+        input_mode: PlayerInputMode::Touch,
+        touch_steering: true,
+        touch_auto_jump: true,
+        ..speed_frame(Default::default())
+    }
+}
+
+/// A ledge with a ceiling three blocks above the starting floor.
+fn ledge(distance: f64, height: f64) -> Terrain {
+    Terrain(vec![
         Aabb::new(Vec3::new(-8.0, 0.0, -8.0), Vec3::new(8.0, 1.0, 32.0)),
-        Aabb::new(Vec3::new(-8.0, 1.0, 1.0), Vec3::new(8.0, 2.0, 32.0)),
-        // Two blocks of standing room above the ledge.
+        Aabb::new(
+            Vec3::new(-8.0, 1.0, distance),
+            Vec3::new(8.0, 1.0 + height, 32.0),
+        ),
         Aabb::new(Vec3::new(-8.0, 4.0, -8.0), Vec3::new(8.0, 5.0, 32.0)),
-    ]);
-    let mut touch = speed_frame(Default::default());
-    touch.yaw = 0.0;
-    touch.input_mode = PlayerInputMode::Touch;
-    touch.touch_steering = true;
-    touch.touch_auto_jump = true;
+    ])
+}
 
-    let climbs = |mut frame: super::super::PhysicsFrameInput, manual: bool| {
-        let (mut physics, mut ticker) = walked_physics(0);
-        let mut locals = super::super::LocomotionState::default();
-        let mut effects = Default::default();
-        let mut speed = Default::default();
-        let mut jumps = 0;
-        for tick in 0..25 {
-            frame.jump.held = manual && tick == 10;
-            frame.jump.pressed = frame.jump.held;
-            frame.jump.released = manual && tick == 11;
-            assert!(
-                locals.advance(
-                    frame.clone(),
-                    &mut physics,
-                    &mut ticker,
-                    &mut effects,
-                    &mut speed,
-                    &ledge
-                ),
-                "tick {tick}: {:?}",
-                ticker.pending_authority_fault()
-            );
-            let sample = physics.sample_at(ticker.completed_tick()).unwrap();
-            if sample.processed.jump_initiated {
-                jumps += 1;
-                assert!(sample.jumping);
-            }
-            frame.now += frame.delta;
+/// A successful climb must take exactly one jump and finish standing on the ledge.
+fn climbs(world: &impl CollisionWorld, mut frame: PhysicsFrameInput, manual: bool) -> bool {
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = LocomotionState::default();
+    let mut effects = Default::default();
+    let mut speed = Default::default();
+    let mut jumps = 0;
+    // Allow time to land even at item-use speed.
+    for tick in 0..30 {
+        frame.jump.held = manual && tick == 10;
+        frame.jump.pressed = frame.jump.held;
+        frame.jump.released = manual && tick == 11;
+        assert!(
+            locals.advance(
+                frame.clone(),
+                &mut physics,
+                &mut ticker,
+                &mut effects,
+                &mut speed,
+                world
+            ),
+            "tick {tick}: {:?}",
+            ticker.pending_authority_fault()
+        );
+        let sample = physics.sample_at(ticker.completed_tick()).unwrap();
+        if sample.processed.jump_initiated {
+            jumps += 1;
+            assert!(sample.jumping);
         }
-        let state = physics.state().unwrap();
-        let climbed = state.on_ground && state.position.y > 1.9 && state.position.z > 1.0;
-        assert_eq!(jumps, usize::from(climbed), "{state:?}");
-        climbed
-    };
+        frame.now += frame.delta;
+    }
+    let state = physics.state().unwrap();
+    let climbed = state.on_ground && state.position.y > 1.9;
+    assert_eq!(jumps, usize::from(climbed), "{state:?}");
+    climbed
+}
 
-    assert!(climbs(touch.clone(), false));
-    let mut disabled = touch.clone();
+#[test]
+fn touch_auto_jump_respects_permissions_and_input_ownership() {
+    let world = ledge(1.0, 1.0);
+    let mut disabled = touch_frame();
     disabled.touch_auto_jump = false;
-    assert!(!climbs(disabled.clone(), false));
-    assert!(climbs(disabled, true));
+    assert!(!climbs(&world, disabled.clone(), false));
+    assert!(climbs(&world, disabled, true));
 
-    let mut locked = touch.clone();
+    let mut locked = touch_frame();
     locked.facts.input_locks =
         protocol::ClientInputLocks::from_bits(protocol::ClientInputLock::Jump as u32);
-    assert!(!climbs(locked, false));
-    let mut crouching = touch.clone();
+    assert!(!climbs(&world, locked, false));
+    let mut crouching = touch_frame();
     crouching.sneak.held = true;
-    assert!(!climbs(crouching, false));
-    for mode in [PlayerInputMode::Mouse, PlayerInputMode::GamePad] {
-        let mut physical = touch.clone();
-        physical.input_mode = mode;
-        assert!(!climbs(physical, false));
+    assert!(!climbs(&world, crouching, false));
+    for frame in [
+        PhysicsFrameInput {
+            input_mode: PlayerInputMode::Mouse,
+            ..touch_frame()
+        },
+        PhysicsFrameInput {
+            input_mode: PlayerInputMode::GamePad,
+            ..touch_frame()
+        },
+        PhysicsFrameInput {
+            touch_steering: false,
+            ..touch_frame()
+        },
+        PhysicsFrameInput {
+            resolved_movement: true,
+            ..touch_frame()
+        },
+        PhysicsFrameInput {
+            movement_override: true,
+            ..touch_frame()
+        },
+        PhysicsFrameInput {
+            input_authority_released: true,
+            ..touch_frame()
+        },
+    ] {
+        assert!(!climbs(&world, frame, false));
     }
-    touch.touch_steering = false;
-    assert!(!climbs(touch, false));
+}
+
+#[test]
+fn touch_auto_jump_matches_manual_reach_and_adjusts_to_item_use() {
+    // The same ledge approached from a path or soul sand, or topped with a trapdoor.
+    for height in [1.0, 1.0625, 1.125, 1.1875] {
+        let world = ledge(1.0, height);
+        assert!(climbs(&world, touch_frame(), false), "{height}");
+        let mut manual = touch_frame();
+        manual.touch_auto_jump = false;
+        assert!(climbs(&world, manual, true), "{height}");
+    }
+    let mut slow = touch_frame();
+    slow.item_use_modifier = Some(0.35);
+    assert!(climbs(&ledge(0.6, 1.0), slow, false));
+}
+
+#[test]
+fn touch_auto_jump_does_not_arm_flight_even_after_replay() {
+    let world = ledge(1.0, 1.0);
+    let mut frame = touch_frame();
+    frame.facts.can_fly = true;
+    frame.facts.flight = client_world::game_mode_capabilities::FlightAuthority::Mutable(false);
+    frame.facts.creative_flight = true;
+    let (mut physics, mut ticker) = walked_physics(0);
+    let mut locals = LocomotionState::default();
+    let mut effects = Default::default();
+    let mut speed = Default::default();
+    let mut takeoff = None;
+    for _ in 0..10 {
+        // Tap jump once after one intervening tick with no jump.
+        let tick = ticker.completed_tick() + 1;
+        frame.jump.held = takeoff.is_some_and(|jump| tick == jump + 2);
+        frame.jump.pressed = frame.jump.held;
+        frame.jump.released = takeoff.is_some_and(|jump| tick == jump + 3);
+        assert!(locals.advance(
+            frame.clone(),
+            &mut physics,
+            &mut ticker,
+            &mut effects,
+            &mut speed,
+            &world
+        ));
+        let sample = physics.sample_at(ticker.completed_tick()).unwrap();
+        if sample.processed.jump_initiated {
+            assert!(takeoff.replace(sample.tick).is_none());
+        }
+        frame.now += frame.delta;
+    }
+    let jump = takeoff.unwrap();
+    let check = |physics: &LocalPhysicsController| {
+        let flags = |tick| input_flags(physics.sample_at(tick).unwrap(), Default::default()).bits();
+        let jumped =
+            PlayerInputFlags::JUMPING | PlayerInputFlags::WANT_UP | PlayerInputFlags::START_JUMPING;
+        let button = PlayerInputFlags::JUMP_DOWN
+            | PlayerInputFlags::JUMP_PRESSED_RAW
+            | PlayerInputFlags::JUMP_CURRENT_RAW
+            | PlayerInputFlags::JUMP_RELEASED_RAW;
+        assert_eq!(flags(jump) & (jumped | button).bits(), jumped.bits());
+        assert_eq!(flags(jump + 1) & button.bits(), 0);
+        assert_ne!(flags(jump + 2) & PlayerInputFlags::JUMP_DOWN.bits(), 0);
+        assert_eq!(flags(jump + 2) & PlayerInputFlags::START_FLYING.bits(), 0);
+        assert!(physics.mode().is_walking());
+    };
+    check(&physics);
+    reconcile_timeline_rewind(&mut ticker, &mut physics, jump - 1, &world).unwrap();
+    check(&physics);
 }
 
 #[test]
@@ -132,12 +234,16 @@ fn touch_auto_jump_needs_a_grounded_player_walking_into_a_reachable_ledge() {
         (vec![step(1.0)], true),
         (vec![], false),
         (vec![step(0.5)], false),
+        (vec![step(1.25)], true),
         (vec![step(1.5)], false),
         (vec![step(2.0)], false),
         (vec![step(1.0), ceiling], false),
     ] {
         assert_eq!(state.approaching_ledge(&forward, &Terrain(solids)), jump);
     }
+    let low_roof = Aabb::new(Vec3::new(-1.0, 2.9, -1.0), Vec3::new(1.0, 3.9, 2.0));
+    assert!(state.approaching_ledge(&forward, &Terrain(vec![low_roof, step(1.0625)])));
+    assert!(!state.approaching_ledge(&forward, &Terrain(vec![step(1.1875), low_roof])));
     let ledge = Terrain(vec![step(1.0)]);
     assert!(!state.approaching_ledge(&MovementInput::default(), &ledge));
     assert!(!state.approaching_ledge(
@@ -149,4 +255,58 @@ fn touch_auto_jump_needs_a_grounded_player_walking_into_a_reachable_ledge() {
     ));
     state.on_ground = false;
     assert!(!state.approaching_ledge(&forward, &ledge));
+}
+
+#[test]
+fn touch_auto_jump_leaves_special_surfaces_to_their_own_controls() {
+    use sim::{BlockPhysicsFlags as Flags, SurfaceResponse};
+
+    struct Surface(Terrain, Flags, SurfaceResponse);
+    impl CollisionWorld for Surface {
+        fn collision_boxes(
+            &self,
+            query: Aabb,
+        ) -> Result<CollisionQuery<Vec<Aabb>>, WorldQueryError> {
+            self.0.collision_boxes(query)
+        }
+
+        fn block_physics(
+            &self,
+            block: [i32; 3],
+        ) -> Result<sim::BlockPhysicsSample, WorldQueryError> {
+            let mut sample = self.0.block_physics(block)?;
+            match block[1] {
+                0 => sample.layers[0].surface_response = self.2,
+                1 => sample.layers[0].flags = self.1,
+                _ => {}
+            }
+            Ok(sample)
+        }
+    }
+
+    // Start in range on the first tick. Put the feet just inside the cell so rounding
+    // the network position cannot put the player's feet in the floor.
+    for (flags, surface) in [
+        (Flags::CLIMBABLE, SurfaceResponse::None),
+        (Flags::SCAFFOLDING, SurfaceResponse::None),
+        (Flags::COBWEB, SurfaceResponse::None),
+        (Flags::default(), SurfaceResponse::Honey),
+    ] {
+        let world = Surface(ledge(0.6, 1.0), flags, surface);
+        let (mut physics, mut ticker) = walked_physics(0);
+        let height = sim::PLAYER_NETWORK_OFFSET + 1.001;
+        physics.reanchor_network_position([0.0, height, 0.0], ticker.completed_tick(), true);
+        assert!(LocomotionState::default().advance(
+            touch_frame(),
+            &mut physics,
+            &mut ticker,
+            &mut Default::default(),
+            &mut Default::default(),
+            &world
+        ));
+        assert!(
+            !physics.sample_at(ticker.completed_tick()).unwrap().jumping,
+            "{flags:?}, {surface:?}"
+        );
+    }
 }

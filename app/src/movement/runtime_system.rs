@@ -188,6 +188,7 @@ pub(crate) fn advance_local_physics(
         frame.sneak = Default::default();
         frame.fly_up_slow = Default::default();
         frame.fly_down_slow = Default::default();
+        frame.touch_auto_jump = false;
         frame.always_sprint = false;
         frame.toggle_sprint = false;
         frame.toggle_sneak = false;

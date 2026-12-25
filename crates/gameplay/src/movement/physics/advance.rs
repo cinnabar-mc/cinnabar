@@ -69,13 +69,6 @@ impl LocalPhysicsController {
         }
         movement_speed.adopt_server_sprinting(Some(self.modes.sprinting()));
         let sneak_request = input.sneaking;
-        let auto_jump = context.touch_auto_jump
-            && !physical_jump_held
-            && !sneak_request
-            && !input.immobile
-            && !context.mode_intent.spectator
-            && !context.mode_intent.no_clip
-            && context.mode_intent.ride.is_none();
         input.sneak_control = Some(sneak_request);
         input.descent_request = Some(input_requests::descent_request(
             context.input_mode,
@@ -139,6 +132,11 @@ impl LocalPhysicsController {
                 &mut tick_input,
                 self.posture.live_climber,
             );
+            // Bedrock auto-jump semantics treat a held jump as a fresh request
+            // once the player is grounded again. Keep the edge of a press made in
+            // an earlier render frame and still held, but never inject the
+            // repeated edge while airborne or during the jump-delay window.
+            input.jumping = physical_jump_held || self.jump.jump_pulse_pending;
             // A Normal-mode MovePlayer ease steps before travel; rendering eases from the
             // position this tick started at.
             let mut movement_lerp = self.easing.movement_lerp;
@@ -156,19 +154,14 @@ impl LocalPhysicsController {
                 self.easing.movement_lerp = lerp.step(state, &mut self.easing.network_height);
                 entry
             });
-            let mut jump_pulse = self.jump.jump_pulse_pending
-                || (auto_jump
-                    && input_requests::walking_on_land(self.modes.mode(), &self.last_environment)
-                    && state.approaching_ledge(&input, world));
-            input.jumping = physical_jump_held || jump_pulse;
-            // Holding jump repeats its edge only after landing and clearing the jump delay.
             let grounded_before_tick = state.on_ground;
             let mut jump_repeated = !input.immobile
                 && input.jumping
                 && grounded_before_tick
                 && state.jump_delay == 0
                 && !self.jump.jump_edge_pending;
-            input.jump_pressed = self.jump.jump_edge_pending || jump_pulse || jump_repeated;
+            input.jump_pressed =
+                self.jump.jump_edge_pending || self.jump.jump_pulse_pending || jump_repeated;
             input.effects = effects.snapshot();
             self.boosts.apply(state.tick + 1, &mut input.effects);
             input.sprinting = sprint_request;
@@ -215,7 +208,7 @@ impl LocalPhysicsController {
                 liquid_attach_height: self.view.eye_offset.height(1.0),
                 liquid_contact_height: input.liquid_contact_height,
                 jump_edge: self.jump.jump_edge_pending,
-                jump_down: context.input.jump_down() || jump_pulse,
+                jump_down: context.input.jump_down() || self.jump.jump_pulse_pending,
                 spinning: state.spins_through(&input),
             };
             match self.modes.select(context.mode_intent, observed, world) {
@@ -228,6 +221,18 @@ impl LocalPhysicsController {
                     input.glide_ascent = choice.glide_ascent;
                     input.sneaking = choice.sneaking;
                     forced_sneak = choice.forced_sneak;
+                    // Keep the button state used by flight and raw input independent of ledge jumps.
+                    if context.touch_auto_jump
+                        && choice.can_auto_jump
+                        && !input.jumping
+                        && !input.immobile
+                        && !input.skip_travel
+                        && state.approaching_ledge(&input, world)
+                    {
+                        input.jumping = true;
+                        input.jump_pressed = true;
+                        jump_repeated = true;
+                    }
                     flight_request = choice.flight_request;
                     if flight_request.is_some() {
                         before_flight_action = Some(state.clone());
@@ -331,7 +336,6 @@ impl LocalPhysicsController {
                 jump_repeated = false;
                 self.jump.jump_edge_pending = false;
                 self.jump.jump_pulse_pending = false;
-                jump_pulse = false;
                 let mut held_input = held.tick_input(&input);
                 predicted = self.retained.history.predict_retiring(
                     state,
@@ -452,8 +456,8 @@ impl LocalPhysicsController {
                         processed.jump_arc_active = false;
                     }
                     self.jump.processed_jump_arc_active = processed.jump_arc_active;
-                    tick_input.jump.held |= jump_pulse;
-                    tick_input.jump.pressed |= jump_pulse;
+                    tick_input.jump.held |= self.jump.jump_pulse_pending;
+                    tick_input.jump.pressed |= self.jump.jump_pulse_pending;
                     tick_input.jump.released |= self.jump.jump_pulse_held && !tick_input.jump.held;
                     frame.samples.push(PhysicsMovementSample {
                         tick: state.tick,
@@ -537,7 +541,7 @@ impl LocalPhysicsController {
                         self.riptide_pending = None;
                     }
                     self.input_edges = Default::default();
-                    self.jump.jump_pulse_held = jump_pulse;
+                    self.jump.jump_pulse_held = self.jump.jump_pulse_pending;
                     self.jump.jump_pulse_pending = false;
                     input = live_input.unwrap_or(input);
                     input.jump_pressed = false;

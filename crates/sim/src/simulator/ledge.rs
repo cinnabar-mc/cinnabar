@@ -1,48 +1,67 @@
 //! Detect a ledge along the player's intended path before horizontal collision stops them.
 
-use super::{MovementInput, PlayerState, STEP_HEIGHT, apply_relative_movement};
-use crate::{Aabb, CollisionWorld, Vec3, aabb::FACE_CONTACT_TOLERANCE};
+use super::{
+    DEFAULT_JUMP_HEIGHT, MovementInput, NORMAL_GRAVITY, NORMAL_GRAVITY_MULTIPLIER, PlayerState,
+    STEP_HEIGHT, apply_relative_movement, inside,
+};
+use crate::{Aabb, CollisionWorld, PLAYER_HEIGHT, Vec3, aabb::FACE_CONTACT_TOLERANCE};
 use std::ops::ControlFlow;
 
+/// Peak rise of a normal ground jump, before effects or surface modifiers.
+const JUMP_RISE: f64 = {
+    let mut rise = 0.0;
+    let mut speed = DEFAULT_JUMP_HEIGHT;
+    while speed > 0.0 {
+        rise += speed;
+        speed = (speed - NORMAL_GRAVITY) * NORMAL_GRAVITY_MULTIPLIER;
+    }
+    rise
+};
+
 impl PlayerState {
-    /// A grounded player can jump onto a ledge too tall to step over if there is room
-    /// to stand one block higher. The ceiling may still clip the top of the jump.
+    /// Look for a ledge above step height with room to stand on its actual top.
+    /// A low ceiling can clip the jump arc without preventing the landing.
     pub fn approaching_ledge(&self, input: &MovementInput, world: &impl CollisionWorld) -> bool {
-        if !self.on_ground || self.jump_delay != 0 {
+        if !self.on_ground
+            || self.jump_delay != 0
+            || self
+                .stuck
+                .and_then(|contact| inside::stuck_multiplier(contact, input))
+                .is_some()
+        {
             return false;
         }
-        // A few ticks of lead at walking speed, scaled down for short stick deflections.
+        // A few ticks of lead at walking speed, reduced for slow movement such as item use.
+        let [strafe, forward] = input.processed_controls().move_vector;
         let mut travel = Vec3::ZERO;
-        apply_relative_movement(
-            &mut travel,
-            input.strafe,
-            input.forward,
-            input.yaw_degrees,
-            0.45,
-        );
+        apply_relative_movement(&mut travel, strafe, forward, input.yaw_degrees, 0.45);
         if travel == Vec3::ZERO {
             return false;
         }
-        let body = Aabb::player_at(self.position);
-        let path = body.swept(travel);
-        let headroom = path.translated(Vec3::new(0.0, 1.0, 0.0));
-        let mut ledge = false;
-        let query = Aabb::new(path.min, headroom.max);
-        let result = world.visit_colliders(query, &mut |solid| {
-            if !crosses_footprint(body, travel, solid) {
+        let body = self.collision_box(PLAYER_HEIGHT);
+        let feet = body.min.y;
+        let tolerance = f64::from(FACE_CONTACT_TOLERANCE);
+        let mut landing = feet;
+        let mut ceiling = f64::INFINITY;
+        let path = body.swept(Vec3::new(travel.x, JUMP_RISE, travel.z));
+        let result = world.visit_colliders(path, &mut |solid| {
+            if solid.max.y <= feet || !crosses_footprint(body, travel, solid) {
                 return ControlFlow::Continue(());
             }
-            // A grounded network position may be a fraction below the landing face.
-            if solid.intersects(headroom)
-                && solid.max.y - headroom.min.y > f64::from(FACE_CONTACT_TOLERANCE)
-            {
-                ledge = false;
+            if solid.max.y <= feet + JUMP_RISE + tolerance {
+                landing = landing.max(solid.max.y);
+            } else {
+                ceiling = ceiling.min(solid.min.y);
+            }
+            // More solids can only narrow the gap.
+            if ceiling + tolerance < landing + PLAYER_HEIGHT {
                 return ControlFlow::Break(());
             }
-            ledge |= solid.intersects(path) && solid.max.y - self.position.y > STEP_HEIGHT;
             ControlFlow::Continue(())
         });
-        result.is_ok() && ledge
+        result.is_ok()
+            && landing > feet + STEP_HEIGHT
+            && ceiling + tolerance >= landing + PLAYER_HEIGHT
     }
 }
 

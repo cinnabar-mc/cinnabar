@@ -586,6 +586,8 @@ impl LocomotionState {
                 PhysicsSampleContext {
                     touch_auto_jump: frame.touch_auto_jump
                         && frame.touch_steering
+                        && !frame.resolved_movement
+                        && !movement_override
                         && active
                         && !frame.input_authority_released
                         && input_mode == protocol::PlayerInputMode::Touch,
