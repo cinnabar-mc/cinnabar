@@ -275,6 +275,8 @@ pub struct ActionSnapshot {
     pub analogue_movement: [f32; 2],
     /// Digital direction buttons, independent of analogue axes and opposing-key cancellation.
     pub movement_buttons: MovementButtons,
+    /// A stick or D-pad finger that moved the player is still down, even back in the dead zone.
+    pub touch_steering: bool,
     pub look_delta: [f32; 2],
     pub input_mode: InputMode,
     pub phases: [ActionPhase; Action::COUNT],

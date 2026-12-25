@@ -37,18 +37,11 @@ impl BedScreen {
             hovered,
             pressed: None,
         };
-        let mut canvas = Canvas::new(
-            &mut *frame.nodes,
-            &mut *frame.next,
-            &mut *frame.layouts,
-            frame.font,
-            frame.metrics,
-            frame.solid_page,
-            None,
-        );
-        canvas.bundle = theme::Bundle::Gameplay;
-        let hits = bedtime::draw(&mut canvas, &state, frame.content)?;
+        let (size, metrics) = (frame.content, frame.metrics);
         let [left, top] = [frame.safe_area.left(), frame.safe_area.top()];
+        let mut canvas = Canvas::with_metrics(frame, metrics, None);
+        canvas.bundle = theme::Bundle::Gameplay;
+        let hits = bedtime::draw(&mut canvas, &state, size)?;
         self.hits = hits
             .into_iter()
             .filter_map(|(hit, bounds)| {

@@ -130,6 +130,7 @@ impl Motion {
             raw_movement: actions.raw_movement,
             analogue_movement: actions.analogue_movement,
             movement_buttons: actions.movement_buttons,
+            touch_steering: actions.touch_steering,
             yaw,
             pitch,
             camera_orientation: [v.x as f32, v.y as f32, v.z as f32],

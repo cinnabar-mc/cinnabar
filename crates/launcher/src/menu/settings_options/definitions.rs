@@ -451,7 +451,7 @@ settings! {
         [(SettingPanel::Controller, 0)], [], None, Some("options.controller.sensitivity.name");
     SpyglassGamepadDampening => "spyglass_gamepad_dampening", slider("options.spyglassdampen", 0, 100, 50),
         [(SettingPanel::Controller, 1)], [], None, Some("options.spyglassdampen.name");
-    HudTextBackgroundOpacity => "hud_text_background_opacity", slider("options.hudTextBackgroundOpacity", 0, 100, 50),
+    HudTextBackgroundOpacity => "hud_text_background_opacity", slider("options.hudTextBackgroundOpacity", 0, 100, 60),
         [(SettingPanel::AccessibilityUi, 0)], [SettingsGroup::Accessibility], None, None;
     ChatBackgroundOpacity => "chat_background_opacity", slider("options.chatBackgroundOpacity", 0, 100, 50),
         [(SettingPanel::Chat, 1)], [SettingsGroup::Chat], None, None;
@@ -663,5 +663,9 @@ settings! {
         [(SettingPanel::VideoDisplay, 1)], [SettingsGroup::Video], None, None;
     OpenPlainInventory => "open_plain_inventory", toggle("Open Plain Inventory", false),
         [(SettingPanel::AccessibilityGameplay, 5)], [SettingsGroup::Accessibility], None, None;
+    TouchToggleSprint => "touch_toggle_sprint", toggle("Tap to toggle sprint", false),
+        [(SettingPanel::Touch, 3)], [], None, None;
+    TouchToggleSneak => "touch_toggle_sneak", toggle("Tap to toggle crouch", false),
+        [(SettingPanel::Touch, 4)], [], None, None;
 
 }

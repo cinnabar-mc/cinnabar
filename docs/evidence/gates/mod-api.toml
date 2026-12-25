@@ -89,6 +89,13 @@ closes_when = "A displayed run passes within budget and every local server answe
 
 # Mod presentation
 [[gap]]
+id = "mod-api-sound-playback"
+kind = "unverified"
+paths = ["crates/mod-host/src/gameplay.rs", "app/src/audio/systems.rs"]
+summary = "One-shot mod sounds and their interaction with built-in cues and sound handlers lack live audio acceptance."
+closes_when = "A live client plays granted sounds alongside UI cues and suppresses cancelled requests."
+
+[[gap]]
 id = "mod-api-face-coverage-rules"
 kind = "unverified"
 paths = ["crates/mod-render/src/material.rs"]
