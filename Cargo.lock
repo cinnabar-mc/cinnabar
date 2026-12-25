@@ -4074,6 +4074,7 @@ dependencies = [
  "anyhow",
  "block-transform",
  "experience-sdk",
+ "rayon",
  "serde",
  "serde_json",
  "sha2",

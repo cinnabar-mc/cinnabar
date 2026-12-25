@@ -94,9 +94,15 @@ fn link(linker: &mut Linker<State>, grants: &ModGrants) -> Result<()> {
 
 impl Program {
     /// Compiles the component, checks its imports and exports, and reports its native image size.
-    pub(super) fn new(engine: &Engine, bytes: &[u8], grants: &ModGrants) -> Result<(Self, usize)> {
-        let component =
-            execution::compile(|| Component::new(engine, bytes)).context("compile packet mod")?;
+    pub(super) fn new(
+        engine: &Engine,
+        workers: execution::CompileWorkers,
+        bytes: &[u8],
+        grants: &ModGrants,
+    ) -> Result<(Self, usize)> {
+        let component = workers
+            .compile(|| Component::new(engine, bytes))
+            .context("compile packet mod")?;
         let image = component.image_range();
         let image_bytes = image.end as usize - image.start as usize;
         let mut ordinary = if exports::has_required(engine, &component) {

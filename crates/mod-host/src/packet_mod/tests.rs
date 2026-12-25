@@ -285,7 +285,7 @@ fn untrusted_cache_artifacts_cannot_replace_the_selected_source() {
     )
     .unwrap();
     for (form, source) in programs(false) {
-        let (engine, _ticker) = execution::trusted_engine().unwrap();
+        let (engine, _ticker, _) = execution::trusted_engine().unwrap();
         let artifact = match form {
             "core" => wasmtime::Module::new(&engine, &replacement)
                 .unwrap()
