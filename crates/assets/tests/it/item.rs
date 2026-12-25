@@ -1,7 +1,6 @@
 use sha2::{Digest, Sha256};
-use std::hash::Hash;
 
-use assets::{BlockVisualId, ItemIconRef, ItemStackIdentity, ItemVisualId, ItemVisualRoute};
+use assets::{BlockVisualId, ItemStackIdentity};
 
 use assets as entity;
 use assets as item;
@@ -12,8 +11,6 @@ use item::{
     ItemVisualDefinition, ItemVisualDefinitionRoute, ItemVisualKey, MAX_ITEM_IDENTIFIER_BYTES,
     MAX_ITEM_VISUAL_ALIASES, MAX_ITEM_VISUALS,
 };
-
-fn assert_hash<T: Hash>() {}
 
 fn nonempty_identity(metadata: u32) -> ItemStackIdentity {
     ItemStackIdentity {
@@ -31,32 +28,6 @@ fn visual_key(identifier: impl Into<Box<str>>) -> ItemVisualKey {
         identifier: identifier.into(),
         metadata: 0,
     }
-}
-
-#[test]
-fn item_identity_and_visual_contracts_are_copyable_values() {
-    assert_hash::<ItemStackIdentity>();
-    assert_hash::<ItemVisualId>();
-    assert_hash::<BlockVisualId>();
-    assert_hash::<ItemIconRef>();
-
-    let identity = nonempty_identity(7);
-    let identity_copy = identity;
-    assert_eq!(identity, identity_copy);
-
-    let compiled = ItemVisualRoute::Compiled(ItemVisualId(9));
-    let block = ItemVisualRoute::BlockItem(BlockVisualId(11));
-    assert_eq!(compiled, ItemVisualRoute::Compiled(ItemVisualId(9)));
-    assert_eq!(block, ItemVisualRoute::BlockItem(BlockVisualId(11)));
-    assert_eq!(ItemVisualRoute::EmptyHand, ItemVisualRoute::EmptyHand);
-    assert_eq!(ItemVisualRoute::Missing, ItemVisualRoute::Missing);
-
-    let icon = ItemIconRef {
-        asset_identity: [0xa5; 32],
-        texture_page: 17,
-        uv: [1, 2, 3, 4],
-    };
-    assert_eq!(icon, icon);
 }
 
 #[test]

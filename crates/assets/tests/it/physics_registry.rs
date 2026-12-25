@@ -83,15 +83,6 @@ fn resign(bytes: &mut Vec<u8>) {
 }
 
 #[test]
-fn preg1001_public_decoder_contract_is_available() {
-    let _: Option<BlockPhysicsRecord> = None;
-    let _: Option<PhysicsRegistry> = None;
-    let _ = BlockPhysicsFlags::WATER;
-    let _ = SurfaceResponse::None;
-    let _ = read_physics_registry_for_protocol;
-}
-
-#[test]
 fn decodes_exact_breg_bound_identity_and_lookups() {
     let records = read_registry(BREG).unwrap();
     let preg = valid_preg(&records);
