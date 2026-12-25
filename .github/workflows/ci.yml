@@ -533,7 +533,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     # Full runs may start without a cache; on main they save the one pull requests restore.
-    timeout-minutes: ${{ needs.changes.outputs.full == 'true' && 90 || 25 }}
+    timeout-minutes: ${{ needs.changes.outputs.full == 'true' && 90 || 35 }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -554,19 +554,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes valgrind libwayland-dev libxkbcommon-dev libasound2-dev libudev-dev
       - name: Build the budget runner
-        run: |
-          cargo build -p devtool --locked
-          cp target/debug/devtool "$RUNNER_TEMP/devtool"
-      # The same runner and tools count both sides. Without base counts, only the committed
-      # budgets apply, so a base that fails to build cannot block the change.
-      - name: Measure the merge base
+        run: cargo build -p devtool --locked
+      # Full runs on main count each merge, so nothing is measured twice. A base without counts
+      # yet leaves only the committed budgets to apply.
+      - name: Download the merge base's counts
         if: github.event_name == 'pull_request'
         continue-on-error: true
-        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          git checkout --quiet --detach HEAD^1
-          env -u GITHUB_STEP_SUMMARY "$RUNNER_TEMP/devtool" instruction-budgets \
-            --fail-on never --out "$RUNNER_TEMP/perf-base"
+          base=$(git rev-parse HEAD^1)
+          # A pull request's head can share the branch's name, so its runs are left out by event.
+          runs=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&head_sha=$base&per_page=50" \
+            --jq '.workflow_runs[] | select(.event != "pull_request") | .id')
+          for run in $runs; do
+            # A failed measurement still uploads its logs, and a download never overwrites files.
+            rm -rf "$RUNNER_TEMP/perf-base"
+            if gh run download "$run" --repo "$REPO" --name perf-budgets --dir "$RUNNER_TEMP/perf-base" \
+              && [ -f "$RUNNER_TEMP/perf-base/counts.json" ]; then
+              exit 0
+            fi
+          done
+          echo "::notice::No counts for merge base $base yet; checking the committed budgets only"
       # Reads the description now, so a rerun sees a `perf-accepted:` line added after the push.
       - name: Check performance budgets
         id: budgets
@@ -575,7 +586,6 @@ jobs:
           REPO: ${{ github.repository }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
         run: |
-          git checkout --quiet --detach "$GITHUB_SHA"
           args=(--out "$RUNNER_TEMP/perf-budgets")
           if [ -f "$RUNNER_TEMP/perf-base/counts.json" ]; then
             args+=(--base-counts "$RUNNER_TEMP/perf-base/counts.json")
@@ -584,7 +594,7 @@ jobs:
             gh api "repos/$REPO/pulls/$PULL_REQUEST" --jq '.body // ""' > "$RUNNER_TEMP/description.md"
             args+=(--accepted-in "$RUNNER_TEMP/description.md")
           fi
-          "$RUNNER_TEMP/devtool" instruction-budgets "${args[@]}"
+          target/debug/devtool instruction-budgets "${args[@]}"
       - name: Upload counts and Callgrind profiles
         if: ${{ !cancelled() && steps.budgets.outcome != 'skipped' }}
         uses: actions/upload-artifact@v7
