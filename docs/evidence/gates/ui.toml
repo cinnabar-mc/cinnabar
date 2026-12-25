@@ -584,6 +584,14 @@ summary = "Anchored offsets, widget-owned controls and other screens animate onl
 closes_when = "Layout follows animation as retail."
 
 [[gap]]
+id = "ui-screen-transitions"
+kind = "defect"
+gate = "P5.6-FORMS"
+paths = ["crates/client-ui/src/ui_runtime/scene_stack.rs", "crates/json-ui/src/anim/runtime/transition.rs"]
+summary = "Containers, signs and command blocks enter as their pack asks; other screens appear at once, none plays its exit, a window replaced within one frame does not enter again, and no retail capture is matched."
+closes_when = "Screens enter and leave as retail."
+
+[[gap]]
 id = "ui-form-frame-work"
 kind = "unmeasured"
 gate = "P5.6-FORMS"
