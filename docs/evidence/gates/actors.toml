@@ -372,6 +372,14 @@ summary = "A held model draws at most HELD_OVERLAY_LAYERS controllers; arms and 
 closes_when = "Each draws without a cap and matches a retail side-by-side, including a rod's line."
 
 [[gap]]
+id = "actors-hidden-held-item-icon"
+kind = "defect"
+gate = "P4.5-ITEM-ACTIONS"
+paths = ["crates/client-presentation/src/presentation/equipment/runtime/modern.rs"]
+summary = "A pack's held model that draws nothing still falls back to its icon in the main hand, without a pack player model or with empty geometry, where native shows none; arm and offhand timing while equipping lacks a retail comparison."
+closes_when = "An active attachable suppresses the icon in either hand and a matched retail capture agrees."
+
+[[gap]]
 id = "actors-held-block-entity-pose"
 kind = "provisional"
 gate = "P4.5-ITEM-ACTIONS"

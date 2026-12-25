@@ -22,6 +22,12 @@ pub(super) struct HeldDraw {
     placed: [Arc<[RenderBoneTransform]>; 2],
 }
 
+/// Only unavailable models need a fallback. A pack may deliberately hide the offhand.
+pub(crate) enum Undrawn {
+    Hidden,
+    Unavailable,
+}
+
 /// A first-person definition admitted once for both hand placement and model drawing.
 pub(crate) struct HeldSelection {
     source: Option<pack::BindingSource>,
@@ -94,6 +100,7 @@ impl EquipmentRuntime {
         self.first_person_selected_attachable(
             body, item, &selected, owner, owner_rig, input, java_hand,
         )
+        .ok()
     }
 
     /// Draws the definition already used to choose the first-person hand placement.
@@ -107,14 +114,14 @@ impl EquipmentRuntime {
         owner_rig: &ActorRigSnapshot<'_>,
         input: AttachableAnimationInput<'_>,
         java_hand: Option<render_model::java_animation::JavaHand>,
-    ) -> Option<FirstPersonItem> {
+    ) -> Result<FirstPersonItem, Undrawn> {
         if selected.uses_icon_fallback() {
-            return None;
+            return Err(Undrawn::Unavailable);
         }
         self.held_attachable_from_source(
             body,
             item,
-            selected.source.as_ref()?,
+            selected.source.as_ref().ok_or(Undrawn::Unavailable)?,
             owner,
             owner_rig,
             input,
@@ -133,7 +140,7 @@ impl EquipmentRuntime {
         owner_rig: &ActorRigSnapshot<'_>,
         input: AttachableAnimationInput<'_>,
         java_hand: Option<render_model::java_animation::JavaHand>,
-    ) -> Option<FirstPersonItem> {
+    ) -> Result<FirstPersonItem, Undrawn> {
         // First person samples only the hand's body pose, not its controller models, so roots
         // bind to and follow the body alone there.
         let owner_rig = &ActorRigSnapshot {
@@ -144,7 +151,9 @@ impl EquipmentRuntime {
             },
             ..*owner_rig
         };
-        let (_, body_bones) = self.body_bones_for(body.input.rig)?;
+        let (_, body_bones) = self
+            .body_bones_for(body.input.rig)
+            .ok_or(Undrawn::Unavailable)?;
         let pack::BindingSource {
             ref catalog,
             from_pack,
@@ -161,16 +170,27 @@ impl EquipmentRuntime {
                 | EquipmentCategory::ArmorAndHeld { .. }
                 | EquipmentCategory::Shield
         ) {
-            return None;
+            return Err(Undrawn::Unavailable);
         }
         let (assets, runtime) = if from_pack {
-            let pack = self.pack.as_mut()?;
+            let pack = self.pack.as_mut().ok_or(Undrawn::Unavailable)?;
             (Arc::clone(&pack.assets), &mut pack.attachables)
         } else {
             (Arc::clone(&self.assets), &mut self.attachables)
         };
-        let evaluated =
-            runtime.evaluate(binding.attachable_identifier(), owner, owner_rig, input)?;
+        let evaluated = runtime
+            .evaluate(binding.attachable_identifier(), owner, owner_rig, input)
+            .ok_or(Undrawn::Unavailable)?;
+        // An empty list alone can also mean a missing sampler. Suppress the offhand
+        // sprite only for an explicit controller decision or fully masked layers.
+        if from_pack
+            && input.first_person
+            && input.off_hand
+            && render_model::is_pack_rig_id(render_model::EntityRigId(owner_rig.rig.0))
+            && evaluated.hides_model()
+        {
+            return Err(Undrawn::Hidden);
+        }
         let layers = super::style::held_draws(evaluated.render, evaluated.geometry);
         let undrawn = layers
             .clone()
@@ -277,7 +297,7 @@ impl EquipmentRuntime {
             held.overlays = overlays;
         }
         self.poses.held = draws;
-        held
+        held.ok_or(Undrawn::Unavailable)
     }
 
     /// Draws one controller of a held model with its own geometry, texture and material.

@@ -43,7 +43,7 @@ impl EquipmentRuntime {
             if authored
                 && (equipment.java.is_none() || binding.third_person.literal().is_none())
                 && let Some(animation) = animation
-                && let Some(animated) = self.held_attachable_from_source(
+                && let Ok(animated) = self.held_attachable_from_source(
                     body,
                     item,
                     source,
