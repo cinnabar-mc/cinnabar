@@ -1,9 +1,14 @@
-//! Screen transitions: the clocks that start them, and the hit regions they carry along.
+//! What starts a control's animations, button events and screen transition clocks, and the hit
+//! regions they carry along.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use super::{AnimEvent, AnimNode, Animator, Component, ControlAnims, DestroyedRoot, Written};
+use super::{
+    AnimEvent, AnimNode, Animator, Component, ControlAnims, DestroyedRoot, MIN_DURATION, State,
+    Written,
+};
+use crate::anim::AnimGraph;
 use crate::anim::paint::moved;
 use crate::emit::RectOut;
 use crate::input::HitRegion;
@@ -11,44 +16,144 @@ use crate::input::HitRegion;
 /// The event a screen sends its controls before a transition plays.
 const RESET: &str = "screen_animation_reset";
 
+/// One head's run through its `next` links.
+#[derive(Clone, Copy)]
+pub(super) struct Chain {
+    pub(super) node: usize, // The one it has reached.
+    cued: bool,             // A transition plays it.
+}
+
+impl Chain {
+    pub(super) fn new(node: usize) -> Self {
+        Self { node, cued: false }
+    }
+
+    /// The end event `node` reports when it ends this chain. Only forms read these and no form has
+    /// transition clocks, so a transition's end is dropped rather than left for the next form.
+    pub(super) fn reported_end(self, node: &AnimNode) -> Option<String> {
+        node.end_event.clone().filter(|_| !self.cued)
+    }
+}
+
 impl Component {
+    /// Delivers event `id`, returning the nodes it set playing or put back to their start.
+    pub(super) fn fire(&mut self, id: &str) -> Vec<usize> {
+        let mut started = Vec::new();
+        if self.destroyed {
+            return started;
+        }
+        let anims = Arc::clone(&self.anims);
+        let graph = &anims.graph;
+        if anims.reset_name.as_deref() == Some(id) {
+            let heads = graph.heads.iter().copied();
+            started.extend(heads.filter(|&head| graph.nodes[head].resettable));
+            self.active = started.iter().copied().map(Chain::new).collect();
+            for &index in &started {
+                self.reset(index);
+            }
+            return started;
+        }
+        for slot in 0..self.active.len() {
+            let index = self.active[slot].node;
+            let node = &graph.nodes[index];
+            if node.play_event.as_deref() == Some(id) {
+                let state = &mut self.instances[index].state;
+                if *state != State::Playing {
+                    started.push(index);
+                }
+                *state = if node.wait_until_rendered && !self.rendered {
+                    State::WaitRender
+                } else {
+                    State::Playing
+                };
+            } else if node.reset_event.as_deref() == Some(id) {
+                self.reset(index);
+                started.push(index);
+            }
+        }
+        started
+    }
+
     /// Plays the animations whose `play_event` names a clock in `clocks`, as of that clock's time.
-    /// Of several, only the latest plays, and only once.
+    /// Of several, only the latest plays, and only once. With no such clock left, a transition
+    /// still playing settles.
     pub(super) fn cue(
         &mut self,
         clocks: Option<&BTreeMap<String, f64>>,
         events: &mut Vec<AnimEvent>,
         destroyed: &mut BTreeMap<String, DestroyedRoot>,
     ) {
-        let Some(clocks) = clocks.filter(|clocks| !clocks.is_empty()) else {
-            return;
-        };
-        let nodes = self.anims.graph.nodes.iter();
-        let latest = nodes
-            .filter_map(|node| clocks.get_key_value(node.play_event.as_deref()?))
-            .max_by(|a, b| a.1.total_cmp(b.1));
+        let clocks = clocks.filter(|clocks| !clocks.is_empty());
+        let latest = clocks.and_then(|clocks| {
+            let nodes = self.anims.graph.nodes.iter();
+            nodes
+                .filter_map(|node| clocks.get_key_value(node.play_event.as_deref()?))
+                .max_by(|a, b| a.1.total_cmp(b.1))
+        });
         let Some((event, &at)) = latest else {
+            self.settle(events, destroyed);
             return;
         };
         if self.cued.is_some_and(|cued| cued >= at) {
             return;
         }
         self.cued = Some(at);
-        self.fire(RESET);
-        self.fire(event);
-        self.tick((self.last - at).max(0.0), events, destroyed);
+        let mut started = self.fire(RESET);
+        started.extend(self.fire(event));
+        for chain in &mut self.active {
+            let play_event = self.anims.graph.nodes[chain.node].play_event.as_deref();
+            chain.cued |= [RESET, event.as_str()].map(Some).contains(&play_event);
+        }
+        let late = (self.last - at).max(0.0);
+        // The others already reached `last`; a zero step repeats their writes, so the last head to
+        // write a property still wins it.
+        let dt = |chain: Chain| {
+            if started.contains(&chain.node) {
+                late
+            } else {
+                0.0
+            }
+        };
+        self.tick_each(dt, events, destroyed);
     }
 
-    /// The end event `node` reports. Only forms read these and no form has transition clocks, so
-    /// a transition's end is dropped rather than left for the next form to hear.
-    pub(super) fn reported_end(&self, node: &AnimNode) -> Option<String> {
-        node.end_event.clone().filter(|_| self.cued.is_none())
+    /// Finishes what a transition still plays, leaving other animations at their own time.
+    fn settle(
+        &mut self,
+        events: &mut Vec<AnimEvent>,
+        destroyed: &mut BTreeMap<String, DestroyedRoot>,
+    ) {
+        if !self.active.iter().any(|chain| chain.cued) {
+            return;
+        }
+        let anims = Arc::clone(&self.anims);
+        let dt = |chain: Chain| {
+            if chain.cued {
+                run_time(&anims.graph, chain.node)
+            } else {
+                0.0
+            }
+        };
+        self.tick_each(dt, events, destroyed);
+        // An endless chain plays on; one waiting for its texture settles once that loads.
+        for chain in &mut self.active {
+            chain.cued &= self.instances[chain.node].state == State::WaitRender;
+        }
     }
 }
 
+/// Seconds enough to end the chain from `node`; finite for an endless one.
+fn run_time(graph: &AnimGraph, node: usize) -> f64 {
+    std::iter::successors(Some(node), |&node| graph.nodes[node].next)
+        .take(graph.nodes.len())
+        .map(|node| f64::from(graph.nodes[node].duration.max(MIN_DURATION)))
+        .sum()
+}
+
 impl Animator {
-    /// `hits` where the last paint drew them: the same regions unless an animation applied at
-    /// paint holds one away from where layout placed it.
+    /// `hits` where the last paint drew them, without the controls `destroy_at_end` removed: the
+    /// same regions unless one is gone or an animation applied at paint holds one away from where
+    /// layout placed it.
     pub fn drawn_hits(&self, hits: &Arc<[HitRegion]>) -> Arc<[HitRegion]> {
         let mut sampled: Vec<(*const ControlAnims, Written)> = Vec::new();
         let mut place = |movers: &[Arc<ControlAnims>], rect: RectOut| {
@@ -77,6 +182,11 @@ impl Animator {
                 drawn[index].clip = clip;
             }
         }
-        drawn.map_or_else(|| Arc::clone(hits), Arc::<[_]>::from)
+        let drawn = drawn.map_or_else(|| Arc::clone(hits), Arc::<[_]>::from);
+        let removed = |hit: &HitRegion| self.is_destroyed(&hit.key);
+        if !drawn.iter().any(removed) {
+            return drawn;
+        }
+        drawn.iter().filter(|hit| !removed(hit)).cloned().collect()
     }
 }

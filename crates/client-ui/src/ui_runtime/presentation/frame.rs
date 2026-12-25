@@ -127,7 +127,8 @@ impl UiPresentationRuntime {
             let open: Vec<Scene> = stack.scenes().iter().map(|scene| scene.key).collect();
             let clock = &self.time.clock;
             self.time.scene_clocks.observe(&open, || clock.seconds());
-            // As in vanilla, a screen opened with the setting off appears in place.
+            // As in vanilla, a screen opened with the setting off appears in place. One still
+            // entering when it goes off loses its clocks, which settles it.
             let animated = self.gameplay_settings().value(SettingId::ScreenAnimations) != 0;
             let mut menu_hit_targets = Vec::new();
             // The HUD's own player doll keeps its pose while a screen shows another one.

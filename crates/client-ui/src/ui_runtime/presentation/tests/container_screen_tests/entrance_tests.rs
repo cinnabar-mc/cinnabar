@@ -37,6 +37,12 @@ fn close_top(
     close.expect("the close button takes presses").rect.y
 }
 
+fn turn_screen_animations_off(presentation: &mut UiPresentationRuntime) {
+    let mut options = SettingsOptions::default();
+    options.set(SettingId::ScreenAnimations.index(), 0);
+    presentation.set_chat_settings_snapshot((Arc::new(options), None));
+}
+
 #[test]
 fn an_opened_container_rises_into_place_every_time() {
     let (mut presentation, mut runtime, mut player) = fixture();
@@ -58,12 +64,23 @@ fn an_opened_container_rises_into_place_every_time() {
 #[test]
 fn an_opened_container_is_in_place_with_screen_animations_off() {
     let (mut presentation, mut runtime, mut player) = fixture();
-    let mut options = SettingsOptions::default();
-    options.set(SettingId::ScreenAnimations.index(), 0);
-    presentation.set_chat_settings_snapshot((Arc::new(options), None));
+    turn_screen_animations_off(&mut presentation);
     draw_frame(&mut presentation, &runtime, &player, 0);
     runtime.toggle_inventory(&mut player, None);
     let [opened, later] =
         [100, 900].map(|now| close_top(&mut presentation, &runtime, &player, now));
     assert_eq!(opened, later);
+}
+
+#[test]
+fn turning_screen_animations_off_settles_a_rising_container() {
+    let (mut presentation, mut runtime, mut player) = fixture();
+    draw_frame(&mut presentation, &runtime, &player, 0);
+    runtime.toggle_inventory(&mut player, None);
+    let [_, rising] = [100, 300].map(|now| close_top(&mut presentation, &runtime, &player, now));
+    turn_screen_animations_off(&mut presentation);
+    let [stopped, later] =
+        [301, 900].map(|now| close_top(&mut presentation, &runtime, &player, now));
+    assert!(rising > later, "caught at {rising}, settled at {later}");
+    assert_eq!(stopped, later);
 }

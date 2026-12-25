@@ -40,6 +40,19 @@ fn slot(animator: &mut Animator, nodes: &[DrawNode], now: f64, clocks: &[(&str, 
     [drawn.dest.y, f64::from(drawn.opacity)]
 }
 
+/// The draws and hit regions of `body`'s root.
+fn pressable(body: &str) -> (Vec<DrawNode>, Arc<[HitRegion]>) {
+    let control = resolved(body, "root");
+    let env = env();
+    let laid = layout(&control, [200.0, 200.0], &env);
+    (emit(&laid, &env), hit_regions(&laid).into())
+}
+
+/// The control a press on the slot's column reaches at `y`.
+fn pressed(hits: &[HitRegion], y: f64) -> Option<&str> {
+    hit_test(hits, [100.0, y]).map(|hit| hit.name.as_str())
+}
+
 fn near(actual: [f64; 2], expected: [f64; 2]) -> bool {
     (actual[0] - expected[0]).abs() < 0.1 && (actual[1] - expected[1]).abs() < 0.001
 }
@@ -87,19 +100,14 @@ fn a_control_drawn_late_follows_the_running_entrance() {
 // Clicks reach the slot where it is drawn, through the clip that travels with it.
 #[test]
 fn hits_travel_with_the_entrance() {
-    let control = resolved(SCREEN, "root");
-    let env = env();
-    let laid = layout(&control, [200.0, 200.0], &env);
-    let nodes = emit(&laid, &env);
-    let hits: Arc<[HitRegion]> = hit_regions(&laid).into();
+    let (nodes, hits) = pressable(SCREEN);
     let mut animator = Animator::new();
     let push = [("screen.entrance_push", 10.0)];
-    let at = |hits: &[HitRegion], y: f64| hit_test(hits, [100.0, y]).map(|hit| hit.name.clone());
     for (now, y) in [(10.0, 195.0), (10.2, 107.5)] {
         slot(&mut animator, &nodes, now, &push);
         let drawn = animator.drawn_hits(&hits);
-        assert_eq!(at(&drawn, y + 2.0).as_deref(), Some("slot"), "at {now}");
-        assert_eq!(at(&drawn, 97.0), None, "the resting place at {now}");
+        assert_eq!(pressed(&drawn, y + 2.0), Some("slot"), "at {now}");
+        assert_eq!(pressed(&drawn, 97.0), None, "the resting place at {now}");
     }
     slot(&mut animator, &nodes, 10.4, &push);
     let settled = animator.drawn_hits(&hits);
@@ -107,5 +115,25 @@ fn hits_travel_with_the_entrance() {
         Arc::ptr_eq(&settled, &hits),
         "a settled screen copies nothing"
     );
-    assert_eq!(at(&settled, 97.0).as_deref(), Some("slot"));
+    assert_eq!(pressed(&settled, 97.0), Some("slot"));
+}
+
+// A press must not reach a control its finished entrance took off the screen.
+#[test]
+fn a_control_its_entrance_removed_takes_no_press() {
+    let (nodes, hits) = pressable(&SCREEN.replace(
+        r#""end_event": "screen.entrance_end""#,
+        r#""destroy_at_end": "matrix""#,
+    ));
+    let mut animator = Animator::new();
+    let push = [("screen.entrance_push", 10.0)];
+    for (now, y, reached) in [
+        (10.2, 109.5, Some("slot")),
+        (10.4, 97.0, None),
+        (11.0, 97.0, None),
+    ] {
+        slot(&mut animator, &nodes, now, &push);
+        let drawn = animator.drawn_hits(&hits);
+        assert_eq!(pressed(&drawn, y), reached, "at {now}");
+    }
 }
