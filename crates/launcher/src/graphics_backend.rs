@@ -8,6 +8,18 @@ mod tests;
 
 /// Intel's PCI vendor identifier, used to decode its Windows Vulkan driver versions.
 pub const INTEL_PCI_VENDOR: u32 = 0x8086;
+/// NVIDIA's PCI vendor identifier, used to decode its Windows Vulkan driver versions.
+pub const NVIDIA_PCI_VENDOR: u32 = 0x10de;
+
+/// Decodes the vendor-specific driver version a Windows Vulkan driver reports. Vendors without a
+/// known layout keep the raw number, which no version rule matches.
+pub fn windows_vulkan_driver_version(vendor: u32, packed: u32) -> String {
+    match vendor {
+        INTEL_PCI_VENDOR => format!("{}.{}", packed >> 14, packed & 0x3fff),
+        NVIDIA_PCI_VENDOR => format!("{}.{:02}", packed >> 22, (packed >> 14) & 0xff),
+        _ => packed.to_string(),
+    }
+}
 
 /// Explains why a previously failed saved API is skipped until its setting changes.
 pub const PREVIOUS_FAILURE_REASON: &str = "it failed during an earlier launch";
@@ -34,7 +46,7 @@ macro_rules! backends {
         #[serde(rename_all = "lowercase")]
         pub enum Backend { $($variant),+ }
         impl Backend {
-            /// Every backend, without imposing a platform preference.
+            /// Every backend in persisted Video choice order. Append new entries.
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
             /// The wgpu environment spelling for a single API.
             pub const fn name(self) -> &'static str { match self { $(Self::$variant => $name),+ } }
@@ -46,12 +58,9 @@ macro_rules! backends {
         }
     };
 }
-backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DX12"), Gl => ("gl", "GL"), Metal => ("metal", "Metal"));
+backends!(Vulkan => ("vulkan", "Vulkan"), Dx12 => ("dx12", "DX12"), Metal => ("metal", "Metal"), Gl => ("gl", "OpenGL"));
 
 impl Backend {
-    /// Renderer-supported APIs shared by the Video choices and native candidate discovery.
-    pub const AVAILABLE: &'static [Self] = &[Self::Vulkan, Self::Dx12, Self::Metal];
-
     /// Parses a single backend, rejecting lists and unsupported spellings.
     pub fn parse(value: &str) -> Option<Self> {
         Self::ALL
@@ -91,9 +100,18 @@ impl Platform {
     /// The platform subset of available APIs in default order.
     pub const fn backends(self) -> &'static [Backend] {
         match self {
-            Self::Windows => &[Backend::Dx12, Backend::Vulkan],
-            Self::Linux | Self::Android => &[Backend::Vulkan],
+            Self::Windows => &[Backend::Dx12, Backend::Vulkan, Backend::Gl],
+            Self::Linux => &[Backend::Vulkan],
+            Self::Android => &[Backend::Vulkan, Backend::Gl],
             Self::Macos | Self::Ios => &[Backend::Metal],
+        }
+    }
+
+    /// Desktop OpenGL is opt-in. Android also tries GLES on devices without usable Vulkan.
+    pub fn automatic_backends(self) -> &'static [Backend] {
+        match self.backends() {
+            [automatic @ .., Backend::Gl] if self != Self::Android => automatic,
+            all => all,
         }
     }
 }

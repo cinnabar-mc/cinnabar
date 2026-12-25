@@ -117,7 +117,11 @@ fn opening_another_menu_retains_the_active_rejection_after_a_burst() {
     for id in 0..16 {
         busy_request(&mut runtime, id, u64::from(id) + 2);
     }
-    runtime.server_forms_mut().reject_active_busy();
+    assert!(runtime.server_forms_mut().reject_active_busy());
+    assert!(
+        !runtime.server_forms_mut().reject_active_busy(),
+        "no form is left to refuse"
+    );
     let mut packets = Vec::new();
     flush_form_response(
         &mut runtime,

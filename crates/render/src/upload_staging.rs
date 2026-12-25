@@ -76,6 +76,7 @@ fn request(app: &mut App, select: impl FnOnce(&mut Installed)) {
             grow_upload_pools
                 .in_set(UploadGrowth)
                 .after(RenderSystems::PrepareBindGroups)
+                .before(crate::swap_chain::AcquisitionTimers::LateStart)
                 .before(RenderSystems::Render),
         );
 }

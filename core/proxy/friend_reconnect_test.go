@@ -6,15 +6,17 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/df-mc/go-nethernet"
+	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/google/uuid"
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -86,16 +88,22 @@ type friendHostFixture struct {
 func startFriendHostFixture(t *testing.T, failCloses int) *friendHostFixture {
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
-	server, err := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: log}.Listen("raknet", "127.0.0.1:0")
+	handler := endpoint.HandlerConfig{Logger: log}.New()
+	server, err := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: log}.ListenNetwork(minecraft.NetherNet{
+		Signaling: handler, Log: log,
+		ListenConfig: nethernet.ListenConfig{API: localNetherNetAPI(), Log: log, AllowAnonymous: true, DisableTrickleICE: true},
+	}, handler.NetworkID())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Close() })
+	signaling := httptest.NewServer(handler)
+	t.Cleanup(signaling.Close)
 	f := &friendHostFixture{hub: &memorySignalHub{peers: map[string]*memorySignaling{}}, chat: make(chan string, 16), failCloses: failCloses}
 	go f.serveWorld(server)
 	var settings webrtc.SettingEngine
 	settings.SetIncludeLoopbackCandidate(true)
-	settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() && ip.To4() != nil })
+	settings.SetIPFilter(func(info webrtc.IPFilterInfo) bool { return info.IP.IsLoopback() && info.IP.To4() != nil })
 	f.api = webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 	f.host = newFriendHost("host", log, func(ctx context.Context) (*friendEndpoint, error) {
 		f.mu.Lock()
@@ -125,7 +133,7 @@ func startFriendHostFixture(t *testing.T, failCloses int) *friendHostFixture {
 		return &friendEndpoint{network: network, directory: directory, closeSignaling: signaling.Close}, nil
 	})
 	f.host.prepared.resolveTarget = withLocalTarget(func(context.Context) (localworld.ConnectionTarget, bool, error) {
-		return localworld.ConnectionTarget{Address: server.Addr().String(), Transport: localworld.TransportRakNet}, true, nil
+		return localworld.ConnectionTarget{Address: signaling.Listener.Addr().String(), Transport: localworld.TransportNetherNetHTTP}, true, nil
 	}, nil)
 	production := f.host.config
 	f.host.config = func(directory friendDirectory) minecraft.ListenConfig {

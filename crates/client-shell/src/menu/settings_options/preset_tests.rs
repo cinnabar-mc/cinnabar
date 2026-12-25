@@ -14,17 +14,20 @@ fn preset_action_replaces_controlled_session_overrides_and_saves_the_applied_val
     menu.set_named_option(SettingId::Gamma, 70);
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
-    menu.settings_apply = false;
+    menu.preferences.settings_apply = false;
     menu.set_session_option(SettingId::Msaa, Some(8));
     menu.set_session_option(SettingId::HideHud, Some(1));
     menu.activate(MenuAction::SettingsVideoPreset(VideoPreset::Quality));
-    assert!(menu.settings_dirty);
-    assert!(menu.settings_apply);
+    assert!(menu.preferences.settings_dirty);
+    assert!(menu.preferences.settings_apply);
     assert_eq!(
-        menu.settings_options.video_preset(),
+        menu.preferences.settings_options.video_preset(),
         Some(VideoPreset::Quality)
     );
-    assert_eq!(menu.settings_options.value(SettingId::Gamma), 70);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::Gamma),
+        70
+    );
     assert_eq!(menu.gui_scale_preference(), Some(2));
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
@@ -34,23 +37,30 @@ fn preset_action_replaces_controlled_session_overrides_and_saves_the_applied_val
     assert_eq!(loaded.value(SettingId::HideHud), 0);
     menu.set_session_option(SettingId::Msaa, None);
     assert_eq!(
-        menu.settings_options.video_preset(),
+        menu.preferences.settings_options.video_preset(),
         Some(VideoPreset::Quality)
     );
     menu.set_named_option(SettingId::MaxFramerate, 60);
-    assert_eq!(menu.settings_options.video_preset(), None);
+    assert_eq!(
+        menu.preferences.settings_options.video_preset(),
+        Some(VideoPreset::Quality)
+    );
+    menu.set_named_option(SettingId::SmoothLighting, 0);
+    assert_eq!(menu.preferences.settings_options.video_preset(), None);
     menu.activate(MenuAction::SettingsVideoPreset(VideoPreset::Balanced));
     assert_eq!(
-        menu.settings_options.video_preset(),
+        menu.preferences.settings_options.video_preset(),
         Some(VideoPreset::Balanced)
     );
-    assert_eq!(menu.settings_options.value(SettingId::HideHud), 1);
+    assert_eq!(
+        menu.preferences.settings_options.value(SettingId::HideHud),
+        1
+    );
     menu.sync_user_settings(None);
     menu.flush_user_settings().unwrap();
-    assert_eq!(
-        SettingsOptions::load(&path).video_preset(),
-        Some(VideoPreset::Balanced)
-    );
+    let loaded = SettingsOptions::load(&path);
+    assert_eq!(loaded.video_preset(), Some(VideoPreset::Balanced));
+    assert_eq!(loaded.value(SettingId::MaxFramerate), 60);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -61,17 +71,17 @@ fn reapplying_a_preset_replaces_an_override_even_when_effective_values_already_m
     menu.set_named_option(SettingId::Msaa, 2);
     menu.set_session_option(SettingId::Msaa, Some(1));
     assert_eq!(
-        menu.settings_options.video_preset(),
+        menu.preferences.settings_options.video_preset(),
         Some(VideoPreset::Performance)
     );
-    menu.settings_dirty = false;
-    menu.settings_apply = false;
+    menu.preferences.settings_dirty = false;
+    menu.preferences.settings_apply = false;
     menu.activate(MenuAction::SettingsVideoPreset(VideoPreset::Performance));
-    assert!(menu.settings_dirty);
-    assert!(menu.settings_apply);
+    assert!(menu.preferences.settings_dirty);
+    assert!(menu.preferences.settings_apply);
     menu.set_session_option(SettingId::Msaa, None);
     assert_eq!(
-        menu.settings_options.video_preset(),
+        menu.preferences.settings_options.video_preset(),
         Some(VideoPreset::Performance)
     );
 }

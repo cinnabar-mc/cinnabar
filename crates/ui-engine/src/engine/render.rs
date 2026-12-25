@@ -1,6 +1,6 @@
 //! Layout and texture preparation, followed by painting only for visible screens.
 
-use std::{borrow::Borrow, cell::RefCell, ops::Range};
+use std::{borrow::Borrow, cell::RefCell, ops::Range, sync::Arc};
 
 use json_ui::{Draw, DrawNode, FormRender, HitRegion, LayoutEnv};
 use ui::FONT_DESIGN_PIXEL_TEXELS;
@@ -9,7 +9,9 @@ use super::{
     Art, Canvas, FormEngine, ScreenArt, dependencies, host_edit,
     retained_paint::{PaintInputs, Painted, RetainedPaint, reusable},
     screen::{CustomRenderer, PaintError, PaintFrame},
-    text_paint::{Measure, label_font, label_metrics, label_positioned},
+    text_paint::{
+        Measure, label_font, label_font_name, label_metrics, label_positioned, sizing_text,
+    },
     tooltip,
 };
 use crate::{
@@ -26,11 +28,24 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Option<R> {
-        prepare_with(self.art(), frame, art, draw)
+        prepare_with(self.art(), frame, art, draw, None)
+    }
+
+    /// The clock value, in seconds, until which `retained` would reuse its last paint while the
+    /// paint's other inputs hold: when the first `wait` it drew ends, infinite once every
+    /// animation settled. None when it kept no paint or an animation it drew still changes it.
+    pub fn retained_holds_until(&self, retained: &RetainedPaint) -> Option<f64> {
+        retained.holds_until(&self.animator)
+    }
+
+    /// Repeats `retained`'s paint bookkeeping at `now` for a frame that is not painted;
+    /// `false` when the paint would now draw differently.
+    pub fn repeat_retained(&self, retained: &RetainedPaint, now: f64) -> bool {
+        retained.repeat(&self.animator, now)
     }
 
     /// [`Self::draw`] that reuses `retained`'s last paint while the layout, frame, art, textures
-    /// and animations it read are unchanged and its animations have settled. `reuse` is the
+    /// and animations it read are unchanged and its animations settled or wait. `reuse` is the
     /// caller's word that `frame`'s renderers and `art`'s callbacks draw as they did then.
     pub fn draw_retained<R: Borrow<FormRender>>(
         &self,
@@ -40,33 +55,48 @@ impl FormEngine {
         frame: &mut PaintFrame<'_>,
         draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
     ) -> Result<Option<EngineFrame>, PaintError> {
-        let textures = self.art();
-        let Some(render) = prepare_with(textures, frame, art, draw) else {
-            retained.forget();
-            return Ok(None);
-        };
-        let render = render.borrow();
-        if reuse
-            && reusable(&art)
-            && let Some(painted) = retained.replay(textures, frame, art, render)
-        {
-            return Ok(Some(painted));
-        }
-        retained.paints += 1;
-        if !reusable(&art) {
-            retained.forget();
-            return paint(textures, frame, art, render, None);
-        }
-        paint(textures, frame, art, render, Some(retained))
+        draw_reusing(self.art(), retained, reuse, art, frame, draw)
     }
 }
 
-/// Measures a screen and requests all textures its laid-out nodes and renderers use.
+/// [`FormEngine::draw_retained`] over borrowed `textures`, for a caller that also borrows the
+/// engine's layout caches.
+pub(super) fn draw_reusing<R: Borrow<FormRender>>(
+    textures: Art<'_>,
+    retained: &mut RetainedPaint,
+    reuse: bool,
+    art: ScreenArt<'_>,
+    frame: &mut PaintFrame<'_>,
+    draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+) -> Result<Option<EngineFrame>, PaintError> {
+    let required = reusable(&art).then_some(&mut retained.required);
+    let Some(render) = prepare_with(textures, frame, art, draw, required) else {
+        retained.forget();
+        return Ok(None);
+    };
+    let render = render.borrow();
+    if reuse
+        && reusable(&art)
+        && let Some(painted) = retained.replay(textures, frame, art, render)
+    {
+        return Ok(Some(painted));
+    }
+    retained.paints += 1;
+    if !reusable(&art) {
+        retained.forget();
+        return paint(textures, frame, art, render, None);
+    }
+    paint(textures, frame, art, render, Some(retained))
+}
+
+/// Measures a screen and requests all textures its laid-out nodes and renderers use. A retained
+/// screen passes the keys it `required` last, reused while still current.
 fn prepare_with<R: Borrow<FormRender>>(
     textures: Art<'_>,
     frame: &mut PaintFrame<'_>,
     art: ScreenArt<'_>,
     draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
+    required: Option<&mut dependencies::RequiredKeys>,
 ) -> Option<R> {
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     let root = [
@@ -75,7 +105,9 @@ fn prepare_with<R: Borrow<FormRender>>(
     ];
     let render = {
         let cache = RefCell::new(&mut *frame.layouts);
-        let atlas = textures.set.lock();
+        let mut atlas = textures.set.lock();
+        // A layout omits images whose size is unknown, so finished reads must arrive before it.
+        atlas.poll_native_images();
         let view = Textures {
             assets: textures.assets,
             set: textures.set,
@@ -103,15 +135,34 @@ fn prepare_with<R: Borrow<FormRender>>(
         .unwrap_or_else(|poison| poison.into_inner())
         .get(&laid_render.nodes, art);
     let mut atlas = textures.set.lock();
-    let paths = dependencies::paths(&base, art, frame.renderers);
-    let drawn = Textures {
+    let view = |atlas| Textures {
         assets: textures.assets,
         set: textures.set,
-        atlas: &atlas,
+        atlas,
         images: art.images,
+    };
+    match required {
+        // Keys depend only on the layout, carrier, renderers' paths and texture sources.
+        Some(required) => {
+            let rendered = dependencies::renderer_paths(&base, frame.renderers);
+            let sources = dependencies::KeySources {
+                layout: Arc::as_ptr(&laid_render.nodes).cast::<DrawNode>().addr(),
+                carrier: std::ptr::from_ref(textures.assets).addr(),
+                revision: textures.set.revision(&atlas),
+            };
+            if !required.current(sources, &rendered) {
+                let paths = dependencies::paths_with_rendered(&base, &rendered);
+                let keys = view(&atlas).atlas_keys(paths.into_iter());
+                required.remember(sources, &rendered, &keys);
+            }
+            atlas.require(required.keys().iter().map(AsRef::as_ref));
+        }
+        None => {
+            let paths = dependencies::paths(&base, art, frame.renderers);
+            let drawn = view(&atlas).atlas_keys(paths.into_iter());
+            atlas.require(drawn.iter().map(std::ops::Deref::deref));
+        }
     }
-    .atlas_keys(paths.into_iter());
-    atlas.require(drawn.iter().map(std::ops::Deref::deref));
     drop(base);
     Some(render)
 }
@@ -123,7 +174,7 @@ pub(super) fn render_with<R: Borrow<FormRender>>(
     art: ScreenArt<'_>,
     draw: impl FnOnce(&LayoutEnv, [f64; 2]) -> Option<R>,
 ) -> Result<Option<EngineFrame>, PaintError> {
-    let Some(render) = prepare_with(textures, frame, art, draw) else {
+    let Some(render) = prepare_with(textures, frame, art, draw, None) else {
         return Ok(None);
     };
     paint(textures, frame, art, render.borrow(), None)
@@ -144,10 +195,9 @@ fn paint(
     let inputs = retained.is_some().then(|| PaintInputs::of(&*frame, &art));
     let start = frame.nodes.len();
     let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
-    let mut atlas = textures.set.lock();
+    let atlas = textures.set.lock();
     let layouts = &mut *frame.layouts;
     let mut canvas = Canvas {
-        prepared: Default::default(),
         textures: Textures {
             assets: textures.assets,
             set: textures.set,
@@ -159,6 +209,12 @@ fn paint(
         art,
         now: frame.now,
         screen: [0.0, 0.0, frame.content[0], frame.content[1]],
+        window: [
+            -frame.safe_area.left(),
+            -frame.safe_area.top(),
+            frame.content[0] + frame.safe_area.right(),
+            frame.content[1] + frame.safe_area.bottom(),
+        ],
         layouts,
         font: frame.font,
         metrics: frame.metrics,
@@ -183,17 +239,12 @@ fn paint(
     // Recording stops even when painting failed, so later samples are not collected.
     let animation = inputs.is_some().then(|| canvas.animator.finish_record());
     let top = painted?;
-    let prepared = std::mem::take(&mut canvas.prepared);
+    // Presses land where controls are drawn, not where a moving screen will settle.
+    let hits = canvas.animator.drawn_hits(&render.hits);
     drop(canvas);
-    let rasters = prepared.publish(
-        &mut atlas,
-        textures.set.server_page,
-        frame.nodes,
-        textures.set,
-    )?;
     let origin = [frame.safe_area.left(), frame.safe_area.top()];
     let painted = EngineFrame {
-        hits: render.hits.clone(),
+        hits,
         report: render.report.clone(),
         cancel_target: render.cancel_target.clone(),
         origin,
@@ -207,6 +258,7 @@ fn paint(
             origin[0],
             frame.metrics,
             frame.font,
+            frame.translate,
         ),
         top,
     };
@@ -223,7 +275,6 @@ fn paint(
                 .unwrap_or_else(|poison| poison.into_inner())
                 .events_fired(),
             animation,
-            rasters,
             nodes: frame.nodes[start..].to_vec(),
             next: *frame.next,
             frame: painted.clone(),
@@ -281,31 +332,36 @@ fn edit_texts(
     left: f32,
     metrics: TextMetrics,
     font: &assets::RuntimeFontCatalog,
+    translate: &dyn Fn(&str) -> Option<std::sync::Arc<str>>,
 ) -> Vec<EditText> {
     let px = metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
     hits.iter()
         .filter_map(|region| {
-            let (target, _) = region.widget.edit.as_ref()?.text_target.as_ref()?;
+            let (target, ..) = region.widget.edit.as_ref()?.text_target.as_ref()?;
             nodes.iter().find_map(|node| match &node.draw {
-                Draw::Text { scale, options, .. } if node.key == *target => {
-                    let label = label_metrics(metrics, font, label_font(font, options), *scale);
-                    let name = font.resolve_font_name(
-                        options.font_type.as_deref().unwrap_or("default"),
-                        options.backup_font_type.as_deref(),
-                    );
+                Draw::Text {
+                    text,
+                    scale,
+                    localize,
+                    options,
+                    ..
+                } if node.key == *target => {
+                    let text = sizing_text(text, *localize, options, translate);
+                    let face = label_font(font, &text, options);
+                    let label = label_metrics(metrics, font, face, *scale);
+                    let name = label_font_name(font, &text, options);
                     Some(EditText {
                         key: region.key.clone(),
                         left: left
                             + label_positioned(
                                 [node.dest.x, node.dest.y, node.dest.w, node.dest.h],
-                                font,
-                                options,
+                                face,
                                 metrics.gui_scale,
                                 px,
                             )[0],
                         scale: label.factor(),
                         effect_scale_1024: label.effect_scale_1024(),
-                        font: (name != "default").then(|| name.to_owned()),
+                        font: (!std::ptr::eq(face, font)).then(|| name.to_owned()),
                     })
                 }
                 _ => None,

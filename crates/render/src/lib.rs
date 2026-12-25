@@ -35,14 +35,10 @@ mod deferred_resource;
 mod device_poll;
 pub mod device_settings;
 
-mod enhanced;
 mod entity_shadow_render;
-pub use enhanced::EnhancedRenderPlugin;
 pub use entity_shadow_render::EntityShadowRenderPlugin;
 mod far_terrain;
 pub use far_terrain::FarTerrainRenderPlugin;
-#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "frame-generation")))]
-pub mod frame_generation;
 mod gpu_allocation;
 mod gpu_error_policy;
 pub use gpu_error_policy::{GpuFailure, install_error_policy};
@@ -52,7 +48,7 @@ pub use gpu_timing::{DetailedGpuTiming, GpuTimingPlugin};
 mod dropped_item_render;
 mod frame_boundary;
 mod hand_rig_render;
-pub use device_poll::FrameSubmissions;
+pub use device_poll::{FrameCompletion, FrameSubmissions, FrameWork};
 pub use frame_boundary::{FrameEnd, FrameStart};
 #[cfg(not(target_arch = "wasm32"))]
 mod input_pacing;
@@ -98,7 +94,10 @@ mod primitive_shapes;
 pub use primitive_shapes::PrimitiveShapesRenderPlugin;
 mod render_bounds;
 mod render_scale;
-pub use render_scale::{RenderScaleOutput, RenderScaleSharpen, RenderScaleSystems};
+mod strict_webgpu;
+pub use render_scale::{
+    RenderScaleOutput, RenderScaleReserve, RenderScaleSystems, RenderScaleUpscaling,
+};
 
 mod runtime_profile_phases;
 
@@ -127,6 +126,7 @@ mod shaderpack;
 pub use self::shaderpack::ShaderPackRenderPlugin;
 mod surface_capabilities;
 mod surface_lifecycle;
+mod swap_chain;
 mod transparent_phase;
 mod ui_render;
 pub use ui_render::presentation::UiFrameContent;
@@ -135,6 +135,8 @@ mod upload_allocation_tests;
 mod upload_staging;
 
 mod viewmodel_render;
+mod world_projection;
+pub use world_projection::ExactCameraPositionPlugin;
 
 pub use hand_rig_render::HandRigRenderPlugin;
 pub use particle_render::ParticleRenderPlugin;
@@ -150,13 +152,15 @@ use meshing::{
 pub use actor::gpu::storage_binding_bytes as actor_storage_binding_bytes;
 pub use actor::material::blend_state as actor_material_blend_state;
 pub use actor_render::ActorRenderPlugin;
+pub use actor_render::bindings::ACTOR_MATERIAL_CLASS_WORDS;
 #[cfg(feature = "publication-test-support")]
 pub use actor_render::equipment_test_support::{
     EquipmentPreparation, PreparedEquipmentDraw, equipment_pixels,
 };
 #[cfg(feature = "publication-test-support")]
 pub use actor_render::publication_test_support::{
-    ActorArtworkBenchmark, PublicationActorPreparation, publication_actor_preparation,
+    ActorArtworkBenchmark, PublicationActorPreparation, publication_actor_frame_complete,
+    publication_actor_preparation,
 };
 
 pub use atmosphere_render::AtmospherePlugin;
@@ -168,11 +172,11 @@ pub use chunk::{
     TRANSPARENT_REF_BUFFER_BYTES, TRANSPARENT_REF_SLOT_BYTES, TransparentAllocationIdentity,
     TransparentDrawArgs, TransparentOrderedSnapshot, TransparentSortError, TransparentSortJobGate,
     TransparentSortResult, TransparentSortState, TransparentUploadBatch, ViewSortGeneration,
-    ViewSortKey, validate_transparent_sort_ref_count,
+    ViewSortKey, terrain_uploads_complete, validate_transparent_sort_ref_count,
 };
 #[cfg(feature = "publication-test-support")]
 pub use chunk::{
-    PublicationRenderTerminalSnapshot, publication_noop_render_plugin,
+    ChunkVisibilityBenchmark, PublicationRenderTerminalSnapshot, publication_noop_render_plugin,
     publication_render_terminal_snapshot, publication_terrain_draws, settle_publication_noop_frame,
 };
 pub use chunk::{minimum_vertex_storage_buffers, required_vertex_storage_buffers};

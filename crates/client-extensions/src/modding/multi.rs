@@ -360,6 +360,13 @@ impl ModHosts {
         }
     }
 
+    /// Supplies the effects that show nothing to every loaded mod's `facts` reads.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        for host in &mut self.hosts {
+            host.set_invisible_effects(effects);
+        }
+    }
+
     /// Counts every loaded component.
     pub fn host_count(&self) -> usize {
         self.hosts.len()
@@ -817,8 +824,8 @@ pub fn collect_frame_outputs(runtime: &mut ModHosts) -> Merged {
 /// One frame's combined output; for single-valued outputs the earliest mod wins.
 #[derive(Default)]
 pub struct Merged {
-    /// The earliest active, granted mod supplies the complete control vector.
-    pub movement_input: Option<mod_host::GameplayMovementInput>,
+    /// The earliest active, granted mod supplies the whole override, unset axes included.
+    pub movement_input: Option<mod_host::GameplayMovementOverride>,
     pub rig: Option<GameplayCameraRig>,
     pub yaw_offset: Option<f32>,
     pub perspective: Option<mod_api::native_camera::Perspective>,

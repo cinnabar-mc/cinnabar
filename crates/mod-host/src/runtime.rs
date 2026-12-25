@@ -7,6 +7,7 @@ mod observations;
 mod output_lifecycle;
 mod presentation;
 mod recovery;
+mod server_policy;
 mod suspension;
 mod transaction;
 use transaction::{commit, commit_event, commit_frame_outputs};
@@ -123,6 +124,7 @@ pub(crate) struct State {
     presentation_epoch: Option<u64>,
     pub(crate) asset_files: std::collections::BTreeMap<String, Vec<u8>>,
     declared: Declared,
+    server_policy: Arc<crate::ServerPolicy>,
     layout: Option<HostLayout>,
     session: Arc<SessionData>,
     screens: ModScreens,
@@ -179,6 +181,7 @@ impl State {
             presentation_epoch: None,
             asset_files: Default::default(),
             declared,
+            server_policy: Arc::default(),
             layout: None,
             session: Arc::default(),
             screens: ModScreens::default(),
@@ -313,6 +316,8 @@ enum InstanceStatus {
     Recovering,
     Cancelled,
     Revoked,
+    /// Stopped by the connected server's policy; the only stop that a later policy reverses.
+    ServerDisabled,
     Quarantined,
 }
 
@@ -637,7 +642,7 @@ impl Instance {
 
     /// Revokes a running guest without reclassifying an existing trap as recoverable.
     pub(super) fn revoke(&mut self) {
-        if self.is_active() {
+        if self.is_active() || self.is_server_disabled() {
             self.quarantine();
             self.status = InstanceStatus::Revoked;
         }
@@ -925,8 +930,8 @@ impl Instance {
         self.last_fuel
     }
 
-    /// Returns the granted complete movement input from the last callback completed in its frame.
-    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementInput> {
+    /// Returns the granted movement override from the last callback completed in its frame.
+    pub(super) fn movement_input(&self) -> Option<crate::GameplayMovementOverride> {
         self.store
             .data()
             .world
@@ -963,6 +968,12 @@ impl Instance {
     /// report.
     pub(super) fn set_food_catalog(&mut self, food: Option<Arc<assets::RuntimeEquipmentCatalog>>) {
         self.store.data_mut().facts.set_food(food);
+    }
+
+    /// Installs the effects `facts.read-invisible-effects` reports. A suspended callback keeps the
+    /// list it started with, and the next one reads the new list.
+    pub(super) fn set_invisible_effects(&mut self, effects: &[i32]) {
+        self.store.data_mut().facts.set_invisible_effects(effects);
     }
 
     /// The installation's food table, which a replacement instance inherits.

@@ -75,7 +75,8 @@ fn join_sized_arena_uploads_avoid_repeated_migrations() {
         .insert_resource(ChunkUploadAcknowledgements::default())
         .insert_resource(ChunkGpuRemovalQueue::default())
         .insert_resource(TransparentRetirementFence::default())
-        .insert_resource(GpuUpdateFairness::default());
+        .insert_resource(GpuUpdateFairness::default())
+        .init_resource::<render_scene::ChunkInstanceChanges>();
     let template = instance();
     let sections = 25 * 25 * 24;
     for index in 0..sections {
@@ -208,7 +209,8 @@ fn ongoing_migration_does_not_block_uploads_in_existing_capacity() {
         .insert_resource(ChunkUploadAcknowledgements::default())
         .insert_resource(ChunkGpuRemovalQueue::default())
         .insert_resource(TransparentRetirementFence::default())
-        .insert_resource(GpuUpdateFairness::default());
+        .insert_resource(GpuUpdateFairness::default())
+        .init_resource::<render_scene::ChunkInstanceChanges>();
     app.world_mut().spawn(instance());
     app.world_mut().run_system_once(prepare_gpu_chunks).unwrap();
     assert!(app.world().resource::<ChunkGpuArena>().migration.is_some());
@@ -296,7 +298,7 @@ fn fragmented_arena_admits_fitting_uploads_beyond_a_repeatedly_failing_prefix() 
         blocked.origin = chunk_origin(blocked.key);
         app.world_mut().spawn(blocked.clone());
     }
-    for _ in 0..GPU_UPDATE_OVERDUE_FRAMES {
+    for _ in 0..2 {
         app.world_mut().run_system_once(prepare_gpu_chunks).unwrap();
         assert_eq!(
             app.world().resource::<ChunkGpuUploadStats>().chunk_updates,
@@ -518,10 +520,13 @@ fn indirect_growth_without_memory_keeps_the_buffer() {
     let (device, queue) = noop_device();
     let mut arena = ChunkGpuArena::new(&device);
     let buffer = arena.indirect_buffer.id();
+    let offsets = arena.indirect_offset_buffer.id();
     let commands = vec![DrawIndexedIndirectArgs::default(); 4];
-    {
-        let _failure =
-            crate::gpu_allocation::inject(|label, _| label == "packed chunk indirect commands");
+    for failing in [
+        "packed chunk indirect commands",
+        "packed chunk indirect offsets",
+    ] {
+        let _failure = crate::gpu_allocation::inject(move |label, _| label == failing);
         assert!(!reserve_indirect_commands(
             &mut arena,
             &device,
@@ -532,10 +537,13 @@ fn indirect_growth_without_memory_keeps_the_buffer() {
         );
     }
     assert_eq!(arena.indirect_buffer.id(), buffer);
+    assert_eq!(arena.indirect_offset_buffer.id(), offsets);
     assert!(arena.uploaded_indirect_bytes.is_empty());
     assert_eq!(
         upload_indirect_commands_if_changed(&mut arena, &device, &queue, &commands).unwrap(),
-        commands.len() as u64 * INDEXED_INDIRECT_BYTES
+        commands.len() as u64
+            * (INDEXED_INDIRECT_BYTES + crate::chunk::gpu::arena::buffers::INDIRECT_OFFSET_BYTES)
     );
     assert_ne!(arena.indirect_buffer.id(), buffer);
+    assert_ne!(arena.indirect_offset_buffer.id(), offsets);
 }

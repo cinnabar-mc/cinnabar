@@ -104,6 +104,15 @@ impl Binding {
         }
     }
 
+    /// Whether the control's visibility decides when this binding runs; views ignore it.
+    pub(super) fn uses_visibility(&self) -> bool {
+        !matches!(self.kind, Kind::View { .. })
+            && matches!(
+                self.condition,
+                Condition::Visible | Condition::AlwaysWhenVisible | Condition::VisibilityChanged
+            )
+    }
+
     /// The collection name a `once` binding waits on an item index for.
     pub(super) fn collection(&self) -> Option<&str> {
         match &self.kind {
@@ -135,7 +144,7 @@ pub(super) fn parse(control: &ResolvedControl, diagnostics: &mut Vec<String>) ->
     };
     // A grid's `grid_dimension_binding` asks the controller for its size
     // every refresh.
-    if control.control_type.as_deref() == Some("grid")
+    if control.is_grid()
         && let Some(name) = control
             .properties
             .get("grid_dimension_binding")

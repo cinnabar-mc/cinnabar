@@ -1,14 +1,14 @@
 //! CraftingData fixtures admitted through the real recipe decoder, and crafting request observations.
 
-use bedrock_protocol_1_26_60::enums::RecipeUnlockingRequirementUnlockingContext as UnlockingContext;
-use bedrock_protocol_1_26_60::packets::{self, CraftingData};
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::enums::RecipeUnlockingRequirementUnlockingContext as UnlockingContext;
+use bedrock_protocol_1_26_70::packets::{self, CraftingData};
+use bedrock_protocol_1_26_70::types::{
     ContainerMixDataEntry, ItemDescriptor, NetworkItemInstanceDescriptorSerializedData,
     PotionMixDataEntry, RecipeIngredientSerializedData, RecipeNetID,
     RecipeUnlockRequirementSerializedData, ShapedRecipe, ShapelessRecipe,
     StackRequestAction as Action, StackRequestSlotInfo,
 };
-use bedrock_protocol_1_26_60::wire::{self, Encode};
+use bedrock_protocol_1_26_70::wire::{self, Encode};
 use bytes::Bytes;
 
 use crate::{Packet, RecipeUpdate, decode_recipe_update};
@@ -120,7 +120,7 @@ impl UnlockingFixture {
 /// One shaped or shapeless recipe.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecipeFixture {
-    pub recipe_id: String,
+    pub recipe_id: Vec<u8>, // need not be UTF-8
     /// `(width, height)` for a shaped recipe; `None` for a shapeless one.
     pub shape: Option<(i32, i32)>,
     /// Shaped only: whether the horizontal mirror also matches.
@@ -203,7 +203,7 @@ impl CraftingDataFixture {
             let net_id = RecipeNetID(recipe.net_id);
             match recipe.shape {
                 Some((width, height)) => packet.shaped_recipes.push(ShapedRecipe {
-                    recipe_id: recipe.recipe_id.as_str().into(),
+                    recipe_id: Bytes::copy_from_slice(&recipe.recipe_id).into(),
                     width: wire::ZigZag32(width),
                     height: wire::ZigZag32(height),
                     ingredients: ingredients.collect(),
@@ -216,7 +216,7 @@ impl CraftingDataFixture {
                     ..Default::default()
                 }),
                 None => packet.shapeless_recipes.push(ShapelessRecipe {
-                    recipe_id: recipe.recipe_id.as_str().into(),
+                    recipe_id: Bytes::copy_from_slice(&recipe.recipe_id).into(),
                     ingredients: ingredients.collect(),
                     results,
                     tag: recipe.tag.as_str().into(),
@@ -274,20 +274,13 @@ pub fn recipe_update_from_batch(batch: &'static [u8]) -> RecipeUpdate {
 pub fn multi_recipe_update(identifier: u128, network_id: u32) -> RecipeUpdate {
     let packet = CraftingData {
         clear_recipes: true,
-        multi_recipes: vec![bedrock_protocol_1_26_60::types::MultiRecipe {
+        multi_recipes: vec![bedrock_protocol_1_26_70::types::MultiRecipe {
             multi_recipe_uuid: uuid::Uuid::from_u128(identifier),
             net_id: RecipeNetID(network_id),
         }],
         ..Default::default()
     };
     decode_recipe_update(&packet.encode_to_vec().unwrap()).unwrap()
-}
-
-/// `packet` with its subclient header set, for comparing against captured wire.
-pub fn with_subclients(mut packet: Packet, from_subclient: u32, to_subclient: u32) -> Packet {
-    packet.header.from_subclient = from_subclient;
-    packet.header.to_subclient = to_subclient;
-    packet
 }
 
 /// A slot an outbound stack request action names.

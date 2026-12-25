@@ -7,8 +7,8 @@ use render_scene::ActorRenderFrame;
 use serde_json::{Value, json};
 
 use {
-    crate::{block_entities::SpawnerDisplayPublisher, runtime::world::ClientWorld},
-    client_presentation::camera::FlyCamera,
+    crate::block_entities::SpawnerDisplayPublisher, client_presentation::camera::FlyCamera,
+    session_world::ClientWorld,
 };
 
 const MAX_INSTANCES: usize = 512;
@@ -32,7 +32,7 @@ fn hand_item_counts(instances: &[render_model::ActorGpuInstance]) -> [usize; 2] 
 pub(super) fn hand_snapshot(world: &World) -> Value {
     let Some(frame) = world
         .get_resource::<render_scene::HandRigScene>()
-        .and_then(|scene| scene.frame.as_ref())
+        .and_then(|scene| scene.frame())
     else {
         return Value::Null;
     };
@@ -76,7 +76,7 @@ pub(crate) fn manifest_actor(
 ) -> Option<(&client_world::ActorSnapshot, bool)> {
     let network = world
         .get_resource::<ClientWorld>()
-        .and_then(|world| world.stream.as_ref())
+        .and_then(|world| world.stream())
         .map(|stream| stream.authority())
         .filter(|authority| authority.actor_session_id() == session_id);
     if let Some(authority) = network {
@@ -93,7 +93,7 @@ pub(crate) fn manifest_actor(
 fn material_report(world: &World) -> Value {
     let pack = world
         .get_resource::<ClientWorld>()
-        .and_then(|client| client.pack_entities.as_ref());
+        .and_then(|client| client.connection.pack_entities.as_ref());
     json!({
         "server_pack": pack.is_some(),
         "entity_materials": pack.and_then(|pack| pack.material_report.as_ref()).map(|report| report.diagnostics),
@@ -238,7 +238,6 @@ pub(super) fn snapshot(world: &World) -> Value {
         "available": true,
         "frame_generation": rig.frame_generation,
         "geometry_revision": rig.geometry_revision,
-        "instance_revision": frame.instance_revision,
         "skin_revision": frame.skin_revision,
         "artwork_identity": frame.artwork_pages().identity(),
         "total_frame_instances": rig.instances.len(),

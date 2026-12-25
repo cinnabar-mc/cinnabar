@@ -27,7 +27,7 @@ impl PreviousFragments {
         }
     }
 
-    /// Removes the fragment last built for `submission`'s block, if any.
+    /// Removes the fragment last built for `submission`'s block, if it still draws the same.
     pub(super) fn take(
         &mut self,
         submission: &BlockEntitySubmission,
@@ -55,7 +55,7 @@ impl PreviousFragments {
             .get(&submission.block)?;
         let found = self.list[index].take()?;
         self.cursor = index + 1;
-        Some(found)
+        (found.submission == *submission).then_some(found)
     }
 
     /// The fragment list emptied of every fragment not taken, keeping its allocation for reuse.
@@ -67,7 +67,7 @@ impl PreviousFragments {
 
 #[derive(Debug)]
 pub(super) struct CachedSubmission {
-    submission: BlockEntitySubmission,
+    pub(super) submission: BlockEntitySubmission,
     start: [usize; 5],
     solid: Vec<BlockEntityVertex>,
     overlay: Vec<BlockEntityVertex>,
@@ -108,16 +108,9 @@ impl CachedSubmission {
         }
     }
 
-    /// Reuses a fragment for the same submission at its original layer offsets, or anywhere a
-    /// fragment that lost no quads still fits every layer, since then no budget check differs.
-    pub(super) fn matches(
-        &self,
-        submission: &BlockEntitySubmission,
-        builder: &MeshBuilder,
-    ) -> bool {
-        if &self.submission != submission {
-            return false;
-        }
+    /// Reuses a fragment at its original layer offsets, or anywhere a fragment that lost no
+    /// quads still fits every layer, since then no budget check differs.
+    pub(super) fn fits(&self, builder: &MeshBuilder) -> bool {
         let counts = vertex_counts(builder);
         counts == self.start
             || (self.rejected_quads == 0

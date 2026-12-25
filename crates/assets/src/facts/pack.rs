@@ -48,7 +48,14 @@ domain!(PackTexture {
     MyceliumSide,
     ResinClump,
     PowderSnow,
-    StrawBed
+    StrawBed,
+    IcicleTop,
+    IcicleSide,
+    IcicleTip,
+    IcicleFrustum,
+    IcicleMiddle,
+    IcicleBase,
+    IcicleTipMerge,
 });
 domain!(PackBlock {
     RedstoneTorch,
@@ -73,6 +80,7 @@ domain!(PackBlock {
     CarvedPumpkin,
     ChorusFlower,
     PointedDripstone,
+    Icicle,
     SulfurSpike,
     WeepingVines,
     TwistingVines,
@@ -161,6 +169,9 @@ pub struct NativeMaterialState {
     /// `depthFunc` is `Equal`.
     #[serde(default)]
     pub depth_equal: bool,
+    /// `depthFunc` is `LessEqual`: the layer draws over an earlier one at the same depth.
+    #[serde(default)]
+    pub depth_less_equal: bool,
     /// `DisableAlphaWrite` is present.
     #[serde(default)]
     pub disable_alpha_write: bool,
@@ -210,6 +221,8 @@ impl NativeMaterialState {
             definition.depth_func = EntityMaterialCompare::Always;
         } else if self.depth_equal {
             definition.depth_func = EntityMaterialCompare::Equal;
+        } else if self.depth_less_equal {
+            definition.depth_func = EntityMaterialCompare::LessEqual;
         }
         if self.additive {
             let source = if self.additive_alpha {
@@ -300,7 +313,7 @@ fn vocabulary() -> &'static BTreeMap<&'static str, BTreeSet<&'static str>> {
     static VOCABULARY: OnceLock<BTreeMap<&str, BTreeSet<&str>>> = OnceLock::new();
     VOCABULARY.get_or_init(|| {
         let mut vocabulary = BTreeMap::<&str, BTreeSet<&str>>::new();
-        for row in include_str!("../../data/vanilla-pack-vocabulary-1.26.60.tsv").lines() {
+        for row in include_str!("../../data/vanilla-pack-vocabulary-1.26.70.tsv").lines() {
             let (domain, name) = row
                 .split_once('\t')
                 .expect("pack vocabulary rows are tabbed");
@@ -504,9 +517,15 @@ pub fn leather_sprite(path: &str) -> bool {
     }) else {
         return false;
     };
-    let facts = super::ItemFacts::builtin().expect("valid item facts");
-    facts
-        .by_identifier(&format!("minecraft:{stem}"))
+    leather_item(&format!("minecraft:{stem}"))
+}
+
+/// Whether `identifier` is a dyeable leather item, whose artwork the client tints with the
+/// stack's dye or the default leather colour.
+pub fn leather_item(identifier: &str) -> bool {
+    super::ItemFacts::builtin()
+        .expect("valid item facts")
+        .by_identifier(identifier)
         .is_some_and(|fact| fact.is_leather())
 }
 

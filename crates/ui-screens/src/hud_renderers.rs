@@ -1,12 +1,12 @@
 //! The HUD's native renderers: the `custom` controls `hud_screen.json` places
 //! (hearts, armor, hunger, bubbles, mount hearts and jump bar, hotbar slot art,
 //! status effects, the crosshair) draw at their control's position, as the
-//! client's renderers do, so a pack that moves the control moves the art. What
-//! each draws is captured once per frame into [`HudPaint`]; hunger motion is
-//! updated per control when painted. Native cells obey
-//! the control's inherited clip and viewport.
+//! client's renderers do, so a pack that moves the control moves the art; the
+//! vignette covers the window instead. What each draws is captured once per
+//! frame into [`HudPaint`]; hunger motion is updated per control when painted.
+//! Native cells obey the control's inherited clip and viewport.
 
-use std::collections::BTreeMap;
+use std::{cell::RefCell, collections::BTreeMap, ops::Range};
 
 use serde_json::Value;
 use ui::UiVisual;
@@ -22,6 +22,7 @@ pub use locator::{LocatorMarker, LocatorPaint, LocatorView};
 mod mob_effects;
 mod status;
 mod status_motion;
+pub mod vignette;
 pub use hunger_animation::HungerAnimation;
 pub use mob_effects::{EffectIcon, MobEffects};
 pub use status::{HEART_COLUMNS, HEART_ROW_PITCH, HeartPaint, HungerPaint};
@@ -102,12 +103,15 @@ pub struct HudPaint {
     pub effects: MobEffects,
     /// The Java rows `java_mob_effects_renderer` draws, relative to its control's top-right corner.
     pub java_effects: Vec<Cell>,
-    /// Jump-bar background and fill (with its filled GUI width) over the XP bar.
+    /// Jump-bar background and fill over the XP bar, with the filled fraction of the bar's
+    /// width in `0.0..=1.0`, so a bar widened for the touch hotbar still fills completely.
     pub mount_jump: Option<(SheetSprite, SheetSprite, f32)>,
     pub locator: Option<LocatorPaint>,
     pub hotbar_cooldowns: [f32; 9],
     pub crosshair: Option<SheetSprite>,
     pub crosshair_blend: ui::UiBlendMode,
+    /// The smoothed light behind the vignette; `None` draws no vignette at all.
+    pub vignette: Option<f32>,
 }
 
 impl HudPaint {
@@ -150,6 +154,7 @@ impl HudPaint {
             hotbar_cooldowns,
             crosshair,
             crosshair_blend,
+            vignette,
         } = self;
         hearts.paints_as(&other.hearts)
             && *armor == other.armor
@@ -163,7 +168,17 @@ impl HudPaint {
             && *hotbar_cooldowns == other.hotbar_cooldowns
             && *crosshair == other.crosshair
             && *crosshair_blend == other.crosshair_blend
+            && vignette.map(vignette::drawn_alpha) == other.vignette.map(vignette::drawn_alpha)
     }
+}
+
+/// The side of a hotbar cell's cooldown overlay, in GUI px.
+const COOLDOWN_SIDE: f32 = 16.0;
+
+/// The least cooldown progress that draws as `progress` does: the overlay covers whole GUI px
+/// rows, so progress between two rows changes nothing.
+pub fn drawn_cooldown(progress: f32) -> f32 {
+    (COOLDOWN_SIDE * progress.clamp(0.0, 1.0)).ceil() / COOLDOWN_SIDE
 }
 
 /// Advance an admitted hunger control and return its render-update count.
@@ -178,6 +193,17 @@ pub struct HudRenderer<'a> {
     pub bounds: Option<&'a ui_engine::engine::PaintBounds>,
     /// Optional union of the effect icons' actually painted logical bounds.
     pub effect_bounds: Option<&'a ui_engine::engine::PaintBounds>,
+    /// Optional list of the cursor controls that reached painting, with or without art.
+    pub cursors: Option<&'a RefCell<Vec<PaintedCursor>>>,
+}
+
+/// One cursor control that reached painting.
+#[derive(Clone, Debug)]
+pub struct PaintedCursor {
+    /// Its control's size, in GUI pixels.
+    pub size: [f32; 2],
+    /// The ids of the nodes that drew it.
+    pub nodes: Range<u32>,
 }
 
 impl CustomRenderer for HudRenderer<'_> {
@@ -191,6 +217,7 @@ impl CustomRenderer for HudRenderer<'_> {
                 node.renderer,
                 MOB_EFFECTS_RENDERER | JAVA_MOB_EFFECTS_RENDERER
             );
+        let first = canvas.next_id();
         let (kind, painted) = if self.bounds.is_some() || observes_effects {
             canvas.capture_paint_bounds(|canvas| paint(canvas, self.hud, self.hunger_update, node))
         } else {
@@ -205,6 +232,15 @@ impl CustomRenderer for HudRenderer<'_> {
             && let (Some(bounds), Some(painted)) = (self.effect_bounds, painted)
         {
             bounds.include(painted);
+        }
+        if node.renderer == CURSOR_RENDERER
+            && let Some(cursors) = self.cursors
+        {
+            let [left, top, right, bottom] = node.dest;
+            cursors.borrow_mut().push(PaintedCursor {
+                size: [right - left, bottom - top].map(|side| side / canvas.px()),
+                nodes: first..canvas.next_id(),
+            });
         }
         Ok(kind != PaintKind::Unknown)
     }
@@ -288,13 +324,13 @@ fn paint(
         }
         "horse_jump_renderer" => {
             if let Some((background, fill, filled)) = hud.mount_jump {
-                let px = canvas.px();
                 sheet(canvas, background, dest, alpha);
-                let width = (filled * px).min(dest[2] - dest[0]);
+                let fraction = filled.clamp(0.0, 1.0);
+                let width = (dest[2] - dest[0]) * fraction;
                 if width > 0.0 {
                     let mut uv = fill.uv;
                     let span = f32::from(uv[2] - uv[0]);
-                    uv[2] = uv[0] + (span * filled / 182.0).round() as u16;
+                    uv[2] = uv[0] + (span * fraction).round() as u16;
                     let clipped = SheetSprite { uv, ..fill };
                     sheet(
                         canvas,
@@ -337,10 +373,10 @@ fn paint(
                 && *progress > 0.0
             {
                 let px = canvas.px();
-                let side = 16.0;
+                let side = COOLDOWN_SIDE;
                 let left = (dest[0] + dest[2] - side * px) * 0.5;
                 let top = (dest[1] + dest[3] - side * px) * 0.5;
-                let progress = progress.min(1.0);
+                let progress = drawn_cooldown(*progress);
                 let start = (side * (1.0 - progress)).floor();
                 let height = (side * progress).ceil();
                 let _ = canvas.solid(
@@ -361,9 +397,14 @@ fn paint(
             }
             return PaintKind::Bottom;
         }
+        "vignette_renderer" => {
+            if let Some(light) = hud.vignette {
+                vignette::paint(canvas, light, data);
+            }
+            return PaintKind::Other;
+        }
         // Renderers with no Cinnabar state draw nothing, as with no data.
         "dash_renderer"
-        | "vignette_renderer"
         | "progress_indicator_renderer"
         | "camera_renderer"
         | "editor_gizmo_renderer"
@@ -553,4 +594,24 @@ fn crosshair(canvas: &mut Canvas<'_>, sprite: SheetSprite, dest: [f32; 4], blend
     };
     let bounds = canvas.snap_sprite_bounds([x, y, x + side, y + side]);
     let _ = canvas.push(visual, bounds);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn_cooldown;
+
+    /// A cooldown running down must publish one value for each row it uncovers, not each tick.
+    #[test]
+    fn cooldowns_change_only_with_the_rows_they_cover() {
+        let ticks = 400_u16;
+        let mut drawn: Vec<f32> = (0..=ticks)
+            .map(|tick| drawn_cooldown(f32::from(tick) / f32::from(ticks)))
+            .collect();
+        for (tick, drawn) in drawn.iter().enumerate() {
+            let rows = (tick as f32 / f32::from(ticks) * 16.0).ceil();
+            assert_eq!(drawn * 16.0, rows, "tick {tick}");
+        }
+        drawn.dedup();
+        assert_eq!(drawn.len(), 17);
+    }
 }

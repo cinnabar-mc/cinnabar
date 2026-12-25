@@ -38,7 +38,7 @@ fn submit_sub_chunk(
         submissions,
         &sub_chunk_cells(grid, sub_chunk, classify),
         eye,
-        1.0,
+        |_, _| true,
         |_| (0, 0),
     );
 }
@@ -74,7 +74,7 @@ fn palette_beds_use_both_halves_light_before_entity_nbt_arrives() {
                 &mut submissions,
                 &cells,
                 Vec3::from_array(center),
-                1.0,
+                |_, _| true,
                 |position| {
                     sampled.push(position);
                     if position == center {
@@ -110,10 +110,16 @@ fn palette_submission_preserves_portal_and_piston_lighting() {
     ];
     let mut submissions = Vec::new();
     let mut sampled = Vec::new();
-    submit(&mut submissions, &cells, Vec3::ZERO, 0.0, |position| {
-        sampled.push(position);
-        (3, 7)
-    });
+    submit(
+        &mut submissions,
+        &cells,
+        Vec3::ZERO,
+        |_, _| true,
+        |position| {
+            sampled.push(position);
+            (3, 7)
+        },
+    );
     assert_eq!(sampled, [piston.plate_center(block)]);
     assert_eq!(submissions.len(), 3);
     assert_eq!(submissions[0].light, 1.0.into());
@@ -122,6 +128,32 @@ fn palette_submission_preserves_portal_and_piston_lighting() {
         submissions[2].light,
         BlockEntityLight::Actor { block: 3, sky: 7 }
     );
+}
+
+/// Culled beds skip light sampling as well as submission.
+#[test]
+fn rejected_cells_are_neither_lit_nor_submitted() {
+    let bed = BlockEntityKind::Bed(render_model::BedModel {
+        color: "red",
+        head: true,
+        direction: 0,
+    });
+    let cells = [([2, 3, 4], bed.clone()), ([5, 3, 4], bed)];
+    let mut submissions = Vec::new();
+    let mut lit = 0;
+    submit(
+        &mut submissions,
+        &cells,
+        Vec3::ZERO,
+        |_, block| block[0] == 5,
+        |_| {
+            lit += 1;
+            (3, 7)
+        },
+    );
+    assert_eq!(submissions.len(), 1);
+    assert_eq!(submissions[0].block, [5, 3, 4]);
+    assert_eq!(lit, 2, "only the admitted bed samples its two halves");
 }
 
 #[test]

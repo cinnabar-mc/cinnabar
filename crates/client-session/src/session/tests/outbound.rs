@@ -103,7 +103,7 @@ fn a_rejected_batch_does_not_emit_an_empty_frame_or_lose_packet_capacity() {
     handle.commands = commands;
     assert!(matches!(
         handle.send_inventory_packets(vec![test_packet(), test_packet()]),
-        Err(super::super::BatchSendError::Full)
+        Err(protocol::BatchSendError::Full)
     ));
     assert_eq!(handle.pending_command_count(), 0);
     handle.flush_frame();
@@ -400,8 +400,9 @@ async fn chat_send_failure_identifies_the_exact_outbox_item() {
     ));
 }
 
+/// A transfer whose write failed never happened, so the blob cache keeps its state.
 #[tokio::test]
-async fn fast_transfer_trace_arms_before_send_and_cancels_after_send_failure() {
+async fn failed_transfer_write_does_not_reset_the_blob_cache() {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let (world_event_tx, _world_events) = mpsc::channel(WORLD_EVENT_CAPACITY);
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
@@ -428,7 +429,7 @@ async fn fast_transfer_trace_arms_before_send_and_cancels_after_send_failure() {
         })
         .unwrap();
     run_network_pump(
-        TraceOrderingFailSession {
+        TransferFailSession {
             calls: Arc::clone(&calls),
         },
         NetworkSequencer::new(SessionGeneration::new(7), 0, 42),
@@ -439,7 +440,7 @@ async fn fast_transfer_trace_arms_before_send_and_cancels_after_send_failure() {
     )
     .await;
 
-    assert_eq!(*calls.lock().unwrap(), ["begin", "send", "cancel"]);
+    assert_eq!(*calls.lock().unwrap(), ["send"]);
 }
 
 #[tokio::test]
@@ -699,7 +700,7 @@ async fn transfer_barrier_waits_for_its_write_to_complete() {
         .iter()
         .position(|event| matches!(event, WorldIngress::FastTransferBarrier { .. }))
         .unwrap();
-    // Whatever was decoded before the trace armed precedes the barrier; nothing decoded while
+    // Whatever was decoded before the pause precedes the barrier; nothing decoded while
     // the write was pending may slip ahead of it.
     assert!(events[..barrier].len() <= 1);
     shutdown.send_replace(true);

@@ -20,7 +20,7 @@ fn flame_frames_retain_original_texels_and_animate_without_texture_rebuilds() {
     presentation.gui_models.enabled = true;
     let source = texture();
     presentation.set_gui_fire_texture(Some(&source));
-    let textures = Arc::clone(&presentation.textures);
+    let textures = Arc::clone(&presentation.images.textures);
     let frames = presentation.gui_models.fire.frames.clone();
     assert_eq!(frames.len(), 2);
     for (frame, icon) in frames.iter().enumerate() {
@@ -35,7 +35,7 @@ fn flame_frames_retain_original_texels_and_animate_without_texture_rebuilds() {
             );
         }
     }
-    presentation.player_preview_view = player_preview::PreviewView::Hud;
+    presentation.preview.player_preview_view = player_preview::PreviewView::Hud;
     presentation.gui_models.live_player.fire_size = Some([0.6, 1.8]);
     presentation.gui_models.live_player.outer_y = player_preview::HUD_SWIM_OFFSET;
     for frame in [1, 1, 0, 0, 1] {
@@ -46,31 +46,31 @@ fn flame_frames_retain_original_texels_and_animate_without_texture_rebuilds() {
             .observe((1, 1, 1), true, frames.len());
         assert_eq!(
             presentation
-                .gui_fire_frame(presentation.player_preview_view)
+                .gui_fire_frame(presentation.preview.player_preview_view)
                 .unwrap()
                 .texture,
             frames[frame]
         );
         assert_eq!(
             presentation
-                .gui_fire_frame(presentation.player_preview_view)
+                .gui_fire_frame(presentation.preview.player_preview_view)
                 .unwrap()
                 .outer_y,
             player_preview::HUD_SWIM_OFFSET
         );
     }
-    assert!(Arc::ptr_eq(&textures, &presentation.textures));
+    assert!(Arc::ptr_eq(&textures, &presentation.images.textures));
     presentation.gui_models.live_player.fire_size = None;
     assert!(
         presentation
-            .gui_fire_frame(presentation.player_preview_view)
+            .gui_fire_frame(presentation.preview.player_preview_view)
             .is_none()
     );
     presentation.gui_models.live_player.fire_size = Some([0.6, 1.8]);
-    presentation.player_preview_view = player_preview::PreviewView::default();
+    presentation.preview.player_preview_view = player_preview::PreviewView::default();
     assert!(
         presentation
-            .gui_fire_frame(presentation.player_preview_view)
+            .gui_fire_frame(presentation.preview.player_preview_view)
             .is_none()
     );
 }
@@ -119,7 +119,7 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
     let side = render_model::UI_MODEL_ATLAS_SIDE;
     let page =
         UiTexturePage::owned([side; 2], vec![255; (side * side * 4) as usize].into()).unwrap();
-    let first = (presentation.textures.dynamic_start() + MODEL_PAGE) as u16;
+    let first = (presentation.images.textures.dynamic_start() + MODEL_PAGE) as u16;
     let required = IconRef {
         color_mask: None,
         page: first,
@@ -176,7 +176,7 @@ fn review_actor_flames_reclaim_pages_from_optional_block_models() {
             .any(|icon| icon.page == optional.page)
     );
     let frame = presentation.gui_models.fire.frames[0];
-    let page = &presentation.textures.pages()[usize::from(frame.page)];
+    let page = &presentation.images.textures.pages()[usize::from(frame.page)];
     let start = (usize::from(frame.uv[1]) * side as usize + usize::from(frame.uv[0])) * 4;
     assert_eq!(&page.pixels()[start..start + 4], &source.rgba8[..4]);
     let frame_side = side / 2;

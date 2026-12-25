@@ -104,7 +104,7 @@ fn capture(
         runtime,
         presentation,
         Some(stream.authority().inventory_ui()),
-        semantic_input::PerspectiveMode::FirstPerson,
+        true,
         0,
         Default::default(),
     );
@@ -183,65 +183,55 @@ fn cursor_durability_renders_with_installed_armor_artwork() {
         assets::carriers::FONT.font_face.unwrap().manifest,
     );
     let font = Arc::new(assets::RuntimeFontCatalog::decode(&font_bytes, manifest).unwrap());
-    for engine in [false, true] {
-        for slot in 0..ARMOR.len() as u8 {
-            let (mut player, mut runtime, stream, target) = scenario(slot, true);
-            let mut presentation = UiPresentationRuntime::with_hud_and_icons(
-                Arc::clone(&font),
-                fixture_hud(),
-                Arc::clone(&icons),
+    for slot in 0..ARMOR.len() as u8 {
+        let (mut player, mut runtime, stream, target) = scenario(slot, true);
+        let mut presentation = UiPresentationRuntime::with_hud_and_icons(
+            Arc::clone(&font),
+            fixture_hud(),
+            Arc::clone(&icons),
+        )
+        .unwrap();
+        presentation.set_gui_scale_preference(Some(2));
+        presentation.enable_json_ui(Arc::clone(&carrier)).unwrap();
+        capture(&player, &mut runtime, &mut presentation, &stream);
+        let input = presentation
+            .build(
+                &player,
+                &runtime,
+                1_000,
+                [1280, 720],
+                DpiScale::new(1.0).unwrap(),
             )
             .unwrap();
-            presentation.set_gui_scale_preference(Some(2));
-            if engine {
-                presentation.enable_json_ui(Arc::clone(&carrier)).unwrap();
-            }
-            capture(&player, &mut runtime, &mut presentation, &stream);
-            let input = presentation
-                .build(
-                    &player,
-                    &runtime,
-                    1_000,
-                    [1280, 720],
-                    DpiScale::new(1.0).unwrap(),
-                )
-                .unwrap();
-            super::super::super::forms::snapshot::write(
-                &input,
-                &format!("armor-{slot}-equipped-engine-{engine}"),
-            );
-            runtime
-                .inventory_ledger_mut(&mut player)
-                .begin_target_gesture(target, CellGesture::TakeCount(1))
-                .unwrap();
-            capture(&player, &mut runtime, &mut presentation, &stream);
-            assert!(
-                presentation.hud_frame().cursor_icon.is_some(),
-                "armor artwork must resolve"
-            );
-            let input = presentation
-                .build(
-                    &player,
-                    &runtime,
-                    1_000,
-                    [1280, 720],
-                    DpiScale::new(1.0).unwrap(),
-                )
-                .unwrap();
-            let image = super::super::super::forms::snapshot::rasterize(&input);
-            // The bar's rendered area follows the pointer at GUI scale two.
-            assert!(
-                (310..314).any(|y| (588..616).any(|x| {
-                    let color = image.get_pixel(x, y).0;
-                    color[0] >= 250 && color[1] >= 250 && color[2] == 0 && color[3] == 255
-                })),
-                "{} cursor bar must render with engine={engine}",
-                ARMOR[usize::from(slot)]
-            );
-            super::super::super::forms::snapshot::write_image(
-                &image,
-                &format!("armor-{slot}-cursor-engine-{engine}"),
-            );
-        }
+        super::super::super::forms::snapshot::write(&input, &format!("armor-{slot}-equipped"));
+        runtime
+            .inventory_ledger_mut(&mut player)
+            .begin_target_gesture(target, CellGesture::TakeCount(1))
+            .unwrap();
+        capture(&player, &mut runtime, &mut presentation, &stream);
+        assert!(
+            presentation.hud_frame().cursor_icon.is_some(),
+            "armor artwork must resolve"
+        );
+        let input = presentation
+            .build(
+                &player,
+                &runtime,
+                1_000,
+                [1280, 720],
+                DpiScale::new(1.0).unwrap(),
+            )
+            .unwrap();
+        let image = super::super::super::forms::snapshot::rasterize(&input);
+        // The bar's rendered area follows the pointer at GUI scale two.
+        assert!(
+            (310..314).any(|y| (588..616).any(|x| {
+                let color = image.get_pixel(x, y).0;
+                color[0] >= 250 && color[1] >= 250 && color[2] == 0 && color[3] == 255
+            })),
+            "{} cursor bar must render",
+            ARMOR[usize::from(slot)]
+        );
+        super::super::super::forms::snapshot::write_image(&image, &format!("armor-{slot}-cursor"));
     }
 }

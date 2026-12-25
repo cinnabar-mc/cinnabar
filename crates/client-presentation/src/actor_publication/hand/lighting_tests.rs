@@ -2,9 +2,10 @@ use super::*;
 use bevy::math::{EulerRot, Quat, Vec3};
 
 #[test]
-fn java_fixed_lights_follow_world_look_and_bob_but_not_arm_sway() {
+fn java_fixed_lights_follow_world_look_bob_and_fall_but_not_arm_sway() {
     let mut motion = crate::camera::FirstPersonHandMotion {
         hurt: Mat4::from_rotation_z(0.2),
+        fall_pitch_radians: -0.15,
         sway_pitch_radians: 0.7,
         sway_yaw_radians: -0.3,
         ..Default::default()
@@ -14,6 +15,7 @@ fn java_fixed_lights_follow_world_look_and_bob_but_not_arm_sway() {
     let lights = java_light_matrix(Some(&motion), look);
     let expected = motion.hurt
         * motion.bob.matrix()
+        * Mat4::from_rotation_x(-0.15)
         * Mat4::from_rotation_x(0.4)
         * Mat4::from_rotation_y(std::f32::consts::PI - 2.0);
     assert!(lights.abs_diff_eq(expected, 1e-6));
@@ -29,12 +31,11 @@ fn java_fixed_lights_follow_world_look_and_bob_but_not_arm_sway() {
 }
 
 #[test]
-fn legacy_sample_replaces_separate_bob_and_hurt_before_hand_sway() {
+fn legacy_sample_replaces_separate_bob_and_hurt_before_fall_tilt_and_hand_sway() {
     let effect = render_model::legacy_combat::legacy_hurt_matrix(5, 90.0, None, 0.5, 1.0)
         * render_model::legacy_combat::LegacyCameraEndpoints {
             walked: [0.6, 0.72],
             bob: [0.04, 0.064],
-            fall_degrees: [0.0, 1.2],
         }
         .bob_matrix(0.5);
     let motion = crate::camera::FirstPersonHandMotion {
@@ -45,10 +46,13 @@ fn legacy_sample_replaces_separate_bob_and_hurt_before_hand_sway() {
             roll_radians: 0.7,
             pitch_radians: 0.2,
         },
+        fall_pitch_radians: 0.08,
         sway_pitch_radians: 0.04,
         sway_yaw_radians: -0.06,
+        ..Default::default()
     };
     let expected = effect
+        * Mat4::from_rotation_x(motion.fall_pitch_radians)
         * Mat4::from_rotation_x(motion.sway_pitch_radians)
         * Mat4::from_rotation_y(motion.sway_yaw_radians);
     assert_eq!(hand_motion_matrix(&motion), expected);

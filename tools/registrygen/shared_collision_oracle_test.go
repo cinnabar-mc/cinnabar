@@ -7,6 +7,12 @@ import (
 	sharedblock "github.com/cinnabar-mc/protocolgen/generated/data/block"
 )
 
+const (
+	collisionFixedScale   = 100_000_000.0
+	collisionLocalHaloMin = -100_000_000
+	collisionLocalHaloMax = 200_000_000
+)
+
 // sharedCollisionSeed projects the catalog's collision boxes into the carrier's fixed point format.
 func sharedCollisionSeed(record Record, properties sharedblock.Properties) (CollisionSeed, error) {
 	shape, boxes, ok := sharedCollision(record, properties)
@@ -62,7 +68,7 @@ func applySharedBlockFacts(records []Record) ([]byte, error) {
 	}
 	// These corrections describe the client's selected BaseGameVersion and
 	// dynamic light states. They do not fill gaps in the shared catalog.
-	if _, err := applyRetailLightCorrections(records, lights, nil); err != nil {
+	if _, err := applyRetailLightCorrections(records, lights); err != nil {
 		return nil, err
 	}
 	return lights, nil

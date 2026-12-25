@@ -1,5 +1,5 @@
 use super::super::{super::section::SectionCache, crossing_order};
-use super::{CameraBlockHit, TraversalState, checked_offset, ray_box, validate_ray};
+use super::{CameraBlockHit, FloatRay, TraversalState, checked_offset, ray_box, validate_ray};
 use crate::{Aabb, BlockPhysicsFlags, PaletteWorld, Vec3, WorldQueryError};
 use world::SubChunkKey;
 
@@ -224,9 +224,8 @@ impl PaletteWorld<'_> {
             return Ok(None);
         }
         let Some((fraction, distance, face, point)) = ray_box(
-            origin,
+            FloatRay::new(origin, direction, 1.0),
             direction,
-            1.0,
             if initial || outlines { outline } else { cube },
         ) else {
             return Ok(None);

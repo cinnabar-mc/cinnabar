@@ -52,6 +52,12 @@ fn a_burst_of_late_wakes_raises_the_spin_until_it_leaves_the_window() {
 }
 
 #[test]
+fn focused_waits_spin_on_desktop_and_never_on_phones() {
+    assert_eq!(focused_spin(false, MAX_SPIN), MAX_SPIN);
+    assert_eq!(focused_spin(true, MAX_SPIN), Duration::ZERO);
+}
+
+#[test]
 fn coarse_timer_granularity_keeps_the_full_spin() {
     let mut estimate = SpinEstimate::default();
     // Wakes rounded up to a 0.5 ms timer tick overshoot evenly across the tick.

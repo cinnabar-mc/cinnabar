@@ -221,10 +221,10 @@ mod tests {
     fn ui_vocabulary_has_the_pinned_projection_fingerprint() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let bytes =
-            fs::read(root.join("crates/json-ui/data/vanilla-ui-vocabulary-1.26.60.txt")).unwrap();
+            fs::read(root.join("crates/json-ui/data/vanilla-ui-vocabulary-1.26.70.txt")).unwrap();
         assert_eq!(
             format!("{:x}", Sha256::digest(bytes)),
-            "ed648f89d2b18bff8066a75c096f9f71f52b9fe6d1700846a56c0e659c8cc83b"
+            "7a62df17a85d37afd9730b5e6929d7e9e1c737bf696394be77ab4bfc0504baf5"
         );
     }
 
@@ -256,7 +256,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             generate(&isolated.cache).unwrap(),
-            fs::read(root.join("crates/json-ui/data/vanilla-ui-vocabulary-1.26.60.txt")).unwrap()
+            fs::read(root.join("crates/json-ui/data/vanilla-ui-vocabulary-1.26.70.txt")).unwrap()
         );
     }
 

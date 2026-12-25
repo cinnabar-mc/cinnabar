@@ -257,10 +257,8 @@ pub(super) fn install_renderer(
 pub(super) fn seed_resident_terrain(app: &mut App) {
     let mut meshes = None;
     test_time::eventually("resident terrain lighting", || {
-        let mut world = app
-            .world_mut()
-            .resource_mut::<crate::runtime::world::ClientWorld>();
-        let stream = world.stream.as_mut().unwrap();
+        let mut world = app.world_mut().resource_mut::<session_world::ClientWorld>();
+        let stream = world.stream_mut().unwrap();
         stream.begin_frame_work();
         stream.poll(EYE, 0);
         meshes = stream

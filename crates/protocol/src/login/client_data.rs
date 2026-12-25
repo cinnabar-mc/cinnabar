@@ -2,7 +2,7 @@
 //! the host device (`DeviceOS`, `DeviceModel`, `DeviceId`, `DefaultInputMode`).
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use bedrock_protocol_1_26_60::enums::InputMode;
+use bedrock_protocol_1_26_70::enums::InputMode;
 use serde_json::{Value, json};
 use std::{borrow::Cow, net::Ipv6Addr, num::NonZeroI64};
 
@@ -12,7 +12,7 @@ use crate::PlayerInputMode;
 pub const GAME_VERSION: &str = bridge::contract::GAME_VERSION;
 
 /// The Bedrock network protocol this client speaks.
-pub const PROTOCOL_VERSION: i32 = bedrock_protocol_1_26_60::PROTOCOL_VERSION;
+pub const PROTOCOL_VERSION: i32 = bedrock_protocol_1_26_70::PROTOCOL_VERSION;
 
 /// The highest Bedrock memory tier, used by desktop client-data claims.
 const SUPER_HIGH_MEMORY_TIER: u32 = 4;
@@ -199,9 +199,18 @@ pub(crate) fn login_client_data(
     claims
 }
 
-/// Adds the default port to bare login hosts, preserving URLs and opaque service targets.
+/// A LAN world has no host or port to name, so its login reports an empty host and port zero.
+const LAN_SERVER_ADDRESS: &str = ":0";
+
+/// Normalizes login hosts and leaves the resolved featured endpoint to the dialer.
 fn login_server_address(address: &str) -> Cow<'_, str> {
     let address = address.trim();
+    if address.starts_with(bridge::contract::GATHERING_TARGET_PREFIX) {
+        return Cow::Borrowed("");
+    }
+    if address.starts_with(bridge::contract::LAN_TARGET_PREFIX) {
+        return Cow::Borrowed(LAN_SERVER_ADDRESS);
+    }
     if address.is_empty() || address.contains('/') {
         return Cow::Borrowed(address);
     }
@@ -274,7 +283,6 @@ mod tests {
         .chain([
             format!("{}42", bridge::contract::REALM_TARGET_PREFIX),
             format!("{}42", bridge::contract::FRIEND_TARGET_PREFIX),
-            format!("{}42", bridge::contract::GATHERING_TARGET_PREFIX),
             format!("{}42", bridge::contract::NETHERNET_TARGET_PREFIX),
         ]) {
             let settings = LoginSettings {
@@ -285,6 +293,30 @@ mod tests {
                 login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
             assert_eq!(claims["ServerAddress"], address);
         }
+    }
+
+    #[test]
+    fn featured_login_leaves_the_server_address_for_the_dialer() {
+        let settings = LoginSettings {
+            server_address: format!(
+                " {}5b0f2bd4-8a8e-4a6e-9d3c-0a1b2c3d4e5f ",
+                bridge::contract::GATHERING_TARGET_PREFIX
+            ),
+            ..Default::default()
+        };
+        let claims = login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
+        assert_eq!(claims["ServerAddress"], "");
+    }
+
+    /// Leaving the claim empty would make the dialer fill in the network ID.
+    #[test]
+    fn lan_login_reports_an_empty_host_and_port_zero() {
+        let settings = LoginSettings {
+            server_address: format!("{}12345", bridge::contract::LAN_TARGET_PREFIX),
+            ..Default::default()
+        };
+        let claims = login_client_data("Fixture", ClientRandomId::new(1).unwrap(), None, &settings);
+        assert_eq!(claims["ServerAddress"], ":0");
     }
 
     /// Join requests leave device-derived identity to the core and reuse the selected skin model ID.
@@ -368,7 +400,7 @@ mod tests {
                 .unwrap()
                 .pop()
                 .unwrap();
-            let bedrock_protocol_1_26_60::packets::Packet::PlayerSkin(packet) = *packet.data else {
+            let bedrock_protocol_1_26_70::packets::Packet::PlayerSkin(packet) = *packet.data else {
                 panic!("skin packet")
             };
             assert_eq!(
@@ -390,11 +422,11 @@ mod tests {
         assert_eq!(target["wire_protocol"], i64::from(PROTOCOL_VERSION));
         assert_eq!(
             target["codec_contract"],
-            u64::from(bedrock_protocol_1_26_60::CODEC_CONTRACT)
+            u64::from(bedrock_protocol_1_26_70::CODEC_CONTRACT)
         );
         assert_eq!(
             target["codec_manifest_sha256"],
-            bedrock_protocol_1_26_60::MANIFEST_SHA256
+            bedrock_protocol_1_26_70::MANIFEST_SHA256
         );
     }
 

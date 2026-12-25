@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, path::Path};
 use assets::{
     AssetError, EntityAnimationChannel, EntityAnimationClip, EntityAnimationInterpolation,
     EntityAnimationKeyframe, EntityAnimationLoop, EntityAnimationProperty, EntityAssetSource,
-    EntityGeometryScalar,
+    EntityGeometryScalar, entity::timeline_key_time,
 };
 use serde_json::{Map, Value};
 
@@ -275,17 +275,6 @@ fn parse_channel(
     output[first..]
         .sort_by(|left, right| left.time_seconds.get().total_cmp(&right.time_seconds.get()));
     Ok(())
-}
-
-/// The time of a timeline key native accepts: one or more ASCII digits, optionally followed by
-/// `.` and one or more digits. `None` for any other key, which native ignores.
-fn timeline_key_time(key: &str) -> Option<f32> {
-    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
-    let plain = match key.split_once('.') {
-        Some((whole, fraction)) => digits(whole) && digits(fraction),
-        None => digits(key),
-    };
-    plain.then(|| key.parse().ok()).flatten()
 }
 
 pub(super) fn looks_like_expression(value: &str) -> bool {

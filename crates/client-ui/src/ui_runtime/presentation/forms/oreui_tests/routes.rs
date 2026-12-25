@@ -169,7 +169,7 @@ fn death_immediate_respawn_finishes_the_backdrop_animation() {
 #[test]
 fn home_owns_oreui_actions_and_directional_focus() {
     let mut presentation = UiPresentationRuntime::new(fixture_font()).unwrap();
-    presentation.player_preview_icon = Some(ui::IconRef {
+    presentation.preview.player_preview_icon = Some(ui::IconRef {
         color_mask: None,
         page: 0,
         uv: [0, 0, 64, 64],
@@ -195,7 +195,7 @@ fn home_owns_oreui_actions_and_directional_focus() {
         );
         assert!(presentation.projections.menu_focus.contains(&action));
     }
-    assert!(presentation.menu_preview.control.is_some());
+    assert!(presentation.preview.menu_preview.control.is_some());
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn create_world_tab_changes_keep_the_header_and_sidebar_mounted() {
     let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), Some(2));
     let mut frame = |tab, seconds| {
         view.local.tab = tab;
-        presentation.menu_seconds = seconds;
+        presentation.set_menu_seconds(seconds);
         let (mut nodes, mut next) = (Vec::new(), 1);
         presentation
             .append_oreui_screen(
@@ -242,7 +242,7 @@ fn closing_add_server_animates_its_visuals_after_releasing_its_inputs() {
     let metrics = TextMetrics::for_viewport([1280, 720], ui::DpiScale::new(1.0).unwrap(), Some(2));
     let mut frame = |screen, seconds| {
         view.screen = screen;
-        presentation.menu_seconds = seconds;
+        presentation.set_menu_seconds(seconds);
         let (mut nodes, mut next) = (Vec::new(), 1);
         let hits = presentation
             .append_oreui_screen(
@@ -487,6 +487,7 @@ fn add_server_footer_stays_visible_and_keyboard_reveals_the_port() {
             assert!(bounds.max().x() <= size[0] && bounds.max().y() <= size[1]);
         }
         let offset = presentation
+            .menu
             .menu_scrolls
             .offsets()
             .get("add_server_fields")
@@ -496,6 +497,7 @@ fn add_server_footer_stays_visible_and_keyboard_reveals_the_port() {
         append(&mut presentation, &view, size);
         assert_eq!(
             presentation
+                .menu
                 .menu_scrolls
                 .offsets()
                 .get("add_server_fields")
@@ -855,7 +857,7 @@ fn screen_animation_setting_drives_oreui_motion_through_the_adapter() {
         view.screen = MenuScreen::Friends;
         presentation.set_menu_view(Some(view.clone()));
         presentation.configure_oreui_settings();
-        presentation.menu_seconds = 1.0;
+        presentation.set_menu_seconds(1.0);
         append(&mut presentation, &view, [1280.0, 720.0]);
         // Midway through the route's entrance.
         assert_eq!(

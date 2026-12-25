@@ -871,3 +871,23 @@ fn alpha_test_false_and_off_disable_comparisons() {
         assert_eq!(properties.alpha_tests[0].test, None);
     }
 }
+
+/// Only the explicit key opts in; Distant Horizons programs and other values do not.
+#[test]
+fn far_terrain_needs_an_explicit_opt_in() {
+    let set = |value: &str| format!("{FAR_TERRAIN_PROPERTY}={value}\n");
+    for text in [
+        String::new(),
+        "program.dh_terrain.enabled=true\nprogram.dh_water.enabled=true\n".to_owned(),
+        set("false"),
+        set("1"),
+        format!("{}{}", set("true"), set("false")),
+    ] {
+        assert!(!parse(&text).far_terrain(), "{text}");
+    }
+    let opted_in = parse(&set("true"));
+    assert!(opted_in.far_terrain() && opted_in.diagnostics.is_empty());
+    let optional = format!("#ifdef FAR_TERRAIN\n{}#endif\n", set("true"));
+    assert!(!parse(&optional).far_terrain());
+    assert!(parse_with(&optional, &[("FAR_TERRAIN", "")]).far_terrain());
+}

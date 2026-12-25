@@ -34,6 +34,13 @@ impl BedModel {
             offset
         }
     }
+
+    /// Maps the upright authored bed onto this half's block, head end along `direction`.
+    pub(super) fn world_from_model(self, block: [i32; 3]) -> Mat4 {
+        model_matrix(block, [0.5, 0.0, 0.5], yaw_degrees(self.direction))
+            * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
+            * Mat4::from_translation(Vec3::new(8.0, -24.0, -9.0))
+    }
 }
 
 /// Height of a bed's top surface in blocks, the extent of its break-crack overlay.
@@ -101,10 +108,7 @@ pub(super) fn emit(
     ) else {
         return;
     };
-    let base = model_matrix(block, [0.5, 0.0, 0.5], yaw_degrees(model.direction));
-    let frame = base
-        * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
-        * Mat4::from_translation(Vec3::new(8.0, -24.0, -9.0));
+    let frame = model.world_from_model(block);
     for part in &geometry.boxes {
         builder.cuboid(
             Layer::Solid,

@@ -57,7 +57,7 @@ fn target(kind: ActorKind, size: Option<[f32; 2]>, scale: f32, flags: u128) -> W
 }
 
 /// Sends the picked point through attack admission, actor use and tick-time hover encoding.
-fn assert_packets(hit: ActorHit, min: [f32; 3], max: [f32; 3]) {
+fn assert_packets(world: &WorldAuthority, hit: ActorHit, min: [f32; 3], max: [f32; 3]) {
     let press = super::tests::press(PlayerInputMode::Mouse);
     let mut melee = MeleeRuntime::default();
     melee.observe_input(true, false);
@@ -82,7 +82,7 @@ fn assert_packets(hit: ActorHit, min: [f32; 3], max: [f32; 3]) {
             HoverSnapshot {
                 actor: Some(HoveredActor {
                     unique_id: 1,
-                    runtime_id: hit.runtime_id,
+                    identity: world.actor_lifetime(hit.runtime_id).unwrap(),
                     point: hit.point,
                     metadata_revision: 0,
                 }),
@@ -180,19 +180,17 @@ fn pending_remote_ticks_do_not_advance_sent_hit_positions() {
         let hit = pick_actor_by(
             world.remote_actors(),
             |actor| world.pick_hit_boxes(actor),
-            None,
             [12.0, 64.9, 20.0],
             [-1.0, 0.0, 0.0],
             3.0,
         )
         .unwrap();
-        assert_packets(hit, min, max);
+        assert_packets(&world, hit, min, max);
         assert!((hit.point[0] - max[0]).abs() < 1e-5);
         assert!(
             pick_actor_by(
                 world.remote_actors(),
                 |actor| world.pick_hit_boxes(actor),
-                None,
                 [max[0] + 0.01, 64.9, 22.0],
                 [0.0, 0.0, -1.0],
                 3.0,
@@ -217,7 +215,6 @@ fn check_box(world: &WorldAuthority, feet: [f32; 3], size: [f32; 2]) {
         pick_actor_by(
             world.remote_actors().filter(|actor| actor.runtime_id == 1),
             |actor| world.pick_hit_boxes(actor),
-            None,
             eye,
             [0.0, 0.0, -1.0],
             3.0,
@@ -230,17 +227,21 @@ fn check_box(world: &WorldAuthority, feet: [f32; 3], size: [f32; 2]) {
         hit.point,
         max[2]
     );
-    assert_packets(hit, min, max);
+    assert_packets(world, hit, min, max);
     let inside = [x, y + size[1] * 0.5, z];
     let hit = pick(inside).unwrap();
     assert_eq!(hit.point, inside);
-    assert_packets(hit, min, max);
+    assert_packets(world, hit, min, max);
     assert!(
         pick([x, max[1] + 0.05, z + 2.0]).is_none(),
         "a ray above the body must miss"
     );
     assert_eq!(
-        classify(Some(pick(origin).unwrap()), Some(0.5), 3.0),
+        classify(
+            Some(pick(origin).unwrap()),
+            Some(0.5),
+            TargetRange::new(5.7, 3.0, false)
+        ),
         Crosshair::Block
     );
 }
@@ -297,19 +298,15 @@ fn hit_position_packets_cover_player_poses_and_moving_simulation_boxes() {
 
 #[test]
 fn hit_position_packets_cover_mob_defaults_babies_and_scale() {
-    for (identifier, size_metadata) in [
-        ("minecraft:chicken", None),
-        ("minecraft:pig", None),
-        ("minecraft:cow", None),
-        ("minecraft:zombie", None),
-        ("minecraft:shulker", Some([1.0, 1.0])),
+    for identifier in [
+        "minecraft:chicken",
+        "minecraft:pig",
+        "minecraft:cow",
+        "minecraft:zombie",
     ] {
-        let size = size_metadata
-            .or_else(|| {
-                assets::facts::entity::EntityFacts::pinned()
-                    .get(identifier)
-                    .collision
-            })
+        let size = assets::facts::entity::EntityFacts::pinned()
+            .get(identifier)
+            .collision
             .unwrap();
         for scale in [0.5, 1.0, 2.0] {
             let flags = if scale < 1.0 {
@@ -321,12 +318,27 @@ fn hit_position_packets_cover_mob_defaults_babies_and_scale() {
                 ActorKind::Entity {
                     identifier: identifier.into(),
                 },
-                size_metadata,
+                None,
                 scale,
                 flags,
             );
             check_box(&world, [10.0, 64.0, 20.0], size.map(|side| side * scale));
         }
+    }
+}
+
+#[test]
+fn hit_position_packets_use_the_lid_box_of_a_shulker_at_any_scale() {
+    for scale in [0.5, 1.0, 2.0] {
+        let world = target(
+            ActorKind::Entity {
+                identifier: "minecraft:shulker".into(),
+            },
+            Some([1.0, 1.0]),
+            scale,
+            0,
+        );
+        check_box(&world, [10.0, 64.0001, 20.0], [0.9998, 0.9798]);
     }
 }
 

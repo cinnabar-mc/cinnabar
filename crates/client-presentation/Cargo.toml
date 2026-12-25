@@ -18,6 +18,7 @@ test-support = []
 [dependencies]
 cosmetics = { path = "../cosmetics" }
 protocol-ids = { path = "../protocol-ids" }
+session-scope = { path = "../session-scope" }
 simulation-clock = { path = "../simulation-clock" }
 anyhow.workspace = true
 assets = { path = "../assets" }

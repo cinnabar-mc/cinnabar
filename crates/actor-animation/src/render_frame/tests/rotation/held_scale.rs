@@ -224,7 +224,7 @@ fn sampled<'a>(
             .load(std::sync::atomic::Ordering::Relaxed),
         fallbacks
     );
-    layers
+    layers.unwrap_or_clone()
 }
 
 /// Advances both controls equally, changing only the rotating control's angles.

@@ -109,9 +109,28 @@ pub(super) fn rejected_work(
     (candidates, hidden)
 }
 
+/// Totals candidate and hidden indices when occlusion is one bit per record slot.
+pub(super) fn masked_work(occluded: &[u32], candidates: &[(u32, u64)]) -> (u64, u64) {
+    candidates
+        .iter()
+        .fold((0, 0), |(total, hidden), &(slot, indices)| {
+            let occluded = occluded
+                .get(slot as usize / 32)
+                .is_some_and(|word| word >> (slot % 32) & 1 != 0);
+            (total + indices, hidden + if occluded { indices } else { 0 })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masked_candidates_weigh_their_indices_and_unknown_slots_stay_visible() {
+        let candidates = [(1, 6), (33, 9000), (64, 500)];
+        assert_eq!(masked_work(&[0b10, 0b10], &candidates), (9506, 9006));
+        assert_eq!(masked_work(&[0b10, 0], &candidates), (9506, 6));
+    }
 
     /// A test calibration with intentionally different costs for the four streams.
     fn calibration() -> Calibration {

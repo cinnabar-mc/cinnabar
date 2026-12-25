@@ -5,8 +5,8 @@
 //! These are deterministic structural bounds, not wall-clock claims: retained
 //! bytes stay inside the documented store budgets, the draw list stays inside
 //! the render limits, and a steady-state rebuild reuses the text-layout cache
-//! without growing it. Release-profile frame-time measurement against the
-//! plan.md budgets remains a separate performance gate.
+//! without growing it. Release-profile frame-time measurement remains a separate
+//! performance gate.
 
 use std::sync::Arc;
 

@@ -9,10 +9,11 @@ impl MenuRuntime {
     pub fn featured_badge(&self, address: &str) -> Option<rich_presence::Badge> {
         let target = target_for(address);
         let server = self
+            .catalog
             .featured
             .iter()
             .find(|server| target_for(&server.address) == target)?;
-        let image_url = &self.feeds.details.get(&server.address)?.logo_url;
+        let image_url = &self.catalog.feeds.details.get(&server.address)?.logo_url;
         (!image_url.is_empty()).then(|| rich_presence::Badge {
             image_url: image_url.clone(),
             name: server.name.clone(),
@@ -24,13 +25,15 @@ impl MenuRuntime {
     pub fn destination_max_players(&self, address: &str) -> Option<u32> {
         let target = target_for(address);
         let max = match &target {
-            ConnectTarget::RakNet(_) => self
+            ConnectTarget::Server(_) => self
+                .catalog
                 .feeds
                 .pings
                 .iter()
                 .find(|(pinged, ping)| ping.online && target_for(pinged) == target)
                 .map(|(_, ping)| ping.max_players),
             ConnectTarget::Realm(_) => self
+                .catalog
                 .realms
                 .iter()
                 .find(|realm| {
@@ -40,11 +43,12 @@ impl MenuRuntime {
                 })
                 .map(|realm| realm.max_players),
             ConnectTarget::Friend(xuid) => self
+                .catalog
                 .friends
                 .iter()
                 .find(|friend| &friend.xuid == xuid)
                 .map(|friend| friend.max_members),
-            ConnectTarget::Gathering(_) => None,
+            ConnectTarget::Gathering(_) | ConnectTarget::Lan(_) => None,
         };
         max.filter(|max| *max > 0)
     }
@@ -58,7 +62,7 @@ mod tests {
     #[test]
     fn limits_come_from_whatever_the_menu_saw_for_the_same_destination() {
         let mut menu = MenuRuntime::new(true, 2, "Steve".to_owned());
-        menu.feeds.pings.insert(
+        menu.catalog.feeds.pings.insert(
             "play.example.net".into(),
             PingInfo {
                 online: true,
@@ -68,7 +72,7 @@ mod tests {
                 motd: String::new(),
             },
         );
-        menu.feeds.pings.insert(
+        menu.catalog.feeds.pings.insert(
             "down.example.net".into(),
             PingInfo {
                 online: false,
@@ -78,7 +82,7 @@ mod tests {
                 motd: String::new(),
             },
         );
-        menu.realms.push(MenuRealmCard {
+        menu.catalog.realms.push(MenuRealmCard {
             name: "Realm".into(),
             state: "open".into(),
             target: "realm_id/7".into(),
@@ -90,7 +94,7 @@ mod tests {
             expired: false,
             member: true,
         });
-        menu.friends.push(MenuFriendCard {
+        menu.catalog.friends.push(MenuFriendCard {
             gamertag: "Alex".into(),
             world_name: "Base".into(),
             members: String::new(),

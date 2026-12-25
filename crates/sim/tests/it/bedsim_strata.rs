@@ -69,59 +69,25 @@ fn world(flags: BlockPhysicsFlags, response: SurfaceResponse, floor: bool) -> St
     }
 }
 
-/// `bedsim v0.1.3` `simulation.go` `simulateMovement`: a climbable block sets
-/// the upward climb velocity when the player is *either* pressing jump *or*
-/// horizontally collided on the previous tick
-/// (`state.PressingJump || state.CollideX || state.CollideZ`). Walking into a
-/// ladder therefore ascends it without any jump input.
+/// `bedsim v0.1.3` climbs on the previous tick's horizontal collision. Vanilla instead leaves the
+/// climb speed in the velocity after the colliding move, so the retained axes add nothing and a
+/// fall keeps its descent limit.
 #[test]
-fn retained_horizontal_collision_climbs_a_ladder_without_a_jump_input() {
+fn a_retained_horizontal_collision_does_not_climb_a_ladder_by_itself() {
     let ladder = world(BlockPhysicsFlags::CLIMBABLE, SurfaceResponse::None, false);
-
-    for collided in [
-        AxisCollisions {
-            x: true,
-            y: false,
-            z: false,
-        },
-        AxisCollisions {
-            x: false,
-            y: false,
-            z: true,
-        },
-    ] {
+    for (x, z) in [(false, false), (true, false), (false, true)] {
         let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
         state.velocity.y = -1.0;
-        state.collisions = collided;
+        state.collisions = AxisCollisions { x, y: false, z };
         let tick = Simulator::default()
             .tick(&mut state, MovementInput::default(), &ladder)
             .unwrap();
         assert!(tick.environment.on_climbable);
-        assert!(
-            (tick.movement.y - 0.2).abs() <= f64::from(f32::EPSILON),
-            "retained collision {collided:?} must climb at +0.2, got {}",
-            tick.movement.y
-        );
+        assert_eq!(tick.movement.y as f32, -0.2_f32);
     }
 }
 
-/// The same clause must not fire without a retained horizontal collision: a
-/// player merely falling past a ladder is clamped to the `-ClimbSpeed` descent
-/// rather than pulled upward.
-#[test]
-fn climbing_requires_a_retained_collision_or_a_held_jump() {
-    let ladder = world(BlockPhysicsFlags::CLIMBABLE, SurfaceResponse::None, false);
-    let mut state = PlayerState::new(Vec3::new(0.5, 1.0, 0.5));
-    state.velocity.y = -1.0;
-    let tick = Simulator::default()
-        .tick(&mut state, MovementInput::default(), &ladder)
-        .unwrap();
-    assert!((tick.movement.y + 0.2).abs() <= f64::from(f32::EPSILON));
-}
-
-/// A tick's resolved axis collisions must survive into the next tick so the
-/// climb clause above can read them. Nothing else in the simulator retained
-/// them before.
+/// A tick's resolved axis collisions survive into the next tick.
 #[test]
 fn resolved_axis_collisions_are_retained_for_the_next_tick() {
     let solid = world(BlockPhysicsFlags::default(), SurfaceResponse::None, true);

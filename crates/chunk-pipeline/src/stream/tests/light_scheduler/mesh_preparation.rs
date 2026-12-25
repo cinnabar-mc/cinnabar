@@ -17,14 +17,14 @@ fn unavailable_mesh_capacity_skips_geometry_classification() {
         }
         let budget = usize::from(limit != "budget");
         if limit == "workers" {
-            stream.admitted_mesh_jobs.store(
+            stream.mesh.admitted_mesh_jobs.store(
                 super::super::super::meshing::admission::mesh_worker_cap(),
                 Ordering::Release,
             );
         }
         if limit == "output" {
             for x in 0..MAX_PENDING_MESH_CHANGES {
-                stream.mesh_changes.push(WorldMeshChange::Remove {
+                stream.mesh.mesh_changes.push(WorldMeshChange::Remove {
                     key: SubChunkKey::new(1, x as i32, 8, 0),
                     generation: 0,
                     dirty_since: Instant::now(),
@@ -44,12 +44,16 @@ fn unavailable_mesh_capacity_skips_geometry_classification() {
             0,
             "{limit}: no geometry can be admitted"
         );
-        assert!(stream.mesh_jobs.pending.contains_key(&near));
-        assert!(stream.mesh_jobs.pending.contains_key(&far));
-        stream.admitted_mesh_jobs.store(0, Ordering::Release);
-        drop(stream.mesh_changes.drain());
+        assert!(stream.mesh.mesh_jobs.pending.contains_key(&near));
+        assert!(stream.mesh.mesh_jobs.pending.contains_key(&far));
+        stream.mesh.admitted_mesh_jobs.store(0, Ordering::Release);
+        drop(stream.mesh.mesh_changes.drain());
         assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1), 1);
-        let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let completion = stream
+            .mesh
+            .mesh_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
         assert_eq!(completion.key, near, "{limit}: resume by current priority");
         stream.accept_mesh_completion(completion);
     }
@@ -67,11 +71,15 @@ fn saturated_regular_meshes_keep_urgent_admission() {
     install_current_light(&mut stream, key, 0, 0, false);
     stream.mark_dirty_exact_with_priority(key, Instant::now(), true);
     let cap = super::super::super::meshing::admission::mesh_worker_cap();
-    stream.admitted_mesh_jobs.store(cap, Ordering::Release);
+    stream.mesh.admitted_mesh_jobs.store(cap, Ordering::Release);
     assert_eq!(stream.dispatch_mesh_jobs_reserving([8.0; 3], 1, 1, 1), 1);
-    let completion = stream.mesh_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    let completion = stream
+        .mesh
+        .mesh_rx
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap();
     assert_eq!(completion.key, key);
     stream.accept_mesh_completion(completion);
-    assert_eq!(stream.admitted_mesh_jobs.load(Ordering::Acquire), cap);
-    stream.admitted_mesh_jobs.store(0, Ordering::Release);
+    assert_eq!(stream.mesh.admitted_mesh_jobs.load(Ordering::Acquire), cap);
+    stream.mesh.admitted_mesh_jobs.store(0, Ordering::Release);
 }

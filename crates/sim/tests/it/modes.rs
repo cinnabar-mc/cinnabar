@@ -261,6 +261,20 @@ fn riding_freezes_player_motion_but_still_reports_a_tick() {
     assert_eq!(state.tick, 1);
 }
 
+#[test]
+fn riding_keeps_reporting_the_contacts_of_the_last_move() {
+    let world = empty(BlockPhysicsFlags::default());
+    let mut state = PlayerState::new(Vec3::new(0.5, 10.0, 0.5));
+    state.collisions.y = true;
+    let input = MovementInput {
+        mode: MovementMode::Riding,
+        ..MovementInput::default()
+    };
+    for _ in 0..2 {
+        assert!(tick(&mut state, input, &world).collisions.y);
+    }
+}
+
 /// Water only above a low pose's box: fluid contact follows the pose box, not a standing one.
 struct WaterAboveFloor;
 
@@ -326,4 +340,84 @@ fn scaffold_support_does_not_extend_a_millimetre_below_the_top() {
     let result = tick(&mut state, MovementInput::default(), &world);
     assert!(!result.collisions.y);
     assert_eq!(result.movement.y, f64::from(-0.03_f32));
+}
+
+/// Values recorded from a retail client falling at a sprint.
+#[test]
+fn a_sprinting_fall_steers_with_vanilla_rounding() {
+    let mut state = PlayerState::new(Vec3::new(
+        f64::from(20.256_464_f32),
+        f64::from(-56.078_4_f32),
+        f64::from(1.655_045_4_f32),
+    ));
+    state.velocity = Vec3::new(
+        f64::from(-0.007_756_683_5_f32),
+        f64::from(-0.155_232_f32),
+        f64::from(0.145_709_84_f32),
+    );
+    let input = MovementInput {
+        forward: 1.0,
+        sprinting: true,
+        yaw_degrees: f64::from(3.039_367_7_f32),
+        ..Default::default()
+    };
+    let result = tick(&mut state, input, &empty(BlockPhysicsFlags::default()));
+    assert_eq!(
+        [
+            result.velocity.x as f32,
+            result.velocity.y as f32,
+            result.velocity.z as f32
+        ],
+        [-0.008_287_995, -0.230_527_36, 0.155_750_14]
+    );
+}
+
+#[test]
+fn a_body_enters_a_low_opening_one_tick_after_it_crouches() {
+    let lintel = Aabb::new(Vec3::new(-8.0, 2.5, 3.0), Vec3::new(8.0, 4.0, 8.0));
+    let world = Solids {
+        boxes: vec![(unit_block(), [0, 0, 0]), (lintel, [0, 2, 3])],
+        flags: BlockPhysicsFlags::default(),
+    };
+    let mut state = PlayerState::new(Vec3::new(0.5, 1.0, f64::from(2.7_f32)));
+    state.on_ground = true;
+    let walk = |sneaking| MovementInput {
+        forward: 1.0,
+        sneaking,
+        ..Default::default()
+    };
+    let blocked = state.position.z;
+    for sneaking in [false, true] {
+        let result = tick(&mut state, walk(sneaking), &world);
+        assert!(result.collisions.z, "sneaking {sneaking}");
+        assert_eq!(state.position.z, blocked, "sneaking {sneaking}");
+    }
+    assert!(!tick(&mut state, walk(true), &world).collisions.z);
+    assert!(state.position.z > blocked);
+}
+
+#[test]
+fn a_placement_keeps_the_body_height_until_the_next_move() {
+    let world = empty(BlockPhysicsFlags::default());
+    let roof = Solids {
+        boxes: vec![(
+            Aabb::new(Vec3::new(-8.0, 12.0, -8.0), Vec3::new(8.0, 13.0, 8.0)),
+            [0, 12, 0],
+        )],
+        flags: BlockPhysicsFlags::default(),
+    };
+    let rise = |mode, height| {
+        let mut state = PlayerState::new(Vec3::new(0.5, 40.0, 0.5));
+        let mut input = MovementInput {
+            mode: MovementMode::Flying,
+            ..Default::default()
+        };
+        tick(&mut state, input, &world);
+        state.set_position(Vec3::new(0.5, height, 0.5));
+        state.velocity.y = 0.5;
+        input.mode = mode;
+        tick(&mut state, input, &roof).collisions.y
+    };
+    assert!(rise(MovementMode::Swimming, 10.0));
+    assert!(!rise(MovementMode::Swimming, 9.0));
 }

@@ -103,8 +103,10 @@ impl Harness {
                     life_tick: 0,
                     finished: (false, false),
                     state_time: 0.0,
+                    rest_pivots: None,
                     bones: &[],
                     bone_names: &[],
+                    camera_read: None,
                 };
                 let mut variables = layout.fresh(7);
                 if let Some(value) = &value {
@@ -119,7 +121,6 @@ impl Harness {
                     actor_left: actor_limit,
                     world_left: &mut world,
                     work_left: 13,
-                    transitions_left: 17,
                     used: 0,
                     stack: Default::default(),
                     static_draw: Some(true),
@@ -148,11 +149,7 @@ impl Harness {
                     result.map(value_bits),
                     stopped_stack,
                     (budget.actor_left, *budget.world_left, budget.used),
-                    (
-                        budget.work_left,
-                        budget.transitions_left,
-                        budget.static_draw,
-                    ),
+                    (budget.work_left, budget.static_draw),
                     (queries, reads.weight()),
                     variables.read(Place::Variable(0)).map(value_bits),
                     variables.read(Place::Temporary(0)).map(value_bits),

@@ -490,3 +490,7 @@ pub(super) fn validate_render_payload(compiled: &CompiledEntityAssets) -> Result
 #[path = "render/material_selection.rs"]
 mod material_selection;
 pub use material_selection::EntityRenderMaterialSelection;
+
+#[path = "render/runtime.rs"]
+mod runtime;
+pub use runtime::EntityRenderExpressions;

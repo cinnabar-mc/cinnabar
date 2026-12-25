@@ -15,6 +15,7 @@ pub(super) fn install(schedule: &mut bevy::ecs::schedule::Schedule) {
         (
             begin,
             crate::scene_target::nodes::scene_opaque::<true>,
+            crate::far_terrain::node::far_terrain::<true>,
             crate::chunk::transparent::gamma_pass::gamma_transparent::<false, true>,
             crate::motion_blur::graph::motion_blur::<true>,
             crate::depth_smaa::node::depth_smaa::<true>,
@@ -50,11 +51,7 @@ fn begin(world: &World, query: ViewQuery<NativeView>, mut context: RenderContext
         return;
     }
     let (target, scene) = query.into_inner();
-    context.command_encoder().copy_texture_to_texture(
-        target.main_texture().as_image_copy(),
-        scene.texture.as_image_copy(),
-        scene.texture.size(),
-    );
+    scene.copy_from_main(&mut context, target);
     scene.resume();
 }
 

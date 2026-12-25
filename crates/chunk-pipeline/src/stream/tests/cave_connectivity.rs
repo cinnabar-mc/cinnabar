@@ -15,9 +15,11 @@ fn cave_bfs_traverses_a_known_all_air_node_between_rendered_chunks() {
     let air = SubChunkKey::new(0, 0, 0, 0);
     let right = SubChunkKey::new(0, 1, 0, 0);
     stream
+        .residency
         .connectivity
         .insert(left, ::meshing::FaceConnectivity::all());
     stream
+        .residency
         .connectivity
         .insert(right, ::meshing::FaceConnectivity::all());
     stream.record_known_air(air);
@@ -125,9 +127,9 @@ fn inline_zero_storage_is_a_graph_node_until_column_eviction() {
     });
 
     assert!(stream.authority.terrain().sub_chunk(key).is_none());
-    assert!(stream.resident.contains(&key));
-    assert!(stream.known_air.contains(&key));
-    assert!(stream.lighting.block_generations.contains_key(&key));
+    assert!(stream.residency.resident.contains(&key));
+    assert!(stream.residency.known_air.contains(&key));
+    assert!(stream.lighting.sections.block_generation(key).is_some());
     assert!(stream.lighting.jobs.pending.contains_key(&key));
     assert_eq!(
         stream.lighting.store.kind(key),
@@ -139,8 +141,8 @@ fn inline_zero_storage_is_a_graph_node_until_column_eviction() {
     );
 
     stream.evict_column(chunk);
-    assert!(!stream.resident.contains(&key));
-    assert!(!stream.known_air.contains(&key));
+    assert!(!stream.residency.resident.contains(&key));
+    assert!(!stream.residency.known_air.contains(&key));
     assert_eq!(stream.connectivity(key), None);
 }
 
@@ -170,8 +172,8 @@ fn explicit_all_air_result_is_counted_as_a_resident_graph_node() {
         duration: std::time::Duration::ZERO,
     });
 
-    assert!(stream.resident.contains(&key));
-    assert!(stream.known_air.contains(&key));
+    assert!(stream.residency.resident.contains(&key));
+    assert!(stream.residency.known_air.contains(&key));
     assert_eq!(
         stream.connectivity(key),
         Some(::meshing::FaceConnectivity::all())

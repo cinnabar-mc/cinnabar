@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
+	"github.com/df-mc/go-nethernet"
 	"github.com/hashimthearab/rust-mcbe/core/authcache"
-	"github.com/sandertv/go-raknet"
+	"github.com/pion/webrtc/v5"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/device"
 )
@@ -20,9 +22,12 @@ import (
 type SessionHandlerConfig struct {
 	Account *authcache.Account // nil joins offline
 	Logger  *slog.Logger
-	// Dialer opens every upstream socket: RakNet joins, transfer hops included, and HTTP requests
-	// such as URL pack downloads, so the dialer decides which hosts the handler may reach.
-	Dialer raknet.UpstreamDialer
+	// Dialer opens every upstream HTTP connection: NetherNet signaling, transfer hops included, and
+	// URL pack downloads.
+	Dialer UpstreamDialer
+	// AllowPeer reports whether a server may be played at an address. NetherNet servers name their
+	// own game addresses, which Dialer never sees, so both decide which hosts the handler reaches.
+	AllowPeer func(netip.Addr) bool
 	// SelectTarget maps a Connect's connect.v1 target to an address; nil rejects targeted Connects.
 	SelectTarget func(ctx context.Context, kind, value string) (string, error)
 	Device       *device.Profile // nil keeps the client's claimed device
@@ -32,26 +37,36 @@ type SessionHandlerConfig struct {
 	ConnectProgress func(ConnectProgress)
 }
 
+// UpstreamDialer opens connections to the hosts its owner lets a SessionHandler reach.
+type UpstreamDialer interface {
+	DialContext(ctx context.Context, network, address string) (net.Conn, error)
+}
+
 // SessionHandler serves one account's sessions. A targeted Connect replaces any pending transfer;
 // a targetless Connect joins the transfer the previous session recorded.
 type SessionHandler struct {
 	server *sessionServer
 }
 
-// NewSessionHandler returns a handler whose upstream joins dial through cfg.Dialer only.
+// NewSessionHandler returns a handler that reaches only hosts cfg.Dialer and cfg.AllowPeer admit.
 func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 	if cfg.Dialer == nil {
 		return nil, errors.New("proxy: session handler dialer is required")
 	}
-	network := sessionRakNet{minecraft.RakNet{MaxMTU: remoteMaxMTU, UpstreamDialer: cfg.Dialer}}
+	if cfg.AllowPeer == nil {
+		return nil, errors.New("proxy: session handler peer policy is required")
+	}
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
+	network := remoteServerNetwork(logger, nil, nil)
+	network.HTTPClient = dialerHTTPClient(cfg.Dialer)
+	network.NetherNet.Dialer.API = peerFilteredAPI(cfg.AllowPeer)
 	transfers := new(TransferState)
 	prepared := newPreparedConnections("", cfg.Account, logger)
 	prepared.addressNetwork = network
-	prepared.httpClient = dialerHTTPClient(cfg.Dialer)
+	prepared.httpClient = network.HTTPClient
 	prepared.connectProgress = cfg.ConnectProgress
 	dial := func(_ context.Context, address string) (*resolvedUpstreamTarget, error) {
 		return &resolvedUpstreamTarget{address: address, network: network}, nil
@@ -81,18 +96,20 @@ func NewSessionHandler(cfg SessionHandlerConfig) (*SessionHandler, error) {
 	}}, nil
 }
 
-// sessionRakNet keeps the connection budget on every relay join, including signed-out joins and
-// fresh dials after an expired prepared connection.
-type sessionRakNet struct{ minecraft.RakNet }
-
-// DialContext bounds the RakNet handshake while retaining the caller's upstream dialer.
-func (network sessionRakNet) DialContext(ctx context.Context, address string) (net.Conn, error) {
-	return dialTransport(ctx, network.RakNet, address)
+// peerFilteredAPI exchanges packets only with peers allow admits, whether a server names their
+// address in its answer or checks connectivity from it.
+func peerFilteredAPI(allow func(netip.Addr) bool) *webrtc.API {
+	settings := nethernet.NewSettingEngine()
+	settings.SetRemoteIPFilter(func(ip net.IP) bool {
+		addr, ok := netip.AddrFromSlice(ip)
+		return ok && allow(addr.Unmap())
+	})
+	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 }
 
 // dialerHTTPClient returns a client whose every connection, redirect hops included, is opened by
 // dialer; it ignores environment proxies, which would carry requests past the dialer.
-func dialerHTTPClient(dialer raknet.UpstreamDialer) *http.Client {
+func dialerHTTPClient(dialer UpstreamDialer) *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		DialContext:         dialer.DialContext,
 		ForceAttemptHTTP2:   true,
@@ -112,7 +129,7 @@ func (handler *SessionHandler) Close() error {
 	return handler.server.prepared.shutdown()
 }
 
-// hopNetwork retains the relay dialer on transfer hops; native callers keep their transport selection.
+// hopNetwork retains the relay's egress policy on transfer hops.
 func (connections *preparedConnections) hopNetwork(target *resolvedUpstreamTarget, address string) minecraft.Network {
 	if connections.addressNetwork != nil && !strings.EqualFold(address, target.address) {
 		return connections.addressNetwork

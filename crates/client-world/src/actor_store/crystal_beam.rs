@@ -45,9 +45,9 @@ impl ActorStore {
                 // and ends at the interpolated actor origin.
                 Some(CrystalBeamView {
                     runtime_id: actor.runtime_id,
-                    owner_position: actor.interpolated_position(alpha)?,
+                    owner_position: actor.interpolated_position(alpha)?.into_inner(),
                     target: [target[0] as f32, target[1] as f32 + 1.0, target[2] as f32],
-                    crystal: actor.interpolated_position(alpha)?,
+                    crystal: actor.interpolated_position(alpha)?.into_inner(),
                     age_ticks: actor.status.age_ticks as f32 + alpha,
                 })
             })

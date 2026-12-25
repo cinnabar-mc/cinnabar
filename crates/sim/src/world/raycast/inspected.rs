@@ -1,6 +1,6 @@
 //! Deduplicates the halo cells a block ray inspects.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, ops::Range};
 
 use super::precision::FloatRay;
 
@@ -17,6 +17,9 @@ pub(super) struct InspectedCells {
     dims: [usize; 3],
     bits: Vec<u64>,
     outside: BTreeSet<[i32; 3]>,
+    halo: [(i32, i32); 3],
+    /// The traversal cell whose halo was inspected last.
+    centre: Option<[i32; 3]>,
 }
 
 impl InspectedCells {
@@ -28,7 +31,7 @@ impl InspectedCells {
             let start = f64::from(ray.origin[axis]);
             let end = start + f64::from(ray.delta[axis]);
             if !start.is_finite() || !end.is_finite() {
-                return Self::ordered();
+                return Self::ordered(halo);
             }
             // A cell of slack on each side covers boundary ties and endpoint rounding.
             let low = start.min(end).floor() as i64 - 1 + i64::from(halo[axis].0);
@@ -45,19 +48,37 @@ impl InspectedCells {
                 dims,
                 bits: vec![0; cells.div_ceil(64)],
                 outside: BTreeSet::new(),
+                halo,
+                centre: None,
             },
-            _ => Self::ordered(),
+            _ => Self::ordered(halo),
         }
     }
 
     /// Records every cell in the ordered set.
-    fn ordered() -> Self {
+    fn ordered(halo: [(i32, i32); 3]) -> Self {
         Self {
             min: [0; 3],
             dims: [0; 3],
             bits: Vec::new(),
             outside: BTreeSet::new(),
+            halo,
+            centre: None,
         }
+    }
+
+    /// Moves to traversal cell `cell`, returning the offsets from it that the halo of the
+    /// previous cell already covered. Every halo cell of `cell` must then be inspected.
+    pub(super) fn enter(&mut self, cell: [i32; 3]) -> [Range<i32>; 3] {
+        let Some(previous) = self.centre.replace(cell) else {
+            return [0..0, 0..0, 0..0];
+        };
+        std::array::from_fn(|axis| {
+            let shift = i64::from(previous[axis]) - i64::from(cell[axis]);
+            let (low, high) = self.halo[axis];
+            let clamped = |offset: i64| offset.clamp(i64::from(low), i64::from(high) + 1) as i32;
+            clamped(i64::from(low) + shift)..clamped(i64::from(high) + 1 + shift)
+        })
     }
 
     /// Marks `cell` inspected, returning whether it was not inspected before.

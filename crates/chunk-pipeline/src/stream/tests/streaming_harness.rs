@@ -194,8 +194,8 @@ impl Harness {
             self.wire.len(),
             self.replies.len(),
             self.held.len(),
-            self.stream.mesh_changes.len(),
-            self.stream.staged_mesh_completions.len(),
+            self.stream.mesh.mesh_changes.len(),
+            self.stream.mesh.staged_mesh_completions.len(),
             self.stream.stats(),
         );
     }
@@ -283,27 +283,24 @@ impl Harness {
                     Duration::ZERO
                 };
             acknowledge_request_sent(&mut self.stream, &request, sent_at);
-            let entries = (0..request.count)
-                .map(|offset| {
-                    let y = request.base_sub_chunk_y + offset as i32;
-                    let key = SubChunkKey::from_chunk(request.chunk, y);
-                    SubChunkEntryEvent {
-                        diagnostics: None,
-                        position: [key.x, y, key.z],
-                        result: if self.payloads.get(&key).is_some_and(Vec::is_empty) {
-                            SubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound)
-                        } else if let Some(payload) = self.payloads.get(&key) {
-                            SubChunkResult::Success {
-                                payload: payload.clone(),
-                            }
-                        } else if (self.terrain)(key) {
-                            SubChunkResult::Success {
-                                payload: sub_chunk_payload(y),
-                            }
-                        } else {
-                            SubChunkResult::AllAir
-                        },
-                    }
+            let entries = request
+                .keys()
+                .map(|key| SubChunkEntryEvent {
+                    diagnostics: None,
+                    position: [key.x, key.y, key.z],
+                    result: if self.payloads.get(&key).is_some_and(Vec::is_empty) {
+                        SubChunkResult::Unavailable(SubChunkUnavailable::ChunkNotFound)
+                    } else if let Some(payload) = self.payloads.get(&key) {
+                        SubChunkResult::Success {
+                            payload: payload.clone(),
+                        }
+                    } else if (self.terrain)(key) {
+                        SubChunkResult::Success {
+                            payload: sub_chunk_payload(key.y),
+                        }
+                    } else {
+                        SubChunkResult::AllAir
+                    },
                 })
                 .collect();
             let reply = WorldEvent::SubChunks(SubChunkBatchEvent {
@@ -369,14 +366,14 @@ impl Harness {
         self.wire.is_empty()
             && self.replies.is_empty()
             && self.held.is_empty()
-            && self.stream.pending_decode.is_empty()
-            && self.stream.in_flight_decode_jobs == 0
+            && self.stream.decode.pending_decode.is_empty()
+            && self.stream.decode.in_flight_decode_jobs == 0
             && self.stream.lighting.jobs.pending.is_empty()
             && self.stream.lighting.jobs.in_flight.is_empty()
-            && self.stream.mesh_jobs.pending.is_empty()
-            && self.stream.mesh_jobs.in_flight.is_empty()
-            && self.stream.mesh_changes.is_empty()
-            && self.stream.staged_mesh_completions.is_empty()
+            && self.stream.mesh.mesh_jobs.pending.is_empty()
+            && self.stream.mesh.mesh_jobs.in_flight.is_empty()
+            && self.stream.mesh.mesh_changes.is_empty()
+            && self.stream.mesh.staged_mesh_completions.is_empty()
             && self.stream.requests.requested.is_empty()
     }
 
@@ -406,7 +403,7 @@ impl Harness {
                     .collect::<Vec<_>>();
                 let bucket = if self.presented.contains_key(&key) {
                     0
-                } else if !self.stream.resident.contains(&key) {
+                } else if !self.stream.residency.resident.contains(&key) {
                     1
                 } else if key
                     .mesh_neighbourhood_dependents()
@@ -418,7 +415,7 @@ impl Harness {
                     3
                 } else if !halo_blockers.is_empty() {
                     4
-                } else if self.stream.mesh_jobs.in_flight.contains_key(&key) {
+                } else if self.stream.mesh.mesh_jobs.in_flight.contains_key(&key) {
                     5
                 } else {
                     runnable.push(key);
@@ -482,14 +479,14 @@ impl Harness {
                 "frame {} wire {} decode {}/{} heavy {} requests {} light {}/{} mesh {}/{} presented {}",
                 self.frame,
                 self.wire.len(),
-                self.stream.pending_decode.len(),
-                self.stream.in_flight_decode_jobs,
+                self.stream.decode.pending_decode.len(),
+                self.stream.decode.in_flight_decode_jobs,
                 self.stream.order.heavy_count(),
                 self.stream.requests.queue.len(),
                 self.stream.lighting.jobs.pending.len(),
                 self.stream.lighting.jobs.in_flight.len(),
-                self.stream.mesh_jobs.pending.len(),
-                self.stream.mesh_jobs.in_flight.len(),
+                self.stream.mesh.mesh_jobs.pending.len(),
+                self.stream.mesh.mesh_jobs.in_flight.len(),
                 self.presented.len(),
             );
             println!(
@@ -795,13 +792,13 @@ fn disjoint_teleport_keeps_columns_the_destination_view_covers() {
         air_network_id: AIR,
         block_network_ids_are_hashes: false,
     });
-    stream.chunk_radius = Some(8);
+    stream.retention.chunk_radius = Some(8);
     stream.publisher.radius_chunks = Some(8);
     let kept = SubChunkKey::new(0, 10, -4, 0);
     let dropped = SubChunkKey::new(0, -8, -4, 0);
     for key in [kept, dropped] {
-        stream.loaded_columns.insert(key.chunk());
-        stream.resident.insert(key);
+        stream.residency.loaded_columns.insert(key.chunk());
+        stream.residency.resident.insert(key);
     }
 
     stream
@@ -906,7 +903,7 @@ fn teleport_eviction_timing() {
     for _ in 0..5 {
         let mut harness = Harness::new(8, 1);
         for column in spiral(ChunkKey::new(0, 0, 0), 16) {
-            harness.stream.loaded_columns.insert(column);
+            harness.stream.residency.loaded_columns.insert(column);
             for y in -4..20 {
                 harness
                     .stream
@@ -916,8 +913,8 @@ fn teleport_eviction_timing() {
         let before = Instant::now();
         harness.stream.evict_all_resident();
         times.push(before.elapsed().as_micros());
-        assert!(harness.stream.resident.is_empty());
-        assert_eq!(harness.stream.connectivity.len(), 0);
+        assert!(harness.stream.residency.resident.is_empty());
+        assert_eq!(harness.stream.residency.connectivity.len(), 0);
     }
     println!("teleport_eviction_us {times:?}");
 }
@@ -942,8 +939,11 @@ fn single_column_retirement_keeps_other_z_and_dimension_at_custom_heights() {
     for (index, column) in columns.into_iter().enumerate() {
         for y in [-2_000, 2_000] {
             let key = SubChunkKey::from_chunk(column, y);
-            assert_eq!(harness.stream.resident.contains(&key), index != 0);
-            assert_eq!(harness.stream.known_air.contains(&key), index != 0);
+            assert_eq!(harness.stream.residency.resident.contains(&key), index != 0);
+            assert_eq!(
+                harness.stream.residency.known_air.contains(&key),
+                index != 0
+            );
         }
     }
 }

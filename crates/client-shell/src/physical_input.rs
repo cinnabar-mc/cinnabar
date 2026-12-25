@@ -217,6 +217,14 @@ pub fn release_cursor(cursor: &mut Mut<CursorOptions>) {
     set_cursor_capture(cursor, false);
 }
 
+/// Releases capture as [`release_cursor`] does, but keeps the pointer hidden.
+pub fn release_hidden_cursor(cursor: &mut Mut<CursorOptions>) {
+    if OS_CURSOR_GRAB && (cursor.grab_mode != CursorGrabMode::None || cursor.visible) {
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
