@@ -32,11 +32,15 @@ pub struct ShaderPackRequest {
     /// Bumped to reload `pack` from disk. A reload of the shown pack keeps drawing it until
     /// the reloaded pipelines are ready.
     pub revision: u64,
+    /// A comparison asks for `pack`, or for Vanilla while that is `None`. Packs it takes off
+    /// screen stay loaded until a request without this flag.
+    pub preview: bool,
 }
 
 /// The [`ShaderPackRequest::revision`] whose load last finished, ready or failed. Written by
 /// the render host so a reload can tell when its own load has settled, since reloading the
-/// shown pack leaves [`ShaderPackStatus`] at `Ready` throughout.
+/// shown pack leaves [`ShaderPackStatus`] at `Ready` throughout. Loads for a comparison never
+/// write it.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ShaderPackSettledRevision(pub u64);
 
@@ -103,6 +107,16 @@ impl ShaderPackLoadProgress {
         if let Some(counter) = self.counter.take() {
             counter.cancel();
         }
+    }
+
+    /// Stops publishing a load that keeps running out of sight.
+    pub fn set_aside(&mut self) {
+        self.counter = None;
+    }
+
+    /// Publishes a load again after [`Self::set_aside`].
+    pub fn resume(&mut self, counter: Arc<LoadProgress>) {
+        self.counter = Some(counter);
     }
 
     /// Whether a load is running, including reloads that keep the previous pack drawing.

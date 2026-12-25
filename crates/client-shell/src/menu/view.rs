@@ -69,6 +69,7 @@ impl MenuRuntime {
             shader_pack_removing: self.renderer.shader_pack_removing.clone(),
             shader_pack_importing: self.renderer.shader_pack_import
                 != super::renderer::PackImport::Idle,
+            shader_catalog: self.shader_catalog_view(),
             shader_pack: (self.renderer.render_mode == ui::RenderMode::ShaderPack)
                 .then(|| self.renderer.shader_pack.clone())
                 .flatten(),
@@ -147,6 +148,9 @@ impl client_ui::ui_runtime::presentation::forms::scene_policy::MenuScene for Men
     /// Preserves the launcher's panorama policy.
     fn uses_panorama(&self) -> bool {
         self.uses_panorama()
+    }
+    fn shader_comparison_open(&self) -> bool {
+        self.shader_preview().is_some()
     }
 }
 

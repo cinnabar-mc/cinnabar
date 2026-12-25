@@ -130,14 +130,15 @@ pub(crate) fn report_reload(
 
 /// The chat line for the reload to `revision` once its load has settled: Iris's success
 /// line, or its failure line with the reason. With no pack requested there is nothing to
-/// load, so it reports at once, as Iris does with shaders off.
+/// load, so it reports at once, as Iris does with shaders off. A comparison's request says
+/// nothing about the reload, so the line waits for it to end.
 fn report_line(
     revision: u64,
     request: &ShaderPackRequest,
     settled: u64,
     status: Option<&ShaderPackStatus>,
 ) -> Option<String> {
-    if request.pack.is_some() && settled < revision {
+    if request.preview || (request.pack.is_some() && settled < revision) {
         return None;
     }
     Some(match status {

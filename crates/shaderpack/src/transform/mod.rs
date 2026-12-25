@@ -120,7 +120,8 @@ pub(crate) fn transform(
     let mut items: Vec<Item> = vec![];
     let mut user_funcs: HashSet<String> = HashSet::new();
     for it in split_items(&lg.toks) {
-        if it.len() == 1 && it[0].is(";") {
+        let is_default_precision = it.first().and_then(Tok::ident) == Some("precision");
+        if is_default_precision || (it.len() == 1 && it[0].is(";")) {
             continue;
         }
         let first_brace = it.iter().position(|t| t.is("{"));
