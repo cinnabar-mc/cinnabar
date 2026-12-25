@@ -220,18 +220,17 @@ fn assert_movement_tick(
     assert_eq!(flags.bits() & mask.bits(), expected.bits());
 }
 
-/// Find a point inside the painted button in the gameplay app's window.
-fn button_position(app: &App, button: u16) -> Vec2 {
+/// Find a point inside a painted control in the gameplay app's window, and the control's bounds.
+fn painted_control(app: &App, control: u16) -> (Vec2, semantic_input::TouchBounds) {
     let view = app.world().resource::<UiPresentationResource>();
     let size = Vec2::new(1280., 720.);
-    let at = (0..400)
+    (0..400)
         .map(|i| [(i % 20) as f32 / 20., (i / 20) as f32 / 20.])
-        .find(|&at| {
-            view.gameplay_touch_region(at, size.to_array())
-                .is_some_and(|hit| hit.hit_id == button)
+        .find_map(|at| {
+            let hit = view.gameplay_touch_region(at, size.to_array())?;
+            (hit.hit_id == control).then(|| (Vec2::from_array(at) * size, hit.bounds))
         })
-        .expect("the painted button takes touches");
-    Vec2::from_array(at) * size
+        .expect("the painted control takes touches")
 }
 
 #[test]
@@ -259,7 +258,7 @@ fn touch_movement_buttons_toggle_once_per_tap() {
             (touch::SNEAK, PlayerInputFlags::SNEAKING),
             (touch::SPRINT, PlayerInputFlags::SPRINT_DOWN),
         ] {
-            let position = button_position(&app, button);
+            let (position, _) = painted_control(&app, button);
             let tap = |app: &mut App, world: &mut World, expected| {
                 for phase in [TouchPhase::Started, TouchPhase::Ended] {
                     touch(app, window, phase, position);
@@ -277,22 +276,61 @@ fn touch_movement_buttons_toggle_once_per_tap() {
                 assert!(eye_height(&world) < standing - 0.1);
             }
 
+            // A screen that takes the input keeps crouch on and ends sprint.
             app.world_mut()
                 .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
                 .release_all(ReleaseReason::UiFocusTaken);
             app.update();
             let input = snapshot(&app);
             assert!(input.snapshot().unwrap().authority_released);
-            assert_movement_tick(&mut world, input, idle | flag);
+            let crouch = button == touch::SNEAK;
+            assert_movement_tick(&mut world, input, if crouch { idle | flag } else { idle });
             let highlighted = world.resource::<LocomotionState>().latched_buttons();
-            assert_eq!(
-                highlighted,
-                (button == touch::SPRINT, button == touch::SNEAK)
-            );
+            assert_eq!(highlighted, (false, crouch));
 
+            if !crouch {
+                tap(&mut app, &mut world, idle | flag);
+            }
             tap(&mut app, &mut world, idle);
         }
     }
+}
+
+/// The sprint toggle lasts while the stick finger is down, even in the dead zone, and ends when
+/// it lifts. Crouch stays on.
+#[test]
+fn lifting_the_stick_finger_ends_the_sprint_toggle() {
+    use semantic_input::touch;
+
+    let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+    let (mut world, _captured) = toggle_world();
+    let (crouch, _) = painted_control(&app, touch::SNEAK);
+    let (sprint, _) = painted_control(&app, touch::SPRINT);
+    let (_, stick) = painted_control(&app, touch::JOYSTICK);
+    let centre =
+        (Vec2::from_array(stick.min) + Vec2::from_array(stick.max)) / 2. * Vec2::new(1280., 720.);
+    let forward = centre - Vec2::new(0., 200.);
+
+    let crouching = PlayerInputFlags::PERSIST_SNEAK | PlayerInputFlags::SNEAKING;
+    let both = crouching | PlayerInputFlags::SPRINT_DOWN;
+    for (phase, position, expected) in [
+        (TouchPhase::Started, crouch, crouching),
+        (TouchPhase::Ended, crouch, crouching),
+        (TouchPhase::Started, sprint, both),
+        (TouchPhase::Ended, sprint, both),
+        (TouchPhase::Started, centre, both),
+        (TouchPhase::Moved, forward, both),
+        (TouchPhase::Moved, centre, both),
+    ] {
+        touch(&mut app, window, phase, position);
+        let input = app.world().resource::<SemanticInputSnapshot>().clone();
+        assert_eq!(input.movement()[1] > 0., position == forward);
+        assert_movement_tick(&mut world, input, expected);
+    }
+    touch(&mut app, window, TouchPhase::Ended, centre);
+    app.update();
+    let input = app.world().resource::<SemanticInputSnapshot>().clone();
+    assert_movement_tick(&mut world, input, crouching);
 }
 
 #[test]

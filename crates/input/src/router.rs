@@ -16,8 +16,8 @@ use crate::{
     MAX_TOUCH_CONTACTS, MovementButtons, PhysicalControl, ReleaseReason, TouchControlLayout,
     axes::{
         axis_is_positive, clamp_vector, directional_axis, merged_touch_movement, mouse_axis_value,
-        radial_deadzone, scale_look_axis, synthesize_directions, touch_control_strength,
-        touch_dpad_direction,
+        radial_deadzone, scale_look_axis, steering_touch, synthesize_directions,
+        touch_control_strength, touch_dpad_direction,
     },
 };
 
@@ -57,6 +57,8 @@ pub struct SemanticInputRouter {
     preferred_input_mode: Option<InputMode>,
     input_activity_sequence: u64,
     touch_layout: TouchControlLayout,
+    /// Contact id of the finger steering the player.
+    steering_touch: Option<u64>,
     activity_watermark: u64,
     previous_frame: DeviceFrame,
     quarantined_controls: Vec<QuarantinedControl>,
@@ -84,6 +86,7 @@ impl Default for SemanticInputRouter {
             preferred_input_mode: None,
             input_activity_sequence: 0,
             touch_layout: TouchControlLayout::default(),
+            steering_touch: None,
             activity_watermark: 0,
             previous_frame: DeviceFrame::default(),
             quarantined_controls: Vec::new(),
@@ -275,6 +278,10 @@ impl SemanticInputRouter {
         } else {
             self.sample(&filtered, input_mode)
         };
+        self.steering_touch = (input_mode == InputMode::Touch
+            && self.context == InputContext::Gameplay)
+            .then(|| steering_touch(&filtered, self.steering_touch))
+            .flatten();
         let ordered = self.finalize_desktop_events(&frame, input_mode, &mut sample);
         let admitted_desktop = self.finalize_desktop_admission(&frame, input_mode, &mut sample);
         let mut phases = [ActionPhase::default(); Action::COUNT];
@@ -347,6 +354,7 @@ impl SemanticInputRouter {
             raw_movement: sample.raw,
             analogue_movement: sample.analogue,
             movement_buttons: sample.movement_buttons,
+            touch_steering: self.steering_touch.is_some(),
             look_delta: sample.look_delta,
             input_mode: self.input_mode,
             phases,

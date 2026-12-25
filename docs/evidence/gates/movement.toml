@@ -409,15 +409,15 @@ id = "movement-touch-flight-controls"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/input/src/touch_controls.rs"]
-summary = "The touch flight-height toggle and touch descend are missing."
-closes_when = "Both controls work."
+summary = "The touch flight-height toggle and touch descend are missing, and in scaffolding the crouch button crouches instead of descending while held."
+closes_when = "All three controls work."
 
 [[gap]]
 id = "movement-touch-sprint-latch"
 kind = "defect"
 gate = "P3.4-INPUT-CAMERA"
 paths = ["crates/gameplay/src/movement/control_modes.rs", "crates/input/src/touch_controls.rs"]
-summary = "Neither hold nor tap-to-toggle ends sprint specifically when the stick finger lifts, and Easy Sprint beyond 1.05 stick radii is missing."
+summary = "Vanilla's touch sprint button always toggles; here it holds unless Tap to toggle sprint is on. Easy Sprint beyond 1.05 stick radii is missing."
 closes_when = "Both follow vanilla."
 
 [[gap]]

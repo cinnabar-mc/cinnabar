@@ -140,6 +140,7 @@ pub(crate) fn advance_local_physics(
         analogue_movement,
         movement_buttons: semantic
             .map_or_else(Default::default, |snapshot| snapshot.movement_buttons),
+        touch_steering: semantic.is_some_and(|snapshot| snapshot.touch_steering),
         yaw,
         pitch: -bevy_pitch.to_degrees(),
         camera_orientation: (view.rotation() * Vec3::NEG_Z).to_array(),
@@ -195,8 +196,9 @@ pub(crate) fn advance_local_physics(
     // Transport pausing simulation, or a dismount waiting for seated movement already
     // produced (decided for the whole frame by `decide_frame_ticks`), runs no ticks.
     if !movement_ticker.can_advance_physics_frame() || locals.holds_ticks() {
-        // Retain presses and publish the pose while no tick runs.
+        // Retain presses, end touch's sprint and publish the pose while no tick runs.
         locals.observe_dismount(&frame, movement_ticker.session_generation());
+        locals.observe_touch(&frame);
         publish_physics_view(&mut physics, &mut view);
         return;
     }
