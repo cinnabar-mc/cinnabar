@@ -16,6 +16,7 @@ mod resources;
 mod search;
 mod sections;
 mod services;
+mod shader_catalog;
 mod shader_options;
 mod sidebar;
 mod tools;
@@ -66,7 +67,9 @@ pub(super) struct State {
 
 fn page_key(view: &MenuView, section: SettingSection) -> String {
     let selector = section.definition().name;
-    if section == SettingSection::Video {
+    if section == SettingSection::Shaders {
+        format!("oreui_settings/{selector}/{:?}", view.shader_catalog.page)
+    } else if section == SettingSection::Video {
         format!("oreui_settings/{selector}/{:?}", view.settings.video_tab)
     } else {
         format!("oreui_settings/{selector}")
@@ -118,6 +121,12 @@ pub(super) fn draw(
     gamerpic: Option<IconRef>,
     description: &mut State,
 ) -> Result<(), PaintError> {
+    if let Some(preview) = view.shader_catalog.preview
+        && preview.revision == view.shader_packs_revision
+        && view.shader_packs.get(usize::from(preview.index)).is_some()
+    {
+        return shader_catalog::preview(canvas, view, size, preview);
+    }
     let [width, height] = if view.settings_options.extra_large_ui() {
         [36.0, 28.0]
     } else {

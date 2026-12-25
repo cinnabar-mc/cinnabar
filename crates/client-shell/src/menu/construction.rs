@@ -166,6 +166,7 @@ impl MenuRuntime {
                 shader_pack_remove_request: None,
                 shader_pack_import: Default::default(),
                 shader_options: Default::default(),
+                shader_catalog: Default::default(),
             },
             catalog: MenuCatalog {
                 servers: loaded.servers.into(),

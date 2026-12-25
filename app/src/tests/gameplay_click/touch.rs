@@ -1,12 +1,13 @@
-//! Camera and attack input from a finger dragging across blocks and air.
+//! Gameplay input from touches on the world and on-screen buttons.
 
 use super::*;
 use crate::{camera::freeform_pick::FreeformPickPoint, melee::MeleeTarget};
 use bevy::{
     input::touch::{TouchInput, TouchPhase, touch_screen_input_system},
-    prelude::{Entity, PreUpdate, Vec2, With},
+    prelude::{Entity, PreUpdate, Vec2, With, World},
 };
 use gameplay::melee::Crosshair;
+use protocol::PlayerInputFlags;
 use std::time::Duration;
 
 fn touch(app: &mut App, window: Entity, phase: TouchPhase, position: Vec2) {
@@ -180,4 +181,194 @@ fn mining_drag_looks_like_an_ordinary_drag_across_air_until_lift() {
     let look = drag(false);
     assert!(look.iter().all(|[x, y]| *x != 0. && *y != 0.));
     assert_eq!(drag(true), look);
+}
+
+/// A grounded player with both touch toggles enabled.
+fn toggle_world() -> (World, client_session::CapturedPackets) {
+    let (mut world, captured) = crate::block_use::published_tests::floor_fixture(
+        [4.5, 2.620_01, 8.32],
+        bevy::prelude::Quat::IDENTITY,
+    );
+    let mut settings = RuntimeSettings::default();
+    let mut user = settings.user_settings_update().1.clone();
+    user.gameplay.touch_toggle_sprint = true;
+    user.gameplay.touch_toggle_sneak = true;
+    settings.replace_user_settings(user);
+    world.insert_resource(settings);
+    (world, captured)
+}
+
+/// Advance one tick and check the sprint and crouch requests sent to the server.
+fn assert_movement_tick(
+    world: &mut World,
+    input: SemanticInputSnapshot,
+    expected: PlayerInputFlags,
+) {
+    use client_interaction::movement::MovementTicker;
+    world.insert_resource(input);
+    world
+        .resource_mut::<Time<Real>>()
+        .advance_by(simulation_clock::TICK_DURATION);
+    world
+        .run_system_cached(crate::movement::advance_local_physics)
+        .unwrap();
+    let packets = world.resource::<MovementTicker>().pending_snapshots();
+    let flags = packets.last().unwrap().flags;
+    let mask = PlayerInputFlags::SPRINT_DOWN
+        | PlayerInputFlags::SNEAKING
+        | PlayerInputFlags::PERSIST_SNEAK;
+    assert_eq!(flags.bits() & mask.bits(), expected.bits());
+}
+
+/// Find a point inside a painted control in the gameplay app's window, and the control's bounds.
+fn painted_control(app: &App, control: u16) -> (Vec2, semantic_input::TouchBounds) {
+    let view = app.world().resource::<UiPresentationResource>();
+    let size = Vec2::new(1280., 720.);
+    (0..400)
+        .map(|i| [(i % 20) as f32 / 20., (i / 20) as f32 / 20.])
+        .find_map(|at| {
+            let hit = view.gameplay_touch_region(at, size.to_array())?;
+            (hit.hit_id == control).then(|| (Vec2::from_array(at) * size, hit.bounds))
+        })
+        .expect("the painted control takes touches")
+}
+
+#[test]
+fn touch_movement_buttons_toggle_once_per_tap() {
+    use client_interaction::movement::{LocalPhysicsController, LocomotionState};
+    use semantic_input::{InputMode, ReleaseReason, finalized::MovementOverlay, touch};
+    let snapshot = |app: &App| app.world().resource::<SemanticInputSnapshot>().clone();
+    let eye_height = |world: &World| {
+        world
+            .resource::<LocalPhysicsController>()
+            .render_eye_position()
+            .unwrap()[1]
+    };
+
+    // iOS leaves device selection to the router. Android sets a touch preference.
+    for preference in [None, Some(InputMode::Touch)] {
+        let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+        if let Some(mode) = preference {
+            app.insert_resource(client_state::EffectiveGameplayInputMode(mode));
+        }
+        let (mut world, _captured) = toggle_world();
+        let standing = eye_height(&world);
+        let idle = PlayerInputFlags::PERSIST_SNEAK;
+        for (button, flag) in [
+            (touch::SNEAK, PlayerInputFlags::SNEAKING),
+            (touch::SPRINT, PlayerInputFlags::SPRINT_DOWN),
+        ] {
+            let (position, _) = painted_control(&app, button);
+            let tap = |app: &mut App, world: &mut World, expected| {
+                for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                    touch(app, window, phase, position);
+                    assert_movement_tick(world, snapshot(app), expected);
+                }
+            };
+            tap(&mut app, &mut world, idle | flag);
+
+            // Steering from a mod after lift must not switch devices or undo the tap.
+            app.update();
+            let mut input = snapshot(&app);
+            MovementOverlay::default().remap(&mut input, Some(([Some(0.25), None], [false; 3])));
+            assert_movement_tick(&mut world, input, idle | flag);
+            if button == touch::SNEAK {
+                assert!(eye_height(&world) < standing - 0.1);
+            }
+
+            // A screen that takes the input keeps crouch on and ends sprint.
+            app.world_mut()
+                .resource_mut::<crate::semantic_controls::SemanticInputRuntime>()
+                .release_all(ReleaseReason::UiFocusTaken);
+            app.update();
+            let input = snapshot(&app);
+            assert!(input.snapshot().unwrap().authority_released);
+            let crouch = button == touch::SNEAK;
+            assert_movement_tick(&mut world, input, if crouch { idle | flag } else { idle });
+            let highlighted = world.resource::<LocomotionState>().latched_buttons();
+            assert_eq!(highlighted, (false, crouch));
+
+            if !crouch {
+                tap(&mut app, &mut world, idle | flag);
+            }
+            tap(&mut app, &mut world, idle);
+        }
+    }
+}
+
+/// The sprint toggle lasts while the stick finger is down, even in the dead zone, and ends when
+/// it lifts. Crouch stays on.
+#[test]
+fn lifting_the_stick_finger_ends_the_sprint_toggle() {
+    use semantic_input::touch;
+
+    let (mut app, window) = touch_app(client_ui::test_support::mini_hud_presentation());
+    let (mut world, _captured) = toggle_world();
+    let (crouch, _) = painted_control(&app, touch::SNEAK);
+    let (sprint, _) = painted_control(&app, touch::SPRINT);
+    let (_, stick) = painted_control(&app, touch::JOYSTICK);
+    let centre =
+        (Vec2::from_array(stick.min) + Vec2::from_array(stick.max)) / 2. * Vec2::new(1280., 720.);
+    let forward = centre - Vec2::new(0., 200.);
+
+    let crouching = PlayerInputFlags::PERSIST_SNEAK | PlayerInputFlags::SNEAKING;
+    let both = crouching | PlayerInputFlags::SPRINT_DOWN;
+    for (phase, position, expected) in [
+        (TouchPhase::Started, crouch, crouching),
+        (TouchPhase::Ended, crouch, crouching),
+        (TouchPhase::Started, sprint, both),
+        (TouchPhase::Ended, sprint, both),
+        (TouchPhase::Started, centre, both),
+        (TouchPhase::Moved, forward, both),
+        (TouchPhase::Moved, centre, both),
+    ] {
+        touch(&mut app, window, phase, position);
+        let input = app.world().resource::<SemanticInputSnapshot>().clone();
+        assert_eq!(input.movement()[1] > 0., position == forward);
+        assert_movement_tick(&mut world, input, expected);
+    }
+    touch(&mut app, window, TouchPhase::Ended, centre);
+    app.update();
+    let input = app.world().resource::<SemanticInputSnapshot>().clone();
+    assert_movement_tick(&mut world, input, crouching);
+}
+
+#[test]
+fn touch_toggles_leave_physical_buttons_hold_only() {
+    use semantic_input::{ControllerFrame, DeviceFrame, KeyboardMouseFrame};
+    let keyboard = |keys| DeviceFrame {
+        keyboard_mouse: Some(KeyboardMouseFrame {
+            keys,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let gamepad = |buttons| DeviceFrame {
+        controllers: vec![ControllerFrame {
+            buttons,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let both = PlayerInputFlags::SNEAKING | PlayerInputFlags::SPRINT_DOWN;
+    for (pressed, released, idle) in [
+        (
+            keyboard(vec![0xe0, 0xe1]),
+            keyboard(vec![]),
+            PlayerInputFlags::NONE,
+        ),
+        (
+            gamepad(vec![1, 8]),
+            gamepad(vec![]),
+            PlayerInputFlags::PERSIST_SNEAK,
+        ),
+    ] {
+        let (mut world, _captured) = toggle_world();
+        let mut router = crate::semantic_controls::SemanticInputRuntime::default();
+        for (frame, expected) in [(pressed, idle | both), (released, idle)] {
+            let mut input = SemanticInputSnapshot::default();
+            input.replace(router.route_and_finalize(frame).unwrap());
+            assert_movement_tick(&mut world, input, expected);
+        }
+    }
 }

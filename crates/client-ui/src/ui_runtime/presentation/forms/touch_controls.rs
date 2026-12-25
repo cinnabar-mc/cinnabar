@@ -76,6 +76,8 @@ pub(in super::super) struct TouchControls {
     knob: Option<(String, [f64; 2])>,
     /// Held contacts, which press their controls and move the stick's knob.
     contacts: Vec<TouchContact>,
+    sprint_toggled: bool,
+    sneak_toggled: bool,
     /// Presented mod buttons in load order; a button's index is its slot.
     mod_buttons: Vec<ui::mod_touch::TouchButton>,
     /// Owner token of each presented slot.
@@ -197,6 +199,17 @@ impl UiPresentationRuntime {
             return false;
         }
         self.screens.touch.contacts = contacts;
+        true
+    }
+
+    /// Updates the pressed artwork after movement resolves this frame's toggles.
+    pub fn set_touch_toggles(&mut self, (sprint, sneak): (bool, bool)) -> bool {
+        let state = &mut self.screens.touch;
+        if state.sprint_toggled == sprint && state.sneak_toggled == sneak {
+            return false;
+        }
+        state.sprint_toggled = sprint;
+        state.sneak_toggled = sneak;
         true
     }
 
@@ -371,7 +384,15 @@ impl UiPresentationRuntime {
                 .contacts
                 .iter()
                 .any(|contact| contact.hit_id == Some(id));
-            data.set_global(format!("#touch_{name}_pressed"), Scalar::Bool(held));
+            let toggled = match id {
+                touch::SPRINT => state.sprint_toggled,
+                touch::SNEAK => state.sneak_toggled,
+                _ => false,
+            };
+            data.set_global(
+                format!("#touch_{name}_pressed"),
+                Scalar::Bool(held || (toggled && state.editor.is_none())),
+            );
         }
         for (slot, button) in state.mod_buttons.iter().enumerate() {
             data.set_global(

@@ -421,29 +421,21 @@ impl ModHosts {
             .unwrap_or(0)
     }
 
-    /// Offers each sound to every sound handler in load order, sound by sound, and returns
-    /// whether each still plays. Cancellation is sticky. A failing handler is quarantined and
-    /// leaves the sound as it received it; handlers are skipped once this audio frame's
-    /// shared allowance cannot cover a full call.
+    /// Offers each sound to every sound handler, sound by sound within this audio frame's shared
+    /// allowance, and returns whether each still plays.
     pub fn handle_sounds(&mut self, sounds: Vec<mod_host::SoundContext>) -> Vec<bool> {
-        let mut remaining = mod_api::TOTAL_SOUND_HANDLER_FUEL;
+        let mut fuel = mod_api::TOTAL_SOUND_HANDLER_FUEL;
         sounds
             .into_iter()
-            .map(|mut sound| {
-                for host in &mut self.hosts {
-                    if remaining < mod_api::HANDLER_CALL_FUEL {
-                        break;
-                    }
-                    if !host.has_sound_handler() {
-                        continue;
-                    }
-                    match host.handle_sound(sound.clone()) {
-                        Ok(handled) => sound = handled,
-                        Err(error) => bevy::log::warn!("Mod sound handler failed: {error:#}"),
-                    }
-                    remaining = remaining.saturating_sub(host.last_fuel_used());
-                }
-                !sound.cancelled
+            .map(|sound| {
+                let handled = run_handlers(
+                    &mut self.hosts,
+                    &mut fuel,
+                    sound,
+                    ModHost::has_sound_handler,
+                    ModHost::handle_sound,
+                );
+                !handled.cancelled
             })
             .collect()
     }
@@ -453,33 +445,44 @@ impl ModHosts {
         self.hosts.iter().any(ModHost::has_sound_handler)
     }
 
-    /// Offers one local-player move to every teleport handler in load order, each receiving
-    /// the previous handler's rotation, and returns the move to apply. A failing handler is
-    /// quarantined and leaves the move as it received it; handlers are skipped once this
-    /// frame's shared allowance cannot cover a full call.
-    pub fn handle_teleport(
-        &mut self,
-        mut ctx: mod_host::TeleportContext,
-    ) -> mod_host::TeleportContext {
-        for host in &mut self.hosts {
-            if self.teleport_fuel < mod_api::HANDLER_CALL_FUEL {
-                break;
-            }
-            if !host.has_teleport_handler() {
-                continue;
-            }
-            match host.handle_teleport(ctx) {
-                Ok(handled) => ctx = handled,
-                Err(error) => bevy::log::warn!("Mod teleport handler failed: {error:#}"),
-            }
-            self.teleport_fuel = self.teleport_fuel.saturating_sub(host.last_fuel_used());
-        }
-        ctx
+    /// Offers one local-player move to every teleport handler within this frame's shared
+    /// allowance and returns the move to apply.
+    pub fn handle_teleport(&mut self, ctx: mod_host::TeleportContext) -> mod_host::TeleportContext {
+        run_handlers(
+            &mut self.hosts,
+            &mut self.teleport_fuel,
+            ctx,
+            ModHost::has_teleport_handler,
+            ModHost::handle_teleport,
+        )
     }
 
     /// Avoids constructing teleport contexts when no active component handles moves.
     pub fn has_teleport_handlers(&self) -> bool {
         self.hosts.iter().any(ModHost::has_teleport_handler)
+    }
+
+    /// Offers one submitted chat line to every chat-send handler within the line's own shared
+    /// allowance and returns whether it is still sent.
+    pub fn handle_chat_send(&mut self, text: &str) -> bool {
+        let line = mod_host::ChatSendContext {
+            text: text.to_owned(),
+            cancelled: false,
+        };
+        let mut fuel = mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL;
+        let handled = run_handlers(
+            &mut self.hosts,
+            &mut fuel,
+            line,
+            ModHost::has_chat_send_handler,
+            ModHost::handle_chat_send,
+        );
+        !handled.cancelled
+    }
+
+    /// Avoids copying submitted lines when no active component handles them.
+    pub fn has_chat_send_handlers(&self) -> bool {
+        self.hosts.iter().any(ModHost::has_chat_send_handler)
     }
 
     /// Only the earliest active, granted, explicitly exporting component filters actions.
@@ -707,6 +710,34 @@ pub struct FrameInput<'a> {
     pub gameplay_facts: mod_host::GameplayFacts,
 }
 
+/// Passes `ctx` through every host `accepts` selects, in load order, each receiving the previous
+/// handler's changes. A failing handler is quarantined and leaves the context as it received it;
+/// handlers are skipped once `fuel`, the event's shared allowance, cannot cover a full call.
+fn run_handlers<C: Clone>(
+    hosts: &mut [ModHost],
+    fuel: &mut u64,
+    mut ctx: C,
+    accepts: fn(&ModHost) -> bool,
+    handle: fn(&mut ModHost, C) -> anyhow::Result<C>,
+) -> C {
+    for host in hosts {
+        if *fuel < mod_api::HANDLER_CALL_FUEL {
+            break;
+        }
+        if !accepts(host) {
+            continue;
+        }
+        match handle(host, ctx.clone()) {
+            Ok(handled) => ctx = handled,
+            // The next frame reports a stopped component's own error.
+            Err(_) if !host.is_active() => {}
+            Err(error) => bevy::log::warn!("Mod event handler refused its context: {error:#}"),
+        }
+        *fuel = fuel.saturating_sub(host.last_fuel_used());
+    }
+    ctx
+}
+
 /// Rotates callback execution fairly and merges committed output in load order.
 /// A failing mod is reported and quarantined by its host; the others still run.
 pub fn run_frame(
@@ -720,6 +751,7 @@ pub fn run_frame(
 }
 
 /// Runs observations and guest frames before input filtering and output collection.
+/// `failed` also receives the errors of handlers that stopped a mod since the last frame.
 pub fn run_frame_callbacks(
     runtime: &mut ModHosts,
     input: FrameInput<'_>,
@@ -730,6 +762,9 @@ pub fn run_frame_callbacks(
     let mut union = ModGrants::default();
     let mut active = false;
     for index in 0..runtime.host_count() {
+        if let Some(error) = runtime.host_mut(index).take_handler_error() {
+            failed(index, error);
+        }
         let host = runtime.host(index);
         if !host.is_active() {
             continue;

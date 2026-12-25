@@ -49,17 +49,38 @@ fn paint(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) {
     .unwrap();
 }
 /// Repaints the gameplay overlay before Settings, as an in-world HUD may do on resize.
-fn paint_overlay(p: &mut UiPresentationRuntime, runtime: &UiRuntime, size: [u32; 2]) {
+fn paint_overlay(
+    p: &mut UiPresentationRuntime,
+    runtime: &UiRuntime,
+    size: [u32; 2],
+) -> Vec<UiNode> {
+    let mut nodes = Vec::new();
     p.enable_touch_controls(true);
     let metrics = TextMetrics::for_viewport(size, ui::DpiScale::new(1.).unwrap(), None);
     p.append_touch_controls(
         runtime,
-        &mut Vec::new(),
+        &mut nodes,
         &mut 0,
         metrics,
         size.map(|side| side as f32),
     )
     .unwrap();
+    nodes
+}
+
+#[test]
+fn touch_editor_hides_gameplay_toggles_without_clearing_them() {
+    let size = [1280, 720];
+    let Some((mut p, runtime, _)) = setup(size) else {
+        return;
+    };
+    let preview = paint_overlay(&mut p, &runtime, size);
+    p.set_touch_toggles((true, true));
+    assert_eq!(paint_overlay(&mut p, &runtime, size), preview);
+    p.close_touch_editor();
+    let toggled = paint_overlay(&mut p, &runtime, size);
+    p.set_touch_toggles((false, false));
+    assert_ne!(paint_overlay(&mut p, &runtime, size), toggled);
 }
 
 /// Sends a complete gesture through the shared editor's retained hit regions.

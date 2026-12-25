@@ -34,3 +34,10 @@ pub const MAX_TERRAIN_BLOCK_ENTITY_BYTES: usize = 1024 * 1024;
 /// Page threshold for one column answer's lowered state records; the first state left may
 /// exceed it.
 pub const MAX_TERRAIN_STATE_BYTES: usize = 256 * 1024;
+/// Most positions one `terrain.find-blocks` call returns, nearest first; it matches the
+/// highlight capacity so one search can fill a scene.
+pub const MAX_FOUND_BLOCKS: usize = crate::MAX_BLOCK_HIGHLIGHTS;
+/// Most block identifiers one `terrain.find-blocks` search matches.
+pub const MAX_FOUND_BLOCK_IDENTIFIERS: usize = 8;
+/// Longest namespaced block identifier a block search accepts.
+pub const MAX_BLOCK_IDENTIFIER_BYTES: usize = 128;

@@ -18,10 +18,12 @@ pub(super) fn render() -> String {
     section!("Event handlers",
         mod_api::ACTION_FILTER_FUEL => "Independent fuel for one synchronous action-filter call.",
         mod_api::HANDLER_CALL_FUEL => "Fuel for one handler call; a handler is skipped when its event family's remaining allowance is smaller.",
+        mod_api::MAX_HANDLER_RESULT_BYTES => "Bytes copied from one handler's returned context; a larger result quarantines the mod.",
         mod_api::TOTAL_SOUND_HANDLER_FUEL => "Guest fuel shared by all sound handlers per audio frame.",
         mod_api::MAX_HANDLED_SOUNDS => "New playback requests offered per audio frame; excess requests play unhandled.",
         mod_api::MAX_SOUND_NAME_BYTES => "Bytes in a sound definition name for playback or filtering.",
-        mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame."
+        mod_api::TOTAL_TELEPORT_HANDLER_FUEL => "Guest fuel shared by all teleport handlers per frame.",
+        mod_api::TOTAL_CHAT_SEND_HANDLER_FUEL => "Guest fuel shared by all chat-send handlers per submitted line."
     );
     section!("Execution and packages",
         mod_host::FRAME_FUEL => "Fuel for one personal-mod frame.",

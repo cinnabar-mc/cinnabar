@@ -232,7 +232,9 @@ mod tests {
             })
             .insert_resource(NetworkHandle::<PackApplication>::disconnected())
             .insert_resource(FatalError::default());
-        app.init_resource::<client_state::ScreenFocus>();
+        app.init_resource::<client_state::ScreenFocus>()
+            .init_resource::<client_state::RuntimeSettings>()
+            .init_resource::<Time<Real>>();
         app.world_mut()
             .run_system_once(client_shell::menu::screen_focus::publish_screen_focus)
             .unwrap();
@@ -322,7 +324,9 @@ mod tests {
             })
             .insert_resource(NetworkHandle::<PackApplication>::disconnected())
             .insert_resource(FatalError::default());
-        app.init_resource::<client_state::ScreenFocus>();
+        app.init_resource::<client_state::ScreenFocus>()
+            .init_resource::<client_state::RuntimeSettings>()
+            .init_resource::<Time<Real>>();
         app.world_mut()
             .run_system_once(client_shell::menu::screen_focus::publish_screen_focus)
             .unwrap();

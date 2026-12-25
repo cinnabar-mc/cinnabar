@@ -680,6 +680,22 @@ interface teleport-handling {
     }
 }
 
+/// The player's own chat messages and slash commands before they are sent, for
+/// `handle-chat-send`.
+/// Grants: `chat` to run handle-chat-send; this interface only defines handler types.
+interface chat-handling {
+    /// One line the player submitted, such as typed chat, a slash command, a command macro or a
+    /// clicked chat command. Mods' own `gameplay.request-command` requests are not offered. Only
+    /// `cancelled` is changeable.
+    record chat-send-context {
+        /// The whole line, including a command's leading slash.
+        text: string,
+        /// Whether the line is dropped instead of sent; false unless an earlier handler
+        /// cancelled it. It stays in the player's chat history either way.
+        cancelled: bool,
+    }
+}
+
 /// Local presentation only; no world mutation or outbound packets.
 /// Grants: `environment` for weather and time; `fullbright` for lighting.
 interface environment {
@@ -1425,8 +1441,9 @@ world packet-mod {
 /// values and returns it; the host applies only the changeable values. Handlers run in load
 /// order, each receiving the previous handler's changes. They cannot call host imports and
 /// each call has full callback fuel within a shared per-event allowance; handlers without a
-/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps and
-/// invalid values quarantine the component and keep the context it received.
+/// full allowance are skipped. Denial and absence pass the event through unchanged. Traps,
+/// invalid values and results over `MAX_HANDLER_RESULT_BYTES` quarantine the component and keep
+/// the context it received.
 /// A component exporting a handler world must implement every handler in it; include only
 /// the handlers a component uses.
 world sound-handler {
@@ -1447,6 +1464,16 @@ world teleport-handler {
     export handle-teleport: func(ctx: teleport-context) -> teleport-context;
 }
 
+/// See `sound-handler` for the shared handler contract.
+world chat-send-handler {
+    use chat-handling.{chat-send-context};
+    /// One call per line the client's send limit admits, before it reaches the server. Lines the
+    /// limit refuses are never offered, and a retried send is not offered again. Each line has
+    /// its own `TOTAL_CHAT_SEND_HANDLER_FUEL`. Keep the text in guest memory and act on it in the
+    /// next `frame`, where host imports are available.
+    export handle-chat-send: func(ctx: chat-send-context) -> chat-send-context;
+}
+
 /// A personal component with the action filter, every event handler, and ordinary frame and
 /// UI callbacks. A component needing fewer composes its own world from `player-mod` or
 /// `filtered-player-mod` and the handler worlds it implements.
@@ -1454,4 +1481,5 @@ world handled-player-mod {
     include filtered-player-mod;
     include sound-handler;
     include teleport-handler;
+    include chat-send-handler;
 }

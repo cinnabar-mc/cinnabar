@@ -700,6 +700,13 @@ summary = "Android can add only .zip packs, because folder packs need a folder p
 closes_when = "A folder pack installs on Android."
 
 [[gap]]
+id = "rendering-shader-pack-catalog"
+kind = "unverified"
+paths = ["crates/launcher/src/menu/shader_catalog.rs", "crates/launcher-host/src/shader_catalog.rs", "crates/render/src/shaderpack/load_driver.rs"]
+summary = "Catalog installs and Compare have run only on a software renderer, so Android input and lifecycle, desktop GPUs and the memory for keeping two packs loaded are unaccepted."
+closes_when = "Each pinned release installs and compares on a phone and on Vulkan, Metal and DX12 desktops."
+
+[[gap]]
 id = "rendering-shader-pack-off-cost"
 kind = "unmeasured"
 paths = ["crates/shaderpack/src/lib.rs", "crates/shaderpack/README.md"]

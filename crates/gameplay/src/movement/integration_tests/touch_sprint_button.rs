@@ -17,6 +17,8 @@ struct TouchPlayer {
     fingers: TouchControlState,
     router: SemanticInputRouter,
     frames: u64,
+    /// Both buttons toggle.
+    toggles: bool,
 }
 
 impl TouchPlayer {
@@ -38,12 +40,18 @@ impl TouchPlayer {
             fingers,
             router: SemanticInputRouter::default(),
             frames: 0,
+            toggles: false,
         }
     }
 
     fn press_sprint(&mut self) {
+        self.press(touch::SPRINT);
+    }
+
+    /// Presses a button with finger 2.
+    fn press(&mut self, hit_id: u16) {
         let button = TouchControlRegion {
-            hit_id: touch::SPRINT,
+            hit_id,
             bounds: TouchBounds {
                 min: [0.75, 0.25],
                 max: [1.0, 0.75],
@@ -77,7 +85,12 @@ impl TouchPlayer {
             raw_movement: snapshot.raw_movement,
             analogue_movement: snapshot.analogue_movement,
             movement_buttons: snapshot.movement_buttons,
+            touch_steering: snapshot.touch_steering,
+            input_authority_released: snapshot.authority_released,
             input_mode: PlayerInputMode::Touch,
+            sneak: snapshot.phases[Action::Sneak as usize],
+            toggle_sprint: self.toggles,
+            toggle_sneak: self.toggles,
             always_sprint,
             ..super::speed_frame(snapshot.phases[Action::Sprint as usize])
         });
@@ -121,4 +134,44 @@ fn always_sprint_never_steers_the_stick() {
     for _ in 0..3 {
         assert_eq!(phone.step(true), (WALKING, true, false));
     }
+}
+
+/// A phone player who toggled sprint and crouch while dragging the stick.
+fn toggled() -> TouchPlayer {
+    let mut phone = TouchPlayer::new();
+    phone.toggles = true;
+    for button in [touch::SPRINT, touch::SNEAK] {
+        phone.press(button);
+        phone.step(false);
+        phone.fingers.release(2);
+        phone.step(false);
+    }
+    assert_eq!(phone.player.locals.latched_buttons(), (true, true));
+    phone
+}
+
+/// Crossing the stick's dead zone keeps the sprint toggle; lifting the finger ends it. Crouch
+/// keeps its toggle.
+#[test]
+fn lifting_the_stick_finger_ends_only_the_sprint_toggle() {
+    let mut phone = toggled();
+    assert!(phone.fingers.move_to(1, [0.25, 0.5], 2));
+    let (vectors, sprint_down, _) = phone.step(false);
+    assert_eq!(vectors, [[0.0; 2]; 2]);
+    assert!(sprint_down, "the finger still rests on the stick");
+    phone.fingers.release(1);
+    assert!(!phone.step(false).1);
+    assert_eq!(phone.player.locals.latched_buttons(), (false, true));
+}
+
+/// A screen that takes the input ends the sprint toggle and keeps the crouch one.
+#[test]
+fn opening_a_screen_ends_only_the_sprint_toggle() {
+    let mut phone = toggled();
+    phone
+        .router
+        .set_context(semantic_input::InputContext::UiFocused);
+    phone.fingers.clear();
+    assert!(!phone.step(false).1);
+    assert_eq!(phone.player.locals.latched_buttons(), (false, true));
 }
