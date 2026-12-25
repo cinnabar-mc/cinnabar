@@ -67,8 +67,6 @@ pub const MAX_ITEM_IDENTIFIER_BYTES: usize = 128;
 pub const MAX_CAMERA_DELTA_RADIANS: f32 = 0.25;
 /// Personal attack overrides never extend actor selection beyond this local bound.
 pub const MAX_ENTITY_REACH_BLOCKS: f32 = 6.0;
-/// Maximum opt-in delay of post-login application packets in either direction.
-pub const MAX_PACKET_DELAY_MS: u32 = 1_000;
 /// Bounded serialized personal settings.
 pub const MAX_SETTINGS_BYTES: usize = 16 * 1024;
 /// Inventory requests one player-mod callback may make.
@@ -115,6 +113,18 @@ pub const UPDATE_URL_SECTION: &str = "cinnabar:extension/update-url@1";
 pub const COMPATIBILITY_REVISIONS_JSON: &str = include_str!("../compatibility-revisions.json");
 /// JSON source and full revision identity used only by the official Cinnabar package.
 pub const REVISION_UPDATE_SECTION: &str = "cinnabar:extension/revision-update@1";
+/// Optional top-level component data naming the mod with one stable identifier of
+/// [`is_mod_id`] bytes, such as `example.zoom`. Servers address mods by it.
+pub const MOD_ID_SECTION: &str = "cinnabar:extension/mod-id@1";
+/// Longest stable mod identifier.
+pub const MAX_MOD_ID_BYTES: usize = 128;
+/// Whether `id` can name a mod: 1 to [`MAX_MOD_ID_BYTES`] ASCII letters, digits and `_.:-`.
+pub fn is_mod_id(id: &str) -> bool {
+    (1..=MAX_MOD_ID_BYTES).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:-".contains(&byte))
+}
 /// Bounded icon source and decoded side length; an icon outside them shows the placeholder.
 pub const MAX_ICON_BYTES: usize = 256 * 1024;
 pub const MAX_ICON_SIDE: u32 = 256;

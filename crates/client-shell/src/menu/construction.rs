@@ -64,7 +64,7 @@ impl MenuRuntime {
                 ));
                 launcher_host::video_settings::SavedVideoSettings::default()
             });
-        let settings_options = SettingsOptions::load(&config_path.with_file_name(SETTINGS_FILE));
+        let settings_options = SettingsOptions::load(&layout.user_config_root.join(SETTINGS_FILE));
         let language_asset_path = layout.world_assets();
         let language_pending = settings_options.language().is_some();
         let language_choices = SettingsOptions::language_choices(&layout.resource_root);
@@ -83,10 +83,15 @@ impl MenuRuntime {
         let account_lookup = sign_in_fixture.is_none();
         #[cfg(not(feature = "developer-control"))]
         let account_lookup = true;
-        if account_lookup && layout.auth_cache().is_file() {
+        if account_lookup {
             let store = launcher::accounts::AccountStore::new(layout.auth_cache());
             initial.feeds.accounts = store.list().unwrap_or_default();
-            initial.feeds.account_active_id = store.active_id().ok().flatten();
+            initial.feeds.license_account = layout.license_cache().is_file();
+            initial.feeds.account_active_id = layout
+                .auth_cache()
+                .is_file()
+                .then(|| store.active_id().ok().flatten())
+                .flatten();
         }
         #[cfg(feature = "developer-control")]
         if sign_in_fixture.is_some() {
@@ -98,137 +103,167 @@ impl MenuRuntime {
             // started on the menu. `--address` keeps the historical behaviour
             // of exiting the process when its one session fails.
             launcher: visible,
-            visible,
-            screen: initial.screen,
-            focused: 0,
-            hovered: initial.hovered,
-            pressed: initial.pressed,
-            pointer_down: false,
-            touch_available: launcher::TOUCH_PRIMARY,
-            touch_editor_open: false,
-            server_tab: initial.server_tab,
-            profile_tab: initial.profile_tab,
-            dialog: initial.dialog,
-            field: initial.field,
-            caret_revision: 0,
-            field_activation: 0,
-            history: {
-                let mut history = json_ui::ScreenNav::default();
-                history.reset(initial.screen);
-                history
+            nav: navigation::MenuNavigation {
+                visible,
+                screen: initial.screen,
+                focused: 0,
+                hovered: initial.hovered,
+                pressed: initial.pressed,
+                pointer_down: false,
+                touch_available: launcher::TOUCH_PRIMARY,
+                touch_editor_open: false,
+                server_tab: initial.server_tab,
+                profile_tab: initial.profile_tab,
+                dialog: initial.dialog,
+                history: {
+                    let mut history = json_ui::ScreenNav::default();
+                    history.reset(initial.screen);
+                    history
+                },
+                navigation_focus: navigation::NavigationFocus::default(),
+                session_origin: None,
+                input_mode: input::mode::MenuInputMode::default(),
             },
-            navigation_focus: navigation::NavigationFocus::default(),
-            session_origin: None,
-            retry_target: None,
-            name: field_editor(MenuField::Name),
-            address: field_editor(MenuField::Address),
-            port: field_editor(MenuField::Port),
-            skin_name: field_editor(MenuField::SkinName),
-            friend_query: field_editor(MenuField::FriendQuery),
-            settings_query: field_editor(MenuField::SettingsQuery),
-            storage_query: field_editor(MenuField::StorageQuery),
-            macro_commands: macro_editors(&settings_options),
+            text: input::fields::MenuTextFields {
+                field: initial.field,
+                caret_revision: 0,
+                field_activation: 0,
+                name: field_editor(MenuField::Name),
+                address: field_editor(MenuField::Address),
+                port: field_editor(MenuField::Port),
+                skin_name: field_editor(MenuField::SkinName),
+                friend_query: field_editor(MenuField::FriendQuery),
+                settings_query: field_editor(MenuField::SettingsQuery),
+                storage_query: field_editor(MenuField::StorageQuery),
+                macro_commands: macro_editors(&settings_options),
+                editing: initial.editing,
+            },
             message,
-            gui_scale_preference: gui_scale
-                .filter(|scale| *scale > 0)
-                .map(|scale| scale.clamp(1, 4)),
-            gui_scale_offset: saved_video_settings.gui_scale_offset,
-            gui_scale_display_offset: saved_video_settings.gui_scale_offset,
-            gui_scale_choices: initial.gui_scale_choices,
-            fullscreen: saved_video_settings.fullscreen,
-            fullscreen_change: saved_video_settings.fullscreen.then_some(true),
-            video_settings_writer: None,
-            last_saved_video_settings: saved_video_settings,
-            failed_video_settings_save: None,
-            render_mode: initial.render_mode,
-            render_mode_request: None,
-            shader_packs: initial.shader_packs,
-            shader_packs_revision: initial.shader_packs_revision,
-            shader_pack: None,
-            shader_pack_request: None,
-            shader_pack_status: Default::default(),
-            shader_pack_reload: false,
-            shader_pack_removing: None,
-            shader_pack_remove_request: None,
-            shader_pack_import: Default::default(),
-            vsync_override: None,
-            display_name: initial.display_name,
-            servers: loaded.servers.into(),
-            saves: ServerWriter::new(config_path.clone(), loaded.allow_writes),
-            config_path,
-            intents: SessionIntents::default(),
-            session: SessionStatus::default(),
-            featured: initial.featured,
-            realms: initial.realms,
-            friends: initial.friends,
-            catalog_message: initial.catalog_message,
-            catalog_started: false,
-            catalog: launcher_host::catalog::Catalog::new(layout.catalog_file(std::process::id())),
-            catalog_art: None,
-            auth_process: None,
-            auth_attempted: false,
-            auth_restart_requested: false,
-            account_core: None,
+            display: video_settings::MenuDisplay {
+                gui_scale_preference: gui_scale
+                    .filter(|scale| *scale > 0)
+                    .map(|scale| scale.clamp(1, 4)),
+                gui_scale_offset: saved_video_settings.gui_scale_offset,
+                gui_scale_display_offset: saved_video_settings.gui_scale_offset,
+                gui_scale_choices: initial.gui_scale_choices,
+                fullscreen: saved_video_settings.fullscreen,
+                fullscreen_change: saved_video_settings.fullscreen.then_some(true),
+                video_settings_writer: None,
+                last_saved_video_settings: saved_video_settings,
+                failed_video_settings_save: None,
+                vsync: Default::default(),
+            },
+            renderer: renderer::RendererMenu {
+                render_mode: initial.render_mode,
+                render_mode_request: None,
+                shader_packs: initial.shader_packs,
+                shader_packs_revision: initial.shader_packs_revision,
+                shader_pack: None,
+                shader_pack_request: None,
+                shader_pack_status: Default::default(),
+                shader_pack_reload: false,
+                shader_pack_removing: None,
+                shader_pack_remove_request: None,
+                shader_pack_import: Default::default(),
+                shader_options: Default::default(),
+            },
+            catalog: MenuCatalog {
+                servers: loaded.servers.into(),
+                saves: ServerWriter::new(config_path.clone(), loaded.allow_writes),
+                featured: initial.featured,
+                ping_targets: Default::default(),
+                realms: initial.realms,
+                friends: initial.friends,
+                lan_worlds: Default::default(),
+                catalog_message: initial.catalog_message,
+                catalog_started: false,
+                catalog: launcher_host::catalog::Catalog::new(
+                    layout.catalog_file(std::process::id()),
+                ),
+                catalog_art: None,
+                feeds: initial.feeds,
+                realm_membership: Default::default(),
+                realm_leave: Default::default(),
+            },
+            account: account::MenuAccount {
+                display_name: initial.display_name,
+                auth_process: None,
+                auth_attempted: false,
+                auth_restart_requested: false,
+                account_core: None,
+                control_auth: None,
+                sign_in_browser: Default::default(),
+                sign_in_requested: false,
+                sign_in_cancelled: false,
+                sign_in_failure: None,
+                #[cfg(feature = "developer-control")]
+                sign_in_fixture,
+                presentation_accounts: false,
+                sign_out_requested: false,
+                accounts: Default::default(),
+            },
+            play: MenuSession {
+                retry_target: None,
+                intents: SessionIntents::default(),
+                session: SessionStatus::default(),
+                disconnect_message: initial.disconnect_message,
+                local_world_joined: false,
+                local_world_active: false,
+                invite: Default::default(),
+                join_requests: Default::default(),
+            },
             layout,
-            default_player_skin: player_skin
-                .default_fallback
-                .then(|| player_skin.standard_skin()),
-            player_skin,
-            dressing_room: initial.dressing_room,
-            dressing_room_worker: None,
-            skin_update_pending: false,
-            skin_outbound: None,
-            skin_packet_pending: None,
-            editing: initial.editing,
-            disconnect_message: initial.disconnect_message,
-            death_shown: false,
-            death_lifecycle: None,
-            death_loading: false,
-            death_presentation: launcher::menu::death::DeathPresentation::default(),
-            death_retry_remaining: None,
-            local_worlds: initial.local_worlds,
-            local_world_requested: None,
-            local_ui: Default::default(),
-            control_auth: None,
-            sign_in_browser: Default::default(),
-            sign_in_requested: false,
-            sign_in_cancelled: false,
-            sign_in_failure: None,
-            #[cfg(feature = "developer-control")]
-            sign_in_fixture,
-            presentation_accounts: false,
-            sign_out_requested: false,
+            skins: dressing_room::SkinMenu {
+                default_player_skin: player_skin
+                    .default_fallback
+                    .then(|| player_skin.standard_skin()),
+                player_skin,
+                dressing_room: initial.dressing_room,
+                dressing_room_worker: None,
+                skin_update_pending: false,
+                skin_outbound: None,
+                skin_packet_pending: None,
+            },
+            death: death::DeathMenu {
+                death_shown: false,
+                death_lifecycle: None,
+                death_loading: false,
+                death_presentation: launcher::menu::death::DeathPresentation::default(),
+                death_retry_remaining: None,
+            },
+            worlds: LocalWorldsMenu {
+                local_worlds: initial.local_worlds,
+                local_world_requested: None,
+                local_ui: Default::default(),
+            },
             external: None,
-            accounts: Default::default(),
-            global_resource_actions: Vec::new(),
-            global_resources: initial.global_resources,
-            mod_actions: Vec::new(),
-            mods: initial.mods,
-            shader_options: Default::default(),
-            minecraft_import: std::sync::Arc::new(minecraft_import),
-            minecraft_import_requests: Vec::new(),
-            settings: initial.settings,
-            settings_input: focus::SettingsInput::default(),
-            settings_options: std::sync::Arc::new(settings_options),
-            storage: initial.storage,
-            storage_reader: None,
-            settings_dirty: false,
-            settings_writer: None,
-            settings_retry_at: None,
-            settings_apply: true,
-            session_overrides: Vec::new(),
-            transient_toggles: false,
-            language_choices,
-            language_pending,
-            language_asset_path,
-            input_mode: input::mode::MenuInputMode::default(),
-            local_world_joined: false,
-            local_world_active: false,
-            feeds: initial.feeds,
-            invite: Default::default(),
-            realm_membership: Default::default(),
-            realm_leave: Default::default(),
-            join_requests: Default::default(),
+            content: ContentMenu {
+                global_resource_actions: Vec::new(),
+                global_resources: initial.global_resources,
+                mod_actions: Vec::new(),
+                mods: initial.mods,
+                minecraft_import: std::sync::Arc::new(minecraft_import),
+                minecraft_import_requests: Vec::new(),
+                replays: Default::default(),
+            },
+            preferences: MenuPreferences {
+                config_path,
+                performance_report_requested: false,
+                settings: initial.settings,
+                settings_input: focus::SettingsInput::default(),
+                settings_options: std::sync::Arc::new(settings_options),
+                storage: initial.storage,
+                storage_reader: None,
+                settings_dirty: false,
+                settings_writer: None,
+                settings_retry_at: None,
+                settings_apply: true,
+                session_overrides: Vec::new(),
+                transient_toggles: false,
+                language_choices,
+                language_pending,
+                language_asset_path,
+            },
             next_services_pass: None,
         }
     }
@@ -313,15 +348,49 @@ mod tests {
     #[test]
     fn test_menus_never_share_saved_settings() {
         let mut first = MenuRuntime::new(true, 2, "Steve".to_owned());
-        let default = first.settings_options.value(SettingId::FieldOfView);
+        let default = first
+            .preferences
+            .settings_options
+            .value(SettingId::FieldOfView);
         first.set_named_option(SettingId::FieldOfView, default + 1);
         first.sync_user_settings(None);
-        assert!(!first.settings_dirty, "{:?}", first.message);
+        assert!(!first.preferences.settings_dirty, "{:?}", first.message);
 
         let second = MenuRuntime::new(true, 2, "Steve".to_owned());
         assert_eq!(
-            second.settings_options.value(SettingId::FieldOfView),
+            second
+                .preferences
+                .settings_options
+                .value(SettingId::FieldOfView),
             default
         );
+    }
+
+    #[test]
+    fn signed_out_startup_still_loads_saved_accounts_without_marking_one_active() {
+        let layout = launcher::test_support::scratch("signed-out-accounts");
+        let store = launcher::accounts::AccountStore::new(layout.auth_cache());
+        let cache = layout.auth_cache();
+        launcher::test_support::write_auth_cache(&cache, r#"{"refresh_token":"first-refresh"}"#);
+        assert_eq!(
+            store.remember_current("111", "First", None).unwrap().id,
+            "111"
+        );
+        std::fs::remove_file(&cache).unwrap();
+        std::fs::create_dir_all(layout.license_cache().parent().unwrap()).unwrap();
+        std::fs::write(layout.license_cache(), "{}").unwrap();
+
+        let menu = MenuRuntime::new_with_layout(
+            true,
+            Some(2),
+            "Player".into(),
+            layout.clone(),
+            crate::player_skin::LocalPlayerSkin::generated_default("Player"),
+        );
+        let view = menu.view();
+        assert_eq!(view.feeds.accounts.len(), 1);
+        assert_eq!(view.feeds.accounts[0].id, "111");
+        assert_eq!(view.feeds.account_active_id, None);
+        assert!(view.feeds.license_account);
     }
 }

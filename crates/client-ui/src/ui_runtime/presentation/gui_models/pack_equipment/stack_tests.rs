@@ -118,7 +118,7 @@ fn sampled_armor(presentation: &UiPresentationRuntime) -> Vec<[u8; 4]> {
                     .map(|vertex| vertex.uv[axis])
                     .fold(f32::INFINITY, f32::min) as usize
             });
-            let page = &presentation.textures.pages()[usize::from(batch.texture_page)];
+            let page = &presentation.images.textures.pages()[usize::from(batch.texture_page)];
             let [width, _] = page.dimensions();
             let at = (corner[1] * width as usize + corner[0]) * 4;
             page.pixels()[at..at + 4].try_into().unwrap()
@@ -141,13 +141,13 @@ fn stack_armor_beyond_the_model_atlas_still_dresses_every_slot_with_pack_art() {
         None,
     );
     for (slot, index) in worn.into_iter().enumerate() {
-        let armor = presentation.player_preview_gear.armor[slot]
+        let armor = presentation.preview.player_preview_gear.armor[slot]
             .as_ref()
             .unwrap();
         assert_eq!(&armor.rgba[..4], &stack_color(index), "slot {slot}");
     }
     assert_eq!(sampled_armor(&presentation), worn.map(stack_color));
-    assert!(presentation.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
+    assert!(presentation.images.textures.plan().bytes() <= render_model::MAX_UI_TEXTURE_BYTES);
     // Art up to a full model page keeps every texel; longer art halves until a page holds it.
     let side = render_model::UI_MODEL_ATLAS_SIDE as u16;
     for (slot, size) in [[side; 2], [327, 288], [side; 2], [128, 64]]

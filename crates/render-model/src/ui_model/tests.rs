@@ -87,6 +87,108 @@ fn retained_model_updates_reject_missing_and_nonfinite_bones() {
     );
 }
 
+/// Replaces one vertex in a new buffer, as a patched publication does.
+fn with_vertex(
+    input: &UiRenderInput,
+    index: usize,
+    edit: impl FnOnce(&mut UiRenderVertex),
+) -> UiRenderInput {
+    let mut vertices = input.vertices.to_vec();
+    edit(&mut vertices[index]);
+    UiRenderInput {
+        vertices: vertices.into(),
+        ..input.clone()
+    }
+}
+
+/// [`input`] with ordinary vertices far beyond the first compared run, drawn by a second batch.
+fn long_input() -> UiRenderInput {
+    let mut input = input();
+    let mut plain = input.vertices[0];
+    plain.style_flags = 0;
+    let mut vertices = input.vertices.to_vec();
+    vertices.resize(300, plain);
+    let mut batches = input.batches.to_vec();
+    batches.push(UiRenderBatch::new(0, UiScissor::new(0, 0, 64, 64), 3, 3, 0));
+    input.vertices = vertices.into();
+    input.indices = Arc::from([0, 1, 2, 297, 298, 299]);
+    input.batches = batches.into();
+    input
+}
+
+/// A patched buffer is checked wherever it differs, by the same rules as a full validation.
+#[test]
+fn vertex_updates_reject_what_validation_rejects() {
+    type Edit = fn(&mut UiRenderVertex);
+    let previous = long_input();
+    previous.validate().unwrap();
+    let nonfinite: [Edit; 14] = [
+        |v| v.position[0] = f32::NAN,
+        |v| v.position[1] = f32::INFINITY,
+        |v| v.clip_z = f32::NAN,
+        |v| v.clip_w = f32::NEG_INFINITY,
+        |v| v.uv[0] = f32::NAN,
+        |v| v.uv[1] = f32::INFINITY,
+        |v| v.alpha_cutoff = f32::NAN,
+        |v| v.alpha_cutoff = 1.5,
+        |v| v.model_light = f32::INFINITY,
+        |v| v.model_light = -0.1,
+        |v| v.overlay_color[0] = f32::NAN,
+        |v| v.overlay_color[1] = f32::NAN,
+        |v| v.overlay_color[2] = f32::INFINITY,
+        |v| v.overlay_color[3] = f32::NAN,
+    ];
+    let bones: [Edit; 4] = [
+        |v| v.clip_w = 0.0,
+        |v| v.clip_w = 1.5,
+        |v| v.clip_w = 2.0,
+        |v| v.clip_w = -1.0,
+    ];
+    let invalid = nonfinite
+        .iter()
+        .flat_map(|edit| [0, 150, 299].map(|index| (index, *edit)))
+        .map(|edit| (edit, UiRenderRejectReason::NonFiniteVertex))
+        .chain(bones.map(|edit| ((1, edit), UiRenderRejectReason::InvalidModelPose)));
+    for (case, ((index, edit), reason)) in invalid.enumerate() {
+        let next = with_vertex(&previous, index, edit);
+        assert_eq!(next.validate(), Err(reason), "case {case}");
+        assert_eq!(next.validate_update(&previous), Err(reason), "case {case}");
+    }
+    // A vertex that starts addressing bones is checked against its batch, which has none.
+    let modelled = with_vertex(&previous, 299, |v| {
+        v.style_flags = render_api::UI_STYLE_MODEL_VERTEX;
+    });
+    assert_eq!(
+        modelled.validate_update(&previous),
+        Err(UiRenderRejectReason::InvalidModelPose)
+    );
+    for edit in [(|v| v.color[0] = 9) as Edit, |v| v.position[0] = 5.0] {
+        for index in [0, 299] {
+            let next = with_vertex(&previous, index, edit);
+            assert_eq!(next.validate_update(&previous), Ok(()));
+        }
+    }
+}
+
+/// Replaced topology is validated in full, whatever the vertices share.
+#[test]
+fn topology_updates_reject_unaddressable_indices_and_batches() {
+    let previous = long_input();
+    let mut next = previous.clone();
+    next.indices = Arc::from([0, 1, 2, 297, 298, 300]);
+    let out_of_bounds = Err(UiRenderRejectReason::VertexIndexOutOfBounds);
+    assert_eq!(next.validate_update(&previous), out_of_bounds);
+    let mut next = previous.clone();
+    next.vertices = next.vertices[..299].into();
+    assert_eq!(next.validate_update(&previous), out_of_bounds);
+    let mut next = previous.clone();
+    Arc::make_mut(&mut next.batches)[1].texture_page = 1;
+    assert_eq!(
+        next.validate_update(&previous),
+        Err(UiRenderRejectReason::TexturePageOutOfBounds { batch: 1 })
+    );
+}
+
 /// Render snapshots and weak witnesses keep retired headers immutable until all readers release them.
 #[test]
 fn model_publications_recycle_only_unshared_headers() {
@@ -216,6 +318,7 @@ fn selected_model_texture_pages_grow_and_release_within_catalog_budgets() {
     {
         *page = art.clone();
     }
+    pages[1 + crate::UI_SERVER_IMAGE_PAGE_OFFSET..].fill(UiTexturePage::empty_server_image());
     pages[1 + crate::UI_LOCAL_FONT_PAGE_OFFSET] = UiTexturePage::owned(
         [crate::UI_LOCAL_FONT_PAGE_SIDE; 2],
         vec![0; (crate::UI_LOCAL_FONT_PAGE_SIDE * crate::UI_LOCAL_FONT_PAGE_SIDE * 4) as usize]

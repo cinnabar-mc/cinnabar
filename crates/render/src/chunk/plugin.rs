@@ -18,9 +18,8 @@ use render_scene::RuntimeStageProfiler;
 use render_scene::{
     ChunkAnimationClock, ChunkBiomeTints, ChunkRenderApplySet, ChunkRenderQueue,
     ChunkTextureAssets, ChunkTextureReload, ChunkUploadAcknowledgements, ChunkUploadBudget,
-    ModelWitnessEvidence, ModelWitnessRequest, ModelWorkloadMetrics, PresentedFrameGate,
-    TransparentSortMetrics, TransparentWitnessEvidence, TransparentWitnessRequest,
-    VisibilityDiagnostics, VisibilityDiagnosticsInput,
+    ModelWorkloadMetrics, PresentedFrameGate, TransparentSortMetrics, VisibilityDiagnostics,
+    VisibilityDiagnosticsInput,
 };
 
 pub(crate) mod publication_schedule;
@@ -76,10 +75,6 @@ impl Plugin for ChunkRenderPlugin {
             .init_resource::<ChunkBiomeTints>()
             .init_resource::<TransparentSortMetrics>()
             .init_resource::<ModelWorkloadMetrics>()
-            .init_resource::<TransparentWitnessRequest>()
-            .init_resource::<TransparentWitnessEvidence>()
-            .init_resource::<ModelWitnessRequest>()
-            .init_resource::<ModelWitnessEvidence>()
             .insert_resource(self.upload_budget)
             .add_systems(
                 Update,
@@ -111,8 +106,6 @@ impl Plugin for ChunkRenderPlugin {
         let model_workload_metrics = app.world().resource::<ModelWorkloadMetrics>().clone();
         let visibility_diagnostics = app.world().resource::<VisibilityDiagnostics>().clone();
         let runtime_stage_profiler = app.world().get_resource::<RuntimeStageProfiler>().cloned();
-        let transparent_witness_evidence =
-            app.world().resource::<TransparentWitnessEvidence>().clone();
 
         crate::pipeline_warmup::register::<ChunkPipeline>(app);
         crate::pipeline_warmup::register_pending::<ChunkGpuTextureAssets>(app);
@@ -126,7 +119,6 @@ impl Plugin for ChunkRenderPlugin {
             .insert_resource(transparent_sort_metrics)
             .insert_resource(model_workload_metrics)
             .insert_resource(visibility_diagnostics)
-            .insert_resource(transparent_witness_evidence)
             .init_gpu_resource::<ChunkPipeline>()
             .init_resource::<super::gpu::compact::CompactTerrain>()
             .init_resource::<GraphicsMetadataPublicationState>()
@@ -183,6 +175,7 @@ impl Plugin for ChunkRenderPlugin {
                     super::recovery::finish_publication
                         .after(crate::upload_staging::UploadGrowth)
                         .after(RenderSystems::PrepareBindGroups)
+                        .before(crate::swap_chain::AcquisitionTimers::LateStart)
                         .before(RenderSystems::Render),
                     super::coverage::begin_terrain_coverage
                         .in_set(ChunkPublicationStage::CoverageBegin),
@@ -294,7 +287,6 @@ pub(crate) fn load_shaders(app: &mut App) {
             path
         )
     );
-    crate::enhanced::load_shader_imports(app);
     load_internal_asset!(
         app,
         CHUNK_BINDINGS_SHADER_HANDLE,

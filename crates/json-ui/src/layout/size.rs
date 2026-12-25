@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use super::{Axis, LayoutEnv, ResolvedControl, axis_index, measure, other};
+use super::{Axis, LayoutEnv, ResolvedControl, axis_index, geometry, measure, other};
 use crate::expr::{self, AxisContext, Length, Resolved, Unit};
 use crate::widgets;
 
@@ -16,6 +16,8 @@ const NO_MAX: f64 = 32767.0;
 const SIZE_SLOT: u8 = 0;
 const MAX_SLOT: u8 = 2;
 const MIN_SLOT: u8 = 4;
+/// How many slots one control's lengths take.
+pub(super) const SLOTS: u8 = MIN_SLOT + 2;
 
 /// Resolve `control`'s `[w, h]` under a parent whose axes may be unknown (a
 /// parent sizing to its children); `siblings` is the largest sibling per axis,
@@ -306,8 +308,12 @@ fn memo_length<R>(
 
 /// A control's size on `axis`. A missing or non-scalar element is `default`:
 /// a label's text size, a ratio-scaled image's texture size, a stack panel's
-/// summed children along its axis, else the parent's full extent.
+/// summed children along its axis, else the parent's full extent. An animation's sampled
+/// size replaces it.
 fn length(control: &ResolvedControl, axis: Axis) -> Length {
+    if let Some(sampled) = geometry::size(control, axis) {
+        return sampled;
+    }
     let explicit = control.properties.get("size").map(|size| match size {
         Value::Array(items) => items
             .get(axis_index(axis))

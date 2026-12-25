@@ -1,4 +1,17 @@
 use super::*;
+use bevy::{math::DVec3, prelude::Transform};
+
+#[test]
+fn particles_are_viewed_from_the_exact_eye() {
+    let exact = DVec3::new(150_000.004, 64.62, -99_999.997);
+    let camera = Transform::from_translation(exact.as_vec3());
+    let view = particle_view(
+        &camera.into(),
+        CameraPositionRemainder::new(exact, camera.translation),
+        &Projection::default(),
+    );
+    assert!(DVec3::from_array(view.position).distance(exact) < 1.0e-9);
+}
 
 #[test]
 fn draw_lists_keep_their_camera_sorted_order() {

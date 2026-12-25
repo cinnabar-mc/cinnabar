@@ -1,6 +1,77 @@
 use super::*;
 
 #[test]
+fn crystal_icons_use_the_native_world_binding_unless_carried_art_is_present() {
+    for (entry, expected) in [
+        (r#"{"sound":"ice_crystal"}"#, "textures/blocks/ice"),
+        (
+            r#"{"carried_textures":"carried"}"#,
+            "textures/blocks/carried",
+        ),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        write_pack(
+            root.path(),
+            &format!(r#"{{"ice_crystal":{entry}}}"#),
+            r#"{"texture_data":{"ice_crystal":{"textures":"textures/blocks/ice"},"carried":{"textures":"textures/blocks/carried"}}}"#,
+            "[]",
+        );
+        let blocks = IconBlocks::read(root.path()).unwrap();
+        let crystal = blocks
+            .records
+            .iter()
+            .find(|record| record.name.as_ref() == "minecraft:ice_crystal")
+            .unwrap();
+        assert_eq!(
+            blocks
+                .texture_path(BlockVisualId(crystal.sequential_id))
+                .as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+/// Vanilla declares icicle with a sound alone and no block textures, so its inventory
+/// icon comes from the item atlas sprite instead of resolving block artwork.
+#[test]
+fn sound_only_icicle_icons_use_the_item_atlas_instead_of_block_art() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{"icicle":{"sound":"icicle"}}"#,
+        r#"{"texture_data":{
+            "icicle_top":{"textures":"textures/blocks/icicle_top"},
+            "icicle_side":{"textures":"textures/blocks/icicle_side"},
+            "icicle_tip":{"textures":"textures/blocks/icicle_tip"},
+            "icicle_frustrum":{"textures":"textures/blocks/icicle_frustrum"},
+            "icicle_middle":{"textures":"textures/blocks/icicle_middle"},
+            "icicle_base":{"textures":"textures/blocks/icicle_base"},
+            "icicle_tip_merge":{"textures":"textures/blocks/icicle_tip_merge"}
+        }}"#,
+        "[]",
+    );
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let world = RuntimeAssets::diagnostic();
+    let mut seen = 0;
+    for record in blocks
+        .records
+        .iter()
+        .filter(|record| record.name.as_ref() == "minecraft:icicle")
+    {
+        seen += 1;
+        let visual = BlockVisualId(record.sequential_id);
+        assert!(blocks.is_flat(&world, visual), "{}", record.canonical_state);
+        assert_eq!(
+            blocks.texture_path(visual),
+            None,
+            "{}",
+            record.canonical_state
+        );
+    }
+    assert_eq!(seen, 20, "one flat icon per state");
+}
+
+#[test]
 fn nether_vine_icons_use_stems_instead_of_growing_tips() {
     let root = tempfile::tempdir().unwrap();
     write_pack(
@@ -599,7 +670,7 @@ fn furnace_inventory_faces_show_the_unrotated_front() {
         assert!(!states.is_empty(), "registered block {name}");
         for record in states {
             let tiles = blocks
-                .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+                .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -646,7 +717,7 @@ fn barrel_inventory_faces_use_the_closed_south_facing_pose() {
         .filter(|record| record.name.as_ref() == "minecraft:barrel")
     {
         let tiles = blocks
-            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -685,7 +756,7 @@ fn partial_furnace_carried_faces_keep_the_world_fallback() {
         .filter(|r| r.name.as_ref() == "minecraft:furnace")
     {
         let tiles = blocks
-            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id))
+            .carried_cube_tiles(root.path(), BlockVisualId(record.sequential_id), None)
             .unwrap()
             .expect("missing carried faces fall back independently");
         for face in BlockFace::ALL {
@@ -731,6 +802,55 @@ fn flat_flipbook_icons_show_their_first_frame() {
     assert_eq!(size("textures/blocks/tall"), [16, 64]);
 }
 
+#[test]
+fn extensionless_invalid_dimensions_skip_optional_model_art() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("head"),
+        b"GIF89a\x00\x00\x01\x00\x00\x00\x00\x3b",
+    )
+    .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn extensionless_high_depth_model_art_uses_the_model_budget() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    let side = crate::block_entity::MAX_TEXTURE_SIDE;
+    image::ImageBuffer::from_pixel(side, side, image::Rgba([65535u16, 0, 0, 65535]))
+        .save_with_format(&file, image::ImageFormat::Png)
+        .unwrap();
+    let sprite = IconBlocks::model_texture(root.path(), "head")
+        .unwrap()
+        .unwrap();
+    assert_eq!(&sprite.rgba8[..4], &[255, 0, 0, 255]);
+}
+
+#[test]
+fn over_budget_extensionless_model_art_does_not_abort_the_carrier() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("head");
+    image::RgbImage::new(512, 512)
+        .save_with_format(&file, image::ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_len(2 << 20)
+        .unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
 /// A model texture past the carrier's side is skipped rather than failing its decode.
 #[test]
 fn oversized_model_textures_are_skipped() {
@@ -742,5 +862,45 @@ fn oversized_model_textures_are_skipped() {
         IconBlocks::model_texture(root.path(), "head")
             .unwrap()
             .is_none()
+    );
+    std::fs::rename(root.path().join("head.png"), root.path().join("head")).unwrap();
+    assert!(
+        IconBlocks::model_texture(root.path(), "head")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn partial_carried_art_preserves_compiled_cube_faces() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(
+        root.path(),
+        r#"{"polished_calcite":{"carried_textures":{"up":"top"}}}"#,
+        r#"{"texture_data":{"top":{"textures":"textures/blocks/top"}}}"#,
+        "[]",
+    );
+    image::RgbaImage::from_pixel(16, 16, image::Rgba([19u8, 31, 47, 255]))
+        .save(root.path().join("textures/blocks/top.png"))
+        .unwrap();
+    let blocks = IconBlocks::read(root.path()).unwrap();
+    let block = blocks
+        .records
+        .iter()
+        .find(|r| r.name.as_ref() == "minecraft:polished_calcite")
+        .unwrap();
+    let tile = [125u8; super::super::cube::PIXEL_BYTES];
+    let tiles = blocks
+        .carried_cube_tiles(
+            root.path(),
+            BlockVisualId(block.sequential_id),
+            Some(&|_, _| Some(([16, 16], Box::new(tile)))),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(tiles[BlockFace::Down as usize].rgba8.as_ref(), tile);
+    assert_eq!(
+        &tiles[BlockFace::Up as usize].rgba8[..4],
+        &[19, 31, 47, 255]
     );
 }

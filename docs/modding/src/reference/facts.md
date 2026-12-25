@@ -154,3 +154,16 @@ read-effect: func(effect-id: s32) -> result<option<effect-facts>, string>;
 None for an unknown effect id.
 
 Types: [`effect-facts`](facts.md#type-effect-facts).
+
+<a id="read-invisible-effects"></a>
+
+### `read-invisible-effects`
+
+```wit
+read-invisible-effects: func() -> result<list<s32>, string>;
+```
+
+The effects that show nothing, sorted by id: their name has no visible character in the
+current language and server text, and they have no HUD icon or the server's packs make
+it fully transparent. Packs and languages can change during a session. An error before
+the component's first frame, as in `init`, when they are not known yet.

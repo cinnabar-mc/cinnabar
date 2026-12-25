@@ -40,7 +40,7 @@ fn flush_refuses_a_stale_queue_without_physics_authority() {
             .unwrap(),
         })
         .unwrap();
-    assert_eq!(ticker.outbox.len(), 1);
+    assert_eq!(ticker.queues.outbox.len(), 1);
 
     // Simulate stale state surviving a future refactor so the flush guard
     // is verified independently from set_source's transition cleanup.
@@ -55,7 +55,7 @@ fn flush_refuses_a_stale_queue_without_physics_authority() {
     assert_eq!(flushed, 0);
     assert_eq!(sent_packets, 0);
     assert_eq!(ticker.sent_free_camera_packet_count(), 0);
-    assert_eq!(ticker.outbox.len(), 1);
+    assert_eq!(ticker.queues.outbox.len(), 1);
 }
 
 #[test]
@@ -98,12 +98,12 @@ fn action_rotation_updates_only_the_matching_unsent_actor_facing() {
             .unwrap(),
         })
         .unwrap();
-    let previous = ticker.outbox[0].snapshot;
+    let previous = ticker.queues.outbox[0].snapshot;
     assert!(!ticker.override_action_rotation(previous.tick + 1, 15.0, 30.0));
     assert!(!ticker.override_action_rotation(previous.tick, f32::NAN, 30.0));
-    assert_eq!(ticker.outbox[0].snapshot, previous);
+    assert_eq!(ticker.queues.outbox[0].snapshot, previous);
     assert!(ticker.override_action_rotation(previous.tick, 15.0, 30.0));
-    let changed = ticker.outbox[0].snapshot;
+    let changed = ticker.queues.outbox[0].snapshot;
     assert_eq!(
         (changed.pitch, changed.yaw, changed.head_yaw),
         (15.0, 30.0, previous.head_yaw),
@@ -125,15 +125,15 @@ fn action_rotation_updates_only_the_matching_unsent_actor_facing() {
 #[test]
 fn interaction_direction_changes_only_its_unsent_tick_and_survives_action_facing() {
     let mut ticker = held_release_ticker();
-    let before = ticker.outbox[0].snapshot;
+    let before = ticker.queues.outbox[0].snapshot;
     assert!(!ticker.publish_interaction_aim(100, Some([1.0, 0.0, 0.0])));
     assert!(!ticker.publish_interaction_aim(101, Some([0.0; 3])));
     assert!(!ticker.publish_interaction_aim(101, Some([f32::INFINITY, 0.0, 0.0])));
-    assert_eq!(ticker.outbox[0].snapshot, before);
-    let next = ticker.outbox[1].snapshot;
+    assert_eq!(ticker.queues.outbox[0].snapshot, before);
+    let next = ticker.queues.outbox[1].snapshot;
     assert!(ticker.publish_interaction_aim(101, Some([1.0, 1.0, 0.0])));
     assert!(ticker.override_action_rotation(101, 20.0, 80.0));
-    let changed = ticker.outbox[0].snapshot;
+    let changed = ticker.queues.outbox[0].snapshot;
     let wire =
         protocol::player_auth_input_trace_sample(&protocol::player_auth_input(changed).unwrap())
             .unwrap();
@@ -142,9 +142,9 @@ fn interaction_direction_changes_only_its_unsent_tick_and_survives_action_facing
     assert_eq!([wire.pitch, wire.yaw], [20.0, 80.0]);
     assert_eq!(changed.head_yaw, before.head_yaw);
     assert_eq!(changed.camera_orientation, before.camera_orientation);
-    assert_eq!(ticker.outbox[1].snapshot, next);
+    assert_eq!(ticker.queues.outbox[1].snapshot, next);
     assert!(ticker.publish_interaction_aim(102, None));
-    let idle = ticker.outbox[1].snapshot;
+    let idle = ticker.queues.outbox[1].snapshot;
     assert_eq!(idle.interact_rotation, [idle.pitch, idle.yaw]);
 }
 
@@ -187,7 +187,7 @@ fn held_release_fences_newer_facing_until_the_release_is_admitted() {
     );
     ticker.send_held_release(|_| panic!("the facing tick is not written yet"));
     assert!(ticker.acknowledge_physics_send(sent[0]));
-    ticker.send_held_release(|_| Err(crate::BatchSendError::Full));
+    ticker.send_held_release(|_| Err(protocol::BatchSendError::Full));
     assert!(ticker.has_held_release());
     assert!(
         flush_identities(&mut ticker, 8).is_empty(),

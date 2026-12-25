@@ -9,6 +9,7 @@ use bevy::{
     mesh::MeshPlugin,
     prelude::{App, MinimalPlugins},
     render::RenderApp,
+    time::TimeUpdateStrategy,
     window::WindowPlugin,
 };
 use chunk_pipeline::WorldMeshChange;
@@ -23,6 +24,9 @@ use render_scene::{
     ChunkUploadBudget, ChunkUploadPriority, ChunkUploadToken,
 };
 use world::{ChunkKey, SubChunkKey};
+
+/// Frames a near/far fade spans on the fixture's fixed clock.
+const FADE_FRAMES: u32 = 2;
 
 /// Publishes current receipt scope before refreshing the read-only draw target.
 fn refresh_target(
@@ -155,6 +159,9 @@ fn publication_app(
         .insert_resource(texture_assets)
         .insert_resource(tints)
         .insert_resource(scene)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(
+            far_terrain::HANDOFF_DURATION / FADE_FRAMES,
+        ))
         .add_plugins(ChunkRenderPlugin::with_budget(budget))
         .add_plugins(FarTerrainRenderPlugin);
     app.finish();
@@ -310,7 +317,8 @@ fn enabling_far_terrain_reuses_full_and_empty_gpu_publications_across_toggle_cyc
                     column.z * COLUMN_SIDE as i32,
                 ),
                 revision: 1,
-                quads: vec![[1 << 14 | 1 << 21, 64]].into_boxed_slice(),
+                quads: vec![[0, 64]].into_boxed_slice(),
+                translucent: 0,
                 colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
@@ -413,7 +421,8 @@ fn outgoing_draw_switch_is_atomic_through_delayed_and_budget_split_physical_remo
             column.z * COLUMN_SIDE as i32,
         ),
         revision: 1,
-        quads: vec![[1 << 14 | 1 << 21, 64]].into_boxed_slice(),
+        quads: vec![[0, 64]].into_boxed_slice(),
+        translucent: 0,
         colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
         min_y: 0,
         max_y: 64,
@@ -462,6 +471,15 @@ fn outgoing_draw_switch_is_atomic_through_delayed_and_budget_split_physical_remo
         !far.near.contains(pos),
         "the CPU mask no longer owns draw publication"
     );
+    for _ in 0..FADE_FRAMES {
+        settle_publication_noop_frame(&mut app);
+        let (near, far_drawn) = publication_terrain_draws(&mut app, column);
+        assert_eq!(
+            (near.len(), far_drawn),
+            (3, true),
+            "both drawers stay until the fade ends"
+        );
+    }
 
     for frame in 2..5 {
         allowance.begin_frame(frame, 0, 0, 0, config.maximum_frame_items);
@@ -681,7 +699,8 @@ fn first_delivered_air_masks_cached_terrain_at_either_mesh_radius() {
                 coverage: far_terrain::TileCoverage::Partial(vec![position].into_boxed_slice()),
                 key: TileKey::containing(0, x * COLUMN_SIDE as i32, 0),
                 revision: 1,
-                quads: vec![[1 << 14 | 1 << 21, 64]].into_boxed_slice(),
+                quads: vec![[0, 64]].into_boxed_slice(),
+                translucent: 0,
                 colours: vec![100; TILE_CELLS * TILE_CELLS * 4].into_boxed_slice(),
                 min_y: 0,
                 max_y: 64,
@@ -709,6 +728,14 @@ fn first_delivered_air_masks_cached_terrain_at_either_mesh_radius() {
                 stream.pending_mesh_change_count() == sections
             });
             publish_changes(&mut app, &mut stream);
+            for _ in 0..FADE_FRAMES {
+                settle_publication_noop_frame(&mut app);
+                assert_eq!(
+                    publication_terrain_draws(&mut app, column),
+                    (vec![], true),
+                    "cached terrain fades out over delivered air"
+                );
+            }
             settle_publication_noop_frame(&mut app);
             assert_eq!(
                 publication_terrain_draws(&mut app, column),
@@ -808,4 +835,56 @@ fn publication_residency_changes_allocate_only_for_changed_columns() {
         work[0], work[1],
         "unrelated residency grew reconciliation copies"
     );
+}
+
+/// Remeshing during a fight must edit the published target, not rebuild it.
+#[test]
+fn remeshed_sections_update_the_target_without_rereading_other_columns() {
+    let mut work = Vec::new();
+    for count in [1, 512] {
+        let mut stream = WorldStream::new(protocol::WorldBootstrap {
+            local_player_unique_id: 1,
+            dimension: 0,
+            local_player_runtime_id: 1,
+            player_position: [0.0; 3],
+            world_spawn_position: [0; 3],
+            air_network_id: 0,
+            block_network_ids_are_hashes: false,
+        });
+        for x in 0..count {
+            let key = SubChunkKey::new(0, x, 0, 0);
+            stream.stage_publication_fixture_known_air(key);
+            stream.load_publication_fixture_column(key.chunk());
+        }
+        let edited = SubChunkKey::new(0, 0, 0, 0);
+        let mut far = FarTerrain::new(None);
+        let mut scene = FarTerrainScene::default();
+        refresh_target(&mut far, &mut stream, 256, &mut scene);
+        let mut rendered = scene.target.clone();
+        for round in 0..6 {
+            let generation = stream
+                .stage_publication_fixture_known_air(edited)
+                .generation;
+            let before = scene.target.clone();
+            let (published, allocations) =
+                test_alloc::count(|| far.publish_target(&mut stream, 256, &mut scene));
+            assert!(published);
+            let target = scene.target.as_ref().unwrap();
+            assert_eq!(target.near.len(), count as usize);
+            assert_eq!(target.near[&edited.chunk()][&edited], generation);
+            assert_eq!(target.near, stream.terrain_publication_target(256).near);
+            assert!(Arc::ptr_eq(
+                &target.retained,
+                &before.as_ref().unwrap().retained
+            ));
+            if round == 5 {
+                work.push(allocations);
+            }
+            // The render world still holds the target it extracted last frame.
+            rendered = before;
+            assert!(!far.publish_target(&mut stream, 256, &mut scene));
+        }
+        drop(rendered);
+    }
+    assert_eq!(work[0], work[1], "unrelated columns grew the publication");
 }

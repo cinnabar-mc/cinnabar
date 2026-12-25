@@ -53,6 +53,7 @@ fn body(runtime: &mut EquipmentRuntime) -> ActorRigSubmission {
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 0.0],
         ],
+        position_remainder: [0.0; 3],
         texture_layer: 0,
         route: ActorRigRoute::Compiled,
         tint: 0,
@@ -90,7 +91,7 @@ fn cached_pack_custom_armor_draws_in_its_wearable_slot() {
     zips.sort();
     let (mut checked, mut drawn) = (0usize, 0usize);
     for path in zips {
-        let Some(view) = super::super::local_pack::local_pack_view_at(&path) else {
+        let Some(view) = client_packs::local_pack::local_pack_view_at(&path) else {
             continue;
         };
         let files = pack_runtime::entity_pack::collect::collect_files(&view, refs.as_ref(), None);

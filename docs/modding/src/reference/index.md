@@ -29,6 +29,7 @@ The pages below come from the WIT contract. Grants authorize calls; importing an
 - [Server experience: messaging](server-experience-messaging.md)
 - [Server experience: scene](server-experience-scene.md)
 - [Server experience: UI](server-experience-ui.md)
+- [Server policy](server-policy.md)
 - [Session: items](session-items.md)
 - [Session: recipes](session-recipes.md)
 - [Settings](settings.md)

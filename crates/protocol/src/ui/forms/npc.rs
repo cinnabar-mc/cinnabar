@@ -6,15 +6,17 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{NpcDialogueActionType, RequestType};
-use bedrock_protocol_1_26_60::packets::{
+use bedrock_protocol_1_26_70::enums::{NpcDialogueActionType, RequestType};
+use bedrock_protocol_1_26_70::packets::{
     ModalFormRequest, NpcDialogue, NpcRequest, ServerSettingsRequest, ServerSettingsResponse,
 };
-use bedrock_protocol_1_26_60::types::ActorRuntimeID;
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::types::ActorRuntimeID;
+use bedrock_protocol_1_26_70::wire;
 use serde_json::Value;
 
-use super::{FormKind, FormRequestEvent, ServerFormModel, UnsupportedForm, normalize_form};
+use super::{
+    FormKind, FormRequestEvent, FormText, ServerFormModel, UnsupportedForm, normalize_form,
+};
 use crate::ui::{MAX_FORM_JSON_BYTES, MAX_UI_TEXT_BYTES, UiEvent, UiPacketError};
 
 /// The form id NPC dialogues occupy; server forms never answer to it.
@@ -28,16 +30,40 @@ pub struct NpcDialogueForm {
     /// Persistent ID from the dialogue; replies resolve its live actor.
     pub npc_unique_id: i64,
     pub scene_name: Arc<str>,
-    pub npc_name: Arc<str>,
-    pub dialogue: Arc<str>,
+    pub npc_name: FormText,
+    pub dialogue: FormText,
     pub buttons: Arc<[NpcButton]>,
     /// `false` for the server closing the dialogue.
     pub open: bool,
 }
 
+impl NpcDialogueForm {
+    /// Returns a copy whose display text is literal, resolved by `resolve`.
+    #[must_use]
+    pub fn resolved(&self, resolve: &dyn Fn(&FormText) -> String) -> Self {
+        let text = |text: &FormText| FormText::Literal(Arc::from(resolve(text)));
+        Self {
+            npc_unique_id: self.npc_unique_id,
+            scene_name: Arc::clone(&self.scene_name),
+            npc_name: text(&self.npc_name),
+            dialogue: text(&self.dialogue),
+            buttons: self
+                .buttons
+                .iter()
+                .map(|button| NpcButton {
+                    text: text(&button.text),
+                    is_url: button.is_url,
+                    action_index: button.action_index,
+                })
+                .collect(),
+            open: self.open,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpcButton {
-    pub text: Arc<str>,
+    pub text: FormText,
     /// Selects the URL label style rather than the command label style.
     pub is_url: bool,
     /// Index into the full action list, echoed back in the request.
@@ -67,28 +93,37 @@ pub(crate) fn normalize_npc_dialogue(packet: NpcDialogue) -> Result<UiEvent, UiP
     let dialogue = packet.dialogue.to_string_lossy();
     let npc_name = packet.npc_name.to_string_lossy();
     let scene_name = packet.scene_name.to_string_lossy();
-    let model = if [&dialogue, &npc_name, &scene_name]
-        .iter()
-        .any(|text| text.len() > MAX_UI_TEXT_BYTES)
-    {
+    let model = if scene_name.len() > MAX_UI_TEXT_BYTES {
         ServerFormModel::Unsupported(UnsupportedForm::Limit)
     } else {
-        match buttons(&action_json) {
-            Ok(buttons) => ServerFormModel::NpcDialogue(NpcDialogueForm {
-                npc_unique_id: packet.npc_id_raw_id.0 as i64,
-                scene_name: Arc::from(&*scene_name),
-                npc_name: Arc::from(&*npc_name),
-                dialogue: Arc::from(&*dialogue),
-                buttons: buttons.into(),
-                open,
-            }),
-            Err(reason) => ServerFormModel::Unsupported(reason),
+        match (
+            npc_text(&dialogue),
+            npc_text(&npc_name),
+            buttons(&action_json),
+        ) {
+            (Ok(dialogue), Ok(npc_name), Ok(buttons)) => {
+                ServerFormModel::NpcDialogue(NpcDialogueForm {
+                    npc_unique_id: packet.npc_id_raw_id.0 as i64,
+                    scene_name: Arc::from(&*scene_name),
+                    npc_name,
+                    dialogue,
+                    buttons: buttons.into(),
+                    open,
+                })
+            }
+            (Err(reason), _, _) | (_, Err(reason), _) | (_, _, Err(reason)) => {
+                ServerFormModel::Unsupported(reason)
+            }
         }
+    };
+    let title = match &model {
+        ServerFormModel::NpcDialogue(npc) => Some(Arc::from(npc.npc_name.as_ref())),
+        _ => None,
     };
     Ok(UiEvent::Form(FormRequestEvent {
         form_id: NPC_DIALOGUE_FORM_ID,
         kind: FormKind::NpcDialogue,
-        title: Some(Arc::from(&*npc_name)),
+        title,
         json: Arc::from(&*action_json),
         model,
     }))
@@ -102,6 +137,53 @@ pub struct NpcActorDialogue<'a> {
     pub name: Option<&'a str>,
     pub interact_text: Option<&'a str>,
     pub actions_json: Option<&'a str>,
+}
+
+/// How a dialogue places its NPC's portrait, from the `portrait_offsets` of the actor's synced
+/// `NPCData`: GUI units, degrees and a scale per axis.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NpcPortraitOffsets {
+    pub translate: [f32; 3],
+    pub rotate: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+impl Default for NpcPortraitOffsets {
+    fn default() -> Self {
+        Self {
+            translate: [0.0; 3],
+            rotate: [0.0; 3],
+            scale: [1.0; 3],
+        }
+    }
+}
+
+impl NpcPortraitOffsets {
+    /// Reads `npc_data`, keeping the default of anything absent or malformed as vanilla does.
+    #[must_use]
+    pub fn from_npc_data(npc_data: &str) -> Self {
+        let data: Value = serde_json::from_str(npc_data).unwrap_or_default();
+        let vector = |name: &str, default: [f32; 3]| -> [f32; 3] {
+            let value = &data["portrait_offsets"][name];
+            std::array::from_fn(|axis| {
+                let entry = match value {
+                    Value::Array(entries) => entries.get(axis),
+                    _ => value.get(["x", "y", "z"][axis]),
+                };
+                entry
+                    .and_then(Value::as_f64)
+                    .map(|number| number as f32)
+                    .filter(|number| number.is_finite())
+                    .unwrap_or(default[axis])
+            })
+        };
+        let default = Self::default();
+        Self {
+            translate: vector("translate", default.translate),
+            rotate: vector("rotate", default.rotate),
+            scale: vector("scale", default.scale),
+        }
+    }
 }
 
 impl FormRequestEvent {
@@ -118,14 +200,12 @@ impl FormRequestEvent {
             return;
         }
         let text = |value: Option<&str>| {
-            Arc::from(
-                value
-                    .filter(|text| text.len() <= MAX_UI_TEXT_BYTES)
-                    .unwrap_or(""),
-            )
+            value
+                .and_then(|text| npc_text(text).ok())
+                .unwrap_or_else(|| FormText::from(""))
         };
         npc.npc_name = text(actor.name);
-        self.title = Some(Arc::clone(&npc.npc_name));
+        self.title = Some(Arc::from(npc.npc_name.as_ref()));
         npc.dialogue = text(actor.interact_text);
         let json = actor
             .actions_json
@@ -137,6 +217,19 @@ impl FormRequestEvent {
         };
         npc.buttons = buttons.into();
         self.json = Arc::from(json);
+    }
+}
+
+/// Reads an NPC display string, which servers may send as rawtext JSON.
+fn npc_text(value: &str) -> Result<FormText, UnsupportedForm> {
+    if value.len() > MAX_UI_TEXT_BYTES {
+        return Err(UnsupportedForm::Limit);
+    }
+    match crate::raw_text::parse_npc_raw_text_envelope(value) {
+        Ok(Some(document)) => Ok(FormText::Raw(document)),
+        Ok(None) => Ok(FormText::from(value)),
+        Err(UiPacketError::InvalidRawText) => Ok(FormText::from("")),
+        Err(_) => Err(UnsupportedForm::Limit),
     }
 }
 
@@ -168,11 +261,8 @@ fn buttons(json: &str) -> Result<Vec<NpcButton>, UnsupportedForm> {
             .get("button_name")
             .and_then(Value::as_str)
             .unwrap_or("");
-        if text.len() > MAX_UI_TEXT_BYTES {
-            return Err(UnsupportedForm::Limit);
-        }
         buttons.push(NpcButton {
-            text: Arc::from(text),
+            text: npc_text(text)?,
             is_url: action.get("type").and_then(Value::as_u64) == Some(URL_ACTION_TYPE),
             action_index: index as u8,
         });
@@ -336,6 +426,40 @@ mod tests {
     }
 
     #[test]
+    fn portrait_offsets_read_the_synced_npc_data() {
+        let data = r#"{"picker_offsets":{"scale":[1.7,1.7,1.7],"translate":[0,20,0]},
+            "portrait_offsets":{"scale":[1.75,1.75,1.75],"translate":[-7,50,0]},
+            "skin_list":[{"variant":0}]}"#;
+        assert_eq!(
+            NpcPortraitOffsets::from_npc_data(data),
+            NpcPortraitOffsets {
+                translate: [-7.0, 50.0, 0.0],
+                rotate: [0.0; 3],
+                scale: [1.75; 3],
+            }
+        );
+    }
+
+    #[test]
+    fn partial_portrait_offsets_keep_their_defaults() {
+        let data = r#"{"portrait_offsets":{"translate":[3],"rotate":{"y":45},"scale":"big"}}"#;
+        assert_eq!(
+            NpcPortraitOffsets::from_npc_data(data),
+            NpcPortraitOffsets {
+                translate: [3.0, 0.0, 0.0],
+                rotate: [0.0, 45.0, 0.0],
+                scale: [1.0; 3],
+            }
+        );
+        for data in ["", "[]", "{", "{}"] {
+            assert_eq!(
+                NpcPortraitOffsets::from_npc_data(data),
+                NpcPortraitOffsets::default()
+            );
+        }
+    }
+
+    #[test]
     fn button_mode_actions_keep_their_action_indexes() {
         let json = r#"[{"button_name":"Shop","mode":0},{"button_name":"","mode":1},{"button_name":"Quest"}]"#;
         let parsed = buttons(json).unwrap();
@@ -344,5 +468,93 @@ mod tests {
         assert_eq!(parsed[1].action_index, 2);
         assert!(buttons("").unwrap().is_empty());
         assert_eq!(buttons("{}"), Err(UnsupportedForm::Controls));
+    }
+
+    #[test]
+    fn rawtext_dialogue_fields_become_documents() {
+        // Servers send rawtext JSON inside the string fields; the trailing newline
+        // is part of the wire string and must not leak into the display text.
+        let form = opened(NpcDialogue {
+            scene_name: "hl_sgd:scene_addon_book_home".into(),
+            npc_name:
+                "{\"rawtext\":[{\"translate\":\"hl_sgd.dialogue.addon_book.scene.home.title\"}]}\n"
+                    .into(),
+            dialogue: concat!(
+                r#"{"rawtext":[{"translate":"hl_sgd.dialogue.addon_book.scene.home.body.p1"},"#,
+                r#"{"text":"\n\n"},"#,
+                r#"{"translate":"hl_sgd.dialogue.addon_book.scene.home.body.p2"}]}"#
+            )
+            .into(),
+            action_json: serde_json::json!([{
+                "button_name": "{\"rawtext\":[{\"translate\":\"hl_sgd.dialogue.addon_book.action.games\"}]}\n",
+                "mode": 0,
+            }])
+            .to_string()
+            .into(),
+            ..NpcDialogue::default()
+        });
+        let npc = npc(&form);
+        assert!(matches!(npc.npc_name, FormText::Raw(_)));
+        assert!(matches!(npc.dialogue, FormText::Raw(_)));
+        assert!(matches!(npc.buttons[0].text, FormText::Raw(_)));
+        assert_eq!(npc.dialogue.as_ref(), "\n\n");
+        assert_eq!(npc.buttons[0].text.as_ref(), "");
+    }
+
+    #[test]
+    fn plain_dialogue_fields_stay_literal() {
+        let form = opened(NpcDialogue {
+            npc_name: "Guide".into(),
+            dialogue: "Welcome!".into(),
+            ..NpcDialogue::default()
+        });
+        let npc = npc(&form);
+        assert_eq!(npc.npc_name, FormText::from("Guide"));
+        assert_eq!(npc.dialogue, FormText::from("Welcome!"));
+    }
+
+    #[test]
+    fn actor_dialogue_rawtext_becomes_documents() {
+        let mut form = opened(NpcDialogue::default());
+        form.use_npc_actor_dialogue(NpcActorDialogue {
+            name: Some("{\"rawtext\":[{\"translate\":\"npc.name\"}]}"),
+            interact_text: Some("{\"rawtext\":[{\"text\":\"Hello \"},{\"selector\":\"@s\"}]}"),
+            actions_json: Some(
+                r#"[{"button_name":"{\"rawtext\":[{\"translate\":\"npc.action\"}]}","mode":0}]"#,
+            ),
+        });
+        let npc = npc(&form);
+        assert!(matches!(npc.npc_name, FormText::Raw(_)));
+        assert!(matches!(npc.dialogue, FormText::Raw(_)));
+        assert!(matches!(npc.buttons[0].text, FormText::Raw(_)));
+    }
+
+    #[test]
+    fn malformed_rawtext_dialogue_fields_display_nothing() {
+        let form = opened(NpcDialogue {
+            dialogue: r#"{"rawtext":[{"translate":1}]}"#.into(),
+            ..NpcDialogue::default()
+        });
+        let npc = npc(&form);
+        assert_eq!(npc.dialogue, FormText::from(""));
+    }
+
+    #[test]
+    fn rawtext_beyond_the_form_component_budget_keeps_the_dialogue() {
+        // The 16 KiB field bound, not the form component budget, limits NPC text.
+        let parts = (0..400)
+            .map(|_| serde_json::json!({"text":"a"}))
+            .collect::<Vec<_>>();
+        let dialogue = serde_json::json!({"rawtext": parts}).to_string();
+        assert!(dialogue.len() < MAX_UI_TEXT_BYTES);
+        let form = opened(NpcDialogue {
+            dialogue: dialogue.into(),
+            ..NpcDialogue::default()
+        });
+        let npc = npc(&form);
+        let FormText::Raw(document) = &npc.dialogue else {
+            panic!("expected a rawtext document");
+        };
+        assert_eq!(document.literal_text(), "a".repeat(400));
     }
 }

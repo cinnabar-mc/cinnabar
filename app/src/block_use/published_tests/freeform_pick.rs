@@ -65,3 +65,40 @@ fn the_pick_reaches_a_finger_after_the_settle_frames() {
     assert!(actor(pick_after(beside, RAY_SETTLE_FRAMES - 1)));
     assert!(!actor(pick_after(beside, RAY_SETTLE_FRAMES)));
 }
+
+/// The server receives the aim. A camera drawn along another look than the one it aims along must
+/// not change it.
+#[test]
+fn a_finger_aims_along_the_aimed_look_and_not_the_drawn_one() {
+    use bevy::{ecs::system::RunSystemOnce, math::Quat, prelude::Single};
+    use client_presentation::camera::PlacedCamera;
+
+    let direction = |drawn: Quat| {
+        let (mut world, _captured) = attack_hit_position_tests::unpublished_attack_fixture(7.5);
+        world.spawn((
+            client_presentation::camera::FlyCamera::default(),
+            Transform::default(),
+            Projection::Perspective(PerspectiveProjection::default()),
+        ));
+        world
+            .run_system_once(move |mut camera: Single<PlacedCamera>| {
+                let aimed = Transform::from_rotation(Quat::from_rotation_y(0.7));
+                camera.place(aimed, aimed.translation.as_dvec3(), drawn);
+            })
+            .unwrap();
+        world.insert_resource(FreeformPickPoint(Some([0.3, 0.6])));
+        world.run_system_cached(publish).unwrap();
+        world
+            .resource::<InteractionOriginSnapshot>()
+            .outbound_ray()
+            .unwrap()
+            .direction()
+            .to_array()
+            .map(f32::to_bits)
+    };
+    let aimed = Quat::from_rotation_y(0.7);
+    assert_eq!(
+        direction(aimed),
+        direction(Quat::from_rotation_y(0.002) * aimed)
+    );
+}

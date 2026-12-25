@@ -4,10 +4,8 @@ use std::{collections::VecDeque, time::Duration};
 
 #[cfg(test)]
 use protocol::PlayerInputMode;
-use protocol::{PlayerAuthInputSnapshot, PlayerInputFlags};
+use protocol::{PhysicsSendIdentity, PlayerAuthInputSnapshot, PlayerInputFlags};
 
-mod anchor_probe;
-mod anchor_probe_evidence;
 mod authority;
 mod boosts;
 pub mod bootstrap;
@@ -15,6 +13,7 @@ mod collision_registries;
 pub mod control_modes;
 mod control_trace;
 pub mod coordination;
+mod correction_plan;
 mod correction_shape;
 mod diagnostics;
 pub mod diagnostics_config;
@@ -40,7 +39,6 @@ mod state;
 mod teleport_ack;
 pub mod trace;
 pub mod vehicle;
-pub use authority::PhysicsSendIdentity;
 pub use authority::{PhysicsAuthorityFault, PhysicsAuthorityFaultRecord, PhysicsAuthorityGate};
 pub use collision_registries::{PhysicsCollisionRegistries, PhysicsCollisionRegistryError};
 pub use control_trace::{trace_local_attributes, trace_server_control};
@@ -50,8 +48,9 @@ pub use correction_shape::{
     PhysicsAnchor, reconcile_candidate_physics_correction, reconcile_physics_anchor,
 };
 pub use correction_shape::{
-    reconcile_committed_correction, reconcile_move_player_teleport,
-    reconcile_prediction_correction, reconcile_timeline_rewind,
+    reconcile_committed_correction, reconcile_move_player_reset, reconcile_move_player_teleport,
+    reconcile_prediction_correction, reconcile_timeline_rewind, reconcile_vehicle_correction,
+    settle_current_correction,
 };
 pub use diagnostics::{
     CorrectionContext, CorrectionContextLine, CorrectionContextLog, CorrectionKind,
@@ -70,16 +69,16 @@ pub use outbox::OUTBOX_CAPACITY;
 #[cfg(any(test, feature = "test-support"))]
 pub use outbox::flush_player_auth_inputs;
 pub use outbox::{
-    InteractionPacketGuard, InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
+    InteractionSample, MovementOutboxReconciliation, UnsentSampleView,
     flush_player_auth_inputs_guarded,
 };
 use physics::PhysicsCorrectionConfirmation;
 pub use physics::{
     LocalPhysicsController, LocalPhysicsFrame, MAX_LOCAL_PHYSICS_TICKS_PER_FRAME,
     MovementEffectSource, PhysicsCorrectionMode, PhysicsCorrectionOutcome, PhysicsMotionSample,
-    PhysicsMovementSample, PhysicsSampleContext, physics_movement_input,
+    PhysicsMovementSample, PhysicsSampleContext, physics_movement_input, player_pose_eye_drop,
 };
-pub use prediction_sync::send_movement_prediction_sync;
+pub use prediction_sync::{send_movement_prediction_sync, send_movement_prediction_sync_for_actor};
 use sim::WorldCollisionIdentity;
 pub use speed_authority::LocalMovementSpeedAuthority;
 pub use state::{PoseFlags, ProcessedMovementState};
@@ -108,6 +107,8 @@ struct QueuedPhysicsSample {
     sampled_at: Option<Duration>,
     session_generation: u64,
     snapshot: PlayerAuthInputSnapshot,
+    /// Live pitch and yaw of a tick without terrain, whose snapshot keeps the body's.
+    waiting_facing: Option<[f32; 2]>,
     displacement: [f32; 3],
     world_identity: WorldCollisionIdentity,
     evidence: PhysicsTickSampleEvidence,
@@ -130,6 +131,62 @@ struct PendingPhysicsSend {
     retry_after_cancellation: bool,
 }
 
+/// Completed samples from admission through socket handoff and sent history.
+#[derive(Debug, Clone)]
+struct SampleQueues {
+    outbox: VecDeque<QueuedPhysicsSample>,
+    pending_sends: VecDeque<PendingPhysicsSend>,
+    sent_history: VecDeque<SentPhysicsSample>,
+    tick_evidence: VecDeque<PhysicsTickEvidence>,
+}
+
+/// Dropped-tick and sent-packet totals for the session.
+#[derive(Debug, Clone)]
+struct PacketCounts {
+    dropped_tick_count: u64,
+    sent_free_camera_packet_count: u64,
+    sent_physics_packet_count: u64,
+}
+
+/// Authority generations and the publishers that announce them.
+#[derive(Debug, Clone)]
+struct AuthorityEpochs {
+    reanchor_epoch: PositionAuthorityGeneration,
+    /// Advances only when queued interactions are revoked; replayed corrections keep it.
+    interaction_epoch: PositionAuthorityGeneration,
+    epoch_publisher: watch::Sender<PositionAuthorityGeneration>,
+    mining_epoch_publisher: watch::Sender<u64>,
+}
+
+/// Teleport acknowledgements owed to the server and their diagnostics.
+#[derive(Debug, Clone)]
+struct TeleportAcks {
+    teleport_ack_enabled: bool,
+    pending_teleport_acks: VecDeque<teleport_ack::TeleportAckPending>,
+    teleport_acks_expired: u64,
+    replayed_corrections_observed: u64,
+    unmarked_move_players_observed: u64,
+}
+
+/// A held item release and the riptide launch it admitted.
+#[derive(Debug, Clone)]
+struct ReleaseFence {
+    held_release: Option<outbox::HeldRelease>,
+    /// A sent release keeps its launch until the following movement reaches the socket.
+    admitted_riptide: Option<physics::RiptideRequest>,
+    written_riptide_tick: Option<u64>,
+}
+
+/// Input the next snapshots report besides the completed sample.
+#[derive(Debug, Clone)]
+struct StagedInput {
+    next_tick_flags: PlayerInputFlags,
+    next_tick_rotation: Option<(f32, f32)>,
+    emote_ticks: u32,
+    /// The touch control mode's interaction model, reported while input is touch.
+    touch_interaction_model: protocol::PlayerInteractionModel,
+}
+
 /// Bounded retry FIFO for completed, fixed-tick physics samples.
 ///
 /// There is intentionally no render-frame interpolation/enqueue path here:
@@ -150,41 +207,21 @@ pub struct MovementTicker {
     next_tick: u64,
     previous_position: [f32; 3],
     previous_input: HeldInput,
-    outbox: VecDeque<QueuedPhysicsSample>,
-    pending_sends: VecDeque<PendingPhysicsSend>,
-    sent_history: VecDeque<SentPhysicsSample>,
-    tick_evidence: VecDeque<PhysicsTickEvidence>,
-    dropped_tick_count: u64,
-    sent_free_camera_packet_count: u64,
-    sent_physics_packet_count: u64,
+    queues: SampleQueues,
+    counts: PacketCounts,
     outbox_reconciliation: MovementOutboxReconciliation,
     remote_closed: bool,
     pending_fault: Option<PhysicsAuthorityFaultRecord>,
     next_admission_id: u64,
-    reanchor_epoch: PositionAuthorityGeneration,
-    /// Advances only when queued interactions are revoked; replayed corrections keep it.
-    interaction_epoch: PositionAuthorityGeneration,
+    epochs: AuthorityEpochs,
     terminal_drain: bool,
     pending_control_fence: bool,
-    teleport_ack_enabled: bool,
-    pending_teleport_ack: Option<teleport_ack::TeleportAckPending>,
-    teleport_acks_expired: u64,
-    replayed_corrections_observed: u64,
-    unmarked_move_players_observed: u64,
-    epoch_publisher: watch::Sender<PositionAuthorityGeneration>,
-    mining_epoch_publisher: watch::Sender<u64>,
+    teleport: TeleportAcks,
     revoked_mining: MiningRevocations,
-    held_release: Option<outbox::HeldRelease>,
-    /// A sent release keeps its launch until the following movement reaches the socket.
-    admitted_riptide: Option<physics::RiptideRequest>,
-    written_riptide_tick: Option<u64>,
-    next_tick_flags: PlayerInputFlags,
-    next_tick_rotation: Option<(f32, f32)>,
-    emote_ticks: u32,
+    release: ReleaseFence,
+    staged: StagedInput,
     /// Recent tick-end states, the single source of build actions' pre-tick state.
     tick_ends: outbox::TickEnds,
-    /// The touch control mode's interaction model, reported while input is touch.
-    touch_interaction_model: protocol::PlayerInteractionModel,
 }
 
 #[cfg(test)]
@@ -208,37 +245,49 @@ impl MovementTicker {
             next_tick: 0,
             previous_position: [0.0; 3],
             previous_input: HeldInput::default(),
-            outbox: VecDeque::with_capacity(OUTBOX_CAPACITY),
-            pending_sends: VecDeque::with_capacity(OUTBOX_CAPACITY),
-            sent_history: VecDeque::with_capacity(OUTBOX_CAPACITY),
-            tick_evidence: VecDeque::with_capacity(OUTBOX_CAPACITY),
-            dropped_tick_count: 0,
-            sent_free_camera_packet_count: 0,
-            sent_physics_packet_count: 0,
+            queues: SampleQueues {
+                outbox: VecDeque::with_capacity(OUTBOX_CAPACITY),
+                pending_sends: VecDeque::with_capacity(OUTBOX_CAPACITY),
+                sent_history: VecDeque::with_capacity(OUTBOX_CAPACITY),
+                tick_evidence: VecDeque::with_capacity(OUTBOX_CAPACITY),
+            },
+            counts: PacketCounts {
+                dropped_tick_count: 0,
+                sent_free_camera_packet_count: 0,
+                sent_physics_packet_count: 0,
+            },
             outbox_reconciliation: MovementOutboxReconciliation::NotAuthoritative,
             remote_closed: false,
             pending_fault: None,
             next_admission_id: 0,
-            reanchor_epoch: PositionAuthorityGeneration::default(),
-            interaction_epoch: PositionAuthorityGeneration::default(),
+            epochs: AuthorityEpochs {
+                reanchor_epoch: PositionAuthorityGeneration::default(),
+                interaction_epoch: PositionAuthorityGeneration::default(),
+                epoch_publisher,
+                mining_epoch_publisher,
+            },
             terminal_drain: false,
             pending_control_fence: false,
-            teleport_ack_enabled: teleport_ack::enabled_from_env(),
-            pending_teleport_ack: None,
-            teleport_acks_expired: 0,
-            replayed_corrections_observed: 0,
-            unmarked_move_players_observed: 0,
-            epoch_publisher,
-            mining_epoch_publisher,
+            teleport: TeleportAcks {
+                teleport_ack_enabled: teleport_ack::enabled_from_env(),
+                pending_teleport_acks: VecDeque::new(),
+                teleport_acks_expired: 0,
+                replayed_corrections_observed: 0,
+                unmarked_move_players_observed: 0,
+            },
             revoked_mining: MiningRevocations::default(),
-            held_release: None,
-            admitted_riptide: None,
-            written_riptide_tick: None,
-            next_tick_flags: PlayerInputFlags::NONE,
-            next_tick_rotation: None,
-            emote_ticks: 0,
+            release: ReleaseFence {
+                held_release: None,
+                admitted_riptide: None,
+                written_riptide_tick: None,
+            },
+            staged: StagedInput {
+                next_tick_flags: PlayerInputFlags::NONE,
+                next_tick_rotation: None,
+                emote_ticks: 0,
+                touch_interaction_model: protocol::PlayerInteractionModel::default(),
+            },
             tick_ends: outbox::TickEnds::default(),
-            touch_interaction_model: protocol::PlayerInteractionModel::default(),
         }
     }
 
@@ -250,47 +299,47 @@ impl MovementTicker {
         initial_position: [f32; 3],
     ) {
         self.position_authority_changed();
-        self.held_release = None;
-        self.admitted_riptide = None;
-        self.written_riptide_tick = None;
+        self.release.held_release = None;
+        self.release.admitted_riptide = None;
+        self.release.written_riptide_tick = None;
         self.session_active = true;
         self.session_generation = session_generation;
         self.next_tick = initial_server_tick.saturating_add(1);
         self.previous_position = initial_position;
         self.previous_input = HeldInput::default();
-        self.outbox.clear();
-        self.pending_sends.clear();
+        self.queues.outbox.clear();
+        self.queues.pending_sends.clear();
         self.revoked_mining = MiningRevocations::default();
-        self.sent_history.clear();
-        self.tick_evidence.clear();
-        self.dropped_tick_count = 0;
-        self.sent_free_camera_packet_count = 0;
-        self.sent_physics_packet_count = 0;
+        self.queues.sent_history.clear();
+        self.queues.tick_evidence.clear();
+        self.counts.dropped_tick_count = 0;
+        self.counts.sent_free_camera_packet_count = 0;
+        self.counts.sent_physics_packet_count = 0;
         self.outbox_reconciliation = MovementOutboxReconciliation::NotAuthoritative;
         self.remote_closed = false;
         self.pending_fault = None;
         self.next_admission_id = 0;
         self.terminal_drain = false;
         self.pending_control_fence = false;
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
         self.stop_emote();
         self.anchor_tick_end(initial_position);
     }
 
     pub fn deactivate(&mut self) {
         self.position_authority_changed();
-        self.held_release = None;
-        self.admitted_riptide = None;
-        self.written_riptide_tick = None;
+        self.release.held_release = None;
+        self.release.admitted_riptide = None;
+        self.release.written_riptide_tick = None;
         self.session_active = false;
-        self.outbox.clear();
-        self.pending_sends.clear();
-        self.sent_history.clear();
+        self.queues.outbox.clear();
+        self.queues.pending_sends.clear();
+        self.queues.sent_history.clear();
         self.outbox_reconciliation = MovementOutboxReconciliation::NotAuthoritative;
         self.previous_input = HeldInput::default();
         self.terminal_drain = false;
         self.pending_control_fence = false;
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
         self.stop_emote();
         self.tick_ends.clear();
     }
@@ -325,8 +374,8 @@ impl MovementTicker {
         self.position_authority_changed();
         self.source = source;
         self.previous_input = HeldInput::default();
-        self.outbox.clear();
-        self.sent_history.clear();
+        self.queues.outbox.clear();
+        self.queues.sent_history.clear();
         self.outbox_reconciliation = match source {
             MovementSource::Physics => MovementOutboxReconciliation::Drained,
             MovementSource::FreeCamera => MovementOutboxReconciliation::NotAuthoritative,
@@ -347,8 +396,8 @@ impl MovementTicker {
         self.next_tick = tick.saturating_add(1);
         self.previous_position = position;
         self.previous_input = HeldInput::default();
-        self.outbox.clear();
-        self.sent_history.clear();
+        self.queues.outbox.clear();
+        self.queues.sent_history.clear();
         self.anchor_tick_end(position);
     }
 
@@ -395,6 +444,9 @@ impl MovementTicker {
             || !completed.camera_orientation.into_iter().all(f32::is_finite)
             || ![completed.pitch, completed.yaw, completed.head_yaw]
                 .into_iter()
+                .chain(completed.live_facing())
+                .chain(completed.live_camera_orientation())
+                .chain(completed.live_analogue_move_vector())
                 .all(f32::is_finite)
         {
             let fault = PhysicsAuthorityFault::InvalidCompletedSample;
@@ -418,10 +470,11 @@ impl MovementTicker {
             jump_repeated: completed.jump_repeated,
             jump_released: snapshot.flags.bits() & PlayerInputFlags::JUMP_RELEASED_RAW.bits() != 0,
         };
-        self.outbox.push_back(QueuedPhysicsSample {
+        self.queues.outbox.push_back(QueuedPhysicsSample {
             sampled_at,
             session_generation: self.session_generation,
             snapshot,
+            waiting_facing: completed.input.terrain_wait.map(|wait| wait.facing),
             displacement: completed.movement,
             world_identity: completed.world_identity,
             evidence,
@@ -449,11 +502,11 @@ impl MovementTicker {
         self.position_authority_changed();
         self.source = MovementSource::FreeCamera;
         self.tick_ends.clear();
-        self.outbox.clear();
-        self.sent_history.clear();
+        self.queues.outbox.clear();
+        self.queues.sent_history.clear();
         self.outbox_reconciliation = MovementOutboxReconciliation::NotAuthoritative;
         self.previous_input = HeldInput::default();
-        self.pending_teleport_ack = None;
+        self.clear_pending_teleport_ack();
     }
 
     fn snapshot(&mut self, sample: &PhysicsMovementSample) -> PlayerAuthInputSnapshot {
@@ -462,17 +515,20 @@ impl MovementTicker {
         let wire = |vector: [f32; 2]| [if vector[0] == 0.0 { 0.0 } else { -vector[0] }, vector[1]];
         let move_vector = encoding::wire_move_vector(sample.move_vector);
         let analogue_move_vector = wire(sample.analogue_move_vector);
-        let raw_move_vector = if analogue_move_vector == [0.0; 2] {
+        let live_analogue = wire(sample.live_analogue_move_vector());
+        let raw_move_vector = if live_analogue == [0.0; 2] {
             wire(semantic_input::clamp_movement_vector(
                 sample.raw_move_vector,
             ))
         } else {
-            analogue_move_vector
+            live_analogue
         };
         let (pitch, yaw) = self
+            .staged
             .next_tick_rotation
             .take()
             .unwrap_or((sample.pitch, sample.yaw));
+        let interaction_model = self.staged.touch_interaction_model;
         let snapshot = PlayerAuthInputSnapshot {
             tick: self.next_tick,
             position: sample.position,
@@ -485,12 +541,13 @@ impl MovementTicker {
             yaw,
             head_yaw: sample.head_yaw,
             camera_orientation: sample.camera_orientation,
-            interact_rotation: interaction_rotation::from_facing(sample.pitch, sample.yaw),
+            interact_rotation: interaction_rotation::from_facing(sample.live_facing()),
             flags: input_flags(sample, self.previous_input)
+                | Self::block_breaking_delay_flag(interaction_model)
                 | self.take_next_tick_flags()
                 | self.advance_emote_input(),
             input_mode: sample.input_mode,
-            interaction_model: self.interaction_model(sample.input_mode),
+            interaction_model,
             vehicle: sample.processed.vehicle.map(|vehicle| vehicle.input()),
         };
         self.next_tick = self.next_tick.saturating_add(1);
@@ -518,11 +575,12 @@ impl MovementTicker {
 
     #[must_use]
     fn pop_pending(&mut self) -> Option<QueuedPhysicsSample> {
-        self.outbox.pop_front()
+        self.queues.outbox.pop_front()
     }
 
     fn sent_confirmation(&self, tick: u64) -> Option<PhysicsCorrectionConfirmation> {
-        self.sent_history
+        self.queues
+            .sent_history
             .iter()
             .rev()
             .find(|sample| {
@@ -539,7 +597,7 @@ impl MovementTicker {
             session_generation: SessionGeneration::new(sample.session_generation),
             tick: PhysicsTick::new(sample.snapshot.tick),
             admission_id: self.next_admission_id,
-            reanchor_epoch: self.reanchor_epoch,
+            reanchor_epoch: self.epochs.reanchor_epoch,
         }
     }
 
@@ -549,7 +607,7 @@ impl MovementTicker {
         sample: QueuedPhysicsSample,
         context: PhysicsTickEvidenceContext,
     ) {
-        debug_assert!(self.pending_sends.len() < OUTBOX_CAPACITY);
+        debug_assert!(self.queues.pending_sends.len() < OUTBOX_CAPACITY);
         self.next_admission_id = self.next_admission_id.saturating_add(1);
         let staged = sample.evidence;
         let evidence = PhysicsTickEvidence {
@@ -566,7 +624,7 @@ impl MovementTicker {
             jump_released: staged.jump_released,
             context,
         };
-        self.pending_sends.push_back(PendingPhysicsSend {
+        self.queues.pending_sends.push_back(PendingPhysicsSend {
             identity,
             sample,
             evidence,
@@ -579,12 +637,14 @@ impl MovementTicker {
         identity: PhysicsSendIdentity,
     ) -> Result<QueuedPhysicsSample, PhysicsAuthorityFault> {
         let pending = self
+            .queues
             .pending_sends
             .pop_back()
             .filter(|pending| pending.identity == identity)
             .ok_or(PhysicsAuthorityFault::PendingTickMismatch {
                 expected: identity.tick.get(),
                 actual: self
+                    .queues
                     .pending_sends
                     .back()
                     .map_or(0, |pending| pending.identity.tick.get()),
@@ -599,6 +659,7 @@ impl MovementTicker {
         definitely_unsent: bool,
     ) -> bool {
         if self
+            .queues
             .pending_sends
             .front()
             .is_none_or(|pending| pending.identity != identity)
@@ -606,13 +667,14 @@ impl MovementTicker {
             return false;
         }
         if !definitely_unsent {
-            self.pending_sends.pop_front();
+            self.queues.pending_sends.pop_front();
             self.fail_physics_authority(&PhysicsAuthorityFault::IndeterminatePhysicsSend {
                 tick: identity.tick.get(),
             });
             return true;
         }
         let pending = self
+            .queues
             .pending_sends
             .pop_front()
             .expect("matching pending socket cancellation was checked");
@@ -638,8 +700,8 @@ impl MovementTicker {
         self.next_tick = self.next_tick.max(tick.saturating_add(1));
         self.previous_position = position;
         self.previous_input = HeldInput::default();
-        self.outbox.clear();
-        self.sent_history.clear();
+        self.queues.outbox.clear();
+        self.queues.sent_history.clear();
         self.anchor_tick_end(position);
         self.refresh_outbox_reconciliation();
     }
@@ -669,17 +731,18 @@ impl MovementTicker {
     }
 
     fn has_unresolved_position_authority_change(&self) -> bool {
-        self.pending_sends
+        self.queues
+            .pending_sends
             .iter()
-            .any(|pending| pending.identity.reanchor_epoch != self.reanchor_epoch)
+            .any(|pending| pending.identity.reanchor_epoch != self.epochs.reanchor_epoch)
     }
 
     fn refresh_outbox_reconciliation(&mut self) {
         if !self.physics_is_authorized() {
             self.outbox_reconciliation = MovementOutboxReconciliation::NotAuthoritative;
-        } else if !self.outbox.is_empty() {
+        } else if !self.queues.outbox.is_empty() {
             self.outbox_reconciliation = MovementOutboxReconciliation::BudgetDeferred;
-        } else if !self.pending_sends.is_empty() {
+        } else if !self.queues.pending_sends.is_empty() {
             self.outbox_reconciliation = MovementOutboxReconciliation::SocketPending;
         } else {
             self.outbox_reconciliation = MovementOutboxReconciliation::Drained;
@@ -687,10 +750,10 @@ impl MovementTicker {
     }
 
     fn retry_front(&mut self, sample: QueuedPhysicsSample) -> Result<(), Box<QueuedPhysicsSample>> {
-        if !self.physics_is_authorized() || self.outbox.len() == OUTBOX_CAPACITY {
+        if !self.physics_is_authorized() || self.queues.outbox.len() == OUTBOX_CAPACITY {
             return Err(Box::new(sample));
         }
-        self.outbox.push_front(sample);
+        self.queues.outbox.push_front(sample);
         Ok(())
     }
 
@@ -702,11 +765,12 @@ impl MovementTicker {
             return Err(Box::new(sample));
         }
         let insertion = self
+            .queues
             .outbox
             .iter()
             .position(|queued| queued.snapshot.tick > sample.snapshot.tick)
-            .unwrap_or(self.outbox.len());
-        self.outbox.insert(insertion, sample);
+            .unwrap_or(self.queues.outbox.len());
+        self.queues.outbox.insert(insertion, sample);
         Ok(())
     }
 
@@ -714,34 +778,41 @@ impl MovementTicker {
     #[cfg(test)]
     #[allow(dead_code)]
     fn peek_pending(&self) -> Option<&QueuedPhysicsSample> {
-        self.outbox.front()
+        self.queues.outbox.front()
     }
 
     #[must_use]
     #[cfg(any(test, feature = "test-support"))]
     pub fn pending_snapshots(&self) -> Vec<PlayerAuthInputSnapshot> {
-        self.outbox.iter().map(|sample| sample.snapshot).collect()
+        self.queues
+            .outbox
+            .iter()
+            .map(|sample| sample.snapshot)
+            .collect()
     }
 
     #[must_use]
     #[cfg(test)]
     fn pending_samples(&self) -> Vec<QueuedPhysicsSample> {
-        self.outbox.iter().cloned().collect()
+        self.queues.outbox.iter().cloned().collect()
     }
 
     #[must_use]
     pub fn pending_count(&self) -> usize {
-        self.outbox.len().saturating_add(self.pending_sends.len())
+        self.queues
+            .outbox
+            .len()
+            .saturating_add(self.queues.pending_sends.len())
     }
 
     /// Whether completed inputs still await admission to the network FIFO.
     pub fn has_unsent_inputs(&self) -> bool {
-        !self.outbox.is_empty()
+        !self.queues.outbox.is_empty()
     }
 
     #[must_use]
     pub fn take_tick_evidence(&mut self) -> Vec<PhysicsTickEvidence> {
-        self.tick_evidence.drain(..).collect()
+        self.queues.tick_evidence.drain(..).collect()
     }
 
     #[must_use]
@@ -756,17 +827,17 @@ impl MovementTicker {
 
     #[must_use]
     pub const fn dropped_tick_count(&self) -> u64 {
-        self.dropped_tick_count
+        self.counts.dropped_tick_count
     }
 
     #[must_use]
     pub const fn sent_free_camera_packet_count(&self) -> u64 {
-        self.sent_free_camera_packet_count
+        self.counts.sent_free_camera_packet_count
     }
 
     #[must_use]
     pub const fn sent_physics_packet_count(&self) -> u64 {
-        self.sent_physics_packet_count
+        self.counts.sent_physics_packet_count
     }
 
     #[must_use]
@@ -809,151 +880,11 @@ impl MovementTicker {
 
     #[cfg(any(test, feature = "test-support"))]
     pub const fn reanchor_epoch(&self) -> PositionAuthorityGeneration {
-        self.reanchor_epoch
+        self.epochs.reanchor_epoch
     }
 
     pub fn record_physics_fault(&mut self, fault: PhysicsAuthorityFault) {
         self.fail_physics_authority(&fault);
-    }
-
-    fn apply_correction_plan(
-        &mut self,
-        plan: &physics::PhysicsCorrectionPlan,
-    ) -> Result<(), PhysicsAuthorityFault> {
-        if !self.physics_is_authorized() {
-            return Err(PhysicsAuthorityFault::Unauthorized);
-        }
-        match plan.outcome {
-            PhysicsCorrectionOutcome::Snapped { .. } => {
-                self.correction_authority_changed(true);
-                self.next_tick = plan.final_tick.saturating_add(1);
-                self.previous_position = plan.final_position;
-                self.outbox.clear();
-                self.sent_history.clear();
-                self.anchor_tick_end(plan.final_position);
-                Ok(())
-            }
-            PhysicsCorrectionOutcome::Replayed { .. } => {
-                let expected_next = plan.final_tick.saturating_add(1);
-                if self.next_tick != expected_next {
-                    return Err(PhysicsAuthorityFault::PendingTickMismatch {
-                        expected: expected_next,
-                        actual: self.next_tick,
-                    });
-                }
-                for pair in plan.replayed_samples.windows(2) {
-                    let expected = pair[0].tick.saturating_add(1);
-                    if pair[1].tick != expected {
-                        return Err(PhysicsAuthorityFault::PendingTickMismatch {
-                            expected,
-                            actual: pair[1].tick,
-                        });
-                    }
-                }
-
-                let mut previous_input = plan.anchor_input;
-                let rebuilt: Vec<_> = plan
-                    .replayed_samples
-                    .iter()
-                    .map(|sample| {
-                        let flags = input_flags(sample, previous_input);
-                        previous_input = HeldInput::from(sample);
-                        (sample, flags)
-                    })
-                    .collect();
-                let replay_sample = |pending: &mut QueuedPhysicsSample| {
-                    if pending.session_generation != self.session_generation {
-                        return Err(PhysicsAuthorityFault::PendingSessionMismatch {
-                            expected: self.session_generation,
-                            actual: pending.session_generation,
-                        });
-                    }
-                    let tick = pending.snapshot.tick;
-                    if tick <= plan.corrected_tick {
-                        return Ok(None);
-                    }
-                    let Some((replayed, flags)) =
-                        rebuilt.iter().find(|(sample, _)| sample.tick == tick)
-                    else {
-                        return Err(PhysicsAuthorityFault::PendingTickMismatch {
-                            expected: tick,
-                            actual: plan.final_tick,
-                        });
-                    };
-                    if pending.world_identity != replayed.world_identity {
-                        return Err(PhysicsAuthorityFault::PendingWorldIdentityMismatch { tick });
-                    }
-                    pending.snapshot.position = replayed.position;
-                    if let Some(mining) = pending.mining.as_mut() {
-                        mining.replay_at(replayed.position);
-                    }
-                    pending.snapshot.delta = replayed.velocity;
-                    pending.displacement = replayed.movement;
-                    pending.snapshot.move_vector = encoding::wire_move_vector(replayed.move_vector);
-                    // Tick-bound actions survive; all movement flags come from replay.
-                    pending.snapshot.flags = [
-                        PlayerInputFlags::HANDLED_TELEPORT,
-                        PlayerInputFlags::MISSED_SWING,
-                        PlayerInputFlags::START_USING_ITEM,
-                        PlayerInputFlags::EMOTING,
-                    ]
-                    .into_iter()
-                    .fold(*flags, |flags, bit| {
-                        flags.with_mask(bit, pending.snapshot.flags.bits() & bit.bits() != 0)
-                    });
-                    pending.evidence.network_position = replayed.position;
-                    Ok(Some(()))
-                };
-
-                // Ticks at or before the corrected one leave the outbox and a cancelled send
-                // of one is not retried, so their block actions could never reach the server.
-                let drops_interactions = self
-                    .outbox
-                    .iter()
-                    .any(|pending| pending.snapshot.tick <= plan.corrected_tick)
-                    || self.pending_sends.iter().any(|pending| {
-                        pending.sample.snapshot.tick <= plan.corrected_tick
-                            && pending.sample.mining.is_some()
-                    });
-                let mut revoked = Vec::new();
-                let mut replacement = VecDeque::with_capacity(self.outbox.len());
-                for mut pending in self.outbox.drain(..) {
-                    if replay_sample(&mut pending)?.is_none() {
-                        revoked.extend(pending.mining.take());
-                        continue;
-                    }
-                    replacement.push_back(pending);
-                }
-                self.outbox = replacement;
-                for pending in &mut self.pending_sends {
-                    let _ = replay_sample(&mut pending.sample)?;
-                }
-
-                for mining in revoked {
-                    self.revoked_mining.record(mining, true);
-                }
-                self.correction_authority_changed(drops_interactions);
-                for pending in &mut self.pending_sends {
-                    pending.retry_after_cancellation =
-                        pending.sample.snapshot.tick > plan.corrected_tick;
-                }
-                self.previous_position = plan.final_position;
-                self.previous_input = previous_input;
-                // The corrected anchor and every replayed tick, queued or transport-owned.
-                let anchor = plan
-                    .corrected_sample
-                    .as_ref()
-                    .map(|sample| (sample, input_flags(sample, plan.anchor_input)));
-                for (sample, flags) in anchor
-                    .into_iter()
-                    .chain(rebuilt.iter().map(|(sample, flags)| (*sample, *flags)))
-                {
-                    self.tick_ends
-                        .record(UnsentSampleView::from_replayed(sample, flags));
-                }
-                Ok(())
-            }
-        }
     }
 }
 
@@ -961,13 +892,13 @@ impl MovementTicker {
 mod tests;
 
 #[cfg(test)]
-mod anchor_probe_context_tests;
-#[cfg(test)]
-mod anchor_probe_tests;
+mod contextual_placement_tests;
 #[cfg(test)]
 mod correction_tests;
 #[cfg(test)]
 mod effects_tests;
+#[cfg(test)]
+mod embedded_placement_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
@@ -990,7 +921,7 @@ pub use teleport_ack::TELEPORT_ACK_ADMITTED_TICK_BUDGET;
 mod frame;
 pub use frame::{
     LocomotionState, PhysicsFrameHold, PhysicsFrameInput, SeatedInteractions, frame_simulates_tick,
-    wire_head_yaw, wire_yaw,
+    wire_head_yaw,
 };
 
 #[cfg(test)]

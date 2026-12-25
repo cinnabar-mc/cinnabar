@@ -290,6 +290,54 @@ fn scalar_components_payload_is_not_admitted_as_empty_facts() {
     assert!(parse_components(&root).is_none());
 }
 
+#[test]
+fn a_repairable_component_is_reported_as_declared() {
+    let facts = |components: &[Vec<u8>]| {
+        parse_components(&compound("", &[compound("components", components)])).unwrap()
+    };
+    assert!(!facts(&[]).repairable_declared);
+    assert!(facts(&[compound("minecraft:repairable", &[])]).repairable_declared);
+}
+
+#[test]
+fn a_throwable_component_is_reported_as_declared() {
+    let facts = |components: &[Vec<u8>]| {
+        parse_components(&compound("", &[compound("components", components)])).unwrap()
+    };
+    assert!(!facts(&[]).throwable);
+    assert!(facts(&[compound("minecraft:throwable", &[])]).throwable);
+}
+
+/// The button component counts only while it takes the interact button, whatever text it has.
+#[test]
+fn an_interact_button_reports_its_text_only_when_it_takes_the_button() {
+    let text = |button: Vec<u8>| {
+        parse_components(&compound("", &[compound("components", &[button])]))
+            .unwrap()
+            .interact_text
+    };
+    let button = |entries: &[Vec<u8>]| compound("minecraft:interact_button", entries);
+    let takes = || byte("requires_interact", 1);
+    let label = |label| string("interact_text", label);
+    assert_eq!(text(button(&[takes(), label("Open")])), Some(true));
+    assert_eq!(text(button(&[takes(), label("")])), Some(false));
+    assert_eq!(
+        text(button(&[takes(), int("interact_text", 1)])),
+        Some(false)
+    );
+    assert_eq!(text(button(&[takes()])), Some(false));
+    assert_eq!(text(button(&[label("Open")])), None);
+    assert_eq!(
+        text(button(&[byte("requires_interact", 0), label("Open")])),
+        None
+    );
+    assert_eq!(
+        text(button(&[int("requires_interact", 1), label("Open")])),
+        None
+    );
+    assert_eq!(text(compound("minecraft:throwable", &[])), None);
+}
+
 // Dragonfly's custom-item layout: properties nested under item_properties.
 #[test]
 fn fuel_duration_distinguishes_zero_missing_and_malformed_data() {
@@ -352,6 +400,35 @@ fn wearable_protection_retains_zero_and_rejects_invalid_or_missing_values() {
     }
     let absent = compound("", &[compound("components", &[])]);
     assert!(!parse_components(&absent).unwrap().wearable_declared);
+}
+
+#[test]
+fn damage_component_keeps_only_whole_nonnegative_values() {
+    let damage = |entry: Vec<u8>| {
+        let payload = compound("", &[compound("components", &[entry])]);
+        parse_components(&payload).unwrap().damage
+    };
+    let value = |field: Vec<u8>| compound("minecraft:damage", &[field]);
+    assert_eq!(damage(value(int("value", 4))), Some(4));
+    assert_eq!(damage(int("minecraft:damage", 0)), Some(0));
+    assert_eq!(damage(value(float("value", 3.0))), Some(3));
+    assert_eq!(damage(value(float("value", 2.5))), None);
+    assert_eq!(damage(value(int("value", -1))), None);
+    assert_eq!(damage(value(string("value", "4"))), None);
+    assert_eq!(damage(compound("minecraft:damage", &[])), None);
+    assert_eq!(damage(int("unrelated", 4)), None);
+}
+
+#[test]
+fn damage_falls_back_to_item_properties_below_the_component() {
+    let damage = |entries: &[Vec<u8>]| {
+        let payload = compound("", &[compound("components", entries)]);
+        parse_components(&payload).unwrap().damage
+    };
+    let properties = compound("item_properties", &[int("damage", 6)]);
+    let component = compound("minecraft:damage", &[int("value", 4)]);
+    assert_eq!(damage(std::slice::from_ref(&properties)), Some(6));
+    assert_eq!(damage(&[properties, component]), Some(4));
 }
 
 #[test]
@@ -652,6 +729,43 @@ fn dynamic_storage_requires_both_component_objects() {
         )],
     );
     assert!(!parse_components(&payload).unwrap().storage_container);
+}
+
+#[test]
+fn storage_limits_are_read_from_their_components_or_stay_absent() {
+    let limits = |fields: &[Vec<u8>]| {
+        let payload = compound("", &[compound("components", fields)]);
+        let components = parse_components(&payload).unwrap();
+        (
+            components.storage_weight_limit,
+            components.storage_weight_modifier,
+            components.storage_viewable_slots,
+        )
+    };
+    assert_eq!(
+        limits(&[
+            compound(
+                "minecraft:storage_weight_limit",
+                &[int("max_weight_limit", 32)]
+            ),
+            compound(
+                "minecraft:storage_weight_modifier",
+                &[int("weight_in_storage_item", 4)]
+            ),
+            compound(
+                "minecraft:bundle_interaction",
+                &[int("num_viewable_slots", 12)]
+            ),
+        ]),
+        (Some(32), Some(4), Some(12))
+    );
+    assert_eq!(
+        limits(&[
+            compound("minecraft:storage_weight_limit", &[]),
+            compound("minecraft:bundle_interaction", &[]),
+        ]),
+        (None, None, None)
+    );
 }
 
 /// Encodes a string list field as registry component tags are sent.

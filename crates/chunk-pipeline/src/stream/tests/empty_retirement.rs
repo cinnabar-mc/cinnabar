@@ -5,7 +5,10 @@ fn empty_section(stream: &mut WorldStream, key: SubChunkKey, stored: bool) {
     if stored {
         stream
             .authority
-            .commit_sub_chunk(key, uniform_sub_chunk(stream.classifier.air_network_id()))
+            .commit_sub_chunk(
+                key,
+                uniform_sub_chunk(stream.mesh_inputs.classifier.air_network_id()),
+            )
             .unwrap();
         stream.sync_resident(key);
     } else {
@@ -55,8 +58,8 @@ fn receive_biomes_without_sections(stream: &mut WorldStream, column: ChunkKey, s
         let key = SubChunkKey::from_chunk(column, range.base_sub_chunk_y + offset as i32);
         assert!(stream.authority.terrain().biome_storage(key).is_some());
         assert!(stream.authority.terrain().sub_chunk(key).is_none());
-        assert!(!stream.resident.contains(&key));
-        assert!(!stream.known_air.contains(&key));
+        assert!(!stream.residency.resident.contains(&key));
+        assert!(!stream.residency.known_air.contains(&key));
     }
 }
 
@@ -80,9 +83,9 @@ fn biome_only_retirement_spends_no_publication_work() {
             if keep_survivor {
                 stream.record_known_air(survivor);
             }
-            assert!(stream.mesh_jobs.pending.is_empty());
-            assert!(stream.mesh_jobs.in_flight.is_empty());
-            assert!(stream.staged_mesh_completions.is_empty());
+            assert!(stream.mesh.mesh_jobs.pending.is_empty());
+            assert!(stream.mesh.mesh_jobs.in_flight.is_empty());
+            assert!(stream.mesh.staged_mesh_completions.is_empty());
             assert_eq!(stream.pending_mesh_change_count(), 0);
             assert_eq!(stream.stats.publication_stages.mesh_jobs_dispatched, 0);
             let config = PublicationServiceConfig::DEFAULT;
@@ -108,9 +111,9 @@ fn biome_only_retirement_spends_no_publication_work() {
             );
             assert_eq!(stream.stats.publication_stages.mesh_changes_queued, queued);
             assert!(stream.take_mesh_changes().is_empty());
-            assert!(stream.mesh_jobs.pending.is_empty());
-            assert!(stream.revisions.entries.is_empty());
-            assert_eq!(stream.resident.contains(&survivor), keep_survivor);
+            assert!(stream.mesh.mesh_jobs.pending.is_empty());
+            assert!(stream.mesh.revisions.entries.is_empty());
+            assert_eq!(stream.residency.resident.contains(&survivor), keep_survivor);
             for column in columns {
                 assert!(stream.authority.terrain().chunk(column).is_none());
                 assert!(!stream.requests.requested.contains_key(&column));
@@ -135,9 +138,9 @@ fn biome_only_retirement_preserves_neighbour_dependencies() {
 
     stream.evict_column(column);
 
-    assert!(stream.mesh_jobs.pending.contains_key(&neighbour));
-    assert_eq!(stream.mesh_jobs.pending.len(), 1);
-    assert!(stream.resident.contains(&neighbour));
+    assert!(stream.mesh.mesh_jobs.pending.contains_key(&neighbour));
+    assert_eq!(stream.mesh.mesh_jobs.pending.len(), 1);
+    assert!(stream.residency.resident.contains(&neighbour));
     assert!(
         stream
             .authority
@@ -168,13 +171,13 @@ fn biome_only_reentry_keeps_unfinished_geometry_withdrawal() {
             .unwrap();
         light_scheduler::install_current_light(&mut stream, key, 0, 0, false);
         let original = stream.mark_dirty_exact(key, Instant::now());
-        let since = stream.revisions.dirty(key).unwrap().since;
+        let since = stream.mesh.revisions.dirty(key).unwrap().since;
         let mut completion = None;
         let mut extracted_change = None;
         if phase != "pending" {
             assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 0), 1);
             test_time::eventually("geometry publication owner", || {
-                completion = stream.mesh_rx.try_recv().ok();
+                completion = stream.mesh.mesh_rx.try_recv().ok();
                 completion.is_some()
             });
             assert!(!completion.as_ref().unwrap().mesh.is_empty());
@@ -186,7 +189,7 @@ fn biome_only_reentry_keeps_unfinished_geometry_withdrawal() {
                 }
                 stream.accept_mesh_completion(completion.take().unwrap());
                 if phase == "staged" {
-                    assert_eq!(stream.staged_mesh_completions.len(), 1);
+                    assert_eq!(stream.mesh.staged_mesh_completions.len(), 1);
                 } else {
                     assert_eq!(stream.pending_mesh_change_count(), 1);
                 }
@@ -213,28 +216,29 @@ fn biome_only_reentry_keeps_unfinished_geometry_withdrawal() {
                 panic!("first geometry withdrawal");
             };
             stream.acknowledge_mesh_upload(key, generation, dirty_since, dirty_since);
-            assert!(stream.revisions.dirty(key).is_none());
-            assert!(!stream.applied_mesh_generations.contains_key(&key));
-            assert!(stream.mesh_jobs.in_flight.contains_key(&key));
+            assert!(stream.mesh.revisions.dirty(key).is_none());
+            assert_eq!(stream.mesh.sections.applied_generation(key), None);
+            assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&key));
         }
 
         stream.evict_column(key.chunk());
 
         let removal = stream
+            .mesh
             .revisions
             .dirty(key)
             .expect("old geometry still needs withdrawal");
         assert!(removal.revision > original);
         assert_eq!(
-            stream.mesh_jobs.pending.len(),
+            stream.mesh.mesh_jobs.pending.len(),
             1,
             "{phase}: metadata created unrelated withdrawals"
         );
         stream.acknowledge_mesh_upload(key, original, since, since);
-        assert!(stream.revisions.is_current(key, removal.revision));
+        assert!(stream.mesh.revisions.is_current(key, removal.revision));
         if let Some(completion) = completion {
             stream.accept_mesh_completion(completion);
-            assert!(stream.revisions.is_current(key, removal.revision));
+            assert!(stream.mesh.revisions.is_current(key, removal.revision));
         }
         let allowance = PublicationAllowance::new(PublicationServiceConfig::DEFAULT);
         allowance.begin_frame(2, 0, 0, 1, 1);
@@ -246,8 +250,8 @@ fn biome_only_reentry_keeps_unfinished_geometry_withdrawal() {
             matches!(&changes[0], WorldMeshChange::Remove { key: removed, generation, .. } if *removed == key && *generation == removal.revision)
         );
         assert_eq!(allowance.remaining_zero_byte_operations(), 0);
-        assert!(stream.staged_mesh_completions.is_empty());
-        assert!(stream.mesh_jobs.pending.is_empty());
+        assert!(stream.mesh.staged_mesh_completions.is_empty());
+        assert!(stream.mesh.mesh_jobs.pending.is_empty());
         drop(extracted_change);
     }
 }
@@ -271,7 +275,7 @@ fn settled_empty_column_retention_spends_no_removal_operations() {
                 empty_section(&mut stream, key, stored);
                 stream.mark_dirty_exact(key, now);
             }
-            stream.loaded_columns.insert(column);
+            stream.residency.loaded_columns.insert(column);
             let survivor = SubChunkKey::new(0, 20, 0, 0);
             if keep_survivor {
                 stream.record_known_air(survivor);
@@ -307,16 +311,15 @@ fn settled_empty_column_retention_spends_no_removal_operations() {
             );
             assert_eq!(stream.stats.publication_stages.mesh_changes_queued, queued);
             assert!(stream.take_mesh_changes().is_empty());
-            assert!(!stream.loaded_columns.contains(&column));
+            assert!(!stream.residency.loaded_columns.contains(&column));
             for key in keys {
-                assert!(!stream.resident.contains(&key));
-                assert!(!stream.known_air.contains(&key));
-                assert!(!stream.applied_mesh_generations.contains_key(&key));
-                assert!(!stream.withdrawn_meshes.contains(&key));
+                assert!(!stream.residency.resident.contains(&key));
+                assert!(!stream.residency.known_air.contains(&key));
+                assert!(!stream.mesh.sections.contains(key));
                 assert!(stream.authority.terrain().sub_chunk(key).is_none());
-                assert!(stream.revisions.dirty(key).is_none());
+                assert!(stream.mesh.revisions.dirty(key).is_none());
             }
-            assert_eq!(stream.resident.contains(&survivor), keep_survivor);
+            assert_eq!(stream.residency.resident.contains(&survivor), keep_survivor);
         }
     }
 }
@@ -358,13 +361,14 @@ fn eviction_preserves_unsettled_empty_removals() {
 
         stream.evict_column(key.chunk());
         let dirty = stream
+            .mesh
             .revisions
             .dirty(key)
             .expect("eviction still owes absence");
         if let Some((generation, since)) = previous {
             assert!(dirty.revision > generation);
             stream.acknowledge_mesh_upload(key, generation, since, now);
-            assert!(stream.revisions.is_current(key, dirty.revision));
+            assert!(stream.mesh.revisions.is_current(key, dirty.revision));
         }
         stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, 1);
 
@@ -390,7 +394,7 @@ fn empty_retirement_does_not_reuse_receipts_after_reentry() {
     let change = stream.pop_mesh_change().unwrap();
     acknowledge_removal(&mut stream, change);
     stream.evict_column(key.chunk());
-    assert!(stream.revisions.dirty(key).is_none());
+    assert!(stream.mesh.revisions.dirty(key).is_none());
 
     empty_section(&mut stream, key, false);
     let current = stream.mark_dirty_exact(key, now);
@@ -422,7 +426,7 @@ fn geometry_and_unacknowledged_air_conversion_still_publish_removals() {
         assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1), 1);
         let mut completed = false;
         test_time::eventually("geometry completion", || {
-            if let Ok(completion) = stream.mesh_rx.try_recv() {
+            if let Ok(completion) = stream.mesh.mesh_rx.try_recv() {
                 stream.accept_mesh_completion(completion);
                 completed = true;
             }
@@ -473,7 +477,7 @@ fn empty_retirement_keeps_removal_with_inflight_geometry() {
     assert_eq!(stream.dispatch_mesh_jobs_with_limits([8.0; 3], 1, 1), 1);
     let mut old_completion = None;
     test_time::eventually("retained geometry completion", || {
-        old_completion = stream.mesh_rx.try_recv().ok();
+        old_completion = stream.mesh.mesh_rx.try_recv().ok();
         old_completion.is_some()
     });
     empty_section(&mut stream, key, true);
@@ -481,16 +485,17 @@ fn empty_retirement_keeps_removal_with_inflight_geometry() {
     stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
     let change = stream.pop_mesh_change().unwrap();
     acknowledge_removal(&mut stream, change);
-    assert!(stream.mesh_jobs.in_flight.contains_key(&key));
+    assert!(stream.mesh.mesh_jobs.in_flight.contains_key(&key));
 
     stream.evict_column(key.chunk());
     let removal = stream
+        .mesh
         .revisions
         .dirty(key)
         .expect("inflight work needs removal");
     stream.accept_mesh_completion(old_completion.unwrap());
     assert!(stream.pop_mesh_change().is_none());
-    assert!(stream.revisions.is_current(key, removal.revision));
+    assert!(stream.mesh.revisions.is_current(key, removal.revision));
     stream.dispatch_mesh_jobs_with_limits([8.0; 3], 0, 1);
 
     assert!(matches!(
@@ -516,13 +521,13 @@ fn settled_empty_eviction_still_invalidates_surviving_neighbours() {
     stream.dispatch_mesh_jobs_with_limits([0.0; 3], 0, 1);
     let change = stream.pop_mesh_change().unwrap();
     acknowledge_removal(&mut stream, change);
-    assert!(stream.revisions.dirty(neighbour).is_none());
+    assert!(stream.mesh.revisions.dirty(neighbour).is_none());
 
     stream.evict_column(removed.chunk());
 
-    assert!(stream.revisions.dirty(removed).is_none());
-    assert!(stream.revisions.dirty(neighbour).is_some());
-    assert!(stream.resident.contains(&neighbour));
+    assert!(stream.mesh.revisions.dirty(removed).is_none());
+    assert!(stream.mesh.revisions.dirty(neighbour).is_some());
+    assert!(stream.residency.resident.contains(&neighbour));
     assert!(stream.authority.terrain().sub_chunk(removed).is_none());
 }
 

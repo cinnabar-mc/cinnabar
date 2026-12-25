@@ -15,7 +15,9 @@ mod liquid_tests;
 mod model_draw_bases;
 pub(in crate::chunk) mod model_validation;
 mod publication_removals;
+use super::arena::UploadView;
 use arena_writes::ArenaWrites;
+#[cfg(test)]
 pub(in crate::chunk) use lighting::packed_lighting_records;
 #[cfg(test)]
 pub(in crate::chunk) use model_draw_bases::absolutize_model_draw_refs;
@@ -120,15 +122,17 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         .map(|candidate| candidate.entity)
         .collect::<Vec<_>>();
     fairness.last_tint_identity = Some(active_tint_identity);
-    let camera_position = views
+    let view = views
         .iter()
         .next()
-        .map(|view| view.world_from_view.translation())
-        .unwrap_or(Vec3::ZERO);
+        .map_or(UploadView::from(Vec3::ZERO), |view| {
+            let camera = &view.world_from_view;
+            UploadView::new(camera.translation(), camera.forward().as_vec3())
+        });
     let selected = plan_gpu_chunk_updates(
         candidates,
         &arena.allocations,
-        camera_position,
+        view,
         active_tint_identity,
         &fairness,
     );
@@ -137,8 +141,10 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
         .is_some_and(|recovery| recovery.recovering);
 
     for entity in removed_instances.read() {
-        if let Some(coverage) = coverage.as_deref_mut() {
-            coverage.invalidate();
+        if let Some(coverage) = coverage.as_deref_mut()
+            && let Some(resident) = arena.allocations.get(&entity)
+        {
+            coverage.invalidate_column(resident.gpu.key.chunk());
         }
         arena.pending_removals.insert(entity);
         // Stop drawing immediately; GPU ranges retire behind their completion fence.
@@ -629,8 +635,12 @@ pub(in crate::chunk) fn prepare_gpu_chunks(
             metadata_index,
         };
         commands.entity(entity).insert(gpu.clone());
-        arena.tint_cache.queue_bake(entity);
+        arena.tint_cache.queue_bake(entity, &gpu.quad_range);
         if let Some(coverage) = coverage.as_deref_mut() {
+            // A reused entity may leave another column.
+            if let Some(old) = &old {
+                coverage.invalidate_column(old.gpu.key.chunk());
+            }
             coverage.publish_full(instance.key, instance.generation);
         }
         arena.transparent_liquids.record(entity, &gpu);

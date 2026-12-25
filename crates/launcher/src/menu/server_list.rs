@@ -41,6 +41,7 @@ pub enum ServerListAction {
 pub struct ServerListPreferences {
     order: [ServerGroup; 3],
     collapsed: [bool; 3],
+    pub(super) pinned_catalog: std::collections::BTreeSet<String>,
 }
 
 impl Default for ServerListPreferences {
@@ -48,6 +49,7 @@ impl Default for ServerListPreferences {
         Self {
             order: ServerGroup::ALL,
             collapsed: [false; 3],
+            pinned_catalog: Default::default(),
         }
     }
 }
@@ -63,6 +65,11 @@ impl ServerListPreferences {
         } else {
             ServerGroup::ALL
         }
+    }
+
+    /// Catalog pins follow the endpoint across catalog refreshes and section changes.
+    pub fn catalog_pinned(&self, address: &str) -> bool {
+        self.pinned_catalog.contains(address)
     }
 
     pub fn collapsed(&self, group: ServerGroup) -> bool {

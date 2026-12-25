@@ -148,7 +148,7 @@ impl MotionSampling {
                 }
             }
             for layer in assets.render_layers(rig) {
-                let layer_expressions = super::sampling::render_layer_expressions(assets, layer);
+                let layer_expressions = assets.render_data().layer_expressions(layer);
                 if layer_expressions
                     .gates
                     .iter()

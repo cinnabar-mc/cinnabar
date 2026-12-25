@@ -143,13 +143,11 @@ fn teleport_does_not_fabricate_a_second_raw_jump_press() {
     }
     super::reconcile_move_player_teleport(&mut ticker, &mut physics, anchor, 0, false, &world)
         .unwrap();
-    // Discard the elapsed frame that predates the teleport.
-    physics.advance_with_context(Duration::from_millis(50), input, context, &world);
     let frame = physics.advance_with_context(Duration::from_millis(50), input, context, &world);
     ticker
         .enqueue_completed_physics(frame.samples[0].clone())
         .unwrap();
-    let flags = ticker.pending_snapshots()[0].flags.bits();
+    let flags = ticker.pending_snapshots().last().unwrap().flags.bits();
     assert_ne!(
         flags & protocol::PlayerInputFlags::JUMP_CURRENT_RAW.bits(),
         0
@@ -183,12 +181,6 @@ fn teleport_preserves_jump_cooldown_until_the_next_allowed_takeoff() {
     super::reconcile_move_player_teleport(&mut ticker, &mut physics, anchor, 0, true, &world)
         .unwrap();
     assert_eq!(physics.state().unwrap().jump_delay, cooldown);
-    assert!(
-        physics
-            .advance(Duration::from_millis(50), input, &world)
-            .samples
-            .is_empty()
-    );
     for _ in 0..cooldown {
         let frame = physics.advance(Duration::from_millis(50), input, &world);
         assert_eq!(frame.samples.len(), 1);

@@ -13,10 +13,10 @@ const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
 /// Starts a browsable `ACTION_VIEW` intent; `Ok(false)` means no app accepted the link.
 pub(super) fn open_url(url: &str) -> jni::errors::Result<bool> {
     let context = ndk_context::android_context();
-    // The Android runtime owns the VM and the application context for the process lifetime.
+    // SAFETY: The Android runtime owns the VM and the application context for the process lifetime.
     let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast())? };
     let mut env = vm.attach_current_thread()?;
-    // android-activity publishes the Application here, not the hosting activity.
+    // SAFETY: android-activity publishes the live Application here, not the hosting activity.
     let application = unsafe { JObject::from_raw(context.context().cast()) };
     let result = start_view_intent(&mut env, &application, url);
     if result.is_err() && env.exception_check()? {
@@ -76,9 +76,10 @@ pub(super) fn pick_documents(
     max_bytes: Option<u64>,
 ) -> Result<Option<Vec<PathBuf>>, String> {
     let context = ndk_context::android_context();
-    // The Android runtime owns the VM and the application context for the process lifetime.
+    // SAFETY: The Android runtime owns the VM and the application context for the process lifetime.
     let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.map_err(|e| e.to_string())?;
     let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
+    // SAFETY: As above, the application context is a live global reference.
     let application = unsafe { JObject::from_raw(context.context().cast()) };
     // Java has no unsigned long; a negative limit means unlimited.
     let max_bytes = max_bytes.map_or(-1, |bytes| i64::try_from(bytes).unwrap_or(i64::MAX));

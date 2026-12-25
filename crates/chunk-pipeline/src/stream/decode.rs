@@ -9,7 +9,7 @@ impl WorldStream {
             .publication_stages
             .decode_jobs_completed
             .saturating_add(1);
-        self.in_flight_decode_jobs = self.in_flight_decode_jobs.saturating_sub(1);
+        self.decode.in_flight_decode_jobs = self.decode.in_flight_decode_jobs.saturating_sub(1);
         self.stats.observe_decode_queue_wait(completion.queue_wait);
         match self
             .order
@@ -20,7 +20,7 @@ impl WorldStream {
                 self.apply_prepared(event);
                 self.reapply_deferred_predictions();
                 self.order.announce_applied();
-                if !self.polling {
+                if !self.budget.polling {
                     self.apply_ready();
                 }
             }
@@ -58,7 +58,7 @@ impl WorldStream {
     /// Starts decode work queued by ingress now rather than at the next poll, so a fast decode
     /// can commit in the same frame's poll.
     pub fn dispatch_ingress_decode(&mut self) {
-        if !self.pending_decode.is_empty() {
+        if !self.decode.pending_decode.is_empty() {
             self.dispatch_decode_jobs();
         }
     }
@@ -67,22 +67,23 @@ impl WorldStream {
         #[cfg(feature = "tracy")]
         let _zone = tracing::info_span!("decode.dispatch").entered();
         let budget = DECODE_DISPATCH_BUDGET_PER_POLL
-            .min(MAX_IN_FLIGHT_DECODE_JOBS.saturating_sub(self.in_flight_decode_jobs));
+            .min(MAX_IN_FLIGHT_DECODE_JOBS.saturating_sub(self.decode.in_flight_decode_jobs));
         // Enqueueing is count-bounded; spent commit time must not idle the decode lane.
         for _ in 0..budget {
             if self.service_yield_requested() {
                 break;
             }
-            let Some(QueuedDecodeJob { queued_at, job }) = self.pending_decode.pop_front() else {
+            let Some(QueuedDecodeJob { queued_at, job }) = self.decode.pending_decode.pop_front()
+            else {
                 break;
             };
-            self.in_flight_decode_jobs += 1;
+            self.decode.in_flight_decode_jobs += 1;
             self.stats.publication_stages.decode_jobs_dispatched = self
                 .stats
                 .publication_stages
                 .decode_jobs_dispatched
                 .saturating_add(1);
-            let tx = self.decode_tx.clone();
+            let tx = self.decode.decode_tx.clone();
             workers::WORKERS.spawn(workers::Lane::Decode, move || {
                 #[cfg(feature = "tracy")]
                 let _zone = tracing::info_span!("decode.work").entered();

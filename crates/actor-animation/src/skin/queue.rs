@@ -1,17 +1,15 @@
 //! Nonblocking, session-owned preparation of immutable player appearances.
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+use hashbrown::HashMap;
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
 };
 
 use assets::RuntimeEntityAssets;
 use render_api::SkinGeometrySource;
 
-use super::preparation::{PreparedSkin, SkinPreparationCache as WorkerCache};
+use super::preparation::{Outcome, PreparedSkin, SkinPreparationCache as WorkerCache};
 
 /// A publication pass admits this many cold sources to the worker.
 pub(crate) const MAX_SKIN_PREPARATIONS_PER_PASS: usize = 8;
@@ -29,7 +27,6 @@ type CatalogKey = Option<Box<str>>;
 const MAX_SOURCES: usize = super::super::MAX_ANIMATED_ACTORS * 2;
 const SOURCE_BYTES: usize = protocol::MAX_PLAYER_LIST_SKIN_BYTES * 2;
 const MESH_BYTES: usize = render_model::MAX_ACTOR_CATALOG_VERTEX_BYTES * 2;
-type Outcome = (Option<Arc<PreparedSkin>>, bool);
 
 #[derive(Debug)]
 struct Entry {
@@ -380,7 +377,7 @@ impl SkinPreparationQueue {
             })
             .map_or(0, |prepared| prepared.mesh_bytes());
         if self.mesh_bytes.saturating_add(bytes) > self.mesh_budget {
-            entry.outcome = Some((None, true));
+            entry.outcome = Some((None, true, Arc::clone(&outcome.2)));
             return Some((source, outcome));
         }
         self.mesh_bytes += bytes;
@@ -410,10 +407,12 @@ impl SkinPreparationQueue {
     }
 }
 
-/// Model-free sources resolve purely by the catalog model their patch names.
+/// Model-free sources resolve purely by the catalog model their patch names, unless they also
+/// replace animations.
 fn catalog_key(source: &SkinGeometrySource) -> Option<CatalogKey> {
     (source.byte_len() <= MAX_CATALOG_SOURCE_BYTES
-        && super::preparation::uses_catalog_model(source))
+        && super::preparation::uses_catalog_model(source)
+        && assets::skin_animations(&source.resource_patch).is_empty())
     .then(|| assets::skin_geometry_name(&source.resource_patch).map(Into::into))
 }
 

@@ -17,7 +17,7 @@ fn fixed_labels() -> Vec<serde_json::Value> {
 }
 
 /// Installs an original inventory definition over the in-memory engine carrier.
-fn inventory_fixture(
+pub(super) fn inventory_fixture(
     definition: serde_json::Value,
 ) -> (UiPresentationRuntime, UiRuntime, player_state::PlayerState) {
     let mut player = player_state::PlayerState::new(1);
@@ -58,7 +58,7 @@ fn draw(
 }
 
 /// Builds exactly one frame, allowing tests to observe unfinished preparation.
-fn draw_frame(
+pub(super) fn draw_frame(
     presentation: &mut UiPresentationRuntime,
     runtime: &UiRuntime,
     player: &player_state::PlayerState,
@@ -284,7 +284,7 @@ fn late_inventory_contents_prepare_newly_visible_controls_before_first_open() {
                 "bindings":[
                     {"binding_type":"collection", "binding_collection_name":"hotbar_items",
                         "binding_name":"#hover_text", "binding_name_override":"#caption"},
-                    {"binding_type":"view", "source_property_name":"(#caption = '200')",
+                    {"binding_type":"view", "source_property_name":"(#caption = '§f200§r§r§r')",
                         "target_property_name":"#visible"}
                 ],
                 "controls":fixed_labels()
@@ -306,6 +306,10 @@ fn late_inventory_contents_prepare_newly_visible_controls_before_first_open() {
     runtime.toggle_inventory(&mut player, None);
     let expected = draw(&mut cold, &runtime, &player, 100);
     let opened = draw(&mut warm, &runtime, &player, 100);
+    assert!(
+        !opened.vertices.is_empty(),
+        "the named cell shows its labels"
+    );
     assert_eq!(opened.vertices, expected.vertices);
     let rebuilt = warm.engine_inventory_rebuilt() - prepared;
     assert!(
@@ -442,7 +446,7 @@ fn image_residency_keeps_prepared_inventory_measurements() {
     let (mut presentation, runtime, player) = inventory_fixture(definition);
     draw(&mut presentation, &runtime, &player, 0);
 
-    let width = ui_engine::pages::WHOLE_ART_PAGE + 1;
+    let width = render_model::UI_SERVER_IMAGE_SIDE + 1;
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(width, 2, image::Rgba([20, 40, 60, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)
@@ -645,7 +649,7 @@ fn inventory_preparation_finishes_while_frames_would_repeat() {
     let (mut presentation, mut runtime, mut player) = inventory_fixture(once_name_screen());
     populate(&mut runtime, &mut player);
     presentation.set_frame_reuse(FrameReuse::Skip);
-    let mut publish = |presentation: &mut UiPresentationRuntime, now: u64, unchanged: bool| {
+    let mut publish = |presentation: &mut UiPresentationRuntime, now: u64, changed| {
         let prepared = PendingUiPublication {
             inventory: runtime.capture_presentation_inventory(&player),
             preview: PreviewCapture {
@@ -660,15 +664,16 @@ fn inventory_preparation_finishes_while_frames_would_repeat() {
             physical_size: [320, 240],
             dpi_scale: DpiScale::new(1.0).unwrap(),
         };
-        render_prepared_ui(&player, &mut runtime, presentation, prepared, unchanged).unwrap()
+        render_prepared_ui(&player, &mut runtime, presentation, prepared, changed).unwrap()
     };
-    assert!(publish(&mut presentation, 0, false).is_some());
+    let changed = render_model::UiRebuildCause::UiRuntime.into();
+    assert!(publish(&mut presentation, 0, changed).is_some());
     let mut now = 0;
     test_time::eventually(
         "closed-inventory preparation under unchanged frames",
         || {
             now += 16;
-            publish(&mut presentation, now, true);
+            publish(&mut presentation, now, Default::default());
             !presentation.engine_inventory_preparation_pending()
         },
     );
@@ -729,6 +734,7 @@ fn closing_a_prepared_inventory_stops_requesting_the_open_screens_art() {
             resolve,
         );
         presentation
+            .hud
             .inventory_cache
             .as_ref()
             .unwrap()

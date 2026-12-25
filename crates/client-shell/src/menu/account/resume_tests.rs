@@ -40,18 +40,21 @@ fn save_prompt(cache: &Path) {
 }
 
 /// Polls the menu until the helper's resumed prompt is shown.
+#[track_caller]
 fn wait_for_saved_prompt(menu: &mut MenuRuntime) {
-    test_time::wait_until(Duration::from_secs(5), || {
+    test_time::eventually_within(Duration::from_secs(5), "the resumed prompt", || {
         menu.poll_catalog(true);
         matches!(menu.current_auth().as_ref(), AuthState::AwaitingCode { code, .. } if code == SAVED_CODE)
     });
 }
 
 fn browser_state(menu: &MenuRuntime) -> BrowserState {
-    menu.sign_in_browser.state(&AuthState::AwaitingCode {
-        uri: "https://example.invalid".into(),
-        code: SAVED_CODE.into(),
-    })
+    menu.account
+        .sign_in_browser
+        .state(&AuthState::AwaitingCode {
+            uri: "https://example.invalid".into(),
+            code: SAVED_CODE.into(),
+        })
 }
 
 /// After the phone ended the client mid sign-in, signing in again shows the saved code without
@@ -65,7 +68,7 @@ fn signing_in_again_resumes_the_saved_code_without_reopening_the_browser() {
     save_prompt(&cache);
     menu.poll_catalog(true);
     assert!(
-        menu.auth_process.is_none(),
+        menu.account.auth_process.is_none(),
         "a launch opened sign-in unasked"
     );
     assert!(!menu.view().sign_in_prompt_open());
@@ -99,10 +102,45 @@ fn add_account_resumes_the_saved_code() {
 
     menu.activate(MenuAction::AddAccount);
     wait_for_saved_prompt(&mut menu);
-    assert!(menu.feeds.account_adding);
-    assert_eq!(menu.dialog, Some(MenuDialog::Accounts));
+    assert!(menu.catalog.feeds.account_adding);
+    assert_eq!(menu.nav.dialog, Some(MenuDialog::Accounts));
     assert!(launcher::pending_sign_in::path(&pending).exists());
     assert_eq!(browser_state(&menu), BrowserState::Waiting);
+    let user_data = menu.layout.user_data_root.clone();
+    drop(menu);
+    fs::remove_dir_all(user_data).unwrap();
+}
+
+/// Signing in while a cancelled Add account is still cleaning up opens the prompt for the main
+/// account once the cancellation has finished.
+#[test]
+fn sign_in_requested_during_add_account_cancellation_starts_after_it_finishes() {
+    let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
+    install_resuming_helper(&mut menu);
+    menu.activate(MenuAction::AddAccount);
+    wait_for_saved_prompt(&mut menu);
+
+    menu.activate(MenuAction::DismissDialog);
+    menu.activate(MenuAction::StartSignIn);
+    assert_eq!(menu.current_auth().as_ref(), &AuthState::Checking);
+    test_time::eventually("the cancelled helper to stop", || {
+        menu.poll_catalog(true);
+        menu.account
+            .auth_process
+            .as_ref()
+            .is_some_and(AuthSupervisor::cleanup_complete)
+    });
+    menu.poll_catalog(true);
+    assert!(
+        menu.account.auth_restart_requested,
+        "sign-in started before the cancellation finished"
+    );
+
+    menu.account_operation_job()();
+    menu.poll_accounts();
+    assert!(!menu.catalog.feeds.account_adding);
+    wait_for_saved_prompt(&mut menu);
+    assert!(menu.view().sign_in_prompt_open());
     let user_data = menu.layout.user_data_root.clone();
     drop(menu);
     fs::remove_dir_all(user_data).unwrap();
@@ -112,14 +150,17 @@ fn add_account_resumes_the_saved_code() {
 #[test]
 fn a_resumed_sign_in_still_opens_a_fresh_code_or_a_later_xbox_signup_page() {
     let mut menu = MenuRuntime::new(true, 2, "Offline Player".into());
-    menu.sign_in_browser.skip_automatic_open(SAVED_CODE);
+    menu.account.sign_in_browser.skip_automatic_open(SAVED_CODE);
     let resumed = AuthState::AwaitingCode {
         uri: "https://example.invalid".into(),
         code: SAVED_CODE.into(),
     };
     menu.apply_control_auth(resumed.clone());
     menu.update_sign_in_browser(false);
-    assert_eq!(menu.sign_in_browser.state(&resumed), BrowserState::Waiting);
+    assert_eq!(
+        menu.account.sign_in_browser.state(&resumed),
+        BrowserState::Waiting
+    );
     // The saved code lapsed before the helper read it, so it got a fresh one.
     let fresh = AuthState::AwaitingCode {
         uri: "https://example.invalid".into(),
@@ -127,11 +168,17 @@ fn a_resumed_sign_in_still_opens_a_fresh_code_or_a_later_xbox_signup_page() {
     };
     menu.apply_control_auth(fresh.clone());
     menu.update_sign_in_browser(false);
-    assert_ne!(menu.sign_in_browser.state(&fresh), BrowserState::Waiting);
+    assert_ne!(
+        menu.account.sign_in_browser.state(&fresh),
+        BrowserState::Waiting
+    );
     let signup = AuthState::AwaitingXboxSignup {
         uri: "https://sisu.xboxlive.com/signup?signature=fixture".into(),
     };
     menu.apply_control_auth(signup.clone());
     menu.update_sign_in_browser(false);
-    assert_ne!(menu.sign_in_browser.state(&signup), BrowserState::Waiting);
+    assert_ne!(
+        menu.account.sign_in_browser.state(&signup),
+        BrowserState::Waiting
+    );
 }

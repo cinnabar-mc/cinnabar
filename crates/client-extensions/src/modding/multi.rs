@@ -69,7 +69,7 @@ struct SetEntry {
     component: Option<PathBuf>,
     #[serde(default)]
     package: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "mod_host::saved_grants")]
     grants: ModGrants,
 }
 
@@ -357,6 +357,13 @@ impl ModHosts {
     ) {
         for host in &mut self.hosts {
             host.set_food_catalog(catalog);
+        }
+    }
+
+    /// Supplies the effects that show nothing to every loaded mod's `facts` reads.
+    pub fn set_invisible_effects(&mut self, effects: &[i32]) {
+        for host in &mut self.hosts {
+            host.set_invisible_effects(effects);
         }
     }
 
@@ -700,7 +707,7 @@ pub struct FrameInput<'a> {
     pub chat: &'a [mod_host::ObservedChatMessage],
     /// Clicked chat-action spans, reported only to [`ModHosts::chat_action_owner`].
     pub chat_events: &'a [ControlEvent],
-    /// Camera, relayed position and use-control facts; each import checks its own grant.
+    /// Camera and use-control facts; each import checks its own grant.
     pub gameplay_facts: mod_host::GameplayFacts,
 }
 
@@ -848,8 +855,8 @@ pub fn collect_frame_outputs(runtime: &mut ModHosts) -> Merged {
 /// One frame's combined output; for single-valued outputs the earliest mod wins.
 #[derive(Default)]
 pub struct Merged {
-    /// The earliest active, granted mod supplies the complete control vector.
-    pub movement_input: Option<mod_host::GameplayMovementInput>,
+    /// The earliest active, granted mod supplies the whole override, unset axes included.
+    pub movement_input: Option<mod_host::GameplayMovementOverride>,
     pub rig: Option<GameplayCameraRig>,
     pub yaw_offset: Option<f32>,
     pub perspective: Option<mod_api::native_camera::Perspective>,

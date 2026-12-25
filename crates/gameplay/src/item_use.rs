@@ -3,13 +3,14 @@
 //! Vanilla item use handles build actions, rearms after air use, and sends use
 //! and release transactions.
 //! Extraction retains the accepted-use timing and transport rollback rules unchanged.
-use crate::{BatchSendError, melee::SwingTracker, mining::FrozenMiningSelection};
-use protocol::{HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
+use crate::{melee::SwingTracker, mining::FrozenMiningSelection};
+use protocol::{BatchSendError, HeldItemRequest, PredictedSlotChange, VerifiedNetworkItemStack};
 use simulation_clock::identity::{PositionAuthorityGeneration, SessionGeneration};
 mod admission;
 pub mod classify;
 mod crossbow;
 mod progress;
+pub mod selection;
 mod server_flag;
 mod use_on;
 pub use admission::step_and_send;
@@ -54,7 +55,7 @@ pub struct RiptideFacing {
 }
 
 /// An admitted launch carrying the same facing as its preceding action input.
-/// Movement still validates the raw level against its collision-query budget.
+/// Movement skips level zero and a facing that is not finite.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RiptideLaunch {
     pub level: u8,
@@ -175,8 +176,8 @@ pub struct ItemUseRuntime {
     reported_using_item: Option<bool>,
     session: Option<u64>,
     rearm_millis: Option<u64>,
-    /// Cooldown category and the tick it ends.
-    cooldowns: Vec<(client_world::UseCooldownCategory, u64)>,
+    /// Cooldown category, the tick it ends and its whole length.
+    cooldowns: Vec<(client_world::UseCooldownCategory, u64, u32)>,
     predicted: Option<PredictedStack>,
     /// The admitted throw change and its source revision, until the inventory ledger takes it.
     inventory_change: Option<(u8, u64, PredictedSlotChange)>,
@@ -217,6 +218,8 @@ pub struct ItemUseRuntime {
     gameplay_focused: bool,
     /// A gliding rocket's use was admitted; its boost is predicted before the server answers.
     rocket_boost: bool,
+    /// The latest due eating or drinking step, until audio takes it.
+    consume_step: Option<client_world::ConsumeStep>,
     /// The tick a brush's use on a block last drew its effects, plus their cooldown.
     brush_effects_until: u64,
 }
@@ -290,9 +293,9 @@ impl ItemUseRuntime {
         }
         self.cooldowns
             .iter()
-            .find(|(category, _)| *category == cooldown.category)
-            .map_or(0.0, |(_, until)| {
-                (until.saturating_sub(tick) as f32 / cooldown.ticks as f32).min(1.0)
+            .find(|(category, ..)| *category == cooldown.category)
+            .map_or(0.0, |(_, until, ticks)| {
+                (until.saturating_sub(tick) as f32 / *ticks as f32).min(1.0)
             })
     }
     /// Predicted crossbow charge for one authoritative inventory revision.
@@ -430,6 +433,7 @@ impl ItemUseRuntime {
         self.button_held = false;
         self.unordered_button_frame = None;
         self.rocket_boost = false;
+        self.consume_step = None;
     }
 
     /// Clears session-owned use state after disconnect or session replacement.
@@ -519,7 +523,7 @@ impl ItemUseRuntime {
                         .as_ref()
                         .is_none_or(|selection| selection.item.block_runtime_id() == 0));
         }
-        self.cooldowns.retain(|(_, until)| frame.tick < *until);
+        self.cooldowns.retain(|(_, until, _)| frame.tick < *until);
         self.observe_use_button(frame.held);
         let release = std::mem::take(&mut self.release);
         let completed = self.end_use(frame, &mut outcome, release);
@@ -655,7 +659,7 @@ impl ItemUseRuntime {
             || (!pressed
                 && (frame.target_takes_use
                     || !self.repeat_armed
-                    || air_use.is_some_and(|air_use| !air_use.repeats_while_held())))
+                    || !air_use.is_some_and(AirUse::repeats_while_held)))
         {
             return;
         }
@@ -801,6 +805,11 @@ impl ItemUseRuntime {
                 .is_some_and(|selection| self.last_air_use == Some((frame.tick, selection.slot)))
     }
 
+    /// Wall-clock end of the delay the last air use put on the next action.
+    pub const fn rearm_millis(&self) -> Option<u64> {
+        self.rearm_millis
+    }
+
     /// The client's use rearm delay after an air use, which only a pulse skips.
     fn rearm_pending(&self, frame: &UseFrame, pulse: bool) -> bool {
         !pulse
@@ -830,7 +839,9 @@ impl ItemUseRuntime {
     }
 
     fn on_cooldown(&self, category: client_world::UseCooldownCategory) -> bool {
-        self.cooldowns.iter().any(|(active, _)| *active == category)
+        self.cooldowns
+            .iter()
+            .any(|(active, ..)| *active == category)
     }
 }
 

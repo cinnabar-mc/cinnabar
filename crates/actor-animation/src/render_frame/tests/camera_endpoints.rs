@@ -98,6 +98,7 @@ fn camera_rig(controller: bool) -> Arc<RuntimeEntityAssets> {
         compiled.controller_animations = vec![EntityControllerAnimation {
             target: EntityControllerAnimationTarget::Clip(0),
             weight: Some(0),
+            alias: None,
         }]
         .into();
         compiled.rig_animations = Box::new([]);

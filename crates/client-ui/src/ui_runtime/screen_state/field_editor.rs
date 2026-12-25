@@ -122,6 +122,11 @@ pub struct FieldCaret {
 }
 
 impl ScreenState {
+    /// The editor that would receive a typed character right now.
+    pub(super) fn focused_field_kind(&self) -> Option<FieldKind> {
+        self.focused_field().map(|(_, _, kind)| kind)
+    }
+
     /// Inserts typed text at the focused field's caret, replacing any selection and dropping
     /// control characters (except a page's line breaks) and whatever exceeds the field's limits.
     pub fn type_text(&mut self, text: &str) {

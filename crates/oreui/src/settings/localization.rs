@@ -24,6 +24,50 @@ pub(super) fn locale_text(key: &str, language: Option<&str>) -> Option<&'static 
 /// Returns built-in French settings text for supported localization keys.
 pub(super) fn french_text(key: &str) -> Option<&'static str> {
     Some(match key {
+        "Restore Video and Appearance settings to their defaults." => {
+            "Rétablir les paramètres par défaut de Vidéo et Apparence."
+        }
+        "Gameplay" => "Jeu",
+        "Controls" => "Commandes",
+        "Audio & Video" => "Audio et vidéo",
+        "Personalization" => "Personnalisation",
+        "System" => "Système",
+        "Appearance" => "Apparence",
+        "Favorites" => "Favoris",
+        "Add to favorites" => "Ajouter aux favoris",
+        "Remove from favorites" => "Retirer des favoris",
+        "Reset to default" => "Rétablir la valeur par défaut",
+        "Modified only" => "Modifiés",
+        "Overview" => "Aperçu",
+        "Display" => "Affichage",
+        "Performance" => "Performances",
+        "Graphics" => "Graphismes",
+        "Camera" => "Caméra",
+        "HUD" => "ATH",
+        "Quick settings" => "Réglages rapides",
+        "Sky & terrain" => "Ciel et terrain",
+        "Crosshair & names" => "Viseur et noms",
+        "Motion" => "Mouvement",
+        "Quality" => "Qualité",
+        "Window & refresh rate" => "Fenêtre et fréquence de rafraîchissement",
+        "Frame rate & rendering" => "Fréquence d’images et rendu",
+        "Perspective" => "Perspective",
+        "Interface" => "Interface",
+        "Go to setting" => "Accéder au réglage",
+        "No favorites yet" => "Aucun favori",
+        "Select the star beside a setting to find it here." => {
+            "Sélectionnez l’étoile à côté d’un réglage pour le retrouver ici."
+        }
+        "No modified settings" => "Aucun réglage modifié",
+        "Show" => "Afficher",
+        "Hide" => "Masquer",
+        "Search results" => "Résultats de recherche",
+        "Controlled by the launch options. Remove the VSync override to change it here." => {
+            "Désactivez le réglage VSync dans les options de lancement pour le modifier ici."
+        }
+        super::labels::REFRESH_CAP_HINT => {
+            "La fréquence d’images semble limitée à celle de votre écran même sans V-Sync. Vérifiez les réglages de synchronisation verticale ou G-SYNC du pilote graphique."
+        }
         "options.renderDistanceFormat" => "%s tronçons",
         "options.cloudDistance" | "options.cloudDistance.name" => "Distance des nuages",
         "options.cloudDistance.description" => {
@@ -70,6 +114,16 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.notificationDuration.Chat.description" => {
             "Durée pendant laquelle les messages restent visibles sur le HUD"
         }
+        "Dynamic Resolution" => "Résolution dynamique",
+        "Dynamic Resolution.description" => {
+            "Réduit la résolution du monde quand votre carte graphique n'atteint pas votre fréquence d'images, puis la rétablit. La résolution de rendu est le maximum. Non utilisé avec les packs de shaders."
+        }
+        "Upscaling" => "Mise à l’échelle",
+        "Upscaling.description" => {
+            "Agrandit le monde lorsque son rendu est inférieur à 100 % de la résolution. Rapide préserve le mieux la fréquence d’images. FSR1 donne des contours plus nets et FSR1 + netteté accentue l’image, mais les deux réduisent la fréquence d’images, surtout sur les écrans haute résolution."
+        }
+        "Fast" => "Rapide",
+        "FSR1 + Sharpness" => "FSR1 + netteté",
         "Chat Position" => "Position du chat",
         "Chat Position.description" => "Positionner le chat en bas ou en haut de l'écran",
         "Bottom" => "Bas",
@@ -135,6 +189,7 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.on" | "On" | "gui.yes" | "True" | "true" => "Oui",
         "options.off" | "Off" | "gui.no" | "False" | "false" => "Non",
         "Automatic" => "Automatique",
+        "Latest Bedrock" => "Dernière version de Bedrock",
         "Low" => "Faible",
         "Medium" => "Moyen",
         "High" => "Élevé",
@@ -163,6 +218,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
         "options.framerateLimit.max" => "Illimité",
         "options.fullscreen" => "Plein écran",
         "options.fullscreen.description" => "Activer ou désactiver l'affichage plein écran",
+        "options.borderlessFullscreen" => "Plein écran sans bordure",
+        "options.borderlessFullscreen.description" => {
+            "Restez sur le bureau actuel la prochaine fois que vous passez en plein écran."
+        }
+        "options.borderlessFullscreen.displayDescription" => {
+            "Remplit l’écran actuel sans changer sa résolution."
+        }
         "options.guiScale.optionName.name" => "Taille de l'interface",
         "options.guiScale.optionName.description" => {
             "Ajustez la taille du HUD et des éléments de l'interface pour faciliter leur utilisation."
@@ -386,6 +448,13 @@ pub(super) fn french_text(key: &str) -> Option<&'static str> {
 /// Returns built-in English text when the active catalog has no settings entry.
 pub(super) fn fallback(key: &str) -> &str {
     match key {
+        "options.borderlessFullscreen" => "Borderless Fullscreen",
+        "options.borderlessFullscreen.description" => {
+            "Stay on the current desktop the next time you enter fullscreen."
+        }
+        "options.borderlessFullscreen.displayDescription" => {
+            "Fill the current display without changing its resolution."
+        }
         "options.cloudDistance" | "options.cloudDistance.name" => "Cloud Distance",
         "options.cloudDistance.description" => {
             "Adjust how far clouds render in chunks (up to 128 chunks) with smooth distance fog fade."
@@ -502,6 +571,12 @@ pub(super) fn fallback(key: &str) -> &str {
         }
         "options.f5SelfVisuals.description" => {
             "Display nametag, score, badges, and status overhead on your own player in third-person view."
+        }
+        "Dynamic Resolution.description" => {
+            "Lowers world resolution when your graphics hardware can't reach your frame rate, then restores it. Render Resolution is the maximum. Not used with shader packs."
+        }
+        "Upscaling.description" => {
+            "Enlarges the world when it renders below 100% resolution. Fast keeps the most frame rate. FSR1 gives cleaner edges and FSR1 + Sharpness also sharpens the image, but both lower the frame rate, most on high-resolution displays."
         }
         "Chat Position" => "Chat Position",
         "Chat Position.description" => "Position the chat HUD at the bottom or top of the screen",

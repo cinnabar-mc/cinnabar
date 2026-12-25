@@ -6,17 +6,12 @@
 mod scene_policy;
 pub mod tooltip;
 
-pub(crate) mod masks;
-
-use std::{
-    borrow::{Borrow, Cow},
-    sync::Arc,
-};
+use std::{borrow::Borrow, sync::Arc};
 
 use assets::{RuntimeFontCatalog, RuntimeUiAssets};
 use json_ui::{
     Catalog, Context, DataSource, Draw, DrawNode, FormModel, FormRender, LayoutEnv, RectOut,
-    ResolvedControl, ViewState,
+    ViewState,
 };
 use ui::{TextLayoutCache, TextShadow, UiNode, UiNodeId, UiPoint, UiRect, UiVisual};
 
@@ -82,11 +77,19 @@ pub struct FormEngine {
     /// The atlas page images last handed to the dynamic pages.
     pub server_pages: Vec<render_model::UiTexturePage>,
     pub server_sheet_pages: Vec<render_model::UiTexturePage>,
+    /// The server image slots' pages; empty while no image needs one.
+    pub server_slot_pages: Vec<render_model::UiTexturePage>,
     /// Whether a server pack's ui files are layered over the base catalog.
     pub server_ui: bool,
     /// The last form's bound tree and laid-out output, reused while unchanged.
     pub cache: Option<FormCache>,
-    /// Base form resolve/bind and layout passes, excluding sampled geometry refreshes.
+    /// The last form's paint, reused while nothing it read changed.
+    form_paint: RetainedPaint,
+    /// What forms resolve in: the registry's context for the device the player is using.
+    form_context: Context,
+    /// What form binds resolved from `catalog` in `form_context`, reused by the next.
+    form_templates: json_ui::FormTemplates,
+    /// Base form bind and layout passes, excluding sampled geometry refreshes.
     pub passes: [usize; 2],
     screens: screen_cache::ScreenCache,
     /// Logical dependencies of recent immutable draw-node snapshots.
@@ -100,7 +103,7 @@ pub struct FormEngine {
 pub enum ImageUpdate {
     /// No image readiness or dimensions changed.
     None,
-    /// Artwork or masks settled without changing layout inputs.
+    /// Artwork settled without changing layout inputs.
     Readiness,
     /// Image dimensions or source metadata changed, including during the previous paint.
     Metadata,
@@ -111,10 +114,9 @@ pub struct FormCache {
     components: json_ui::Components,
     catalog: Arc<Catalog>,
     /// A rejected bind retains its input key without publishing a partial tree.
-    bound: Option<ResolvedControl>,
-    laid: Option<server_form::LaidForm>,
-    /// The screen's Escape target; flattening the screen per frame deep-clones pack controls.
-    screen_cancel: Option<String>,
+    tree: Option<server_form::FormTree>,
+    /// What `tree` was laid out under; none when it needs a layout.
+    laid: Option<server_form::LaidInputs>,
 }
 
 /// Borrowed texture sources a paint reads.
@@ -193,8 +195,12 @@ impl FormEngine {
             registry,
             server_pages: Vec::new(),
             server_sheet_pages: Vec::new(),
+            server_slot_pages: Vec::new(),
             server_ui: false,
             cache: None,
+            form_paint: RetainedPaint::default(),
+            form_context: registry.context().clone(),
+            form_templates: json_ui::FormTemplates::default(),
             passes: [0; 2],
             animator: std::sync::Mutex::default(),
             dependencies: std::sync::Mutex::default(),
@@ -261,7 +267,7 @@ impl FormEngine {
     }
 
     /// Everything paints resolve textures from, as a value that changes whenever any of it does:
-    /// residency, finished decodes, original sheets, outlines and the installed atlas.
+    /// residency, finished decodes, original sheets and the installed atlas.
     pub fn texture_stamp(&self) -> TextureStamp {
         TextureStamp(self.textures.revision(&self.textures.lock()))
     }
@@ -286,6 +292,7 @@ impl FormEngine {
         }
         self.server_pages = atlas.images().to_vec();
         self.server_sheet_pages = atlas.native_pages().to_vec();
+        self.server_slot_pages = atlas.slot_pages();
         Some(&self.server_pages)
     }
 
@@ -318,6 +325,9 @@ impl FormEngine {
         self.formatting_palette = formatting_colors::from_catalog(&catalog);
         self.catalog = catalog;
         self.cache = None;
+        self.form_paint.forget();
+        self.form_templates =
+            crate::prepared::take_forms(&self.catalog, &self.form_context).unwrap_or_default();
         self.screens = screen_cache::ScreenCache::default();
         *self
             .dependencies
@@ -410,7 +420,6 @@ impl FormEngine {
         let px = frame.metrics.scale.get() * FONT_DESIGN_PIXEL_TEXELS as f32;
         let dpi_scale = frame.metrics.dpi_scale.get();
         let text = frame.language;
-        let texture_metadata = self.textures.metadata_revision();
         render_with(self.art(), frame, art, |env, root| {
             let key = screen_cache::ScreenKey {
                 reference,
@@ -422,7 +431,7 @@ impl FormEngine {
                 px,
                 dpi_scale,
                 text,
-                texture_metadata,
+                texture_metadata: env.textures.metadata_revision(),
             };
             self.screens.render(key, env, self.registry)
         })
@@ -438,7 +447,8 @@ pub fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Result<UiRect, Pain
     .map_err(PaintError::Geometry)
 }
 
-/// Optionally changes a label's presentation after binding and localization.
+/// Optionally changes a label's presentation after binding and localization. The label keeps the
+/// size, position and face chosen for its text before the change.
 pub type TextFormat<'a> = &'a dyn Fn(&DrawNode, &str) -> Option<String>;
 
 /// What the engine paints a screen against besides its layout: the interaction state, the
@@ -465,6 +475,8 @@ pub struct ScreenArt<'a> {
     pub clocks: Option<&'a std::collections::BTreeMap<String, f64>>,
     pub images: Option<&'a std::collections::HashMap<String, ui::IconRef>>,
     pub edit: Option<host_edit::Feedback>,
+    /// Multiplies node opacity across the whole rendered screen when set.
+    pub opacity_scale: Option<f32>,
     /// Caller nodes painted above the screen (the held stack).
     pub overlay: &'a [DrawNode],
 }
@@ -483,7 +495,6 @@ impl ScreenArt<'_> {
 /// Turns draw nodes into retained UI nodes, opening a clip group per clip change to keep
 /// order; custom renderers draw through it.
 pub struct Canvas<'a> {
-    prepared: masks::PreparedRasters,
     edit: Option<host_edit::Target<'a>>,
     textures: Textures<'a>,
     solid_page: u16,
@@ -491,6 +502,8 @@ pub struct Canvas<'a> {
     now: f64,
     /// The whole content area, the clip for unclipped tooltips.
     screen: [f32; 4],
+    /// The whole window in content coordinates: `screen` grown by the safe-area insets.
+    window: [f32; 4],
     layouts: &'a mut TextLayoutCache,
     font: &'a RuntimeFontCatalog,
     metrics: TextMetrics,
@@ -540,6 +553,11 @@ impl<'a> Canvas<'a> {
     /// The current clip group's bounds.
     pub fn clip(&self) -> Option<[f32; 4]> {
         self.clip.map(|(bounds, _)| bounds)
+    }
+
+    /// The id the next painted node takes; ids only grow while a frame paints.
+    pub fn next_id(&self) -> u32 {
+        *self.next
     }
 
     /// The pointer in virtual px, when the caller tracks one.
@@ -701,6 +719,29 @@ impl Canvas<'_> {
         Ok(())
     }
 
+    /// Push `visual` over the whole window, past the safe area its screen lays out in. A clipping
+    /// ancestor still cuts it, except along the content area's own edges.
+    pub fn push_over_window(&mut self, visual: UiVisual) -> Result<(), PaintError> {
+        /// Logical px a clip rounded through GUI px may miss the content edge by.
+        const EDGE_ROUNDING: f32 = 0.01;
+        let Some((clip, _)) = self.clip else {
+            return Ok(());
+        };
+        let (screen, window) = (self.screen, self.window);
+        // A viewport clip is absolute, so it counts from the window's corner.
+        let [left, top, right, bottom]: [f32; 4] = std::array::from_fn(|edge| {
+            let unclipped = (clip[edge] - screen[edge]).abs() < EDGE_ROUNDING;
+            let bound = if unclipped { window[edge] } else { clip[edge] };
+            bound - window[edge % 2]
+        });
+        let clip = rect(left, top, right, bottom)?;
+        self.push(visual, window)?;
+        if let Some(node) = self.nodes.pop() {
+            self.nodes.push(node.with_viewport_clip(clip));
+        }
+        Ok(())
+    }
+
     /// A solid rect in the current clip group.
     pub fn solid(&mut self, bounds: [f32; 4], color: [u8; 4]) -> Result<(), PaintError> {
         let visual = UiVisual::Solid {
@@ -759,20 +800,28 @@ impl Canvas<'_> {
         } else {
             self.logical(&drawn.clip)
         };
-        let dest = if let Draw::Text { options, .. } = &node.draw {
+        let label = if let Draw::Text {
+            text: text_key,
+            localize,
+            options,
+            ..
+        } = &node.draw
+        {
+            let text = text_paint::drawn_text(text_key, *localize, options, self.translate);
+            let sizing = options
+                .caret
+                .then(|| text_paint::sizing_text(text_key, *localize, options, self.translate));
+            let face = text_paint::label_font(self.font, sizing.as_ref().unwrap_or(&text), options);
+            Some((text, face))
+        } else {
+            None
+        };
+        let dest = if let Some((_, face)) = &label {
             pixel_snap::translated(
                 [drawn.dest.x, drawn.dest.y, drawn.dest.w, drawn.dest.h],
                 self.art.pixel_snap_offset,
                 self.px,
-                |rect| {
-                    text_paint::label_positioned(
-                        rect,
-                        self.font,
-                        options,
-                        self.metrics.gui_scale,
-                        self.px,
-                    )
-                },
+                |rect| text_paint::label_positioned(rect, face, self.metrics.gui_scale, self.px),
             )
         } else if let Some(parent) = &drawn.slice {
             self.snapped_slice(&drawn.dest, parent)
@@ -791,7 +840,7 @@ impl Canvas<'_> {
             }
             None => dest,
         };
-        let opacity = drawn.opacity;
+        let opacity = drawn.opacity * self.art.opacity_scale.unwrap_or(1.0).clamp(0.0, 1.0);
         if self
             .edit
             .is_some_and(|edit| edit.placeholder == Some(node.key.as_str()))
@@ -810,30 +859,21 @@ impl Canvas<'_> {
             [color[0], color[1], color[2], a]
         };
         if let Draw::Text {
-            text,
             color,
             shadow,
             align,
             scale,
-            localize,
             options,
+            ..
         } = &node.draw
+            && let Some((text, face)) = label
         {
             let feedback = self
                 .edit
                 .filter(|edit| edit.text == node.key)
                 .map(|edit| edit.feedback);
-            let formatted = self.art.text_format.map(|format| {
-                let text = if *localize {
-                    text_paint::localized(text, self.translate)
-                } else {
-                    Cow::Borrowed(text.as_str())
-                };
-                format(node, &text).map(Cow::Owned).unwrap_or(text)
-            });
-            let (text, localize) = formatted
-                .as_deref()
-                .map_or((text.as_str(), *localize), |text| (text, false));
+            let formatted = self.art.text_format.and_then(|format| format(node, &text));
+            let text = formatted.as_deref().unwrap_or(&text);
             let style = TextPaint {
                 edit: feedback,
                 color: alpha(*color),
@@ -844,10 +884,10 @@ impl Canvas<'_> {
                 },
                 align: *align,
                 scale: *scale,
-                localize,
+                localize: false,
                 options,
             };
-            return self.text(text, dest, clip, style);
+            return self.text_in(text, face, dest, clip, style);
         }
         self.group(clip)?;
         let (visual, bounds) = match &node.draw {

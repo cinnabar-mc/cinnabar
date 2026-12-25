@@ -113,3 +113,61 @@ fn nearest_first_order_draws_every_slot_through_growth_trims_and_crossings() {
         eye + Vec3::new(40.0, 0.0, -24.0),
     );
 }
+
+/// The kernel drops exactly the records `CullFog::hides` rejects, and a zeroed uniform none.
+#[test]
+fn opaque_fog_culls_the_records_the_cpu_test_hides() {
+    let Some(gpu) = Gpu::for_fixture("gpu terrain fog cull") else {
+        return;
+    };
+    let (records, enabled) = mixed_records();
+    let culler = Culler::new(&gpu, &records, &enabled);
+    let eye = Vec3::new(8.25, 70.5, 8.75);
+    let camera = camera(eye, Vec3::new(40.0, 60.0, 60.0));
+    let input = view_input(&camera, 0);
+    culler.set_history(&vec![0; records.len()]);
+    culler.run(&input, CullPhase::Late, None);
+    let clear = culler.history();
+    for (distance, ceiling) in [(20.3, f32::MAX), (41.7, f32::MAX), (20.3, eye.y)] {
+        let fog = model::CullFog {
+            eye: eye.to_array(),
+            distance,
+            ceiling,
+        };
+        let uniform = CullViewUniform::new(
+            &input,
+            CullPhase::Late,
+            culler.slots,
+            culler.storage.capacity,
+            culler.kernels.workgroup,
+        )
+        .with_fog(Some(fog));
+        culler.set_history(&vec![0; records.len()]);
+        culler
+            .storage
+            .write_uniform(&gpu.queue, CullPhase::Late, &uniform);
+        let groups = culler
+            .kernels
+            .bind_groups(&gpu.device, &culler.storage, None);
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        culler.kernels.encode_cull(
+            &mut encoder,
+            &groups[CullPhase::Late as usize],
+            culler.slots,
+            None,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        let expected = clear
+            .iter()
+            .copied()
+            .filter(|&slot| {
+                let [low, high] = records[slot].bounds().map(|corner| {
+                    std::array::from_fn(|axis| (records[slot].origin[axis] + corner[axis]) as f32)
+                });
+                !fog.hides(low, high)
+            })
+            .collect::<BTreeSet<_>>();
+        assert!(expected.len() < clear.len(), "the fog must hide something");
+        assert_eq!(culler.history(), expected);
+    }
+}

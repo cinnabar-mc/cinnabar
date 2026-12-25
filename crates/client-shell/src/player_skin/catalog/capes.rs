@@ -8,7 +8,7 @@ const CROPPED_CAPE_DIMENSIONS: (u32, u32) = (46, 22);
 pub(super) fn load(layout: &InstallLayout, saved: Vec<ImportedCape>) -> Vec<DressingRoomCape> {
     saved
         .into_iter()
-        .take(MAX_IMPORTED_ITEMS)
+        .take(MAX_IMPORTED_CAPES)
         .filter_map(|entry| {
             if !single_filename(&entry.file) {
                 return None;
@@ -55,9 +55,9 @@ pub fn import_cape(
     if let Some(index) = view.capes.iter().position(|entry| entry.id == id) {
         return select_cape(layout, view, Some(index));
     }
-    if view.capes.iter().filter(|entry| entry.imported).count() >= MAX_IMPORTED_ITEMS {
+    if view.capes.iter().filter(|entry| entry.imported).count() >= MAX_IMPORTED_CAPES {
         return Err(format!(
-            "The cape library already contains {MAX_IMPORTED_ITEMS} imported capes."
+            "The cape library already contains {MAX_IMPORTED_CAPES} imported capes."
         ));
     }
     let dir = layout.dressing_room_capes_dir();

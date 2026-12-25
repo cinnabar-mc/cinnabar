@@ -162,18 +162,20 @@ impl WorldStream {
         let assets = self.authority.runtime_assets();
         let resolved = self.authority.resolved_biome_tints();
         if self
+            .mesh_inputs
             .biome_records
             .as_ref()
             .is_none_or(|cache| !cache.matches(dimension, identity, assets, resolved))
         {
-            self.biome_records = Some(Arc::new(BiomeRecordCache::new(
+            self.mesh_inputs.biome_records = Some(Arc::new(BiomeRecordCache::new(
                 dimension,
                 identity,
                 assets.clone(),
                 resolved.clone(),
             )));
         }
-        self.biome_records
+        self.mesh_inputs
+            .biome_records
             .as_ref()
             .expect("current biome cache installed")
             .clone()

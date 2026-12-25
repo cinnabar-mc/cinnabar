@@ -8,7 +8,7 @@ use crate::{
     EmptyWorld,
     atlas::ParticleAtlas,
     def::parse_effect,
-    emitter::{Emitter, Outputs, SpawnRequest},
+    emitter::{Emitter, EventSource, Outputs, SpawnRequest},
     event_budget::{EventLimits, EventOverflows},
 };
 
@@ -95,6 +95,45 @@ fn creation_fanout_stops_before_unbounded_temporary_outputs_or_expressions() {
 }
 
 #[test]
+fn only_an_emitter_bound_child_reads_the_actor_queries_of_its_parent() {
+    let child = Arc::new(
+        parse_effect(&document(
+            json!({"minecraft:emitter_initialization": {
+                "creation_expression": "v.seen = q.property('test:liquid');"
+            }}),
+            json!({}),
+        ))
+        .unwrap(),
+    );
+    let seen = child.interner.get("seen").unwrap() as usize;
+    for (kind, expected) in [
+        ("emitter_bound", 4.0),
+        ("emitter", 0.0),
+        ("particle", 0.0),
+        ("particle_with_velocity", 0.0),
+    ] {
+        let mut parent = emitter(
+            json!({}),
+            json!({"spawn": {"particle_effect": {"effect": "test:child", "type": kind}}}),
+        );
+        let answers = child.interner.actor_queries().iter();
+        parent.queries.actor = Some(Arc::new(
+            answers.map(|query| (query.clone(), 4.0)).collect(),
+        ));
+        let mut output = Outputs::default();
+        assert!(parent.run_event("spawn", EventSource::default(), &mut output));
+        let spawned = Emitter::new(
+            2,
+            Arc::clone(&child),
+            ParticleAtlas::default().fallback(),
+            &output.spawns[0],
+            7,
+        );
+        assert_eq!(spawned.vars[seen], expected, "{kind}");
+    }
+}
+
+#[test]
 fn sound_retention_keeps_the_latest_admitted_entries_in_order() {
     let sequence: Vec<_> = (0..10)
         .map(|index| {
@@ -105,7 +144,7 @@ fn sound_retention_keeps_the_latest_admitted_entries_in_order() {
         .collect();
     let mut emitter = emitter(json!({}), json!({"fan": {"sequence": sequence}}));
     let mut output = Outputs::with_limits(limits(100, 4, 4, 3));
-    assert!(emitter.run_event("fan", [1.0; 3], [0.0; 3], &mut output));
+    assert!(emitter.run_event("fan", EventSource::default(), &mut output));
     assert_eq!(names(&output), ["sound7", "sound8", "sound9"]);
     assert_eq!(output.budget.overflow.sounds, 7);
     assert_eq!(output.budget.overflow.work, 0);
@@ -134,7 +173,12 @@ fn ordinary_sequence_preserves_expression_random_choice_and_spawn_order() {
         "b"
     };
     let mut output = Outputs::with_limits(limits(100, 4, 4, 4));
-    assert!(emitter.run_event("ordered", [3.0; 3], [1.0, 2.0, 3.0], &mut output));
+    let source = EventSource {
+        position: [3.0; 3],
+        velocity: [1.0, 2.0, 3.0],
+        ..EventSource::default()
+    };
+    assert!(emitter.run_event("ordered", source, &mut output));
     assert_eq!(names(&output), ["first", choice, "last"]);
     assert_eq!(
         emitter.vars[emitter.def.interner.get("draw").unwrap() as usize],
@@ -160,7 +204,7 @@ fn random_fanout_is_refused_before_scanning_options_or_drawing_rng() {
     let mut emitter = emitter(json!({}), json!({"fan": {"randomize": options}}));
     let mut expected = emitter.rng.clone();
     let mut output = Outputs::with_limits(limits(16, 4, 4, 4));
-    assert!(!emitter.run_event("fan", [0.0; 3], [0.0; 3], &mut output));
+    assert!(!emitter.run_event("fan", EventSource::default(), &mut output));
     assert!(output.sounds.is_empty());
     assert_eq!(emitter.rng.next_u32(), expected.next_u32());
     assert!(output.budget.overflow.work > 0);
@@ -471,4 +515,41 @@ fn collision_travel_loop_timeline_and_expiration_keep_their_deferred_order() {
         ["collision", "travel", "loop", "time", "end"]
     );
     assert_eq!(output.budget.overflow, EventOverflows::default());
+}
+
+/// Far from the origin each axis of a slow particle's position is rounded on its own, which turns
+/// a diagonal drift into longer steps along the axes. Travel is still counted along the drift.
+#[test]
+fn travel_events_fire_alike_near_and_far_from_the_origin() {
+    let fired = |origin: [f32; 3]| {
+        let mut emitter = emitter(
+            json!({
+                "minecraft:emitter_shape_point": {"direction": [3, 0, 2]},
+                "minecraft:particle_lifetime_expression": {"max_lifetime": 5},
+                "minecraft:particle_initial_speed": 0.47,
+                "minecraft:particle_motion_dynamic": {},
+                "minecraft:particle_lifetime_events": {
+                    "travel_distance_events": [{"distance": 0.7, "event": "once"}],
+                    "looping_travel_distance_events": [{"distance": 0.1, "event": "again"}]
+                }
+            }),
+            json!({
+                "once": {"sound_effect": {"event_name": "once"}},
+                "again": {"sound_effect": {"event_name": "again"}}
+            }),
+        );
+        emitter.pos = origin;
+        emitter.advance(0.001, &mut Outputs::default(), 100);
+        (0..200)
+            .flat_map(|update| {
+                let mut output = Outputs::default();
+                emitter.update_particles(0.01, &EmptyWorld, &mut Vec::new(), &mut output);
+                let names = names(&output).into_iter().map(str::to_owned);
+                names.map(|name| (update, name)).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let near = fired([0.0; 3]);
+    assert_eq!(near.len(), 10, "{near:?}");
+    assert_eq!(near, fired([150_000.5, 64.0, -150_000.5]));
 }

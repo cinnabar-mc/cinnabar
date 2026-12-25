@@ -15,14 +15,14 @@ use assets::carriers::startup::{
     LoadedIconAssets, LoadedLangAssets, select_asset_path_from_environment,
 };
 use assets::{
-    RuntimeActorCatalog, RuntimeAudioCatalog, RuntimeAudioPcm, RuntimeBlockEntityAssets,
-    RuntimeEquipmentCatalog, RuntimeParticleAssets,
+    RuntimeActorCatalog, RuntimeBlockEntityAssets, RuntimeEquipmentCatalog, RuntimeParticleAssets,
 };
 use client_interaction::movement::PhysicsCollisionRegistries;
 use client_ui::ui_runtime::json_ui_assets::LoadedUiAssets;
 use client_ui::ui_runtime::presentation::PreparedJsonUi;
 use launcher::install_layout::InstallLayout;
 use launcher_host::session_cleanup::ScopedSessionDirectory;
+use pack_runtime::entity_pack::CompileContext;
 use sha2::Digest;
 use sha2::Sha256;
 use std::{
@@ -39,7 +39,7 @@ pub(super) struct StartupCarriers {
     pub(super) hud: Result<LoadedHudAssets, AssetStartupError>,
     pub(super) icons: Result<LoadedIconAssets, AssetStartupError>,
     pub(super) lang: Result<LoadedLangAssets, AssetStartupError>,
-    pub(super) audio: Result<AudioCarriers>,
+    pub(super) audio: Result<Option<client_audio::audio::SoundBank>>,
     pub(super) block_entities: Option<Arc<RuntimeBlockEntityAssets>>,
     pub(super) particles: Option<Arc<RuntimeParticleAssets>>,
     pub(super) ui: Result<PreparingJsonUi>,
@@ -73,25 +73,20 @@ pub(super) struct CoreCarriers {
     pub(super) assets: LoadedAssets,
     pub(super) actor: Result<RuntimeActorCatalog, AssetStartupError>,
     pub(super) equipment: Option<Arc<RuntimeEquipmentCatalog>>,
-    pub(super) authored_texture_loading:
-        crate::render_mode::authored_textures::AuthoredTextureLoading,
 }
 
 impl CoreCarriers {
-    /// Installs the world sidecars and base equipment catalog process-wide. Only the run that
-    /// uses these carriers does this, so an unused preload is released in full when dropped.
-    fn publish(&mut self) {
+    /// Installs the world sidecars process-wide and returns what entity compiles resolve against.
+    /// Only the run that uses these carriers does this, so an unused preload is released in full
+    /// when dropped.
+    fn publish(&mut self, vanilla_pack: PathBuf) -> CompileContext {
         crate::asset_bindings::install_world_sidecars(&mut self.assets);
-        if let Some(catalog) = &self.equipment {
-            pack_runtime::entity_pack::set_base_equipment_catalog(Arc::clone(catalog));
+        CompileContext {
+            vanilla_refs: self.assets.vanilla_entity_refs.take().map(Arc::new),
+            vanilla_pack_dir: Some(vanilla_pack),
+            base_equipment: self.equipment.clone(),
         }
     }
-}
-
-pub(super) struct AudioCarriers {
-    pub(super) catalog: Option<Arc<RuntimeAudioCatalog>>,
-    pub(super) pcm: Option<Arc<RuntimeAudioPcm>>,
-    pub(super) sound_bank: Option<client_audio::audio::SoundBank>,
 }
 
 /// Startup carriers loaded before `run`, with the paths they were read from.
@@ -251,11 +246,6 @@ fn load_core(
 
 /// Binds actor and equipment artwork to one admitted entity catalog.
 fn finish_core(assets: LoadedAssets, times: &LoadTimes) -> Result<CoreCarriers, AssetStartupError> {
-    let authored_texture_loading =
-        crate::render_mode::authored_textures::AuthoredTextureLoading::new(
-            Arc::clone(&assets.runtime),
-            assets.material_keys.clone(),
-        );
     let (world, entities) = (assets.selected_path.as_path(), &assets.entities);
     let (actor, equipment) = std::thread::scope(|scope| {
         let equipment = scope.spawn(|| {
@@ -272,17 +262,16 @@ fn finish_core(assets: LoadedAssets, times: &LoadTimes) -> Result<CoreCarriers, 
         assets,
         actor,
         equipment,
-        authored_texture_loading,
     })
 }
 
-/// The sound-definition catalog, then the PCM carrier and sound bank bound to it. Absent
-/// carriers degrade to silence; a present-but-invalid catalog or PCM carrier fails startup.
-fn load_audio(world: &Path, times: &LoadTimes) -> Result<AudioCarriers> {
-    let loaded = match times.time("audio", || asset_startup::load_audio_assets(world)) {
+/// The sound bank, bound to the sound-definition catalog. Absent carriers degrade to silence;
+/// a present-but-invalid catalog fails startup.
+fn load_audio(world: &Path, times: &LoadTimes) -> Result<Option<client_audio::audio::SoundBank>> {
+    let catalog = match times.time("audio", || asset_startup::load_audio_assets(world)) {
         Ok(Some(loaded)) => {
             bevy::log::info!("{}", loaded.startup_summary());
-            Some(loaded)
+            Some(loaded.into_runtime())
         }
         Ok(None) => {
             bevy::log::warn!(
@@ -296,18 +285,9 @@ fn load_audio(world: &Path, times: &LoadTimes) -> Result<AudioCarriers> {
                 .context("load optional pinned sound-definition carrier");
         }
     };
-    let pcm = times
-        .time("pcm", || {
-            asset_startup::load_audio_pcm_assets(world, loaded.as_ref())
-        })
-        .context("load optional reviewed finite PCM carrier")?;
-    let catalog = loaded.map(|loaded| loaded.into_runtime());
     // Never fatal: absence or damage leaves playback silent.
     let sound_bank = match times.time("sound bank", || {
-        client_audio::audio::SoundBank::open(
-            &client_audio::audio::sound_bank_path(world),
-            catalog.clone(),
-        )
+        client_audio::audio::SoundBank::open(&client_audio::audio::sound_bank_path(world), catalog)
     }) {
         Ok(Some(mut bank)) => {
             times.time("sound prewarm queue", || bank.prewarm_common());
@@ -325,11 +305,7 @@ fn load_audio(world: &Path, times: &LoadTimes) -> Result<AudioCarriers> {
             None
         }
     };
-    Ok(AudioCarriers {
-        catalog,
-        pcm,
-        sound_bank,
-    })
+    Ok(sound_bank)
 }
 
 /// The pinned physics registry, bound against the world carrier's block registry.
@@ -409,7 +385,7 @@ mod carrier_tests {
             Self(path)
         }
         fn world(&self) -> PathBuf {
-            self.0.join("vanilla-v2225.mcbea")
+            self.0.join("vanilla-v2259.mcbea")
         }
         fn load(&self, times: &LoadTimes) -> StartupCarriers {
             let selection = AssetSelection {
@@ -458,7 +434,6 @@ mod carrier_tests {
                 "item-facts",
                 "lang",
                 "particle",
-                "pcm",
                 "physics",
                 "sound bank",
                 "ui",
@@ -466,6 +441,14 @@ mod carrier_tests {
                 "world",
             ]
         );
+    }
+
+    /// Older development builds left a PCM sample beside the sound catalog.
+    #[test]
+    fn a_leftover_pcm_sample_does_not_stop_startup() {
+        let directory = Directory::new("leftover-pcm");
+        fs::write(directory.0.join("vanilla-v1.mcbepcm"), b"stale").unwrap();
+        assert!(directory.load(&LoadTimes::default()).audio.is_ok());
     }
 
     #[test]
@@ -585,19 +568,7 @@ mod tests {
         for flags in [
             vec!["--acceptance-seconds", "1"],
             vec!["--metrics-out", "metrics.json"],
-            vec!["--full-view-teleport-gate"],
             vec!["--require-transparent-presentation"],
-            vec!["--transparent-witness-request", "witness.json"],
-            vec!["--model-witness-request", "witness.json"],
-            vec![
-                "--movement-evidence-target",
-                "Bds",
-                "--acceptance-seconds",
-                "1",
-                "--metrics-out",
-                "metrics.json",
-                "--movement-candidate-physics",
-            ],
         ] {
             let ParseOutcome::Run(args) =
                 ClientArgs::parse_from(std::iter::once("cinnabar").chain(flags)).unwrap()

@@ -1,13 +1,13 @@
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     ContainerEnumName, InventorySourceInventorySourceFlags as Flags,
     InventorySourceType as SourceType,
 };
-use bedrock_protocol_1_26_60::packets::InventoryTransaction;
-use bedrock_protocol_1_26_60::types::{
+use bedrock_protocol_1_26_70::packets::InventoryTransaction;
+use bedrock_protocol_1_26_70::types::{
     InventoryAction, InventorySource, InventoryTransactionData, InventoryTransactionPacketData,
     ItemStackLegacyRequestID, LegacySetSlot,
 };
-use bedrock_protocol_1_26_60::wire;
+use bedrock_protocol_1_26_70::wire;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use super::{InventoryPacketError, MAX_CONTAINER_SLOTS, VerifiedNetworkItemStack};
@@ -29,12 +29,21 @@ fn allocate_legacy_request_id(counter: &AtomicI32) -> Option<i32> {
         .ok()
 }
 
-/// A normal transaction's inventory write or dropped-item balancing leg.
+/// A normal transaction's inventory write, or the leg that balances an item entering or leaving.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum NormalInventorySource {
     Container(i8),
-    World { randomly: bool },
+    World {
+        randomly: bool,
+    },
+    /// The creative catalog; its slot is [`CREATIVE_DELETE_SLOT`] or [`CREATIVE_CREATE_SLOT`].
+    Creative,
 }
+
+/// The creative catalog slot a deleted item goes into.
+pub const CREATIVE_DELETE_SLOT: u32 = 0;
+/// The creative catalog slot a created item comes out of.
+pub const CREATIVE_CREATE_SLOT: u32 = 1;
 
 #[derive(Debug, Clone)]
 pub struct NormalInventoryChange {
@@ -106,6 +115,11 @@ fn normal_transaction(
                         Flags::NoFlag
                     }),
                 },
+                NormalInventorySource::Creative => InventorySource {
+                    source_type: SourceType::CreativeInventory,
+                    container_id: None,
+                    bit_flags: None,
+                },
             };
             Ok(InventoryAction {
                 source,
@@ -163,7 +177,7 @@ mod tests {
         ];
         let packet = inventory_drop_transaction_packet(2, Some(-6), changes).unwrap();
         let mut decoded = crate::decode_batch(crate::encode(&packet).unwrap()).unwrap();
-        let bedrock_protocol_1_26_60::packets::Packet::InventoryTransaction(packet) =
+        let bedrock_protocol_1_26_70::packets::Packet::InventoryTransaction(packet) =
             *decoded.remove(0).data
         else {
             panic!("expected inventory transaction");
@@ -183,6 +197,55 @@ mod tests {
             assert_eq!(action.from_item.net_id_variant, None);
             assert_eq!(action.to_item.net_id_variant, None);
         }
+    }
+
+    /// A creative leg names neither a window nor world flags, which would shift the slot after it.
+    #[test]
+    fn creative_actions_carry_only_their_slot_on_the_wire() {
+        let empty = crate::NetworkItemStack::empty();
+        let empty = VerifiedNetworkItemStack::try_new(empty.clone(), empty.nbt_digest).unwrap();
+        let packet = normal_inventory_transaction_packet(vec![
+            NormalInventoryChange {
+                source: NormalInventorySource::Creative,
+                slot: CREATIVE_CREATE_SLOT,
+                from: identified(64, 91),
+                to: empty.clone(),
+            },
+            NormalInventoryChange {
+                source: NormalInventorySource::Creative,
+                slot: CREATIVE_DELETE_SLOT,
+                from: empty,
+                to: identified(3, 91),
+            },
+        ])
+        .unwrap();
+        let mut decoded = crate::decode_batch(crate::encode(&packet).unwrap()).unwrap();
+        let bedrock_protocol_1_26_70::packets::Packet::InventoryTransaction(packet) =
+            *decoded.remove(0).data
+        else {
+            panic!("expected inventory transaction");
+        };
+        let InventoryTransactionPacketData::NormalTransactionData { actions } = packet.transaction
+        else {
+            panic!("expected normal transaction");
+        };
+        for action in &actions.actions {
+            assert_eq!(action.source.source_type, SourceType::CreativeInventory);
+            assert_eq!(action.source.container_id, None);
+            assert_eq!(action.source.bit_flags, None);
+        }
+        let legs: Vec<_> = actions
+            .actions
+            .iter()
+            .map(|action| {
+                (
+                    action.slot.0,
+                    action.from_item.stack_size.0,
+                    action.to_item.stack_size.0,
+                )
+            })
+            .collect();
+        assert_eq!(legs, [(1, 64, 0), (0, 0, 3)]);
     }
 
     #[test]

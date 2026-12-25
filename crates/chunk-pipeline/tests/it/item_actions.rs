@@ -2,21 +2,17 @@ use std::sync::Arc;
 
 use assets::{
     BlockVisualId, CompiledEntityAssets, EntityAnimationClip, EntityAnimationLoop, EntityAssetKind,
-    EntityAssetSource, EntityAssetSymbol, EntityGeometryScalar, ItemActionPhase,
-    ItemDisplayTransform, ItemTextureReference, ItemVisualAlias, ItemVisualDefinition,
-    ItemVisualDefinitionRoute, ItemVisualId, ItemVisualKey, ItemVisualRoute, RuntimeAssets,
-    RuntimeEntityAssets, encode_entity_blob,
+    EntityAssetSource, EntityAssetSymbol, EntityGeometryScalar, ItemDisplayTransform,
+    ItemTextureReference, ItemVisualAlias, ItemVisualDefinition, ItemVisualDefinitionRoute,
+    ItemVisualId, ItemVisualKey, ItemVisualRoute, RuntimeAssets, RuntimeEntityAssets,
+    encode_entity_blob,
 };
 use chunk_pipeline::WorldStream;
-use client_world::{
-    ActorSourceTick, MAX_ACTION_EVENTS_PER_TICK, MAX_ACTIONS_PER_ACTOR, MAX_ITEM_REGISTRY_RECORDS,
-    MAX_PENDING_ITEM_RESOLUTIONS, RemoteActionFallback,
-};
+use client_world::{MAX_ITEM_REGISTRY_RECORDS, MAX_PENDING_ITEM_RESOLUTIONS};
 use protocol::{
-    ActorActionEvent, ActorActionKind, ActorEvent, ActorHandedness, ActorKind, ActorMoveEvent,
-    ActorPositionOrigin, ActorRemoveEvent, ActorSpawnEvent, ChangeDimensionEvent, EquipmentEvent,
-    ItemActorEvent, ItemRegistryEntry, ItemRegistryEvent, ItemRegistryVersion, NetworkItemStack,
-    WorldBootstrap, WorldEvent, select_hotbar_slot_packet,
+    ActorEvent, ActorHandedness, ActorKind, ActorRemoveEvent, ActorSpawnEvent,
+    ChangeDimensionEvent, EquipmentEvent, ItemActorEvent, ItemRegistryEntry, ItemRegistryEvent,
+    ItemRegistryVersion, NetworkItemStack, WorldBootstrap, WorldEvent, select_hotbar_slot_packet,
 };
 use sha2::{Digest, Sha256};
 
@@ -104,6 +100,7 @@ fn item_assets() -> Arc<RuntimeEntityAssets> {
         rig_bindings: Box::new([]),
         rig_geometries: Box::new([]),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: vec![
             ItemVisualDefinition {
@@ -255,24 +252,6 @@ fn equipment(
         window_id: 0,
         handedness,
     })
-}
-
-fn action(runtime_ids: &[u64], kind: ActorActionKind) -> WorldEvent {
-    action_with_details(runtime_ids, kind, 0.0, None)
-}
-
-fn action_with_details(
-    runtime_ids: &[u64],
-    kind: ActorActionKind,
-    data: f32,
-    swing_source: Option<&str>,
-) -> WorldEvent {
-    WorldEvent::ItemActor(ItemActorEvent::Action(ActorActionEvent {
-        actor_runtime_ids: Arc::from(runtime_ids),
-        kind,
-        data,
-        swing_source: swing_source.map(Arc::from),
-    }))
 }
 
 #[test]
@@ -743,7 +722,7 @@ fn unknown_item_stays_missing_and_duplicate_sequence_is_rejected() {
 }
 
 #[test]
-fn local_actor_is_excluded_from_remote_equipment_and_action_state() {
+fn local_actor_is_excluded_from_remote_equipment_state() {
     let mut stream = stream();
     stream
         .submit(1, spawn(1, -1, stack(CUSTOM_ITEM_ID, 1, b"local")))
@@ -761,247 +740,7 @@ fn local_actor_is_excluded_from_remote_equipment_and_action_state() {
             equipment(1, stack(CUSTOM_ITEM_ID, 2, b"replacement"), None),
         )
         .unwrap();
-    stream
-        .submit(4, action(&[1, 42], ActorActionKind::SwingArm))
-        .unwrap();
-
     assert!(stream.authority().actor_equipment(1).is_none());
-    assert!(stream.authority().actor_action(1).is_none());
-    assert!(stream.authority().actor_action(42).is_some());
-}
-
-#[test]
-fn actions_are_fifo_bounded_and_later_ingress_restarts_windup() {
-    let mut stream = stream();
-    stream
-        .submit(1, spawn(42, -42, NetworkItemStack::empty()))
-        .unwrap();
-    stream
-        .submit(
-            2,
-            WorldEvent::Actor(ActorEvent::Move(ActorMoveEvent {
-                dimension: 0,
-                runtime_id: 42,
-                position: [None; 3],
-                position_origin: ActorPositionOrigin::Feet,
-                pitch: None,
-                yaw: None,
-                head_yaw: None,
-                on_ground: None,
-                teleported: false,
-                force_local_move: false,
-                player_mode: None,
-                source_tick: Some(10),
-                interpolation: Default::default(),
-            })),
-        )
-        .unwrap();
-    stream
-        .submit(3, action(&[42, 42], ActorActionKind::SwingArm))
-        .unwrap();
-    let first = stream.authority().actor_action(42).unwrap().clone();
-    assert_eq!(stream.authority().actor_action_history(42).len(), 1);
-    assert_eq!(first.event.source_tick, ActorSourceTick::IngressSequence(3));
-    assert_eq!(first.phase, ItemActionPhase::Windup { elapsed_ticks: 0 });
-
-    stream.advance_actor_interpolation_ticks(1);
-    assert_ne!(
-        stream.authority().actor_action(42).unwrap().phase,
-        first.phase
-    );
-    stream
-        .submit(
-            4,
-            WorldEvent::Actor(ActorEvent::Move(ActorMoveEvent {
-                dimension: 0,
-                runtime_id: 42,
-                position: [None; 3],
-                position_origin: ActorPositionOrigin::Feet,
-                pitch: None,
-                yaw: None,
-                head_yaw: None,
-                on_ground: None,
-                teleported: false,
-                force_local_move: false,
-                player_mode: None,
-                source_tick: Some(11),
-                interpolation: Default::default(),
-            })),
-        )
-        .unwrap();
-    stream
-        .submit(5, action(&[42], ActorActionKind::SwingArm))
-        .unwrap();
-    let restarted = stream.authority().actor_action(42).unwrap();
-    assert_eq!(
-        restarted.event.source_tick,
-        ActorSourceTick::IngressSequence(5)
-    );
-    assert_eq!(
-        restarted.phase,
-        ItemActionPhase::Windup { elapsed_ticks: 0 }
-    );
-
-    for sequence in 6..46 {
-        let kind = if sequence % 2 == 0 {
-            ActorActionKind::CriticalHit
-        } else {
-            ActorActionKind::MagicCriticalHit
-        };
-        stream.submit(sequence, action(&[42], kind)).unwrap();
-    }
-    let history = stream.authority().actor_action_history(42);
-    assert_eq!(history.len(), MAX_ACTIONS_PER_ACTOR);
-    assert_eq!(history.last(), stream.authority().actor_action(42));
-}
-
-#[test]
-fn action_admission_is_exactly_bounded_per_completed_tick() {
-    let mut stream = stream();
-    stream
-        .submit(1, spawn(42, -42, NetworkItemStack::empty()))
-        .unwrap();
-    stream
-        .submit(2, spawn(43, -43, NetworkItemStack::empty()))
-        .unwrap();
-    for sequence in 3..=MAX_ACTION_EVENTS_PER_TICK as u64 + 1 {
-        stream
-            .submit(sequence, action(&[42], ActorActionKind::SwingArm))
-            .unwrap();
-    }
-    assert_eq!(
-        stream
-            .authority()
-            .actor_action(42)
-            .unwrap()
-            .event
-            .ingress_sequence,
-        MAX_ACTION_EVENTS_PER_TICK as u64 + 1
-    );
-
-    stream
-        .submit(
-            MAX_ACTION_EVENTS_PER_TICK as u64 + 2,
-            action(&[42, 43], ActorActionKind::CriticalHit),
-        )
-        .unwrap();
-    assert_eq!(
-        stream.authority().actor_action(42).unwrap().kind,
-        ActorActionKind::SwingArm
-    );
-    assert!(stream.authority().actor_action(43).is_none());
-
-    stream
-        .submit(
-            MAX_ACTION_EVENTS_PER_TICK as u64 + 3,
-            action(&[43], ActorActionKind::CriticalHit),
-        )
-        .unwrap();
-    assert_eq!(
-        stream.authority().actor_action(43).unwrap().kind,
-        ActorActionKind::CriticalHit
-    );
-
-    stream.advance_actor_interpolation_ticks(1);
-    stream
-        .submit(
-            MAX_ACTION_EVENTS_PER_TICK as u64 + 4,
-            action(&[42], ActorActionKind::CriticalHit),
-        )
-        .unwrap();
-    assert_eq!(
-        stream.authority().actor_action(42).unwrap().kind,
-        ActorActionKind::CriticalHit
-    );
-}
-
-#[test]
-fn custom_actions_replace_in_fifo_and_teleport_cancels_the_current_lifetime() {
-    let mut stream = stream();
-    stream
-        .submit(1, spawn(42, -42, NetworkItemStack::empty()))
-        .unwrap();
-    let custom = ActorActionKind::Custom {
-        animation: "animation.missing.wave".into(),
-        controller: "controller.animation.missing".into(),
-        next_state: "".into(),
-        stop_expression: "".into(),
-        stop_expression_version: 0,
-    };
-    stream
-        .submit(2, action_with_details(&[42], custom.clone(), 0.4, None))
-        .unwrap();
-    let first = stream.authority().actor_action(42).unwrap();
-    assert_eq!(first.kind, custom);
-    assert_eq!(first.data, 0.4);
-    assert_eq!(first.swing_source, None);
-    assert_eq!(first.phase, ItemActionPhase::Active { elapsed_ticks: 0 });
-    assert_eq!(first.fallback, RemoteActionFallback::StaticPose);
-
-    let catalog_only = ActorActionKind::Custom {
-        animation: "animation.catalog_only".into(),
-        controller: "".into(),
-        next_state: "".into(),
-        stop_expression: "".into(),
-        stop_expression_version: 0,
-    };
-    stream.submit(3, action(&[42], catalog_only)).unwrap();
-    assert_eq!(
-        stream.authority().actor_action(42).unwrap().fallback,
-        RemoteActionFallback::StaticPose
-    );
-    assert_eq!(stream.authority().actor_action_stats().static_fallbacks, 2);
-
-    stream
-        .submit(
-            4,
-            action_with_details(&[42], ActorActionKind::RowLeft, 0.25, Some("paddle.left")),
-        )
-        .unwrap();
-    let rowing = stream.authority().actor_action(42).unwrap();
-    assert_eq!(rowing.kind, ActorActionKind::RowLeft);
-    assert_eq!(rowing.data, 0.25);
-    assert_eq!(rowing.swing_source.as_deref(), Some("paddle.left"));
-    assert_eq!(
-        rowing.phase,
-        ItemActionPhase::UseHeld {
-            elapsed_ticks: 0,
-            duration_ticks: 5,
-        }
-    );
-    assert_eq!(stream.authority().actor_action_history(42).len(), 3);
-
-    stream
-        .submit(
-            5,
-            WorldEvent::Actor(ActorEvent::Move(ActorMoveEvent {
-                dimension: 0,
-                runtime_id: 42,
-                position: [Some(1.0), Some(64.0), Some(1.0)],
-                position_origin: ActorPositionOrigin::Feet,
-                pitch: None,
-                yaw: None,
-                head_yaw: None,
-                on_ground: Some(true),
-                teleported: true,
-                force_local_move: false,
-                player_mode: None,
-                source_tick: Some(12),
-                interpolation: Default::default(),
-            })),
-        )
-        .unwrap();
-    assert_eq!(
-        stream.authority().actor_action(42).unwrap().phase,
-        ItemActionPhase::Cancelled
-    );
-    assert_eq!(stream.authority().actor_action_history(42).len(), 1);
-
-    stream
-        .submit(6, spawn(42, -43, NetworkItemStack::empty()))
-        .unwrap();
-    assert!(stream.authority().actor_action(42).is_none());
-    assert!(stream.authority().actor_action_history(42).is_empty());
 }
 
 // A StartGame-only registry must resolve server item ids before any play-time packet.

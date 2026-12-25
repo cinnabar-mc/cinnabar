@@ -92,7 +92,7 @@ pub struct DataSource {
     /// The control id a screen's collection-less `factory` instantiates.
     pub(super) factory_id: Option<String>,
     /// What the screen's components wrote into their controls' bags.
-    pub(super) components: crate::component::Components,
+    pub(crate) components: crate::component::Components,
 }
 
 impl DataSource {

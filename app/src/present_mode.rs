@@ -110,7 +110,8 @@ impl PresentModeRuntime {
         !self.hidden_surface && self.policy.preference() == PresentModePreference::Auto
     }
 
-    fn selected_mode(&self) -> PresentModeKind {
+    /// The present mode as the renderer-independent kind.
+    pub(crate) fn selected_mode(&self) -> PresentModeKind {
         if self.remedy_eligible()
             && (self.remedy_adopted.is_some()
                 || self.policy.remedy() == PresentModeRemedy::UseImmediate)

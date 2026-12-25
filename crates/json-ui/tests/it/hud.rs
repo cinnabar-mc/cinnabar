@@ -127,9 +127,8 @@ fn model() -> HudModel {
         sidebar: Some(Sidebar {
             title: "Kills".into(),
             rows: vec![("Steve".into(), "3".into()), ("Alex".into(), "1".into())],
-            background_opacity: 0.3,
-            title_background_opacity: 0.4,
         }),
+        text_background_alpha: 0.5,
         boss_bars: vec![BossBar {
             name: "Wither".into(),
             progress: 0.75,
@@ -567,9 +566,12 @@ fn java_pack_places_the_hud() {
     assert_eq!(title.dest.x + title.dest.w / 2.0, 240.0);
     assert_eq!(text_node(&nodes, "Sub").dest.y, 145.0);
     assert_eq!(text_node(&nodes, "bar").dest.y, 198.0);
-    // Chat: one line whose bottom sits 40 px above the screen bottom, text x 4.
+    // Chat: one row, 1 px shorter than its label, ending 40 px above the screen bottom. The label
+    // starts at the row's top, text x 4.
     let chat = text_node(&nodes, "hello");
-    assert_eq!([chat.dest.x, chat.dest.y + 9.0], [4.0, 230.0]);
+    assert_eq!([chat.dest.x, chat.dest.y], [4.0, 230.0 - 8.0]);
+    let row = named(&nodes, "chat_background")[0];
+    assert_eq!([row.dest.y, row.dest.h], [230.0 - 8.0, 8.0]);
     // Boss bar: name from y 3, bar at y 12, both centred.
     assert_eq!(text_node(&nodes, "Wither").dest.y, 3.0);
     let boss = named(&nodes, "empty_progress_bar")

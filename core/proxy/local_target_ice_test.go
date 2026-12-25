@@ -7,7 +7,7 @@ import (
 
 	"github.com/hashimthearab/rust-mcbe/core/internal/testwait"
 	"github.com/hashimthearab/rust-mcbe/core/localworld"
-	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v5"
 )
 
 // A local world must offer loopback candidates even when Wi-Fi and mobile data are disabled.

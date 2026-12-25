@@ -47,6 +47,7 @@
 - [Server experience: messaging](reference/server-experience-messaging.md)
 - [Server experience: scene](reference/server-experience-scene.md)
 - [Server experience: UI](reference/server-experience-ui.md)
+- [Server policy](reference/server-policy.md)
 - [Session: items](reference/session-items.md)
 - [Session: recipes](reference/session-recipes.md)
 - [Settings](reference/settings.md)

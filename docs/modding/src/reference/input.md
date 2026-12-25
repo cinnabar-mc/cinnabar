@@ -195,7 +195,7 @@ record action-binding {
 
 | Member | Type | Description |
 | --- | --- | --- |
-| `action` | `string` | Stable input Action names in kebab-case: move-forward, move-backward, move-left,<br>move-right, look-up, look-down, look-left, look-right, jump, sneak, sprint, attack,<br>use, cycle-perspective, menu, back, hotbar-1 through hotbar-9, hotbar-previous,<br>hotbar-next, ui-up, ui-down, ui-left, ui-right, ui-accept, ui-cancel, ui-tab-next,<br>ui-tab-previous, player-list, freelook, interact-with-toast, pick-item. |
+| `action` | `string` | Stable input Action names in kebab-case: move-forward, move-backward, move-left,<br>move-right, look-up, look-down, look-left, look-right, jump, sneak, sprint, attack,<br>use, cycle-perspective, menu, back, hotbar-1 through hotbar-9, hotbar-previous,<br>hotbar-next, ui-up, ui-down, ui-left, ui-right, ui-accept, ui-cancel, ui-tab-next,<br>ui-tab-previous, player-list, freelook, interact-with-toast, pick-item, fly-up-slow,<br>fly-down-slow. |
 | `context` | `binding-context` |  |
 | `key` | `string` |  |
 | `modifiers` | `binding-modifiers` |  |

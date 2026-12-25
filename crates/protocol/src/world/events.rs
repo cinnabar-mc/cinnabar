@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use bedrock_protocol_1_26_60::enums::{
+use bedrock_protocol_1_26_70::enums::{
     PlayerPositionModeComponentPositionMode as MovePlayerPacketPositionMode, RewindType,
 };
 
@@ -22,6 +22,9 @@ pub const OVERWORLD_DIMENSION_ID: i32 = 0;
 
 /// Native vanilla Nether dimension identifier.
 pub const NETHER_DIMENSION_ID: i32 = 1;
+
+/// Native vanilla End dimension identifier.
+pub const END_DIMENSION_ID: i32 = 2;
 
 /// Vertical sub-chunk span for one dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +42,7 @@ pub const fn vanilla_dimension_range(dimension: i32) -> Option<DimensionRange> {
             base_sub_chunk_y: 0,
             sub_chunk_count: 8,
         }),
-        2 => Some(DimensionRange {
+        END_DIMENSION_ID => Some(DimensionRange {
             base_sub_chunk_y: 0,
             sub_chunk_count: 16,
         }),
@@ -80,6 +83,18 @@ pub enum LevelChunkMode {
     Inline { count: usize },
     LimitedRequests { highest: u16 },
     LimitlessRequests,
+}
+
+impl LevelChunkMode {
+    /// Request count and whether sections above it are known air. Inline columns need no request.
+    #[must_use]
+    pub fn requests(self, height: usize) -> Option<(usize, bool)> {
+        match self {
+            Self::LimitedRequests { highest } => Some((usize::from(highest).min(height), true)),
+            Self::LimitlessRequests => Some((height, false)),
+            Self::Inline { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,6 +327,12 @@ impl MovePlayerMode {
     pub const fn is_teleport(self) -> bool {
         matches!(self, Self::Teleport)
     }
+
+    /// Whether the move only turns the player and leaves every spatial state alone.
+    #[must_use]
+    pub const fn is_rotation_only(self) -> bool {
+        matches!(self, Self::Rotation)
+    }
 }
 
 impl From<MovePlayerPacketPositionMode> for MovePlayerMode {
@@ -507,6 +528,8 @@ pub enum WorldEvent {
     /// Advertised vertical definitions admitted by the session's world authority.
     DimensionHeights(Vec<super::DimensionHeightDiagnostic>),
     Experience(crate::ExperienceMessage),
+    /// A complete snapshot, committed only when its revision is newer.
+    ServerPolicy(crate::ServerPolicy),
     Abilities(crate::AbilitiesUpdate),
     BiomeDefinitions(BiomeDefinitionsEvent),
     LevelChunk(LevelChunkEvent),
@@ -537,6 +560,8 @@ pub enum WorldEvent {
     NetworkStackLatency(u64),
     SetTime(SetTimeEvent),
     WorldSpawn(WorldSpawnEvent),
+    /// The server's fog stack, lowest first. It replaces the previous stack.
+    ServerFog(std::sync::Arc<[std::sync::Arc<str>]>),
     WorldClocks(Vec<super::WorldClockUpdateEvent>),
     GameRules(GameRulesEvent),
     Weather(WeatherUpdateEvent),
@@ -554,5 +579,6 @@ pub enum WorldEvent {
     Inventory(InventoryEvent),
     ItemActor(ItemActorEvent),
     Particle(crate::ParticleEvent),
-    PrimitiveShapes(crate::PrimitiveShapesEvent),
+    PrimitiveShapes(render_api::primitive_shapes::PrimitiveShapesEvent),
+    ItemCooldown(crate::ItemCooldownEvent),
 }

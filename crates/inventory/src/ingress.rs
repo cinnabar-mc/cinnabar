@@ -220,7 +220,7 @@ impl InventorySession {
             return crate::CraftGridMatch::NoMatch;
         }
         if let Some(recipe) = ledger.shield_craft(catalog) {
-            return crate::CraftGridMatch::Shield(recipe);
+            return crate::CraftGridMatch::Special(recipe);
         }
         let items: Vec<_> = cells
             .iter()
@@ -229,22 +229,28 @@ impl InventorySession {
                     .map(super::inventory_ledger::CraftGridCell::item)
             })
             .collect();
-        crate::crafting::match_crafting_grid_where(
+        let matched = crate::crafting::match_crafting_grid_where(
             catalog,
             ledger.crafting_grid().width(),
             &items,
             |recipe| self.crafting_authority.manual_recipe_allowed(recipe),
-        )
+        );
+        if matches!(matched, crate::CraftGridMatch::NoMatch)
+            && let Some(recipe) = ledger.repair_craft(catalog)
+        {
+            return crate::CraftGridMatch::Special(recipe);
+        }
+        matched
     }
 
-    /// Crafts the grid's unique recipe once into the cursor.
+    /// Crafts the grid's matching recipe once into the cursor.
     pub fn begin_crafting(
         &mut self,
     ) -> Result<i32, super::inventory_ledger::InventoryGestureError> {
         self.begin_crafting_into(super::inventory_ledger::CraftSink::Cursor)
     }
 
-    /// Crafts the grid's unique recipe once into `sink`.
+    /// Crafts the grid's matching recipe once into `sink`.
     pub fn begin_crafting_into(
         &mut self,
         sink: super::inventory_ledger::CraftSink,
@@ -257,30 +263,29 @@ impl InventorySession {
             result = match &matched {
                 crate::CraftGridMatch::Unavailable => "unavailable",
                 crate::CraftGridMatch::NoMatch => "no_match",
-                crate::CraftGridMatch::Ambiguous => "ambiguous",
                 crate::CraftGridMatch::Unique(_) => "unique",
-                crate::CraftGridMatch::Shield(_) => "shield",
+                crate::CraftGridMatch::Special(_) => "special",
             }, "manual crafting requested");
         match matched {
             crate::CraftGridMatch::Unique(recipe) => {
                 self.ledger_mut().begin_craft_into(&recipe, 1, sink)
             }
-            crate::CraftGridMatch::Shield(recipe) => {
-                self.ledger_mut().begin_shield_craft(&recipe, sink)
+            crate::CraftGridMatch::Special(recipe) => {
+                self.ledger_mut().begin_special_craft(&recipe, sink)
             }
             _ => Err(super::inventory_ledger::InventoryGestureError::InvalidRequest),
         }
     }
 
-    /// Crafts the grid's unique recipe as many times as it fits, shift-click style.
+    /// Crafts the grid's matching recipe as many times as it fits, shift-click style.
     pub fn begin_crafting_all(
         &mut self,
     ) -> Result<i32, super::inventory_ledger::InventoryGestureError> {
         match self.crafting_match() {
             crate::CraftGridMatch::Unique(recipe) => self.ledger_mut().begin_craft_all(&recipe),
-            crate::CraftGridMatch::Shield(recipe) => self
+            crate::CraftGridMatch::Special(recipe) => self
                 .ledger_mut()
-                .begin_shield_craft(&recipe, super::inventory_ledger::CraftSink::Inventory),
+                .begin_special_craft(&recipe, super::inventory_ledger::CraftSink::Inventory),
             _ => Err(super::inventory_ledger::InventoryGestureError::InvalidRequest),
         }
     }

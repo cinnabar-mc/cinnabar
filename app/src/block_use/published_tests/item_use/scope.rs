@@ -160,6 +160,25 @@ fn server_using_bow(held: bool) -> (World, client_session::CapturedPackets) {
     (world, captured)
 }
 
+/// A held use reads the player every frame, which must not end the UI frame that also reads it.
+#[test]
+fn a_held_use_leaves_the_player_unchanged() {
+    let (mut world, _captured) = server_using_bow(true);
+    // The first pass may refresh the ledger's permissions.
+    let held = |world: &mut World| {
+        world
+            .run_system_cached(crate::item_use::produce_item_use)
+            .unwrap();
+        world
+            .resource_ref::<client_state::PlayerRuntime>()
+            .last_changed()
+    };
+    let settled = held(&mut world);
+    for _ in 0..3 {
+        assert_eq!(held(&mut world), settled);
+    }
+}
+
 /// A server stop arriving while a dismount holds the frame's ticks waits for the tick that
 /// runs, in the frame's system order.
 #[test]

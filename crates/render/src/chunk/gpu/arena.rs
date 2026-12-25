@@ -4,8 +4,11 @@ use render_scene::{ChunkRenderInstance, ChunkUploadPriority};
 pub(in crate::chunk) mod buffers;
 mod free_ranges;
 mod priority;
+mod residents;
 
 pub(in crate::chunk) use free_ranges::FreeRanges;
+pub(in crate::chunk) use priority::UploadView;
+pub(in crate::chunk) use residents::ResidentAllocations;
 
 /// Storage retained before the first chunk and after an idle arena is released.
 pub(in crate::chunk::gpu) const INITIAL_ARENA_CAPACITIES: ArenaRequiredLengths =
@@ -116,10 +119,11 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) biome_buffer: Buffer,
     pub(in crate::chunk) index_buffer: Buffer,
     pub(in crate::chunk) model_index_buffer: Buffer,
-    /// Identity vertex offsets for CPU-planned terrain draws.
+    /// Identity vertex offsets for direct terrain draws.
     pub(in crate::chunk) vertex_offset_buffer: Buffer,
     pub(in crate::chunk) indirect_buffer: Buffer,
-    pub(in crate::chunk) transparent_indirect_buffer: Buffer,
+    /// Vertex buffer 0 of `indirect_buffer`'s commands, four entries each.
+    pub(in crate::chunk) indirect_offset_buffer: Buffer,
     pub(in crate::chunk) transparent_ref_buffer: Buffer,
     /// Per-slot capacity of `transparent_ref_buffer`, which is also the second slot's offset.
     pub(in crate::chunk) transparent_slot_refs: usize,
@@ -131,7 +135,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) origin_capacity: usize,
     pub(in crate::chunk) biome_capacity: usize,
     pub(in crate::chunk) indirect_capacity: usize,
-    /// What `indirect_buffer` currently holds, so an unchanged frame skips its write.
+    /// The planned commands the indirect buffers stand for, so an unchanged frame skips its write.
     pub(in crate::chunk) uploaded_indirect_bytes: Vec<u8>,
     pub(in crate::chunk) quad_len: usize,
     pub(in crate::chunk) geometry_stream_len: usize,
@@ -143,7 +147,7 @@ pub(in crate::chunk) struct ChunkGpuArena {
     pub(in crate::chunk) free_origins: Vec<u32>,
     pub(in crate::chunk) free_biomes: FreeRanges,
     pub(in crate::chunk) shared_biome_ranges: SharedBiomeRanges,
-    pub(in crate::chunk) allocations: HashMap<Entity, ArenaAllocation>,
+    pub(in crate::chunk) allocations: ResidentAllocations,
     /// The transparent water of `allocations`, updated wherever an allocation changes.
     pub(in crate::chunk) transparent_liquids: TransparentLiquidResidents,
     /// Changes to the transparent models of `allocations`, recorded wherever an allocation
@@ -237,9 +241,8 @@ impl GpuUpdateCandidate {
 }
 
 pub(in crate::chunk) const MAX_GPU_UPDATE_FAIRNESS_ENTRIES: usize = 65_536;
-pub(in crate::chunk) const GPU_UPDATE_OVERDUE_FRAMES: u32 = 2;
 /// An update waiting this long goes before every nearer one, oldest first, so a backlog that
-/// keeps refilling near the camera still serves it; younger overdue updates go nearest first.
+/// keeps refilling near the camera still serves it; younger updates go in view-rank order.
 pub(in crate::chunk) const GPU_UPDATE_STARVED_FRAMES: u32 = 60;
 
 #[derive(Resource)]
@@ -370,14 +373,14 @@ pub(in crate::chunk) const fn chunk_tint_identity_is_active(
 pub(in crate::chunk) fn plan_gpu_chunk_updates(
     candidates: Vec<GpuUpdateCandidate>,
     allocations: &HashMap<Entity, ArenaAllocation>,
-    camera_position: Vec3,
+    view: impl Into<UploadView>,
     active_tint_identity: ChunkBiomeTintIdentity,
     fairness: &GpuUpdateFairness,
 ) -> Vec<Entity> {
     priority::plan_updates(
         candidates,
         allocations,
-        camera_position,
+        view.into(),
         active_tint_identity,
         fairness,
     )

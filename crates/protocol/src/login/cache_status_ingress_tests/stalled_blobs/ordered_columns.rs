@@ -1,6 +1,6 @@
 use super::*;
-use bedrock_protocol_1_26_60::packets::BlockActorData;
-use bedrock_protocol_1_26_60::types::BlockPos;
+use bedrock_protocol_1_26_70::packets::BlockActorData;
+use bedrock_protocol_1_26_70::types::BlockPos;
 
 /// Builds a full cached column with an inline tail that must survive until both bodies arrive.
 fn full_column(x: i32, body: &[u8], biome: &[u8]) -> Packet {
@@ -139,9 +139,9 @@ fn cached_columns_survive_ordinary_burst_beyond_decoded_lane() {
     assert_eq!(session.blob_cache_stats().recovery_requests, 0);
 }
 
-/// A ready multi-column reply carries the earlier column's ordering dependency to later updates.
+/// A multi-column reply keeps each column's own order without tying the columns together.
 #[test]
-fn cached_columns_preserve_transitively_blocked_ordinary_work_without_spinning() {
+fn cached_columns_in_one_reply_keep_separate_order() {
     let body = b"resident section";
     let biome = b"missing biome";
     let mut reply = cached_reply(4, crate::client_blob_hash(body));
@@ -172,6 +172,21 @@ fn cached_columns_preserve_transitively_blocked_ordinary_work_without_spinning()
         poll_ingress(&mut session),
         Poll::Ready(WorldIngress::Event(WorldEvent::SubChunkReplyAdmission(_)))
     ));
+    let assert_sub_chunk = |ingress, x| {
+        assert!(matches!(
+            ingress,
+            Poll::Ready(WorldIngress::Event(WorldEvent::SubChunks(batch)))
+                if batch.entries.len() == 1 && batch.entries[0].position == [x, -3, 9]
+        ));
+    };
+    assert_sub_chunk(poll_ingress(&mut session), 4);
+    assert!(matches!(
+        poll_ingress(&mut session),
+        Poll::Ready(WorldIngress::Event(WorldEvent::BlockEntityUpdate(_)))
+    ));
+    assert!(
+        matches!(poll_ingress(&mut session), Poll::Ready(WorldIngress::LevelChunk(column, _)) if column.x == 4)
+    );
     for _ in 0..3 {
         assert!(poll_ingress(&mut session).is_pending());
     }
@@ -180,17 +195,7 @@ fn cached_columns_preserve_transitively_blocked_ordinary_work_without_spinning()
     assert!(
         matches!(poll_ingress(&mut session), Poll::Ready(WorldIngress::LevelChunk(column, _)) if column.x == 7)
     );
-    assert!(matches!(
-        poll_ingress(&mut session),
-        Poll::Ready(WorldIngress::Event(WorldEvent::SubChunks(_)))
-    ));
-    assert!(matches!(
-        poll_ingress(&mut session),
-        Poll::Ready(WorldIngress::Event(WorldEvent::BlockEntityUpdate(_)))
-    ));
-    assert!(
-        matches!(poll_ingress(&mut session), Poll::Ready(WorldIngress::LevelChunk(column, _)) if column.x == 4)
-    );
+    assert_sub_chunk(poll_ingress(&mut session), 7);
     assert!(poll_ingress(&mut session).is_pending());
 }
 
@@ -204,7 +209,7 @@ fn cached_column_recovery_waits_for_ordinary_event_capacity() {
         time: wire::ZigZag32(42),
     }));
     packets.push(Packet::new(
-        bedrock_protocol_1_26_60::packets::ChangeDimension::default(),
+        bedrock_protocol_1_26_70::packets::ChangeDimension::default(),
     ));
     let (mut session, _send, _expires) = session(&packets, 0);
     assert!(matches!(
@@ -250,7 +255,7 @@ fn assert_dimension_boundary_progress(updates: usize) {
         let mut packets = vec![full_column(4, b"body", b"biome")];
         packets.extend((0..updates as i32).map(|y| block_entity_update(4, y)));
         packets.push(Packet::new(
-            bedrock_protocol_1_26_60::packets::ChangeDimension::default(),
+            bedrock_protocol_1_26_70::packets::ChangeDimension::default(),
         ));
         if late_bodies {
             packets.extend([body_response(b"body"), body_response(b"biome")]);
@@ -321,7 +326,7 @@ fn cached_column_recovery_preserves_input_at_ordinary_byte_capacity() {
     send_packets(
         &send,
         &[Packet::new(
-            bedrock_protocol_1_26_60::packets::ChangeDimension::default(),
+            bedrock_protocol_1_26_70::packets::ChangeDimension::default(),
         )],
     );
     assert!(matches!(

@@ -37,6 +37,7 @@ fn painted_text_bounds(
 ) -> ui::UiRect {
     let content_sha256: [u8; 32] = Sha256::digest(wanted.as_bytes()).into();
     let label = presentation
+        .publication
         .assembly_nodes
         .iter()
         .find(|node| {
@@ -48,6 +49,7 @@ fn painted_text_bounds(
     let mut parent = label.parent();
     while let Some(id) = parent {
         let ancestor = presentation
+            .publication
             .assembly_nodes
             .iter()
             .find(|node| node.id() == id)
@@ -247,6 +249,7 @@ fn chat_position_dropdown_rows_select_their_own_choice() {
     for choice in CHAT_POSITION_OPTION.min..=CHAT_POSITION_OPTION.max {
         let action = MenuAction::SettingsOption(option_index() as u16, choice);
         let bounds = presentation
+            .menu
             .menu_hit_targets
             .iter()
             .find_map(|(target, bounds)| (*target == action).then_some(*bounds))

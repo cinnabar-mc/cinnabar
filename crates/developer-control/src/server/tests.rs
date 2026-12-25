@@ -15,17 +15,18 @@ fn scratch(label: &str) -> PathBuf {
 fn wrong_tokens_are_rejected_before_parsing_and_close_the_connection() {
     let (sender, receiver) = crossbeam_channel::unbounded();
     let line = request_line(4, "guess", &Command::Quit);
-    let (id, outcome, close) = handle_line(&line, "secret", &sender);
+    let (id, outcome, close) = handle_line(&line, "secret", &sender, &mut None);
     assert_eq!(id, json!(4));
     assert_eq!(outcome, Err("unauthorized".into()));
     assert!(close);
-    let (_, outcome, close) = handle_line(r#"{"id":5,"cmd":"quit"}"#, "secret", &sender);
+    let (_, outcome, close) = handle_line(r#"{"id":5,"cmd":"quit"}"#, "secret", &sender, &mut None);
     assert_eq!(outcome, Err("unauthorized".into()));
     assert!(close);
     let (_, outcome, close) = handle_line(
         r#"{"id":6,"token":"guess","cmd":"no_such_command"}"#,
         "secret",
         &sender,
+        &mut None,
     );
     assert_eq!(outcome, Err("unauthorized".into()));
     assert!(close);
@@ -83,6 +84,7 @@ fn bad_commands_from_authenticated_callers_keep_the_connection() {
         r#"{"id":1,"token":"secret","cmd":"no_such_command"}"#,
         "secret",
         &sender,
+        &mut None,
     );
     assert!(outcome.unwrap_err().starts_with("bad command"));
     assert!(!close);

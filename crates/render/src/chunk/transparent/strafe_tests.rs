@@ -18,8 +18,7 @@ use bevy::{
 };
 use render_scene::{
     ChunkBiomeTints, ChunkRenderInstance, ChunkTextureAssets, ChunkUploadAcknowledgements,
-    RuntimeStage, RuntimeStageProfiler, TransparentSortMetrics, TransparentWitnessEvidence,
-    TransparentWitnessRequest,
+    RuntimeStage, RuntimeStageProfiler, TransparentSortMetrics,
 };
 
 const OCEAN_RADIUS: i32 = 8;
@@ -165,8 +164,6 @@ pub(super) fn fixture_sized(radius: i32, shore_period: i32) -> Fixture {
         .init_resource::<TransparentModelSortRuntime>()
         .init_resource::<TransparentUploadBudget>()
         .init_resource::<TransparentSortMetrics>()
-        .init_resource::<TransparentWitnessRequest>()
-        .init_resource::<TransparentWitnessEvidence>()
         .init_resource::<crate::chunk::transparent::mixed::MixedTerrainRuntime>()
         .init_resource::<DrawFunctions<Transparent3d>>()
         .init_resource::<ViewSortedRenderPhases<Transparent3d>>()
@@ -399,6 +396,50 @@ impl Fixture {
             runtime.result_sender.send(result).unwrap();
         }
     }
+}
+
+/// A view is complete only with its own water order, even when an older staged order lands first.
+#[test]
+fn terrain_is_complete_only_once_water_is_sorted_for_the_current_position() {
+    let mut fixture = fixture_sized(1, 1);
+    let complete = |fixture: &Fixture| terrain_uploads_complete(fixture.app.world());
+    let settle = |fixture: &mut Fixture, camera| {
+        for _ in 0..64 {
+            fixture.frame(camera);
+            if complete(fixture) {
+                let runtime = fixture.app.world().resource::<TransparentSortRuntime>();
+                let key = &runtime.state.committed().unwrap().key;
+                let surfaces = fixture.surfaces.iter().map(|(_, key)| *key);
+                let order = TransparentFaceMetric::new(camera).order_camera(surfaces);
+                assert_eq!(key.order_camera, order);
+                return;
+            }
+        }
+        panic!("the water order never settled");
+    };
+    let [start, passed, end] = [-5.7, 2.3, 12.1].map(|x| Vec3::new(x, 64.62, 4.4));
+    settle(&mut fixture, start);
+    fixture.frame(end);
+    assert!(!complete(&fixture));
+    settle(&mut fixture, end);
+
+    let world = fixture.app.world_mut();
+    let mut runtime = world.resource_mut::<TransparentSortRuntime>();
+    runtime.state.committed = None;
+    // Small uploads keep the order for the passed position staged across several frames.
+    runtime.state.upload_cap = 256;
+    while fixture
+        .app
+        .world()
+        .resource::<TransparentSortRuntime>()
+        .state
+        .staged
+        .is_none()
+    {
+        fixture.frame(passed);
+        assert!(!complete(&fixture));
+    }
+    settle(&mut fixture, end);
 }
 
 pub(super) const STAGES: [RuntimeStage; 3] = [

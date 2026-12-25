@@ -1,5 +1,6 @@
 use super::*;
 use crate::ui_runtime::presentation::forms::{ServerUiPack, pack_harness, snapshot};
+use launcher::menu::settings_options::{CHAT_POSITION_OPTION, SETTINGS_OPTIONS, SettingsOptions};
 
 const JAVA_RENDERER: &str = "java_mob_effects_renderer";
 const VANILLA_RENDERER: &str = "mob_effects_renderer";
@@ -124,4 +125,84 @@ fn java_pack_draws_rows_and_the_vanilla_pack_draws_the_column() {
     assert_eq!(customs(nodes, VANILLA_RENDERER).len(), 1);
     assert!(customs(nodes, JAVA_RENDERER).is_empty());
     snapshot::write(&input, "hud_effects_vanilla");
+}
+
+/// Mods read where the effect icons draw, not the whole control of vanilla's column.
+#[test]
+fn mods_read_the_bounds_of_the_drawn_effect_icons() {
+    let mut player_runtime = player_state::PlayerState::new(1);
+    let runtime = session(&mut player_runtime);
+    let Some(mut presentation) = engine_presentation_with(pack_harness::font()) else {
+        eprintln!("skipping effect icon bounds: missing vanilla-v1.mcbeui; make assets");
+        return;
+    };
+    let server_hud = ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/hud_screen.json".into(),
+            br#"{"namespace":"hud","root_panel":{"alpha":1.0}}"#.to_vec(),
+        )]],
+        ..Default::default()
+    };
+    let element = ui::mod_hud::VanillaElement::StatusEffects;
+    for (pack, icons) in [
+        (ServerUiPack::default(), [540.0, 1.0, 99.0, 49.0]),
+        (server_hud, [613.0, 59.0, 20.0, 100.0]),
+    ] {
+        presentation.set_server_ui_pack(&pack);
+        *presentation.hud_frame_mut() = first_person();
+        for (hidden, bounds) in [(None, Some(icons)), (Some(element), None)] {
+            presentation
+                .mod_ui_mut()
+                .set_hidden_hud_elements(ui::mod_hud::HiddenElements::from_elements(hidden));
+            build(&player_runtime, &mut presentation, &runtime, 0);
+            assert_eq!(
+                presentation.hud_elements().1[element.index()],
+                ui::mod_hud::ElementState {
+                    visible: true,
+                    bounds
+                }
+            );
+        }
+    }
+}
+
+/// A pack may ignore the HUD screen in one chat placement; icons it no longer draws have no
+/// bounds.
+#[test]
+fn an_ignored_hud_screen_reports_no_effect_bounds() {
+    let mut player_runtime = player_state::PlayerState::new(1);
+    let runtime = session(&mut player_runtime);
+    let Some(mut presentation) = engine_presentation_with(pack_harness::font()) else {
+        eprintln!("skipping ignored HUD bounds: missing vanilla-v1.mcbeui; make assets");
+        return;
+    };
+    presentation.set_server_ui_pack(&ServerUiPack {
+        ui_layers: vec![vec![(
+            "ui/hud_screen.json".into(),
+            br#"{"namespace":"hud","hud_screen":{"ignored":"$cinnabar_chat_top"}}"#.to_vec(),
+        )]],
+        ..Default::default()
+    });
+    *presentation.hud_frame_mut() = first_person();
+    let chat_position = SETTINGS_OPTIONS
+        .iter()
+        .position(|option| option.id == CHAT_POSITION_OPTION.id)
+        .unwrap();
+    let mut options = SettingsOptions::default();
+    for (placement, drawn) in [
+        (CHAT_POSITION_OPTION.min, true),
+        (CHAT_POSITION_OPTION.max, false),
+        (CHAT_POSITION_OPTION.min, true),
+    ] {
+        options.set(chat_position, placement);
+        presentation.set_chat_settings_snapshot((Arc::new(options.clone()), None));
+        build(&player_runtime, &mut presentation, &runtime, 0);
+        let effects =
+            presentation.hud_elements().1[ui::mod_hud::VanillaElement::StatusEffects.index()];
+        assert_eq!(
+            effects.bounds.is_some(),
+            drawn,
+            "chat placement {placement}"
+        );
+    }
 }

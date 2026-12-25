@@ -27,6 +27,7 @@ fn committed_actor_names_preserve_login_chat_identity_and_credits_name() {
         main_hand: None,
         off_hand: None,
         equipment_count: 0,
+        slot_network_ids: Default::default(),
         held_network_ids: [0; 2],
         held_variants: Default::default(),
         main_hand_metadata: 0,
@@ -53,8 +54,7 @@ fn committed_actor_names_preserve_login_chat_identity_and_credits_name() {
         feed.uuid[0] += 1;
         app.world_mut()
             .resource_mut::<ClientWorld>()
-            .stream
-            .as_mut()
+            .stream_mut()
             .unwrap()
             .sync_local_player_pose(&feed);
         schedule.run(app.world_mut());

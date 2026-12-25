@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use bevy::prelude::Vec3;
 use protocol::*;
+use session_scope::SessionScoped;
 
 use super::*;
 
@@ -134,7 +135,7 @@ fn priorities_use_metadata_indices_and_category_zero_exclusion_sentinel() {
 }
 
 #[test]
-fn event_dedup_and_world_replacement_drop_server_policy() {
+fn event_dedup_and_session_end_drop_server_policy() {
     let mut state = ServerAimAssist::default();
     state.observe_identity(Some((1, 0)));
     state.apply(
@@ -149,6 +150,7 @@ fn event_dedup_and_world_replacement_drop_server_policy() {
     state.observe_identity(Some((1, 1)));
     assert!(state.settings().is_some());
     assert_ne!(state.revision(), revision);
+    state = state.next_session();
     state.observe_identity(Some((2, 0)));
     assert!(state.settings().is_none());
     state.apply(
@@ -156,6 +158,58 @@ fn event_dedup_and_world_replacement_drop_server_policy() {
         &CameraEvent::AimAssist(settings(CameraAimAssistTargetMode::Distance)),
     );
     assert!(state.settings().is_some());
+}
+
+/// The next server must inherit neither rules nor targets, and its packet sequence restarts.
+#[test]
+fn the_next_session_keeps_only_the_skip_count_and_a_newer_revision() {
+    let mut state = ServerAimAssist::default();
+    state.observe_identity(Some((1, 0)));
+    state.apply(1, &CameraEvent::AimAssistPresets(registry(true)));
+    state.apply(
+        2,
+        &CameraEvent::AimAssistActorPriority(
+            [CameraAimAssistActorPriority {
+                preset_index: 7,
+                category_index: 4,
+                actor_index: 9,
+                priority: 81,
+            }]
+            .into(),
+        ),
+    );
+    let mut command = settings(CameraAimAssistTargetMode::Angle);
+    state.apply(3, &CameraEvent::AimAssist(command.clone()));
+    command.preset_id = Arc::from("missing");
+    state.apply(4, &CameraEvent::AimAssist(command));
+    let mut frame = AimAssistFrame::default();
+    frame.synchronize(&state);
+    frame.target = Some(AimAssistTarget {
+        kind: TargetKind::Block {
+            position: [0; 3],
+            face: 0,
+        },
+        minimum: Vec3::ZERO,
+        maximum: Vec3::ONE,
+        point: Vec3::ZERO,
+        direction: Vec3::Z,
+        score: 0.0,
+    });
+
+    let mut next = state.next_session();
+    assert!(next.settings().is_none());
+    assert!(!next.has_preset("test:preset"));
+    assert_eq!(next.actor_priority(7, 4, 9), Some(0));
+    assert_eq!(next.semantic_skips(), 1);
+    assert_ne!(next.revision(), state.revision());
+
+    next.apply(
+        1,
+        &CameraEvent::AimAssist(settings(CameraAimAssistTargetMode::Angle)),
+    );
+    assert!(next.settings().is_some());
+    frame.synchronize(&next);
+    assert!(frame.target.is_none());
 }
 
 #[test]

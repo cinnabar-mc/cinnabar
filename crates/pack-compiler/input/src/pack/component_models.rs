@@ -12,7 +12,12 @@ use assets::{
 };
 use protocol_ids::BlockRenderMethod;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// One state's resolved geometry, texture and raster policy.
 #[derive(Debug, Clone)]
@@ -25,8 +30,9 @@ pub struct ComponentModel {
     pub rotation: u8,
 }
 
-/// Reads finite JSON inputs without following directory links or exceeding the catalog bound.
-fn documents(root: &Path) -> Result<Vec<Value>, AssetError> {
+/// Reads finite JSON inputs with their paths, without following directory links or exceeding
+/// the catalog bound.
+pub(super) fn documents(root: &Path) -> Result<Vec<(PathBuf, Value)>, AssetError> {
     let mut pending = vec![root.to_owned()];
     let mut result = Vec::new();
     let mut count = 0;
@@ -64,7 +70,7 @@ fn documents(root: &Path) -> Result<Vec<Value>, AssetError> {
             if kind.is_dir() {
                 pending.push(path);
             } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "json") {
-                result.push(read_json(&path)?);
+                result.push((path.clone(), read_json(&path)?));
             }
         }
     }
@@ -214,7 +220,7 @@ pub(super) fn install(
         return Ok(());
     }
     let mut models = BTreeMap::new();
-    for document in documents(&root.join("models/blocks"))? {
+    for (_, document) in documents(&root.join("models/blocks"))? {
         let document = Arc::new(document);
         if let Some(entries) = document.get("minecraft:geometry").and_then(Value::as_array) {
             for entry in entries {
@@ -227,7 +233,7 @@ pub(super) fn install(
             }
         }
     }
-    for document in documents(&behavior.join("blocks"))? {
+    for (_, document) in documents(&behavior.join("blocks"))? {
         let Some(block) = document.get("minecraft:block") else {
             continue;
         };
