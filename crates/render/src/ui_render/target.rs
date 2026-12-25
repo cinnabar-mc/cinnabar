@@ -1,9 +1,11 @@
 //! Native-resolution UI composition after the reduced world has finished rendering.
 
-use super::upscale::{FsrConstants, UpscalePass, UpscalePipeline, UpscalePipelines};
+use super::upscale::{
+    FsrConstants, RCAS_SHARPNESS_STOPS, UpscalePass, UpscalePipeline, UpscalePipelines,
+};
 use crate::{
     gpu_allocation::{self, FailedRequests},
-    render_scale::{RenderScaleOutput, RenderScaleReserve},
+    render_scale::{RenderScaleOutput, RenderScaleReserve, RenderScaleUpscaling},
 };
 use bevy::{
     core_pipeline::blit::{BlitPipeline, BlitPipelineKey},
@@ -14,6 +16,7 @@ use bevy::{
         view::{PostProcessWrite, ViewTarget},
     },
 };
+use render_api::UpscalingMode;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -33,7 +36,8 @@ pub(crate) struct NativeUiTarget {
     sampler: Sampler,
     seed_pipelines: UpscalePipelines,
     present_pipeline: CachedRenderPipelineId,
-    seed_bindings: Mutex<Vec<(TextureViewId, u32, BindGroup)>>,
+    /// Upscale inputs by source view; only the second native view is bound for sharpening.
+    seed_bindings: Mutex<Vec<(TextureViewId, BindGroup)>>,
     present_bindings: [BindGroup; 2],
 }
 
@@ -100,10 +104,10 @@ impl NativeUiTarget {
 
     /// Keeps only this frame's native scene and presentation observations. A target that is only
     /// `reserved` stays unavailable.
-    fn begin_frame(&self, cache: &PipelineCache, sharpen: bool, reserved: bool) {
+    fn begin_frame(&self, cache: &PipelineCache, mode: UpscalingMode, reserved: bool) {
         self.available.store(
             !reserved
-                && self.seed_pipelines.ready_pass(cache, sharpen).is_some()
+                && self.seed_pipelines.ready_stages(cache, mode).is_some()
                 && cache.get_render_pipeline(self.present_pipeline).is_some(),
             Ordering::Relaxed,
         );
@@ -171,13 +175,11 @@ impl NativeUiTarget {
         ) else {
             return false;
         };
-        let sharpness = world
-            .get_resource::<crate::render_scale::RenderScaleSharpen>()
-            .and_then(|filter| filter.0);
-        let Some(pass) = self.seed_pipelines.ready_pass(cache, sharpness.is_some()) else {
+        let mode = upscaling_mode(world.get_resource());
+        let Some(stages) = self.seed_pipelines.ready_stages(cache, mode) else {
             return false;
         };
-        let sharpen = pass == UpscalePass::Easu && sharpness.is_some();
+        let sharpen = stages.contains(&UpscalePass::Rcas);
         let source = target.main_texture_view();
         let live = [
             source.id(),
@@ -188,16 +190,11 @@ impl NativeUiTarget {
             .seed_bindings
             .lock()
             .expect("native UI seed bindings lock");
-        bindings.retain(|(id, _, _)| live.contains(id));
+        bindings.retain(|(id, _)| live.contains(id));
         let mut binding = |source: &TextureView, input, sharpness: Option<f32>| {
-            let strength = sharpness.map_or(0.0, |stops| (-stops).exp2()).to_bits();
-            if let Some((_, _, binding)) = bindings
-                .iter()
-                .find(|(id, key, _)| *id == source.id() && *key == strength)
-            {
+            if let Some((_, binding)) = bindings.iter().find(|(id, _)| *id == source.id()) {
                 return binding.clone();
             }
-            bindings.retain(|(id, _, _)| *id != source.id());
             let binding = upscale.binding(
                 context.render_device(),
                 cache,
@@ -210,7 +207,7 @@ impl NativeUiTarget {
                     target.main_texture_format() == render_scene::SCENE_HDR_FORMAT,
                 ),
             );
-            bindings.push((source.id(), strength, binding.clone()));
+            bindings.push((source.id(), binding.clone()));
             binding
         };
         let source_binding = binding(
@@ -218,43 +215,29 @@ impl NativeUiTarget {
             crate::render_bounds::extent(target.main_texture_view()),
             None,
         );
-        let rcas_binding = sharpen.then(|| binding(&self.views[1], self.extent(), sharpness));
+        let rcas_binding =
+            sharpen.then(|| binding(&self.views[1], self.extent(), Some(RCAS_SHARPNESS_STOPS)));
         drop(bindings);
         self.current.store(0, Ordering::Relaxed);
+        // Every mode ends in the first view, so sharpening reads EASU's result from the second.
+        let first = stages[0];
+        encode_blit(
+            world,
+            context,
+            &self.views[usize::from(sharpen)],
+            self.seed_pipelines.get(cache, first).unwrap(),
+            &source_binding,
+            first.label(),
+        );
         if let Some(rcas_binding) = rcas_binding {
-            encode_blit(
-                world,
-                context,
-                &self.views[1],
-                cache.get_render_pipeline(self.seed_pipelines.easu).unwrap(),
-                &source_binding,
-                "FSR1 EASU",
-            );
+            let rcas = UpscalePass::Rcas;
             encode_blit(
                 world,
                 context,
                 &self.views[0],
-                cache.get_render_pipeline(self.seed_pipelines.rcas).unwrap(),
+                self.seed_pipelines.get(cache, rcas).unwrap(),
                 &rcas_binding,
-                "FSR1 RCAS",
-            );
-        } else {
-            encode_blit(
-                world,
-                context,
-                &self.views[0],
-                cache
-                    .get_render_pipeline(match pass {
-                        UpscalePass::Easu => self.seed_pipelines.easu,
-                        _ => self.seed_pipelines.bilinear,
-                    })
-                    .unwrap(),
-                &source_binding,
-                if pass == UpscalePass::Easu {
-                    "FSR1 EASU"
-                } else {
-                    "bilinear world fallback"
-                },
+                rcas.label(),
             );
         }
         self.ready.store(true, Ordering::Relaxed);
@@ -313,6 +296,11 @@ impl NativeUiTarget {
     }
 }
 
+/// The requested filter, or the default before the host publishes one.
+fn upscaling_mode(upscaling: Option<&RenderScaleUpscaling>) -> UpscalingMode {
+    upscaling.map_or(UpscalingMode::DEFAULT, |upscaling| upscaling.0)
+}
+
 /// Encodes a full-coverage blit without sampling the output attachment itself.
 fn encode_blit(
     world: &World,
@@ -369,10 +357,11 @@ pub(crate) fn prepare_native_ui_targets(
     mut pipelines: Option<ResMut<SpecializedRenderPipelines<BlitPipeline>>>,
     mut upscale: Option<ResMut<UpscalePipeline>>,
     mut failed: Local<FailedRequests<NativeUiRequest>>,
-    sharpen: Option<Res<crate::render_scale::RenderScaleSharpen>>,
+    upscaling: Option<Res<RenderScaleUpscaling>>,
     views: Query<NativeUiView>,
     removed: Query<Entity, (With<NativeUiTarget>, Without<ViewTarget>)>,
 ) {
+    let mode = upscaling_mode(upscaling.as_deref());
     failed.retain(|entity| {
         views
             .get(entity)
@@ -410,11 +399,7 @@ pub(crate) fn prepare_native_ui_targets(
         if let Some(previous) =
             previous.filter(|previous| previous.matches(&device, target, extent))
         {
-            previous.begin_frame(
-                &cache,
-                sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),
-                reserved,
-            );
+            previous.begin_frame(&cache, mode, reserved);
             continue;
         }
         // Standalone UI preparation does not need the core pipeline's blit resources.
@@ -456,11 +441,7 @@ pub(crate) fn prepare_native_ui_targets(
                 &cache,
             )
         }) {
-            native.begin_frame(
-                &cache,
-                sharpen.as_ref().is_some_and(|filter| filter.0.is_some()),
-                reserved,
-            );
+            native.begin_frame(&cache, mode, reserved);
             commands.entity(entity).insert(native);
         } else if previous.is_some() {
             commands.entity(entity).remove::<NativeUiTarget>();
