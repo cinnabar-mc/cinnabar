@@ -337,7 +337,6 @@ impl From<render_model::TransparentSortMetricsSnapshot> for TransparentSortMetri
 pub struct ModelWorkloadCountSnapshot {
     pub model_ref_count: usize,
     pub model_draw_ref_count: usize,
-    pub legacy_fixed_slot_quad_invocations_avoided: usize,
 }
 
 impl From<render_model::ModelWorkloadCount> for ModelWorkloadCountSnapshot {
@@ -345,8 +344,6 @@ impl From<render_model::ModelWorkloadCount> for ModelWorkloadCountSnapshot {
         Self {
             model_ref_count: snapshot.model_ref_count,
             model_draw_ref_count: snapshot.model_draw_ref_count,
-            legacy_fixed_slot_quad_invocations_avoided: snapshot
-                .legacy_fixed_slot_quad_invocations_avoided,
         }
     }
 }
@@ -764,16 +761,8 @@ impl MetricsCollector {
                 .transparent_water_distinct_tint_count,
             resident_model_ref_count: self.model_workload.resident.model_ref_count,
             resident_model_draw_ref_count: self.model_workload.resident.model_draw_ref_count,
-            resident_legacy_fixed_slot_quad_invocations_avoided: self
-                .model_workload
-                .resident
-                .legacy_fixed_slot_quad_invocations_avoided,
             visible_model_ref_count: self.model_workload.visible.model_ref_count,
             visible_model_draw_ref_count: self.model_workload.visible.model_draw_ref_count,
-            visible_legacy_fixed_slot_quad_invocations_avoided: self
-                .model_workload
-                .visible
-                .legacy_fixed_slot_quad_invocations_avoided,
             assets: self.assets.clone(),
         }
     }

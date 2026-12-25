@@ -298,12 +298,6 @@ impl GameplayContext<'_> {
             jump_held: self.input.as_ref()?.snapshot()?.phases
                 [semantic_input::Action::Jump as usize]
                 .held,
-            sprint_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sprint as usize]
-                .held,
-            sneak_held: self.input.as_ref()?.snapshot()?.phases
-                [semantic_input::Action::Sneak as usize]
-                .held,
             eligible: true,
             knockback_sequence: physics.knockback_sequence(),
         })
