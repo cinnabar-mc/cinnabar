@@ -19,7 +19,7 @@ import (
 // TestExampleConfigUsesTemporaryStorage checks that configuration opens no persistent stores.
 func TestExampleConfigUsesTemporaryStorage(t *testing.T) {
 	dir := t.TempDir()
-	uc := exampleConfig("127.0.0.1:19132", filepath.Join(dir, "resources"))
+	uc := exampleConfig("127.0.0.1:19132", dir)
 	uc.World.Folder = filepath.Join(dir, "world")
 	uc.Players.Folder = filepath.Join(dir, "players")
 	conf, err := uc.Config(slog.Default())
@@ -37,6 +37,17 @@ func TestExampleConfigUsesTemporaryStorage(t *testing.T) {
 	for _, path := range []string{uc.World.Folder, uc.Players.Folder} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("persistent storage %s exists or cannot be checked: %v", path, err)
+		}
+	}
+}
+
+// TestExampleConfigKeepsFilesInData checks that the identity key and packs stay out of the checkout.
+func TestExampleConfigKeepsFilesInData(t *testing.T) {
+	dir := t.TempDir()
+	uc := exampleConfig("127.0.0.1:19132", dir)
+	for _, path := range []string{uc.Network.NetherNet.KeyFile, uc.Resources.Folder} {
+		if filepath.Dir(path) != dir {
+			t.Errorf("path %q is outside the data directory %q", path, dir)
 		}
 	}
 }

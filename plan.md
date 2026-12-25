@@ -1022,7 +1022,8 @@ transport/session identity.
 NetherNet:
 
 - NetherNet is the only transport. A server without HTTP signaling reads offline and cannot be joined,
-  and a gathering assigned `DEFAULT` (RakNet) is refused; retail's handling of `DEFAULT` is unverified.
+  and a gathering assigned `DEFAULT` (RakNet) is refused. Unverified against retail: addressed-server
+  joins and the handling of `DEFAULT`.
 - A refused relay config request, or one past the unverified 10 s implementation bound, leaves a
   join on local ICE candidates.
 - Confirmed gap: Cinnabar drops the relay config's TURN URL and never relays a join, while vanilla
