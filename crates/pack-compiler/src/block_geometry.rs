@@ -28,6 +28,8 @@ pub const FACE_NAMES: [&str; 6] = ["west", "east", "down", "up", "north", "south
 pub struct FaceUv {
     pub uv: [f32; 2],
     pub size: [f32; 2],
+    /// Clockwise quarter turns as seen from outside the cube.
+    quarter_turns: usize,
     pub material_instance: Option<String>,
 }
 
@@ -74,6 +76,7 @@ impl Geometry {
                     Some(FaceUv {
                         uv,
                         size,
+                        quarter_turns: 0,
                         material_instance: None,
                     })
                 }),
@@ -99,6 +102,7 @@ impl Geometry {
                         matches!(face, "north" | "south").then(|| FaceUv {
                             uv: [0.0; 2],
                             size: [16.0; 2],
+                            quarter_turns: 0,
                             material_instance: Some("cross".to_owned()),
                         })
                     }),
@@ -257,20 +261,18 @@ fn parse_cube(cube: &Value, bone: &Arc<str>) -> Option<Cube> {
         Value::Object(faces) => FACE_NAMES.map(|name| {
             let face = faces.get(name)?;
             let uv = face["uv"].as_array()?;
-            let mut uv = [number(uv.first()?)?, number(uv.get(1)?)?];
-            let mut size = face["uv_size"]
-                .as_array()
-                .and_then(|size| Some([number(size.first()?)?, number(size.get(1)?)?]))
-                .unwrap_or([0.0, 0.0]);
-            if number(&face["uv_rotation"]) == Some(180.0) {
-                for axis in 0..2 {
-                    uv[axis] += size[axis];
-                    size[axis] = -size[axis];
-                }
-            }
             Some(FaceUv {
-                uv,
-                size,
+                uv: [number(uv.first()?)?, number(uv.get(1)?)?],
+                size: face["uv_size"]
+                    .as_array()
+                    .and_then(|size| Some([number(size.first()?)?, number(size.get(1)?)?]))
+                    .unwrap_or([0.0, 0.0]),
+                quarter_turns: match face["uv_rotation"].as_i64() {
+                    Some(90) => 1,
+                    Some(180) => 2,
+                    Some(270) => 3,
+                    _ => 0,
+                },
                 material_instance: face["material_instance"].as_str().map(str::to_owned),
             })
         }),
@@ -295,6 +297,7 @@ fn box_uv(offset: [f32; 2], size: [f32; 3]) -> [Option<FaceUv>; 6] {
         Some(FaceUv {
             uv,
             size,
+            quarter_turns: 0,
             material_instance: None,
         })
     };
@@ -341,7 +344,7 @@ impl Cube {
             let (u0, v0) = (uv.uv[0], uv.uv[1]);
             let (u1, v1) = (u0 + uv.size[0], v0 + uv.size[1]);
             // Corner UVs per face in the same order as `positions`.
-            let uvs = match face {
+            let mut uvs = match face {
                 0 => [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
                 1 => [[u1, v1], [u1, v0], [u0, v0], [u0, v1]],
                 2 => [[u1, v0], [u0, v0], [u0, v1], [u1, v1]],
@@ -349,6 +352,8 @@ impl Cube {
                 4 => [[u1, v1], [u1, v0], [u0, v0], [u0, v1]],
                 _ => [[u0, v1], [u1, v1], [u1, v0], [u0, v0]],
             };
+            // The quad winds counterclockwise, so a clockwise turn takes the next corner's UV.
+            uvs.rotate_left(uv.quarter_turns);
             quads.push((
                 FaceQuad {
                     face,
