@@ -10,7 +10,7 @@ The flow is the player's, not the mod's:
 2. A component may declare what it wants in a top-level `cinnabar:grants` custom section containing a `ModGrants` JSON object. The declaration requests; it grants nothing by itself. A personal component with no declaration has no declared requests.
 3. The player can revoke individual grants, or all of them, at any time in Settings. Permission changes reload that mod, so it restarts under the new grants.
 
-Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input, or read what the player sends: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `keys` and `inventory`. Expect players to read those twice.
+Some capabilities are marked sensitive in the permission list because they can change combat, movement or gameplay input, read what the player sends, or write files outside the client: `camera`, `item_use`, `interaction`, `packets`, `controls`, `movement`, `commands`, `chat`, `files`, `keys` and `inventory`. Expect players to read those twice.
 
 Server consent does not control personal-mod grants. A personal mod runs under its player's grants in local and remote worlds alike. A server can stop a mod on its connection through its [policy](how-mods-run.md#server-policy), but it can never add, remove or change a grant. Paired mods are different: the server offers the client part, and its permissions are declared in the project — see [Paired mods](paired-mods.md).
 
@@ -42,6 +42,7 @@ Grant names below are the `ModGrants` field names; the label is what the permiss
 | `commands` | Commands | Requesting the named commands only; the list is part of the grant |
 | `chat` | Chat | Chat handlers, which read and can stop the messages and commands the player sends |
 | `settings` | Settings file | The companion settings file in [Settings and storage](settings-and-storage.md) |
+| `files` | Output folders | Writing files in new folders the player names with the listed commands; the list is part of the grant. See [Settings and storage](settings-and-storage.md#output-folders) |
 | `render` | Rendering | Post-process passes and world primitives |
 | `render_depth` | Scene depth | Lets render passes read scene depth |
 | `world_draw` | World drawing | Retained world geometry |

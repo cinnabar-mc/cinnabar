@@ -10,6 +10,7 @@ fn grant_all_enables_capabilities_and_only_declared_command_names() {
         let component = mods.join("mod.wasm");
         let requested = mod_host::ModGrants {
             commands: vec!["ability".into(), "say".into()],
+            files: vec!["export".into()],
             ..Default::default()
         };
         if declared {
@@ -46,19 +47,24 @@ fn grant_all_enables_capabilities_and_only_declared_command_names() {
             if matches!(action, Action::GrantAll(_)) {
                 let grants = &after[0].entry.grants;
                 grants.validate().unwrap();
-                assert_eq!(
-                    grants.commands,
-                    if declared {
-                        requested.commands.clone()
-                    } else {
-                        Vec::new()
-                    }
-                );
+                for (granted, requested) in [
+                    (&grants.commands, &requested.commands),
+                    (&grants.files, &requested.files),
+                ] {
+                    assert_eq!(
+                        *granted,
+                        if declared {
+                            requested.clone()
+                        } else {
+                            Default::default()
+                        }
+                    );
+                }
                 for capability in mod_host::ModGrants::CAPABILITIES {
                     assert_eq!(
                         (capability.enabled)(grants),
                         match capability.name {
-                            "commands" => declared,
+                            "commands" | "files" => declared,
                             _ if !capability.applies_to(false) => false,
                             _ => true,
                         },
@@ -147,6 +153,13 @@ fn batch_permission_actions_grant_exact_requests_and_revoke_all() {
         .zip(mod_host::ModGrants::CAPABILITIES)
     {
         assert_eq!(permission.name, capability.label);
+        let names = (capability.values)(&requested);
+        let mut description = capability.description.trim().to_owned();
+        if !names.is_empty() {
+            description += &format!(" Allowed: {}.", names.join(", "));
+        }
+        assert_eq!(permission.description, description);
+        assert_eq!(permission.requested_values, names);
         assert_eq!(permission.sensitive, capability.sensitive);
         assert_eq!(permission.requested, Some((capability.enabled)(&requested)));
     }
@@ -161,6 +174,19 @@ fn batch_permission_actions_grant_exact_requests_and_revoke_all() {
         .iter()
         .find(|item| item.file == "zoom.wasm")
         .unwrap();
+    let commands = updated_card
+        .permissions
+        .iter()
+        .find(|permission| permission.name == "Commands")
+        .unwrap();
+    let allowed = requested.commands.join(", ");
+    assert!(
+        commands
+            .description
+            .ends_with(&format!(" Allowed: {allowed}. Requested: ability, say.")),
+        "{}",
+        commands.description
+    );
     assert_eq!(updated_card.requested_counts(), (2, 3));
     assert!(
         updated_card

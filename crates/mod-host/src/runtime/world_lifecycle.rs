@@ -29,6 +29,7 @@ impl State {
             hud,
             presentation,
             facts: _,
+            files: _,
             pending: _,
             writes: _,
             grants: _,

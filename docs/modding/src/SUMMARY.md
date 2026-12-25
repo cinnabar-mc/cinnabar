@@ -30,6 +30,7 @@
 - [Environment](reference/environment.md)
 - [Events](reference/events.md)
 - [Facts](reference/facts.md)
+- [Files](reference/files.md)
 - [Gameplay](reference/gameplay.md)
 - [HUD](reference/hud.md)
 - [Input](reference/input.md)

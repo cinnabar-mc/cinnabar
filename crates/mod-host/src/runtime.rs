@@ -59,6 +59,7 @@ mod drawing_tests;
 pub(crate) mod exports;
 #[path = "facts_host.rs"]
 mod facts_host;
+mod files_host;
 #[path = "gameplay.rs"]
 mod gameplay;
 #[path = "hud.rs"]
@@ -101,6 +102,7 @@ pub(crate) struct State {
     hud: hud::HudState,
     presentation: presentation_host::PresentationState,
     facts: facts_host::FactsState,
+    files: files_host::FilesState,
     pending: Option<String>,
     writes: u32,
     pub(crate) grants: ModGrants,
@@ -157,6 +159,7 @@ impl State {
             hud: hud::HudState::default(),
             presentation: Default::default(),
             facts: Default::default(),
+            files: Default::default(),
             pending: None,
             writes: 0,
             grants,
@@ -616,6 +619,7 @@ impl Instance {
         state.label = None;
         state.hud.revoke();
         state.presentation = Default::default();
+        state.files.revoke();
         state.player_state.revoke();
         state.terrain = Default::default();
         state.environment.revoke();
