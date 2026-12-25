@@ -105,6 +105,26 @@ impl ActorStore {
             })
     }
 
+    /// The tracked actor `hook` caught, or `None` when `hook` is not a fishing hook.
+    fn caught_actor(&self, hook: &ActorSnapshot) -> Option<&ActorSnapshot> {
+        if hook.entity_fact.native_class != NativeEntityClass::FishingHook {
+            return None;
+        }
+        metadata_i64(hook, ActorDataKey::Target.wire_value())
+            .and_then(|id| self.actor_by_unique(id))
+    }
+
+    /// Whether [`Self::hold_caught_fishing_hooks`] places this actor on one it caught.
+    pub(super) fn holds_fishing_hook(&self, runtime_id: u64) -> bool {
+        self.actors
+            .get(&runtime_id)
+            .and_then(|hook| self.caught_actor(hook))
+            .is_some_and(|caught| {
+                !caught.is_spectator(self.facts.world_default_game_mode)
+                    && caught.bounding_box().is_some()
+            })
+    }
+
     /// Holds each fishing hook that caught an actor at the top of that actor's box, turned as
     /// the actor is. A caught spectator removes the hook, and once the actor is gone the hook
     /// follows its own movement again.
@@ -116,11 +136,7 @@ impl ActorStore {
             .iter()
             .filter_map(|runtime| {
                 let hook = self.actors.get(runtime)?;
-                if hook.entity_fact.native_class != NativeEntityClass::FishingHook {
-                    return None;
-                }
-                let caught = metadata_i64(hook, ActorDataKey::Target.wire_value())
-                    .and_then(|id| self.actor_by_unique(id))?;
+                let caught = self.caught_actor(hook)?;
                 if caught.is_spectator(world_default) {
                     return Some((*runtime, None));
                 }
@@ -367,7 +383,8 @@ mod tests {
         store
     }
 
-    fn catch(store: &mut ActorStore, sequence: u64) {
+    /// Points the hook's `key` metadata at the actor with `unique_id`.
+    fn link_hook(store: &mut ActorStore, sequence: u64, key: ActorDataKey, unique_id: i64) {
         store.apply(
             1,
             sequence,
@@ -375,8 +392,8 @@ mod tests {
                 dimension: 0,
                 runtime_id: HOOK,
                 metadata: Arc::from([ActorMetadata {
-                    key: ActorDataKey::Target.wire_value(),
-                    value: ActorMetadataValue::Long(CAUGHT_UNIQUE_ID),
+                    key: key.wire_value(),
+                    value: ActorMetadataValue::Long(unique_id),
                 }]),
                 properties: Arc::from([]),
                 tick: 0,
@@ -384,7 +401,17 @@ mod tests {
         );
     }
 
-    fn move_to(store: &mut ActorStore, sequence: u64, runtime_id: u64, position: [f32; 3]) {
+    fn catch(store: &mut ActorStore, sequence: u64) {
+        link_hook(store, sequence, ActorDataKey::Target, CAUGHT_UNIQUE_ID);
+    }
+
+    fn move_to(
+        store: &mut ActorStore,
+        sequence: u64,
+        runtime_id: u64,
+        position: [f32; 3],
+        teleported: bool,
+    ) {
         store.apply(
             1,
             sequence,
@@ -397,7 +424,7 @@ mod tests {
                 yaw: None,
                 head_yaw: None,
                 on_ground: None,
-                teleported: false,
+                teleported,
                 force_local_move: false,
                 player_mode: None,
                 source_tick: None,
@@ -420,14 +447,48 @@ mod tests {
         assert_eq!(hook.yaw, 90.0);
 
         // The server's own hook position does not pull the hook off the actor.
-        move_to(&mut store, 4, CAUGHT, [10.0, 63.0, 1.0]);
-        move_to(&mut store, 5, HOOK, [4.0, 60.4, -2.0]);
+        move_to(&mut store, 4, CAUGHT, [10.0, 63.0, 1.0], false);
+        move_to(&mut store, 5, HOOK, [4.0, 60.4, -2.0], false);
         for _ in 0..3 {
             store.advance_interpolation_ticks(1);
             let [x, y, z] = store.get(CAUGHT).unwrap().position;
             assert_eq!(store.get(HOOK).unwrap().position, [x, y + 0.5, z]);
         }
         assert_eq!(store.get(HOOK).unwrap().position, [10.0, 63.5, 1.0]);
+    }
+
+    #[test]
+    fn a_server_teleport_moves_neither_a_caught_fishing_hook_nor_its_line() {
+        const HELD: [f32; 3] = [4.0, 60.5, -2.0];
+        const SERVER: [f32; 3] = [20.0, 70.0, 5.0];
+        let mut store = store_with_hook_and_target(ActorEvent::Spawn);
+        store.apply(1, 3, super::super::tests::spawn(4, 40));
+        link_hook(&mut store, 4, ActorDataKey::Owner, 40);
+        catch(&mut store, 5);
+        store.advance_interpolation_ticks(2);
+
+        move_to(&mut store, 6, HOOK, SERVER, true);
+        for tick in 0..2 {
+            let hook = store.get(HOOK).unwrap();
+            assert_eq!(hook.previous_pose.position, HELD, "tick {tick}");
+            assert_eq!(hook.position, HELD, "tick {tick}");
+            let ropes = store.ropes(0.5);
+            assert_eq!(ropes.len(), 1, "tick {tick}");
+            assert_eq!(ropes[0].to, HELD, "tick {tick}");
+            store.advance_interpolation_ticks(1);
+        }
+
+        // Once released, the hook goes to the position the server sent meanwhile.
+        store.apply(
+            1,
+            7,
+            ActorEvent::Remove(ActorRemoveEvent {
+                dimension: 0,
+                unique_id: CAUGHT_UNIQUE_ID,
+            }),
+        );
+        store.advance_interpolation_ticks(1);
+        assert_eq!(store.get(HOOK).unwrap().position, SERVER);
     }
 
     #[test]
@@ -446,7 +507,7 @@ mod tests {
         store.advance_interpolation_ticks(2);
         assert_eq!(store.get(HOOK).unwrap().position, [4.0, 60.5, -2.0]);
 
-        move_to(&mut store, 5, HOOK, [4.0, 57.5, -2.0]);
+        move_to(&mut store, 5, HOOK, [4.0, 57.5, -2.0], false);
         store.advance_interpolation_ticks(3);
         assert_eq!(store.get(HOOK).unwrap().position, [4.0, 57.5, -2.0]);
     }
