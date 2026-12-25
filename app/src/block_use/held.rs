@@ -155,10 +155,9 @@ pub(super) fn maintain_block_use(
             break;
         };
         if actor_use::produce(
-            &context,
+            &mut context,
             &mut runtime,
             &selection,
-            &player_runtime,
             pick,
             &state,
             input_mode,

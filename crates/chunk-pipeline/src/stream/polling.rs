@@ -539,6 +539,16 @@ impl WorldStream {
         self.authority.set_start_game_overworld_range(range);
     }
 
+    /// Sets StartGame's base game version, which pins older interaction rules.
+    pub fn set_base_game_version(&mut self, version: protocol::BaseGameVersion) {
+        self.authority.set_base_game_version(version);
+    }
+
+    /// Forgets the server's ride offer after a use on an actor was sent.
+    pub fn withdraw_ride_offer(&mut self) {
+        self.authority.withdraw_ride_offer();
+    }
+
     pub fn dimension_transfer_area_ready(&self, position: [f32; 3]) -> bool {
         self.authority.dimension_transfer_area_ready(position)
     }

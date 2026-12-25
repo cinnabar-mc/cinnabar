@@ -6680,10 +6680,9 @@
       }
     },
     {
-      "id": "component-use",
+      "id": "base-use",
       "status": "verified",
       "members": [
-        "minecraft:agent",
         "minecraft:allay",
         "minecraft:area_effect_cloud",
         "minecraft:armadillo",
@@ -6755,7 +6754,6 @@
         "minecraft:moving_block",
         "minecraft:mule",
         "minecraft:nautilus",
-        "minecraft:npc",
         "minecraft:ocelot",
         "minecraft:ominous_item_spawner",
         "minecraft:painting",
@@ -6764,8 +6762,8 @@
         "minecraft:parrot",
         "minecraft:phantom",
         "minecraft:pig",
-        "minecraft:piglin_brute",
         "minecraft:pillager",
+        "minecraft:player",
         "minecraft:polar_bear",
         "minecraft:pufferfish",
         "minecraft:rabbit",
@@ -6797,9 +6795,7 @@
         "minecraft:tropicalfish",
         "minecraft:turtle",
         "minecraft:vex",
-        "minecraft:villager",
         "minecraft:vindicator",
-        "minecraft:wandering_trader",
         "minecraft:warden",
         "minecraft:wind_charge_projectile",
         "minecraft:witch",
@@ -6819,31 +6815,53 @@
         "minecraft:zombie_villager_v2"
       ],
       "facts": {
-        "actor_use_resolver": "Components"
+        "actor_use_resolver": "Base"
       }
     },
     {
       "id": "prevent-default-use",
       "status": "verified",
       "members": [
-        "minecraft:armor_stand"
+        "minecraft:agent",
+        "minecraft:armor_stand",
+        "minecraft:npc",
+        "minecraft:tripod_camera",
+        "minecraft:villager",
+        "minecraft:wandering_trader"
       ],
       "facts": {
         "actor_use_resolver": "PreventDefault"
       }
     },
     {
-      "id": "unresolved-use",
+      "id": "villager-use",
       "status": "verified",
       "members": [
-        "minecraft:leash_knot",
-        "minecraft:piglin",
-        "minecraft:player",
-        "minecraft:tripod_camera",
         "minecraft:villager_v2"
       ],
       "facts": {
-        "actor_use_resolver": "Unresolved"
+        "actor_use_resolver": "Villager"
+      }
+    },
+    {
+      "id": "piglin-use",
+      "status": "verified",
+      "members": [
+        "minecraft:piglin",
+        "minecraft:piglin_brute"
+      ],
+      "facts": {
+        "actor_use_resolver": "Piglin"
+      }
+    },
+    {
+      "id": "leash-knot-use",
+      "status": "verified",
+      "members": [
+        "minecraft:leash_knot"
+      ],
+      "facts": {
+        "actor_use_resolver": "LeashKnot"
       }
     }
   ],
@@ -7674,7 +7692,6 @@
       "EmptyMap": "minecraft:empty_map",
       "SplashPotion": "minecraft:splash_potion",
       "WaterBucket": "minecraft:water_bucket",
-      "Shears": "minecraft:shears",
       "NameTag": "minecraft:name_tag",
       "FireCharge": "minecraft:fire_charge"
     },

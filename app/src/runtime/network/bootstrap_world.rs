@@ -18,6 +18,7 @@ pub(super) struct StreamBootstrap<'a> {
     pub terrain_before_spawn: bool,
     /// StartGame's generator-selected overworld range.
     pub overworld_range: protocol::DimensionRange,
+    pub base_game_version: protocol::BaseGameVersion,
     /// StartGame's hashed world identity.
     pub level_identity: Option<u64>,
 }
@@ -50,6 +51,7 @@ pub(super) fn build(
         player_game_mode_uses_world_default,
         terrain_before_spawn,
         overworld_range,
+        base_game_version,
         level_identity,
     } = input;
     let StreamResources {
@@ -111,6 +113,7 @@ pub(super) fn build(
     }
     stream.set_server_animation_compiler(server_animation::compile_stop);
     stream.set_start_game_overworld_range(overworld_range);
+    stream.set_base_game_version(base_game_version);
     stream.set_world_default_game_mode(world_default_game_mode);
     stream.set_local_game_mode_follows_default(player_game_mode_uses_world_default);
     stream.set_display_interval(display_interval);

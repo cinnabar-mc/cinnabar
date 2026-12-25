@@ -227,6 +227,7 @@ pub(super) fn apply(
             player_game_mode_uses_world_default,
             terrain_before_spawn,
             overworld_range,
+            base_game_version,
             level_identity,
         },
         &packs,

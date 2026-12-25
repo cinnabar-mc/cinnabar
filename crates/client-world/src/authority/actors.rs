@@ -7,18 +7,6 @@ impl WorldAuthority {
         self.actors.animation_catalog()
     }
 
-    /// Reads the target's component proof without predicting unknown native interactions.
-    pub fn offered_use(
-        &self,
-        runtime_id: u64,
-        equipment: &crate::UseEquipment,
-    ) -> assets::entity::offered_use::OfferedUse {
-        self.actor(runtime_id).map_or(
-            assets::entity::offered_use::OfferedUse::Unresolved,
-            |actor| self.actors.offered_use(actor, equipment),
-        )
-    }
-
     /// Publishes local placement, reanchoring animation only when presentation changes.
     pub fn set_local_actor_presentation_position(&mut self, position: [f32; 3], reanchor: bool) {
         self.actors.set_local_presentation_position(

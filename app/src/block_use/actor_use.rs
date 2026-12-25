@@ -11,7 +11,7 @@ use {
 pub(crate) struct ActorUse {
     packet: protocol::Packet,
     actor_runtime_id: u64,
-    local_use: LocalUse,
+    outcome: client_world::ActorUseOutcome,
     tick: u64,
     due: std::time::Duration,
     clock: RepeatClock,
@@ -23,7 +23,6 @@ pub(super) fn prepare(
     context: &BlockUseContext,
     origin: &InteractionOriginSnapshot,
     selection: &FrozenMiningSelection,
-    player: &client_state::PlayerRuntime,
     pick: FramePick,
     state: &gameplay::movement::UnsentSampleView,
     input_mode: PlayerInputMode,
@@ -64,64 +63,30 @@ pub(super) fn prepare(
         hit_position: point,
     })
     .ok()?;
-    let local_use = LocalUse::for_actor(
-        &actor.kind,
-        context.ui.gameplay_hud().has_interact_text(),
-        stream
-            .authority()
-            .offered_use(runtime_id, &use_equipment(player, &selection.item)),
-    );
     Some(ActorUse {
         packet,
         actor_runtime_id: runtime_id,
-        local_use,
+        outcome: stream.authority().actor_use(actor, &selection.item),
         tick: state.tick.saturating_add(1),
         due,
         clock,
     })
 }
 
-/// Reads the hands and armor that actor offerings test, keeping unobserved gear unknown.
-fn use_equipment(
-    player: &client_state::PlayerRuntime,
-    main_hand: &protocol::VerifiedNetworkItemStack,
-) -> client_world::UseEquipment {
-    use inventory::{PlayerInventorySlot, inventory_ledger::InventoryTarget};
-    let ledger = player.inventory.ledger();
-    let gear = |target| match ledger.gear_slot_state(target) {
-        Some(PlayerInventorySlot::Present(stack)) => Some(Some(stack)),
-        Some(PlayerInventorySlot::Empty) => Some(None),
-        Some(PlayerInventorySlot::Unknown) | None => None,
-    };
-    let offhand = gear(InventoryTarget::Offhand);
-    let armor = (0..4).map(|slot| gear(InventoryTarget::Armor(slot)));
-    client_world::UseEquipment {
-        main_hand: client_world::HandStack::verified(main_hand),
-        offhand: offhand
-            .map(|stack| stack.map_or_else(Default::default, client_world::HandStack::of)),
-        enchantments: client_world::equipment_enchantments(
-            std::iter::once(Some(main_hand.extra_data()))
-                .chain(std::iter::once(offhand).chain(armor).map(gear_extra_data)),
-        ),
-    }
-}
-
-/// An observed gear slot's user data, empty for an empty slot.
-fn gear_extra_data(slot: Option<Option<&protocol::NetworkItemStack>>) -> Option<&[u8]> {
-    slot.map(|stack| stack.map_or(&[][..], |stack| &stack.extra_data[..]))
-}
-
 /// Commits the current actor use only after its packet enters the session FIFO.
 pub(crate) fn advance(
-    context: &BlockUseContext,
+    context: &mut BlockUseContext,
     runtime: &mut BlockUseRuntime,
-    attempt: &mut ActorUse,
+    attempt: &ActorUse,
 ) -> bool {
     match context
         .network
         .send_inventory_packets(vec![attempt.packet.clone()])
     {
         Ok(()) => {
+            if let Some(stream) = context.client_world.stream_mut() {
+                stream.withdraw_ride_offer();
+            }
             runtime.record_actor_use(
                 context.ui.session_id(),
                 attempt.actor_runtime_id,
@@ -131,8 +96,8 @@ pub(crate) fn advance(
                 ItemUseTrigger::PlayerInput,
                 attempt.due,
                 attempt.tick,
-                attempt.local_use,
-                attempt.local_use == LocalUse::Interact,
+                LocalUse::for_actor(attempt.outcome),
+                attempt.outcome.takes_press(),
                 attempt.clock,
                 true,
             );
@@ -149,10 +114,9 @@ pub(crate) fn advance(
 /// Handles an actor press through the shared immediate admission boundary.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn produce(
-    context: &BlockUseContext,
+    context: &mut BlockUseContext,
     runtime: &mut BlockUseRuntime,
     selection: &FrozenMiningSelection,
-    player: &client_state::PlayerRuntime,
     pick: FramePick,
     state: &gameplay::movement::UnsentSampleView,
     input_mode: PlayerInputMode,
@@ -163,11 +127,10 @@ pub(super) fn produce(
     if trigger == ItemUseTrigger::SimulationTick {
         return false;
     }
-    let Some(mut attempt) = prepare(
+    let Some(attempt) = prepare(
         context,
         &context.origin,
         selection,
-        player,
         pick,
         state,
         input_mode,
@@ -176,6 +139,6 @@ pub(super) fn produce(
     ) else {
         return false;
     };
-    advance(context, runtime, &mut attempt);
+    advance(context, runtime, &attempt);
     true
 }

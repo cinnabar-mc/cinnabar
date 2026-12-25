@@ -32,7 +32,6 @@ pub use actor_store::{
     SLEEPING_PLAYER_NETWORK_OFFSET, SeatViewLock, VehicleRevision, dropped_item_copy_count,
     seat_world_offset, tnt_presentation,
 };
-pub use actor_store::{HandStack, UseEquipment, equipment_enchantments};
 pub use item::{
     ActorArmorPiece, ActorArmorSnapshot, ActorEquipmentSnapshot, ActorEventIdentity,
     ActorSourceTick, CanonicalItemRegistryRecord, CanonicalItemStack, EffectiveItemUse,
@@ -45,8 +44,8 @@ pub use timing::{Observed, Presented};
 
 mod authority;
 pub use authority::{
-    ActorCombatEvidence, ActorCombatKind, ActorLife, BiomeCommitReport, BlockPaletteIdentity,
-    MAX_ACTOR_LIVES, PreparedBlockIdentities,
+    ActorCombatEvidence, ActorCombatKind, ActorLife, ActorUseOutcome, BiomeCommitReport,
+    BlockPaletteIdentity, MAX_ACTOR_LIVES, PreparedBlockIdentities,
 };
 pub use authority::{
     BlockEventCue, COMMITTED_AUDIO_CAPACITY, COMMITTED_CAMERA_CAPACITY, COMMITTED_CONTROL_CAPACITY,

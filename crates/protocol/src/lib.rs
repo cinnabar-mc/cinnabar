@@ -184,7 +184,7 @@ pub use item::{
     book_needs_init, cooldown_category, edit_item_extra, held_items_match, item_anvil_data,
     item_banner_patterns, item_banner_type, item_block_list, item_book, item_bundle_id,
     item_charged_projectile, item_custom_color, item_custom_name, item_display,
-    item_enchantment_level, item_enchantment_level_value, item_enchantment_mask, item_extra_damage,
+    item_enchantment_level, item_enchantment_level_value, item_extra_damage,
     item_extra_damage_integer, item_extra_damage_value, item_extra_lock, item_extra_slot_locked,
     item_extra_unbreakable, item_filtered_custom_name, item_firework_star, item_fireworks,
     item_has_enchantment_list, item_has_trim, item_id_aux, item_map_id, item_repair_cost,
