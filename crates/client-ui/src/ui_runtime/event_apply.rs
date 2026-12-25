@@ -76,9 +76,7 @@ impl UiRuntime {
         Ok(match event {
             UiEvent::Locator(events) => {
                 let before = self.session.locator.skipped;
-                for event in events {
-                    self.session.locator.apply(event);
-                }
+                self.session.locator.apply_packet(fifo_sequence, events);
                 if self.session.locator.skipped != before {
                     tracing::warn!(
                         skipped = self.session.locator.skipped - before,

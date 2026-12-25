@@ -401,7 +401,7 @@ id = "ui-locator-bar"
 kind = "provisional"
 gate = "P5.2-HUD"
 paths = ["crates/client-ui/src/ui_runtime/locator.rs"]
-summary = "Locator distance icons, legacy colours, XP, anvil and enchanting timing and projection are provisional; an unloaded waypoint falls back to the server's position instead of the last live one, and leaving players are uncompared."
+summary = "Locator distance icons, legacy colours, XP, anvil and enchanting timing and projection are provisional; vanilla 26.30 neither filters waypoints by dimension, replaces one on a repeated add, nor draws player locations sent without a waypoint, and players leaving or changing dimension are uncompared."
 closes_when = "Native frames match."
 
 [[gap]]
