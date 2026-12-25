@@ -24,3 +24,33 @@ effect definition and verifies named spawning through the draw list. The pinned
 redstone dust and explosion definitions pass that check. Matched in-game frames
 for redstone trails/rings and white cloud particles remain required; simulation
 and draw-list checks do not qualify their complete appearance or motion.
+
+## Pack-declared materials
+
+Every pack's `materials/particles.material` merges, lowest pack first, over the
+stock declarations in `crates/particles/src/material.rs`:
+
+| Rule | Effect |
+| --- | --- |
+| `name:parent` | Splits at the last `:`, so `foo:bar:particles_add` declares `foo:bar`. |
+| Same name in a higher pack | Its parent and fields win and the lower pack's other fields stay. |
+| Names in different packs | Match up to the first `:`, so merging a higher pack's file collapses a lower pack's `foo:bar` and `foo:baz` into one declaration. |
+| Same list in a higher pack | Replaces entries by position; a longer lower list keeps its tail. |
+| `states`, `defines` | Replace the inherited list. |
+| `+states`, `-states`, `+defines`, `-defines` | Add to, then remove from, the inherited list when there is no plain list. |
+| File without `"version": "1.0.0"` in its only key, `materials` | Legacy: declarations sit at the root, and plain lists only add. |
+| Cycle or undeclared parent | The declaration is ignored. |
+
+`Blending` selects blending, with `blendSrc` and `blendDst` as its colour factors.
+Without it, `ALPHA_TEST` selects the cutout and any other material is opaque.
+`particles_base` has neither, so `particles_opaque` stays opaque when a pack ships
+the stock declarations. A name nobody declares is classified by its text.
+
+Shader packs draw the opaque, alpha-blended and additive lists. Runs with any other
+factors always draw natively, after the pack's frame.
+
+Incomplete:
+
+- No retail side-by-side comparison covers any of these rules.
+- `+name:parent` declarations are ignored.
+- Particles whose tint alpha is zero are dropped, even when the factors would show them.

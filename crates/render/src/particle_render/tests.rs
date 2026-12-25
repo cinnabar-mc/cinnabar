@@ -175,6 +175,67 @@ fn blended_and_additive_particles_keep_their_translucent_pipeline() {
     }
 }
 
+/// A shader pack draws the standard lists itself but never a custom blend.
+#[test]
+fn shader_packs_leave_custom_blends_in_the_native_queue() {
+    use assets::entity::material::EntityMaterialBlendFactor as Factor;
+    use render_scene::shaderpack::{ShaderPackEffects, ShaderPackRendering};
+
+    let blend = ParticleBlend {
+        source: Factor::DestColor,
+        destination: Factor::Zero,
+    };
+    for replaced in [false, true] {
+        let (mut app, view) = crate::queue_review_support::app();
+        let world = app.world_mut();
+        let camera = world
+            .query_filtered::<Entity, With<ExtractedView>>()
+            .single(world)
+            .unwrap();
+        world.entity_mut(camera).insert(ShaderPackRendering);
+        world.insert_resource(ShaderPackEffects {
+            particles_opaque: replaced,
+            particles_translucent: replaced,
+            particles_additive: replaced,
+            ..Default::default()
+        });
+        queue_lists(
+            &mut app,
+            ParticleGpuFrame {
+                opaque: vec![ParticleInstance::default()].into(),
+                blend: vec![ParticleInstance::default()].into(),
+                add: vec![ParticleInstance::default(); 2].into(),
+                custom_blends: vec![(blend, 1)].into(),
+                ..Default::default()
+            },
+        );
+        let opaque = crate::queue_review_support::items(&app, view).len();
+        assert_eq!(opaque, usize::from(!replaced));
+        let pending = &app.world().resource::<ParticlePhase>().0[&view];
+        let queued: Vec<_> = pending.streams[..pending.active]
+            .iter()
+            .flat_map(|stream| stream.instances.iter().map(|&(_, index)| index))
+            .collect();
+        let expected: &[u32] = if replaced { &[3] } else { &[1, 2, 3] };
+        assert_eq!(queued, expected);
+
+        let custom = pending.streams[pending.active - 1]
+            .template
+            .as_ref()
+            .unwrap()
+            .pipeline;
+        let mut cache = app.world_mut().resource_mut::<PipelineCache>();
+        let descriptor = crate::queue_review_support::queued_descriptor(&mut cache, custom);
+        assert_eq!(
+            descriptor.fragment.as_ref().unwrap().targets[0]
+                .as_ref()
+                .unwrap()
+                .blend,
+            custom_blend_state(blend)
+        );
+    }
+}
+
 #[test]
 fn particles_on_both_sides_of_glass_compose_in_depth_order() {
     for additive in [false, true] {

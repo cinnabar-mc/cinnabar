@@ -9,11 +9,11 @@ use crate::{ParticleMaterials, emitter::SpawnRequest, world::EmptyWorld};
 fn pack_declared_blends_draw_in_their_own_runs() {
     use assets::entity::material::EntityMaterialBlendFactor as Factor;
 
-    let mut materials = ParticleMaterials::default();
-    materials.insert(&serde_json::json!({"materials": {
+    let materials = ParticleMaterials::from_files([serde_json::json!({"materials": {
+        "version": "1.0.0",
         "tint:particles_blend": {"blendSrc": "DestColor", "blendDst": "SourceColor"},
         "darken:particles_blend": {"blendSrc": "DestColor", "blendDst": "Zero"},
-    }}));
+    }})]);
     let mut system = ParticleSystem::default().with_materials(materials);
     for (index, material) in ["tint", "particles_add", "darken"].into_iter().enumerate() {
         let effect = EFFECT

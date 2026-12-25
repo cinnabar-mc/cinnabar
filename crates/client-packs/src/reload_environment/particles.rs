@@ -118,20 +118,13 @@ pub(super) fn prepare_particles(
     }
 }
 
-/// Collects the particle materials the active packs declare, lower packs first.
+/// Resolves the particle materials the active packs declare.
 fn particle_materials(view: &LayeredPackView) -> ::particles::ParticleMaterials {
-    let mut materials = ::particles::ParticleMaterials::default();
-    for pack in view.layers() {
-        if let Some(root) = pack
-            .read_file(::particles::PARTICLE_MATERIAL_PATH)
-            .ok()
-            .flatten()
-            .and_then(|bytes| parse_pack_json(&bytes))
-        {
-            materials.insert(&root);
-        }
-    }
-    materials
+    ::particles::ParticleMaterials::from_files(
+        view.read_layers(::particles::PARTICLE_MATERIAL_PATH)
+            .iter()
+            .filter_map(|bytes| parse_pack_json(bytes)),
+    )
 }
 
 /// Checks effect admission against the retained texture payload.

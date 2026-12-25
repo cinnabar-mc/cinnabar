@@ -578,13 +578,14 @@ fn queue_particles(
         for (material, custom, instances, draw_function) in lists.into_iter().chain(custom_lists) {
             let first = offset;
             offset += instances.len() as u32;
-            if instances.is_empty()
-                || pack.replaces(view_entity, |drawn| match material {
+            // Shader packs draw no custom blend, so those runs always stay native.
+            let replaced = custom.is_none()
+                && pack.replaces(view_entity, |drawn| match material {
                     ParticleMode::Opaque => drawn.particles_opaque,
                     ParticleMode::Blend => drawn.particles_translucent,
                     ParticleMode::Add => drawn.particles_additive,
-                })
-            {
+                });
+            if instances.is_empty() || replaced {
                 continue;
             }
             let Ok(pipeline) = pipeline.variants.specialize(
