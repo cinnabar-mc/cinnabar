@@ -1,7 +1,7 @@
 use super::*;
 use bevy::math::Vec3;
-use render_model::STANDARD_SKIN_BYTES;
 use render_model::{ActorArtworkPages, EquipmentRaster};
+use render_model::{MAX_RENDERED_PLAYERS, STANDARD_SKIN_BYTES};
 
 fn presentation(runtime_id: u64, position: [f32; 3]) -> ActorRigPresentation {
     local_diagnostic_presentation(

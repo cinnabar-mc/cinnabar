@@ -127,7 +127,12 @@ fn cached_height_offset_changes_keep_render_and_partial_moves_on_the_same_feet()
         );
         for alpha in [0.0, 0.5, 1.0] {
             assert_eq!(
-                store.get(1).unwrap().interpolated_position(alpha).unwrap()[1],
+                store
+                    .get(1)
+                    .unwrap()
+                    .interpolated_position(alpha)
+                    .unwrap()
+                    .into_inner()[1],
                 feet
             );
         }
@@ -138,7 +143,12 @@ fn cached_height_offset_changes_keep_render_and_partial_moves_on_the_same_feet()
             store.advance_interpolation_frame(1);
             assert_eq!(store.get(1).unwrap().position[1], feet);
             assert_eq!(
-                store.get(1).unwrap().interpolated_position(1.0).unwrap()[1],
+                store
+                    .get(1)
+                    .unwrap()
+                    .interpolated_position(1.0)
+                    .unwrap()
+                    .into_inner()[1],
                 feet
             );
         }

@@ -62,7 +62,7 @@ pub(crate) fn publish(
     ) else {
         return;
     };
-    interaction.assist_direction(direction);
+    interaction.aim_freeform(direction);
     let Some(ray) = interaction.outbound_ray() else {
         return;
     };

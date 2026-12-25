@@ -23,7 +23,8 @@ use crate::{
     GameData, ProtocolError, ResourcePackHandoff,
     session_transport::MAX_READ_AHEAD_BYTES,
     session_wire::{
-        CoreMessage, HandoffPackReceiver, SessionHandoff, batch_frame_body, decode_core_message,
+        CoreMessage, HandoffArchive, HandoffPackReceiver, SessionHandoff, batch_frame_body,
+        decode_core_message,
     },
 };
 
@@ -71,7 +72,7 @@ impl LoginSequence {
     ) -> Result<
         (
             SessionHandoff,
-            Vec<Vec<u8>>,
+            Vec<HandoffArchive>,
             impl Stream<Item = Result<Bytes, BridgeError>> + Unpin,
         ),
         ProtocolError,
@@ -90,7 +91,7 @@ async fn receive_handoff<S, P>(
     join: u64,
     packs: impl Future<Output = Result<Option<P>, ProtocolError>>,
     timers: Timers,
-) -> Result<(SessionHandoff, Vec<Vec<u8>>, WebSessionReader<S>), ProtocolError>
+) -> Result<(SessionHandoff, Vec<HandoffArchive>, WebSessionReader<S>), ProtocolError>
 where
     S: Stream<Item = Result<Bytes, BridgeError>> + Unpin,
     P: AsyncRead + Unpin,

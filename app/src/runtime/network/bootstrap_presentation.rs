@@ -1,4 +1,4 @@
-use super::resource_packs::{self, PackApplication};
+use client_packs::resource_packs::{self, PackApplication};
 use client_ui::ui_runtime::UiRuntime;
 
 /// Installs session UI and audio after world and equipment publication have resolved.

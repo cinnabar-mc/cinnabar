@@ -183,9 +183,10 @@ mod android {
             .ok_or(jni::errors::Error::NullPtr(
                 "Android activity is unavailable",
             ))?;
-        // Bevy keeps the VM and this activity's global reference alive for the native loop.
+        // SAFETY: Bevy keeps the VM and this activity's global reference alive for the native loop.
         let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast())? };
         let mut env = vm.attach_current_thread()?;
+        // SAFETY: As above, the global reference outlives this borrow.
         let activity = unsafe { jni::objects::JObject::from_raw(app.activity_as_ptr().cast()) };
         let result = env.with_local_frame(1, |env| -> jni::errors::Result<[i32; 4]> {
             let array = jni::objects::JIntArray::from(

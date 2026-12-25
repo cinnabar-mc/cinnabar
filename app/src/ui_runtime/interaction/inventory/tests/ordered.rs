@@ -40,11 +40,7 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
         position: [0, 0, 0],
         runtime_entity_id: -1,
     }));
-    let presentation = UiPresentationRuntime::with_hud(
-        ui_engine::test_support::fixture_font(),
-        client_ui::test_support::fixture_hud(),
-    )
-    .unwrap();
+    let presentation = client_ui::test_support::drawn_container(None, SIZE);
     let at = player_slot_point(&presentation, 0);
     let mut app = App::new();
     app.add_message::<KeyboardInput>()
@@ -56,7 +52,7 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
         .init_resource::<AccumulatedMouseMotion>()
         .insert_resource(player)
         .insert_resource(UiRuntimeResource(runtime))
-        .insert_resource(UiPresentationResource(presentation))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
         .add_systems(
             Update,
             (drive_chat_keyboard_input, drive_inventory_ui_actions).chain(),
@@ -68,25 +64,10 @@ pub(super) fn personal_app(count: u16) -> (App, Entity) {
     (app, window)
 }
 
-/// Resolves a fallback player slot to the center of its window-space hitbox.
+/// Finds where a press reaches a player slot in window coordinates.
 fn player_slot_point(presentation: &UiPresentationRuntime, index: u8) -> Vec2 {
-    use client_ui::ui_runtime::presentation::screens;
-    let gui_size = presentation
-        .inventory_gui_point(
-            UiPoint::new(SIZE[0] as f32, SIZE[1] as f32).unwrap(),
-            SIZE,
-            1.0,
-        )
-        .unwrap();
-    let origin = screens::panel_origin(InventoryScreen::Personal, gui_size);
-    let slot = screens::screen_slots(InventoryScreen::Personal)
-        .into_iter()
-        .find(|slot| slot.hit == InventoryCellHit::Player(index))
-        .unwrap();
-    window_point(
-        presentation,
-        [origin[0] + slot.pos[0] + 1.0, origin[1] + slot.pos[1] + 1.0],
-    )
+    client_ui::test_support::container_cell_point(presentation, InventoryCellHit::Player(index))
+        .into()
 }
 
 /// Publishes a physical edge to the ordered window stream and inventory release reader.

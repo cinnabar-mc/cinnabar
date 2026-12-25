@@ -15,7 +15,7 @@ use bridge::{BridgeError, ConnectTarget, MAX_FRAME_LEN};
 
 mod pack_cache;
 mod pack_receiver;
-pub use pack_receiver::HandoffPackReceiver;
+pub use pack_receiver::{HandoffArchive, HandoffPackReceiver};
 mod server;
 pub use pack_cache::CachedArchive;
 pub use server::{

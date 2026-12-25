@@ -47,13 +47,13 @@ pack's explicit UI descriptions establish the current user-visible stack order.
 
 | Subscriber | Existing path and behavior | Replacement dependencies |
 | --- | --- | --- |
-| Block atlas/materials/models | `app/src/runtime/network/block_overlay.rs`; `resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
-| Item icons | `network/item_icons.rs::compile_session_icons` | Item texture catalog/raster, StartGame icon keys, custom block thumbnails; replace `UiRuntime` session icons and held-item snapshot |
+| Block atlas/materials/models | `crates/block-overlay/src/compiler.rs`; `crates/client-packs/src/resource_packs.rs::session_runtime_assets`; base is the required/diagnostic carrier | Stack textures, terrain catalog, block and model definitions; preserve network IDs; change `ChunkTextureAssets` revision and dirty resident meshes |
+| Item icons | `crates/client-packs/src/item_icons.rs::compile_session_icons` | Item texture catalog/raster, StartGame icon keys, custom block thumbnails; replace `UiRuntime` session icons and held-item snapshot |
 | Entity/attachable/animation/controllers | `network/entity_pack.rs`, `entity_pack/collect.rs` | Actor definitions, referenced textures/models/controllers/animations; vanilla reference sidecar only includes geometry/controllers/animations, not vanilla client entity declarations |
 | Entity renderer | `network/actor_publication.rs::configure_session_artwork` | Scene pack geometry plus pack textures; its original session-only refresh condition must also recognize live pack identity changes |
-| JSON-UI and textures | `resource_packs.rs::collect_server_ui`, `ui_runtime/presentation/forms.rs::observe_server_ui`, `forms/server_pack.rs`, `ui-engine/src/atlas.rs` | Merge layer definitions over original carrier; replace atlas and invalidate resolved screens when Arc changes |
+| JSON-UI and textures | `crates/client-packs/src/resource_packs/ui.rs::collect_server_ui`, `ui_runtime/presentation/forms.rs::observe_server_ui`, `forms/server_pack.rs`, `ui-engine/src/atlas.rs` | Merge layer definitions over original carrier; replace atlas and invalidate resolved screens when Arc changes |
 | Sounds | `audio/server.rs::ServerSoundPack::from_view`, generation mailbox, `audio/engine.rs::poll_server` | `sounds/sound_definitions.json`, `sounds.json`, audio bytes; publish new optional sound snapshot |
-| Glyph sheets | `network/glyph_sheets.rs` | `font/glyph_XX.png`, clear absent overrides to base; general font configuration/TTF replacement is not implemented by this existing reader |
+| Glyph sheets | `crates/client-packs/src/glyph_sheets.rs` | `font/glyph_XX.png`, clear absent overrides to base; general font configuration/TTF replacement is not implemented by this existing reader |
 | Language | `resource_packs.rs::merged_server_lang` | `texts/en_US.lang` plus startup-selected locale |
 | Particles | Startup particle carrier and `app/src/particles` | Initially no server-stack reader; requires an added compiler adapter and render atlas invalidation |
 | Biome colors/colormaps | Runtime world assets and stream biome tint resolution | Initially carrier-only; requires base-preserving biome overlay and tint revision refresh |
@@ -67,8 +67,8 @@ stale worker completions after edits, disconnects, or transfers.
 ## Font reload evidence
 
 The default bitmap sheet is `font/default8`, with an explicit texture reload path.
-Divide sheet dimensions by 16 and iterate 256 cells using row `index >> 4` and
-column `index & 15`. Scan alpha for glyph widths and treat space specially.
+Divide sheet dimensions by 16, dropping any remainder, and iterate 256 cells using
+row `index >> 4` and column `index & 15`. Scan alpha for glyph widths and treat space specially.
 ASCII cells can be supported directly; the extended range also requires font
 remapping rules.
 
@@ -116,9 +116,7 @@ The host reads `MenuView.global_resources` (`Snapshot.available`, `active`,
 `MenuRuntime::activate(MenuAction::GlobalResources(Action::...))`. Actions include
 Import, Activate, Deactivate, MoveUp, MoveDown, Settings, Subpack, and Apply.
 Indexed commands carry the snapshot revision, so delayed clicks cannot operate
-on a different row. The complete binding module is
-`app/src/ui_runtime/presentation/forms/global_resources.rs`; the section host only
-calls `bind`, `overlay`, `action`, and `slider_actions` through its existing hooks.
+on a different row. `crates/oreui/src/settings/resources.rs` draws the section.
 
 The underlying `GlobalPackLibrary` exposes `available`, `active`, `import`,
 `activate`, `deactivate`, `move_pack`, `select_subpack`, `preview`, and
@@ -130,6 +128,4 @@ unacknowledged selection. This restriction is not asserted as vanilla parity.
 Vanilla declares dotted controller variables such as `$button.remove` and
 `$button.move_left` at `V:ui/settings_sections/general_section.json:1568` and
 `:1607`; their consumers include `V:ui/resource_packs_screen.json:181` and `:2272`.
-The JSON-UI variable lexer now recognizes the dot. Explicit collection defaults
-supply the empty lists' section visibility and counts without fabricating rows;
-the vanilla section and title controls bind these through their collections.
+The JSON-UI variable lexer now recognizes the dot.

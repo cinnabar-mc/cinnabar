@@ -6,7 +6,6 @@ pub mod book_screen;
 mod boss;
 pub mod chat_completion;
 pub mod chat_send;
-pub mod crafting_observation;
 pub mod credits;
 pub mod data_driven;
 mod death;
@@ -49,7 +48,6 @@ pub mod session;
 pub mod session_data;
 pub mod sign_editor;
 mod toast_audio;
-pub mod use_on_identity_evidence;
 
 pub use forms::{
     FORM_HANDOFF_GRACE_MILLIS, FormRespondError, FormTransportError, LocalFormAction,
@@ -57,7 +55,6 @@ pub use forms::{
 };
 
 pub use gameplay_authority::Translator;
-pub use interaction::FastTransferAction;
 #[cfg(any(test, feature = "test-support"))]
 pub use interaction::dispatch_inventory_click;
 pub use interaction::{ChatFlushError, flush_chat_sends, flush_inventory_send};
@@ -138,9 +135,10 @@ pub struct UiRuntime {
     pub session: session::SessionUi,
     item_fuel_catalog: Option<Arc<assets::RuntimeEntityAssets>>,
     toast_display_millis: u64,
-    /// The player's bindings and active input mode, which name the controls in
+    /// The player's bindings, which name the controls in
     /// `:_input_<binding>:` placeholders when server text arrives.
     control_settings: Arc<launcher::menu::settings_options::SettingsOptions>,
+    /// The device the player is using, which names those controls and binds server forms.
     input_mode: semantic_input::InputMode,
     /// Developer captures never draw toasts.
     hide_toasts: bool,
@@ -552,16 +550,15 @@ impl UiRuntime {
         true
     }
 
-    /// Publishes this frame's crack overlays; whether anything changed.
-    pub fn project_block_cracks(&mut self, snapshot: client_world::BlockCrackSnapshot) -> bool {
+    /// Records this frame's cracks for diagnostics; no UI frame draws them.
+    pub fn project_block_cracks(&mut self, snapshot: client_world::BlockCrackSnapshot) {
         if self.session.block_cracks.snapshot() == Some(&snapshot) {
-            return false;
+            return;
         }
         self.session.block_cracks.project(snapshot);
         self.session
             .block_cracks
             .report_status(self.session.session_id, self.block_cracks_status());
-        true
     }
 
     pub fn block_crack_snapshot(&self) -> Option<&client_world::BlockCrackSnapshot> {
@@ -887,8 +884,8 @@ impl UiRuntime {
         changed
     }
 
-    /// Names controls in server text received from now on for this input mode.
-    /// Whether the mode changed.
+    /// Names controls in server text received from now on, and binds server forms, for the
+    /// device the player is using. Whether the mode changed.
     pub fn set_input_mode(&mut self, mode: semantic_input::InputMode) -> bool {
         std::mem::replace(&mut self.input_mode, mode) != mode
     }

@@ -200,7 +200,7 @@ const MAX_INLINE_PACK_TEXELS: u64 = MIN_PAGE_SIDE as u64 * MIN_PAGE_SIDE as u64;
 impl UiPresentationRuntime {
     /// Changes whenever session icons are replaced; pixels copied from them are stale after.
     pub fn session_icon_generation(&self) -> u64 {
-        self.session_icons.generation
+        self.images.session_icons.generation
     }
 
     /// Admitted crossbow drawing roles share the pulling atlas across cells and dropped sprites.
@@ -228,9 +228,9 @@ impl UiPresentationRuntime {
     /// first, then the vanilla atlas. Unknown items keep only the slot frame.
     pub fn item_icon(&self, identifier: &str, metadata: u32) -> Option<IconRef> {
         let icon = lookup_icon(
-            &self.session_icons,
-            self.icon_catalog.as_deref(),
-            self.icon_refs.as_deref(),
+            &self.images.session_icons,
+            self.images.icon_catalog.as_deref(),
+            self.images.icon_refs.as_deref(),
             identifier,
             metadata,
         );
@@ -243,20 +243,21 @@ impl UiPresentationRuntime {
     /// Returns startup artwork even when the session supplies an override for this variant.
     pub fn startup_item_icon(&self, identifier: &str, metadata: u32) -> Option<IconRef> {
         let sprite = self
+            .images
             .icon_catalog
             .as_deref()?
             .lookup_index(identifier, metadata)?;
-        self.icon_refs.as_deref()?.get(sprite).copied()
+        self.images.icon_refs.as_deref()?.get(sprite).copied()
     }
 
     /// Returns the session override for this item variant, falling back to variant zero.
     pub fn session_item_icon(&self, identifier: &str, metadata: u32) -> Option<IconRef> {
-        self.session_icons.icon(identifier, metadata)
+        self.images.session_icons.icon(identifier, metadata)
     }
 
     /// Logs the hotbar's identifiers and icon presence whenever they change.
     pub fn note_hotbar(&mut self, slots: [Option<(Arc<str>, bool)>; 9]) {
-        if slots == self.logged_hotbar {
+        if slots == self.images.logged_hotbar {
             return;
         }
         let shown = slots
@@ -268,18 +269,18 @@ impl UiPresentationRuntime {
             })
             .collect::<Vec<_>>();
         tracing::info!(slots = ?shown, "hotbar changed");
-        self.logged_hotbar = slots;
+        self.images.logged_hotbar = slots;
     }
 
     /// Logs once per identifier why no icon resolved: the session, pack and vanilla lookups.
     fn note_missing_icon(&self, identifier: &str, metadata: u32) {
-        let Ok(mut seen) = self.missing_icons.lock() else {
+        let Ok(mut seen) = self.images.missing_icons.lock() else {
             return;
         };
         if seen.len() >= MAX_LOGGED_MISSES || !seen.insert(identifier.to_owned()) {
             return;
         }
-        let session = self.session_icons.source.as_ref().map_or_else(
+        let session = self.images.session_icons.source.as_ref().map_or_else(
             || "no session icons (no server pack icons)".to_owned(),
             |icons| {
                 icons.misses.get(identifier).map_or_else(
@@ -288,7 +289,7 @@ impl UiPresentationRuntime {
                 )
             },
         );
-        let vanilla = if self.icon_catalog.is_none() {
+        let vanilla = if self.images.icon_catalog.is_none() {
             "vanilla icon carrier not loaded"
         } else {
             "not in the vanilla icon catalog"
@@ -307,20 +308,20 @@ impl UiPresentationRuntime {
 /// Repacks the page when the runtime's icon set changes identity. A large set packs on a
 /// worker while the installed set keeps drawing, and installs on the frame it lands.
 pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<SessionIcons>>) {
-    let unchanged = match (&runtime.session_icons.source, icons) {
+    let unchanged = match (&runtime.images.session_icons.source, icons) {
         (Some(current), Some(next)) => Arc::ptr_eq(current, next),
         (None, None) => true,
         _ => false,
     };
     if unchanged {
-        runtime.session_icons.packing = None;
+        runtime.images.session_icons.packing = None;
         return;
     }
     let Some(icons) = icons else {
         install(runtime, None, None);
         return;
     };
-    let packing = match runtime.session_icons.packing.take() {
+    let packing = match runtime.images.session_icons.packing.take() {
         Some(packing) if Arc::ptr_eq(&packing.source, icons) => packing,
         _ => {
             if inline_pack_fits(icons) {
@@ -345,7 +346,7 @@ pub(super) fn observe(runtime: &mut UiPresentationRuntime, icons: Option<&Arc<Se
     match packing.done.try_recv() {
         Ok(packed) => install(runtime, Some(icons), packed),
         Err(crossbeam_channel::TryRecvError::Empty) => {
-            runtime.session_icons.packing = Some(packing)
+            runtime.images.session_icons.packing = Some(packing)
         }
         // A worker that died packed nothing; the set installs without a page.
         Err(crossbeam_channel::TryRecvError::Disconnected) => install(runtime, Some(icons), None),
@@ -366,7 +367,7 @@ fn install(
     packed: Option<PackedIcons>,
 ) {
     let page_index =
-        (runtime.textures.dynamic_start() + ui_engine::pages::SESSION_ICON_PAGE) as u16;
+        (runtime.images.textures.dynamic_start() + ui_engine::pages::SESSION_ICON_PAGE) as u16;
     let packed = icons
         .zip(packed)
         .map(|(icons, packed)| (icons, packed.on_page(page_index)));
@@ -401,7 +402,7 @@ fn install(
             }
         }
     }
-    runtime.session_icons = SessionIconPage {
+    runtime.images.session_icons = SessionIconPage {
         source: icons.cloned(),
         refs,
         sheets,
@@ -409,7 +410,7 @@ fn install(
         held_meshes: Mutex::default(),
         models,
         page,
-        generation: runtime.session_icons.generation.wrapping_add(1),
+        generation: runtime.images.session_icons.generation.wrapping_add(1),
         packing: None,
     };
     dynamic_textures::rebuild(runtime);

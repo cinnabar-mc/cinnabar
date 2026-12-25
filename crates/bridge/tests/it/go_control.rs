@@ -5,7 +5,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
-use bridge::{Lifecycle, PackAcquisition, PackApplication, PackDownstreamOutcome, PackOffer};
+use bridge::{
+    BridgeError, Lifecycle, PackAcquisition, PackApplication, PackDownstreamOutcome, PackOffer,
+};
 
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -153,9 +155,17 @@ async fn wait_for_initialization(
                         bridge::read_status(&socket_dir),
                     )
                     .await
-                    .context("timed out reading initialization Status v1")?
-                    .context("read initialization Status v1")
+                    .context("timed out reading initialization Status v1")
                 })?;
+                let status = match status {
+                    // The control socket's path is visible before the core listens on it.
+                    Err(BridgeError::Io(error))
+                        if error.kind() == std::io::ErrorKind::ConnectionRefused =>
+                    {
+                        return Ok(None);
+                    }
+                    status => status.context("read initialization Status v1")?,
+                };
                 match status.lifecycle {
                     Lifecycle::Starting => Ok(None),
                     Lifecycle::Running => Ok(Some(status)),

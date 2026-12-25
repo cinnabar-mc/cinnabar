@@ -81,20 +81,21 @@ func (c *actorBurstConn) ReadPacket() (packet.Packet, error) {
 		if !ok {
 			return pk, nil
 		}
-		count, mode, ok := actorBurstCommand(request.CommandLine)
+		line, origin := actorBurstAt(request.CommandLine, c.position)
+		count, mode, ok := actorBurstCommand(line)
 		if !ok || (mode == "artwork" && count > c.artwork) {
 			return pk, nil
 		}
 		packets := actorBurstClear(c.count, c.mode)
 		if count > 0 {
-			packets = append(packets, actorBurstPackets(count, mode, c.position)...)
+			packets = append(packets, actorBurstPackets(count, mode, origin)...)
 		}
 		for _, fixture := range packets {
 			if err := c.Conn.WritePacket(fixture); err != nil {
 				return nil, err
 			}
 		}
-		c.count, c.mode, c.ticks, c.origin = count, mode, 0, c.position
+		c.count, c.mode, c.ticks, c.origin = count, mode, 0, origin
 	}
 }
 
@@ -112,7 +113,7 @@ func actorBurstCommand(command string) (int, string, bool) {
 		return 0, "", false
 	}
 	switch fields[2] {
-	case "shared", "skins", "geometry", "complex", "artwork", "swing", "strafe":
+	case "shared", "skins", "geometry", "complex", "artwork", "swing", "strafe", actorBurstFFA:
 		return count, fields[2], true
 	}
 	return 0, "", false
@@ -159,12 +160,15 @@ func actorBurstPackets(count int, mode string, origin mgl32.Vec3) []packet.Packe
 		}
 		if actorBurstSwingMode(mode) {
 			// Faces back toward an origin looking along +Z.
-			player.Position, player.Yaw, player.HeadYaw = actorBurstSwingPosition(index, origin), 180, 180
+			player.Position, player.Yaw, player.HeadYaw = actorBurstSwordPosition(mode, index, origin), 180, 180
 		}
 		packets = append(packets, player)
 	}
 	if actorBurstSwingMode(mode) {
 		packets = append(packets, actorBurstSwordPackets(count)...)
+	}
+	if mode == actorBurstFFA {
+		packets = append(packets, actorBurstFFASidebar(count)...)
 	}
 	return packets
 }
@@ -182,6 +186,9 @@ func actorBurstClear(count int, mode string) []packet.Packet {
 	}
 	if mode == "artwork" {
 		return packets
+	}
+	if mode == actorBurstFFA {
+		packets = append(packets, &packet.RemoveObjective{ObjectiveName: actorBurstFFAObjective})
 	}
 	return append(packets, list)
 }

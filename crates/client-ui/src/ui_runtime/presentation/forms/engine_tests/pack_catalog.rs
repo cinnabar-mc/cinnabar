@@ -347,7 +347,6 @@ fn builtin_sidebar_preserves_its_position_for_different_row_counts() {
                 rows: (0..rows)
                     .map(|row| (format!("Player {row}"), row.to_string()))
                     .collect(),
-                ..Default::default()
             }),
             ..Default::default()
         };

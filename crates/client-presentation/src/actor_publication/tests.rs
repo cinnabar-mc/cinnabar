@@ -423,7 +423,8 @@ fn local_jump_body_and_flames_share_physical_feet_in_both_third_person_views() {
                 .actor(LOCAL_ID)
                 .unwrap()
                 .interpolated_position(step.partial_tick)
-                .unwrap();
+                .unwrap()
+                .into_inner();
             let mut local = local_diagnostic_presentation(
                 stream.authority().actor_session_id(),
                 0,

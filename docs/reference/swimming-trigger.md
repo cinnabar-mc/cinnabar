@@ -45,10 +45,12 @@ surface behavior. The look vector uses the float sine table for the negative
 pitch and for `-yaw - pi`.
 
 When continuation fails, vanilla emits stop-swimming only if the standing pose
-fits. There is no unconditional grounded stop. A blocked standing probe
-therefore retains swimming and its low box, including on land; dry travel must
-still apply ordinary land/air forces. Cinnabar formerly relabeled this condition
-as crawling and also ended a swim whenever sprint or forward input cleared.
+fits. There is no unconditional grounded stop. When standing is blocked, the pose
+rules that follow the trigger decide:
+
+- Where a crouch fits, a swimmer whose squared move vector is below `0.49999997`
+  stops swimming and crouches. Faster input keeps the swim.
+- Where only the low box fits, a wet swimmer keeps swimming and a dry one crawls.
 
 Sprint intent skips its stop action when the preceding swimming flag and current
 body-water flag are set. This preserves an existing sprint through
@@ -111,7 +113,7 @@ head sensing therefore reaches the top of the cell, even though its rendered
 surface is lower. It does not accept secondary-layer water as the head material.
 
 PREG records store `(8 - depth) / 9` below depth eight and one otherwise
-(`tools/registrygen/physics.go::liquidHeight`). The shared
+(`crates/asset-compiler/src/registry_policy/movement.rs::liquid_height`). The shared
 `sim::sample_water_head` recovers that discrete level from the stored scalar and
 then performs the vanilla float comparison. The application passes its captured
 pose eye height; it no longer probes every water layer at a fixed standing eye.

@@ -8,6 +8,8 @@ pub(crate) struct Input<'a> {
     pub journal: &'a mut super::controller::ControllerJournal,
     pub replay: bool,
     pub record: bool,
+    /// Clips the previous selection held, so an unchanged one fills its list without growing.
+    pub expected: usize,
 }
 
 /// Collects authored weights; a zero transition budget preserves every controller's completed state.
@@ -59,9 +61,10 @@ fn select_with(
         journal,
         replay,
         record,
+        expected,
     } = input;
     let assets = evaluator.assets;
-    let mut weighted_clips = Vec::new();
+    let mut weighted_clips = Vec::with_capacity(expected);
     let candidate = assets
         .rig_geometries()
         .get(geometry_binding)

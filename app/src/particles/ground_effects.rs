@@ -150,6 +150,7 @@ impl GroundEffects {
                     );
                 });
             } else if let Some(feet) = actor.interpolated_position(alpha) {
+                let feet = feet.into_inner();
                 contact(
                     system,
                     world,

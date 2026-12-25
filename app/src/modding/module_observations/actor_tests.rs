@@ -155,7 +155,7 @@ fn rows_report_the_pose_presented_at_the_frame_partial_tick() {
         previous, latest,
         "the fixture must leave the actor mid-motion"
     );
-    let presented = actor.interpolated_position(0.5).unwrap();
+    let presented = actor.interpolated_position(0.5).unwrap().into_inner();
     let rows = observed_actors(&authority, &world, 0.5, None);
     let position = rows[0].actor.position;
     assert_eq!([position.0, position.1, position.2], presented);

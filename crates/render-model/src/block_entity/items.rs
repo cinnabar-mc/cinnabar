@@ -5,6 +5,14 @@ use std::sync::Arc;
 
 use glam::Mat4;
 
+/// Model units from its origin that a placed item's model is assumed to stay within when its
+/// holder is culled. A model reaching further is drawn anyway.
+pub const PLACED_ITEM_REACH: f32 = 1.0;
+
+/// Blocks past its own block that an item frame, flower pot or campfire draws its items into
+/// while their models stay within [`PLACED_ITEM_REACH`].
+pub const ITEM_HOLDER_REACH_BLOCKS: i32 = 1;
+
 /// One item to draw at a fixed pose.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticItemPlacement {

@@ -7,7 +7,7 @@ use bevy::platform::hash::FixedHasher;
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use render_scene::ChunkRenderInstance;
 
-use super::super::draw::{DrawInputs, ViewDraws, eye_section_centre};
+use super::super::draw::{DrawInputs, eye_section_centre};
 use super::super::residency::ResidentFaces;
 use super::{GeometryViews, ShaderpackGeometry};
 use crate::chunk::shaderpack_sources::PackedChunkSources;
@@ -81,7 +81,7 @@ pub(super) fn build_draws(
         if draws.is_current(key) {
             continue;
         }
-        let built = ViewDraws::build(&inputs);
+        let built = draws.rebuild(&inputs);
         max_faces = max_faces.max(built.max_faces());
         draws.replace(built, key, device, queue, geometry.multi_draw);
     }
@@ -106,6 +106,7 @@ fn camera_source(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::draw::ViewDraws;
     use super::*;
 
     #[test]

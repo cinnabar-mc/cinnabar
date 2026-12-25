@@ -171,22 +171,20 @@ fn a_rig_committed_during_camera_input_changes_the_fov_in_the_same_frame() {
 #[test]
 fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_retirement() {
     use chunk_pipeline::WorldStream;
+    use client_presentation::actor_publication::ActorFramePartialTick;
     use protocol::{
         ActorAttribute, ActorEvent, ActorKind, ActorSpawnEvent, HudEvent, UiEvent, WorldBootstrap,
         WorldEvent,
     };
+    use session_world::ClientWorld;
     use std::sync::Arc;
-    use {
-        crate::runtime::world::ClientWorld,
-        client_presentation::actor_publication::ActorFramePartialTick,
-    };
 
     /// Advances the actor clock at the production actor preparation boundary.
     fn advance_death_clock(
         mut world: ResMut<ClientWorld>,
         mut partial: ResMut<ActorFramePartialTick>,
     ) {
-        if let Some(stream) = &mut world.stream {
+        if let Some(stream) = world.stream_mut() {
             stream.advance_actor_interpolation_frame(125);
         }
         partial.0 = 0.25;
@@ -241,15 +239,12 @@ fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_
         )
         .unwrap();
     assert!(stream.authority().actor(1).unwrap().status.dead);
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    })
-    .init_resource::<ActorFramePartialTick>()
-    .add_systems(
-        Update,
-        advance_death_clock.in_set(ClientFrameSet::ActorPreparation),
-    );
+    app.insert_resource(ClientWorld::with_stream(stream))
+        .init_resource::<ActorFramePartialTick>()
+        .add_systems(
+            Update,
+            advance_death_clock.in_set(ClientFrameSet::ActorPreparation),
+        );
     configure_client_frame_schedule(&mut app);
     let mut settings = UserSettings::default();
     settings.video.fov_effects_scale = 0.0;
@@ -274,8 +269,7 @@ fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_
 
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             3,
@@ -303,8 +297,7 @@ fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_
 
     app.world_mut()
         .resource_mut::<ClientWorld>()
-        .stream
-        .as_mut()
+        .stream_mut()
         .unwrap()
         .submit(
             4,
@@ -319,7 +312,7 @@ fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_
             .perspective(),
         semantic_input::PerspectiveMode::ThirdPersonBack
     );
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     assert!((projection(&mut app).fov.to_degrees() - base).abs() < 1e-4);
     assert_eq!(
@@ -339,15 +332,13 @@ fn death_fov_samples_this_frames_actor_clock_and_clears_on_recovery_and_session_
 #[test]
 fn world_hurt_rotation_samples_actor_ticks_and_clears_when_the_stream_retires() {
     use chunk_pipeline::WorldStream;
+    use client_presentation::actor_publication::ActorFramePartialTick;
     use protocol::{
         ActorEvent, ActorKind, ActorSpawnEvent, ActorStatusEvent, ActorStatusKind, WorldBootstrap,
         WorldEvent,
     };
+    use session_world::ClientWorld;
     use std::sync::Arc;
-    use {
-        crate::runtime::world::ClientWorld,
-        client_presentation::actor_publication::ActorFramePartialTick,
-    };
 
     /// Gives the rendered camera its ordinary pose before presentation each frame.
     fn reset_pose(mut cameras: Query<&mut Transform, With<FlyCamera>>) {
@@ -360,8 +351,7 @@ fn world_hurt_rotation_samples_actor_ticks_and_clears_when_the_stream_retires() 
     fn advance_actor(mut world: ResMut<ClientWorld>, mut advanced: Local<bool>) {
         if !*advanced {
             world
-                .stream
-                .as_mut()
+                .stream_mut()
                 .unwrap()
                 .advance_actor_interpolation_frame(5);
             *advanced = true;
@@ -414,21 +404,18 @@ fn world_hurt_rotation_samples_actor_ticks_and_clears_when_the_stream_retires() 
             })),
         )
         .unwrap();
-    app.insert_resource(ClientWorld {
-        stream: Some(stream),
-        ..Default::default()
-    })
-    .insert_resource(ActorFramePartialTick(0.0))
-    .add_systems(
-        Update,
-        advance_actor.in_set(ClientFrameSet::ActorPreparation),
-    )
-    .add_systems(
-        Update,
-        reset_pose
-            .in_set(ClientFrameSet::Camera)
-            .before(camera::presentation::apply_camera_presentation),
-    );
+    app.insert_resource(ClientWorld::with_stream(stream))
+        .insert_resource(ActorFramePartialTick(0.0))
+        .add_systems(
+            Update,
+            advance_actor.in_set(ClientFrameSet::ActorPreparation),
+        )
+        .add_systems(
+            Update,
+            reset_pose
+                .in_set(ClientFrameSet::Camera)
+                .before(camera::presentation::apply_camera_presentation),
+        );
     configure_client_frame_schedule(&mut app);
     for _ in 0..2 {
         app.update();
@@ -454,7 +441,7 @@ fn world_hurt_rotation_samples_actor_ticks_and_clears_when_the_stream_retires() 
             "portal directions must use this frame's rendered hurt rotation"
         );
     }
-    app.world_mut().resource_mut::<ClientWorld>().stream = None;
+    app.world_mut().resource_mut::<ClientWorld>().session = None;
     app.update();
     let rotation = app
         .world_mut()

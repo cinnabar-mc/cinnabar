@@ -36,8 +36,8 @@ fn pause_app(scale: f32) -> (App, Entity) {
         .init_resource::<Touches>()
         .add_message::<KeyboardInput>()
         .insert_resource(menu)
-        .insert_resource(UiPresentationResource(presentation))
-        .insert_resource(MenuClipboard::with_access(|_| None, |_| {}))
+        .insert_resource(UiPresentationResource(Box::new(presentation)))
+        .insert_resource(MenuClipboard::with_access(|_| None, |_| true))
         .add_systems(
             Update,
             drive_menu_input.before(client_shell::menu::screen_focus::publish_screen_focus),

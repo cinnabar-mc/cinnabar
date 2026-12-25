@@ -46,12 +46,9 @@ func newPreparedTransport(ctx context.Context, network minecraft.Network, addres
 			if addressed.ServerTrust != nil {
 				prepared.trust.ServerTrust, addressed.ServerTrust = addressed.ServerTrust, &prepared.trust
 			}
-			selectionDone := joinprofile.Stage(ctx, "transport_selection")
 			if prepared.selected, prepared.err = addressed.Select(ctx, address); prepared.err != nil {
-				selectionDone()
 				return
 			}
-			selectionDone()
 		}
 		if _, ok := prepared.selected.(identityProviderDialer); ok {
 			return // NetherNet proves possession during setup, so it dials after authentication
@@ -81,7 +78,9 @@ func (prepared *preparedTransport) DialContextIdentityProvider(ctx context.Conte
 		return nil, err
 	}
 	if dialer, ok := prepared.selected.(identityProviderDialer); ok {
+		dialDone := joinprofile.Stage(ctx, "transport_dial")
 		conn, err := dialer.DialContextIdentityProvider(ctx, address, token, key, identityProvider)
+		dialDone()
 		addressed, ok := prepared.Network.(addressedServerNetwork)
 		if !ok || conn != nil || ctx.Err() != nil || prepared.trust.asked || !errors.Is(err, nethernet.ErrICEConnectFailed) {
 			return conn, err

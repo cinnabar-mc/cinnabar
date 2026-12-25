@@ -1,0 +1,83 @@
+name: Performance budget ratchet
+
+# Opens a pull request that records pending performance budgets and lowers those main now beats,
+# from the counts ci.yml's newest full run on main uploaded. It never raises a budget. GitHub does
+# not start CI for a pull request opened with the workflow token; close and reopen it to run CI.
+on:
+  schedule:
+    - cron: "23 8 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: perf-ratchet
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: write
+
+jobs:
+  ratchet:
+    if: github.repository == 'cinnabar-mc/cinnabar' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.repository.default_branch }}
+      BUDGETS: tools/devtool/instruction-budgets
+    steps:
+      - uses: actions/checkout@v6
+      # Counts from before a budget change could undo an accepted increase, so they are left alone.
+      - name: Download main's newest counts
+        id: counts
+        run: |
+          repository_id=$(gh api "repos/$REPO" --jq .id)
+          # A pull request's head can share the branch's name, so its runs are told apart by event.
+          trusted=$(cd .github/actions/build-cache && python3 -B -c 'import cache; print(*cache.TRUSTED_EVENTS)')
+          run=""
+          while read -r candidate candidate_sha; do
+            event=$(gh api "repos/$REPO/actions/runs/$candidate" --jq .event)
+            if [[ " $trusted " == *" $event "* ]]; then
+              run=$candidate
+              sha=$candidate_sha
+              break
+            fi
+          done < <(gh api "repos/$REPO/actions/artifacts?name=perf-budgets&per_page=100" --jq "
+            .artifacts[] | select(.expired | not) | .workflow_run
+              | select(.head_branch == \"$BRANCH\" and .head_repository_id == $repository_id)
+              | \"\(.id) \(.head_sha)\"")
+          if [ -z "$run" ]; then
+            echo "::notice::No counts from $BRANCH yet"
+            exit 0
+          fi
+          git fetch --quiet --depth=1 origin "$sha"
+          if ! git diff --quiet "$sha" HEAD -- "$BUDGETS"; then
+            echo "::notice::Budgets changed since $sha was measured"
+            exit 0
+          fi
+          gh run download "$run" --repo "$REPO" --name perf-budgets --dir "$RUNNER_TEMP/perf-budgets"
+          # A run whose measurement failed uploads only logs.
+          if [ -f "$RUNNER_TEMP/perf-budgets/counts.json" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: dtolnay/rust-toolchain@1.99.0
+        if: steps.counts.outputs.found == 'true'
+      - name: Record and lower budgets
+        if: steps.counts.outputs.found == 'true'
+        run: >-
+          cargo run -p devtool --locked -- instruction-budgets --record --ratchet
+          --counts "$RUNNER_TEMP/perf-budgets/counts.json"
+      - name: Open a pull request
+        if: steps.counts.outputs.found == 'true'
+        run: |
+          git add -A -- "$BUDGETS"
+          if git diff --cached --quiet; then exit 0; fi
+          head="perf-ratchet/$GITHUB_RUN_ID"
+          git switch --quiet --create "$head"
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit --quiet -m "Lower performance budgets to current counts"
+          git push --quiet origin "$head"
+          gh pr create --repo "$REPO" --base "$BRANCH" --head "$head" --label internal \
+            --title "Lower performance budgets to current counts" \
+            --body "Records pending budgets and lowers those main now beats, from its latest CI counts. No budget rises."

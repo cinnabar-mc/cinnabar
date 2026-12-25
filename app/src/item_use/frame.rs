@@ -21,9 +21,10 @@ pub(super) struct FramePolicy {
     pub sample: Option<gameplay::movement::InteractionSample>,
 }
 
-/// Observes one proposal without executing a held-use tick or sending a packet.
+/// Observes one proposal without executing a held-use tick or sending a packet. Marks the player
+/// changed only when its inventory permissions were stale.
 pub(super) fn observe(
-    player_runtime: &mut client_state::PlayerRuntime,
+    player_runtime: &mut ResMut<client_state::PlayerRuntime>,
     context: &ItemUseContext,
     runtime: &mut ItemUseRuntime,
     movement: &MovementTicker,
@@ -37,12 +38,12 @@ pub(super) fn observe(
         release_facing,
         sample: pinned_sample,
     } = policy;
-    let stream = context.client_world.stream.as_ref()?;
+    let stream = context.client_world.stream()?;
     let now_millis = u64::try_from(context.time.elapsed().as_millis()).unwrap_or(u64::MAX);
     let air_use = selected_air_use_with_projectile(
         player_runtime,
-        stream,
-        runtime.selected_projectile(player_runtime, &context.ui),
+        stream.authority(),
+        runtime.selected_projectile(player_runtime),
     );
     let creative = player_runtime.facts.player_game_mode() == Some(PlayerGameMode::Creative);
     let inventory_revision = player_runtime.selected_hotbar_slot().and_then(|slot| {
@@ -61,7 +62,9 @@ pub(super) fn observe(
     // The ledger owns armor admission, locks and Curse of Binding; a plan here
     // means the swap can be shown as soon as the press is admitted. Permissions
     // come from this frame's facts, not the last command that refreshed them.
-    player_runtime.inventory_commands();
+    client_shell::ui_resources::update(player_runtime, |player| {
+        player.refresh_inventory_permissions()
+    });
     let armor_slot = if air_use.is_none() {
         selection.as_ref().and_then(|selection| {
             context
@@ -96,7 +99,7 @@ pub(super) fn observe(
     let riptide_at = |position| {
         selected_riptide_use(
             player_runtime,
-            stream,
+            stream.authority(),
             context
                 .physics
                 .as_deref()
@@ -159,7 +162,7 @@ pub(super) fn observe(
         air_use,
         ready: match air_use {
             Some(AirUse::Hold { needs, .. }) => {
-                creative || needs_met(player_runtime, stream, &context.ui, needs)
+                creative || needs_met(player_runtime, stream.authority(), needs)
             }
             Some(AirUse::GlideRocket) => context.physics.as_deref().is_some_and(|physics| {
                 physics.is_active() && physics.mode() == sim::MovementMode::Gliding
@@ -168,7 +171,7 @@ pub(super) fn observe(
         },
         creative,
         inventory_revision,
-        charge_projectile: loading_projectile(player_runtime, stream, &context.ui, creative),
+        charge_projectile: loading_projectile(player_runtime, stream.authority(), creative),
         press_consumed: before_flush
             || press_pending
             || attack_holds_off(&context.melee, now_millis, runtime.pulse_pending())
@@ -204,7 +207,7 @@ fn attack_holds_off(
 
 /// Commits one proposal through the existing item-use admission and release-fence owners.
 pub(crate) fn admit(
-    player_runtime: &mut client_state::PlayerRuntime,
+    player_runtime: &mut ResMut<client_state::PlayerRuntime>,
     context: &mut ItemUseContext,
     runtime: &mut ItemUseRuntime,
     movement: &mut MovementTicker,

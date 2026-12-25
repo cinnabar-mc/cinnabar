@@ -169,3 +169,44 @@ fn dimension_and_move_player_boundaries_replace_the_partial_actor_target() {
         matches!(authority.take_committed_controls().as_slice(), [CommittedControlEvent::LocalActorMove { resolved, .. }] if resolved.position == [51.0,91.0,60.0])
     );
 }
+
+#[test]
+fn marked_moves_keep_the_aim_of_axes_the_server_left_out() {
+    let mut authority = authority();
+    let WorldEvent::Actor(ActorEvent::Move(mut movement)) =
+        move_actor_absolute_event(ActorAbsoluteFixture {
+            runtime_id: 1,
+            flags: 4,
+            position: [10.0, 64.5, 20.0],
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap()
+    else {
+        panic!("move")
+    };
+    for (sequence, (yaw, pitch, force_local_move, expected)) in (1..).zip([
+        (None, None, true, Some([0.0, 0.0])),
+        (Some(75.0), Some(19.5), true, Some([75.0, 19.5])),
+        (Some(-129.0), None, false, None),
+        (None, Some(-33.75), true, Some([-129.0, -33.75])),
+    ]) {
+        movement.yaw = yaw;
+        movement.pitch = pitch;
+        movement.force_local_move = force_local_move;
+        authority
+            .apply_ordered_event(
+                WorldEvent::Actor(ActorEvent::Move(movement)),
+                Some(sequence),
+            )
+            .unwrap();
+        let published = authority
+            .take_committed_controls()
+            .into_iter()
+            .find_map(|control| match control {
+                CommittedControlEvent::LocalActorMove { aim, .. } => Some(aim),
+                _ => None,
+            });
+        assert_eq!(published, expected);
+    }
+}

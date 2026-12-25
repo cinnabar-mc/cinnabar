@@ -180,11 +180,8 @@ fn a_normal_move_player_eases_the_sent_positions_over_three_ticks() {
     );
 }
 
-/// A Rotation-mode MovePlayer only turns the view: the stale position it carries moves
-/// nothing and keeps the player's velocity, as a later tick shows against an untouched twin.
-/// Its ground flag is still adopted, as for every MovePlayer.
 #[test]
-fn a_rotation_move_player_changes_no_movement() {
+fn a_rotation_move_player_adopts_its_ground_flag_without_moving() {
     let walk = |physics: &mut LocalPhysicsController, ticks| {
         let frame = physics.advance(
             simulation_clock::TICK_DURATION * ticks,
@@ -198,17 +195,17 @@ fn a_rotation_move_player_changes_no_movement() {
         frame.samples
     };
     let (mut movement, mut physics, _, _) = owners();
-    let (_, mut twin, _, _) = owners();
     let stale = physics.network_position().unwrap();
     walk(&mut physics, 3);
-    walk(&mut twin, 3);
+    let live = physics.network_position();
     let mut control = normal_move(stale);
     if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
         movement.mode = protocol::MovePlayerMode::Rotation;
     }
     let disposition = apply(&mut movement, &mut physics, control);
     assert_eq!(disposition, ControlDisposition::Aim);
-    assert_eq!(walk(&mut physics, 2), walk(&mut twin, 2));
+    assert_eq!(physics.network_position(), live);
+    walk(&mut physics, 2);
     if let CommittedControlEvent::MovePlayer { movement, .. } = &mut control {
         movement.on_ground = false;
     }
@@ -272,6 +269,47 @@ fn a_correction_replay_reproduces_the_ease() {
     assert_eq!(physics.network_position(), Some(target));
 }
 
+#[test]
+fn a_replay_starting_inside_an_ease_continues_the_live_one() {
+    // An ease from x = 0.5 to 9.5 corrected at its first step: a finished ease leaves the
+    // player there, and one with a single step left lands in the first replayed tick.
+    for (ticks, expected) in [(3, 3.5), (2, 9.5)] {
+        let (mut movement, mut physics, _, _) = owners();
+        let start = physics.network_position().unwrap();
+        apply(
+            &mut movement,
+            &mut physics,
+            normal_move([start[0] + 9.0, start[1], start[2]]),
+        );
+        let samples = advance(&mut physics, ticks);
+        for sample in &samples {
+            movement.enqueue_completed_physics(sample.clone()).unwrap();
+        }
+        crate::movement::reconcile_physics_anchor(
+            &mut movement,
+            &mut physics,
+            crate::movement::PhysicsAnchor {
+                network_position: samples[0].position,
+                tick: samples[0].tick,
+                on_ground: true,
+                velocity: Some([0.0; 3]),
+            },
+            PhysicsCorrectionMode::ReplayIfRetained,
+            &Floor,
+        )
+        .unwrap();
+        assert_near(
+            physics.network_position().unwrap(),
+            [expected, start[1], start[2]],
+        );
+        advance(&mut physics, 1);
+        assert_near(
+            physics.network_position().unwrap(),
+            [expected, start[1], start[2]],
+        );
+    }
+}
+
 /// A teleport snap ends an ease in flight, as a Bedrock teleport clears the interpolator.
 #[test]
 fn a_teleport_snap_cancels_the_ease() {
@@ -332,7 +370,8 @@ fn raised_landing_corrections_do_not_pull_the_player_back() {
                 &mut physics,
                 corrected.position,
                 corrected.tick,
-                false,
+                // Eased ticks have no vertical travel, so they keep the packet's ground flag.
+                step - 2 < expected.len(),
                 corrected.velocity,
                 &Floor,
             )
@@ -438,6 +477,7 @@ fn an_actor_position_then_teleport_cancels_a_normal_landing() {
         CommittedControlEvent::LocalActorMove {
             sequence: 4,
             movement: actor_move,
+            aim: [0.0; 2],
             resolved: ResolvedServerPosition {
                 position: target,
                 surface_anchor: None,
@@ -451,7 +491,6 @@ fn an_actor_position_then_teleport_cancels_a_normal_landing() {
     }
     apply(&mut movement, &mut physics, teleport);
     assert_eq!(physics.network_position(), Some(target));
-    assert!(advance(&mut physics, 1).is_empty());
     let samples = advance(&mut physics, 3);
     assert_eq!(samples.len(), 3);
     assert!(samples.iter().all(|sample| sample.position == target));
@@ -468,7 +507,7 @@ fn an_actor_position_then_teleport_cancels_a_normal_landing() {
     assert_eq!(movement.pending_teleport_ack_admitted_ticks(), None);
 }
 
-/// A retained teleport supersedes an active ease and its already recorded steps.
+/// A teleport supersedes an active ease and its already recorded steps.
 #[test]
 fn retained_teleport_cancels_active_and_recorded_easing() {
     for teleport_tick in [102, 101] {
@@ -497,7 +536,7 @@ fn retained_teleport_cancels_active_and_recorded_easing() {
         .unwrap();
         assert!(matches!(
             outcome,
-            crate::movement::PhysicsCorrectionOutcome::Replayed { .. }
+            crate::movement::PhysicsCorrectionOutcome::Snapped { .. }
         ));
         assert_near(physics.network_position().unwrap(), target);
         advance(&mut physics, 3);
@@ -627,6 +666,55 @@ fn a_reset_replaces_an_earlier_rotation_ground_flag() {
             !landed.processed.jump_initiated,
             "{offset}, {ticks_between}"
         );
-        assert!(landed.position[1] < anchor.position[1]);
+        assert!(landed.velocity[1] < 0.0);
+    }
+}
+
+#[test]
+fn in_place_moves_leave_their_offset_as_velocity() {
+    for (mode, x) in [
+        (protocol::MovePlayerMode::Rotation, 2.0),
+        (protocol::MovePlayerMode::Normal, 72.0),
+    ] {
+        let (mut movement, mut physics, _, _) = owners();
+        let start = physics.network_position().unwrap();
+        let mut control = normal_move([x, start[1] + 0.5, start[2]]);
+        let CommittedControlEvent::MovePlayer {
+            movement: event, ..
+        } = &mut control
+        else {
+            unreachable!()
+        };
+        event.mode = mode;
+        apply(&mut movement, &mut physics, control);
+        let velocity = physics.state().unwrap().velocity;
+        assert_eq!(velocity.x as f32, x - start[0]);
+        assert_eq!(velocity.y as f32, start[1] + 0.5 - start[1]);
+        assert_eq!(velocity.z, 0.0);
+    }
+}
+
+#[test]
+fn a_reset_move_always_stops_the_player_and_travel_continues() {
+    for (stamp, history) in [(0, 2), (101, 0), (102, 0)] {
+        let (mut movement, mut physics, _, _) = owners();
+        physics.queue_server_motion([0.3, 0.0, 0.0], 0);
+        for sample in advance(&mut physics, 2) {
+            movement.enqueue_completed_physics(sample).unwrap();
+        }
+        let position = physics.network_position().unwrap();
+        let mut control = normal_move(position);
+        let CommittedControlEvent::MovePlayer {
+            movement: event, ..
+        } = &mut control
+        else {
+            unreachable!()
+        };
+        event.mode = protocol::MovePlayerMode::Reset;
+        event.source_tick = stamp;
+        apply(&mut movement, &mut physics, control);
+        assert_eq!(physics.state().unwrap().velocity, sim::Vec3::ZERO);
+        assert_eq!(physics.network_position(), Some(position));
+        assert_eq!(physics.history_len(), history, "stamp {stamp}");
     }
 }

@@ -1,5 +1,6 @@
 //! Incremental binds rebuild only the subtrees that read a changed key.
 
+mod carry;
 mod view_sources;
 
 use std::sync::Arc;

@@ -2,7 +2,11 @@
 
 use std::mem::size_of;
 
-use super::{TextShadow, UiDrawBatch, UiError, UiLimits, UiVertex, UiVisual};
+use super::{
+    TextShadow, UiDrawBatch, UiError, UiLimits, UiVertex, UiVisual,
+    draw::{DrawSpace, TextWindow},
+};
+use crate::UiRect;
 
 /// A node's share of the draw list's reserved capacity: quads, and mesh vertices, indices and
 /// batches.
@@ -15,8 +19,12 @@ pub(super) struct DrawCounts {
 }
 
 impl DrawCounts {
-    /// What one visual reserves, before clipping drops any of it.
-    pub(super) fn of(visual: &UiVisual) -> Result<Self, UiError> {
+    /// What one visual reserves. A `placed` long label reserves only the glyphs its clip can
+    /// show; everything else counts in full.
+    pub(super) fn of(
+        visual: &UiVisual,
+        placed: Option<(UiRect, DrawSpace<'_>)>,
+    ) -> Result<Self, UiError> {
         let quads = match visual {
             UiVisual::None => 0,
             UiVisual::Mesh(mesh) | UiVisual::TintedMesh { mesh, .. } => {
@@ -43,17 +51,18 @@ impl DrawCounts {
                     TextShadow::None => 1,
                     TextShadow::Offset64(_) => 2,
                 };
+                let window = placed
+                    .filter(|_| matches!(visual, UiVisual::Text { .. }))
+                    .and_then(|(bounds, space)| TextWindow::new(layout, *shadow, bounds, space));
                 // A bold glyph emits a second, offset copy per pass.
-                let bold = layout
+                let per_pass: usize = layout
                     .glyphs()
                     .iter()
-                    .filter(|glyph| glyph.style.bold)
-                    .count();
-                layout
-                    .glyphs()
-                    .len()
-                    .checked_add(bold)
-                    .and_then(|per_pass| per_pass.checked_mul(passes))
+                    .filter(|glyph| window.is_none_or(|window| window.shows(glyph)))
+                    .map(|glyph| 1 + usize::from(glyph.style.bold))
+                    .sum();
+                per_pass
+                    .checked_mul(passes)
                     .ok_or(UiError::DrawIndexOverflow)?
             }
         };

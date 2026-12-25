@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::ui_runtime::presentation::{UiPresentationRuntime, menu_artwork::SERVER_ART_PREFIX};
+use crate::ui_runtime::presentation::UiPresentationRuntime;
 use ui::IconRef;
 use ui_engine::{
     engine::FormEngine,
@@ -12,7 +12,6 @@ use ui_engine::{
 /// Where the active catalog's title image draws from; rebuilt with each installed catalog.
 pub(super) struct TitleSource {
     texture: String,
-    artwork: String,
 }
 
 impl TitleSource {
@@ -26,8 +25,7 @@ impl TitleSource {
             .and_then(serde_json::Value::as_str)
             .unwrap_or(TITLE_KEY);
         let texture = ui_engine::textures::texture_key(path).to_owned();
-        let artwork = format!("{SERVER_ART_PREFIX}{texture}");
-        Self { texture, artwork }
+        Self { texture }
     }
 
     /// Native menus use the same server-first title lookup as JSON screens.
@@ -40,10 +38,6 @@ impl TitleSource {
         let key = self.texture.as_str();
         if !atlas.has_image(key) {
             return images.get(TITLE_KEY).copied();
-        }
-        if let Some(icon) = images.get(&self.artwork) {
-            atlas.draw_art(key);
-            return Some(*icon);
         }
         atlas.require([key]);
         let textures = Textures {
@@ -161,7 +155,7 @@ mod tests {
             let icon = presentation.title_icon(&artwork).unwrap();
             assert_ne!(icon, shipped);
             presentation.sync_server_ui_pages();
-            let page = &presentation.textures.pages()[usize::from(icon.page)];
+            let page = &presentation.images.textures.pages()[usize::from(icon.page)];
             let offset = (usize::from(icon.uv[1]) * page.dimensions()[0] as usize
                 + usize::from(icon.uv[0]))
                 * 4;
@@ -169,61 +163,5 @@ mod tests {
             presentation.set_server_ui_pack(&super::super::super::ServerUiPack::default());
             assert_eq!(presentation.title_icon(&artwork), Some(shipped));
         }
-    }
-
-    /// A title drawn from its full-resolution copy still counts as drawn, so frames that show
-    /// only the title keep it first on full art pages instead of dropping and repacking it.
-    #[test]
-    fn art_backed_title_keeps_its_drawn_priority() {
-        let mut presentation = crate::test_support::mini_engine_presentation();
-        let key = "textures/ui/original_large_brand";
-        let definition = serde_json::to_vec(&serde_json::json!({
-            "namespace":"common_art",
-            "title_image":{"type":"image", "texture":key}
-        }))
-        .unwrap();
-        let mut png = Vec::new();
-        image::RgbaImage::from_pixel(600, 200, image::Rgba([19, 53, 79, 255]))
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        presentation.set_server_ui_pack(&super::super::super::ServerUiPack {
-            ui_layers: vec![vec![
-                (
-                    "ui/_ui_defs.json".into(),
-                    br#"{"ui_defs":["ui/original_brand.json"]}"#.to_vec(),
-                ),
-                ("ui/original_brand.json".into(), definition),
-            ]],
-            textures: vec![(format!("{key}.png"), png)],
-            ..Default::default()
-        });
-        let mut page_filler = Vec::new();
-        image::RgbaImage::from_pixel(1000, 1000, image::Rgba([7, 7, 7, 255]))
-            .write_to(
-                &mut std::io::Cursor::new(&mut page_filler),
-                image::ImageFormat::Png,
-            )
-            .unwrap();
-        let page_filler: std::sync::Arc<[u8]> = page_filler.into();
-        presentation.menu_artwork_set.images = vec![
-            ("filler-a".into(), page_filler.clone()),
-            ("filler-b".into(), page_filler),
-        ];
-        test_time::eventually("oversized title drawn from its page", || {
-            presentation.title_icon(&HashMap::new()).is_some()
-        });
-        presentation.end_ui_frame();
-        presentation.finish_menu_artwork();
-        let refs = presentation.menu_artwork.refs.clone();
-        let art = refs[&format!("{SERVER_ART_PREFIX}{key}")];
-        for _ in 0..2 {
-            assert_eq!(presentation.title_icon(&refs), Some(art));
-            presentation.end_ui_frame();
-        }
-        assert!(
-            presentation.menu_artwork_loader.left_out(),
-            "the art pages had room to spare"
-        );
-        assert!(presentation.menu_artwork_set.drawn_oversized.contains(key));
     }
 }

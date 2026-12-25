@@ -201,3 +201,21 @@ fn unbound_attachable_preserves_its_hand_relative_origin_under_rotation_and_scal
         assert_eq!(posed.translation_scale[3], 0.5);
     }
 }
+
+/// A placement read from a server must never shrink to a finite reach when it is not finite.
+#[test]
+fn held_reach_is_the_farthest_corner_or_unbounded() {
+    let display = ItemDisplay {
+        rotation: Quat::from_rotation_z(0.4),
+        translation: Vec3::ZERO,
+        scale: 2.0,
+        axis_scale: Vec3::ONE,
+    };
+    let bounds = [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    assert!((display.reach(bounds) - 8.0_f32.sqrt()).abs() < 1e-5);
+    let broken = ItemDisplay {
+        translation: Vec3::new(f32::NAN, 0.0, 0.0),
+        ..display
+    };
+    assert_eq!(broken.reach(bounds), f32::INFINITY);
+}

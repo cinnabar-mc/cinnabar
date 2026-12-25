@@ -130,3 +130,26 @@ fn headerless_sources_share_empty_facts_without_spending_cache_entries() {
     assert!(empty.damage.is_none());
     assert!(cache.0.lock().unwrap().entries.is_empty());
 }
+
+#[test]
+fn contents_decode_once_for_each_retained_stack() {
+    let mut bytes = vec![255, 255, 1, 10, 0, 0, 9, 5, 0];
+    bytes.extend_from_slice(b"Items");
+    bytes.push(10);
+    bytes.extend_from_slice(&1_i32.to_le_bytes());
+    bytes.extend_from_slice(&[1, 5, 0]);
+    bytes.extend_from_slice(b"Count");
+    bytes.extend_from_slice(&[3, 8, 4, 0]);
+    bytes.extend_from_slice(b"Name");
+    bytes.extend_from_slice(&[4, 0]);
+    bytes.extend_from_slice(b"dirt");
+    bytes.extend_from_slice(&[0, 0]);
+    let source = Arc::from(bytes);
+    let cache = ItemStackFactsCache::default();
+    let facts = cache.get(&source, false);
+    assert!(facts.contents.get().is_none());
+    assert_eq!(facts.contents().listed.len(), 1);
+    let (count, allocations) =
+        test_alloc::count(|| cache.get(&source, false).contents().listed.len());
+    assert_eq!((count, allocations), (1, 0));
+}

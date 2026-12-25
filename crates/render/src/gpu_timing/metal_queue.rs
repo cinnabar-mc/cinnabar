@@ -38,11 +38,11 @@ struct QueueProbe {
 
 /// Installs diagnostics only when explicitly requested; normal presentation is unchanged.
 pub(super) fn install(world: &mut World) {
-    let limit = env_compat::var("CINNABAR_GPU_FRAMES_IN_FLIGHT")
+    let limit = std::env::var("CINNABAR_GPU_FRAMES_IN_FLIGHT")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|n| (1..=3).contains(n));
-    if limit.is_none() && env_compat::var("CINNABAR_GPU_QUEUE_PROBE").as_deref() != Ok("1") {
+    if limit.is_none() && std::env::var("CINNABAR_GPU_QUEUE_PROBE").as_deref() != Ok("1") {
         return;
     }
     // The probe submits and times its own marker after the graph, so the graph must already be

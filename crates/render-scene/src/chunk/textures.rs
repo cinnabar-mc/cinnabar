@@ -7,42 +7,11 @@ use {
     assets::{Material, TextureRef, texture::EnhancedTextureAssets},
 };
 
-/// Checks complete optional pages and their reference table against one device's limits.
-#[must_use]
-pub fn enhanced_maps_fit_device_limits(
-    maps: &EnhancedTextureAssets,
-    limits: &bevy::render::render_resource::WgpuLimits,
-) -> bool {
-    let array_limits = TextureArrayLimits {
-        max_layers: limits.max_texture_array_layers,
-        max_dimension_2d: limits.max_texture_dimension_2d,
-    };
-    let references = std::mem::size_of_val(maps.texture_refs.as_ref()) as u64;
-    references <= limits.max_buffer_size
-        && references <= limits.max_storage_buffer_binding_size
-        && maps.pages().into_iter().all(|page| {
-            let Some(first) = page.mips.first() else {
-                return false;
-            };
-            page.layers > 0
-                && first.size.is_power_of_two()
-                && page.mips.len() == first.size.ilog2() as usize + 1
-                && array_limits.validate(page.layers, first.size).is_ok()
-                && page.mips.iter().enumerate().all(|(index, mip)| {
-                    mip.size == first.size >> index
-                        && (mip.size as usize)
-                            .checked_mul(mip.size as usize)
-                            .and_then(|bytes| bytes.checked_mul(page.layers as usize))
-                            .and_then(|bytes| bytes.checked_mul(4))
-                            == Some(mip.rgba8.len())
-                })
-        })
-}
-
 /// Immutable assets selected for the single global chunk texture array.
 #[derive(Resource, Clone)]
 pub struct ChunkTextureAssets {
     pub assets: Arc<RuntimeAssets>,
+    /// Authored PBR maps, which the shader-pack atlas reads for its normal and specular layers.
     pub enhanced: Option<Arc<EnhancedTextureAssets>>,
     pub revision: u64,
 }
@@ -70,30 +39,6 @@ impl ChunkTextureAssets {
             enhanced: None,
             revision,
         }
-    }
-
-    /// Pairs carrier ownership with optional validated authored maps and a revision.
-    #[must_use]
-    pub fn with_optional_enhanced(
-        assets: Arc<RuntimeAssets>,
-        enhanced: Option<Arc<EnhancedTextureAssets>>,
-        revision: u64,
-    ) -> Self {
-        Self {
-            assets,
-            enhanced,
-            revision,
-        }
-    }
-
-    /// Pairs carrier ownership with validated authored maps and a revision.
-    #[must_use]
-    pub fn with_enhanced(
-        assets: Arc<RuntimeAssets>,
-        enhanced: Arc<EnhancedTextureAssets>,
-        revision: u64,
-    ) -> Self {
-        Self::with_optional_enhanced(assets, Some(enhanced), revision)
     }
 
     #[must_use]

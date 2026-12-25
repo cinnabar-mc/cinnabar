@@ -190,6 +190,7 @@ fn render_emission(packed: bool, cpu_indices: bool) {
         kind,
         program: 0,
         pipeline: raster.clone(),
+        reads_draw_indices: true,
         emulation: Some(pipelines),
         outputs: vec![Some(0)],
         layout: None,

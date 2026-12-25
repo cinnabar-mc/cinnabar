@@ -42,29 +42,30 @@ impl ActorStore {
             return;
         };
         let (uuid, unique_id) = (*uuid, actor.unique_id);
-        if let Some(profile) = self.players.get_mut(&uuid) {
+        if let Some(profile) = self.roster.players.get_mut(&uuid) {
             profile.unique_id = unique_id;
-        } else if let Some(profile) = self.unlisted_players.get_mut(&uuid) {
+        } else if let Some(profile) = self.roster.unlisted_players.get_mut(&uuid) {
             profile.unique_id = unique_id;
         }
     }
 
     /// Removes the roster entry, keeping its appearance while the matching actor exists.
     pub(super) fn unlist_player(&mut self, uuid: &[u8; 16]) {
-        let Some(profile) = self.players.remove(uuid) else {
+        let Some(profile) = self.roster.players.remove(uuid) else {
             return;
         };
         if appearance_in_use(
             &self.actors,
             &self.unique_to_runtime,
             self.remote_state_excluded_runtime_id,
-            self.synthetic_local_uuid,
+            self.synthetic.synthetic_local_uuid,
             uuid,
             profile.unique_id,
         ) {
-            self.unlisted_players.insert(*uuid, profile);
+            self.roster.unlisted_players.insert(*uuid, profile);
         } else {
-            self.retained_player_skin_bytes = self
+            self.roster.retained_player_skin_bytes = self
+                .roster
                 .retained_player_skin_bytes
                 .saturating_sub(retained_skin_bytes(&profile.skin));
         }
@@ -72,17 +73,18 @@ impl ActorStore {
 
     /// Releases unlisted appearances when their actor lifetime ends, including replacements.
     pub(super) fn prune_unlisted_players(&mut self) {
-        self.unlisted_players.retain(|uuid, profile| {
+        self.roster.unlisted_players.retain(|uuid, profile| {
             let live = appearance_in_use(
                 &self.actors,
                 &self.unique_to_runtime,
                 self.remote_state_excluded_runtime_id,
-                self.synthetic_local_uuid,
+                self.synthetic.synthetic_local_uuid,
                 uuid,
                 profile.unique_id,
             );
             if !live {
-                self.retained_player_skin_bytes = self
+                self.roster.retained_player_skin_bytes = self
+                    .roster
                     .retained_player_skin_bytes
                     .saturating_sub(retained_skin_bytes(&profile.skin));
             }
@@ -217,13 +219,13 @@ mod tests {
         store.apply(1, 1, add(9));
         store.apply(1, 2, spawn());
         let skin = store.player_profile(2).unwrap().skin.clone();
-        let retained = store.retained_player_skin_bytes;
+        let retained = store.roster.retained_player_skin_bytes;
         store.apply(1, 3, unlist());
         assert_eq!(store.player_count(), 0);
         assert_eq!(store.player_profile(2).unwrap().skin, skin);
-        assert_eq!(store.retained_player_skin_bytes, retained);
+        assert_eq!(store.roster.retained_player_skin_bytes, retained);
         store.apply(1, 4, unlist());
-        assert_eq!(store.retained_player_skin_bytes, retained);
+        assert_eq!(store.roster.retained_player_skin_bytes, retained);
         store.apply(
             1,
             5,
@@ -232,8 +234,8 @@ mod tests {
                 unique_id: 1,
             }),
         );
-        assert!(store.unlisted_players.is_empty());
-        assert_eq!(store.retained_player_skin_bytes, 0);
+        assert!(store.roster.unlisted_players.is_empty());
+        assert_eq!(store.roster.retained_player_skin_bytes, 0);
     }
 
     #[test]
@@ -241,7 +243,7 @@ mod tests {
         let mut store = ActorStore::with_limits(1, 0, 4, 1, 100_000);
         store.apply(1, 1, add(1));
         store.apply(1, 2, spawn());
-        let retained = store.retained_player_skin_bytes;
+        let retained = store.roster.retained_player_skin_bytes;
         store.apply(1, 3, unlist());
         let ActorEvent::PlayerList(update) = add(2) else {
             unreachable!()
@@ -261,15 +263,15 @@ mod tests {
             ActorApplyResult::Updated
         );
         assert_eq!(store.player_profile(2).unwrap().skin, *skin);
-        assert_eq!(store.retained_player_skin_bytes, retained);
+        assert_eq!(store.roster.retained_player_skin_bytes, retained);
         store.apply(1, 5, add(3));
         assert_eq!(store.player_count(), 1);
-        assert!(store.unlisted_players.is_empty());
-        assert_eq!(store.retained_player_skin_bytes, retained);
+        assert!(store.roster.unlisted_players.is_empty());
+        assert_eq!(store.roster.retained_player_skin_bytes, retained);
         store.apply(1, 6, unlist());
         store.reset_dimension(1, 7, 1);
-        assert!(store.unlisted_players.is_empty());
-        assert_eq!(store.retained_player_skin_bytes, 0);
+        assert!(store.roster.unlisted_players.is_empty());
+        assert_eq!(store.roster.retained_player_skin_bytes, 0);
     }
 
     #[test]
@@ -326,10 +328,10 @@ mod tests {
                 entries: Arc::from(entries),
             }),
         );
-        assert_eq!(store.players[&[1; 16]].unique_id, 1);
-        assert_eq!(store.players[&[4; 16]].unique_id, XUID + 1);
+        assert_eq!(store.roster.players[&[1; 16]].unique_id, 1);
+        assert_eq!(store.roster.players[&[4; 16]].unique_id, XUID + 1);
         for uuid in [[1; 16], [4; 16]] {
-            assert_eq!(&*store.players[&uuid].xuid, ROSTER_XUID);
+            assert_eq!(&*store.roster.players[&uuid].xuid, ROSTER_XUID);
         }
     }
 
@@ -338,8 +340,8 @@ mod tests {
         let mut store = ActorStore::new(1, 0);
         store.apply(1, 1, add(9));
         store.apply(1, 2, unlist());
-        assert!(store.unlisted_players.is_empty());
-        assert_eq!(store.retained_player_skin_bytes, 0);
+        assert!(store.roster.unlisted_players.is_empty());
+        assert_eq!(store.roster.retained_player_skin_bytes, 0);
     }
     #[test]
     fn replacing_an_actor_releases_its_unlisted_appearance() {
@@ -356,7 +358,7 @@ mod tests {
             username: "replacement".into(),
         };
         store.apply(1, 4, ActorEvent::Spawn(replacement));
-        assert!(store.unlisted_players.is_empty());
-        assert_eq!(store.retained_player_skin_bytes, 0);
+        assert!(store.roster.unlisted_players.is_empty());
+        assert_eq!(store.roster.retained_player_skin_bytes, 0);
     }
 }

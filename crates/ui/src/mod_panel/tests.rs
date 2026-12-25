@@ -373,6 +373,27 @@ fn local_panel_bundle_checks_routes_and_replaces_custom_bindings() {
     );
 }
 
+/// Scalar binding updates fill a panel up to its binding budget and no further.
+#[test]
+fn panel_binding_updates_stop_at_the_panel_budget() {
+    let update = |count: usize| {
+        let changes: serde_json::Map<_, _> = (0..count)
+            .map(|i| (format!("#value_{i}"), serde_json::json!(i)))
+            .collect();
+        PanelPatch::parse(&serde_json::json!({ "binding_changes": changes }).to_string()).unwrap()
+    };
+    let panel = panel();
+    let full = update(MAX_SURFACE_BINDINGS)
+        .apply(&panel, &Default::default())
+        .unwrap();
+    assert_eq!(full.surface.bindings.len(), MAX_SURFACE_BINDINGS);
+    assert!(
+        update(MAX_SURFACE_BINDINGS + 1)
+            .apply(&panel, &Default::default())
+            .is_err()
+    );
+}
+
 #[test]
 fn invalid_slider_never_reaches_presentation() {
     for invalid in [f32::NAN, f32::INFINITY, -1.0, 8.0] {
