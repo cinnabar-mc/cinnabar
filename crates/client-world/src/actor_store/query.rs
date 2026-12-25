@@ -445,6 +445,9 @@ impl ActorStore {
     ) -> impl Iterator<Item = actor_animation::ActorParticleController<'_>> {
         self.animation.particle_controllers()
     }
+    pub(crate) fn take_clip_effects(&mut self) -> Vec<actor_animation::ActorClipEffects> {
+        self.animation.take_clip_effects()
+    }
     pub(crate) const fn animation_stats(&self) -> ActorAnimationStats {
         self.animation.stats()
     }

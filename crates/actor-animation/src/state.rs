@@ -73,7 +73,7 @@ pub(super) struct ActorRigState {
     pub(super) layer_skeletons: BTreeMap<u32, Option<Arc<render::LayerSkeleton>>>,
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
-    pub(super) clip_clocks: clock::ClipClocks,
+    pub(super) clips: clip_events::ClipPlayback,
     pub(super) previous: Vec<BoneTransform>,
     pub(super) current: Vec<BoneTransform>,
     /// Absent unless the actor's renderer reads its head's own angles.
@@ -195,6 +195,17 @@ pub(super) struct ActorTickInput {
     pub(super) attack_time: f32,
 }
 
+/// Which inputs one evaluation starts from and how much of the rig it evaluates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum EvaluationPass {
+    /// A new tick.
+    Tick,
+    /// The completed tick again, from the inputs it started with.
+    Replay,
+    /// A new tick's scripts, controllers, clocks and scheduled effects, without its bones.
+    Effects,
+}
+
 pub(super) struct EvaluatedState {
     pub(super) pose: Vec<BoneTransform>,
     /// The tracked head's own `[x, y]` rotation this tick.
@@ -208,6 +219,8 @@ pub(super) struct EvaluatedState {
     pub(super) controllers: Vec<ControllerState>,
     pub(super) server_animations: Vec<server_animation::Controller>,
     pub(super) clip_clocks: clock::ClipClocks,
+    /// Animations that passed scheduled sounds or particles this tick.
+    pub(super) clip_effects: Vec<clip_events::ClipSpan>,
     pub(super) variables: MolangVariables,
     pub(super) render_frame: Option<render_frame::FrameState>,
 }

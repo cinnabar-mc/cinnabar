@@ -27,6 +27,7 @@ fn shared_controller_graph() -> CompiledEntityAssets {
         rig_bindings: Box::new([]),
         rig_geometries: Box::new([]),
         rig_animations: Box::new([]),
+        clip_schedules: Box::new([]),
         rig_controllers: Box::new([]),
         item_visuals: Box::new([]),
         item_visual_aliases: Box::new([]),

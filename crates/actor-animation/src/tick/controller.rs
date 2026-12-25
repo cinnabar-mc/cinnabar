@@ -202,6 +202,7 @@ impl ControllerWalk<'_, '_, '_, '_, '_> {
                     started_tick,
                     clock: super::clock::Basis::Controller,
                     time: 0.0,
+                    loop_ends: 0.0,
                     blend,
                 }),
                 EntityControllerAnimationTarget::Controller(nested) => {

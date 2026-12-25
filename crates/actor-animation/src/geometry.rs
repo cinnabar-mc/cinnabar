@@ -198,7 +198,7 @@ pub(super) fn resolve_binding(
         samples_swing_poses,
         motion_sampling,
         render_frame: None,
-        clip_clocks: BTreeMap::new(),
+        clips: Default::default(),
         initialized: false,
         culled: false,
         java: super::java::JavaMotionState::spawn(actor.body_yaw()),

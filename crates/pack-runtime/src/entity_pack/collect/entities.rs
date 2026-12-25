@@ -84,10 +84,10 @@ struct LayerEntity {
 }
 
 /// Each identifier's definition after every layer loaded, lowest first, over vanilla's.
-pub(super) fn layered_entities(
+fn merged_entities(
     view: &LayeredPackView,
     vanilla: &VanillaEntities<'_>,
-) -> CollectedEntities {
+) -> BTreeMap<String, LayerEntity> {
     let mut owners = BTreeMap::<String, LayerEntity>::new();
     for layer in view.layers() {
         let paths = layer.files_under("entity/");
@@ -131,6 +131,26 @@ pub(super) fn layered_entities(
             }
         }
     }
+    owners
+}
+
+/// Every merged definition as a document, for fields the compiled rig does not carry.
+pub(super) fn entity_documents(
+    view: &LayeredPackView,
+    vanilla: &VanillaEntities<'_>,
+) -> Vec<Value> {
+    merged_entities(view, vanilla)
+        .into_values()
+        .filter_map(|entity| parse_pack_json(&entity.bytes))
+        .collect()
+}
+
+/// The merged definitions the entity compiler reads, one per file.
+pub(super) fn layered_entities(
+    view: &LayeredPackView,
+    vanilla: &VanillaEntities<'_>,
+) -> CollectedEntities {
+    let mut owners = merged_entities(view, vanilla);
     if !vanilla.known() {
         // The compiled vanilla definition stays in use rather than one that cannot animate.
         owners.retain(|identifier, entity| {

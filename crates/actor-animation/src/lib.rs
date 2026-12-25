@@ -59,7 +59,8 @@ use rig_map::RigMap;
 mod state;
 use state::{
     ActorRigState, ActorTickInput, AttachableRootFrame, ControllerState, EvalBudget, EvalError,
-    EvaluatedState, OperandStack, RuntimeBone, evaluations_budget, molang_tick_budget,
+    EvaluatedState, EvaluationPass, OperandStack, RuntimeBone, evaluations_budget,
+    molang_tick_budget,
 };
 mod store;
 pub use store::ActorAnimationStore;
@@ -69,6 +70,8 @@ mod attachable;
 mod boat;
 mod cape;
 pub use cape::CapePreparationQueue;
+mod clip_events;
+pub use clip_events::ActorClipEffects;
 mod clock;
 pub mod custom_emotes;
 pub use custom_emotes::{CustomEmotePose, sample_custom_emote};
