@@ -91,88 +91,86 @@ static EFFECT_SWIRLS: [EffectSwirl; 38] = [
     shared(0x00ffee), // breath of the nautilus
 ];
 
-impl ActorSnapshot {
-    /// Whether the server lists visible effects on an actor whose class draws them.
-    pub(super) fn shows_mob_effects(&self) -> bool {
-        self.ticks_as_mob() && self.packed_mob_effects() != 0
+/// Whether the server lists visible effects on an actor whose class draws them.
+pub(super) fn shows_mob_effects(actor: &ActorSnapshot) -> bool {
+    ticks_as_mob(actor) && packed_mob_effects(actor) != 0
+}
+
+fn packed_mob_effects(actor: &ActorSnapshot) -> u64 {
+    match actor
+        .metadata
+        .get(&ActorDataKey::VisibleMobEffects.wire_value())
+    {
+        Some(ActorMetadataValue::Long(packed)) => *packed as u64 & PACKED_EFFECTS_MASK,
+        _ => 0,
+    }
+}
+
+/// Excludes the native classes that are not mobs. Custom actors count as mobs.
+fn ticks_as_mob(actor: &ActorSnapshot) -> bool {
+    use NativeEntityClass::*;
+    if actor.entity_fact.projectile {
+        return false;
+    }
+    match actor.entity_fact.native_class {
+        Unresolved | Ordinary | Player | Horse | Creeper | EnderDragon | Wolf | Sheep
+        | Tropicalfish | Shulker | HappyGhast => true,
+        Arrow | Boat | Minecart | EnderCrystal | FallingBlock | Tnt | Painting | FishingHook
+        | LightningBolt | Item | XpOrb | SplashPotion | LingeringPotion | DragonFireball
+        | FireworksRocket | AreaEffectCloud | ThrownTrident => false,
+    }
+}
+
+/// Rolls this tick's swirl: one listed effect at random, in its own colour.
+fn roll_mob_effect_swirl(actor: &ActorSnapshot, dimension: u8) -> Option<SpawnParticleEffectEvent> {
+    let packed = packed_mob_effects(actor);
+    let count = (u64::BITS - packed.leading_zeros()).div_ceil(EFFECT_BITS);
+    let mut seed = actor.runtime_id ^ u64::from(actor.status.age_ticks).rotate_left(32);
+    let index = (next_unit(&mut seed) * count as f32) as u32;
+    let effect = packed >> (index * EFFECT_BITS);
+    let ambient = effect & 1 != 0;
+
+    // The rendering override for invisible actors does not restore the full rate.
+    let mut chance = if actor.flag(ActorFlag::Invisible.wire_value()) {
+        INVISIBLE_EMISSION_CHANCE
+    } else {
+        EMISSION_CHANCE
+    };
+    if ambient {
+        chance *= AMBIENT_CHANCE_SCALE;
+    }
+    if next_unit(&mut seed) >= chance {
+        return None;
     }
 
-    fn packed_mob_effects(&self) -> u64 {
-        match self
-            .metadata
-            .get(&ActorDataKey::VisibleMobEffects.wire_value())
-        {
-            Some(ActorMetadataValue::Long(packed)) => *packed as u64 & PACKED_EFFECTS_MASK,
-            _ => 0,
-        }
-    }
-
-    /// Excludes the native classes that are not mobs. Custom actors count as mobs.
-    fn ticks_as_mob(&self) -> bool {
-        use NativeEntityClass::*;
-        if self.entity_fact.projectile {
-            return false;
-        }
-        match self.entity_fact.native_class {
-            Unresolved | Ordinary | Player | Horse | Creeper | EnderDragon | Wolf | Sheep
-            | Tropicalfish | Shulker | HappyGhast => true,
-            Arrow | Boat | Minecart | EnderCrystal | FallingBlock | Tnt | Painting
-            | FishingHook | LightningBolt | Item | XpOrb | SplashPotion | LingeringPotion
-            | DragonFireball | FireworksRocket | AreaEffectCloud | ThrownTrident => false,
-        }
-    }
-
-    /// Rolls this tick's swirl: one listed effect at random, in its own colour.
-    fn roll_mob_effect_swirl(&self, dimension: u8) -> Option<SpawnParticleEffectEvent> {
-        let packed = self.packed_mob_effects();
-        let count = (u64::BITS - packed.leading_zeros()).div_ceil(EFFECT_BITS);
-        let mut seed = self.runtime_id ^ u64::from(self.status.age_ticks).rotate_left(32);
-        let index = (next_unit(&mut seed) * count as f32) as u32;
-        let effect = packed >> (index * EFFECT_BITS);
-        let ambient = effect & 1 != 0;
-
-        // The rendering override for invisible actors does not restore the full rate.
-        let mut chance = if self.flag(ActorFlag::Invisible.wire_value()) {
-            INVISIBLE_EMISSION_CHANCE
+    let (min, max) = actor.bounding_box_at([0.0; 3])?;
+    let width = (max[0] - min[0]).max(max[2] - min[2]) * SPREAD;
+    let height = (max[1] - min[1]) * SPREAD;
+    let [x, y, z] = actor.position;
+    let position = [
+        x + (next_unit(&mut seed) - 0.5) * width,
+        y + next_unit(&mut seed) * height,
+        z + (next_unit(&mut seed) - 0.5) * width,
+    ];
+    let swirl = EFFECT_SWIRLS
+        .get(((effect >> 1) & EFFECT_ID_MASK) as usize)
+        .unwrap_or(&EFFECT_SWIRLS[0]);
+    let [_, red, green, blue] = swirl.color.to_be_bytes();
+    Some(SpawnParticleEffectEvent {
+        dimension,
+        actor_unique_id: None,
+        position,
+        effect: if ambient {
+            swirl.ambient
         } else {
-            EMISSION_CHANCE
-        };
-        if ambient {
-            chance *= AMBIENT_CHANCE_SCALE;
+            swirl.emitter
         }
-        if next_unit(&mut seed) >= chance {
-            return None;
-        }
-
-        let (min, max) = self.bounding_box_at([0.0; 3])?;
-        let width = (max[0] - min[0]).max(max[2] - min[2]) * SPREAD;
-        let height = (max[1] - min[1]) * SPREAD;
-        let [x, y, z] = self.position;
-        let position = [
-            x + (next_unit(&mut seed) - 0.5) * width,
-            y + next_unit(&mut seed) * height,
-            z + (next_unit(&mut seed) - 0.5) * width,
-        ];
-        let swirl = EFFECT_SWIRLS
-            .get(((effect >> 1) & EFFECT_ID_MASK) as usize)
-            .unwrap_or(&EFFECT_SWIRLS[0]);
-        let [_, red, green, blue] = swirl.color.to_be_bytes();
-        Some(SpawnParticleEffectEvent {
-            dimension,
-            actor_unique_id: None,
-            position,
-            effect: if ambient {
-                swirl.ambient
-            } else {
-                swirl.emitter
-            }
-            .identifier()
-            .into(),
-            molang_variables: Some(
-                format!("{{{}}}", color_members([red, green, blue, u8::MAX])).into(),
-            ),
-        })
-    }
+        .identifier()
+        .into(),
+        molang_variables: Some(
+            format!("{{{}}}", color_members([red, green, blue, u8::MAX])).into(),
+        ),
+    })
 }
 
 impl ActorStore {
@@ -186,7 +184,7 @@ impl ActorStore {
                 .actors
                 .get(runtime_id)
                 .filter(|actor| !actor.is_spectator(self.facts.world_default_game_mode))
-                .and_then(|actor| actor.roll_mob_effect_swirl(dimension))
+                .and_then(|actor| roll_mob_effect_swirl(actor, dimension))
             else {
                 continue;
             };

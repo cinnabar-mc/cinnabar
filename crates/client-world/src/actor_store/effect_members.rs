@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use assets::facts::entity::NativeEntityClass;
 
-use super::{ActorSnapshot, entities};
+use super::{ActorSnapshot, entities, mob_effect_particles::shows_mob_effects};
 
 #[derive(Debug, Default)]
 pub(super) struct EffectMembers {
@@ -41,7 +41,7 @@ impl EffectMembers {
             runtime,
             class == NativeEntityClass::Painting,
         );
-        set(&mut self.mob_effects, runtime, actor.shows_mob_effects());
+        set(&mut self.mob_effects, runtime, shows_mob_effects(actor));
         set(
             &mut self.blocks,
             runtime,
